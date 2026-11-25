@@ -38,7 +38,9 @@ public static class AuthenticationExtension
             options.DefaultPolicy = new AuthorizationPolicyBuilder(
                 JwtBearerDefaults.AuthenticationScheme,
                 AuthenticationSchemeConstants.ApiKeyAuthenticationScheme).RequireAuthenticatedUser().Build();
-            options.FallbackPolicy = new AuthorizationPolicyBuilder()
+            options.FallbackPolicy = new AuthorizationPolicyBuilder(
+                JwtBearerDefaults.AuthenticationScheme,
+                AuthenticationSchemeConstants.ApiKeyAuthenticationScheme)
                 .RequireAuthenticatedUser().Build();
         });
     }
