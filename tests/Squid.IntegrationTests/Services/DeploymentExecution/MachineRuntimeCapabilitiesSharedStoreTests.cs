@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
+using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.IntegrationTests.Base;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
@@ -123,7 +125,46 @@ public class MachineRuntimeCapabilitiesSharedStoreTests : TestBase
 
         await Run<IMachineCapabilitiesStoreAccess>(async a => await new MachineCapabilitiesRefresherHarness(pod, a).Refresher.SyncFromStoreAsync(machineId, default).ConfigureAwait(false)).ConfigureAwait(false);
 
-        pod.TryGet(machineId).SupportsScriptServiceV2.ShouldBeFalse("this pod's fresher probe (persist failed, say) must not be overwritten by an older shared copy");
+        pod.TryGet(machineId).SupportsScriptServiceV2.ShouldBeFalse("this pod's fresher entry must not be overwritten by an older shared copy");
+    }
+
+    // Pod A's probe still saw V2 but its write failed; pod B then invalidated the row after a downgrade. Pod A's clock runs a minute ahead of the database, so a
+    // local-clock stamp on its entry would outrank the tombstone and keep advertising V2. An unwritten probe is stamped so any stored row wins.
+    [Fact]
+    public async Task APodWhoseWriteFailed_StillAdoptsAnotherPodsLaterInvalidation_EvenWhenItsClockRunsAhead()
+    {
+        var machineId = await InsertMachineAsync().ConfigureAwait(false);
+        var podA = new InMemoryMachineRuntimeCapabilitiesCache();
+
+        var recorded = await new MachineCapabilitiesRecorder(podA, new UnreachableStore()).RecordAsync(machineId, Agent("IScriptService/v1", ScriptServiceCapabilities.V2), default).ConfigureAwait(false);
+        recorded.SupportsScriptServiceV2.ShouldBeTrue("the probe's answer is cached even though the write failed");
+
+        await Run<IMachineRuntimeCapabilitiesPersistence>(p => p.InvalidateAsync(machineId, default)).ConfigureAwait(false);
+        await StampRowAsync(machineId, "now() - interval '1 minute'").ConfigureAwait(false);
+
+        await Run<IMachineCapabilitiesStoreAccess>(async a => await new MachineCapabilitiesRefresherHarness(podA, a).Refresher.SyncFromStoreAsync(machineId, default).ConfigureAwait(false)).ConfigureAwait(false);
+
+        podA.TryGet(machineId).SupportsScriptServiceV2.ShouldBeFalse("a probe this pod could not store must never outrank a row another pod stored");
+    }
+
+    [Fact]
+    public async Task APodWhoseWriteFailed_KeepsItsAnswer_WhileTheStoreHoldsNothingForTheMachine()
+    {
+        var machineId = await InsertMachineAsync().ConfigureAwait(false);
+        var pod = new InMemoryMachineRuntimeCapabilitiesCache();
+
+        await new MachineCapabilitiesRecorder(pod, new UnreachableStore()).RecordAsync(machineId, Agent("IScriptService/v1", ScriptServiceCapabilities.V2), default).ConfigureAwait(false);
+        await Run<IMachineCapabilitiesStoreAccess>(async a => await new MachineCapabilitiesRefresherHarness(pod, a).Refresher.SyncFromStoreAsync(machineId, default).ConfigureAwait(false)).ConfigureAwait(false);
+
+        pod.TryGet(machineId).SupportsScriptServiceV2.ShouldBeTrue("with no stored row there is nothing to defer to");
+    }
+
+    [Fact]
+    public async Task SaveAsync_ForAMachineWithNoRow_WritesNothing_AndReturnsAStampEveryStoredRowOutranks()
+    {
+        var returned = await Run<IMachineRuntimeCapabilitiesPersistence, DateTimeOffset>(p => p.SaveAsync(int.MaxValue - 1, new MachineRuntimeCapabilities { Os = "Linux" }, default)).ConfigureAwait(false);
+
+        returned.ShouldBe(DateTimeOffset.MinValue);
     }
 
     [Fact]
@@ -190,6 +231,56 @@ public class MachineRuntimeCapabilitiesSharedStoreTests : TestBase
         tombstone.Capabilities.ShouldBeNull();
     }
 
+    [Fact]
+    public async Task TentacleHealthCheck_CachesTheStampOfTheRowItWrote_SoAnInvalidationFromAnotherPodIsSeen()
+    {
+        var machineId = await InsertMachineAsync().ConfigureAwait(false);
+        await StampRowAsync(machineId, "now() + interval '1 hour'").ConfigureAwait(false);
+        var cache = new InMemoryMachineRuntimeCapabilitiesCache();
+        var machine = new Machine { Id = machineId, Name = "m", Endpoint = """{"CommunicationStyle":"TentaclePolling","SubscriptionId":"sub-1","Thumbprint":"CCDD"}""" };
+
+        await Run<IMachineCapabilitiesStoreAccess>(async store =>
+        {
+            var strategy = new TentacleHealthCheckStrategy(CapabilitiesFactory(Agent("IScriptService/v1", ScriptServiceCapabilities.V2)), new MachineCapabilitiesRecorder(cache, store));
+
+            (await strategy.CheckHealthAsync(machine, null, default).ConfigureAwait(false)).Healthy.ShouldBeTrue();
+        }).ConfigureAwait(false);
+
+        var row = await Run<IMachineRuntimeCapabilitiesPersistence, PersistedCapabilitiesSnapshot>(p => p.LoadIfNewerAsync(machineId, null, default)).ConfigureAwait(false);
+        cache.TryGet(machineId).SupportsScriptServiceV2.ShouldBeTrue();
+        cache.TryGet(machineId).ObservedAt.ShouldBe(row.UpdatedAt, "the health check must stamp its cache with the database's stamp for the row, not this pod's clock");
+
+        await Run<IMachineRuntimeCapabilitiesPersistence>(p => p.InvalidateAsync(machineId, default)).ConfigureAwait(false);
+        await Run<IMachineCapabilitiesStoreAccess>(async a => await new MachineCapabilitiesRefresherHarness(cache, a).Refresher.SyncFromStoreAsync(machineId, default).ConfigureAwait(false)).ConfigureAwait(false);
+
+        cache.TryGet(machineId).SupportsScriptServiceV2.ShouldBeFalse("another pod's invalidation must evict the entry the health check cached");
+    }
+
+    [Fact]
+    public async Task DependencyInjection_GivesTheTentacleHealthCheckTheRecorder_NotASilentNull()
+    {
+        // The recorder is an optional ctor param (= null): a registration that stopped resolving would turn the health
+        // check back into a writer that never records, with every unit test still green.
+        await Run<TentacleHealthCheckStrategy>(strategy =>
+        {
+            var recorder = typeof(TentacleHealthCheckStrategy).GetField("_capabilitiesRecorder", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(strategy);
+
+            recorder.ShouldBeOfType<MachineCapabilitiesRecorder>();
+
+            return Task.CompletedTask;
+        }).ConfigureAwait(false);
+    }
+
+    private static IHalibutClientFactory CapabilitiesFactory(CapabilitiesResponse response)
+    {
+        var caps = new Mock<IAsyncCapabilitiesService>();
+        caps.Setup(c => c.GetCapabilitiesAsync(It.IsAny<CapabilitiesRequest>())).ReturnsAsync(response);
+        var factory = new Mock<IHalibutClientFactory>();
+        factory.Setup(f => f.CreateCapabilitiesClient(It.IsAny<Halibut.ServiceEndPoint>())).Returns(caps.Object);
+
+        return factory.Object;
+    }
+
     private Task StampRowAsync(int machineId, string sqlExpression) => Run<IRepository>(r => r.Database.ExecuteSqlRawAsync($"UPDATE machine SET runtime_capabilities_updated_at = {sqlExpression} WHERE id = {machineId}"));
 
     [Fact]
@@ -236,6 +327,12 @@ public class MachineRuntimeCapabilitiesSharedStoreTests : TestBase
         }).ConfigureAwait(false);
 
         return machineId;
+    }
+
+    /// <summary>A pod that cannot reach the database: every capabilities read or write fails.</summary>
+    private sealed class UnreachableStore : IMachineCapabilitiesStoreAccess
+    {
+        public Task<T> RunAsync<T>(Func<IMachineRuntimeCapabilitiesPersistence, Task<T>> operation) => throw new InvalidOperationException("database unreachable");
     }
 
     /// <summary>A refresher over another pod's cache and the shared (real) persistence; it never calls an agent.</summary>

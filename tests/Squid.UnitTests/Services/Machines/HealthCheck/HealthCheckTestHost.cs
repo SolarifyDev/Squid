@@ -20,7 +20,7 @@ internal sealed class HealthCheckTestHost : IDisposable
     public MachineHealthCheckService Service { get; }
     public MachineHealthCheckCoordinator Coordinator { get; }
 
-    public HealthCheckTestHost(IMachineDataProvider machines, IMachinePolicyDataProvider policies, ITransportRegistry transports, IRedisSafeRunner redis, MachineHealthCheckSetting options = null, HealthCheckInProcessLocks locks = null, List<TimeSpan> probeTimeouts = null, Func<DateTimeOffset> utcNow = null)
+    public HealthCheckTestHost(IMachineDataProvider machines, IMachinePolicyDataProvider policies, ITransportRegistry transports, IRedisSafeRunner redis, MachineHealthCheckSetting options = null, HealthCheckInProcessLocks locks = null, List<TimeSpan> probeTimeouts = null, TimeProvider time = null)
     {
         options ??= new MachineHealthCheckSetting();
         locks ??= new HealthCheckInProcessLocks();
@@ -29,7 +29,7 @@ internal sealed class HealthCheckTestHost : IDisposable
         builder.RegisterInstance(machines).As<IMachineDataProvider>();
         builder.RegisterInstance(policies).As<IMachinePolicyDataProvider>();
         builder.RegisterInstance(transports).As<ITransportRegistry>();
-        builder.Register(c => WrapCoordinator(new MachineHealthCheckCoordinator(redis, c.Resolve<ILifetimeScope>(), locks, options, utcNow), probeTimeouts)).As<IMachineHealthCheckCoordinator>().InstancePerLifetimeScope();
+        builder.Register(c => WrapCoordinator(new MachineHealthCheckCoordinator(redis, c.Resolve<ILifetimeScope>(), locks, options, time), probeTimeouts)).As<IMachineHealthCheckCoordinator>().InstancePerLifetimeScope();
         builder.RegisterType<MachineHealthCheckService>().AsSelf().InstancePerLifetimeScope();
 
         Container = builder.Build();
@@ -59,9 +59,13 @@ internal sealed class HealthCheckTestHost : IDisposable
             return inner.RunProbeAsync(probe, ct, timeout);
         }
 
-        public TimeSpan ProbeTimeoutFor(CommunicationStyle style, MachineHealthCheckPolicyDto policy) => inner.ProbeTimeoutFor(style, policy);
+        public TimeSpan ProbeTimeoutFor(CommunicationStyle style, MachineHealthCheckPolicyDto policy, MachineConnectivityPolicyDto connectivity = null) => inner.ProbeTimeoutFor(style, policy, connectivity);
 
         public Task ForEachInScopeAsync<T>(IReadOnlyList<T> items, Func<ILifetimeScope, T, CancellationToken, Task> work, CancellationToken ct) => inner.ForEachInScopeAsync(items, work, ct);
+
+        public void NoteProbeStarted(int machineId, DateTimeOffset startedAt) => inner.NoteProbeStarted(machineId, startedAt);
+
+        public IReadOnlyList<int> InSweepOrder(IReadOnlyList<Squid.Core.Persistence.Entities.Deployments.Machine> dueMachines) => inner.InSweepOrder(dueMachines);
     }
 
     /// <summary>A Redis runner whose lock is always acquired; records every key it was asked for.</summary>

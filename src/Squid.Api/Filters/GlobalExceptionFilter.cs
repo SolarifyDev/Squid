@@ -5,11 +5,17 @@ using Serilog;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
+using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Core.Services.Packages.Storage.Exceptions;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.OctopusImport.Rest;
+using Squid.Core.Services.Packages.Versioning.Exceptions;
 using Squid.Core.Services.Teams.Exceptions;
 using Squid.Message.Response;
 
@@ -32,6 +38,8 @@ public class GlobalExceptionFilter : IExceptionFilter
             TeamNotFoundException => HttpStatusCode.NotFound,
             TeamRuleConflictException => HttpStatusCode.Conflict,
             MachineNotFoundException => HttpStatusCode.NotFound,
+            PackageVersionFeedNotFoundException => HttpStatusCode.NotFound,
+            PackageVersionTemplateException => HttpStatusCode.BadRequest,
             MachineNameConflictException => HttpStatusCode.Conflict,
             MachineEndpointUpdateNotApplicableException => HttpStatusCode.BadRequest,
             OctopusImportSessionNotFoundException => HttpStatusCode.NotFound,
@@ -48,6 +56,43 @@ public class GlobalExceptionFilter : IExceptionFilter
             OctopusImportProjectSelectionBeyondReadException => HttpStatusCode.Conflict,
             OctopusImportHistoryStagingLostException => HttpStatusCode.Conflict,
             OctopusImportStorageException => HttpStatusCode.InsufficientStorage,
+            PackageStoreNotFoundException => HttpStatusCode.NotFound,
+            NoDefaultPackageStoreException => HttpStatusCode.NotFound,
+            PackageStoreNameConflictException => HttpStatusCode.Conflict,
+            DefaultPackageStoreDeletionException => HttpStatusCode.Conflict,
+            PackageStoreConfigurationInvalidException => HttpStatusCode.BadRequest,
+            PackageStoreProviderNotFoundException => HttpStatusCode.BadRequest,
+            PackageStoreInUseException => HttpStatusCode.Conflict,
+            PackageStoreLocationChangeException => HttpStatusCode.Conflict,
+            BuiltInFeedNotFoundException => HttpStatusCode.NotFound,
+            BuiltInPackageNotFoundException => HttpStatusCode.NotFound,
+            PackageTooLargeException => HttpStatusCode.RequestEntityTooLarge,
+            EmptyPackageUploadException => HttpStatusCode.BadRequest,
+            UnsupportedPackageFormatException => HttpStatusCode.BadRequest,
+            PackageArchiveRejectedException => HttpStatusCode.BadRequest,
+            PackageIdRequiredException => HttpStatusCode.BadRequest,
+            InvalidPackageIdException => HttpStatusCode.BadRequest,
+            PackageVersionAlreadyExistsException => HttpStatusCode.Conflict,
+            PackageVersionInUseException => HttpStatusCode.Conflict,
+            BuiltInFeedStoreInvalidException => HttpStatusCode.BadRequest,
+            BuiltInPackageTooLargeToDeployException => HttpStatusCode.Conflict,
+            BuiltInPackageIntegrityException => HttpStatusCode.InternalServerError,
+            PackageArchiveLimitExceededException => HttpStatusCode.RequestEntityTooLarge,
+            BuiltInFeedConflictException => HttpStatusCode.Conflict,
+            BuiltInFeedDeletionException => HttpStatusCode.Conflict,
+            BuiltInFeedTypeChangeException => HttpStatusCode.Conflict,
+            BuiltInFeedCreationException => HttpStatusCode.Conflict,
+            DeploymentValidationException => HttpStatusCode.BadRequest,
+            RecipeInputInvalidException => HttpStatusCode.BadRequest,
+            PublishFactsMissingException => HttpStatusCode.Conflict,
+            PublishRecipeUnknownException => HttpStatusCode.BadRequest,
+            PublishNoRecipeFitsException => HttpStatusCode.BadRequest,
+            PublishDefaultsMissingException => HttpStatusCode.BadRequest,
+            PublishProjectNameConflictException => HttpStatusCode.Conflict,
+            PublishTargetRolesConflictException => HttpStatusCode.Conflict,
+            PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
+            InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
+            PackageBlobNotFoundException => HttpStatusCode.NotFound,
             _ => HttpStatusCode.InternalServerError
         };
 

@@ -18,7 +18,7 @@ public class MachineHealthCheckSetting : IConfigurationSetting
 
     /// <summary>
     /// Per-probe timeout; a probe that exceeds it records the machine Unavailable. When set it applies to every transport exactly as given.
-    /// When left unset the base value is 75 s and each transport raises it to what that transport can legitimately take, never beyond 90% of <see cref="SweepDeadlineSeconds"/> (see <see cref="Services.Machines.HealthCheck.ProbeTimeoutPolicy"/>). A value set here is not capped by the policy, but inside a sweep every probe is also bounded by the sweep time left (less a short grace), so a late or over-long probe is recorded as timed out rather than cut off by the sweep.
+    /// When left unset the base value is 75 s and each transport raises it to what that transport can legitimately take, but never so far that the timeout plus 5 s to record the result exceeds 90% of <see cref="SweepDeadlineSeconds"/> (see <see cref="Services.Machines.HealthCheck.ProbeTimeoutPolicy"/>). A value set here is not capped. A probe's timeout is never shortened by a sweep: a probe whose full timeout plus that grace fits the sweep time left runs and is recorded; one that does not is deferred to the next sweep, unless it is at the head of the sweep order or could not fit this sweep at all, in which case it starts anyway and, if the sweep ends first, records nothing. Machines are probed least recently attempted first, so every due machine is started within a bounded number of sweeps.
     /// Values &lt;= 0 are ignored.
     /// </summary>
     public double ProbeTimeoutSeconds
