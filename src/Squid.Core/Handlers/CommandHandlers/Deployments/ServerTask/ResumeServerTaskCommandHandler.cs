@@ -7,7 +7,9 @@ public class ResumeServerTaskCommandHandler(IServerTaskControlService controlSer
 {
     public async Task<ResumeServerTaskResponse> Handle(IReceiveContext<ResumeServerTaskCommand> context, CancellationToken cancellationToken)
     {
-        await controlService.ResumeTaskAsync(context.Message.TaskId, cancellationToken).ConfigureAwait(false);
+        await controlService
+            .ResumeTaskAsync(context.Message.TaskId, cancellationToken, spaceId: context.Message.SpaceId)
+            .ConfigureAwait(false);
 
         return new ResumeServerTaskResponse();
     }

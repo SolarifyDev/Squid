@@ -37,7 +37,7 @@ public class ConcurrencyTagTests
     [InlineData("")]
     public async Task UntaggedTask_SkipsSlotCheck_AndRuns(string tag)
     {
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>()))
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskEntity { Id = 1, ConcurrencyTag = tag });
 
         var runner = CreateRunner();
@@ -52,7 +52,7 @@ public class ConcurrencyTagTests
     [Fact]
     public async Task TaskNotFound_SkipsSlotCheck_AndRuns()
     {
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(99, It.IsAny<CancellationToken>()))
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(99, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync((ServerTaskEntity)null);
 
         var runner = CreateRunner();
@@ -67,7 +67,7 @@ public class ConcurrencyTagTests
     [Fact]
     public async Task SlotFree_RunsDeployment_NoRequeue()
     {
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>()))
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskEntity { Id = 1, ConcurrencyTag = "deploy:env-5" });
         _taskDataProvider.Setup(p => p.HasActiveTaskWithTagAsync("deploy:env-5", 1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
@@ -84,7 +84,7 @@ public class ConcurrencyTagTests
     [Fact]
     public async Task SlotBusy_RequeuesAndPersistsNewJobId_AndDoesNotRunOrComplete()
     {
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>()))
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskEntity { Id = 1, ConcurrencyTag = "deploy:env-5" });
         _taskDataProvider.Setup(p => p.HasActiveTaskWithTagAsync("deploy:env-5", 1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
@@ -108,7 +108,7 @@ public class ConcurrencyTagTests
     {
         // A re-dispatched job whose task was Cancelled while it sat re-enqueued must short-circuit,
         // not attempt an illegal Cancelled→Executing claim nor re-enqueue itself forever.
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>()))
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskEntity { Id = 1, ConcurrencyTag = "deploy:env-5", State = TaskState.Cancelled });
 
         var runner = CreateRunner();
@@ -128,7 +128,7 @@ public class ConcurrencyTagTests
         // The free-slot check passes, but the claim (LoadTaskPhase's atomic →Executing) loses the
         // race to a peer pod — the unique index throws ConcurrencySlotOccupiedException. The runner
         // must re-enqueue (Pending, retried), NOT fail the task.
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>()))
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskEntity { Id = 1, ConcurrencyTag = "deploy:env-5" });
         _taskDataProvider.Setup(p => p.HasActiveTaskWithTagAsync("deploy:env-5", 1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);

@@ -32,7 +32,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task CancelPaused_CancelsTheInFlightAgentScripts_BeforeDeletingTheCheckpoint()
     {
         var order = new List<string>();
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Paused });
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Paused });
         _scriptCanceller.Setup(c => c.CancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).Returns(Task.CompletedTask);
         _checkpointService.Setup(c => c.DeleteAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("delete-checkpoint")).Returns(Task.CompletedTask);
 
@@ -45,7 +45,7 @@ public class ServerTaskControlServiceCancelTests
     [Fact]
     public async Task CancelExecuting_LeavesTheAgentScriptToTheRunningPipeline()
     {
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Executing });
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Executing });
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -56,7 +56,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task ForceCancelStuck_CancelsTheInFlightAgentScripts_BeforeDeletingTheCheckpoint()
     {
         var order = new List<string>();
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Cancelling, LastModifiedDate = DateTimeOffset.UtcNow.AddMinutes(-5) });
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Cancelling, LastModifiedDate = DateTimeOffset.UtcNow.AddMinutes(-5) });
         _scriptCanceller.Setup(c => c.CancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).Returns(Task.CompletedTask);
         _checkpointService.Setup(c => c.DeleteAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("delete-checkpoint")).Returns(Task.CompletedTask);
 
@@ -69,7 +69,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task CancelPaused_WithoutACanceller_StillCancelsAndDeletesTheCheckpoint()
     {
         var sut = new ServerTaskControlService(_dataProvider.Object, _serverTaskService.Object, _registry.Object, _interruptionService.Object, _checkpointService.Object, _jobClient.Object);
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Paused });
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Paused });
 
         await sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -80,7 +80,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task CancelExecuting_TransitionsToCancelling()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Executing };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -91,7 +91,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task CancelExecuting_SignalsCancellationRegistry()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Executing };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -102,7 +102,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task CancelExecuting_WithJobId_DeletesHangfireJob()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Executing, JobId = "hangfire-job-1" };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -113,7 +113,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task CancelExecuting_WithoutJobId_DoesNotDeleteJob()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Executing, JobId = null };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -124,7 +124,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task CancelPaused_TransitionsDirectlyToCancelled()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -136,7 +136,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task CancelPending_TransitionsDirectlyToCancelled()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Pending, JobId = "job-1" };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -148,7 +148,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task CancelAlreadyCancelling_IsIdempotent()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Cancelling };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -165,7 +165,7 @@ public class ServerTaskControlServiceCancelTests
     public async Task ImportedTask_Throws409Exception(string state)
     {
         var task = new ServerTaskEntity { Id = 1, State = state, JobId = "job-1" };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
         _dataProvider.Setup(d => d.IsImportedAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var ex = await Should.ThrowAsync<ImportedServerTaskReadOnlyException>(() => _sut.CancelTaskAsync(1, CancellationToken.None));
@@ -175,5 +175,53 @@ public class ServerTaskControlServiceCancelTests
         _registry.Verify(r => r.TryCancel(It.IsAny<int>()), Times.Never);
         _jobClient.Verify(j => j.DeleteJob(It.IsAny<string>()), Times.Never);
         _interruptionService.Verify(i => i.CancelPendingInterruptionsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Cancel_WhenSpaceFilteredOut_ThrowsNotFoundBeforeImportedCheck()
+    {
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), 5))
+            .ReturnsAsync((ServerTaskEntity)null);
+
+        await Should.ThrowAsync<ServerTaskNotFoundException>(() => _sut.CancelTaskAsync(1, CancellationToken.None, 5));
+
+        _dataProvider.Verify(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), 5), Times.Once);
+        _dataProvider.Verify(d => d.IsImportedAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ForceCancel_WhenSpaceFilteredOut_ThrowsNotFoundBeforeImportedCheck()
+    {
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), 5))
+            .ReturnsAsync((ServerTaskEntity)null);
+
+        await Should.ThrowAsync<ServerTaskNotFoundException>(() => _sut.ForceCancelStuckTaskAsync(1, CancellationToken.None, 5));
+
+        _dataProvider.Verify(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), 5), Times.Once);
+        _dataProvider.Verify(d => d.IsImportedAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ForceCancel_WithinGracePeriod_ThrowsForceCancelNotReady()
+    {
+        var task = new ServerTaskEntity
+        {
+            Id = 1,
+            State = TaskState.Cancelling,
+            LastModifiedDate = DateTimeOffset.UtcNow
+        };
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
+
+        var exception = await Should.ThrowAsync<ServerTaskForceCancelNotReadyException>(
+            () => _sut.ForceCancelStuckTaskAsync(1));
+
+        exception.TaskId.ShouldBe(1);
+        exception.Remaining.ShouldBeGreaterThan(TimeSpan.Zero);
+        exception.Remaining.ShouldBeLessThanOrEqualTo(ServerTaskControlService.ForceCancelStuckGracePeriod);
+        _serverTaskService.Verify(s => s.TransitionStateAsync(
+            It.IsAny<int>(),
+            It.IsAny<string>(),
+            It.IsAny<string>(),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 }

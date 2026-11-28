@@ -51,7 +51,7 @@ public class DeploymentPipelineRunnerExternalCancelTests
     [Fact]
     public async Task ExternalTokenFires_WhenTheRowCannotBeRead_StaysAShutdownPause()
     {
-        _taskDataProvider.SetupSequence(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>()))
+        _taskDataProvider.SetupSequence(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Executing })
             .ThrowsAsync(new InvalidOperationException("db down"));
         using var external = new CancellationTokenSource();
@@ -68,7 +68,7 @@ public class DeploymentPipelineRunnerExternalCancelTests
     {
         var read = new TaskCompletionSource<ServerTaskEntity>(TaskCreationOptions.RunContinuationsAsynchronously);
         var readsStarted = 0;
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>()))
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null))
             .Returns(() => Interlocked.Increment(ref readsStarted) == 1 ? Task.FromResult(new ServerTaskEntity { Id = 1, State = TaskState.Executing }) : read.Task);
         using var external = new CancellationTokenSource();
         var cancelReturned = false;
@@ -87,7 +87,7 @@ public class DeploymentPipelineRunnerExternalCancelTests
     }
 
     private void SetRowState(string state)
-        => _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 1, State = state });
+        => _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskEntity { Id = 1, State = state });
 
     private DeploymentPipelineRunner Runner(IDeploymentPipelinePhase phase)
         => new([phase], _lifecycle.Object, _completion.Object, new TaskCancellationRegistry(), _taskDataProvider.Object, Mock.Of<ISquidBackgroundJobClient>());

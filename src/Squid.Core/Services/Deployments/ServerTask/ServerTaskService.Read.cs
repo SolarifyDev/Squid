@@ -4,20 +4,28 @@ namespace Squid.Core.Services.Deployments.ServerTask;
 
 public partial class ServerTaskService
 {
-    public async Task<ServerTaskSummaryDto> GetTaskAsync(int taskId, CancellationToken ct = default)
+    private async Task<Persistence.Entities.Deployments.ServerTask> GetVisibleTaskAsync(int taskId, CancellationToken ct, int? spaceId)
     {
-        var task = await _serverTaskDataProvider.GetServerTaskByIdAsync(taskId, ct).ConfigureAwait(false);
-        
+        var task = await _serverTaskDataProvider.GetServerTaskByIdAsync(taskId, ct, spaceId).ConfigureAwait(false);
+
+        if (task == null)
+            throw new Exceptions.ServerTaskNotFoundException(taskId);
+
+        return task;
+    }
+
+    public async Task<ServerTaskSummaryDto> GetTaskAsync(int taskId, CancellationToken ct = default, int? spaceId = null)
+    {
+        var task = await GetVisibleTaskAsync(taskId, ct, spaceId).ConfigureAwait(false);
+
         return MapTask(task);
     }
 
-    public async Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default)
+    public async Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default, int? spaceId = null)
     {
         _ = verbose;
 
-        var task = await _serverTaskDataProvider.GetServerTaskByIdAsync(taskId, ct).ConfigureAwait(false);
-        
-        if (task == null) return null;
+        var task = await GetVisibleTaskAsync(taskId, ct, spaceId).ConfigureAwait(false);
 
         var tailPerNode = NormalizeTail(tail);
         var flatNodes = await _activityLogDataProvider.GetTreeByTaskIdAsync(taskId, ct).ConfigureAwait(false);
@@ -57,8 +65,10 @@ public partial class ServerTaskService
         return dto;
     }
 
-    public async Task<ServerTaskLogPageDto> GetTaskLogsAsync(int taskId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default)
+    public async Task<ServerTaskLogPageDto> GetTaskLogsAsync(int taskId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default, int? spaceId = null)
     {
+        await GetVisibleTaskAsync(taskId, ct, spaceId).ConfigureAwait(false);
+
         var pageSize = NormalizePageSize(take);
         
         var logs = await _serverTaskLogDataProvider
@@ -67,8 +77,10 @@ public partial class ServerTaskService
         return BuildLogPage(logs, pageSize);
     }
 
-    public async Task<ServerTaskLogPageDto> GetTaskNodeLogsAsync(int taskId, long nodeId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default)
+    public async Task<ServerTaskLogPageDto> GetTaskNodeLogsAsync(int taskId, long nodeId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default, int? spaceId = null)
     {
+        await GetVisibleTaskAsync(taskId, ct, spaceId).ConfigureAwait(false);
+
         var pageSize = NormalizePageSize(take);
         
         var logs = await _serverTaskLogDataProvider
@@ -77,12 +89,12 @@ public partial class ServerTaskService
         return BuildLogPage(logs, pageSize);
     }
 
-    public async Task<(int TotalCount, List<ServerTaskSummaryDto> Items)> GetTaskListAsync(int projectId, string state = null, int pageIndex = 1, int pageSize = 30, CancellationToken ct = default)
+    public async Task<(int TotalCount, List<ServerTaskSummaryDto> Items)> GetTaskListAsync(int projectId, string state = null, int pageIndex = 1, int pageSize = 30, CancellationToken ct = default, int? spaceId = null)
     {
         var skip = (Math.Max(pageIndex, 1) - 1) * pageSize;
 
         var (totalCount, tasks) = await _serverTaskDataProvider
-            .GetServerTasksByProjectAsync(projectId, state, skip, pageSize, ct).ConfigureAwait(false);
+            .GetServerTasksByProjectAsync(projectId, state, skip, pageSize, ct, spaceId).ConfigureAwait(false);
 
         return (totalCount, tasks.Select(MapTask).ToList());
     }

@@ -112,7 +112,7 @@ public sealed class DeploymentCompletionHandlerSkipLogTests
     private static async Task InvokeWithCurrentStateAsync(PauseKind kind, string currentState)
     {
         var serverTaskService = new Mock<IServerTaskService>();
-        serverTaskService.Setup(s => s.GetTaskAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        serverTaskService.Setup(s => s.GetTaskAsync(It.IsAny<int>(), It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = currentState });
 
         var genericDataProvider = new Mock<IGenericDataProvider>();

@@ -41,7 +41,7 @@ public class ServerTaskControlServiceResumeTests
     public async Task Resume_PausedNoPendingInterruptions_EnqueuesProcessAsync()
     {
         var task = new ServerTaskEntity { Id = 7, State = TaskState.Paused, HasPendingInterruptions = false };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
         _jobClient.Setup(AnyEnqueue()).Returns("resume-job-1");
 
         await _sut.ResumeTaskAsync(7, CancellationToken.None);
@@ -55,7 +55,7 @@ public class ServerTaskControlServiceResumeTests
         // The new Hangfire job id must be written back so a subsequent cancel can
         // delete the right job. Mirrors TryAutoResume's persistence.
         var task = new ServerTaskEntity { Id = 7, State = TaskState.Paused, HasPendingInterruptions = false };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
         _jobClient.Setup(AnyEnqueue()).Returns("resume-job-1");
 
         await _sut.ResumeTaskAsync(7, CancellationToken.None);
@@ -67,7 +67,7 @@ public class ServerTaskControlServiceResumeTests
     [Fact]
     public async Task Resume_NotFound_ThrowsNotFound()
     {
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(99, It.IsAny<CancellationToken>())).ReturnsAsync((ServerTaskEntity)null);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(99, It.IsAny<CancellationToken>(), null)).ReturnsAsync((ServerTaskEntity)null);
 
         await Should.ThrowAsync<ServerTaskNotFoundException>(() => _sut.ResumeTaskAsync(99, CancellationToken.None));
 
@@ -87,7 +87,7 @@ public class ServerTaskControlServiceResumeTests
         // Only a Paused task can be resumed (Paused→Executing is the lone valid
         // transition). Every other state is rejected up-front, never enqueued.
         var task = new ServerTaskEntity { Id = 7, State = state };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await Should.ThrowAsync<ServerTaskStateTransitionException>(() => _sut.ResumeTaskAsync(7, CancellationToken.None));
 
@@ -100,7 +100,7 @@ public class ServerTaskControlServiceResumeTests
         // A task paused for a guided-failure / manual-intervention prompt must be
         // resumed by SUBMITTING the interruption, not by a blind re-dispatch.
         var task = new ServerTaskEntity { Id = 7, State = TaskState.Paused, HasPendingInterruptions = true };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await Should.ThrowAsync<ServerTaskAwaitingInterruptionException>(() => _sut.ResumeTaskAsync(7, CancellationToken.None));
 
@@ -113,7 +113,7 @@ public class ServerTaskControlServiceResumeTests
         // Regression: ResumeTaskAsync + TryAutoResumeAsync now share EnqueueResumeAsync.
         // Prove the auto path still dispatches for an eligible paused task.
         var task = new ServerTaskEntity { Id = 7, State = TaskState.Paused, HasPendingInterruptions = false };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
         _jobClient.Setup(AnyEnqueue()).Returns("auto-job-1");
 
         await _sut.TryAutoResumeAsync(7, CancellationToken.None);
@@ -127,12 +127,25 @@ public class ServerTaskControlServiceResumeTests
     {
         // A paused imported task looks resumable, but resuming would run another server's deployment here.
         var task = new ServerTaskEntity { Id = 7, State = TaskState.Paused, HasPendingInterruptions = false };
-        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
         _dataProvider.Setup(d => d.IsImportedAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         await Should.ThrowAsync<ImportedServerTaskReadOnlyException>(() => _sut.ResumeTaskAsync(7, CancellationToken.None));
 
         _jobClient.Verify(AnyEnqueue(), Times.Never);
         _dataProvider.Verify(d => d.UpdateServerTaskStateAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Resume_WhenSpaceFilteredOut_ThrowsNotFoundBeforeImportedCheck()
+    {
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>(), 5))
+            .ReturnsAsync((ServerTaskEntity)null);
+
+        await Should.ThrowAsync<ServerTaskNotFoundException>(() => _sut.ResumeTaskAsync(7, CancellationToken.None, 5));
+
+        _dataProvider.Verify(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>(), 5), Times.Once);
+        _dataProvider.Verify(d => d.IsImportedAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _jobClient.Verify(AnyEnqueue(), Times.Never);
     }
 }

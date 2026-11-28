@@ -28,19 +28,19 @@ public interface IServerTaskService : IScopedDependency
 
     Task AddLogsAsync(int taskId, IReadOnlyCollection<ServerTaskLogWriteEntry> entries, CancellationToken ct = default);
 
-    Task<ServerTaskSummaryDto> GetTaskAsync(int taskId, CancellationToken ct = default);
+    Task<ServerTaskSummaryDto> GetTaskAsync(int taskId, CancellationToken ct = default, int? spaceId = null);
 
-    Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default);
+    Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default, int? spaceId = null);
 
-    Task<ServerTaskLogPageDto> GetTaskLogsAsync(int taskId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default);
+    Task<ServerTaskLogPageDto> GetTaskLogsAsync(int taskId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default, int? spaceId = null);
 
-    Task<ServerTaskLogPageDto> GetTaskNodeLogsAsync(int taskId, long nodeId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default);
+    Task<ServerTaskLogPageDto> GetTaskNodeLogsAsync(int taskId, long nodeId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default, int? spaceId = null);
 
     Task SetHasPendingInterruptionsAsync(int serverTaskId, bool hasPending, CancellationToken ct = default);
 
     Task<bool> IsImportedAsync(int serverTaskId, CancellationToken ct = default);
 
-    Task<(int TotalCount, List<ServerTaskSummaryDto> Items)> GetTaskListAsync(int projectId, string state = null, int pageIndex = 1, int pageSize = 30, CancellationToken ct = default);
+    Task<(int TotalCount, List<ServerTaskSummaryDto> Items)> GetTaskListAsync(int projectId, string state = null, int pageIndex = 1, int pageSize = 30, CancellationToken ct = default, int? spaceId = null);
 }
 
 public class ServerTaskLogWriteEntry

@@ -29,7 +29,7 @@ public class ServerTaskControlServiceTests
     public async Task CancelTask_Pending_TransitionsToCancelledAndDeletesJob()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Pending, JobId = "hangfire-123" };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1);
 
@@ -41,7 +41,7 @@ public class ServerTaskControlServiceTests
     public async Task CancelTask_Executing_TransitionsToCancellingAndSignalsCts()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Executing };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1);
 
@@ -53,7 +53,7 @@ public class ServerTaskControlServiceTests
     public async Task CancelTask_Paused_TransitionsToCancelledAndCleansUp()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1);
 
@@ -66,7 +66,7 @@ public class ServerTaskControlServiceTests
     public async Task CancelTask_Terminal_ThrowsStateTransitionException()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Success };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await Should.ThrowAsync<ServerTaskStateTransitionException>(() => _sut.CancelTaskAsync(1));
     }
@@ -75,7 +75,7 @@ public class ServerTaskControlServiceTests
     public async Task CancelTask_Cancelling_IsIdempotent()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Cancelling };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.CancelTaskAsync(1);
 
@@ -92,7 +92,7 @@ public class ServerTaskControlServiceTests
             LastModifiedDate = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(1),
             JobId = "stuck-job"
         };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.ForceCancelStuckTaskAsync(1);
 
@@ -111,7 +111,7 @@ public class ServerTaskControlServiceTests
             State = TaskState.Cancelling,
             LastModifiedDate = DateTimeOffset.UtcNow
         };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await Should.ThrowAsync<InvalidOperationException>(() => _sut.ForceCancelStuckTaskAsync(1));
 
@@ -122,7 +122,7 @@ public class ServerTaskControlServiceTests
     public async Task ForceCancelStuckTask_NonCancelling_IsRejected()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Executing };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await Should.ThrowAsync<ServerTaskStateTransitionException>(() => _sut.ForceCancelStuckTaskAsync(1));
 
@@ -133,7 +133,7 @@ public class ServerTaskControlServiceTests
     public async Task TryAutoResume_PausedAndNoPending_Enqueues()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused, HasPendingInterruptions = false };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
         _jobClient.Setup(j => j.Enqueue(It.IsAny<System.Linq.Expressions.Expression<System.Func<IDeploymentTaskExecutor, System.Threading.Tasks.Task>>>(), It.IsAny<string>())).Returns("new-job");
 
         await _sut.TryAutoResumeAsync(1);
@@ -145,7 +145,7 @@ public class ServerTaskControlServiceTests
     public async Task TryAutoResume_NotPaused_NoOp()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Executing };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.TryAutoResumeAsync(1);
 
@@ -156,7 +156,7 @@ public class ServerTaskControlServiceTests
     public async Task TryAutoResume_PausedWithPendingInterruptions_NoOp()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused, HasPendingInterruptions = true };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
 
         await _sut.TryAutoResumeAsync(1);
 
@@ -168,7 +168,7 @@ public class ServerTaskControlServiceTests
     {
         // An imported task stored as Cancelling (R8) is past any grace period, yet force-cancel must still refuse it.
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Cancelling, LastModifiedDate = DateTimeOffset.UtcNow.AddHours(-1), JobId = "job-1" };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
         _taskDataProvider.Setup(p => p.IsImportedAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         await Should.ThrowAsync<ImportedServerTaskReadOnlyException>(() => _sut.ForceCancelStuckTaskAsync(1));
@@ -184,7 +184,7 @@ public class ServerTaskControlServiceTests
     {
         // The opportunistic auto-resume keeps its silent no-op contract: an imported paused task is simply not resumed.
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused, HasPendingInterruptions = false };
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(task);
         _taskDataProvider.Setup(p => p.IsImportedAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         await Should.NotThrowAsync(() => _sut.TryAutoResumeAsync(1));

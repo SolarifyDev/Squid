@@ -20,6 +20,6 @@ public class CancelServerTaskCommandHandlerTests
         var result = await handler.Handle(context.Object, CancellationToken.None);
 
         result.ShouldNotBeNull();
-        controlService.Verify(s => s.CancelTaskAsync(42, It.IsAny<CancellationToken>()), Times.Once);
+        controlService.Verify(s => s.CancelTaskAsync(42, It.IsAny<CancellationToken>(), null), Times.Once);
     }
 }

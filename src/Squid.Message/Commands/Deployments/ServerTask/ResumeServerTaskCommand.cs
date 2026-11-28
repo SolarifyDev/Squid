@@ -5,8 +5,10 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ServerTask;
 
 [RequiresPermission(Permission.TaskCreate)]
-public class ResumeServerTaskCommand : ICommand
+public class ResumeServerTaskCommand : ICommand, ISpaceScoped
 {
+    public int? SpaceId { get; set; }
+
     public int TaskId { get; set; }
 }
 

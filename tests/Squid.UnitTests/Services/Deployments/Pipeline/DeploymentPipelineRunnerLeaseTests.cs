@@ -90,7 +90,7 @@ public class DeploymentPipelineRunnerLeaseTests
     [Fact]
     public async Task NoLease_ForATaskThatIsAlreadyResolved()
     {
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 42, State = TaskState.Success });
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(42, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskEntity { Id = 42, State = TaskState.Success });
 
         await Runner(Phase((_, _) => { })).ProcessAsync(42, CancellationToken.None);
 
@@ -100,7 +100,7 @@ public class DeploymentPipelineRunnerLeaseTests
     [Fact]
     public async Task NoLease_ForATaskWaitingForItsSlot()
     {
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 42, State = TaskState.Pending, ConcurrencyTag = "deploy:env-1" });
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(42, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskEntity { Id = 42, State = TaskState.Pending, ConcurrencyTag = "deploy:env-1" });
         _taskDataProvider.Setup(p => p.HasActiveTaskWithTagAsync("deploy:env-1", 42, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         await Runner(Phase((_, _) => { })).ProcessAsync(42, CancellationToken.None);

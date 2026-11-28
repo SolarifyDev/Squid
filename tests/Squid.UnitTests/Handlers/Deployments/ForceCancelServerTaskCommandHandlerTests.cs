@@ -19,6 +19,6 @@ public class ForceCancelServerTaskCommandHandlerTests
         var result = await handler.Handle(context.Object, CancellationToken.None);
 
         result.ShouldNotBeNull();
-        controlService.Verify(s => s.ForceCancelStuckTaskAsync(42, It.IsAny<CancellationToken>()), Times.Once);
+        controlService.Verify(s => s.ForceCancelStuckTaskAsync(42, It.IsAny<CancellationToken>(), null), Times.Once);
     }
 }

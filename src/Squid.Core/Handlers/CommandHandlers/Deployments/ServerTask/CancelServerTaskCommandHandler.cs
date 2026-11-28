@@ -7,7 +7,9 @@ public class CancelServerTaskCommandHandler(IServerTaskControlService controlSer
 {
     public async Task<CancelServerTaskResponse> Handle(IReceiveContext<CancelServerTaskCommand> context, CancellationToken cancellationToken)
     {
-        await controlService.CancelTaskAsync(context.Message.TaskId, cancellationToken).ConfigureAwait(false);
+        await controlService
+            .CancelTaskAsync(context.Message.TaskId, cancellationToken, spaceId: context.Message.SpaceId)
+            .ConfigureAwait(false);
 
         return new CancelServerTaskResponse();
     }

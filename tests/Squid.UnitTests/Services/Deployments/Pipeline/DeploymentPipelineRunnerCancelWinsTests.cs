@@ -49,7 +49,7 @@ public class DeploymentPipelineRunnerCancelWinsTests
     [Fact]
     public async Task AnErrorEndingTheRun_WhenTheRowCannotBeRead_StillFails()
     {
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("db down"));
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null)).ThrowsAsync(new InvalidOperationException("db down"));
 
         await Should.ThrowAsync<Exception>(() => Runner(Throwing(new InvalidOperationException("boom"))).ProcessAsync(1, CancellationToken.None));
 
@@ -64,7 +64,7 @@ public class DeploymentPipelineRunnerCancelWinsTests
     ];
 
     private void SetRowState(string state)
-        => _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 1, State = state });
+        => _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskEntity { Id = 1, State = state });
 
     private DeploymentPipelineRunner Runner(IDeploymentPipelinePhase phase)
         => new([phase], _lifecycle.Object, _completion.Object, new TaskCancellationRegistry(), _taskDataProvider.Object, Mock.Of<ISquidBackgroundJobClient>());

@@ -6,8 +6,10 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.ServerTask;
 
 [RequiresPermission(Permission.TaskView)]
-public class GetServerTaskListRequest : IPaginatedRequest
+public class GetServerTaskListRequest : IPaginatedRequest, ISpaceScoped
 {
+    public int? SpaceId { get; set; }
+
     public int ProjectId { get; set; }
 
     public string State { get; set; }

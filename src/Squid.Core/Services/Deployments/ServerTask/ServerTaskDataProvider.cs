@@ -29,9 +29,9 @@ public interface IServerTaskDataProvider : IScopedDependency
 
     Task<List<Persistence.Entities.Deployments.ServerTask>> GetAllServerTasksAsync(CancellationToken cancellationToken = default);
 
-    Task<Persistence.Entities.Deployments.ServerTask> GetServerTaskByIdAsync(int taskId, CancellationToken cancellationToken = default);
+    Task<Persistence.Entities.Deployments.ServerTask> GetServerTaskByIdAsync(int taskId, CancellationToken cancellationToken = default, int? spaceId = null);
 
-    Task<Persistence.Entities.Deployments.ServerTask> GetServerTaskByIdNoTrackingAsync(int taskId, CancellationToken cancellationToken = default);
+    Task<Persistence.Entities.Deployments.ServerTask> GetServerTaskByIdNoTrackingAsync(int taskId, CancellationToken cancellationToken = default, int? spaceId = null);
 
     Task SetHasPendingInterruptionsAsync(int taskId, bool hasPending, CancellationToken cancellationToken = default);
 
@@ -44,7 +44,7 @@ public interface IServerTaskDataProvider : IScopedDependency
     /// <summary>A cheap existence probe (no entity load) for "a user asked this running task to cancel" — the row is <c>Cancelling</c>.</summary>
     Task<bool> IsCancelRequestedAsync(int serverTaskId, CancellationToken cancellationToken = default);
 
-    Task<(int TotalCount, List<Persistence.Entities.Deployments.ServerTask> Items)> GetServerTasksByProjectAsync(int projectId, string state, int skip, int take, CancellationToken cancellationToken = default);
+    Task<(int TotalCount, List<Persistence.Entities.Deployments.ServerTask> Items)> GetServerTasksByProjectAsync(int projectId, string state, int skip, int take, CancellationToken cancellationToken = default, int? spaceId = null);
 }
 
 public class ServerTaskDataProvider : IServerTaskDataProvider
@@ -270,15 +270,24 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
             .ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<Persistence.Entities.Deployments.ServerTask> GetServerTaskByIdAsync(int taskId, CancellationToken cancellationToken = default)
+    public async Task<Persistence.Entities.Deployments.ServerTask> GetServerTaskByIdAsync(int taskId, CancellationToken cancellationToken = default, int? spaceId = null)
     {
-        return await _repository.GetByIdAsync<Persistence.Entities.Deployments.ServerTask>(taskId, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var query = _repository.Query<Persistence.Entities.Deployments.ServerTask>(t => t.Id == taskId);
+
+        if (spaceId.HasValue)
+            query = query.Where(t => t.SpaceId == spaceId.Value);
+
+        return await query.FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<Persistence.Entities.Deployments.ServerTask> GetServerTaskByIdNoTrackingAsync(int taskId, CancellationToken cancellationToken = default)
+    public async Task<Persistence.Entities.Deployments.ServerTask> GetServerTaskByIdNoTrackingAsync(int taskId, CancellationToken cancellationToken = default, int? spaceId = null)
     {
-        return await _repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>(t => t.Id == taskId)
-            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var query = _repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>(t => t.Id == taskId);
+
+        if (spaceId.HasValue)
+            query = query.Where(t => t.SpaceId == spaceId.Value);
+
+        return await query.FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> IsCancelRequestedAsync(int serverTaskId, CancellationToken cancellationToken = default)
@@ -321,9 +330,12 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
             cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<(int TotalCount, List<Persistence.Entities.Deployments.ServerTask> Items)> GetServerTasksByProjectAsync(int projectId, string state, int skip, int take, CancellationToken cancellationToken = default)
+    public async Task<(int TotalCount, List<Persistence.Entities.Deployments.ServerTask> Items)> GetServerTasksByProjectAsync(int projectId, string state, int skip, int take, CancellationToken cancellationToken = default, int? spaceId = null)
     {
         var query = _repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>(t => t.ProjectId == projectId);
+
+        if (spaceId.HasValue)
+            query = query.Where(t => t.SpaceId == spaceId.Value);
 
         if (!string.IsNullOrEmpty(state))
             query = query.Where(t => t.State == state);

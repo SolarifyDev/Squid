@@ -9,9 +9,9 @@ namespace Squid.Core.Services.Deployments.ServerTask;
 
 public interface IServerTaskControlService : IScopedDependency
 {
-    Task CancelTaskAsync(int serverTaskId, CancellationToken ct = default);
-    Task ForceCancelStuckTaskAsync(int serverTaskId, CancellationToken ct = default);
-    Task ResumeTaskAsync(int serverTaskId, CancellationToken ct = default);
+    Task CancelTaskAsync(int serverTaskId, CancellationToken ct = default, int? spaceId = null);
+    Task ForceCancelStuckTaskAsync(int serverTaskId, CancellationToken ct = default, int? spaceId = null);
+    Task ResumeTaskAsync(int serverTaskId, CancellationToken ct = default, int? spaceId = null);
     Task TryAutoResumeAsync(int serverTaskId, CancellationToken ct = default);
 }
 
@@ -26,14 +26,14 @@ public class ServerTaskControlService(
 {
     internal static readonly TimeSpan ForceCancelStuckGracePeriod = TimeSpan.FromSeconds(60);
 
-    public async Task CancelTaskAsync(int serverTaskId, CancellationToken ct = default)
+    public async Task CancelTaskAsync(int serverTaskId, CancellationToken ct = default, int? spaceId = null)
     {
-        await EnsureNotImportedAsync(serverTaskId, ct).ConfigureAwait(false);
-
-        var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct).ConfigureAwait(false);
+        var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct, spaceId).ConfigureAwait(false);
 
         if (task == null)
             throw new ServerTaskNotFoundException(serverTaskId);
+
+        await EnsureNotImportedAsync(serverTaskId, ct).ConfigureAwait(false);
 
         if (TaskState.IsTerminal(task.State))
             throw new ServerTaskStateTransitionException(task.State, TaskState.Cancelled);
@@ -66,23 +66,21 @@ public class ServerTaskControlService(
     /// Cancelling is eligible, and only after the grace period so ordinary cancellation can
     /// finish first.
     /// </summary>
-    public async Task ForceCancelStuckTaskAsync(int serverTaskId, CancellationToken ct = default)
+    public async Task ForceCancelStuckTaskAsync(int serverTaskId, CancellationToken ct = default, int? spaceId = null)
     {
-        await EnsureNotImportedAsync(serverTaskId, ct).ConfigureAwait(false);
-
-        var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct).ConfigureAwait(false);
+        var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct, spaceId).ConfigureAwait(false);
 
         if (task == null)
             throw new ServerTaskNotFoundException(serverTaskId);
+
+        await EnsureNotImportedAsync(serverTaskId, ct).ConfigureAwait(false);
 
         if (!string.Equals(task.State, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase))
             throw new ServerTaskStateTransitionException(task.State, TaskState.Cancelled);
 
         var age = DateTimeOffset.UtcNow - task.LastModifiedDate;
         if (age < ForceCancelStuckGracePeriod)
-            throw new InvalidOperationException(
-                $"Task {serverTaskId} has been Cancelling for only {Math.Max(0, (int)age.TotalSeconds)}s; " +
-                $"wait at least {ForceCancelStuckGracePeriod.TotalSeconds:F0}s before forcing completion.");
+            throw new ServerTaskForceCancelNotReadyException(serverTaskId, ForceCancelStuckGracePeriod - age);
 
         await serverTaskService.TransitionStateAsync(
             task.Id,
@@ -112,14 +110,14 @@ public class ServerTaskControlService(
     /// actionable error instead of a misleading 200. A task awaiting a manual
     /// interruption must be resumed by submitting that interruption — not here.
     /// </summary>
-    public async Task ResumeTaskAsync(int serverTaskId, CancellationToken ct = default)
+    public async Task ResumeTaskAsync(int serverTaskId, CancellationToken ct = default, int? spaceId = null)
     {
-        await EnsureNotImportedAsync(serverTaskId, ct).ConfigureAwait(false);
-
-        var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct).ConfigureAwait(false);
+        var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct, spaceId).ConfigureAwait(false);
 
         if (task == null)
             throw new ServerTaskNotFoundException(serverTaskId);
+
+        await EnsureNotImportedAsync(serverTaskId, ct).ConfigureAwait(false);
 
         if (!string.Equals(task.State, TaskState.Paused, StringComparison.OrdinalIgnoreCase))
             throw new ServerTaskStateTransitionException(task.State, TaskState.Executing);

@@ -135,7 +135,7 @@ public class DeploymentPipelineRunnerTests
     [InlineData(TaskState.Cancelling)]
     public async Task ImportedTask_AlreadyResolved(string state)
     {
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new Squid.Core.Persistence.Entities.Deployments.ServerTask { Id = 1, State = state, ConcurrencyTag = "deploy:env-5" });
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new Squid.Core.Persistence.Entities.Deployments.ServerTask { Id = 1, State = state, ConcurrencyTag = "deploy:env-5" });
         _taskDataProvider.Setup(p => p.IsImportedAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var lifecycle = new Mock<IDeploymentLifecycle>();

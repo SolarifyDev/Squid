@@ -16,7 +16,9 @@ public class GetServerTaskRequestHandler : IRequestHandler<GetServerTaskRequest,
     {
         return new GetServerTaskResponse
         {
-            Data = await _serverTaskService.GetTaskAsync(context.Message.TaskId, cancellationToken).ConfigureAwait(false)
+            Data = await _serverTaskService
+                .GetTaskAsync(context.Message.TaskId, cancellationToken, spaceId: context.Message.SpaceId)
+                .ConfigureAwait(false)
         };
     }
 }
@@ -35,7 +37,12 @@ public class GetServerTaskDetailsRequestHandler : IRequestHandler<GetServerTaskD
         return new GetServerTaskDetailsResponse
         {
             Data = await _serverTaskService
-                .GetTaskDetailsAsync(context.Message.TaskId, context.Message.Verbose, context.Message.Tail, cancellationToken)
+                .GetTaskDetailsAsync(
+                    context.Message.TaskId,
+                    context.Message.Verbose,
+                    context.Message.Tail,
+                    cancellationToken,
+                    spaceId: context.Message.SpaceId)
                 .ConfigureAwait(false)
         };
     }
@@ -55,7 +62,12 @@ public class GetServerTaskLogsRequestHandler : IRequestHandler<GetServerTaskLogs
         return new GetServerTaskLogsResponse
         {
             Data = await _serverTaskService
-                .GetTaskLogsAsync(context.Message.TaskId, context.Message.AfterSequenceNumber, context.Message.Take, cancellationToken)
+                .GetTaskLogsAsync(
+                    context.Message.TaskId,
+                    context.Message.AfterSequenceNumber,
+                    context.Message.Take,
+                    cancellationToken,
+                    spaceId: context.Message.SpaceId)
                 .ConfigureAwait(false)
         };
     }
@@ -75,7 +87,13 @@ public class GetServerTaskNodeLogsRequestHandler : IRequestHandler<GetServerTask
         return new GetServerTaskNodeLogsResponse
         {
             Data = await _serverTaskService
-                .GetTaskNodeLogsAsync(context.Message.TaskId, context.Message.NodeId, context.Message.AfterSequenceNumber, context.Message.Take, cancellationToken)
+                .GetTaskNodeLogsAsync(
+                    context.Message.TaskId,
+                    context.Message.NodeId,
+                    context.Message.AfterSequenceNumber,
+                    context.Message.Take,
+                    cancellationToken,
+                    spaceId: context.Message.SpaceId)
                 .ConfigureAwait(false)
         };
     }
@@ -95,7 +113,13 @@ public class GetServerTaskListRequestHandler : IRequestHandler<GetServerTaskList
         var msg = context.Message;
 
         var (totalCount, items) = await _serverTaskService
-            .GetTaskListAsync(msg.ProjectId, msg.State, msg.PageIndex, msg.PageSize, cancellationToken)
+            .GetTaskListAsync(
+                msg.ProjectId,
+                msg.State,
+                msg.PageIndex,
+                msg.PageSize,
+                cancellationToken,
+                spaceId: msg.SpaceId)
             .ConfigureAwait(false);
 
         return new GetServerTaskListResponse

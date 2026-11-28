@@ -134,7 +134,7 @@ public class DeploymentPipelineRunnerCancellationTests
         // Shutdown already signalled when the job is picked up (e.g. the first DB read observes it).
         using var externalCts = new CancellationTokenSource();
         externalCts.Cancel();
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException());
+        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>(), null)).ThrowsAsync(new OperationCanceledException());
         var phase = new Mock<IDeploymentPipelinePhase>();
         phase.Setup(p => p.Order).Returns(1);
         var runner = CreateRunner(phase.Object);

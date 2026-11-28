@@ -41,7 +41,7 @@ public class DeploymentCompletionHandlerTests
     public async Task OnFailure_TransitionsFromCurrentStateToFailed(string currentState)
     {
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = currentState });
 
         await _sut.OnFailureAsync(ctx, new Exception("test error"), CancellationToken.None);
@@ -53,7 +53,7 @@ public class DeploymentCompletionHandlerTests
     public async Task OnFailure_RecordsCompletionAsFailed()
     {
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Executing });
 
         await _sut.OnFailureAsync(ctx, new Exception("test error"), CancellationToken.None);
@@ -65,7 +65,7 @@ public class DeploymentCompletionHandlerTests
     public async Task OnFailure_CleansUpCheckpoint()
     {
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Executing });
 
         await _sut.OnFailureAsync(ctx, new Exception("test error"), CancellationToken.None);
@@ -131,7 +131,7 @@ public class DeploymentCompletionHandlerTests
         // immediately before throwing DeploymentSuspendedException. Paused → Paused is not a
         // legal edge, so re-writing it here would throw for them.
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Paused });
 
         await _sut.OnPausedAsync(ctx, CancellationToken.None);
@@ -150,7 +150,7 @@ public class DeploymentCompletionHandlerTests
         // cancel (Cancelling) must win rather than be overwritten by a pause, and a terminal task
         // has already recorded its outcome. Transitioning blindly would throw.
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = currentState });
 
         await Should.NotThrowAsync(() => _sut.OnPausedAsync(ctx, CancellationToken.None));
@@ -185,7 +185,7 @@ public class DeploymentCompletionHandlerTests
         // handler cannot free it, and nothing else does today (see PauseIfStillExecutingAsync).
         // The Times.Never below is the whole claim: no illegal transition is attempted.
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Cancelling });
 
         await Should.NotThrowAsync(() => InvokePauseAsync(outcome, ctx),
@@ -207,7 +207,7 @@ public class DeploymentCompletionHandlerTests
     public async Task AnyPauseOutcome_NotExecuting_LeavesTheStateAlone(PauseOutcome outcome, string currentState)
     {
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = currentState });
 
         await Should.NotThrowAsync(() => InvokePauseAsync(outcome, ctx));
@@ -223,7 +223,7 @@ public class DeploymentCompletionHandlerTests
     {
         // The positive half: guarding must not stop the pause happening on the normal path.
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Executing });
 
         await InvokePauseAsync(outcome, ctx);
@@ -240,7 +240,7 @@ public class DeploymentCompletionHandlerTests
         // non-Paused task, cancel only reaches Cancelling, and the row keeps occupying the
         // environment's concurrency slot — blocking every other deployment to that environment.
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Executing });
 
         await _sut.OnPausedAsync(ctx, CancellationToken.None);
@@ -277,7 +277,7 @@ public class DeploymentCompletionHandlerTests
     public async Task OnTimedOut_TransitionsExecutingToPaused()
     {
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Executing });
 
         await _sut.OnTimedOutAsync(ctx, new Exception("timed out"), CancellationToken.None);
@@ -292,7 +292,7 @@ public class DeploymentCompletionHandlerTests
         // (as OnFailure does) would make the timed-out deployment unrecoverable —
         // exactly the regression this feature fixes.
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Executing });
 
         await _sut.OnTimedOutAsync(ctx, new Exception("timed out"), CancellationToken.None);
@@ -304,7 +304,7 @@ public class DeploymentCompletionHandlerTests
     public async Task OnTimedOut_DoesNotRecordCompletion()
     {
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Executing });
 
         await _sut.OnTimedOutAsync(ctx, new Exception("timed out"), CancellationToken.None);
@@ -318,7 +318,7 @@ public class DeploymentCompletionHandlerTests
         // Auto-deploy chaining only happens on a genuine success. A paused/timed-out
         // deployment hasn't produced a result, so nothing downstream should fire.
         var ctx = CreateContext();
-        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>(), null))
             .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Executing });
 
         await _sut.OnTimedOutAsync(ctx, new Exception("timed out"), CancellationToken.None);
@@ -332,7 +332,7 @@ public class DeploymentCompletionHandlerTests
 
     private void TaskIsNowLeasedToAnotherRun(string state)
     {
-        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = state });
+        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = state });
         _serverTaskService.Setup(s => s.TransitionStateAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Squid.Core.Services.Deployments.ServerTask.Exceptions.ServerTaskLeaseNotHeldException(1, "this-run", "the-new-run"));
     }
@@ -409,7 +409,7 @@ public class DeploymentCompletionHandlerTests
     public async Task WhenTheRunStillOwnsTheLease_TheCompletionRecordIsWrittenAfterTheStateWrite(CompletionOutcome outcome)
     {
         var order = new List<string>();
-        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = TaskState.Executing });
+        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = TaskState.Executing });
         _serverTaskService.Setup(s => s.TransitionStateAsync(1, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback(() => order.Add("transition")).Returns(Task.CompletedTask);
         _completionDataProvider.Setup(c => c.AddDeploymentCompletionAsync(It.IsAny<DeploymentCompletion>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Callback(() => order.Add("record")).Returns(Task.CompletedTask);
 
@@ -428,7 +428,7 @@ public class DeploymentCompletionHandlerTests
     {
         var inTransaction = false;
         var recordedInside = false;
-        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = TaskState.Executing });
+        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = TaskState.Executing });
         _genericDataProvider.Setup(g => g.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
             .Returns<Func<CancellationToken, Task>, CancellationToken>(async (action, ct) => { inTransaction = true; try { await action(ct); } finally { inTransaction = false; } });
         _completionDataProvider.Setup(c => c.AddDeploymentCompletionAsync(It.IsAny<DeploymentCompletion>(), false, It.IsAny<CancellationToken>())).Callback(() => recordedInside = inTransaction).Returns(Task.CompletedTask);
@@ -446,7 +446,7 @@ public class DeploymentCompletionHandlerTests
     [InlineData(CompletionOutcome.Cancelled)]
     public async Task WhenTheRecordInsertFails_TheExceptionPropagates_TheEntityIsDetached_AndNothingRunsAfter(CompletionOutcome outcome)
     {
-        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = TaskState.Executing });
+        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = TaskState.Executing });
         _completionDataProvider.Setup(c => c.AddDeploymentCompletionAsync(It.IsAny<DeploymentCompletion>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("db blip"));
 
         await Should.ThrowAsync<InvalidOperationException>(() => Drive(_sut, outcome, CreateContext()));
@@ -462,7 +462,7 @@ public class DeploymentCompletionHandlerTests
     [InlineData(CompletionOutcome.Cancelled)]
     public async Task WhenTheTransactionFailsAfterTheRecordWasAdded_TheTrackedEntityIsDetached(CompletionOutcome outcome)
     {
-        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = TaskState.Executing });
+        _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>(), null)).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = TaskState.Executing });
         _genericDataProvider.Setup(g => g.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
             .Returns<Func<CancellationToken, Task>, CancellationToken>(async (action, ct) => { await action(ct); throw new InvalidOperationException("commit failed"); });
 
