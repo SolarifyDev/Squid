@@ -9,8 +9,8 @@ namespace Squid.Message.Requests.Deployments.ProjectGroup;
 public class GetProjectGroupsRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
-    public int PageIndex { get; set; }
-    public int PageSize { get; set; }
+    public int PageIndex { get; set; } = 1;
+    public int PageSize { get; set; } = 20;
 }
 
 public class GetProjectGroupsResponse : SquidResponse<GetProjectGroupsResponseData>
