@@ -1,4 +1,6 @@
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
+using Squid.Core.Services.Teams.Exceptions;
 using System.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -7,8 +9,11 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Squid.Api.Filters;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.OctopusImport.Rest;
+using Squid.Message.Enums;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
 using Squid.Message.Response;
@@ -19,7 +24,7 @@ namespace Squid.UnitTests.Filters;
 public class GlobalExceptionFilterTests
 {
     [Fact]
-    public void OnException_WhenOctopusImportSessionIsMissing_ReturnsNotFoundEnvelopeWithHttp200()
+    public void OnException_WhenOctopusImportSessionIsMissing_ReturnsNotFoundStatusAndEnvelope()
     {
         var exception = new OctopusImportSessionNotFoundException(Guid.NewGuid());
 
@@ -29,7 +34,7 @@ public class GlobalExceptionFilterTests
     }
 
     [Fact]
-    public void OnException_WhenOctopusImportStateTransitionIsInvalid_ReturnsConflictEnvelopeWithHttp200()
+    public void OnException_WhenOctopusImportStateTransitionIsInvalid_ReturnsConflictStatusAndEnvelope()
     {
         var exception = new OctopusImportSessionStateTransitionException(
             OctopusImportSessionState.Uploaded,
@@ -41,7 +46,7 @@ public class GlobalExceptionFilterTests
     }
 
     [Fact]
-    public void OnException_WhenOctopusImportUpdateIsConcurrent_ReturnsConflictEnvelopeWithHttp200()
+    public void OnException_WhenOctopusImportUpdateIsConcurrent_ReturnsConflictStatusAndEnvelope()
     {
         var exception = new OctopusImportSessionConcurrencyException(Guid.NewGuid());
 
@@ -71,6 +76,40 @@ public class GlobalExceptionFilterTests
         var context = Execute(exception);
 
         AssertEnvelope(context, expected, exception.Message);
+    }
+
+    public static IEnumerable<object[]> ErrorStatusMappings()
+    {
+        yield return [new ServerTaskNotFoundException(42), HttpStatusCode.NotFound];
+        yield return [new ServerTaskStateTransitionException("Executing", "Cancelled"), HttpStatusCode.Conflict];
+        yield return [new ServerTaskAwaitingInterruptionException(42), HttpStatusCode.Conflict];
+        yield return [new ServerTaskForceCancelNotReadyException(42, TimeSpan.FromSeconds(15)), HttpStatusCode.Conflict];
+        yield return [new TeamNotFoundException(7), HttpStatusCode.NotFound];
+        yield return [new TeamRuleConflictException("Cannot modify a built-in team"), HttpStatusCode.Conflict];
+        yield return [new CrossSpaceAccessDeniedException(3, 9), HttpStatusCode.Forbidden];
+        yield return [new InvalidOperationException("Unexpected failure"), HttpStatusCode.InternalServerError];
+    }
+
+    [Theory]
+    [MemberData(nameof(ErrorStatusMappings))]
+    public void OnException_MapsTheExceptionToItsRealHttpStatusAndMatchingBodyCode(Exception exception, HttpStatusCode expectedCode)
+    {
+        var context = Execute(exception);
+
+        AssertEnvelope(context, expectedCode, exception.Message);
+    }
+
+    [Fact]
+    public void OnException_WhenPermissionIsDenied_ReturnsForbiddenWithPermissionGuidance()
+    {
+        var exception = new PermissionDeniedException(Permission.MachineCreate, "The caller cannot create machines.");
+
+        var context = Execute(exception);
+
+        AssertStatus(context, HttpStatusCode.Forbidden);
+        var response = Response(context);
+        response.MissingPermission.ShouldBe(nameof(Permission.MachineCreate));
+        response.SuggestedRoles.ShouldBe(["Space Owner", "Environment Manager"]);
     }
 
     public static IEnumerable<object[]> ServerSourceFailures()
@@ -133,7 +172,7 @@ public class GlobalExceptionFilterTests
         json.ShouldContain("\"errorKind\":\"Unreachable\"", Case.Sensitive);
     }
 
-    private static SquidResponse Response(ExceptionContext context) => context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
+    private static SquidResponse Response(ExceptionContext context) => context.Result.ShouldBeOfType<ObjectResult>().Value.ShouldBeOfType<SquidResponse>();
 
     private static ExceptionContext Execute(Exception exception)
     {
@@ -160,11 +199,17 @@ public class GlobalExceptionFilterTests
         string expectedMessage)
     {
         context.ExceptionHandled.ShouldBeTrue();
-        var result = context.Result.ShouldBeOfType<OkObjectResult>();
-        result.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        AssertStatus(context, expectedCode);
+        Response(context).Msg.ShouldBe(expectedMessage);
+    }
+
+    private static void AssertStatus(ExceptionContext context, HttpStatusCode expectedCode)
+    {
+        var result = context.Result.ShouldBeOfType<ObjectResult>();
+        result.StatusCode.ShouldBe((int)expectedCode);
         var response = result.Value.ShouldBeOfType<SquidResponse>();
         response.Code.ShouldBe(expectedCode);
-        response.Msg.ShouldBe(expectedMessage);
+        result.StatusCode.ShouldBe((int)response.Code);
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Net;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Serilog;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
@@ -9,6 +10,7 @@ using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.OctopusImport.Rest;
+using Squid.Core.Services.Teams.Exceptions;
 using Squid.Message.Response;
 
 namespace Squid.Api.Filters;
@@ -22,6 +24,13 @@ public class GlobalExceptionFilter : IExceptionFilter
             ValidationException => HttpStatusCode.BadRequest,
             UnauthorizedAccessException => HttpStatusCode.Unauthorized,
             PermissionDeniedException => HttpStatusCode.Forbidden,
+            CrossSpaceAccessDeniedException => HttpStatusCode.Forbidden,
+            ServerTaskNotFoundException => HttpStatusCode.NotFound,
+            ServerTaskStateTransitionException => HttpStatusCode.Conflict,
+            ServerTaskAwaitingInterruptionException => HttpStatusCode.Conflict,
+            ServerTaskForceCancelNotReadyException => HttpStatusCode.Conflict,
+            TeamNotFoundException => HttpStatusCode.NotFound,
+            TeamRuleConflictException => HttpStatusCode.Conflict,
             MachineNotFoundException => HttpStatusCode.NotFound,
             MachineNameConflictException => HttpStatusCode.Conflict,
             MachineEndpointUpdateNotApplicableException => HttpStatusCode.BadRequest,
@@ -66,7 +75,10 @@ public class GlobalExceptionFilter : IExceptionFilter
             EnrichForPermissionDenial(response, permissionEx);
         }
 
-        context.Result = new OkObjectResult(response);
+        context.Result = new ObjectResult(response)
+        {
+            StatusCode = (int)statusCode,
+        };
         context.ExceptionHandled = true;
     }
 

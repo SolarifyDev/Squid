@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -14,6 +15,7 @@ using Squid.Api.Extensions;
 using Squid.Core.Services.Account;
 using Squid.Core.Services.Caching;
 using Squid.Message.Models.Account;
+using Squid.Message.Response;
 
 namespace Squid.UnitTests.Authentication.ApiKey;
 
@@ -59,7 +61,7 @@ public sealed class ApiKeyFallbackAuthorizationTests : IAsyncLifetime
                 It.IsAny<Func<string, Task<UserAccountDto>>>(),
                 It.IsAny<ICachingSetting>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(user);
+            .Returns((string cacheKey, Func<string, Task<UserAccountDto>> whenNotFound, ICachingSetting _, CancellationToken _) => whenNotFound(cacheKey));
 
         builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
         builder.Services.AddCustomAuthentication(configuration);
@@ -108,11 +110,33 @@ public sealed class ApiKeyFallbackAuthorizationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task EndpointWithoutAuthorizeAttribute_WithoutCredentials_IsRejected()
+    public async Task EndpointWithoutAuthorizeAttribute_WithoutCredentials_IsRejectedWithChallengeEnvelope()
     {
         var response = await _client.GetAsync("/api/fallback-protected");
 
+        await AssertUnauthorizedChallenge(response);
+    }
+
+    [Fact]
+    public async Task EndpointWithoutAuthorizeAttribute_WithInvalidApiKey_IsRejectedWithChallengeEnvelope()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/fallback-protected");
+        request.Headers.Add("X-API-KEY", "invalid-api-key");
+
+        var response = await _client.SendAsync(request);
+
+        await AssertUnauthorizedChallenge(response);
+    }
+
+    private static async Task AssertUnauthorizedChallenge(HttpResponseMessage response)
+    {
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.Contains("WWW-Authenticate").ShouldBeTrue();
+
+        var body = await response.Content.ReadFromJsonAsync<SquidResponse>();
+        body.ShouldNotBeNull();
+        body.Code.ShouldBe(HttpStatusCode.Unauthorized);
+        body.Msg.ShouldBe("Unauthorized");
     }
 
     private static string CreateJwt()

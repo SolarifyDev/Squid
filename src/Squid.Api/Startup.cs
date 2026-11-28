@@ -24,6 +24,7 @@ public class Startup
         services.AddCorrelate(options => options.RequestHeaders = SquidApiConstants.CorrelationIdHeaders);
         services.AddControllers(options =>
             options.Conventions.Add(new OctopusImportUploadLimitConvention(octopusImportLimits)));
+        services.AddSquidApiBehavior();
         services.AddOptions();
         services.AddCustomSwagger();
         services.AddHttpContextAccessor();

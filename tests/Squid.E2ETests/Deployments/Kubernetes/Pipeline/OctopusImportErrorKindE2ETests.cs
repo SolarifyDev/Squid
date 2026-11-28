@@ -111,10 +111,14 @@ public class OctopusImportErrorKindE2ETests : IClassFixture<OctopusImportErrorKi
 
         new GlobalExceptionFilter().OnException(context);
 
-        var json = JsonSerializer.Serialize(((OkObjectResult)context.Result).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var result = context.Result.ShouldBeOfType<ObjectResult>();
+        var json = JsonSerializer.Serialize(result.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         using var body = JsonDocument.Parse(json);
 
-        return ((HttpStatusCode)body.RootElement.GetProperty("code").GetInt32(), body.RootElement.GetProperty("errorKind").GetString());
+        var code = (HttpStatusCode)body.RootElement.GetProperty("code").GetInt32();
+        result.StatusCode.ShouldBe((int)code);
+
+        return (code, body.RootElement.GetProperty("errorKind").GetString());
     }
 
     /// <summary>The pipeline fixture plus the HTTP context accessor, loopback allowed for the stub, a one-page chunk budget and open Squid authorization.</summary>
