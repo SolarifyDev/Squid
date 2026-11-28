@@ -71,13 +71,17 @@ public sealed class SpaceMembershipSpecification<TContext> : IPipeSpecification<
 
     public async Task BeforeExecute(TContext context, CancellationToken cancellationToken)
     {
-        if (context.Message is not Message.Contracts.ISpaceScoped) return;
+        if (context.Message is not Message.Contracts.ISpaceScoped spaceScopedMessage) return;
 
         // Internal users (Hangfire / system tasks) bypass the gate. Same
         // bypass pattern as AuthorizationSpecification — D.6's
         // IsInternal property is the canonical "trusted internal" signal,
         // explicitly NOT keyed off the Id-equals-8888 heuristic.
         if (_currentUser.IsInternal) return;
+
+        // An explicit positive SpaceId is authoritative. Downstream authorization
+        // validates that space; the header only supplies context when the body is unset.
+        if (spaceScopedMessage.SpaceId is > 0) return;
 
         if (!TryReadHeaderSpaceId(out var headerSpaceId)) return;  // no header → fall through
 

@@ -61,6 +61,72 @@ public sealed class SpaceMembershipSpecificationTests
     }
 
     [Fact]
+    public async Task ExplicitSpace_WithDifferentHeader_SkipsHeaderMembershipCheck()
+    {
+        var resolver = new Mock<ISpaceMembershipResolver>();
+        resolver.Setup(r => r.IsMemberAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        var spec = CreateSpec(
+            headerValue: "99",
+            currentUserId: 1,
+            isInternal: false,
+            isMemberOfRequestedSpace: false,
+            resolver: resolver);
+        var message = new TestSpaceScopedRequest { SpaceId = 5 };
+        var context = CreateContext(message);
+
+        await Should.NotThrowAsync(() => spec.BeforeExecute(context.Object, CancellationToken.None));
+
+        resolver.Verify(
+            r => r.IsMemberAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ZeroSpace_WithHeader_StillChecksHeaderMembership()
+    {
+        var resolver = new Mock<ISpaceMembershipResolver>();
+        resolver.Setup(r => r.IsMemberAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        var spec = CreateSpec(
+            headerValue: "5",
+            currentUserId: 1,
+            isInternal: false,
+            isMemberOfRequestedSpace: false,
+            resolver: resolver);
+        var message = new TestSpaceScopedRequest { SpaceId = 0 };
+        var context = CreateContext(message);
+
+        var ex = await Should.ThrowAsync<CrossSpaceAccessDeniedException>(
+            () => spec.BeforeExecute(context.Object, CancellationToken.None));
+
+        ex.RequestedSpaceId.ShouldBe(5);
+        resolver.Verify(r => r.IsMemberAsync(1, 5, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task NullSpace_WithHeader_StillChecksHeaderMembership()
+    {
+        var resolver = new Mock<ISpaceMembershipResolver>();
+        resolver.Setup(r => r.IsMemberAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        var spec = CreateSpec(
+            headerValue: "5",
+            currentUserId: 1,
+            isInternal: false,
+            isMemberOfRequestedSpace: false,
+            resolver: resolver);
+        var message = new TestSpaceScopedRequest { SpaceId = null };
+        var context = CreateContext(message);
+
+        var ex = await Should.ThrowAsync<CrossSpaceAccessDeniedException>(
+            () => spec.BeforeExecute(context.Object, CancellationToken.None));
+
+        ex.RequestedSpaceId.ShouldBe(5);
+        resolver.Verify(r => r.IsMemberAsync(1, 5, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task InternalUser_Bypasses_RegardlessOfMembership()
     {
         // Hangfire / system tasks pass IsInternal=true — they don't have
@@ -251,7 +317,11 @@ public sealed class SpaceMembershipSpecificationTests
     // ========== Helpers ==========
 
     private static SpaceMembershipSpecification<IContext<IMessage>> CreateSpec(
-        string headerValue, int? currentUserId, bool isInternal, bool isMemberOfRequestedSpace)
+        string headerValue,
+        int? currentUserId,
+        bool isInternal,
+        bool isMemberOfRequestedSpace,
+        Mock<ISpaceMembershipResolver> resolver = null)
     {
         var httpContext = new DefaultHttpContext();
         if (headerValue != null)
@@ -260,7 +330,7 @@ public sealed class SpaceMembershipSpecificationTests
         var accessor = new Mock<IHttpContextAccessor>();
         accessor.Setup(x => x.HttpContext).Returns(httpContext);
 
-        var resolver = new Mock<ISpaceMembershipResolver>();
+        resolver ??= new Mock<ISpaceMembershipResolver>();
         resolver.Setup(r => r.IsMemberAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(isMemberOfRequestedSpace);
 
