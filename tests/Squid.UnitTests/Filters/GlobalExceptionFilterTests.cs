@@ -19,6 +19,25 @@ namespace Squid.UnitTests.Filters;
 public class GlobalExceptionFilterTests
 {
     [Fact]
+    public void OnException_AccountInUse_ReturnsConflictEnvelope_ListingTheUsers()
+    {
+        var exception = new Squid.Core.Services.Deployments.Account.Exceptions.DeploymentAccountInUseException(new[] { new Squid.Message.Models.Deployments.Usage.ResourceUsage { ResourceId = 5, UsedByKind = "deployment target", UsedById = 12, UsedByName = "k8s-prod" } });
+
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
+        exception.Message.ShouldBe("Cannot delete: Account 5 is used by deployment target 'k8s-prod' (ID 12). Remove or change those references first.");
+    }
+
+    [Fact]
+    public void OnException_CertificateInUse_ReturnsConflictEnvelope()
+    {
+        var exception = new Squid.Core.Services.Deployments.Certificates.Exceptions.CertificateInUseException(new[] { new Squid.Message.Models.Deployments.Usage.ResourceUsage { ResourceId = 3, UsedByKind = "variable", UsedById = 40, UsedByName = "TlsCert (variable set Web)" } });
+
+        AssertEnvelope(Execute(exception), HttpStatusCode.Conflict, exception.Message);
+    }
+
+    [Fact]
     public void OnException_WhenOctopusImportSessionIsMissing_ReturnsNotFoundEnvelopeWithHttp200()
     {
         var exception = new OctopusImportSessionNotFoundException(Guid.NewGuid());

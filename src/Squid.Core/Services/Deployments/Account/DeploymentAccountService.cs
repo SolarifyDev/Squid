@@ -2,6 +2,8 @@ using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Message.Commands.Deployments.Account;
 using Squid.Core.Services.Events;
+using Squid.Core.Services.Deployments.Account.Exceptions;
+using Squid.Core.Services.Deployments.Usage;
 using Squid.Message.Enums;
 using Squid.Message.Json;
 using Squid.Message.Models.Deployments.Account;
@@ -18,7 +20,7 @@ public interface IDeploymentAccountService : IScopedDependency
     Task<GetDeploymentAccountsResponse> GetAccountsAsync(GetDeploymentAccountsRequest request, CancellationToken cancellationToken);
 }
 
-public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvider, IDocumentChangeAnnotator annotator = null) : IDeploymentAccountService
+public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvider, IDocumentChangeAnnotator annotator = null, IResourceUsageFinder usageFinder = null) : IDeploymentAccountService
 {
     public async Task<CreateDeploymentAccountResponseData> CreateAsync(CreateDeploymentAccountCommand command, CancellationToken cancellationToken)
     {
@@ -117,12 +119,25 @@ public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvide
     {
         var accounts = await dataProvider.GetAccountsByIdsAsync(command.Ids, cancellationToken).ConfigureAwait(false);
 
+        await EnsureNotInUseAsync(accounts, cancellationToken).ConfigureAwait(false);
+
         await dataProvider.DeleteAccountsAsync(accounts, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return new DeleteDeploymentAccountsResponseData
         {
             FailIds = command.Ids.Except(accounts.Select(a => a.Id)).ToList()
         };
+    }
+
+    // The whole delete is refused when any account in it is still used, so a request never half-succeeds.
+    private async Task EnsureNotInUseAsync(List<DeploymentAccount> accounts, CancellationToken cancellationToken)
+    {
+        if (usageFinder == null) return;
+
+        var usages = await usageFinder.FindAccountUsagesAsync(accounts.Select(a => a.Id).ToList(), cancellationToken).ConfigureAwait(false);
+
+        if (usages.Count > 0)
+            throw new DeploymentAccountInUseException(usages);
     }
 
     public async Task<GetDeploymentAccountsResponse> GetAccountsAsync(GetDeploymentAccountsRequest request, CancellationToken cancellationToken)
