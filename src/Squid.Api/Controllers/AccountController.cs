@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
+using Squid.Api.Routing;
 using Squid.Message.Commands.Account;
 using Squid.Message.Requests.Account;
 using Squid.Message.Response;
@@ -75,6 +76,7 @@ public class AccountController : ControllerBase
 
     [Authorize]
     [HttpPost("api-keys")]
+    [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.CreateMyApiKeyAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateApiKeyResponse))]
     public async Task<IActionResult> CreateApiKeyAsync([FromBody] CreateApiKeyCommand command, CancellationToken cancellationToken)
     {
@@ -85,6 +87,7 @@ public class AccountController : ControllerBase
 
     [Authorize]
     [HttpDelete("api-keys/{apiKeyId:int}")]
+    [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.DeleteMyApiKeyAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteApiKeyResponse))]
     public async Task<IActionResult> DeleteApiKeyAsync(int apiKeyId, CancellationToken cancellationToken)
     {
@@ -97,6 +100,7 @@ public class AccountController : ControllerBase
 
     [Authorize]
     [HttpGet("api-keys")]
+    [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.ListMyApiKeysAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMyApiKeysResponse))]
     public async Task<IActionResult> GetMyApiKeysAsync(CancellationToken cancellationToken)
     {

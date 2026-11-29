@@ -162,6 +162,21 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
         KeysOf(legacyList.Body["data"]!["apiKeys"]![0]).ShouldBe(["createdDate", "description", "expiresAt", "hint", "id", "isExpired", "lastUsedAt", "maskedKey"]);
     }
 
+    [Theory]
+    [InlineData("GET", "/auth/api-keys", true)]
+    [InlineData("POST", "/auth/api-keys", true)]
+    [InlineData("DELETE", "/auth/api-keys/987654", true)]   // the successor's {id} is a different route value, so the link stops before it
+    [InlineData("GET", "/auth/me", false)]                  // the rest of AccountController is not migrated and advertises nothing
+    [InlineData("GET", "/api/v2/users/me/api-keys", false)]
+    public async Task LegacyKeyRoutes_PointAtTheirMeSuccessors_AndNothingElseOfAccountControllerDoes(string method, string path, bool expectedLegacy)
+    {
+        var response = await SendRawAsync(_alice.Jwt, new HttpMethod(method), path, method == "POST" ? new { description = "headers" } : null);
+
+        HeaderOf(response, "Deprecation").ShouldBe(expectedLegacy ? "@1795910400" : null);
+        HeaderOf(response, "Link").ShouldBe(expectedLegacy ? "</api/v2/users/me/api-keys>; rel=\"successor-version\"" : null);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, "the legacy answer itself is unchanged");
+    }
+
     [Fact]
     public async Task LegacyRevoke_AnotherUsersKey_AnswersExactlyLikeAMissingId_AndOwnKeyStillRevokes()
     {
@@ -198,6 +213,18 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static string HeaderOf(HttpResponseMessage response, string name) => response.Headers.TryGetValues(name, out var values) ? string.Join(",", values) : null;
+
+    private async Task<HttpResponseMessage> SendRawAsync(string jwt, HttpMethod method, string path, object body)
+    {
+        var request = new HttpRequestMessage(method, path);
+
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+        if (body != null) request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+
+        return await _fixture.Client.SendAsync(request);
+    }
 
     private static string[] KeysOf(JsonNode node) => node!.AsObject().Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray();
 
