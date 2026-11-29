@@ -31,9 +31,13 @@ public sealed class BuiltInEphemeralPackageService(IRepository repository, IBuil
 {
     private DateTimeOffset Now => (time ?? TimeProvider.System).GetUtcNow();
 
+    // Only the versions the deployment could have used: the acquisition fetches a built-in package by the selection's reference name, so a selection whose name is
+    // not the package's id (a variable, an empty name) delivered no built-in package at all. The wider ReleaseSelectionSql predicate counts such a selection as using
+    // every package of its version, which is right for keeping files and wrong for removing them: it would take the file of another package that shares the version
+    // and still waits for its own first deployment. The running check below keeps the wide predicate.
     public async Task<int> ReleaseAfterDeploymentAsync(int deploymentId, CancellationToken ct)
     {
-        var scope = $"EXISTS (SELECT 1 FROM release_selected_package r JOIN deployment d ON d.release_id = r.release_id WHERE d.id = {{5}} AND {ReleaseSelectionSql.Matches("r", "b.feed_id", "b.package_id", "b.version")})";
+        const string scope = "EXISTS (SELECT 1 FROM release_selected_package r JOIN deployment d ON d.release_id = r.release_id WHERE d.id = {5} AND r.feed_id = b.feed_id AND r.version = b.version AND lower(r.package_reference_name) = lower(b.package_id))";
 
         return await ReleaseAsync(scope, deploymentId, ct).ConfigureAwait(false);
     }

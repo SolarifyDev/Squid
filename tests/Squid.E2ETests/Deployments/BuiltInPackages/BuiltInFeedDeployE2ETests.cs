@@ -266,7 +266,7 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
 
     private sealed record Seeded(int ServerTaskId, int DeploymentId, int ReleaseId = 0, int ProjectId = 0, int ChannelId = 0, int EnvironmentId = 0);
 
-    private async Task<Seeded> SeedDeploymentAsync(int builtInFeedId, string packageVersion)
+    private async Task<Seeded> SeedDeploymentAsync(int builtInFeedId, string packageVersion, string packageReferenceName = PackageId)
     {
         Seeded seeded = null;
 
@@ -296,7 +296,7 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
 
             var release = await builder.CreateReleaseAsync(project.Id, channel.Id, "1.0.0");
 
-            await repository.InsertAsync(new ReleaseSelectedPackage { ReleaseId = release.Id, FeedId = builtInFeedId, ActionName = ActionName, PackageReferenceName = PackageId, Version = packageVersion });
+            await repository.InsertAsync(new ReleaseSelectedPackage { ReleaseId = release.Id, FeedId = builtInFeedId, ActionName = ActionName, PackageReferenceName = packageReferenceName, Version = packageVersion });
             await unitOfWork.SaveChangesAsync();
 
             seeded = await InsertDeploymentAsync(repository, unitOfWork, new Seeded(0, 0, release.Id, project.Id, channel.Id, environment.Id));
