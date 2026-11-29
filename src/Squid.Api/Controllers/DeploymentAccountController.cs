@@ -43,6 +43,38 @@ public class DeploymentAccountController : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>Tests unsaved credentials (the create payload).</summary>
+    [HttpPost("test")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestDeploymentAccountResponse))]
+    public async Task<IActionResult> TestDeploymentAccountAsync([FromBody] TestDeploymentAccountCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<TestDeploymentAccountCommand, TestDeploymentAccountResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Tests a saved account, with optional unsaved edits (the update payload) applied first.</summary>
+    [HttpPost("{accountId:int}/test")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestDeploymentAccountResponse))]
+    public async Task<IActionResult> TestSavedDeploymentAccountAsync([FromRoute] int accountId, [FromBody] TestSavedDeploymentAccountCommand command, CancellationToken ct)
+    {
+        command.AccountId = accountId;   // route value is authoritative over any body value
+
+        var response = await _mediator.SendAsync<TestSavedDeploymentAccountCommand, TestDeploymentAccountResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Runs the connection check of every target that uses the account.</summary>
+    [HttpPost("{accountId:int}/test-targets")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestDeploymentAccountTargetsResponse))]
+    public async Task<IActionResult> TestDeploymentAccountTargetsAsync([FromRoute] int accountId, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<TestDeploymentAccountTargetsCommand, TestDeploymentAccountTargetsResponse>(new TestDeploymentAccountTargetsCommand { AccountId = accountId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("list")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetDeploymentAccountsResponse))]
     public async Task<IActionResult> GetDeploymentAccountsAsync([FromQuery] GetDeploymentAccountsRequest request, CancellationToken ct)

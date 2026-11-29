@@ -151,6 +151,26 @@ public class MachineController : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>Tests an unsaved Kubernetes API target (the register payload): runs the real health check, records nothing.</summary>
+    [HttpPost("test-connection/kubernetes-api")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    public async Task<IActionResult> TestKubernetesApiConnectionAsync([FromBody] TestKubernetesApiConnectionCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<TestKubernetesApiConnectionCommand, TestConnectionResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Tests a saved target: its manual health check (recorded), with a plain-language cause.</summary>
+    [HttpPost("{machineId:int}/test-connection")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    public async Task<IActionResult> TestMachineConnectionAsync([FromRoute] int machineId, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<TestMachineConnectionCommand, TestConnectionResponse>(new TestMachineConnectionCommand { MachineId = machineId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpPost("{machineId:int}/health-check")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RunMachineHealthCheckResponse))]
     public async Task<IActionResult> RunHealthCheckAsync(int machineId, CancellationToken ct)

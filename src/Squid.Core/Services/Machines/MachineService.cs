@@ -281,7 +281,7 @@ public class MachineService : IMachineService
         };
     }
 
-    private static string MergeKubernetesApi(string json, UpdateMachineCommand c)
+    internal static string MergeKubernetesApi(string json, UpdateMachineCommand c)
     {
         var e = Deserialise<KubernetesApiEndpointDto>(json);
         e.ClusterUrl = c.ClusterUrl ?? e.ClusterUrl;

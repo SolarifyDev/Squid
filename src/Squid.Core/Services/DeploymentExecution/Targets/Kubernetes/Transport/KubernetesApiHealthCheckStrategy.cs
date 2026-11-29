@@ -42,7 +42,7 @@ public class KubernetesApiHealthCheckStrategy : IHealthCheckStrategy
             return new HealthCheckResult(false, "Failed to parse endpoint JSON");
 
         if (string.IsNullOrEmpty(endpoint.ClusterUrl) && !KubernetesApiAuthentication.ProviderSuppliesClusterUrl(endpoint.ProviderType))
-            return new HealthCheckResult(false, $"Kubernetes target '{machine.Name}' has no Cluster URL (ClusterUrl is empty). Edit the target and enter the Kubernetes API server URL.");
+            return Explained($"Kubernetes target '{machine.Name}' has no Cluster URL (ClusterUrl is empty). Edit the target and enter the Kubernetes API server URL.");
 
         try
         {
@@ -56,7 +56,7 @@ public class KubernetesApiHealthCheckStrategy : IHealthCheckStrategy
         }
         catch (DeploymentTargetConfigurationException ex)
         {
-            return new HealthCheckResult(false, ex.Message);
+            return Explained(ex.Message);
         }
         catch (Exception ex)
         {
@@ -69,6 +69,9 @@ public class KubernetesApiHealthCheckStrategy : IHealthCheckStrategy
         var raw = $"Health check failed (exit code {result.ExitCode}): {result.BuildErrorSummary()}";
         var cause = KubernetesConnectionFailureClassifier.Classify((result.LogLines ?? new()).Concat(result.StderrLines ?? new()));
 
-        return new HealthCheckResult(false, cause == null ? raw : $"{cause}\n\n{raw}");
+        return new HealthCheckResult(false, cause == null ? raw : $"{cause}\n\n{raw}") { Cause = cause };
     }
+
+    // A failure whose message already is the plain-language cause (a setting the target is missing).
+    private static HealthCheckResult Explained(string message) => new(false, message) { Cause = message };
 }

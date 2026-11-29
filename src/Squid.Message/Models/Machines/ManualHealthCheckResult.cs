@@ -25,6 +25,9 @@ public sealed class ManualHealthCheckResult
     /// tooltip without further processing.</summary>
     public string Detail { get; init; } = string.Empty;
 
+    /// <summary>The plain-language reason a failed probe failed, when the transport's health check knows it; null otherwise.</summary>
+    public string Cause { get; init; }
+
     /// <summary>Structured error category for failed probes. <c>null</c> on
     /// success. Stable wire values: <c>"machine_disabled"</c> /
     /// <c>"no_health_checker"</c> / <c>"agent_unreachable"</c> /
