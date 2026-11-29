@@ -17,6 +17,7 @@ public class KubernetesConnectionFailureClassifierTests
     [InlineData("Unable to connect to the server: x509: certificate is valid for 10.0.0.1, not 1.2.3.4", C.TlsFailed)]
     [InlineData("Unable to connect to the server: dial tcp: lookup k8s.invalid on 8.8.8.8:53: no such host", C.DnsFailed)]
     [InlineData("Unable to connect to the server: dial tcp 127.0.0.1:6443: connect: connection refused", C.ConnectionRefused)]
+    [InlineData("The connection to the server 127.0.0.1:1 was refused - did you specify the right host or port?", C.ConnectionRefused)] // kubectl get --raw rewords a refusal
     [InlineData("Unable to connect to the server: dial tcp 10.1.1.1:443: i/o timeout", C.TimedOut)]
     [InlineData("Unable to connect to the server: net/http: TLS handshake timeout", C.TimedOut)]
     [InlineData("Unable to connect to the server: proxyconnect tcp: dial tcp: lookup proxy.corp: no such host", C.ProxyFailed)]

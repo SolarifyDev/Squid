@@ -35,6 +35,7 @@ public class GlobalExceptionFilter : IExceptionFilter
             PackageVersionTemplateException => HttpStatusCode.BadRequest,
             MachineNameConflictException => HttpStatusCode.Conflict,
             DeploymentAccountInUseException => HttpStatusCode.Conflict,
+            DeploymentAccountNotFoundException => HttpStatusCode.NotFound,
             CertificateInUseException => HttpStatusCode.Conflict,
             MachineEndpointUpdateNotApplicableException => HttpStatusCode.BadRequest,
             OctopusImportSessionNotFoundException => HttpStatusCode.NotFound,

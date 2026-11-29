@@ -26,7 +26,7 @@ public interface IResourceUsageFinder : IScopedDependency
 
 public class ResourceUsageFinder(IRepository repository) : IResourceUsageFinder
 {
-    private const string DeploymentTarget = "deployment target";
+    public const string DeploymentTarget = "deployment target";
     private const string MachinePolicyKind = "machine policy";
     private const string VariableKind = "variable";
 

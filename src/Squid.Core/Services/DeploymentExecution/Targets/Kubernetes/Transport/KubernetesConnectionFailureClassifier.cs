@@ -33,7 +33,7 @@ public static class KubernetesConnectionFailureClassifier
         (new[] { "You must be logged in to the server", "(Unauthorized)" }, Unauthorized),
         (new[] { "(Forbidden)", " is forbidden:" }, Forbidden),
         (new[] { "no such host", "server misbehaving" }, DnsFailed),
-        (new[] { "connection refused" }, ConnectionRefused),
+        (new[] { "connection refused", "was refused - did you specify the right host or port" }, ConnectionRefused),
         (new[] { "i/o timeout", "context deadline exceeded", "Client.Timeout exceeded", "TLS handshake timeout" }, TimedOut)
     };
 

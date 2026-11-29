@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Contracts;
 using Squid.Message.Models.Deployments.Machine;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Machines.Validation;
@@ -27,7 +28,7 @@ public partial class MachineRegistrationService
         };
     }
 
-    internal static KubernetesApiEndpointDto BuildKubernetesApiEndpoint(RegisterKubernetesApiCommand command) => new()
+    internal static KubernetesApiEndpointDto BuildKubernetesApiEndpoint(IKubernetesApiConnectionSettings command) => new()
     {
         ClusterUrl = command.ClusterUrl,
         Namespace = command.Namespace,

@@ -151,6 +151,36 @@ public class MachineController : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>Tests a brand-new, unsaved Kubernetes API target (the register payload): runs the real health check, records nothing.</summary>
+    [HttpPost("test-connection/kubernetes-api")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    public async Task<IActionResult> TestKubernetesApiConnectionAsync([FromBody] TestKubernetesApiConnectionCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<TestKubernetesApiConnectionCommand, TestConnectionResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Tests unsaved edits of a saved Kubernetes API target (applied over it as saving would): runs the real health check, records nothing.</summary>
+    [HttpPost("{machineId:int}/test-connection/draft")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    public async Task<IActionResult> TestMachineConnectionDraftAsync([FromRoute] int machineId, [FromBody] TestMachineConnectionDraftCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<TestMachineConnectionDraftCommand, TestConnectionResponse>(command with { MachineId = machineId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Tests a saved target: its manual health check (recorded), with a plain-language cause.</summary>
+    [HttpPost("{machineId:int}/test-connection")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    public async Task<IActionResult> TestMachineConnectionAsync([FromRoute] int machineId, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<TestMachineConnectionCommand, TestConnectionResponse>(new TestMachineConnectionCommand { MachineId = machineId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpPost("{machineId:int}/health-check")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RunMachineHealthCheckResponse))]
     public async Task<IActionResult> RunHealthCheckAsync(int machineId, CancellationToken ct)

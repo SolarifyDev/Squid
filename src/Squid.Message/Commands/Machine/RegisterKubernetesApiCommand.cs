@@ -7,7 +7,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
-public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
+public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePolicyScoped, IKubernetesApiConnectionSettings
 {
     public int? MachinePolicyId { get; set; }
     public string MachineName { get; set; }
