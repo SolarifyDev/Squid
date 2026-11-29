@@ -55,9 +55,40 @@ public class SelfOrPermissionGuardTests
         AuthorizationSpecification<IContext<IMessage>>.IsWaivedForSelf(attribute, message, CallerId).ShouldBe(expectedWaived);
     }
 
+    [Theory]
+    [InlineData(null, new Permission[0])]                                        // about the caller: nothing left to authorize
+    [InlineData(CallerId, new Permission[0])]
+    [InlineData(20, new[] { Permission.UserView, Permission.UserEdit })]         // about someone else: every permission, in one request
+    public async Task Pipe_LeavesTheWaivedPermissionOutOfTheOneAuthorizationRequest(int? userId, Permission[] expectedRequested)
+    {
+        var authorization = new Mock<Squid.Core.Services.Authorization.IAuthorizationService>();
+        var scopeContext = new Mock<Squid.Core.Services.Authorization.Scopes.IResourceScopeContext>();
+        var currentUser = new Mock<Squid.Core.Services.Identity.ICurrentUser>();
+        var context = new Mock<IContext<IMessage>>();
+        var message = new TwoPermissionScopedMessage { UserId = userId };
+        Squid.Core.Services.Authorization.MessageAuthorizationRequest requested = null;
+
+        currentUser.Setup(u => u.Id).Returns(CallerId);
+        context.Setup(c => c.Message).Returns(message);
+        authorization.Setup(a => a.AuthorizeAsync(It.IsAny<Squid.Core.Services.Authorization.MessageAuthorizationRequest>(), It.IsAny<CancellationToken>())).Callback<Squid.Core.Services.Authorization.MessageAuthorizationRequest, CancellationToken>((r, _) => requested = r).ReturnsAsync([]);
+
+        await new AuthorizationSpecification<IContext<IMessage>>(authorization.Object, currentUser.Object, Mock.Of<Squid.Core.Services.Authorization.Scopes.IMessageScopeTargetResolver>(), scopeContext.Object).BeforeExecute(context.Object, CancellationToken.None);
+
+        (requested?.Permissions.ToArray() ?? []).ShouldBe(expectedRequested);
+        authorization.Verify(a => a.AuthorizeAsync(It.IsAny<Squid.Core.Services.Authorization.MessageAuthorizationRequest>(), It.IsAny<CancellationToken>()), expectedRequested.Length == 0 ? Times.Never() : Times.Once());
+        scopeContext.Verify(s => s.Enter(message, It.Is<Squid.Message.Models.Authorization.ResourceScopeFrame>(f => expectedRequested.Length > 0 || ReferenceEquals(f, Squid.Message.Models.Authorization.ResourceScopeFrame.Unrestricted))), Times.Once, "a message about the caller still enters a frame, and it narrows nothing");
+    }
+
     private static RequiresPermissionAttribute[] Attributes(Type type) => type.GetCustomAttributes<RequiresPermissionAttribute>(true).ToArray();
 
     private sealed class ScopedMessage : ICommand, IUserScoped
+    {
+        public int? UserId { get; set; }
+    }
+
+    [RequiresPermission(Permission.UserView, UnlessSelf = true)]
+    [RequiresPermission(Permission.UserEdit, UnlessSelf = true)]
+    private sealed class TwoPermissionScopedMessage : ICommand, IUserScoped
     {
         public int? UserId { get; set; }
     }

@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Deployments.Release;
 public class UpdateReleaseCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Release)]
     public int Id { get; set; }
     public UpdateReleaseModel Release { get; set; }
 }

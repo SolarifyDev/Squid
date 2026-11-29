@@ -8,6 +8,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Account;
 
 /// <summary>Creates a key for the caller, or, with <see cref="Permission.UserEdit"/>, for a service account. Never for another person.</summary>
+[SpaceLevelResource("API keys belong to a user account, which lives outside every space; no project, environment or project group scope applies")]
 [RequiresPermission(Permission.UserEdit, UnlessSelf = true)]
 public class CreateUserApiKeyCommand : ICommand, IUserScoped, IApiKeyLifetime
 {

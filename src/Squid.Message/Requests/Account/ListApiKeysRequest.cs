@@ -7,6 +7,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Account;
 
 /// <summary>One page of every key in the system that is not revoked, newest first, optionally filtered.</summary>
+[SpaceLevelResource("API keys belong to a user account, which lives outside every space; no project, environment or project group scope applies")]
 [RequiresPermission(Permission.UserView)]
 public class ListApiKeysRequest : PagedRequest, IRequest
 {

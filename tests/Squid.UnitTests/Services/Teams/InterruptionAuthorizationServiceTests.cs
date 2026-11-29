@@ -5,11 +5,13 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.DataSeeding;
-using Squid.Core.Services.Deployments.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Teams;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
+using Squid.Message.Models.Authorization;
+using Squid.UnitTests.Services.Authorization;
 
 namespace Squid.UnitTests.Services.Teams;
 
@@ -26,20 +28,24 @@ public class InterruptionAuthorizationServiceTests
     private const int RoleTeamId = 20;
     private const int ProjectId = 3;
     private const int EnvironmentId = 4;
+    private const int ProjectGroupId = 30;
 
     private readonly Mock<ITeamDataProvider> _teamDataProvider = new();
     private readonly Mock<IScopedUserRoleDataProvider> _scopedRoles = new();
     private readonly Mock<IUserRoleDataProvider> _roles = new();
-    private readonly Mock<IDeploymentDataProvider> _deployments = new();
+    private readonly Mock<IResourceScopeResolver> _deployments = new();
+    private readonly Mock<IResourceScopeResolverRegistry> _resolvers = new();
     private readonly InterruptionAuthorizationService _sut;
 
     public InterruptionAuthorizationServiceTests()
     {
-        var authorizationService = new AuthorizationService(_teamDataProvider.Object, _scopedRoles.Object, _roles.Object);
+        var authorizationService = new AuthorizationService(_teamDataProvider.Object, _scopedRoles.ServeRolesWithScopes().Object, _roles.Object);
 
-        _sut = new InterruptionAuthorizationService(_teamDataProvider.Object, authorizationService, _deployments.Object);
+        _resolvers.Setup(r => r.Get(ResourceKind.Deployment)).Returns(_deployments.Object);
+        _sut = new InterruptionAuthorizationService(_teamDataProvider.Object, authorizationService, _resolvers.Object);
 
-        _deployments.Setup(d => d.GetDeploymentByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(new Deployment { Id = 5, ProjectId = ProjectId, EnvironmentId = EnvironmentId });
+        _deployments.Setup(d => d.ResolveAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.Single() == 5), It.IsAny<CancellationToken>())).ReturnsAsync([new ResourceScopeTarget(ProjectId, ProjectGroupId, EnvironmentId)]);
+        _deployments.Setup(d => d.ResolveAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.Single() != 5), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _scopedRoles.Setup(s => s.GetProjectScopeAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
         _scopedRoles.Setup(s => s.GetEnvironmentScopeAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
     }
@@ -68,7 +74,7 @@ public class InterruptionAuthorizationServiceTests
 
         access.ShouldBe(InterruptionAccess.TeamMember);
         _teamDataProvider.Verify(p => p.GetTeamIdsByUserIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
-        _deployments.Verify(d => d.GetDeploymentByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _deployments.Verify(d => d.ResolveAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -79,6 +85,9 @@ public class InterruptionAuthorizationServiceTests
     [InlineData("space-owner-another-space", InterruptionAccess.Denied)]
     [InlineData("space-owner-scoped-to-another-project", InterruptionAccess.Denied)]
     [InlineData("space-owner-scoped-to-another-environment", InterruptionAccess.Denied)]
+    [InlineData("space-owner-scoped-to-this-environment", InterruptionAccess.AdministratorOverride)]
+    [InlineData("space-owner-scoped-to-this-project-group", InterruptionAccess.AdministratorOverride)]
+    [InlineData("space-owner-scoped-to-another-project-group", InterruptionAccess.Denied)]
     [InlineData("project-deployer-same-space", InterruptionAccess.Denied)]
     [InlineData("no-roles", InterruptionAccess.Denied)]
     [InlineData("no-teams", InterruptionAccess.Denied)]
@@ -115,30 +124,18 @@ public class InterruptionAuthorizationServiceTests
         access.ShouldBe(InterruptionAccess.AdministratorOverride);
     }
 
-    [Fact]
-    public async Task OverrideCheck_IsMadeForTheInterruptionsSpaceProjectAndEnvironment()
+    [Theory]
+    [InlineData("space-owner-scoped-to-this-project", InterruptionAccess.AdministratorOverride)]
+    [InlineData("space-owner-scoped-to-another-project", InterruptionAccess.AdministratorOverride)]
+    [InlineData("space-owner-scoped-to-another-project-group", InterruptionAccess.AdministratorOverride)]
+    [InlineData("space-owner-another-space", InterruptionAccess.Denied)]
+    public async Task OverrideCheck_WhenTheDeploymentIsGone_IsDecidedAtSpaceLevel(string caller, InterruptionAccess expected)
     {
-        var authorization = new Mock<IAuthorizationService>();
-        var sut = new InterruptionAuthorizationService(_teamDataProvider.Object, authorization.Object, _deployments.Object);
-        authorization.Setup(a => a.CheckPermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(PermissionCheckResult.Authorized());
-
-        await sut.EnsureCanActAsync(Interruption(ResponsibleTeamId.ToString()), UserId);
-
-        authorization.Verify(a => a.CheckPermissionAsync(It.Is<PermissionCheckRequest>(r => r.UserId == UserId && r.Permission == Permission.InterruptionSubmitOverride && r.SpaceId == InterruptionSpaceId && r.ProjectId == ProjectId && r.EnvironmentId == EnvironmentId), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task OverrideCheck_WhenDeploymentIsGone_StillChecksTheSpaceWithoutProjectScope()
-    {
-        var authorization = new Mock<IAuthorizationService>();
-        var sut = new InterruptionAuthorizationService(_teamDataProvider.Object, authorization.Object, _deployments.Object);
-        authorization.Setup(a => a.CheckPermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(PermissionCheckResult.Denied("no"));
+        ArrangeCaller(caller);
         var interruption = Interruption(ResponsibleTeamId.ToString());
         interruption.DeploymentId = 404;
 
-        (await sut.GetAccessAsync(interruption, UserId)).ShouldBe(InterruptionAccess.Denied);
-
-        authorization.Verify(a => a.CheckPermissionAsync(It.Is<PermissionCheckRequest>(r => r.SpaceId == InterruptionSpaceId && r.ProjectId == null && r.EnvironmentId == null), It.IsAny<CancellationToken>()), Times.Once);
+        (await _sut.GetAccessAsync(interruption, UserId)).ShouldBe(expected);
     }
 
     [Fact]
@@ -190,11 +187,11 @@ public class InterruptionAuthorizationServiceTests
     public async Task OverrideDisabled_NonMembersAreDeniedEvenWithTheOverride_AndTeamMembersAreUnaffected(string caller)
     {
         ArrangeCaller(caller);
-        var sut = new InterruptionAuthorizationService(_teamDataProvider.Object, new AuthorizationService(_teamDataProvider.Object, _scopedRoles.Object, _roles.Object), _deployments.Object) { AdministratorOverrideEnabled = false };
+        var sut = new InterruptionAuthorizationService(_teamDataProvider.Object, new AuthorizationService(_teamDataProvider.Object, _scopedRoles.Object, _roles.Object), _resolvers.Object) { AdministratorOverrideEnabled = false };
 
         (await sut.GetAccessAsync(Interruption(ResponsibleTeamId.ToString()), UserId)).ShouldBe(InterruptionAccess.Denied);
         (await sut.GetAccessAsync(Interruption(null), UserId)).ShouldBe(InterruptionAccess.Unrestricted);
-        _deployments.Verify(d => d.GetDeploymentByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _deployments.Verify(d => d.ResolveAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>()), Times.Never);
 
         _teamDataProvider.Setup(p => p.IsUserInAnyTeamAsync(UserId, It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -238,7 +235,7 @@ public class InterruptionAuthorizationServiceTests
         ArrangeCaller("space-owner-same-space");
         var authorization = new Mock<IAuthorizationService>();
         authorization.Setup(a => a.CheckPermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(PermissionCheckResult.Authorized());
-        var sut = new InterruptionAuthorizationService(_teamDataProvider.Object, authorization.Object, _deployments.Object);
+        var sut = new InterruptionAuthorizationService(_teamDataProvider.Object, authorization.Object, _resolvers.Object);
         var otherDeployment = Interruption("11");
         otherDeployment.DeploymentId = 6;
 
@@ -248,8 +245,8 @@ public class InterruptionAuthorizationServiceTests
         _teamDataProvider.Verify(p => p.GetTeamIdsByUserIdAsync(UserId, It.IsAny<CancellationToken>()), Times.Once);
         _teamDataProvider.Verify(p => p.IsUserInAnyTeamAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never);
         authorization.Verify(a => a.CheckPermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
-        _deployments.Verify(d => d.GetDeploymentByIdAsync(5, It.IsAny<CancellationToken>()), Times.Once);
-        _deployments.Verify(d => d.GetDeploymentByIdAsync(6, It.IsAny<CancellationToken>()), Times.Once);
+        _deployments.Verify(d => d.ResolveAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.Single() == 5), It.IsAny<CancellationToken>()), Times.Once);
+        _deployments.Verify(d => d.ResolveAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.Single() == 6), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private void ArrangeCaller(string caller)
@@ -260,7 +257,7 @@ public class InterruptionAuthorizationServiceTests
         var (roleId, spaceId, permissions) = caller switch
         {
             "system-administrator" => (1, (int?)null, BuiltInRoles.SystemAdministrator.Permissions),
-            "space-owner-same-space" or "space-owner-scoped-to-this-project" or "space-owner-scoped-to-another-project" or "space-owner-scoped-to-another-environment" => (2, InterruptionSpaceId, BuiltInRoles.SpaceOwner.Permissions),
+            "space-owner-same-space" or "space-owner-scoped-to-this-project" or "space-owner-scoped-to-another-project" or "space-owner-scoped-to-another-environment" or "space-owner-scoped-to-this-environment" or "space-owner-scoped-to-this-project-group" or "space-owner-scoped-to-another-project-group" => (2, InterruptionSpaceId, BuiltInRoles.SpaceOwner.Permissions),
             "space-owner-system-scoped" => (2, (int?)null, BuiltInRoles.SpaceOwner.Permissions),
             "space-owner-another-space" => (2, 2, BuiltInRoles.SpaceOwner.Permissions),
             "project-deployer-same-space" => (3, InterruptionSpaceId, BuiltInRoles.ProjectDeployer.Permissions),
@@ -277,6 +274,15 @@ public class InterruptionAuthorizationServiceTests
 
         if (caller == "space-owner-scoped-to-another-project")
             _scopedRoles.Setup(s => s.GetProjectScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int> { 99 });
+
+        if (caller == "space-owner-scoped-to-this-environment")
+            _scopedRoles.Setup(s => s.GetEnvironmentScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int> { EnvironmentId });
+
+        if (caller == "space-owner-scoped-to-this-project-group")
+            _scopedRoles.Setup(s => s.GetProjectGroupScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int> { ProjectGroupId });
+
+        if (caller == "space-owner-scoped-to-another-project-group")
+            _scopedRoles.Setup(s => s.GetProjectGroupScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int> { 99 });
 
         if (caller == "space-owner-scoped-to-another-environment")
             _scopedRoles.Setup(s => s.GetEnvironmentScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int> { 99 });

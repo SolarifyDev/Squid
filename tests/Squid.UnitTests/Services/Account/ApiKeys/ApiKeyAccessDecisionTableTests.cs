@@ -9,10 +9,12 @@ using Squid.Core.Services.Account.ApiKeys;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Message.Commands.Account;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Account;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Requests.Account;
 
 namespace Squid.UnitTests.Services.Account.ApiKeys;
@@ -117,16 +119,25 @@ public class ApiKeyAccessDecisionTableTests
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(message);
 
-        await new AuthorizationSpecification<IContext<IMessage>>(AuthorizationFor(holds), currentUser.Object).BeforeExecute(context.Object, CancellationToken.None);
+        await new AuthorizationSpecification<IContext<IMessage>>(AuthorizationFor(holds), currentUser.Object, Mock.Of<IMessageScopeTargetResolver>(), Mock.Of<IResourceScopeContext>()).BeforeExecute(context.Object, CancellationToken.None);
     }
 
     private static IAuthorizationService AuthorizationFor(Holds holds)
     {
         var authorization = new Mock<IAuthorizationService>();
 
-        authorization.Setup(a => a.EnsurePermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>())).Returns((PermissionCheckRequest request, CancellationToken _) => Grants(holds, request.Permission) ? Task.CompletedTask : throw new PermissionDeniedException(request.Permission, "not granted"));
+        authorization.Setup(a => a.AuthorizeAsync(It.IsAny<MessageAuthorizationRequest>(), It.IsAny<CancellationToken>())).Returns((MessageAuthorizationRequest request, CancellationToken _) => Authorize(holds, request));
 
         return authorization.Object;
+    }
+
+    private static Task<IReadOnlyList<PermissionGrants>> Authorize(Holds holds, MessageAuthorizationRequest request)
+    {
+        var denied = request.Permissions.FirstOrDefault(p => !Grants(holds, p), (Permission)(-1));
+
+        if (denied != (Permission)(-1)) throw new PermissionDeniedException(denied, "not granted");
+
+        return Task.FromResult<IReadOnlyList<PermissionGrants>>(request.Permissions.Select(p => new PermissionGrants(p, [RoleScopeGrant.Unrestricted])).ToList());
     }
 
     private static bool Grants(Holds holds, Permission permission) => holds switch

@@ -6,11 +6,15 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Project;
 
 [RequiresPermission(Permission.ProjectView)]
+[SpaceLevelResource("list; results are narrowed to the caller's scope by the list query")]
 public class GetProjectSummariesRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScopeExempt("list filter criteria; results are narrowed to the caller's scope by the list query")]
     public List<int> ProjectGroupIds { get; set; }
+    [ResourceScopeExempt("list filter criteria; results are narrowed to the caller's scope by the list query")]
     public List<int> ProjectIds { get; set; }
+    [ResourceScopeExempt("list filter criteria; results are narrowed to the caller's scope by the list query")]
     public List<int> EnvironmentIds { get; set; }
 }
 

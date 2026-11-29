@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization.Scopes;
 
 namespace Squid.Core.Services.Deployments.ProjectGroup;
 
@@ -19,7 +20,7 @@ public interface IProjectGroupDataProvider : IScopedDependency
     Task<(int count, List<Persistence.Entities.Deployments.ProjectGroup>)> GetProjectGroupPagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken ct = default);
 }
 
-public class ProjectGroupDataProvider(IUnitOfWork unitOfWork, IRepository repository) : IProjectGroupDataProvider
+public class ProjectGroupDataProvider(IUnitOfWork unitOfWork, IRepository repository, IResourceScopeFilter scopeFilter) : IProjectGroupDataProvider
 {
     public async Task<Persistence.Entities.Deployments.ProjectGroup> GetByIdAsync(int id, CancellationToken ct = default)
     {
@@ -66,6 +67,8 @@ public class ProjectGroupDataProvider(IUnitOfWork unitOfWork, IRepository reposi
 
         if (spaceId.HasValue)
             query = query.Where(pg => pg.SpaceId == spaceId.Value);
+
+        query = await scopeFilter.RestrictAsync(query, ct).ConfigureAwait(false);
 
         var count = await query.CountAsync(ct).ConfigureAwait(false);
 

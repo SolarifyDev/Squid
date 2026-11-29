@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Teams;
 
 [RequiresPermission(Permission.TeamView)]
+[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 public class GetTeamRequest : IRequest
 {
     public int Id { get; set; }

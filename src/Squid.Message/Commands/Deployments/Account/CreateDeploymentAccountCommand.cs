@@ -7,6 +7,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Account;
 
 [RequiresPermission(Permission.AccountCreate)]
+[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
 public class CreateDeploymentAccountCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }
@@ -14,6 +15,7 @@ public class CreateDeploymentAccountCommand : ICommand, ISpaceScoped
     public string Name { get; set; }
     public AccountType AccountType { get; set; }
     public JsonElement? Credentials { get; set; }
+    [ResourceScopeExempt("the environments the account or certificate may be used in; it is managed at space level")]
     public List<int> EnvironmentIds { get; set; }
 }
 

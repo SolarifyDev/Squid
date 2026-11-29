@@ -2,11 +2,13 @@ using System.Runtime.ExceptionServices;
 using Mediator.Net.Pipeline;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Message.Attributes;
 using Squid.Message.Constants;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Middlewares.Authorization;
 
@@ -15,11 +17,15 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
 {
     private readonly IAuthorizationService _authorizationService;
     private readonly ICurrentUser _currentUser;
+    private readonly IMessageScopeTargetResolver _targetResolver;
+    private readonly IResourceScopeContext _scopeContext;
 
-    public AuthorizationSpecification(IAuthorizationService authorizationService, ICurrentUser currentUser)
+    public AuthorizationSpecification(IAuthorizationService authorizationService, ICurrentUser currentUser, IMessageScopeTargetResolver targetResolver, IResourceScopeContext scopeContext)
     {
         _authorizationService = authorizationService;
         _currentUser = currentUser;
+        _targetResolver = targetResolver;
+        _scopeContext = scopeContext;
     }
 
     public bool ShouldExecute(TContext context, CancellationToken cancellationToken) => true;
@@ -27,9 +33,18 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
     public async Task BeforeExecute(TContext context, CancellationToken cancellationToken)
     {
         var messageType = context.Message.GetType();
-        var attributes = messageType.GetCustomAttributes(typeof(RequiresPermissionAttribute), true);
+        var attributes = messageType.GetCustomAttributes(typeof(RequiresPermissionAttribute), true).Cast<RequiresPermissionAttribute>().ToList();
+        var spaceId = (context.Message as Message.Contracts.ISpaceScoped)?.SpaceId;
 
-        if (attributes.Length == 0) return;
+        var frame = await AuthorizeAsync(context.Message, attributes, spaceId, cancellationToken).ConfigureAwait(false);
+
+        _scopeContext.Enter(context.Message, frame);
+    }
+
+    // Returns the caller's grants for the rest of the message (lists, mid-flow checks); internal callers and unpermissioned messages narrow nothing.
+    private async Task<ResourceScopeFrame> AuthorizeAsync(object message, List<RequiresPermissionAttribute> attributes, int? spaceId, CancellationToken cancellationToken)
+    {
+        if (attributes.Count == 0) return ResourceScopeFrame.Unrestricted;
 
         // P1-D.6 (Phase-7): bypass keyed off IsInternal, NOT off
         // Id == InternalUser.Id. Pre-fix any ApiUser stuck in a non-HTTP DI
@@ -37,7 +52,7 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         // silently bypassed every permission check on the command. The
         // IsInternal boolean is set on the concrete implementation type so
         // a stray Id collision can no longer impersonate internal context.
-        if (_currentUser.IsInternal) return;
+        if (_currentUser.IsInternal) return ResourceScopeFrame.Unrestricted;
 
         // Pre-fix: `if (_currentUser.Id == null) return;` ALSO bypassed —
         // any auth flow that produced a null Id (no token, malformed token,
@@ -46,43 +61,52 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         // rejected.
         if (_currentUser.Id == null)
             throw new PermissionDeniedException(
-                ((RequiresPermissionAttribute)attributes[0]).Permission,
+                attributes[0].Permission,
                 "Authorization rejected: user identity not resolved. Either no valid auth token, " +
                 "or the request is in a non-HTTP scope without InternalUser. Fail-closed safety check (P1-D.6).");
 
-        int? spaceId = null;
+        var required = RequiredPermissions(attributes, message, _currentUser.Id.Value);
 
-        if (context.Message is Message.Contracts.ISpaceScoped spaceScopedMessage)
-            spaceId = spaceScopedMessage.SpaceId;
+        if (required.Count == 0) return ResourceScopeFrame.Unrestricted;
 
-        foreach (RequiresPermissionAttribute attr in attributes)
-        {
-            if (IsWaivedForSelf(attr, context.Message, _currentUser.Id.Value)) continue;
+        EnsureSpaceContext(required, spaceId);
 
-            if (attr.Permission.GetScope() == PermissionScope.SpaceOnly && spaceId == null)
-                throw new PermissionDeniedException(attr.Permission, "SpaceOnly permission requires SpaceId context. Command must implement ISpaceScoped.");
+        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, required.Select(a => a.Permission).ToList(), ct => _targetResolver.ResolveAsync(message, ct));
 
-            var request = new PermissionCheckRequest
-            {
-                UserId = _currentUser.Id.Value,
-                Permission = attr.Permission,
-                SpaceId = spaceId,
-            };
+        var grants = await _authorizationService.AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);
 
-            await _authorizationService.EnsurePermissionAsync(request, cancellationToken).ConfigureAwait(false);
-        }
+        return new ResourceScopeFrame(grants);
     }
 
+    // A message about the caller's own resources needs none of its UnlessSelf permissions, so they are left out of the one authorization request; with nothing left it narrows nothing.
+    private static List<RequiresPermissionAttribute> RequiredPermissions(List<RequiresPermissionAttribute> attributes, object message, int callerId) => attributes.Where(a => !IsWaivedForSelf(a, message, callerId)).ToList();
+
     /// <summary>"Acts on their own resource, or holds the permission": a permission declared <c>UnlessSelf</c> is waived when the <see cref="IUserScoped"/> message names the caller (or no one, which means the caller). Anything else needs the permission.</summary>
-    public static bool IsWaivedForSelf(RequiresPermissionAttribute attribute, IMessage message, int callerId) => attribute.UnlessSelf && message is IUserScoped scoped && (scoped.UserId ?? callerId) == callerId;
+    public static bool IsWaivedForSelf(RequiresPermissionAttribute attribute, object message, int callerId) => attribute.UnlessSelf && message is IUserScoped scoped && (scoped.UserId ?? callerId) == callerId;
 
     public Task Execute(TContext context, CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public Task AfterExecute(TContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task AfterExecute(TContext context, CancellationToken cancellationToken)
+    {
+        _scopeContext.Exit(context.Message);
+
+        return Task.CompletedTask;
+    }
 
     public Task OnException(Exception ex, TContext context)
     {
+        _scopeContext.Exit(context.Message);
+
         ExceptionDispatchInfo.Capture(ex).Throw();
         return Task.CompletedTask;
+    }
+
+    private static void EnsureSpaceContext(List<RequiresPermissionAttribute> attributes, int? spaceId)
+    {
+        foreach (var attr in attributes)
+        {
+            if (attr.Permission.GetScope() == PermissionScope.SpaceOnly && spaceId == null)
+                throw new PermissionDeniedException(attr.Permission, "SpaceOnly permission requires SpaceId context. Command must implement ISpaceScoped.");
+        }
     }
 }

@@ -16,10 +16,15 @@ public class GetEventsRequest : IRequest, ISpaceScoped
     public int? SpaceId { get; set; }
 
     // Optional first-class document filters (any combination; all map to indexed columns).
+    [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
+    [ResourceScope(ResourceKind.Release)]
     public int? ReleaseId { get; set; }
+    [ResourceScope(ResourceKind.Deployment)]
     public int? DeploymentId { get; set; }
+    [ResourceScope(ResourceKind.Environment)]
     public int? EnvironmentId { get; set; }
+    [ResourceScope(ResourceKind.Machine)]
     public int? MachineId { get; set; }
 
     /// <summary>Only document events of this type (DeploymentAccount, Certificate, Machine, ...), as named in the references.</summary>

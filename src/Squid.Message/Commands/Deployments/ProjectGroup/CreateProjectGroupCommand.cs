@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ProjectGroup;
 
 [RequiresPermission(Permission.ProjectCreate)]
+[SpaceLevelResource("creates a new project group, which no project group scope can name yet")]
 public class CreateProjectGroupCommand : ICommand, ISpaceScoped
 {
     public CreateOrUpdateProjectGroupModel ProjectGroup { get; set; }

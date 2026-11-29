@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Machine;
 public class DeleteMachinesCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Machine)]
     public List<int> Ids { get; set; }
 }
 

@@ -6,6 +6,8 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Squid.Core.Halibut;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Machines.Exceptions;
@@ -13,6 +15,8 @@ using Squid.Core.Services.Security;
 using Squid.Core.Settings.Security;
 using Squid.Core.Settings.SelfCert;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Deployments.Machine;
 using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
@@ -69,6 +73,20 @@ public class MachineRegistrationServiceTests
 
         captured.ShouldNotBeNull();
         captured.EnvironmentIds.ShouldBe("[1,2]");
+    }
+
+    [Fact]
+    public async Task RegisterAgent_NamedEnvironments_AreCheckedAgainstTheCallersScope_BeforeTheMachineIsSaved()
+    {
+        var guard = new Mock<IResourceScopeGuard>();
+        guard.Setup(g => g.Ensure(It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new PermissionDeniedException(Permission.MachineCreate, "out of scope"));
+        _environmentDataProvider.Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync([new DeploymentEnvironment { Id = 1, Name = "Test" }, new DeploymentEnvironment { Id = 2, Name = "Prd" }]);
+        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, scopeGuard: guard.Object);
+
+        await Should.ThrowAsync<PermissionDeniedException>(() => service.RegisterKubernetesAgentAsync(CreateCommand(environments: "Test,Prd"), CancellationToken.None));
+
+        guard.Verify(g => g.Ensure(It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Select(x => x.EnvironmentId).SequenceEqual(new int?[] { 1, 2 }))), Times.Once);
+        _machineDataProvider.Verify(x => x.AddMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

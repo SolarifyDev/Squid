@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Account;
 
 /// <summary>Revokes one key of a user. A key that does not belong to that user is not found.</summary>
+[SpaceLevelResource("API keys belong to a user account, which lives outside every space; no project, environment or project group scope applies")]
 [RequiresPermission(Permission.UserEdit, UnlessSelf = true)]
 public class DeleteUserApiKeyCommand : ICommand, IUserScoped
 {

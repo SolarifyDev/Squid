@@ -6,6 +6,7 @@ using Squid.Message.Models.Deployments.Machine;
 namespace Squid.Message.Requests.Machines;
 
 [RequiresPermission(Permission.MachineView)]
+[SpaceLevelResource("list; results are narrowed to the caller's scope by the list query")]
 public class GetMachinesRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

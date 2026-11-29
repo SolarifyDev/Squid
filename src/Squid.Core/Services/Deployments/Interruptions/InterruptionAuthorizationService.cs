@@ -1,6 +1,6 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
-using Squid.Core.Services.Deployments.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Teams;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
@@ -26,7 +26,7 @@ public interface IInterruptionAuthorizationService : IScopedDependency
     Task<InterruptionAccess> EnsureCanActAsync(DeploymentInterruption interruption, int userId, CancellationToken ct = default);
 }
 
-public class InterruptionAuthorizationService(ITeamDataProvider teamDataProvider, IAuthorizationService authorizationService, IDeploymentDataProvider deploymentDataProvider) : IInterruptionAuthorizationService
+public class InterruptionAuthorizationService(ITeamDataProvider teamDataProvider, IAuthorizationService authorizationService, IResourceScopeResolverRegistry scopeResolvers) : IInterruptionAuthorizationService
 {
     /// <summary>
     /// Escape hatch for strict-approval installations: set to <c>false</c> (or <c>0</c>/<c>no</c>/<c>off</c>) to
@@ -110,16 +110,9 @@ public class InterruptionAuthorizationService(ITeamDataProvider teamDataProvider
     {
         if (!AdministratorOverrideEnabled) return false;
 
-        var deployment = await deploymentDataProvider.GetDeploymentByIdAsync(interruption.DeploymentId, ct).ConfigureAwait(false);
+        var targets = await scopeResolvers.Get(ResourceKind.Deployment).ResolveAsync([interruption.DeploymentId], ct).ConfigureAwait(false);
 
-        var request = new PermissionCheckRequest
-        {
-            UserId = userId,
-            Permission = Permission.InterruptionSubmitOverride,
-            SpaceId = interruption.SpaceId,
-            ProjectId = deployment?.ProjectId,
-            EnvironmentId = deployment?.EnvironmentId
-        };
+        var request = new PermissionCheckRequest { UserId = userId, Permission = Permission.InterruptionSubmitOverride, SpaceId = interruption.SpaceId, Targets = targets };
 
         var result = await authorizationService.CheckPermissionAsync(request, ct).ConfigureAwait(false);
 
