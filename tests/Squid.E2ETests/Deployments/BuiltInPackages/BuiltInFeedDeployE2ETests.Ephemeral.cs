@@ -187,6 +187,26 @@ public partial class BuiltInFeedDeployE2ETests
         Directory.Delete(Squid.Core.Services.DeploymentExecution.Packages.PackageAcquisitionServiceExtensions.BuildPackageStoragePath(first.DeploymentId), recursive: true);
     }
 
+    // A release whose selection names no package (a variable left unexpanded, an imported release with an empty reference name) shares the version of an
+    // ephemeral upload that is still waiting for its own first deployment. That release's deployment fails to acquire anything and ends: the waiting upload's
+    // file must stay, since the ended deployment never used it.
+    [Fact]
+    public async Task Ephemeral_DeploymentOfASelectionNamingNoPackage_EndsWithoutRemovingAnotherUploadOfTheSameVersion()
+    {
+        var feedId = await SeedBuiltInFeedAsync();
+
+        await PushAsync(BuildPackage(), $"{PackageId}.2.6.0.zip", "2.6.0", deleteAfterDeploy: true);
+
+        var unrelated = await SeedDeploymentAsync(feedId, "2.6.0", packageReferenceName: "#{AppPackage}");
+
+        // The acquisition fetches a built-in package by the selection's reference name, so this deployment can deliver nothing and fails.
+        await Should.ThrowAsync<Exception>(() => RunAsync(unrelated, _ => new ScriptExecutionResult { Success = true, ExitCode = 0 }));
+        await AssertTaskStateAsync(unrelated.ServerTaskId, TaskState.Failed);
+
+        StoredFileCount().ShouldBe(1, "the ended deployment used no built-in package, so it must not remove the waiting upload's file; check the scope of BuiltInEphemeralPackageService.ReleaseAfterDeploymentAsync");
+        (await VersionRowAsync("2.6.0")).BlobDeletedDate.ShouldBeNull();
+    }
+
     [Fact]
     public async Task KeptUpload_TheDefault_StaysStoredAfterItsDeployment()
     {

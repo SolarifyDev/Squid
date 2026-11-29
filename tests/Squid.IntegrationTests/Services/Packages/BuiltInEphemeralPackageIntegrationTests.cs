@@ -251,6 +251,47 @@ public class BuiltInEphemeralPackageIntegrationTests : TestBase, IDisposable
         (await ReleaseAfterAsync(ended.DeploymentId)).ShouldBe(0, "a deployment being created has no task yet and may still acquire the package");
     }
 
+    // A selection whose reference name is not a package id (a variable, an imported Octopus release, a release created through the API) could never have delivered
+    // any built-in package: the acquisition fetches the package by that very name. Its deployment ending must not take the file of another package that only
+    // shares the version and is still waiting for its own first deployment.
+    [Theory]
+    [InlineData("#{AppPackage}")]
+    [InlineData("")]
+    public async Task EndedDeployment_OfASelectionNamingNoPackage_LeavesOtherPackagesOfTheSameVersionStored(string referenceName)
+    {
+        var setup = await SetUpAsync();
+
+        await PushAsync(setup, "Acme.Web", "1.0.0", Zip("web"), deleteAfterDeploy: true);
+        await PushAsync(setup, "Acme.Api", "1.0.0", Zip("api"), deleteAfterDeploy: true);
+
+        var unrelated = await DeployAsync(setup, referenceName, "1.0.0", TaskState.Failed);
+
+        (await ReleaseAfterAsync(unrelated.DeploymentId)).ShouldBe(0, "the ended deployment used no built-in package");
+
+        foreach (var package in new[] { "Acme.Web", "Acme.Api" })
+        {
+            var row = await RowAsync(setup, package, "1.0.0");
+
+            row.BlobDeletedDate.ShouldBeNull($"{package} 1.0.0 was never deployed, so its file must stay for its own deployment");
+            (await FileExistsAsync(row)).ShouldBeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task EndedDeployment_ReleasesOnlyThePackagesItSelected_NotAnotherPackageOfTheSameVersion()
+    {
+        var setup = await SetUpAsync();
+
+        await PushAsync(setup, "Acme.Web", "1.0.0", Zip("web"), deleteAfterDeploy: true);
+        await PushAsync(setup, "Acme.Api", "1.0.0", Zip("api"), deleteAfterDeploy: true);
+
+        var deployed = await DeployAsync(setup, "acme.web", "1.0.0", TaskState.Success);
+
+        (await ReleaseAfterAsync(deployed.DeploymentId)).ShouldBe(1, "the reference name names the package regardless of casing, as the acquisition reads it");
+        (await RowAsync(setup, "Acme.Web", "1.0.0")).BlobDeletedDate.ShouldNotBeNull();
+        (await RowAsync(setup, "Acme.Api", "1.0.0")).BlobDeletedDate.ShouldBeNull();
+    }
+
     [Fact]
     public async Task TwoDeploymentsEndingTogether_ReleaseTheFileExactlyOnce()
     {
