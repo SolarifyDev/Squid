@@ -18,6 +18,7 @@ namespace Squid.UnitTests.Services.Deployments.Kubernetes;
 /// account to fix. Both bash templates run every case, so the deploy wrapper and the non-shell
 /// setup script cannot drift.
 /// </summary>
+[Collection(Squid.UnitTests.Support.KubectlContextScriptCollection.Name)]
 public class KubectlContextScriptBehaviourTests
 {
     private const string Prefix = "ERROR: Cannot connect to Kubernetes target 'prod-eks': ";

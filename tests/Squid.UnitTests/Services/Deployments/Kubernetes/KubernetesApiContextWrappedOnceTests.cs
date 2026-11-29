@@ -34,6 +34,7 @@ namespace Squid.UnitTests.Services.Deployments.Kubernetes;
 /// role deploy fails while health checks stay green) and re-arms the bash EXIT trap / reassigns the
 /// PowerShell cleanup paths, so the first copy's kubeconfig and credential files leak into /tmp.
 /// </summary>
+[Collection(Squid.UnitTests.Support.KubectlContextScriptCollection.Name)]
 public class KubernetesApiContextWrappedOnceTests
 {
     // First line of the context preamble in both KubectlContext.sh and KubectlContext.ps1.

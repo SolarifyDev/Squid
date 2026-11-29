@@ -22,6 +22,7 @@ namespace Squid.UnitTests.Services.Deployments.Kubernetes;
 /// <c>KubectlContext.sh</c> under real bash — with only the account store and the CLIs faked
 /// (stub kubectl on PATH). Proves the UI detail starts with the precise cause for each failure.
 /// </summary>
+[Collection(Squid.UnitTests.Support.KubectlContextScriptCollection.Name)]
 public class KubernetesApiHealthCheckRealStackTests : IDisposable
 {
     private readonly KubectlContextScriptHarness _stubs = new();
