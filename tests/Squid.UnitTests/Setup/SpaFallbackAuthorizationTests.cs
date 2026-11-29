@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Squid.Api.Extensions;
+using Squid.Core.Services.Account;
+using Squid.Core.Services.Caching;
 
 namespace Squid.UnitTests.Setup;
 
@@ -32,6 +34,8 @@ public sealed class SpaFallbackAuthorizationTests : IAsyncLifetime
 
         builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
         builder.Services.AddCustomAuthentication(configuration);
+        builder.Services.AddSingleton(Mock.Of<IAccountService>());
+        builder.Services.AddSingleton(Mock.Of<ICacheManager>());
 
         _app = builder.Build();
         _app.UseBundledSpaFiles(_app.Environment);

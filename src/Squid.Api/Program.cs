@@ -80,7 +80,7 @@ public class Program
         return logger.CreateLogger();
     }
 
-    private static IHostBuilder CreateHostBuilder(string[] args, IConfiguration configuration) =>
+    internal static IHostBuilder CreateHostBuilder(string[] args, IConfiguration configuration) =>
         Host.CreateDefaultBuilder(args)
             .UseSerilog()
             .ConfigureLogging(l => l.AddSerilog(Log.Logger))

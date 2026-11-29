@@ -27,4 +27,8 @@
     <Folder Include="Authentication\" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Squid.E2ETests" />
+  </ItemGroup>
+
 </Project>
