@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
+using Squid.Core.Services.Teams.Exceptions;
 using Squid.Message.Commands.Authorization;
 using Squid.Message.Enums;
 using Squid.Message.Hardening;
@@ -16,9 +17,9 @@ public interface IUserRoleService : IScopedDependency
     Task<List<UserRoleDto>> GetAllAsync(CancellationToken ct = default);
     Task<UserRoleDto> GetByIdAsync(int id, CancellationToken ct = default);
     Task<ScopedUserRoleDto> AssignRoleToTeamAsync(AssignRoleToTeamCommand command, CancellationToken ct = default);
-    Task RemoveRoleFromTeamAsync(int scopedUserRoleId, CancellationToken ct = default);
+    Task RemoveRoleFromTeamAsync(int teamId, int scopedUserRoleId, CancellationToken ct = default, int? spaceId = null);
     Task<ScopedUserRoleDto> UpdateRoleScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct = default);
-    Task<List<ScopedUserRoleDto>> GetTeamRolesAsync(int teamId, CancellationToken ct = default);
+    Task<List<ScopedUserRoleDto>> GetTeamRolesAsync(int teamId, CancellationToken ct = default, int? spaceId = null);
     Task<List<PermissionDto>> GetAllPermissionsAsync();
     Task<UserPermissionSetDto> GetUserPermissionsAsync(int userId, CancellationToken ct = default);
 }
@@ -102,6 +103,7 @@ public class UserRoleService(
 
     public async Task<ScopedUserRoleDto> AssignRoleToTeamAsync(AssignRoleToTeamCommand command, CancellationToken ct = default)
     {
+        await GetWritableTeamAsync(command.TeamId, command.SpaceId, ct).ConfigureAwait(false);
         await ValidateRoleScopeAsync(command.UserRoleId, command.SpaceId, ct).ConfigureAwait(false);
         await EnsureCallerCanAssignRoleAsync(command.UserRoleId, ct).ConfigureAwait(false);
 
@@ -225,28 +227,54 @@ public class UserRoleService(
         }
     }
 
-    public async Task RemoveRoleFromTeamAsync(int scopedUserRoleId, CancellationToken ct = default)
+    public async Task RemoveRoleFromTeamAsync(int teamId, int scopedUserRoleId, CancellationToken ct = default, int? spaceId = null)
     {
+        await GetWritableTeamAsync(teamId, spaceId, ct).ConfigureAwait(false);
+        await GetScopedRoleInTeamAsync(teamId, scopedUserRoleId, spaceId, ct).ConfigureAwait(false);
+
         await scopedUserRoleDataProvider.DeleteAsync(scopedUserRoleId, ct).ConfigureAwait(false);
     }
 
     public async Task<ScopedUserRoleDto> UpdateRoleScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct = default)
     {
+        await GetWritableTeamAsync(command.TeamId, command.SpaceId, ct).ConfigureAwait(false);
+        var scopedRole = await GetScopedRoleInTeamAsync(command.TeamId, command.ScopedUserRoleId, command.SpaceId, ct).ConfigureAwait(false);
+
         await scopedUserRoleDataProvider.SetProjectScopeAsync(command.ScopedUserRoleId, command.ProjectIds, ct).ConfigureAwait(false);
         await scopedUserRoleDataProvider.SetEnvironmentScopeAsync(command.ScopedUserRoleId, command.EnvironmentIds, ct).ConfigureAwait(false);
         await scopedUserRoleDataProvider.SetProjectGroupScopeAsync(command.ScopedUserRoleId, command.ProjectGroupIds, ct).ConfigureAwait(false);
 
-        var scopedRoles = await scopedUserRoleDataProvider.GetByTeamIdsAsync(new List<int> { command.TeamId }, ct).ConfigureAwait(false);
-        var scopedRole = scopedRoles.FirstOrDefault(r => r.Id == command.ScopedUserRoleId);
-
-        if (scopedRole == null)
-            throw new InvalidOperationException($"Scoped user role {command.ScopedUserRoleId} not found");
-
         return await BuildScopedUserRoleDtoAsync(scopedRole, ct).ConfigureAwait(false);
     }
 
-    public async Task<List<ScopedUserRoleDto>> GetTeamRolesAsync(int teamId, CancellationToken ct = default)
+    private async Task<Team> GetWritableTeamAsync(int teamId, int? spaceId, CancellationToken ct)
     {
+        var team = await teamDataProvider.GetByIdAsync(teamId, ct, spaceId).ConfigureAwait(false);
+
+        if (team == null || (spaceId.HasValue && team.SpaceId != spaceId.Value))
+            throw new TeamNotFoundException(teamId);
+
+        return team;
+    }
+
+    private async Task<ScopedUserRole> GetScopedRoleInTeamAsync(int teamId, int scopedUserRoleId, int? spaceId, CancellationToken ct)
+    {
+        var scopedRoles = await scopedUserRoleDataProvider.GetByTeamIdsAsync(new List<int> { teamId }, ct).ConfigureAwait(false);
+        var scopedRole = scopedRoles.FirstOrDefault(r => r.Id == scopedUserRoleId);
+
+        if (scopedRole == null || scopedRole.TeamId != teamId || (spaceId.HasValue && scopedRole.SpaceId != spaceId.Value))
+            throw new TeamNotFoundException(teamId);
+
+        return scopedRole;
+    }
+
+    public async Task<List<ScopedUserRoleDto>> GetTeamRolesAsync(int teamId, CancellationToken ct = default, int? spaceId = null)
+    {
+        var team = await teamDataProvider.GetByIdAsync(teamId, ct, spaceId).ConfigureAwait(false);
+
+        if (team == null)
+            throw new TeamNotFoundException(teamId);
+
         var scopedRoles = await scopedUserRoleDataProvider.GetByTeamIdsAsync(new List<int> { teamId }, ct).ConfigureAwait(false);
 
         var dtos = new List<ScopedUserRoleDto>();

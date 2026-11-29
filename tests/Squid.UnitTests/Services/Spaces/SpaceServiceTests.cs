@@ -347,7 +347,7 @@ public class SpaceServiceTests
         _teamDataProvider.Setup(p => p.GetMembersByTeamIdAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(existingMembers);
         _repository.Setup(r => r.QueryNoTracking<ScopedUserRole>(It.IsAny<Expression<Func<ScopedUserRole, bool>>>()))
             .Returns(autoTeamScopedRoles.AsQueryable().BuildMock());
-        _teamDataProvider.Setup(p => p.GetByIdAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(autoTeam);
+        _teamDataProvider.Setup(p => p.GetByIdAsync(100, It.IsAny<CancellationToken>(), null)).ReturnsAsync(autoTeam);
 
         await _sut.UpdateAsync(command);
 
@@ -366,7 +366,7 @@ public class SpaceServiceTests
         _spaceDataProvider.Setup(p => p.GetByIdAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(space);
         SetupScopedRoleIdsQuery(new List<ScopedUserRole>());
         SetupSpaceScopedTeamsQuery(new List<Team>());
-        _teamDataProvider.Setup(p => p.GetByIdAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(autoTeam);
+        _teamDataProvider.Setup(p => p.GetByIdAsync(100, It.IsAny<CancellationToken>(), null)).ReturnsAsync(autoTeam);
 
         await _sut.DeleteAsync(2);
 
@@ -445,7 +445,7 @@ public class SpaceServiceTests
         _teamDataProvider.Setup(p => p.GetMembersByTeamIdAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(existingMembers);
         _repository.Setup(r => r.QueryNoTracking<ScopedUserRole>(It.IsAny<Expression<Func<ScopedUserRole, bool>>>()))
             .Returns(autoTeamScopedRoles.AsQueryable().BuildMock());
-        _teamDataProvider.Setup(p => p.GetByIdAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(autoTeam);
+        _teamDataProvider.Setup(p => p.GetByIdAsync(100, It.IsAny<CancellationToken>(), null)).ReturnsAsync(autoTeam);
 
         await _sut.UpdateAsync(command);
 

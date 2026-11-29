@@ -7,7 +7,7 @@ public class GetTeamRequestHandler(ITeamService teamService) : IRequestHandler<G
 {
     public async Task<GetTeamResponse> Handle(IReceiveContext<GetTeamRequest> context, CancellationToken cancellationToken)
     {
-        var team = await teamService.GetByIdAsync(context.Message.Id, cancellationToken).ConfigureAwait(false);
+        var team = await teamService.GetByIdAsync(context.Message.Id, spaceId: context.Message.SpaceId, ct: cancellationToken).ConfigureAwait(false);
 
         return new GetTeamResponse { Data = team };
     }

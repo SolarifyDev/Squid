@@ -7,7 +7,7 @@ public class AddTeamMemberCommandHandler(ITeamService teamService) : ICommandHan
 {
     public async Task<AddTeamMemberResponse> Handle(IReceiveContext<AddTeamMemberCommand> context, CancellationToken cancellationToken)
     {
-        await teamService.AddMemberAsync(context.Message.TeamId, context.Message.UserId, cancellationToken).ConfigureAwait(false);
+        await teamService.AddMemberAsync(context.Message.TeamId, context.Message.UserId, cancellationToken, spaceId: context.Message.SpaceId).ConfigureAwait(false);
 
         return new AddTeamMemberResponse();
     }

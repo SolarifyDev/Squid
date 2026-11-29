@@ -1,11 +1,12 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Deployments;
 
 namespace Squid.Core.Services.Teams;
 
 public interface ITeamDataProvider : IScopedDependency
 {
-    Task<Team> GetByIdAsync(int id, CancellationToken ct = default);
+    Task<Team> GetByIdAsync(int id, CancellationToken ct = default, int? spaceId = null);
     Task<List<Team>> GetByIdsAsync(List<int> ids, CancellationToken ct = default);
     Task<List<Team>> GetAllBySpaceAsync(int spaceId, CancellationToken ct = default);
     Task AddAsync(Team team, bool forceSave = true, CancellationToken ct = default);
@@ -21,9 +22,13 @@ public interface ITeamDataProvider : IScopedDependency
 
 public class TeamDataProvider(IUnitOfWork unitOfWork, IRepository repository) : ITeamDataProvider
 {
-    public async Task<Team> GetByIdAsync(int id, CancellationToken ct = default)
+    public async Task<Team> GetByIdAsync(int id, CancellationToken ct = default, int? spaceId = null)
     {
-        return await repository.GetByIdAsync<Team>(id, ct).ConfigureAwait(false);
+        var query = repository.Query<Team>(x => x.Id == id);
+        if (spaceId.HasValue)
+            query = FilterTeamsVisibleInSpace(query, spaceId.Value);
+
+        return await query.FirstOrDefaultAsync(ct).ConfigureAwait(false);
     }
 
     public async Task<List<Team>> GetByIdsAsync(List<int> ids, CancellationToken ct = default)
@@ -33,7 +38,16 @@ public class TeamDataProvider(IUnitOfWork unitOfWork, IRepository repository) : 
 
     public async Task<List<Team>> GetAllBySpaceAsync(int spaceId, CancellationToken ct = default)
     {
-        return await repository.Query<Team>(x => x.SpaceId == spaceId || x.SpaceId == 0).ToListAsync(ct).ConfigureAwait(false);
+        return await FilterTeamsVisibleInSpace(repository.Query<Team>(), spaceId).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    private IQueryable<Team> FilterTeamsVisibleInSpace(IQueryable<Team> teams, int spaceId)
+    {
+        // Auto-owner teams are stored at SpaceId=0. Their owning space is recorded on Space.OwnerTeamId.
+        var otherSpaces = repository.Query<Space>(space => space.Id != spaceId);
+
+        return teams.Where(team => team.SpaceId == spaceId
+            || (team.SpaceId == 0 && !otherSpaces.Any(space => space.OwnerTeamId == team.Id)));
     }
 
     public async Task AddAsync(Team team, bool forceSave = true, CancellationToken ct = default)

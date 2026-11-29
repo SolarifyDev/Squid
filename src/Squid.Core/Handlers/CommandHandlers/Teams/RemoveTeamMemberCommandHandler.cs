@@ -7,7 +7,7 @@ public class RemoveTeamMemberCommandHandler(ITeamService teamService) : ICommand
 {
     public async Task<RemoveTeamMemberResponse> Handle(IReceiveContext<RemoveTeamMemberCommand> context, CancellationToken cancellationToken)
     {
-        await teamService.RemoveMemberAsync(context.Message.TeamId, context.Message.UserId, cancellationToken).ConfigureAwait(false);
+        await teamService.RemoveMemberAsync(context.Message.TeamId, context.Message.UserId, cancellationToken, spaceId: context.Message.SpaceId).ConfigureAwait(false);
 
         return new RemoveTeamMemberResponse();
     }

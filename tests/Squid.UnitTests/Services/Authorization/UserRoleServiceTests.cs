@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
+using Squid.Core.Services.Teams.Exceptions;
 using Squid.Message.Commands.Authorization;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
@@ -29,6 +30,12 @@ public class UserRoleServiceTests
         _authorizationService
             .Setup(a => a.CheckPermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(PermissionCheckResult.Denied("default deny in unit test"));
+
+        // Default writable team: system-level requests target SpaceId=0, space requests
+        // target the requested space. Cross-space cases override this setup explicitly.
+        _teamDataProvider
+            .Setup(x => x.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>(), It.IsAny<int?>()))
+            .ReturnsAsync((int id, CancellationToken _, int? spaceId) => new Team { Id = id, SpaceId = spaceId ?? 0 });
 
         _sut = new UserRoleService(
             _userRoleDataProvider.Object,
@@ -276,6 +283,34 @@ public class UserRoleServiceTests
     }
 
     [Fact]
+    public async Task AssignRoleToTeam_TeamInOtherSpace_ThrowsTeamNotFoundBeforeWrite()
+    {
+        var command = new AssignRoleToTeamCommand { TeamId = 20, UserRoleId = 50, SpaceId = 1 };
+        _teamDataProvider.Setup(x => x.GetByIdAsync(20, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync(new Team { Id = 20, SpaceId = 2 });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.AssignRoleToTeamAsync(command));
+
+        _scopedUserRoleDataProvider.Verify(
+            x => x.AddAsync(It.IsAny<ScopedUserRole>(), true, It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task AssignRoleToTeam_SystemTeamFromSpaceContext_ThrowsTeamNotFoundBeforeWrite()
+    {
+        var command = new AssignRoleToTeamCommand { TeamId = 20, UserRoleId = 50, SpaceId = 1 };
+        _teamDataProvider.Setup(x => x.GetByIdAsync(20, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync(new Team { Id = 20, SpaceId = 0 });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.AssignRoleToTeamAsync(command));
+
+        _scopedUserRoleDataProvider.Verify(
+            x => x.AddAsync(It.IsAny<ScopedUserRole>(), true, It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
     public async Task AssignRoleToTeam_SystemLevel_CreatesScoped()
     {
         var command = new AssignRoleToTeamCommand { TeamId = 10, UserRoleId = 50, SpaceId = null };
@@ -324,12 +359,69 @@ public class UserRoleServiceTests
         _scopedUserRoleDataProvider.Verify(x => x.AddAsync(It.IsAny<ScopedUserRole>(), true, It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact]
-    public async Task RemoveRoleFromTeam_CallsDelete()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(5)]
+    public async Task RemoveRoleFromTeam_WithoutSpace_CallsDeleteForRoleInTeam(int? roleSpaceId)
     {
-        await _sut.RemoveRoleFromTeamAsync(100);
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole>
+        {
+            new() { Id = 100, TeamId = 10, UserRoleId = 50, SpaceId = roleSpaceId },
+        });
+
+        await _sut.RemoveRoleFromTeamAsync(10, 100, spaceId: null);
 
         _scopedUserRoleDataProvider.Verify(x => x.DeleteAsync(100, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RemoveRoleFromTeam_TeamInOtherSpace_ThrowsTeamNotFoundBeforeWrite()
+    {
+        _teamDataProvider.Setup(x => x.GetByIdAsync(20, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync(new Team { Id = 20, SpaceId = 2 });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.RemoveRoleFromTeamAsync(20, 100, spaceId: 1));
+
+        VerifyScopedRoleDeleteNever();
+    }
+
+    [Fact]
+    public async Task RemoveRoleFromTeam_SystemTeamFromSpaceContext_ThrowsTeamNotFoundBeforeWrite()
+    {
+        _teamDataProvider.Setup(x => x.GetByIdAsync(20, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync(new Team { Id = 20, SpaceId = 0 });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.RemoveRoleFromTeamAsync(20, 100, spaceId: 1));
+
+        VerifyScopedRoleDeleteNever();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(null)]
+    public async Task RemoveRoleFromTeam_ScopedRoleBelongsToDifferentTeam_ThrowsBeforeDelete(int? spaceId)
+    {
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole>
+        {
+            new() { Id = 100, TeamId = 20, UserRoleId = 50, SpaceId = spaceId },
+        });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.RemoveRoleFromTeamAsync(10, 100, spaceId: spaceId));
+
+        VerifyScopedRoleDeleteNever();
+    }
+
+    [Fact]
+    public async Task RemoveRoleFromTeam_ScopedRoleInOtherSpace_ThrowsBeforeDelete()
+    {
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole>
+        {
+            new() { Id = 100, TeamId = 10, UserRoleId = 50, SpaceId = 2 },
+        });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.RemoveRoleFromTeamAsync(10, 100, spaceId: 1));
+
+        VerifyScopedRoleDeleteNever();
     }
 
     // ── P0-D.2: privilege-escalation guard on role assignment ──
@@ -568,6 +660,8 @@ public class UserRoleServiceTests
     [Fact]
     public async Task GetTeamRoles_ReturnsMappedDtos()
     {
+        _teamDataProvider.Setup(x => x.GetByIdAsync(10, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync(new Team { Id = 10, SpaceId = 1 });
         _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole>
         {
             new() { Id = 100, TeamId = 10, UserRoleId = 50, SpaceId = 1 },
@@ -577,12 +671,63 @@ public class UserRoleServiceTests
         _scopedUserRoleDataProvider.Setup(x => x.GetEnvironmentScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
         _scopedUserRoleDataProvider.Setup(x => x.GetProjectGroupScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
 
-        var result = await _sut.GetTeamRolesAsync(10);
+        var result = await _sut.GetTeamRolesAsync(10, spaceId: 1);
 
         result.Count.ShouldBe(1);
         result[0].Id.ShouldBe(100);
         result[0].UserRoleName.ShouldBe("Dev");
         result[0].ProjectIds.ShouldContain(5);
+    }
+
+    [Fact]
+    public async Task GetTeamRoles_TeamInOtherSpace_ThrowsTeamNotFoundBeforeReadingRoles()
+    {
+        _teamDataProvider.Setup(x => x.GetByIdAsync(10, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync((Team)null);
+
+        _teamDataProvider.Setup(p => p.GetByIdAsync(10, It.IsAny<CancellationToken>(), null))
+            .ReturnsAsync(new Team { Id = 10, SpaceId = 2 });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.GetTeamRolesAsync(10, spaceId: 1));
+
+        _teamDataProvider.Verify(p => p.GetByIdAsync(10, It.IsAny<CancellationToken>(), 1), Times.Once);
+
+        _scopedUserRoleDataProvider.Verify(
+            x => x.GetByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task GetTeamRoles_TeamNotFound_ThrowsBeforeReadingRoles()
+    {
+        _teamDataProvider.Setup(x => x.GetByIdAsync(99, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync((Team)null);
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.GetTeamRolesAsync(99, spaceId: 1));
+
+        _scopedUserRoleDataProvider.Verify(
+            x => x.GetByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task GetTeamRoles_SystemTeam_IsVisibleInRequestedSpace()
+    {
+        _teamDataProvider.Setup(x => x.GetByIdAsync(10, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync(new Team { Id = 10, SpaceId = 0 });
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole>
+        {
+            new() { Id = 100, TeamId = 10, UserRoleId = 50, SpaceId = 0 },
+        });
+        _userRoleDataProvider.Setup(x => x.GetByIdAsync(50, It.IsAny<CancellationToken>())).ReturnsAsync(new UserRole { Id = 50, Name = "Everyone" });
+        _scopedUserRoleDataProvider.Setup(x => x.GetProjectScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
+        _scopedUserRoleDataProvider.Setup(x => x.GetEnvironmentScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
+        _scopedUserRoleDataProvider.Setup(x => x.GetProjectGroupScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
+
+        var result = await _sut.GetTeamRolesAsync(10, spaceId: 1);
+
+        result.ShouldHaveSingleItem();
+        result[0].UserRoleName.ShouldBe("Everyone");
     }
 
     [Fact]
@@ -619,13 +764,16 @@ public class UserRoleServiceTests
         result.Permissions.ShouldContain("DeploymentCreate");
     }
 
-    [Fact]
-    public async Task UpdateRoleScope_Success_UpdatesAllScopes()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(null)]
+    public async Task UpdateRoleScope_Success_UpdatesAllScopes(int? spaceId)
     {
         var command = new UpdateRoleScopeCommand
         {
             TeamId = 10,
             ScopedUserRoleId = 100,
+            SpaceId = spaceId,
             ProjectIds = new List<int> { 1, 2 },
             EnvironmentIds = new List<int> { 3 },
             ProjectGroupIds = new List<int>(),
@@ -643,6 +791,7 @@ public class UserRoleServiceTests
         var result = await _sut.UpdateRoleScopeAsync(command);
 
         result.Id.ShouldBe(100);
+        result.SpaceId.ShouldBe(1);
         _scopedUserRoleDataProvider.Verify(x => x.SetProjectScopeAsync(100, It.Is<List<int>>(l => l.Count == 2), It.IsAny<CancellationToken>()), Times.Once);
         _scopedUserRoleDataProvider.Verify(x => x.SetEnvironmentScopeAsync(100, It.Is<List<int>>(l => l.Count == 1), It.IsAny<CancellationToken>()), Times.Once);
         _scopedUserRoleDataProvider.Verify(x => x.SetProjectGroupScopeAsync(100, It.Is<List<int>>(l => l.Count == 0), It.IsAny<CancellationToken>()), Times.Once);
@@ -655,6 +804,7 @@ public class UserRoleServiceTests
         {
             TeamId = 10,
             ScopedUserRoleId = 999,
+            SpaceId = 1,
             ProjectIds = new List<int>(),
             EnvironmentIds = new List<int>(),
             ProjectGroupIds = new List<int>(),
@@ -662,8 +812,79 @@ public class UserRoleServiceTests
 
         _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole>());
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(() => _sut.UpdateRoleScopeAsync(command));
+        var ex = await Should.ThrowAsync<TeamNotFoundException>(() => _sut.UpdateRoleScopeAsync(command));
 
-        ex.Message.ShouldContain("999");
+        ex.TeamId.ShouldBe(10);
+        VerifyScopedRoleScopeWritesNever();
+    }
+
+    [Fact]
+    public async Task UpdateRoleScope_TeamInOtherSpace_ThrowsBeforeReadingOrWritingScopes()
+    {
+        var command = new UpdateRoleScopeCommand { TeamId = 20, ScopedUserRoleId = 100, SpaceId = 1 };
+        _teamDataProvider.Setup(x => x.GetByIdAsync(20, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync(new Team { Id = 20, SpaceId = 2 });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.UpdateRoleScopeAsync(command));
+
+        VerifyScopedRoleReadNever();
+        VerifyScopedRoleScopeWritesNever();
+    }
+
+    [Fact]
+    public async Task UpdateRoleScope_ScopedRoleInOtherSpace_ThrowsBeforeWritingScopes()
+    {
+        var command = new UpdateRoleScopeCommand { TeamId = 10, ScopedUserRoleId = 100, SpaceId = 1 };
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole>
+        {
+            new() { Id = 100, TeamId = 10, UserRoleId = 50, SpaceId = 2 },
+        });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.UpdateRoleScopeAsync(command));
+
+        VerifyScopedRoleScopeWritesNever();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(null)]
+    public async Task UpdateRoleScope_ScopedRoleBelongsToDifferentTeam_ThrowsBeforeWritingScopes(int? spaceId)
+    {
+        var command = new UpdateRoleScopeCommand { TeamId = 10, ScopedUserRoleId = 100, SpaceId = spaceId };
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole>
+        {
+            new() { Id = 100, TeamId = 20, UserRoleId = 50, SpaceId = spaceId },
+        });
+
+        await Should.ThrowAsync<TeamNotFoundException>(() => _sut.UpdateRoleScopeAsync(command));
+
+        VerifyScopedRoleScopeWritesNever();
+    }
+
+    private void VerifyScopedRoleDeleteNever()
+    {
+        _scopedUserRoleDataProvider.Verify(
+            x => x.DeleteAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    private void VerifyScopedRoleReadNever()
+    {
+        _scopedUserRoleDataProvider.Verify(
+            x => x.GetByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    private void VerifyScopedRoleScopeWritesNever()
+    {
+        _scopedUserRoleDataProvider.Verify(
+            x => x.SetProjectScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _scopedUserRoleDataProvider.Verify(
+            x => x.SetEnvironmentScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _scopedUserRoleDataProvider.Verify(
+            x => x.SetProjectGroupScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 }

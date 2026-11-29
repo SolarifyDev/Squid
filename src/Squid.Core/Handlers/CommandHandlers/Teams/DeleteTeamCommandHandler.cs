@@ -7,7 +7,7 @@ public class DeleteTeamCommandHandler(ITeamService teamService) : ICommandHandle
 {
     public async Task<DeleteTeamResponse> Handle(IReceiveContext<DeleteTeamCommand> context, CancellationToken cancellationToken)
     {
-        await teamService.DeleteAsync(context.Message.Id, cancellationToken).ConfigureAwait(false);
+        await teamService.DeleteAsync(context.Message.Id, cancellationToken, spaceId: context.Message.SpaceId).ConfigureAwait(false);
 
         return new DeleteTeamResponse();
     }

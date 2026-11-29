@@ -54,9 +54,10 @@ public class TeamController : ControllerBase
 
     [HttpGet("{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetTeamResponse))]
-    public async Task<IActionResult> GetByIdAsync(int id)
+    public async Task<IActionResult> GetByIdAsync(int id, [FromQuery] int? spaceId = null)
     {
-        var response = await _mediator.RequestAsync<GetTeamRequest, GetTeamResponse>(new GetTeamRequest { Id = id }).ConfigureAwait(false);
+        var response = await _mediator.RequestAsync<GetTeamRequest, GetTeamResponse>(
+            new GetTeamRequest { Id = id, SpaceId = spaceId }).ConfigureAwait(false);
 
         return Ok(response);
     }
@@ -85,18 +86,20 @@ public class TeamController : ControllerBase
 
     [HttpGet("{id:int}/members")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetTeamMembersResponse))]
-    public async Task<IActionResult> GetMembersAsync(int id)
+    public async Task<IActionResult> GetMembersAsync(int id, [FromQuery] int? spaceId = null)
     {
-        var response = await _mediator.RequestAsync<GetTeamMembersRequest, GetTeamMembersResponse>(new GetTeamMembersRequest { TeamId = id }).ConfigureAwait(false);
+        var response = await _mediator.RequestAsync<GetTeamMembersRequest, GetTeamMembersResponse>(
+            new GetTeamMembersRequest { TeamId = id, SpaceId = spaceId }).ConfigureAwait(false);
 
         return Ok(response);
     }
 
     [HttpGet("{id:int}/roles")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetTeamRolesResponse))]
-    public async Task<IActionResult> GetRolesAsync(int id)
+    public async Task<IActionResult> GetRolesAsync(int id, [FromQuery] int? spaceId = null)
     {
-        var response = await _mediator.RequestAsync<GetTeamRolesRequest, GetTeamRolesResponse>(new GetTeamRolesRequest { TeamId = id }).ConfigureAwait(false);
+        var response = await _mediator.RequestAsync<GetTeamRolesRequest, GetTeamRolesResponse>(
+            new GetTeamRolesRequest { TeamId = id, SpaceId = spaceId }).ConfigureAwait(false);
 
         return Ok(response);
     }

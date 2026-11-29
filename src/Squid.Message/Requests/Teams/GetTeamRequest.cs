@@ -6,9 +6,10 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Teams;
 
 [RequiresPermission(Permission.TeamView)]
-public class GetTeamRequest : IRequest
+public class GetTeamRequest : IRequest, ISpaceScoped
 {
     public int Id { get; set; }
+    public int? SpaceId { get; set; }
 }
 
 public class GetTeamResponse : SquidResponse<TeamDto>
