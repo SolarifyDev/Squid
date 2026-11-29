@@ -24,14 +24,23 @@ public class BuiltInPackageDeletionServiceTests
     private readonly Mock<IPackageBlobStore> _store = new();
     private readonly Mock<IEventService> _events = new();
     private readonly Mock<IUnitOfWork> _unitOfWork = new();
+    private readonly Mock<IBuiltInBlobLock> _lock = new();
+    private bool _insideLock;
 
     public BuiltInPackageDeletionServiceTests()
     {
         _feeds.Setup(f => f.GetAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new ExternalFeed { Id = FeedId, SpaceId = 7 });
         _registry.Setup(r => r.ResolveAsync(3, It.IsAny<CancellationToken>())).ReturnsAsync(_store.Object);
+        _lock.Setup(l => l.RunAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<Func<Task>>(), It.IsAny<CancellationToken>())).Returns(async (int _, string _, Func<Task> work, CancellationToken _) =>
+        {
+            _insideLock = true;
+
+            try { await work(); }
+            finally { _insideLock = false; }
+        });
     }
 
-    private BuiltInPackageDeletionService Service() => new(_feeds.Object, _packages.Object, _remover.Object, _registry.Object, _events.Object, _unitOfWork.Object);
+    private BuiltInPackageDeletionService Service() => new(_feeds.Object, _packages.Object, _remover.Object, _registry.Object, _events.Object, _unitOfWork.Object, _lock.Object);
 
     private static DeleteBuiltInPackageVersionCommand Command() => new() { SpaceId = 7, PackageId = "Acme.Web", Version = "1.0.0" };
 
@@ -83,6 +92,26 @@ public class BuiltInPackageDeletionServiceTests
         await Service().DeleteVersionAsync(Command(), CancellationToken.None);
 
         _store.Verify(s => s.DeleteAsync("blobs/a.zip", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // A push that reuses the file takes the same lock around its check and its row insert, so the check for other references and the removal must be one locked step.
+    [Fact]
+    public async Task Delete_ChecksForOtherReferences_AndRemovesTheFile_BothUnderTheFilesLock()
+    {
+        StoredVersion();
+        RemoverDeletes();
+
+        var checkedInside = false;
+        var deletedInside = false;
+
+        _remover.Setup(r => r.IsBlobReferencedAsync(3, "blobs/a.zip", It.IsAny<CancellationToken>())).Callback(() => checkedInside = _insideLock).ReturnsAsync(false);
+        _store.Setup(s => s.DeleteAsync("blobs/a.zip", It.IsAny<CancellationToken>())).Callback(() => deletedInside = _insideLock).Returns(Task.CompletedTask);
+
+        await Service().DeleteVersionAsync(Command(), CancellationToken.None);
+
+        checkedInside.ShouldBeTrue();
+        deletedInside.ShouldBeTrue();
+        _lock.Verify(l => l.RunAsync(3, "blobs/a.zip", It.IsAny<Func<Task>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

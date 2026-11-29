@@ -47,6 +47,26 @@ public static class BuiltInRetentionProperties
         return ExternalFeedProperties.Serialize(properties);
     }
 
+    /// <summary>
+    /// The properties of an edit of the built-in feed, with the retention keys of the feed as it was. An edit replaces the whole properties JSON with what the person's
+    /// form carries, and a form that does not know these keys would silently turn retention off and forget the last run; the retention endpoints are their only writer.
+    /// </summary>
+    public static string Preserve(string previousProperties, string editedProperties)
+    {
+        var previous = ExternalFeedProperties.ParseAll(new ExternalFeed { Properties = previousProperties });
+        var edited = ExternalFeedProperties.ParseAll(new ExternalFeed { Properties = editedProperties });
+
+        foreach (var key in new[] { KeepForeverKey, DaysKey, LastRunDateKey, LastRunDeletedCountKey })
+        {
+            if (previous.TryGetValue(key, out var value))
+                edited[key] = value;
+            else
+                edited.Remove(key);
+        }
+
+        return ExternalFeedProperties.Serialize(edited);
+    }
+
     private static int? ReadDays(Dictionary<string, string> properties)
     {
         if (!properties.TryGetValue(DaysKey, out var raw) || !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var days)) return null;

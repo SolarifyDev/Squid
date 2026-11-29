@@ -15,6 +15,9 @@ internal sealed record StoredBlob(int StoreId, string Key);
 /// <summary>Keeps a staged upload in the feed's package store, by content.</summary>
 internal interface IBuiltInBlobWriter : IScopedDependency
 {
+    /// <summary>Where the upload will be kept (the store and the key), without touching the store. The file's lock is taken on this.</summary>
+    Task<StoredBlob> LocateAsync(ExternalFeed feed, StagedUpload staged, BuiltInPackageFormat format, CancellationToken ct);
+
     Task<StoredBlob> WriteAsync(ExternalFeed feed, StagedUpload staged, BuiltInPackageFormat format, CancellationToken ct);
 }
 
@@ -23,11 +26,17 @@ internal sealed class BuiltInBlobWriter(IPackageStoreDataProvider stores, IPacka
     /// <summary>A blob up to this size that already exists is also compared by hash before a write is skipped; a bigger one by size only, as reading it all back would cost as much as writing it.</summary>
     private const long HashCheckLimitBytes = 16L * 1024 * 1024;
 
-    public async Task<StoredBlob> WriteAsync(ExternalFeed feed, StagedUpload staged, BuiltInPackageFormat format, CancellationToken ct)
+    public async Task<StoredBlob> LocateAsync(ExternalFeed feed, StagedUpload staged, BuiltInPackageFormat format, CancellationToken ct)
     {
         var storeId = await ReadStoreIdAsync(feed, ct).ConfigureAwait(false);
+
+        return new StoredBlob(storeId, BuiltInBlobKey.For(staged.Sha256, BuiltInPackageFormats.ExtensionOf(format)));
+    }
+
+    public async Task<StoredBlob> WriteAsync(ExternalFeed feed, StagedUpload staged, BuiltInPackageFormat format, CancellationToken ct)
+    {
+        var (storeId, key) = await LocateAsync(feed, staged, format, ct).ConfigureAwait(false);
         var store = await registry.ResolveAsync(storeId, ct).ConfigureAwait(false);
-        var key = BuiltInBlobKey.For(staged.Sha256, BuiltInPackageFormats.ExtensionOf(format));
 
         // Content addressed: when the store already holds intact bytes under this key (another version or package pushed the same file) nothing is written. A blob that
         // is there but not intact (truncated or corrupt) is written again, so pushing the file once more repairs it.

@@ -14,7 +14,7 @@ public interface IBuiltInPackagePushService : IScopedDependency
 
 // Flat pipeline: each step enriches _ctx or throws its own exception; a push whose content the latest version already holds leaves through
 // PackageContentUnchangedException, which is caught here and answered as a success.
-internal sealed partial class BuiltInPackagePushService(IBuiltInPackageCatalog catalog, IBuiltInUploadAcceptor acceptor, IBuiltInVersionResolver versions, IBuiltInBlobWriter blobs, IBuiltInPackageRecorder recorder) : IBuiltInPackagePushService
+internal sealed partial class BuiltInPackagePushService(IBuiltInPackageCatalog catalog, IBuiltInUploadAcceptor acceptor, IBuiltInVersionResolver versions, IBuiltInBlobWriter blobs, IBuiltInPackageRecorder recorder, IBuiltInBlobLock blobLock) : IBuiltInPackagePushService
 {
     private PushContext _ctx;
 

@@ -5,6 +5,19 @@ namespace Squid.Core.Services.Packages.BuiltIn;
 
 internal sealed partial class BuiltInPackagePushService
 {
+    // The file's lock is held from the look at the stored file to the commit of the row that points at it (one transaction), so a delete removing the same file
+    // either finishes before the look, and the file is written again, or waits until the row is there and finds it referenced. A failed attempt rolls the row back with it.
+    private async Task WriteBlobAndRecordVersionAsync(CancellationToken ct)
+    {
+        _ctx.Blob = await blobs.LocateAsync(_ctx.Feed, _ctx.Staged, _ctx.Format, ct).ConfigureAwait(false);
+
+        await blobLock.RunAsync(_ctx.Blob.StoreId, _ctx.Blob.Key, async () =>
+        {
+            await WriteBlobAsync(ct).ConfigureAwait(false);
+            await RecordVersionAsync(ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
     private async Task WriteBlobAsync(CancellationToken ct)
     {
         _ctx.Blob = await blobs.WriteAsync(_ctx.Feed, _ctx.Staged, _ctx.Format, ct).ConfigureAwait(false);

@@ -517,6 +517,95 @@ public class BuiltInRepositoryRetentionIntegrationTests : TestBase, IDisposable
         (await BlobExistsAsync(shared)).ShouldBeTrue("Acme.Api 1.0.0 still points at the same file");
     }
 
+    // === push and delete of the same file exclude each other ===
+
+    // The lock is taken from another scope, so on another database connection, the way a second request would take it.
+    private async Task WhileHoldingTheLockAsync(BuiltInPackage file, Func<Task> whileHeld)
+    {
+        await Run<IBuiltInBlobLock>(l => l.RunAsync(file.StoreId, file.BlobKey, whileHeld, CancellationToken.None));
+    }
+
+    private static async Task<bool> CompletesWithinAsync(Task task, int milliseconds) => await Task.WhenAny(task, Task.Delay(milliseconds)) == task;
+
+    [Fact]
+    public async Task Push_ReusingAFile_WaitsForADeleteHoldingItsLock_ThenRewritesTheFileTheDeleteRemoved()
+    {
+        var setup = await SetUpAsync();
+        var same = Zip("shared bytes");
+
+        await PushBytesAsync(setup, "Acme.Web", "1.0.0", same, 0);
+
+        var file = (await RowsAsync(setup)).Single();
+
+        await Run<IBuiltInPackageRemover, bool>(r => r.DeleteIfUnusedAsync(file.Id, CancellationToken.None));
+
+        Task push = null;
+
+        await WhileHoldingTheLockAsync(file, async () =>
+        {
+            push = PushBytesAsync(setup, "Acme.Api", "1.0.0", same, 0);
+
+            (await CompletesWithinAsync(push, 1500)).ShouldBeFalse("the push must wait while the file is being removed");
+
+            var store = await Run<IPackageBlobStoreRegistry, IPackageBlobStore>(r => r.ResolveAsync(file.StoreId, CancellationToken.None));
+
+            await store.DeleteAsync(file.BlobKey, CancellationToken.None);
+        });
+
+        await push;
+
+        var pushed = (await RowsAsync(setup)).Single();
+
+        pushed.BlobKey.ShouldBe(file.BlobKey);
+        (await BlobExistsAsync(pushed)).ShouldBeTrue("the push saw the file gone, once it had the lock, and wrote it again");
+    }
+
+    [Fact]
+    public async Task Delete_WaitsForAPushHoldingTheFilesLock_AndThenKeepsTheFileThePushNowReferences()
+    {
+        var setup = await SetUpAsync();
+        var same = Zip("shared bytes");
+
+        await PushBytesAsync(setup, "Acme.Web", "1.0.0", same, 0);
+
+        var file = (await RowsAsync(setup)).Single();
+        Task delete = null;
+
+        await WhileHoldingTheLockAsync(file, async () =>
+        {
+            delete = DeleteAsync(setup, "Acme.Web", "1.0.0");
+
+            (await CompletesWithinAsync(delete, 1500)).ShouldBeFalse("the delete must wait before it removes a file another push may be reusing");
+
+            await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+            {
+                await repository.InsertAsync(new BuiltInPackage { SpaceId = setup.SpaceId, FeedId = setup.FeedId, PackageId = "Acme.Api", Version = "1.0.0", FileExtension = file.FileExtension, SizeBytes = file.SizeBytes, Sha256 = file.Sha256, StoreId = file.StoreId, BlobKey = file.BlobKey, PublishedDate = DateTimeOffset.UtcNow, Source = "api" });
+                await unitOfWork.SaveChangesAsync();
+            });
+        });
+
+        await delete;
+
+        (await VersionsOfAsync(setup, "Acme.Web")).ShouldBeEmpty();
+        (await BlobExistsAsync(file)).ShouldBeTrue("the row the push added while it held the lock still needs the file");
+    }
+
+    [Fact]
+    public async Task APushAndADelete_OfDifferentFiles_DoNotWaitForEachOther()
+    {
+        var setup = await SetUpAsync();
+
+        await PushAsync(setup, "Acme.Web", "1.0.0");
+        await PushAsync(setup, "Acme.Api", "1.0.0");
+
+        var web = (await RowsAsync(setup)).Single(r => r.PackageId == "Acme.Web");
+
+        await WhileHoldingTheLockAsync(web, async () =>
+        {
+            (await CompletesWithinAsync(DeleteAsync(setup, "Acme.Api", "1.0.0"), 5000)).ShouldBeTrue();
+        });
+    }
+
     // === summary ===
 
     [Fact]
