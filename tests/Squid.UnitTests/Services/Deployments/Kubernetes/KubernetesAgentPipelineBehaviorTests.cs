@@ -54,7 +54,8 @@ public class KubernetesAgentPipelineBehaviorTests
             CommunicationStyle = "KubernetesApi",
             ClusterUrl = "https://k8s:6443",
             Namespace = "default",
-            SkipTlsVerification = "False"
+            SkipTlsVerification = "False",
+            UsePodServiceAccount = true
         });
 
         var agentVars = agentContributor.ContributeVariables(new EndpointContext { EndpointJson = agentJson });

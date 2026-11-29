@@ -70,14 +70,15 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
 
         string B64(string value) => ShellEscapeHelper.Base64Encode(value ?? string.Empty);
 
-        var effectiveAccountType = awsEks?.UseInstanceRole == true
-            ? "AwsEc2InstanceRole"
-            : accountData?.AuthenticationAccountType.ToString() ?? "Token";
+        var authMethod = KubernetesApiAuthentication.ResolveMethod(endpoint, context?.Endpoint);
 
         return template
             .Replace("{{KubectlExe}}", B64(customKubectlPath), StringComparison.Ordinal)
+            .Replace("{{TargetName}}", B64(context?.Endpoint?.TargetName), StringComparison.Ordinal)
+            .Replace("{{AuthIdentity}}", B64(KubernetesApiAuthentication.DescribeCredentials(authMethod, context?.Endpoint)), StringComparison.Ordinal)
+            .Replace("{{PodServiceAccountDirectory}}", B64(KubernetesApiAuthentication.PodServiceAccountDirectory), StringComparison.Ordinal)
             .Replace("{{ClusterUrl}}", B64(endpoint?.ClusterUrl), StringComparison.Ordinal)
-            .Replace("{{AccountType}}", B64(effectiveAccountType), StringComparison.Ordinal)
+            .Replace("{{AccountType}}", B64(authMethod), StringComparison.Ordinal)
             .Replace("{{SkipTlsVerification}}", B64(endpoint?.SkipTlsVerification ?? KubernetesBooleanValues.False), StringComparison.Ordinal)
             .Replace("{{Namespace}}", B64(ResolveNamespace(context, endpoint)), StringComparison.Ordinal)
             .Replace("{{ClusterCertificate}}", B64(clusterCert), StringComparison.Ordinal)
