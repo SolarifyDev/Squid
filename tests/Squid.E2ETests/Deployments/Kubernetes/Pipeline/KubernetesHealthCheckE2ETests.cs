@@ -12,6 +12,7 @@ using Shouldly;
 using Xunit;
 using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 
 namespace Squid.E2ETests.Deployments.Kubernetes.Pipeline;
 
@@ -83,23 +84,20 @@ public class KubernetesHealthCheckE2ETests
     }
 
     [Fact]
-    public async Task HealthCheck_KubernetesApi_NoAccount_PipelineStillSucceeds()
+    public async Task HealthCheck_KubernetesApi_NoAccount_FailsNamingTheTarget_WithoutRunningAnything()
     {
         ExecutionCapture.Clear();
 
         var serverTaskId = await SeedWithNoAccountReferenceAsync();
 
-        await _fixture.Run<IDeploymentTaskExecutor>(async executor =>
-        {
-            await executor.ProcessAsync(serverTaskId, CancellationToken.None).ConfigureAwait(false);
-        }).ConfigureAwait(false);
+        // A target with no account, no client certificate and no Pod Service Account used to fall back to an empty token and
+        // connect anonymously; the deployment now stops before any script runs and says which target needs authentication.
+        var exception = await Should.ThrowAsync<KubernetesAuthenticationNotConfiguredException>(() => _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(serverTaskId, CancellationToken.None)));
 
-        // Pipeline should complete even without an account (no credential wrapping)
-        await AssertTaskStateAsync(TaskState.Success);
-
-        ExecutionCapture.CapturedRequests.ShouldNotBeEmpty();
-        var request = ExecutionCapture.CapturedRequests.First();
-        request.EndpointContext.ShouldNotBeNull();
+        exception.Message.ShouldContain("No Account Target");
+        exception.Message.ShouldContain("has no authentication configured");
+        await AssertTaskStateAsync(TaskState.Failed);
+        ExecutionCapture.CapturedRequests.ShouldBeEmpty("nothing may run against a target Squid cannot authenticate to");
     }
 
     // ========================================================================
