@@ -1,3 +1,4 @@
+using System.Transactions;
 using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
@@ -213,18 +214,72 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
 
     private async Task CreateAutoTeamAsync(Persistence.Entities.Deployments.Space space, CancellationToken ct)
     {
+        var database = repository.Database;
+        var currentTransaction = database.CurrentTransaction;
+        var ambientTransaction = currentTransaction == null ? database.GetEnlistedTransaction() ?? Transaction.Current : null;
+        await using var ownedTransaction = currentTransaction == null && ambientTransaction == null
+            ? await database.BeginTransactionAsync(ct).ConfigureAwait(false)
+            : null;
+
+        string savepoint = null;
+        if (currentTransaction != null)
+        {
+            if (!currentTransaction.SupportsSavepoints)
+                throw new InvalidOperationException("Auto-owner team creation requires savepoint support inside an existing database transaction.");
+
+            savepoint = $"auto_owner_team_{Guid.NewGuid():N}";
+            await currentTransaction.CreateSavepointAsync(savepoint, ct).ConfigureAwait(false);
+        }
+
         var team = new Team { Name = $"Space Owners ({space.Name})", SpaceId = 0, IsBuiltIn = true };
+        ScopedUserRole scopedRole = null;
 
-        await teamDataProvider.AddAsync(team, ct: ct).ConfigureAwait(false);
+        try
+        {
+            await teamDataProvider.AddAsync(team, ct: ct).ConfigureAwait(false);
 
-        var spaceOwnerRoleId = await ResolveSpaceOwnerRoleIdAsync(ct).ConfigureAwait(false);
-        var scopedRole = new ScopedUserRole { TeamId = team.Id, UserRoleId = spaceOwnerRoleId, SpaceId = space.Id };
+            var spaceOwnerRoleId = await ResolveSpaceOwnerRoleIdAsync(ct).ConfigureAwait(false);
+            scopedRole = new ScopedUserRole { TeamId = team.Id, UserRoleId = spaceOwnerRoleId, SpaceId = space.Id };
+            await scopedUserRoleDataProvider.AddAsync(scopedRole, ct: ct).ConfigureAwait(false);
 
-        await scopedUserRoleDataProvider.AddAsync(scopedRole, ct: ct).ConfigureAwait(false);
+            space.OwnerTeamId = team.Id;
+            await spaceDataProvider.UpdateAsync(space, ct: ct).ConfigureAwait(false);
 
-        space.OwnerTeamId = team.Id;
+            if (ownedTransaction != null)
+                await ownedTransaction.CommitAsync(ct).ConfigureAwait(false);
+            else if (currentTransaction != null)
+                await currentTransaction.ReleaseSavepointAsync(savepoint, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            try
+            {
+                if (ownedTransaction != null)
+                    await ownedTransaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                else if (currentTransaction != null)
+                {
+                    await currentTransaction.RollbackToSavepointAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+                    await currentTransaction.ReleaseSavepointAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+                }
+                else if (ambientTransaction.TransactionInformation.Status == TransactionStatus.Active)
+                    ambientTransaction.Rollback();
+            }
+            finally
+            {
+                space.OwnerTeamId = null;
 
-        await spaceDataProvider.UpdateAsync(space, ct: ct).ConfigureAwait(false);
+                if (ambientTransaction != null)
+                    repository.ClearChangeTracker();
+                else
+                {
+                    repository.Detach(space);
+                    repository.Detach(team);
+                    if (scopedRole != null) repository.Detach(scopedRole);
+                }
+            }
+
+            throw;
+        }
     }
 
     private async Task DeleteAutoTeamAsync(Persistence.Entities.Deployments.Space space, CancellationToken ct)

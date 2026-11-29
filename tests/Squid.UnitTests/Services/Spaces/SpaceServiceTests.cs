@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -14,7 +16,7 @@ using Squid.Message.Models.Spaces;
 
 namespace Squid.UnitTests.Services.Spaces;
 
-public class SpaceServiceTests
+public class SpaceServiceTests : IDisposable
 {
     private readonly Mock<IMapper> _mapper = new();
     private readonly Mock<ISpaceDataProvider> _spaceDataProvider = new();
@@ -24,14 +26,19 @@ public class SpaceServiceTests
     private readonly Mock<IUserRoleDataProvider> _userRoleDataProvider = new();
     private readonly Mock<IBuiltInFeedProvisioner> _builtInFeeds = new();
     private readonly SpaceService _sut;
+    private readonly SquidDbContext _db = new(new DbContextOptionsBuilder<SquidDbContext>()
+        .UseSqlite("Data Source=:memory:").Options);
 
     private readonly UserRole _spaceOwnerRole = new() { Id = 10, Name = "Space Owner", IsBuiltIn = true };
 
     public SpaceServiceTests()
     {
+        _repository.SetupGet(r => r.Database).Returns(_db.Database);
         _sut = new SpaceService(_mapper.Object, _spaceDataProvider.Object, _repository.Object, _teamDataProvider.Object, _scopedUserRoleDataProvider.Object, _userRoleDataProvider.Object, _builtInFeeds.Object);
         _userRoleDataProvider.Setup(p => p.GetByNameAsync("Space Owner", It.IsAny<CancellationToken>())).ReturnsAsync(_spaceOwnerRole);
     }
+
+    public void Dispose() => _db.Dispose();
 
     [Fact]
     public async Task Create_MapsAndCallsDataProvider()
