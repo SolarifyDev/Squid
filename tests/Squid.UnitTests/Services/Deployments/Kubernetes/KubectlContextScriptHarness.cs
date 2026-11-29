@@ -100,6 +100,8 @@ public sealed class KubectlContextScriptHarness : IDisposable
     // System tools the templates and stubs use; linked into an isolated bin so a test can hide a CLI.
     private static readonly string[] SystemTools = { "base64", "mktemp", "rm", "cat", "python3", "sed", "tr", "grep", "basename", "head", "tail", "env", "mkdir", "printf", "cp", "sleep", "ls" };
 
+    private static readonly string[] AmbientProxyVariables = { "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "ALL_PROXY", "all_proxy" };
+
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"squid-kctx-{Guid.NewGuid():N}");
     private readonly Dictionary<string, string> _env;
 
@@ -206,6 +208,10 @@ public sealed class KubectlContextScriptHarness : IDisposable
         var startInfo = new ProcessStartInfo(shell) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = _dir };
 
         foreach (var arg in shellArgs.Append(scriptPath)) startInfo.ArgumentList.Add(arg);
+
+        // A developer's or runner's own proxy must not leak into the script: the templates echo it back.
+        foreach (var proxy in AmbientProxyVariables)
+            startInfo.Environment.Remove(proxy);
 
         foreach (var (key, value) in _env)
             startInfo.Environment[key] = value;
