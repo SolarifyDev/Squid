@@ -20,6 +20,13 @@ public static class SwaggerExtensions
                 Type = SecuritySchemeType.ApiKey,
                 Scheme = "Bearer"
             });
+            c.AddSecurityDefinition("ApiKey", new OpenApiSecurityScheme
+            {
+                Description = "API key authentication using the X-API-KEY header.",
+                Name = "X-API-KEY",
+                In = ParameterLocation.Header,
+                Type = SecuritySchemeType.ApiKey
+            });
 
             c.AddSecurityRequirement(new OpenApiSecurityRequirement()
             {
@@ -39,6 +46,32 @@ public static class SwaggerExtensions
                     new List<string>()
                 }
             });
+            c.AddSecurityRequirement(new OpenApiSecurityRequirement()
+            {
+                {
+                    new OpenApiSecurityScheme
+                    {
+                        Reference = new OpenApiReference
+                        {
+                            Type = ReferenceType.SecurityScheme,
+                            Id = "ApiKey"
+                        }
+                    },
+                    new List<string>()
+                }
+            });
         });
+    }
+
+    public static IApplicationBuilder UseCustomSwagger(this IApplicationBuilder app, IWebHostEnvironment env)
+    {
+        app.UseSwagger();
+
+        if (env.IsDevelopment())
+        {
+            app.UseSwaggerUI(c => { c.SwaggerEndpoint("/swagger/v1/swagger.json", "Squid.Api.xml"); });
+        }
+
+        return app;
     }
 }

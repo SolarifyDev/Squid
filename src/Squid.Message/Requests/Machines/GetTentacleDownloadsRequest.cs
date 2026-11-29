@@ -1,4 +1,5 @@
 using Squid.Message.Attributes;
+using Squid.Message.Contracts;
 using Squid.Message.Enums;
 using Squid.Message.Response;
 
@@ -49,8 +50,10 @@ namespace Squid.Message.Requests.Machines;
 /// generator rather than replacing it.</para>
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
-public class GetTentacleDownloadsRequest : IRequest
+public class GetTentacleDownloadsRequest : IRequest, ISpaceScoped
 {
+    public int? SpaceId { get; set; }
+
     /// <summary>
     /// Optional OS filter. Case-insensitive (matches the OS filter shape on
     /// <see cref="Squid.Message.Commands.Machine.GenerateTentacleInstallScriptCommand"/>
