@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+  Cloud request signing and token exchange that both the Squid server (Squid.Core) and the
+  self-contained squid-calamari binary run. It has no dependencies, so squid-calamari stays free
+  of the server's packages (Halibut, Mediator, EF) and neither binary references the other.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Squid.CloudAuth</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+</Project>
