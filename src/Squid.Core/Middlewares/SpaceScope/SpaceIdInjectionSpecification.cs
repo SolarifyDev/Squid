@@ -24,12 +24,7 @@ public class SpaceIdInjectionSpecification<TContext> : IPipeSpecification<TConte
         var prop = context.Message.GetType().GetProperty("SpaceId", BindingFlags.Public | BindingFlags.Instance);
         if (prop == null || !prop.CanWrite) return Task.CompletedTask;
 
-        // P0-D.4 (2026-04-24 audit): the pre-fix filter accepted only `int?`. Commands
-        // declaring `public int SpaceId` (the common shape for Register* / Generate*
-        // commands) were silently skipped — header injection never ran for them,
-        // leaving the body-supplied value as the only source of truth. This helper
-        // now recognises both `int?` (body-null == unset) and `int` (body-zero ==
-        // unset) and routes each through the same header-injection path.
+        // Both numeric shapes accept the header when SpaceId is unset (zero or null).
         if (prop.PropertyType == typeof(int?))
             return TryInjectNullableInt(context, prop);
 
@@ -42,7 +37,7 @@ public class SpaceIdInjectionSpecification<TContext> : IPipeSpecification<TConte
     private Task TryInjectNullableInt(TContext context, PropertyInfo prop)
     {
         var currentValue = (int?)prop.GetValue(context.Message);
-        if (currentValue != null) return Task.CompletedTask;
+        if (currentValue.HasValue && currentValue.Value != 0) return Task.CompletedTask;
 
         if (!TryReadHeaderSpaceId(out var spaceId)) return Task.CompletedTask;
 
@@ -52,11 +47,6 @@ public class SpaceIdInjectionSpecification<TContext> : IPipeSpecification<TConte
 
     private Task TryInjectNonNullableInt(TContext context, PropertyInfo prop)
     {
-        // `int` can't represent "unset" cleanly — the nearest proxy is 0, which is
-        // also the deserialised-default for `{}` bodies. Any caller that genuinely
-        // needs SpaceId == 0 is wrong anyway (space IDs are 1-indexed throughout
-        // the system), so treating 0 as "unset → inject header" is safe and matches
-        // the `int?` semantics for body-null.
         var currentValue = (int)prop.GetValue(context.Message)!;
         if (currentValue != 0) return Task.CompletedTask;
 

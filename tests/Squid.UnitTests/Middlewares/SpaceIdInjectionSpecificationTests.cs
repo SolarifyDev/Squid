@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Message.Contracts;
+using Squid.Message.Requests.Machines;
 
 namespace Squid.UnitTests.Middlewares;
 
@@ -21,6 +22,18 @@ public class SpaceIdInjectionSpecificationTests
         message.SpaceId.ShouldBe(5);
     }
 
+    [Theory]
+    [InlineData("5", 5)]
+    [InlineData(null, 0)]
+    public async Task NullableZeroSpaceId_UsesHeaderWhenPresent(string header, int expectedSpaceId)
+    {
+        var message = new TestDirectSpaceScopedRequest { SpaceId = 0 };
+
+        await CreateSpec(header).BeforeExecute(CreateContext(message).Object, CancellationToken.None);
+
+        message.SpaceId.ShouldBe(expectedSpaceId);
+    }
+
     [Fact]
     public async Task SkipsInjection_WhenSpaceIdAlreadySet()
     {
@@ -31,6 +44,30 @@ public class SpaceIdInjectionSpecificationTests
         await spec.BeforeExecute(context.Object, CancellationToken.None);
 
         message.SpaceId.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task InjectsSpaceId_WhenTentacleDownloadsRequestSpaceIdNull()
+    {
+        var spec = CreateSpec("5");
+        var message = new GetTentacleDownloadsRequest();
+        var context = CreateContext(message);
+
+        await spec.BeforeExecute(context.Object, CancellationToken.None);
+
+        message.SpaceId.ShouldBe(5);
+    }
+
+    [Fact]
+    public async Task SkipsInjection_WhenTentacleDownloadsRequestSpaceIdAlreadySet()
+    {
+        var spec = CreateSpec("5");
+        var message = new GetTentacleDownloadsRequest { SpaceId = 7 };
+        var context = CreateContext(message);
+
+        await spec.BeforeExecute(context.Object, CancellationToken.None);
+
+        message.SpaceId.ShouldBe(7);
     }
 
     [Fact]

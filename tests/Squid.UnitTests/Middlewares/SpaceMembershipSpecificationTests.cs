@@ -61,6 +61,29 @@ public sealed class SpaceMembershipSpecificationTests
     }
 
     [Fact]
+    public async Task NullableZeroSpaceId_InjectsHeaderAfterMembershipCheck()
+    {
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Headers["X-Space-Id"] = "5";
+        var accessor = Mock.Of<IHttpContextAccessor>(x => x.HttpContext == httpContext);
+        var resolver = new Mock<ISpaceMembershipResolver>();
+        resolver.Setup(r => r.IsMemberAsync(1, 5, CancellationToken.None)).ReturnsAsync(true);
+        var currentUser = Mock.Of<ICurrentUser>(u => u.Id == 1);
+        var membership = new SpaceMembershipSpecification<IContext<IMessage>>(accessor, resolver.Object, currentUser);
+        var injection = new SpaceIdInjectionSpecification<IContext<IMessage>>(accessor);
+        var message = new TestSpaceScopedRequest { SpaceId = 0 };
+        var context = CreateContext(message).Object;
+
+        await membership.BeforeExecute(context, CancellationToken.None);
+        resolver.Verify(r => r.IsMemberAsync(1, 5, CancellationToken.None), Times.Once);
+        message.SpaceId.ShouldBe(0);
+
+        await injection.BeforeExecute(context, CancellationToken.None);
+
+        message.SpaceId.ShouldBe(5);
+    }
+
+    [Fact]
     public async Task ExplicitSpace_WithDifferentHeader_SkipsHeaderMembershipCheck()
     {
         var resolver = new Mock<ISpaceMembershipResolver>();
