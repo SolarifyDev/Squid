@@ -160,6 +160,30 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
         Directory.Delete(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId), recursive: true);
     }
 
+    [Fact]
+    public async Task ResumedDeployment_PausedAfterItsPackagesWereAcquired_StillGetsThePackage()
+    {
+        var pushed = BuildPackage();
+        var feedId = await SeedBuiltInFeedAsync();
+
+        await PushAsync(pushed, $"{PackageId}.1.2.0.zip", "1.2.0");
+
+        var serverTask = await SeedDeploymentAsync(feedId, "1.2.0");
+
+        // First run: the package is acquired (its batch completes and is checkpointed), then the step's agent is unreachable and the deployment pauses.
+        await RunAsync(serverTask, _ => throw new Squid.Core.Halibut.Resilience.AgentUnreachableException("e2e-target", 3));
+        await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Paused);
+
+        // The resume skips the completed acquisition batch; the step that uses the package must still be handed it.
+        await RunAsync(serverTask, _ => new ScriptExecutionResult { Success = true, ExitCode = 0 });
+        await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Success);
+
+        var resumed = _fixture.ExecutionCapture.CapturedRequests.Single(r => r.ScriptBody.Contains("built-in-feed-e2e-marker"));
+
+        resumed.PackageReferences.ShouldNotBeEmpty("the resumed step ran without its package: the acquisition batch was skipped on resume and nothing re-acquired it");
+        _fixture.ExecutionCapture.PackageFiles[resumed.PackageReferences.Single().LocalPath].ShouldBe(pushed);
+    }
+
     private async Task RunAsync(Seeded serverTask, Func<ScriptExecutionRequest, ScriptExecutionResult> result)
     {
         _fixture.ExecutionCapture.Clear();
