@@ -4,6 +4,7 @@ using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Validators.BuiltInPackages;
+using Squid.Message.Constants;
 using Squid.Message.Requests.BuiltInPackages;
 
 namespace Squid.UnitTests.Services.Packages.BuiltIn;
@@ -63,6 +64,13 @@ public class BuiltInBlobHealingAndRulesTests
         foreach (var bad in new[] { 0, -1, 501, int.MaxValue }) validator.Validate(new ListBuiltInPackagesRequest { Take = bad }).IsValid.ShouldBeFalse();
 
         ListBuiltInPackagesRequestValidator.MaxTake.ShouldBe(500);
+    }
+
+    // The service clamps the page to the same bound the validator accepts: a smaller silent cap would hide packages from a client that asks for a page the API accepts.
+    [Fact]
+    public void ListRequest_ServicePageCap_IsTheValidatorsMaximum()
+    {
+        BuiltInFeed.MaxPackagePageSize.ShouldBe(ListBuiltInPackagesRequestValidator.MaxTake);
     }
 
     [Theory]

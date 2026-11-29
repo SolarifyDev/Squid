@@ -8,6 +8,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Retention;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Spaces;
+using Squid.Core.Validators.BuiltInPackages;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.PackageStorage;
 using Squid.Message.Enums.Events;
@@ -215,24 +216,28 @@ public class BuiltInRepositoryRetentionIntegrationTests : TestBase, IDisposable
         beyond.TotalCount.ShouldBe(6);
     }
 
+    // The request validator has always accepted a page of up to 500 (ListBuiltInPackagesRequestValidator.MaxTake), and a client that asked for 500 got 500. Such a
+    // client predates Skip and TotalCount, so a smaller silent cap would quietly hide packages from it.
     [Fact]
-    public async Task ListPackages_CapsThePageAt100_AndKeepsTheDefaultOf30()
+    public async Task ListPackages_ReturnsAPageAsLargeAsTheValidatorAllows_AndKeepsTheDefaultOf30()
     {
         var setup = await SetUpAsync();
 
         await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
-            var rows = Enumerable.Range(0, 105).Select(i => new BuiltInPackage { SpaceId = setup.SpaceId, FeedId = setup.FeedId, PackageId = $"Bulk.{i:D3}", Version = "1.0.0", FileExtension = ".zip", SizeBytes = 1, Sha256 = new string('a', 64), StoreId = setup.StoreId, BlobKey = $"bulk/{i}.zip", PublishedDate = DateTimeOffset.UtcNow, Source = "api" });
+            var rows = Enumerable.Range(0, 505).Select(i => new BuiltInPackage { SpaceId = setup.SpaceId, FeedId = setup.FeedId, PackageId = $"Bulk.{i:D3}", Version = "1.0.0", FileExtension = ".zip", SizeBytes = 1, Sha256 = new string('a', 64), StoreId = setup.StoreId, BlobKey = $"bulk/{i}.zip", PublishedDate = DateTimeOffset.UtcNow, Source = "api" });
 
             await repository.InsertAllAsync(rows);
             await unitOfWork.SaveChangesAsync();
         });
 
+        var largest = await ListAsync(setup, take: ListBuiltInPackagesRequestValidator.MaxTake);
         var capped = await ListAsync(setup, take: 5000);
         var defaulted = await Run<IBuiltInPackageQueryService, ListBuiltInPackagesResponseData>(q => q.ListPackagesAsync(new ListBuiltInPackagesRequest { SpaceId = setup.SpaceId }, CancellationToken.None));
 
-        capped.Packages.Count.ShouldBe(100);
-        capped.TotalCount.ShouldBe(105);
+        largest.Packages.Count.ShouldBe(500, "a page the validator accepts is returned whole");
+        capped.Packages.Count.ShouldBe(500);
+        capped.TotalCount.ShouldBe(505);
         defaulted.Packages.Count.ShouldBe(30);
     }
 
