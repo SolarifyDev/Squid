@@ -11,11 +11,13 @@ public partial class SquidDbContext : DbContext, IUnitOfWork
 {
     private readonly ICurrentUser _currentUser;
     private readonly IAuditDocumentRegistry _auditDocuments;
+    private readonly IRequestProvenanceAccessor _provenance;
 
-    public SquidDbContext(DbContextOptions<SquidDbContext> options, ICurrentUser currentUser = null, IAuditDocumentRegistry auditDocuments = null) : base(options)
+    public SquidDbContext(DbContextOptions<SquidDbContext> options, ICurrentUser currentUser = null, IAuditDocumentRegistry auditDocuments = null, IRequestProvenanceAccessor provenance = null) : base(options)
     {
         _currentUser = currentUser;
         _auditDocuments = auditDocuments;
+        _provenance = provenance;
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

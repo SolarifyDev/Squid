@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Caching;
+using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
 
 namespace Squid.Core.Services.Account.ApiKeys;
@@ -9,6 +10,9 @@ public interface IApiKeyAuthenticationService : IScopedDependency
 {
     /// <summary>The owner of the presented key, or null when the key is unknown, disabled, expired, or its owner is disabled.</summary>
     Task<UserAccountDto?> AuthenticateAsync(string rawKey, CancellationToken ct = default);
+
+    /// <summary>The outcome for the presented key and, when it authenticated, the key's identity. Same rules and side effects as <see cref="AuthenticateAsync"/>.</summary>
+    Task<ApiKeyAuthenticationResultDto> AuthenticateKeyAsync(string rawKey, CancellationToken ct = default);
 
     /// <summary>Writes <c>last_used_at</c> at most once per key per <see cref="ApiKeyUsageGate.Interval"/>. Never throws: a failed write only gets logged.</summary>
     Task RecordUseAsync(int keyId, DateTimeOffset now, CancellationToken ct = default);
@@ -33,10 +37,17 @@ public class ApiKeyAuthenticationService : IApiKeyAuthenticationService
 
     public async Task<UserAccountDto?> AuthenticateAsync(string rawKey, CancellationToken ct = default)
     {
+        var result = await AuthenticateKeyAsync(rawKey, ct).ConfigureAwait(false);
+
+        return result.Identity?.User;
+    }
+
+    public async Task<ApiKeyAuthenticationResultDto> AuthenticateKeyAsync(string rawKey, CancellationToken ct = default)
+    {
         var keyHash = ApiKeyMaterial.Hash(rawKey);
         var identity = await LoadIdentityAsync(keyHash, ct).ConfigureAwait(false);
 
-        if (identity == null) return null;
+        if (identity == null) return Outcome(ApiKeyAuthenticationOutcome.Rejected);
 
         if (identity.User.IsDisabled) return await RejectDisabledOwnerAsync(identity, keyHash, ct).ConfigureAwait(false);
 
@@ -44,7 +55,7 @@ public class ApiKeyAuthenticationService : IApiKeyAuthenticationService
 
         await RecordUseAsync(identity.KeyId, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
 
-        return identity.User;
+        return Outcome(ApiKeyAuthenticationOutcome.Authenticated, identity);
     }
 
     public async Task RecordUseAsync(int keyId, DateTimeOffset now, CancellationToken ct = default)
@@ -81,21 +92,23 @@ public class ApiKeyAuthenticationService : IApiKeyAuthenticationService
         return new ApiKeyIdentityDto { KeyId = key.Id, KeyHint = key.KeyHint, ExpiresAt = key.ExpiresAt, User = user };
     }
 
-    private async Task<UserAccountDto?> RejectDisabledOwnerAsync(ApiKeyIdentityDto identity, string keyHash, CancellationToken ct)
+    private async Task<ApiKeyAuthenticationResultDto> RejectDisabledOwnerAsync(ApiKeyIdentityDto identity, string keyHash, CancellationToken ct)
     {
         Log.Information("API key {ApiKeyId} ({ApiKeyHint}) rejected: its owner {UserId} is disabled", identity.KeyId, identity.KeyHint, identity.User.Id);
 
         await _cacheManager.RemoveAsync(ApiKeyCacheKeys.For(keyHash), new RedisCachingSetting(), ct).ConfigureAwait(false);
 
-        return null;
+        return Outcome(ApiKeyAuthenticationOutcome.Rejected);
     }
 
-    private static UserAccountDto? RejectExpired(ApiKeyIdentityDto identity)
+    private static ApiKeyAuthenticationResultDto RejectExpired(ApiKeyIdentityDto identity)
     {
         Log.Warning("API key {ApiKeyId} ({ApiKeyHint}) of user {UserId} rejected: expired at {ExpiresAt}", identity.KeyId, identity.KeyHint, identity.User.Id, identity.ExpiresAt);
 
-        return null;
+        return Outcome(ApiKeyAuthenticationOutcome.Expired);
     }
+
+    private static ApiKeyAuthenticationResultDto Outcome(ApiKeyAuthenticationOutcome outcome, ApiKeyIdentityDto identity = null) => new() { Outcome = outcome, Identity = identity };
 
     private Task<int> WriteLastUsedAsync(int keyId, DateTimeOffset now, CancellationToken ct)
     {
