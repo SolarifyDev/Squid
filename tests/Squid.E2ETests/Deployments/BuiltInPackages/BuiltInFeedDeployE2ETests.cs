@@ -7,6 +7,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Packages;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
@@ -74,13 +75,11 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
 
         var deployed = await PushAndDeployAsync(pushed, $"{PackageId}.1.0.7.zip", "1.0.7");
 
-        File.Exists(deployed.Acquired).ShouldBeTrue($"the deployment should have acquired the pushed package at {deployed.Acquired}");
-        (await File.ReadAllBytesAsync(deployed.Acquired)).ShouldBe(pushed, "the acquired file must be exactly the bytes that were pushed");
+        _fixture.ExecutionCapture.PackageFiles.ShouldContainKey(deployed.Acquired, $"the deployment should have acquired the pushed package at {deployed.Acquired}");
+        _fixture.ExecutionCapture.PackageFiles[deployed.Acquired].ShouldBe(pushed, "the acquired file must be exactly the bytes that were pushed");
 
         // The release now relies on that version, so the feed refuses to overwrite it.
         await Should.ThrowAsync<PackageVersionInUseException>(() => PushAsync(BuildPackageVariant(), $"{PackageId}.1.0.7.zip", version: "1.0.7", replace: true));
-
-        Directory.Delete(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deployed.DeploymentId), recursive: true);
     }
 
     [Fact]
@@ -91,9 +90,7 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
         var deployed = await PushAndDeployAsync(pushed, $"{PackageId}.1.0.8.tar.gz", "1.0.8");
 
         deployed.Acquired.ShouldEndWith($"{PackageId}.1.0.8.tar.gz");
-        (await File.ReadAllBytesAsync(deployed.Acquired)).ShouldBe(pushed);
-
-        Directory.Delete(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deployed.DeploymentId), recursive: true);
+        _fixture.ExecutionCapture.PackageFiles[deployed.Acquired].ShouldBe(pushed);
     }
 
     [Fact]
@@ -112,10 +109,63 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
 
         var acquired = Path.Combine(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId), Hex(replacement), $"{PackageId}.1.0.9.zip");
 
-        (await File.ReadAllBytesAsync(acquired)).ShouldBe(replacement);
-        Directory.Exists(Path.Combine(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId), Hex(original))).ShouldBeFalse();
+        _fixture.ExecutionCapture.PackageFiles[acquired].ShouldBe(replacement);
+        _fixture.ExecutionCapture.PackageFiles.Keys.ShouldNotContain(k => k.Contains(Hex(original)), "the original bytes must never reach the deployment");
+    }
+
+    // === the server's working copy of an acquired package ===
+
+    [Fact]
+    public async Task SucceededDeployment_RemovesItsAcquiredCopy_AndKeepsTheStoredPackage()
+    {
+        var pushed = BuildPackage();
+
+        var deployed = await PushAndDeployAsync(pushed, $"{PackageId}.1.1.0.zip", "1.1.0");
+
+        _fixture.ExecutionCapture.PackageFiles.ShouldContainKey(deployed.Acquired, "the copy existed while the step ran");
+        Directory.Exists(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deployed.DeploymentId)).ShouldBeFalse($"the copy under {PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deployed.DeploymentId)} must be removed once the deployment ends; check AcquiredPackageCleanupHandler is registered");
+        Directory.EnumerateFiles(_storeRoot, "*", SearchOption.AllDirectories).ShouldNotBeEmpty("only the working copy goes: the stored package stays in the feed's store");
+    }
+
+    [Fact]
+    public async Task FailedDeployment_RemovesItsAcquiredCopy()
+    {
+        var feedId = await SeedBuiltInFeedAsync();
+
+        await PushAsync(BuildPackage(), $"{PackageId}.1.1.1.zip", "1.1.1");
+
+        var serverTask = await SeedDeploymentAsync(feedId, "1.1.1");
+
+        await Should.ThrowAsync<Squid.Core.Services.DeploymentExecution.Exceptions.DeploymentScriptException>(() => RunAsync(serverTask, _ => new ScriptExecutionResult { Success = false, ExitCode = 1 }));
+
+        await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Failed);
+        _fixture.ExecutionCapture.PackageFiles.ShouldNotBeEmpty("the package was acquired before the step failed");
+        Directory.Exists(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId)).ShouldBeFalse("a failed deployment's copy must be removed too");
+    }
+
+    [Fact]
+    public async Task PausedDeployment_KeepsItsAcquiredCopy_ForTheResume()
+    {
+        var feedId = await SeedBuiltInFeedAsync();
+
+        await PushAsync(BuildPackage(), $"{PackageId}.1.1.2.zip", "1.1.2");
+
+        var serverTask = await SeedDeploymentAsync(feedId, "1.1.2");
+
+        await RunAsync(serverTask, _ => throw new Squid.Core.Halibut.Resilience.AgentUnreachableException("e2e-target", 3));
+
+        await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Paused);
+        Directory.Exists(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId)).ShouldBeTrue("a paused deployment may resume and still need its copy");
 
         Directory.Delete(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId), recursive: true);
+    }
+
+    private async Task RunAsync(Seeded serverTask, Func<ScriptExecutionRequest, ScriptExecutionResult> result)
+    {
+        _fixture.ExecutionCapture.Clear();
+        _fixture.ExecutionCapture.ResultFactory = result;
+
+        await _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(serverTask.ServerTaskId, CancellationToken.None));
     }
 
     private sealed record Deployed(string Acquired, int DeploymentId);
