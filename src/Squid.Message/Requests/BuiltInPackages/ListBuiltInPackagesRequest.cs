@@ -13,7 +13,7 @@ public class ListBuiltInPackagesRequest : IRequest, ISpaceScoped
     /// <summary>Only packages whose id contains this text (ignoring case).</summary>
     public string Filter { get; set; }
 
-    /// <summary>The page size, at most 100 (a bigger value is read as 100).</summary>
+    /// <summary>The page size, at most 500 (<c>BuiltInFeed.MaxPackagePageSize</c>).</summary>
     public int Take { get; set; } = 30;
 
     /// <summary>How many packages (ordered by id) to leave out before the page starts.</summary>

@@ -15,8 +15,8 @@ public static class BuiltInFeed
     /// <summary>The most days a retention setting may keep a version: ten years.</summary>
     public const int MaxRetentionDays = 3650;
 
-    /// <summary>The most packages one page of the package list returns.</summary>
-    public const int MaxPackagePageSize = 100;
+    /// <summary>The most packages one page of the package list returns: the largest page the list request has always accepted, so a client asking for it gets it all.</summary>
+    public const int MaxPackagePageSize = 500;
 
     /// <summary>The largest package a push accepts: 2 GiB.</summary>
     public const long MaxPackageSizeBytes = 2L * 1024 * 1024 * 1024;
