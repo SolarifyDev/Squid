@@ -207,9 +207,9 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
 
     private sealed class HookedServerTaskService(IServerTaskService inner, CancelAfterRead hook) : IServerTaskService
     {
-        public async Task<ServerTaskSummaryDto> GetTaskAsync(int taskId, CancellationToken ct = default)
+        public async Task<ServerTaskSummaryDto> GetTaskAsync(int taskId, CancellationToken ct = default, int? spaceId = null)
         {
-            var task = await inner.GetTaskAsync(taskId, ct).ConfigureAwait(false);
+            var task = await inner.GetTaskAsync(taskId, ct, spaceId: spaceId).ConfigureAwait(false);
 
             await hook.AfterReadAsync().ConfigureAwait(false);
 
@@ -232,17 +232,17 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
 
         public Task AddLogsAsync(int taskId, IReadOnlyCollection<ServerTaskLogWriteEntry> entries, CancellationToken ct = default) => inner.AddLogsAsync(taskId, entries, ct);
 
-        public Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default) => inner.GetTaskDetailsAsync(taskId, verbose, tail, ct);
+        public Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default, int? spaceId = null) => inner.GetTaskDetailsAsync(taskId, verbose, tail, ct, spaceId: spaceId);
 
-        public Task<ServerTaskLogPageDto> GetTaskLogsAsync(int taskId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default) => inner.GetTaskLogsAsync(taskId, afterSequenceNumber, take, ct);
+        public Task<ServerTaskLogPageDto> GetTaskLogsAsync(int taskId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default, int? spaceId = null) => inner.GetTaskLogsAsync(taskId, afterSequenceNumber, take, ct, spaceId: spaceId);
 
-        public Task<ServerTaskLogPageDto> GetTaskNodeLogsAsync(int taskId, long nodeId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default) => inner.GetTaskNodeLogsAsync(taskId, nodeId, afterSequenceNumber, take, ct);
+        public Task<ServerTaskLogPageDto> GetTaskNodeLogsAsync(int taskId, long nodeId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default, int? spaceId = null) => inner.GetTaskNodeLogsAsync(taskId, nodeId, afterSequenceNumber, take, ct, spaceId: spaceId);
 
         public Task SetHasPendingInterruptionsAsync(int serverTaskId, bool hasPending, CancellationToken ct = default) => inner.SetHasPendingInterruptionsAsync(serverTaskId, hasPending, ct);
 
         public Task<bool> IsImportedAsync(int serverTaskId, CancellationToken ct = default) => inner.IsImportedAsync(serverTaskId, ct);
 
-        public Task<(int TotalCount, List<ServerTaskSummaryDto> Items)> GetTaskListAsync(int projectId, string state = null, int pageIndex = 1, int pageSize = 30, CancellationToken ct = default) => inner.GetTaskListAsync(projectId, state, pageIndex, pageSize, ct);
+        public Task<(int TotalCount, List<ServerTaskSummaryDto> Items)> GetTaskListAsync(int projectId, string state = null, int pageIndex = 1, int pageSize = 30, CancellationToken ct = default, int? spaceId = null) => inner.GetTaskListAsync(projectId, state, pageIndex, pageSize, ct, spaceId: spaceId);
     }
 
     /// <summary>Runs after every real phase (the task is claimed and leased), arms the hook, then fails with a non-transient error.</summary>

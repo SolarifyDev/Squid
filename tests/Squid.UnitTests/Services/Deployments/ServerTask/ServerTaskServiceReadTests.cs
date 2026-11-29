@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
@@ -234,6 +235,27 @@ public class ServerTaskServiceReadTests
 
         totalCount.ShouldBe(1);
         items.ShouldHaveSingleItem().Id.ShouldBe(101);
+    }
+
+    [Fact]
+    public async Task GetTaskListAsync_WithoutSpace_ReturnsTasksFromAllSpacesAndUnscopedTasks()
+    {
+        await using var db = CreateDbContext();
+        var provider = new ServerTaskDataProvider(new EfRepository(db), db);
+        var service = new ServerTaskService(provider, _activityLogs.Object, _logs.Object,
+            Mock.Of<Squid.Core.Services.Deployments.ServerTask.Lease.IServerTaskLeaseDataProvider>(), new Squid.Core.Settings.ServerTask.ServerTaskSetting());
+        AddTasks(db,
+            new ServerTaskEntity { Id = 101, ProjectId = 11, SpaceId = 5, State = TaskState.Success },
+            new ServerTaskEntity { Id = 102, ProjectId = 11, SpaceId = 6, State = TaskState.Success },
+            new ServerTaskEntity { Id = 103, ProjectId = 11, SpaceId = null, State = TaskState.Success },
+            new ServerTaskEntity { Id = 104, ProjectId = 12, SpaceId = 5, State = TaskState.Success });
+        await db.SaveChangesAsync();
+
+        var (totalCount, items) = await service.GetTaskListAsync(11, spaceId: null);
+
+        totalCount.ShouldBe(3);
+        items.OrderBy(task => task.Id).Select(task => (task.Id, task.SpaceId))
+            .ShouldBe(new (int, int?)[] { (101, 5), (102, 6), (103, null) });
     }
 
     private static SquidDbContext CreateDbContext()

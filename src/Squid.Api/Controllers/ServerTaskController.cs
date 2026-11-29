@@ -16,10 +16,8 @@ public class ServerTaskController : ControllerBase
 
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskListResponse))]
-    public async Task<IActionResult> GetTaskListAsync([FromQuery] GetServerTaskListRequest request, [FromQuery] int? spaceId = null)
+    public async Task<IActionResult> GetTaskListAsync([FromQuery] GetServerTaskListRequest request)
     {
-        request.SpaceId = spaceId;
-
         var response = await _mediator.RequestAsync<GetServerTaskListRequest, GetServerTaskListResponse>(request).ConfigureAwait(false);
 
         return Ok(response);
