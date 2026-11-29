@@ -1,6 +1,7 @@
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
+using Squid.Message.Models.Account;
 using Squid.Message.Response;
 
 namespace Squid.Message.Requests.Account;
@@ -14,6 +15,6 @@ public class ListUserApiKeysRequest : PagedRequest, IRequest, IUserScoped
     public int? UserId { get; set; }
 }
 
-public class ListUserApiKeysResponse : SquidResponse<PagedResult<ApiKeyDto>>
+public class ListUserApiKeysResponse : SquidResponse<PagedResult<ApiKeySummaryDto>>
 {
 }

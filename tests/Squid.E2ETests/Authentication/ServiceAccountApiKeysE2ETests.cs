@@ -5,7 +5,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Shouldly;
+using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Account;
+using Squid.Core.Services.Machines;
+using Squid.Message.Constants;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Teams;
@@ -61,7 +65,7 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
 
         await GrantAgentPublisherThroughTheTeamEndpointsAsync(serviceId);
 
-        var key = await SendAsync(_admin.Jwt, HttpMethod.Post, $"/api/v2/users/{serviceId}/api-keys", new { description = purpose, expiresInDays = 30 });
+        var key = await SendAsync(_admin.Jwt, HttpMethod.Post, $"/api/v2/users/{serviceId}/api-keys", new { purpose, expiresInDays = 30 });
         key.Status.ShouldBe(HttpStatusCode.OK, key.Raw);
         var rawKey = key.Body["data"]!["apiKey"]!.GetValue<string>();
         var keyId = key.Body["data"]!["id"]!.GetValue<int>();
@@ -112,9 +116,9 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
 
         (await SendAsync(_alice.Jwt, HttpMethod.Get, $"/api/v2/users/{_bob.Id}/api-keys")).Status.ShouldBe(HttpStatusCode.Forbidden);
         (await SendAsync(_alice.Jwt, HttpMethod.Delete, $"/api/v2/users/{_bob.Id}/api-keys/{bobKey.Id}")).Status.ShouldBe(HttpStatusCode.Forbidden);
-        (await SendAsync(_alice.Jwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/api-keys", new { description = "impersonate bob" })).Status.ShouldBe(HttpStatusCode.Forbidden);
+        (await SendAsync(_alice.Jwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/api-keys", new { purpose = "impersonate bob" })).Status.ShouldBe(HttpStatusCode.Forbidden);
         (await SendAsync(_alice.Jwt, HttpMethod.Get, "/api/v2/api-keys")).Status.ShouldBe(HttpStatusCode.Forbidden);
-        (await SendAsync(_admin.Jwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/api-keys", new { description = "impersonate bob" })).Status.ShouldBe(HttpStatusCode.Forbidden, "nobody, not even an administrator, mints a key that acts as another person");
+        (await SendAsync(_admin.Jwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/api-keys", new { purpose = "impersonate bob" })).Status.ShouldBe(HttpStatusCode.Forbidden, "nobody, not even an administrator, mints a key that acts as another person");
 
         (await SendAsync(_alice.Jwt, HttpMethod.Delete, $"/api/v2/users/me/api-keys/{bobKey.Id}")).Status.ShouldBe(HttpStatusCode.NotFound);
         (await SendAsync(_alice.Jwt, HttpMethod.Delete, $"/api/v2/users/{_alice.Id}/api-keys/{bobKey.Id}")).Status.ShouldBe(HttpStatusCode.NotFound);
@@ -138,7 +142,74 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
         (await SendAsync(_admin.Jwt, HttpMethod.Get, "/api/v2/users/424242/api-keys")).Status.ShouldBe(HttpStatusCode.NotFound);
     }
 
+    [Fact]
+    public async Task CanonicalSurface_SpeaksOneVocabulary_WhileLegacyShapesStayAsTheyWere()
+    {
+        string[] itemShape = ["createdDate", "expiresAt", "hint", "id", "isExpired", "kind", "lastUsedAt", "ownerDisplayName", "ownerIsServiceAccount", "ownerUserId", "purpose"];
+        var purpose = $"shape {Guid.NewGuid():N}";
+
+        var created = await SendAsync(_alice.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose });
+        var mine = await SendAsync(_alice.Jwt, HttpMethod.Get, "/api/v2/users/me/api-keys");
+        var all = await SendAsync(_admin.Jwt, HttpMethod.Get, $"/api/v2/api-keys?purpose={purpose}");
+        var legacyCreated = await SendAsync(_alice.Jwt, HttpMethod.Post, "/auth/api-keys", new { description = "legacy shape" });
+        var legacyList = await SendAsync(_alice.Jwt, HttpMethod.Get, "/auth/api-keys");
+
+        KeysOf(created.Body["data"]).ShouldBe(itemShape.Append("apiKey").OrderBy(k => k, StringComparer.Ordinal).ToArray());
+        created.Body["data"]!["purpose"]!.GetValue<string>().ShouldBe(purpose);
+        KeysOf(mine.Body["data"]!["items"]![0]).ShouldBe(itemShape);
+        KeysOf(all.Body["data"]!["items"]![0]).ShouldBe(itemShape);
+        KeysOf(legacyCreated.Body["data"]).ShouldBe(["apiKey", "description", "id"]);
+        KeysOf(legacyList.Body["data"]!["apiKeys"]![0]).ShouldBe(["createdDate", "description", "expiresAt", "hint", "id", "isExpired", "lastUsedAt", "maskedKey"]);
+    }
+
+    [Fact]
+    public async Task LegacyRevoke_AnotherUsersKey_AnswersExactlyLikeAMissingId_AndOwnKeyStillRevokes()
+    {
+        const int missingId = 987654;
+        var aliceKey = await CreateMyKeyAsync(_alice, "alice legacy");
+        var bobKey = await CreateMyKeyAsync(_bob, "bob legacy");
+
+        var notYours = await SendAsync(_alice.Jwt, HttpMethod.Delete, $"/auth/api-keys/{bobKey.Id}");
+        var missing = await SendAsync(_alice.Jwt, HttpMethod.Delete, $"/auth/api-keys/{missingId}");
+
+        notYours.Status.ShouldBe(missing.Status);
+        notYours.Raw.ShouldBe(missing.Raw.Replace(missingId.ToString(), bobKey.Id.ToString()), "no oracle: someone else's key and a missing id answer the same");
+        (await SendWithKeyAsync(bobKey.Raw, HttpMethod.Get, "/api/v2/users/me/api-keys")).Status.ShouldBe(HttpStatusCode.OK, "bob's key survives");
+
+        var own = await SendAsync(_alice.Jwt, HttpMethod.Delete, $"/auth/api-keys/{aliceKey.Id}");
+        own.Body["code"]!.GetValue<int>().ShouldBe(200);
+        (await SendWithKeyAsync(aliceKey.Raw, HttpMethod.Get, "/api/v2/users/me/api-keys")).Status.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task LegacyCreate_ABootstrapKeyHolderCannotMintAKeyForTheInternalUser_ButAPersonOnTheirOwnKeyCan()
+    {
+        var bootstrapKey = await CreateBootstrapKeyAsync();
+
+        var minted = await SendWithKeyAsync(bootstrapKey, HttpMethod.Post, "/auth/api-keys", new { description = "survives rotation" });
+        minted.Body["code"]!.GetValue<int>().ShouldBe(403, minted.Raw);
+        minted.Raw.ShouldNotContain("\"apiKey\":\"API-");
+        (await SendWithKeyAsync(bootstrapKey, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = "survives rotation" })).Status.ShouldBe(HttpStatusCode.Forbidden);
+
+        var aliceKey = await CreateMyKeyAsync(_alice, "automation");
+        var rotated = await SendWithKeyAsync(aliceKey.Raw, HttpMethod.Post, "/auth/api-keys", new { description = "automation (rotated)" });
+        rotated.Body["code"]!.GetValue<int>().ShouldBe(200, rotated.Raw);
+        (await SendWithKeyAsync(rotated.Body["data"]!["apiKey"]!.GetValue<string>(), HttpMethod.Get, "/api/v2/users/me/api-keys")).Status.ShouldBe(HttpStatusCode.OK, "a person's automation rotating its own key must keep working");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static string[] KeysOf(JsonNode node) => node!.AsObject().Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray();
+
+    private async Task<string> CreateBootstrapKeyAsync()
+    {
+        if (await _fixture.GetUserByIdAsync(CurrentUsers.InternalUser.Id) == null)
+            await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) => { await repository.InsertAsync(new UserAccount { Id = CurrentUsers.InternalUser.Id, UserName = CurrentUsers.InternalUser.Name, NormalizedUserName = CurrentUsers.InternalUser.Name.ToUpperInvariant(), DisplayName = CurrentUsers.InternalUser.Name, PasswordHash = string.Empty, IsSystem = true }); await unitOfWork.SaveChangesAsync(); });
+
+        await _fixture.Run<IAccountService>(s => s.DisableApiKeysByDescriptionAsync(CurrentUsers.InternalUser.Id, MachineScriptService.TentacleBootstrapKeyDescription));
+
+        return (await _fixture.Run<IAccountService, Squid.Message.Commands.Account.CreateApiKeyResponseData>(s => s.CreateApiKeyAsync(CurrentUsers.InternalUser.Id, MachineScriptService.TentacleBootstrapKeyDescription))).ApiKey;
+    }
 
     private sealed record Caller(int Id, string UserName, string Jwt);
 
@@ -146,9 +217,9 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
 
     private sealed record ApiResponse(HttpStatusCode Status, string Raw, JsonNode Body);
 
-    private async Task<CreatedKey> CreateMyKeyAsync(Caller caller, string description)
+    private async Task<CreatedKey> CreateMyKeyAsync(Caller caller, string purpose)
     {
-        var response = await SendAsync(caller.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { description });
+        var response = await SendAsync(caller.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose });
 
         response.Status.ShouldBe(HttpStatusCode.OK, response.Raw);
 

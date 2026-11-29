@@ -10,6 +10,7 @@ using Squid.Core.Services.Account.ApiKeys;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Caching;
+using Squid.Core.Services.Identity;
 using Squid.Core.Services.Machines;
 using Squid.Message.Commands.Account;
 using Squid.Message.Constants;
@@ -57,7 +58,7 @@ public class ApiKeyManagementIntegrationTests : TestBase
         var adminId = await InsertUserAsync("admin");
         var service = await Run<IAccountService, CreateUserResponseData>(s => s.CreateUserAsync(new CreateUserCommand { UserName = "publisher", IsService = true }));
 
-        var created = await Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(s => s.CreateForUserAsync(adminId, service.UserAccount.Id, new CreateUserApiKeyCommand { Description = "CI publisher", ExpiresInDays = 30 }));
+        var created = await Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(s => s.CreateForUserAsync(adminId, service.UserAccount.Id, new CreateUserApiKeyCommand { Purpose = "CI publisher", ExpiresInDays = 30 }));
 
         var owner = await Run<IApiKeyAuthenticationService, UserAccountDto>(s => s.AuthenticateAsync(created.ApiKey));
         owner.Id.ShouldBe(service.UserAccount.Id);
@@ -66,7 +67,7 @@ public class ApiKeyManagementIntegrationTests : TestBase
 
         (await ScalarAsync<long>("SELECT count(*) FROM user_account_api_key k WHERE position(@p in k::text) > 0", created.ApiKey)).ShouldBe(0L, "no column of the key row may hold the raw key");
         (await ScalarAsync<long>("SELECT count(*) FROM user_account u WHERE position(@p in u::text) > 0", created.ApiKey)).ShouldBe(0L);
-        (await Run<IApiKeyManagementService, PagedResult<ApiKeyDto>>(s => s.ListForUserAsync(service.UserAccount.Id, new ListUserApiKeysRequest()))).Items.Single().Hint.ShouldBe(created.ApiKey[..8]);
+        (await Run<IApiKeyManagementService, PagedResult<ApiKeySummaryDto>>(s => s.ListForUserAsync(service.UserAccount.Id, new ListUserApiKeysRequest()))).Items.Single().Hint.ShouldBe(created.ApiKey[..8]);
     }
 
     [Fact]
@@ -75,7 +76,7 @@ public class ApiKeyManagementIntegrationTests : TestBase
         var alice = await InsertUserAsync("alice");
         var bob = await InsertUserAsync("bob");
 
-        await Should.ThrowAsync<ApiKeyForAnotherPersonException>(() => Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(s => s.CreateForUserAsync(alice, bob, new CreateUserApiKeyCommand { Description = "x" })));
+        await Should.ThrowAsync<ApiKeyForAnotherPersonException>(() => Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(s => s.CreateForUserAsync(alice, bob, new CreateUserApiKeyCommand { Purpose = "x" })));
 
         (await ScalarAsync<long>("SELECT count(*) FROM user_account_api_key")).ShouldBe(0L);
     }
@@ -84,7 +85,7 @@ public class ApiKeyManagementIntegrationTests : TestBase
     public async Task RevokingThroughTheNewPath_EvictsTheCachedIdentity_AndTheKeyStopsWorking()
     {
         var alice = await InsertUserAsync("alice");
-        var created = await Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(s => s.CreateForUserAsync(alice, alice, new CreateUserApiKeyCommand { Description = "laptop" }));
+        var created = await Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(s => s.CreateForUserAsync(alice, alice, new CreateUserApiKeyCommand { Purpose = "laptop" }));
 
         (await Run<IApiKeyAuthenticationService, UserAccountDto>(s => s.AuthenticateAsync(created.ApiKey))).ShouldNotBeNull();
         Cache.Contains(ApiKeyCacheKeys.ForRawKey(created.ApiKey)).ShouldBeTrue("the identity must be cached first, so the revocation has something to evict");
@@ -116,7 +117,7 @@ public class ApiKeyManagementIntegrationTests : TestBase
         await InsertUserAsync(CurrentUsers.InternalUser.Name, id: CurrentUsers.InternalUser.Id, isSystem: true);
         var bootstrap = await Run<IAccountService, CreateApiKeyResponseData>(s => s.CreateApiKeyAsync(CurrentUsers.InternalUser.Id, MachineScriptService.TentacleBootstrapKeyDescription));
 
-        await Should.ThrowAsync<ApiKeyForSystemUserException>(() => Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(s => s.CreateForUserAsync(CurrentUsers.InternalUser.Id, CurrentUsers.InternalUser.Id, new CreateUserApiKeyCommand { Description = MachineScriptService.TentacleBootstrapKeyDescription })));
+        await Should.ThrowAsync<ApiKeyForSystemUserException>(() => Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(s => s.CreateForUserAsync(CurrentUsers.InternalUser.Id, CurrentUsers.InternalUser.Id, new CreateUserApiKeyCommand { Purpose = MachineScriptService.TentacleBootstrapKeyDescription })));
         await Should.ThrowAsync<BootstrapApiKeyNotRevocableException>(() => Run<IApiKeyManagementService>(s => s.RevokeForUserAsync(CurrentUsers.InternalUser.Id, bootstrap.Id)));
 
         (await Run<IApiKeyAuthenticationService, UserAccountDto>(s => s.AuthenticateAsync(bootstrap.ApiKey))).ShouldNotBeNull("a refused revocation must leave the bootstrap key working");
@@ -165,7 +166,72 @@ public class ApiKeyManagementIntegrationTests : TestBase
         (await ListAllAsync(new ListApiKeysRequest { Purpose = "%" })).TotalCount.ShouldBe(1);
     }
 
+    [Fact]
+    public async Task LegacyRevocation_OfAnotherUsersKey_AnswersLikeAMissingId_AndLeavesTheKeyWorking()
+    {
+        var alice = await InsertUserAsync("alice");
+        var bob = await InsertUserAsync("bob");
+        var aliceKey = await Run<IAccountService, CreateApiKeyResponseData>(s => s.CreateApiKeyAsync(alice, "alice laptop"));
+        var bobKey = await Run<IAccountService, CreateApiKeyResponseData>(s => s.CreateApiKeyAsync(bob, "bob laptop"));
+        const int missingId = 987654;
+
+        var notYours = await Should.ThrowAsync<InvalidOperationException>(() => Run<IAccountService>(s => s.DeleteApiKeyAsync(bobKey.Id, alice)));
+        var missing = await Should.ThrowAsync<InvalidOperationException>(() => Run<IAccountService>(s => s.DeleteApiKeyAsync(missingId, alice)));
+
+        notYours.Message.ShouldBe(missing.Message.Replace(missingId.ToString(), bobKey.Id.ToString()));
+        (await Run<IApiKeyAuthenticationService, UserAccountDto>(s => s.AuthenticateAsync(bobKey.ApiKey))).ShouldNotBeNull("bob's key must survive alice's attempt");
+        Cache.Removed.ShouldNotContain(ApiKeyCacheKeys.ForRawKey(bobKey.ApiKey));
+
+        await Run<IAccountService>(s => s.DeleteApiKeyAsync(aliceKey.Id, alice));
+
+        (await Run<IApiKeyAuthenticationService, UserAccountDto>(s => s.AuthenticateAsync(aliceKey.ApiKey))).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task LegacyRevocation_OfABootstrapKey_IsRefused_EvenByItsOwner()
+    {
+        await InsertUserAsync(CurrentUsers.InternalUser.Name, id: CurrentUsers.InternalUser.Id, isSystem: true);
+        var bootstrap = await Run<IAccountService, CreateApiKeyResponseData>(s => s.CreateApiKeyAsync(CurrentUsers.InternalUser.Id, MachineScriptService.TentacleBootstrapKeyDescription));
+
+        await Should.ThrowAsync<InvalidOperationException>(() => Run<IAccountService>(s => s.DeleteApiKeyAsync(bootstrap.Id, CurrentUsers.InternalUser.Id)));
+
+        (await Run<IApiKeyAuthenticationService, UserAccountDto>(s => s.AuthenticateAsync(bootstrap.ApiKey))).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task LegacyCreate_ThroughTheMediator_RefusesASystemUser_ButTheInstallScriptPathStillMintsTheBootstrapKey()
+    {
+        await InsertUserAsync(CurrentUsers.InternalUser.Name, id: CurrentUsers.InternalUser.Id, isSystem: true);
+
+        await Should.ThrowAsync<ApiKeyForSystemUserException>(() => Run<IMediator>(m => m.SendAsync<CreateApiKeyCommand, CreateApiKeyResponse>(new CreateApiKeyCommand { Description = "permanent" }), AsHttpCaller(CurrentUsers.InternalUser.Id)));
+        (await ScalarAsync<long>("SELECT count(*) FROM user_account_api_key")).ShouldBe(0L, "a bootstrap-key holder must not mint a key that survives rotation");
+
+        var script = await Run<IMachineScriptService, Squid.Message.Commands.Machine.GenerateTentacleInstallScriptResponse>(s => s.GenerateTentacleInstallScriptAsync(new Squid.Message.Commands.Machine.GenerateTentacleInstallScriptCommand { MachineName = "web-1", ServerUrl = "https://squid.test", ServerCommsUrl = "https://squid.test:10943" }, CancellationToken.None));
+
+        script.ShouldNotBeNull();
+        (await ScalarAsync<long>($"SELECT count(*) FROM user_account_api_key WHERE user_account_id = {CurrentUsers.InternalUser.Id} AND kind = {(int)ApiKeyKind.Bootstrap} AND NOT is_disabled")).ShouldBe(1L, "the internal install-script path keeps creating the bootstrap key");
+    }
+
+    [Fact]
+    public async Task LegacyCreate_ThroughTheMediator_StillWorksForAPersonActingAsThemselves()
+    {
+        var alice = await InsertUserAsync("alice");
+
+        var created = await Run<IMediator, CreateApiKeyResponse>(m => m.SendAsync<CreateApiKeyCommand, CreateApiKeyResponse>(new CreateApiKeyCommand { Description = "rotated by automation" }), AsHttpCaller(alice));
+
+        (await Run<IApiKeyAuthenticationService, UserAccountDto>(s => s.AuthenticateAsync(created.Data.ApiKey))).Id.ShouldBe(alice);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Action<ContainerBuilder> AsHttpCaller(int userId) => builder => builder.RegisterInstance<ICurrentUser>(new HttpCaller(userId)).SingleInstance();
+
+    private sealed class HttpCaller(int id) : ICurrentUser
+    {
+        public int? Id => id;
+        public string Name => $"caller-{id}";
+        public bool IsInternal => false;
+    }
 
     private static void RegisterFakes(ContainerBuilder builder)
     {

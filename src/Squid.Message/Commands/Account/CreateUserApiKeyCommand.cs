@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
-using Squid.Message.Requests.Account;
+using Squid.Message.Models.Account;
 using Squid.Message.Response;
 
 namespace Squid.Message.Commands.Account;
@@ -16,7 +16,8 @@ public class CreateUserApiKeyCommand : ICommand, IUserScoped, IApiKeyLifetime
     [JsonIgnore]
     public int? UserId { get; set; }
 
-    public string Description { get; set; }
+    /// <summary>What the key is for; shown in every key list.</summary>
+    public string Purpose { get; set; }
 
     /// <summary>When the key stops working. Leave this and <see cref="ExpiresInDays"/> empty for a key that never expires; set at most one of them.</summary>
     public DateTimeOffset? ExpiresAt { get; set; }
@@ -29,8 +30,8 @@ public class CreateUserApiKeyResponse : SquidResponse<CreateUserApiKeyResponseDa
 {
 }
 
-/// <summary>The created key as every list shows it, plus the raw key: the only time it is ever returned.</summary>
-public class CreateUserApiKeyResponseData : ApiKeyDto
+/// <summary>The created key as every canonical key list shows it, plus the raw key: the only time it is ever returned.</summary>
+public class CreateUserApiKeyResponseData : ApiKeySummaryDto
 {
     public string ApiKey { get; set; }
 }

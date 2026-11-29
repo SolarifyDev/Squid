@@ -6,6 +6,7 @@ using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Account;
+using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
 using Squid.Message.Requests.Account;
 
@@ -22,6 +23,7 @@ public interface IAccountService : IScopedDependency
     Task UpdateUserStatusAsync(int userId, bool isDisabled, int currentUserId, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, string description, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default);
+    /// <summary>Revokes key <paramref name="apiKeyId"/> of <paramref name="currentUserId"/>. Another user's key and a bootstrap key are reported as not found, exactly like an id that does not exist.</summary>
     Task DeleteApiKeyAsync(int apiKeyId, int currentUserId, CancellationToken ct = default);
     Task<List<ApiKeyDto>> GetApiKeysAsync(int userId, CancellationToken ct = default);
 
@@ -254,7 +256,7 @@ public class AccountService : IAccountService
 
     public async Task DeleteApiKeyAsync(int apiKeyId, int currentUserId, CancellationToken ct = default)
     {
-        var apiKey = await _repository.FirstOrDefaultAsync<UserAccountApiKey>(x => x.Id == apiKeyId, ct).ConfigureAwait(false);
+        var apiKey = await _repository.FirstOrDefaultAsync<UserAccountApiKey>(x => x.Id == apiKeyId && x.UserAccountId == currentUserId && x.Kind != ApiKeyKind.Bootstrap, ct).ConfigureAwait(false);
 
         if (apiKey == null)
             throw new InvalidOperationException($"API Key {apiKeyId} not found");

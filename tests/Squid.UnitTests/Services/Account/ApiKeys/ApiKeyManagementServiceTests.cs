@@ -16,7 +16,7 @@ public class ApiKeyManagementServiceTests
     private const int AliceId = 1;
     private const int BobId = 2;
 
-    private readonly List<UserAccount> _users = [new() { Id = AliceId }, new() { Id = BobId }, new() { Id = CurrentUsers.InternalUser.Id, IsSystem = true }];
+    private readonly List<UserAccount> _users = [new() { Id = AliceId, DisplayName = "Alice" }, new() { Id = BobId, DisplayName = "Bob" }, new() { Id = CurrentUsers.InternalUser.Id, IsSystem = true }];
     private readonly List<UserAccountApiKey> _keys = [];
     private readonly Mock<IAccountService> _accountService = new();
     private readonly ApiKeyManagementService _sut;
@@ -25,7 +25,7 @@ public class ApiKeyManagementServiceTests
     {
         var repository = new Mock<IRepository>();
 
-        repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccount, bool>>>())).Returns((Expression<Func<UserAccount, bool>> p) => _users.AsQueryable().Where(p).BuildMock());
+        repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccount, bool>>>())).Returns((Expression<Func<UserAccount, bool>> p) => (p == null ? _users.AsQueryable() : _users.AsQueryable().Where(p)).BuildMock());
         repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>())).Returns((Expression<Func<UserAccountApiKey, bool>> p) => _keys.AsQueryable().Where(p).BuildMock());
 
         _sut = new ApiKeyManagementService(repository.Object, _accountService.Object);
@@ -67,7 +67,7 @@ public class ApiKeyManagementServiceTests
     [Fact]
     public async Task Create_ForASystemUser_IsRefused_EvenForItself()
     {
-        await Should.ThrowAsync<ApiKeyForSystemUserException>(() => _sut.CreateForUserAsync(CurrentUsers.InternalUser.Id, CurrentUsers.InternalUser.Id, new CreateUserApiKeyCommand { Description = "Tentacle install bootstrap (system-shared, rotate via admin endpoint)" }));
+        await Should.ThrowAsync<ApiKeyForSystemUserException>(() => _sut.CreateForUserAsync(CurrentUsers.InternalUser.Id, CurrentUsers.InternalUser.Id, new CreateUserApiKeyCommand { Purpose = "Tentacle install bootstrap (system-shared, rotate via admin endpoint)" }));
 
         _accountService.Verify(a => a.CreateApiKeyAsync(It.IsAny<int>(), It.IsAny<CreateApiKeyCommand>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -77,7 +77,7 @@ public class ApiKeyManagementServiceTests
     [InlineData(true)]
     public async Task ForAUserThatDoesNotExist_IsNotFound(bool create)
     {
-        Func<Task> act = create ? () => _sut.CreateForUserAsync(AliceId, 404, new CreateUserApiKeyCommand { Description = "ci" }) : () => _sut.ListForUserAsync(404, new Squid.Message.Requests.Account.ListUserApiKeysRequest());
+        Func<Task> act = create ? () => _sut.CreateForUserAsync(AliceId, 404, new CreateUserApiKeyCommand { Purpose = "ci" }) : () => _sut.ListForUserAsync(404, new Squid.Message.Requests.Account.ListUserApiKeysRequest());
 
         await Should.ThrowAsync<ApiKeyOwnerNotFoundException>(act);
     }
@@ -92,13 +92,29 @@ public class ApiKeyManagementServiceTests
             return new CreateApiKeyResponseData { Id = 7, ApiKey = "raw-value", Description = "ci" };
         });
 
-        var created = await _sut.CreateForUserAsync(AliceId, AliceId, new CreateUserApiKeyCommand { Description = "ci", ExpiresInDays = 3 });
+        var created = await _sut.CreateForUserAsync(AliceId, AliceId, new CreateUserApiKeyCommand { Purpose = "ci", ExpiresInDays = 3 });
 
         created.ApiKey.ShouldBe("raw-value");
         created.Id.ShouldBe(7);
         created.Hint.ShouldBe("API-ABCD");
-        created.MaskedKey.ShouldBe("API-ABCD****");
+        created.Purpose.ShouldBe("ci");
+        created.OwnerUserId.ShouldBe(AliceId);
+        created.Kind.ShouldBe(ApiKeyKind.User);
         created.ExpiresAt.ShouldBe(expiresAt);
+    }
+
+    [Theory]
+    [InlineData(AliceId, true)]                       // a person creating their own key, whatever they authenticated with
+    [InlineData(CurrentUsers.InternalUser.Id, false)] // a system user: what a bootstrap-key holder authenticates as
+    public async Task CreateForCaller_TheLegacySelfServiceCreate_RefusesOnlySystemUsers(int callerId, bool expectedCreated)
+    {
+        _accountService.Setup(a => a.CreateApiKeyAsync(callerId, It.IsAny<CreateApiKeyCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(new CreateApiKeyResponseData { Id = 7, ApiKey = "raw-value", Description = "ci" });
+
+        var outcome = await Record.ExceptionAsync(() => _sut.CreateForCallerAsync(callerId, new CreateApiKeyCommand { Description = "ci" }));
+
+        if (expectedCreated) outcome.ShouldBeNull();
+        else outcome.ShouldBeOfType<ApiKeyForSystemUserException>();
+        _accountService.Verify(a => a.CreateApiKeyAsync(callerId, It.IsAny<CreateApiKeyCommand>(), It.IsAny<CancellationToken>()), expectedCreated ? Times.Once() : Times.Never());
     }
 
     [Fact]

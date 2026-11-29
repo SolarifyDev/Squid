@@ -321,6 +321,24 @@ public class AccountServiceTests
         ex.Message.ShouldContain("not found");
     }
 
+    [Theory]
+    [InlineData(1, ApiKeyKind.User, true)]        // the caller's own key
+    [InlineData(2, ApiKeyKind.User, false)]       // another user's key: answered as if it did not exist
+    [InlineData(1, ApiKeyKind.Bootstrap, false)]  // a bootstrap key, even the caller's: only its rotate endpoint replaces it
+    public async Task DeleteApiKey_RevokesOnlyTheCallersOwnNonBootstrapKey_OtherwiseAnswersLikeAMissingId(int ownerId, ApiKeyKind kind, bool expectedRevoked)
+    {
+        var key = new UserAccountApiKey { Id = 5, UserAccountId = ownerId, Kind = kind, ApiKey = "raw-key-value", KeyHash = ApiKeyMaterial.Hash("raw-key-value") };
+        _repository.Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync((Expression<Func<UserAccountApiKey, bool>> p, CancellationToken _) => new[] { key }.AsQueryable().FirstOrDefault(p));
+
+        var missing = await Should.ThrowAsync<InvalidOperationException>(() => _sut.DeleteApiKeyAsync(apiKeyId: 6, currentUserId: 1));
+        var outcome = await Record.ExceptionAsync(() => _sut.DeleteApiKeyAsync(apiKeyId: 5, currentUserId: 1));
+
+        key.IsDisabled.ShouldBe(expectedRevoked);
+
+        if (expectedRevoked) outcome.ShouldBeNull();
+        else outcome.Message.ShouldBe(missing.Message.Replace("6", "5"), "a key that is not the caller's must be indistinguishable from an id that does not exist");
+    }
+
     [Fact]
     public async Task GetApiKeys_ReturnsMaskedKeys()
     {

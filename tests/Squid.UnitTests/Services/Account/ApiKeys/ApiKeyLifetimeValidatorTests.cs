@@ -20,7 +20,7 @@ public class ApiKeyLifetimeValidatorTests
     public void Validate_ExpiryRules_ForEveryCommandThatCreatesAKey(int? expiresAtDaysFromNow, int? expiresInDays, bool expectedValid, string expectedProperty)
     {
         var expiresAt = expiresAtDaysFromNow.HasValue ? DateTimeOffset.UtcNow.AddDays(expiresAtDaysFromNow.Value) : (DateTimeOffset?)null;
-        var commands = new IApiKeyLifetime[] { new CreateApiKeyCommand { Description = "ci", ExpiresAt = expiresAt, ExpiresInDays = expiresInDays }, new CreateUserApiKeyCommand { Description = "ci", ExpiresAt = expiresAt, ExpiresInDays = expiresInDays } };
+        var commands = new IApiKeyLifetime[] { new CreateApiKeyCommand { Description = "ci", ExpiresAt = expiresAt, ExpiresInDays = expiresInDays }, new CreateUserApiKeyCommand { Purpose = "ci", ExpiresAt = expiresAt, ExpiresInDays = expiresInDays } };
 
         foreach (var command in commands)
         {

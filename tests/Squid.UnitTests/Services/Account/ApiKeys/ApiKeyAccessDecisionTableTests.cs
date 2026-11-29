@@ -168,7 +168,7 @@ public class ApiKeyAccessDecisionTableTests
         var repository = new Mock<IRepository>();
         var accountService = new Mock<IAccountService>();
 
-        repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccount, bool>>>())).Returns((Expression<Func<UserAccount, bool>> p) => users.AsQueryable().Where(p).BuildMock());
+        repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccount, bool>>>())).Returns((Expression<Func<UserAccount, bool>> p) => (p == null ? users.AsQueryable() : users.AsQueryable().Where(p)).BuildMock());
         repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>())).Returns((Expression<Func<UserAccountApiKey, bool>> p) => keys.AsQueryable().Where(p).BuildMock());
         accountService.Setup(a => a.CreateApiKeyAsync(It.IsAny<int>(), It.IsAny<CreateApiKeyCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync((int userId, CreateApiKeyCommand _, CancellationToken _) => new CreateApiKeyResponseData { Id = KeyId + userId, ApiKey = "raw" });
 
@@ -178,7 +178,7 @@ public class ApiKeyAccessDecisionTableTests
     private static IMessage BuildMessage(Operation operation, int? userId) => operation switch
     {
         Operation.List => new ListUserApiKeysRequest { UserId = userId },
-        Operation.Create => new CreateUserApiKeyCommand { UserId = userId, Description = "ci" },
+        Operation.Create => new CreateUserApiKeyCommand { UserId = userId, Purpose = "ci" },
         Operation.Delete => new DeleteUserApiKeyCommand { UserId = userId, Id = KeyId + (userId ?? CallerId) },
         _ => throw new ArgumentOutOfRangeException(nameof(operation))
     };
