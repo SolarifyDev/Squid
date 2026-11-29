@@ -17,7 +17,8 @@ public class KubernetesApiScriptContextPreparer(
         ["SQUID_HTTPS_PROXY"] = "HTTPS_PROXY",
         ["SQUID_HTTP_PROXY"] = "HTTP_PROXY",
         ["SQUID_NO_PROXY"] = "NO_PROXY",
-        ["SQUID_AZURE_CONFIG_DIR"] = "AZURE_CONFIG_DIR"
+        ["SQUID_AZURE_CONFIG_DIR"] = "AZURE_CONFIG_DIR",
+        ["SQUID_CLOUDSDK_CONFIG"] = "CLOUDSDK_CONFIG"
     };
 
     public async Task<ScriptContextResult> PrepareAsync(string script, ScriptContext context, string workDir, CancellationToken ct)

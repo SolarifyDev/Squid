@@ -15,6 +15,7 @@ try {
     $clientCertPath = $null
     $clientKeyPath = $null
     $gkeKeyFile = $null
+    $gcloudConfigDir = $null
     $awsWebIdentityFile = $null
     $credFile = $null
 
@@ -45,26 +46,31 @@ try {
     Write-Host "  Credentials: $AUTH_IDENTITY"
     Write-Host "  Namespace:   $(if ($namespace) { $namespace } else { 'default' })"
 
-    if (@("AzureServicePrincipal", "AzureOidc", "GoogleCloudAccount") -notcontains $ACCOUNT_TYPE) {
+    # AKS and GKE: the cloud CLI writes the cluster, its credentials and a context into the kubeconfig.
+    $cloudKubeconfig = @("AzureServicePrincipal", "AzureOidc", "GoogleCloudAccount") -contains $ACCOUNT_TYPE
+    if (-not $cloudKubeconfig) {
         Require-Input $clusterUrl "the Cluster URL is empty. Edit the target and enter the Kubernetes API server URL, for example https://my-cluster.example.com:6443."
     }
 
-    # Set cluster
-    $clusterArgs = @("config", "set-cluster", $clusterName, "--server=$clusterUrl")
-
-    if ($skipTls -eq "True") {
-        $clusterArgs += "--insecure-skip-tls-verify=true"
-    }
-
     $clusterCertificate = B64D "{{ClusterCertificate}}"
-    if ($clusterCertificate -ne "") {
-        $certPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "ca-cert-$([Guid]::NewGuid().ToString('N')).pem")
-        [System.IO.File]::WriteAllText($certPath, $clusterCertificate)
-        $clusterArgs += "--certificate-authority=$certPath"
-    }
 
-    & $kubectlExe @clusterArgs
-    if ($LASTEXITCODE -ne 0) { throw "kubectl config set-cluster failed" }
+    # Set cluster
+    if (-not $cloudKubeconfig) {
+        $clusterArgs = @("config", "set-cluster", $clusterName, "--server=$clusterUrl")
+
+        if ($skipTls -eq "True") {
+            $clusterArgs += "--insecure-skip-tls-verify=true"
+        }
+
+        if ($clusterCertificate -ne "") {
+            $certPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "ca-cert-$([Guid]::NewGuid().ToString('N')).pem")
+            [System.IO.File]::WriteAllText($certPath, $clusterCertificate)
+            $clusterArgs += "--certificate-authority=$certPath"
+        }
+
+        & $kubectlExe @clusterArgs
+        if ($LASTEXITCODE -ne 0) { throw "kubectl config set-cluster failed" }
+    }
 
     function Require-AwsCluster {
         $script:AWS_CLUSTER_NAME = B64D "{{AwsClusterName}}"
@@ -92,6 +98,9 @@ try {
     }
 
     function Require-AzureLogin {
+        if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
+            Fail-Connect "the Azure CLI (az) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Azure. Install the Azure CLI on the server."
+        }
         $script:AZURE_CLIENT_ID = B64D "{{AzureClientId}}"
         $script:AZURE_TENANT_ID = B64D "{{AzureTenantId}}"
         $script:AZURE_SUBSCRIPTION_ID = B64D "{{AzureSubscriptionId}}"
@@ -111,11 +120,14 @@ try {
         if ((B64D "{{AksUseAdminCredentials}}") -eq "True") { $aksArgs += "--admin" }
         & az @aksArgs
         if ($LASTEXITCODE -ne 0) { throw "az aks get-credentials failed" }
-        $kubeloginPath = Get-Command kubelogin -ErrorAction SilentlyContinue
-        if ($kubeloginPath) {
+        # Microsoft Entra ID clusters get a kubeconfig that signs in through kubelogin; point it at the az login above.
+        if (Select-String -Path $kubeconfigPath -Pattern "kubelogin|auth-provider" -Quiet) {
+            if (-not (Get-Command kubelogin -ErrorAction SilentlyContinue)) {
+                Fail-Connect "AKS cluster '$AKS_CLUSTER_NAME' signs in with Microsoft Entra ID, which needs kubelogin, but kubelogin is not installed on the Squid server. Install kubelogin on the server, or enable 'Use admin credentials' on the target if the cluster allows local accounts."
+            }
             & kubelogin convert-kubeconfig -l azurecli --kubeconfig $kubeconfigPath
             if ($LASTEXITCODE -ne 0) {
-                Write-Warning "kubelogin convert failed, continuing without it"
+                Fail-Connect "kubelogin could not switch the AKS kubeconfig to Azure CLI sign-in (kubelogin convert-kubeconfig -l azurecli failed)."
             }
         }
     }
@@ -256,14 +268,25 @@ try {
             Require-Input $gkeCluster "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
             Require-Input $gkeProject "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
             Require-Input "$gkeZone$gkeRegion" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
+            if (-not (Get-Command gcloud -ErrorAction SilentlyContinue)) {
+                Fail-Connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
+            }
+            if (-not (Get-Command gke-gcloud-auth-plugin -ErrorAction SilentlyContinue)) {
+                Fail-Connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
+            }
             $gcpJsonKey = B64D "{{GcpJsonKey}}"
             if ([string]::IsNullOrEmpty($gcpJsonKey)) {
                 Fail-Connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
             }
             $gkeKeyFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcp-key-$([Guid]::NewGuid().ToString('N')).json")
             [System.IO.File]::WriteAllText($gkeKeyFile, $gcpJsonKey)
+            # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
+            $gcloudConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcloud-$([Guid]::NewGuid().ToString('N'))")
+            [System.IO.Directory]::CreateDirectory($gcloudConfigDir) | Out-Null
+            $env:CLOUDSDK_CONFIG = $gcloudConfigDir
             & gcloud auth activate-service-account --key-file="$gkeKeyFile"
             if ($LASTEXITCODE -ne 0) { throw "gcloud auth failed" }
+            Remove-Item $gkeKeyFile -Force -ErrorAction SilentlyContinue
             $gkeArgs = @("container", "clusters", "get-credentials", $gkeCluster, "--project=$gkeProject")
             if ($gkeZone -ne "") { $gkeArgs += "--zone=$gkeZone" }
             if ($gkeRegion -ne "") { $gkeArgs += "--region=$gkeRegion" }
@@ -310,12 +333,18 @@ try {
         $env:NO_PROXY = "localhost,127.0.0.1"
     }
 
-    # Set context and use it
-    & $kubectlExe config set-context $contextName --cluster=$clusterName --user=$userName --namespace=$namespace
-    if ($LASTEXITCODE -ne 0) { throw "kubectl config set-context failed" }
+    # Set context and use it. For AKS / GKE keep the context the cloud CLI wrote (its user holds the
+    # credentials) and only set the namespace; a context of our own would point at a user without any.
+    if ($cloudKubeconfig) {
+        & $kubectlExe config set-context --current --namespace=$namespace
+        if ($LASTEXITCODE -ne 0) { throw "kubectl config set-context failed" }
+    } else {
+        & $kubectlExe config set-context $contextName --cluster=$clusterName --user=$userName --namespace=$namespace
+        if ($LASTEXITCODE -ne 0) { throw "kubectl config set-context failed" }
 
-    & $kubectlExe config use-context $contextName
-    if ($LASTEXITCODE -ne 0) { throw "kubectl config use-context failed" }
+        & $kubectlExe config use-context $contextName
+        if ($LASTEXITCODE -ne 0) { throw "kubectl config use-context failed" }
+    }
 
     # Create namespace if it doesn't exist
     if ($namespace -ne "default" -and $namespace -ne "") {
@@ -340,5 +369,8 @@ finally {
     }
     if ($azureConfigDir -and (Test-Path $azureConfigDir -ErrorAction SilentlyContinue)) {
         Remove-Item $azureConfigDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($gcloudConfigDir -and (Test-Path $gcloudConfigDir -ErrorAction SilentlyContinue)) {
+        Remove-Item $gcloudConfigDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

@@ -24,6 +24,7 @@ public sealed class KubectlContextScriptHarness : IDisposable
     private const string StubKubectl = """
         #!/bin/bash
         echo "kubectl $*" >> "$STUB_LOG"
+        if [ "$1" = "config" ] && [ -n "${STUB_REAL_KUBECTL:-}" ]; then exec "$STUB_REAL_KUBECTL" "$@"; fi
         case "$1 $2" in
           "get --raw")
             if [ -n "${STUB_API_ERROR:-}" ]; then echo "$STUB_API_ERROR" >&2; exit 1; fi
@@ -52,8 +53,34 @@ public sealed class KubectlContextScriptHarness : IDisposable
               echo "${STUB_EKS_ENDPOINT:-https://k8s.example.com:6443}" ;;
           esac
         fi
+        # az / gcloud write the kubeconfig their real get-credentials would: a context whose user holds
+        # the credentials (an Entra ID cluster's user signs in through kubelogin).
+        if [ "$tool" = "az" ] && [ "$1 $2" = "aks get-credentials" ]; then
+          file=""; prev=""
+          for arg in "$@"; do if [ "$prev" = "--file" ]; then file="$arg"; fi; prev="$arg"; done
+          if [ "${STUB_AKS_AAD:-}" = "true" ]; then
+            user='    exec: {apiVersion: client.authentication.k8s.io/v1beta1, command: kubelogin, args: [get-token, --login, devicecode]}'
+          else
+            user='    token: aks-user-token'
+          fi
+          printf 'apiVersion: v1\nkind: Config\nclusters:\n- name: aks\n  cluster:\n    server: https://aks.hcp.eastus.azmk8s.io:443\ncontexts:\n- name: aks\n  context:\n    cluster: aks\n    user: clusterUser_rg_aks\ncurrent-context: aks\nusers:\n- name: clusterUser_rg_aks\n  user:\n%s\n' "$user" > "$file"
+        fi
+        if [ "$tool" = "gcloud" ]; then
+          echo "gcloud-env CLOUDSDK_CONFIG=${CLOUDSDK_CONFIG:-<unset>}" >> "$STUB_LOG"
+          case "$1 $2 $3" in
+            "auth activate-service-account "*)
+              key="${3#--key-file=}"
+              if [ -s "$key" ]; then echo "gcloud-key-readable" >> "$STUB_LOG"; fi
+              mkdir -p "$CLOUDSDK_CONFIG" && echo signed-in > "$CLOUDSDK_CONFIG/credentials" ;;
+            "container clusters get-credentials")
+              printf 'apiVersion: v1\nkind: Config\nclusters:\n- name: gke_proj_zone_gke\n  cluster:\n    server: https://34.1.2.3\ncontexts:\n- name: gke_proj_zone_gke\n  context:\n    cluster: gke_proj_zone_gke\n    user: gke_proj_zone_gke\ncurrent-context: gke_proj_zone_gke\nusers:\n- name: gke_proj_zone_gke\n  user:\n    exec: {apiVersion: client.authentication.k8s.io/v1beta1, command: gke-gcloud-auth-plugin}\n' > "$KUBECONFIG" ;;
+          esac
+        fi
         exit 0
         """;
+
+    // System tools the templates and stubs use; linked into an isolated bin so a test can hide a CLI.
+    private static readonly string[] SystemTools = { "base64", "mktemp", "rm", "cat", "python3", "sed", "tr", "grep", "basename", "head", "tail", "env", "mkdir", "printf" };
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"squid-kctx-{Guid.NewGuid():N}");
     private readonly Dictionary<string, string> _env;
@@ -64,7 +91,7 @@ public sealed class KubectlContextScriptHarness : IDisposable
 
         WriteExecutable("kubectl", StubKubectl);
 
-        foreach (var cli in new[] { "aws", "az", "gcloud", "kubelogin" })
+        foreach (var cli in new[] { "aws", "az", "gcloud", "kubelogin", "gke-gcloud-auth-plugin" })
             WriteExecutable(cli, StubCloudCli);
 
         _env = new Dictionary<string, string>
@@ -73,6 +100,35 @@ public sealed class KubectlContextScriptHarness : IDisposable
             ["STUB_LOG"] = Path.Combine(_dir, "calls.log")
         };
     }
+
+    /// <summary>`kubectl config ...` runs the real kubectl, so the kubeconfig the script leaves behind is the one a real run would.</summary>
+    public void UseRealKubectlForConfig()
+    {
+        var real = FindOnHostPath("kubectl") ?? throw new InvalidOperationException("these tests need a real kubectl on PATH to write kubeconfigs (only `kubectl config` runs; no cluster is contacted)");
+
+        _env["STUB_REAL_KUBECTL"] = real;
+    }
+
+    /// <summary>Removes a CLI: PATH becomes the stubs plus an isolated bin of basic system tools, so a host install cannot leak in.</summary>
+    public void HideTool(string name)
+    {
+        File.Delete(Path.Combine(_dir, name));
+
+        var sysbin = Path.Combine(_dir, "sysbin");
+        Directory.CreateDirectory(sysbin);
+
+        foreach (var tool in SystemTools)
+        {
+            var source = FindOnHostPath(tool);
+            var link = Path.Combine(sysbin, tool);
+
+            if (source != null && !File.Exists(link)) File.CreateSymbolicLink(link, source);
+        }
+
+        _env["PATH"] = $"{_dir}:{sysbin}";
+    }
+
+    private string FindOnHostPath(string name) => (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(':').Where(d => d.Length > 0 && d != _dir).Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
 
     public string WorkDirectory => _dir;
 
