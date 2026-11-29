@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Net.Http;
 using FluentValidation;
+using Moq;
+using Squid.Core.Services.Http;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -181,6 +184,63 @@ public class IntegrationTestConnection : TestBase
         var response = await Send<TestDeploymentAccountCommand, TestDeploymentAccountResponse>(new TestDeploymentAccountCommand { SpaceId = SpaceId, AccountType = AccountType.SshKeyPair, Credentials = JsonSerializer.SerializeToElement(new SshKeyPairCredentials { Username = "deploy", PrivateKeyFile = rsa.ExportRSAPrivateKeyPem() }) });
 
         response.Data.Successful.ShouldBeTrue(response.Data.Cause);
+    }
+
+    // The AWS account tester signs with the SigV4 signer shared with squid-calamari (Squid.CloudAuth); through the real
+    // container and mediator, only the HTTP transport is replaced, so the request STS would receive is what is asserted.
+    [Theory]
+    [InlineData(200, null, true)]
+    [InlineData(403, "SignatureDoesNotMatch", false)]
+    public async Task DraftAwsAccount_IsProvedWithASignedStsCall_ThroughTheSharedSigner(int status, string errorCode, bool expectSuccess)
+    {
+        var sts = new RecordingHandler(status, errorCode == null
+            ? """<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:iam::111122223333:user/ci</Arn></GetCallerIdentityResult></GetCallerIdentityResponse>"""
+            : $"""<ErrorResponse><Error><Code>{errorCode}</Code><Message>The request signature we calculated does not match.</Message></Error></ErrorResponse>""");
+        var http = new Mock<ISquidHttpClientFactory>();
+        http.Setup(f => f.CreateClient(It.IsAny<TimeSpan?>(), It.IsAny<bool>(), It.IsAny<Dictionary<string, string>>())).Returns(() => new HttpClient(sts, disposeHandler: false));
+
+        var response = await Run<IMediator, TestDeploymentAccountResponse>(mediator => mediator.SendAsync<TestDeploymentAccountCommand, TestDeploymentAccountResponse>(new TestDeploymentAccountCommand { SpaceId = SpaceId, AccountType = AccountType.AmazonWebServicesAccount, Credentials = JsonSerializer.SerializeToElement(new AwsCredentials { AccessKey = "AKIAINTEGRATION1", SecretKey = "integration-secret" }) }), builder => { WithRedis(builder); builder.RegisterInstance(http.Object).As<ISquidHttpClientFactory>(); });
+
+        response.Data.Successful.ShouldBe(expectSuccess, response.Data.Cause);
+        sts.Uri.ShouldBe("https://sts.amazonaws.com/");
+        sts.Body.ShouldBe("Action=GetCallerIdentity&Version=2011-06-15");
+        sts.Authorization.ShouldStartWith("AWS4-HMAC-SHA256 Credential=AKIAINTEGRATION1/");
+        sts.Authorization.ShouldContain("/us-east-1/sts/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=");
+        (response.Data.Cause + response.Data.Output).ShouldNotContain("integration-secret");
+
+        if (!expectSuccess) response.Data.Cause.ShouldBe("AWS rejected the secret key: SignatureDoesNotMatch — the secret key does not belong to this access key.");
+    }
+
+    // The builder the container hands out finds no squid-calamari on this host (it is in the API image only), so an EKS
+    // target keeps the AWS CLI exactly as before; the native path is chosen only where the binary ships.
+    [Fact]
+    public async Task ContainerBuiltContextScript_WithoutBundledSquidCalamari_KeepsTheAwsCli()
+    {
+        if (File.Exists(KubernetesApiCredentialPlugin.BundledPath)) return;
+
+        var endpoint = new KubernetesApiEndpointDto { ClusterUrl = "https://k8s.example.com", ProviderType = KubernetesApiEndpointProviderType.AwsEks, ProviderConfig = JsonSerializer.Serialize(new KubernetesApiAwsEksConfig { ClusterName = "prod", Region = "us-east-1" }) };
+        var context = new Squid.Core.Services.DeploymentExecution.Transport.EndpointContext { TargetName = "eks", EndpointJson = JsonSerializer.Serialize(endpoint) };
+        context.SetAccountData(AccountType.AmazonWebServicesAccount, JsonSerializer.Serialize(new AwsCredentials { AccessKey = "AKIA", SecretKey = "s" }), "account");
+
+        var script = await Run<IKubernetesApiContextScriptBuilder, string>(builder => Task.FromResult(builder.WrapWithContext("true", new Squid.Core.Services.DeploymentExecution.Transport.ScriptContext { Endpoint = context, Syntax = Squid.Message.Models.Deployments.Execution.ScriptSyntax.Bash })));
+
+        script.ShouldContain("KUBE_CREDENTIAL_PLUGIN=\"$(b64d '')\"");
+        script.ShouldContain("--exec-command=aws");
+    }
+
+    private sealed class RecordingHandler(int status, string body) : HttpMessageHandler
+    {
+        public string Uri { get; private set; }
+        public string Body { get; private set; }
+        public string Authorization { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            (Uri, Body) = (request.RequestUri!.ToString(), await request.Content!.ReadAsStringAsync(cancellationToken));
+            Authorization = request.Headers.TryGetValues("Authorization", out var values) ? values.Single() : null;
+
+            return new HttpResponseMessage((System.Net.HttpStatusCode)status) { Content = new StringContent(body) };
+        }
     }
 
     [Fact]

@@ -20,6 +20,7 @@ CLIENT_CERT_PATH=""
 CLIENT_KEY_PATH=""
 GKE_KEY_FILE=""
 AWS_WEB_IDENTITY_FILE=""
+KUBE_CREDENTIAL_FILE=""
 CRED_FILE=""
 AZURE_CONFIG_DIR=""
 GCLOUD_CONFIG_DIR=""
@@ -141,38 +142,85 @@ get_aks_credentials() {
     fi
 }
 
+# EKS tokens: when the server ships squid-calamari and it can sign for this account and region, kubectl runs it
+# as the credential plugin (it signs the token itself, no AWS CLI needed); otherwise `aws eks get-token`, as before.
+KUBE_CREDENTIAL_PLUGIN="$(b64d '{{KubeCredentialPlugin}}')"
+AWS_ROLE_CHAIN=()
+AWS_ROLE_SECRET_VARS=()
+
+# Assume an IAM role with the current credentials. squid-calamari assumes it every time it signs a token, so the
+# token never outlives the role session; the AWS CLI path assumes it once here and exports the session credentials.
+assume_aws_role() {
+    local role_arn="$1" duration="$2" external_id="$3" failure="$4"
+    if [ -n "$KUBE_CREDENTIAL_PLUGIN" ]; then
+        AWS_ROLE_CHAIN+=("--assume-role-arn=$role_arn")
+        if [ -n "$duration" ]; then AWS_ROLE_CHAIN+=("--assume-role-duration-seconds=$duration"); fi
+        # The external id is a secret: the argument names the variable that carries it.
+        if [ -n "$external_id" ]; then
+            local external_id_var="SQUID_AWS_EXTERNAL_ID_$(( ${#AWS_ROLE_SECRET_VARS[@]} + 1 ))"
+            export "$external_id_var=$external_id"
+            AWS_ROLE_SECRET_VARS+=("$external_id_var")
+            AWS_ROLE_CHAIN+=("--assume-role-external-id-env=$external_id_var")
+        fi
+        return 0
+    fi
+    ASSUME_CMD=(aws sts assume-role --role-arn "$role_arn" --role-session-name "squid-deploy")
+    if [ -n "$duration" ]; then ASSUME_CMD+=(--duration-seconds "$duration"); fi
+    if [ -n "$external_id" ]; then ASSUME_CMD+=(--external-id "$external_id"); fi
+    ASSUMED="$("${ASSUME_CMD[@]}")" || { echo "ERROR: $failure" >&2; exit 1; }
+    export AWS_ACCESS_KEY_ID="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")"
+    export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
+    export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
+}
+
 # Endpoint-level role assumption (applies after any AWS auth method)
 assume_endpoint_role_if_configured() {
     AWS_EP_ROLE_ARN="$(b64d '{{AwsEndpointAssumeRoleArn}}')"
     if [ -z "$AWS_EP_ROLE_ARN" ]; then return 0; fi
     AWS_EP_SESSION_DURATION="$(b64d '{{AwsEndpointAssumeRoleSessionDuration}}')"
     AWS_EP_EXTERNAL_ID="$(b64d '{{AwsEndpointAssumeRoleExternalId}}')"
-    ASSUME_CMD=(aws sts assume-role --role-arn "$AWS_EP_ROLE_ARN" --role-session-name "squid-deploy")
-    if [ -n "$AWS_EP_SESSION_DURATION" ]; then ASSUME_CMD+=(--duration-seconds "$AWS_EP_SESSION_DURATION"); fi
-    if [ -n "$AWS_EP_EXTERNAL_ID" ]; then ASSUME_CMD+=(--external-id "$AWS_EP_EXTERNAL_ID"); fi
     echo "Assuming endpoint-level AWS role: $AWS_EP_ROLE_ARN"
-    ASSUMED="$("${ASSUME_CMD[@]}")" || { echo "ERROR: aws sts assume-role failed for endpoint role" >&2; exit 1; }
-    export AWS_ACCESS_KEY_ID="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")"
-    export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
-    export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
+    assume_aws_role "$AWS_EP_ROLE_ARN" "$AWS_EP_SESSION_DURATION" "$AWS_EP_EXTERNAL_ID" "aws sts assume-role failed for endpoint role"
 }
 
-# The kubeconfig carries the credentials the `aws eks get-token` plugin needs (--exec-env), so
-# kubectl authenticates the same way whether it runs inside this script or in a separate
-# (non-shell) user-script process that never sees this script's environment.
+# squid-calamari reads its secrets from a 0600 file in the scratch / work directory that the kubeconfig names
+# (SQUID_KUBE_CREDENTIAL_FILE), so they never pass through a process's arguments, the kubeconfig or kubectl's
+# environment: printf is a shell builtin and base64 reads stdin. Its arguments are names, regions and ARNs.
+write_kube_credential_file() {
+    local var names=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN)
+    # The same credentials the AWS CLI path hands `aws eks get-token`: the web identity pair only for an OIDC account.
+    if [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then names+=(AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN); fi
+    KUBE_CREDENTIAL_FILE="$(mktemp "$SCRATCH_DIR/kube-cred-XXXXXX")"
+    for var in "${names[@]}" ${AWS_ROLE_SECRET_VARS[@]+"${AWS_ROLE_SECRET_VARS[@]}"}; do
+        if [ -n "${!var:-}" ]; then printf '%s=%s\n' "$var" "$(printf '%s' "${!var}" | base64 | tr -d '\n')" >> "$KUBE_CREDENTIAL_FILE"; fi
+    done
+}
+
+# The kubeconfig carries what the token plugin needs (--exec-env), so kubectl authenticates the same way
+# whether it runs inside this script or in a separate (non-shell) user-script process that never sees this
+# script's environment. Extra arguments are for `aws eks get-token`.
 set_aws_exec_credentials() {
     assume_endpoint_role_if_configured
     AWS_EXEC_ENV=()
-    if [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
-        AWS_EXEC_ENV+=("--exec-env=AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" "--exec-env=AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}" "--exec-env=AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}")
-    fi
-    if [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then
-        AWS_EXEC_ENV+=("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$AWS_WEB_IDENTITY_TOKEN_FILE" "--exec-env=AWS_ROLE_ARN=${AWS_ROLE_ARN:-}")
+    if [ -n "$KUBE_CREDENTIAL_PLUGIN" ]; then
+        write_kube_credential_file
+        AWS_EXEC_ENV+=("--exec-env=SQUID_KUBE_CREDENTIAL_FILE=$KUBE_CREDENTIAL_FILE")
+        AWS_PLUGIN_ARGS=("--provider=aws-eks" "--cluster-name=$AWS_CLUSTER_NAME" "--region=$AWS_REGION" ${AWS_ROLE_CHAIN[@]+"${AWS_ROLE_CHAIN[@]}"})
+        AWS_EXEC_COMMAND=("--exec-command=$KUBE_CREDENTIAL_PLUGIN" "--exec-arg=kube-credential")
+        for arg in "${AWS_PLUGIN_ARGS[@]}"; do AWS_EXEC_COMMAND+=("--exec-arg=$arg"); done
+        echo "  EKS token:   signed by Squid ($KUBE_CREDENTIAL_PLUGIN kube-credential)"
+    else
+        if [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
+            AWS_EXEC_ENV+=("--exec-env=AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" "--exec-env=AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}" "--exec-env=AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}")
+        fi
+        if [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then
+            AWS_EXEC_ENV+=("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$AWS_WEB_IDENTITY_TOKEN_FILE" "--exec-env=AWS_ROLE_ARN=${AWS_ROLE_ARN:-}")
+        fi
+        AWS_EXEC_COMMAND=(--exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$AWS_CLUSTER_NAME" --exec-arg="--region" --exec-arg="$AWS_REGION" "$@")
     fi
     "$KUBECTL_EXE" config set-credentials "$USER_NAME" \
         --exec-api-version=client.authentication.k8s.io/v1beta1 \
-        --exec-command=aws \
-        --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$AWS_CLUSTER_NAME" --exec-arg="--region" --exec-arg="$AWS_REGION" "$@" \
+        "${AWS_EXEC_COMMAND[@]}" \
         ${AWS_EXEC_ENV[@]+"${AWS_EXEC_ENV[@]}"} \
         || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
     AWS_EXEC_CONFIGURED="true"
@@ -222,13 +270,7 @@ case "$ACCOUNT_TYPE" in
         AWS_SESSION_DURATION="$(b64d '{{AwsAssumeRoleSessionDuration}}')"
         AWS_EXTERNAL_ID="$(b64d '{{AwsAssumeRoleExternalId}}')"
         require_aws_static_keys
-        ASSUME_CMD=(aws sts assume-role --role-arn "$AWS_ROLE_ARN" --role-session-name "squid-deploy")
-        if [ -n "$AWS_SESSION_DURATION" ]; then ASSUME_CMD+=(--duration-seconds "$AWS_SESSION_DURATION"); fi
-        if [ -n "$AWS_EXTERNAL_ID" ]; then ASSUME_CMD+=(--external-id "$AWS_EXTERNAL_ID"); fi
-        ASSUMED="$("${ASSUME_CMD[@]}")" || { echo "ERROR: aws sts assume-role failed" >&2; exit 1; }
-        export AWS_ACCESS_KEY_ID="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")"
-        export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
-        export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
+        assume_aws_role "$AWS_ROLE_ARN" "$AWS_SESSION_DURATION" "$AWS_EXTERNAL_ID" "aws sts assume-role failed"
         set_aws_exec_credentials
         ;;
     "AmazonWebServicesOidcAccount")
@@ -358,7 +400,7 @@ fi
 # <<< shared kubectl context
 
 # Clean up temp credential files — kubeconfig references paths directly so certs (and the AWS
-# web identity token the exec plugin reads) must stay until the work directory is deleted
+# web identity token / squid-calamari credential file the exec plugin reads) must stay until the work directory is deleted
 rm -f "$CRED_FILE" 2>/dev/null || true
 rm -f "$GKE_KEY_FILE" 2>/dev/null || true
 

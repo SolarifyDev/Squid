@@ -8,6 +8,7 @@ on:
       - 'src/Squid.Api/**'
       - 'src/Squid.Core/**'
       - 'src/Squid.Message/**'
+      - 'src/Squid.CloudAuth/**'
       - 'docker/squid/**'
       - 'deploy/docker/squid/**'
       - 'deploy/scripts/install-squid.sh'
