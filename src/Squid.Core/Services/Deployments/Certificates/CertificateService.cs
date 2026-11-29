@@ -2,10 +2,12 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Squid.Core.Services.Events;
 using Squid.Message.Commands.Deployments.Certificate;
 using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.Certificate;
 using Squid.Message.Models.Deployments.Certificate;
+using Squid.Message.Models.Events;
 using Squid.Message.Requests.Deployments.Certificate;
 
 namespace Squid.Core.Services.Deployments.Certificates;
@@ -23,8 +25,7 @@ public interface ICertificateService : IScopedDependency
     Task<GetCertificatesResponse> GetCertificatesAsync(GetCertificatesRequest request, CancellationToken cancellationToken);
 }
 
-public class CertificateService(IMapper mapper, ICertificateDataProvider certificateDataProvider)
-    : ICertificateService
+public class CertificateService(IMapper mapper, ICertificateDataProvider certificateDataProvider, IDocumentChangeAnnotator annotator = null) : ICertificateService
 {
     public async Task<CertificateCreatedEvent> CreateCertificateAsync(CreateCertificateCommand command, CancellationToken cancellationToken)
     {
@@ -106,10 +107,13 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
         if (entity == null)
             throw new Exception("Certificate not found");
 
+        var before = (entity.Name, entity.Notes, entity.EnvironmentIds);
+
         entity.Name = command.Name;
         entity.Notes = command.Notes;
         entity.EnvironmentIds = command.EnvironmentIds != null ? JsonSerializer.Serialize(command.EnvironmentIds) : null;
 
+        annotator?.Annotate(entity, DescribeChanges(before, entity));
 
         await certificateDataProvider.UpdateCertificateAsync(entity, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -118,6 +122,14 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
             Data = mapper.Map<CertificateDto>(entity)
         };
     }
+
+    // An update edits only the descriptive fields; the certificate and its password change through Replace.
+    private static List<DocumentFieldChange> DescribeChanges((string Name, string Notes, string EnvironmentIds) before, Persistence.Entities.Deployments.Certificate after) => new[]
+    {
+        DocumentChangeDiff.Value(nameof(after.Name), before.Name, after.Name),
+        DocumentChangeDiff.Value(nameof(after.Notes), before.Notes, after.Notes),
+        DocumentChangeDiff.Value(nameof(after.EnvironmentIds), before.EnvironmentIds, after.EnvironmentIds)
+    }.Where(c => c != null).ToList();
 
     public async Task<CertificateReplacedEvent> ReplaceCertificateAsync(ReplaceCertificateCommand command, CancellationToken cancellationToken)
     {

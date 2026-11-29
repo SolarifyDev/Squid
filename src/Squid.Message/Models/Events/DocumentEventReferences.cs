@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Squid.Message.Models.Events;
 
 /// <summary>
@@ -10,4 +12,8 @@ public sealed record DocumentEventReferences
     public required string DocumentType { get; init; }
 
     public string Name { get; init; }
+
+    /// <summary>The fields an edit changed, when the service that made the edit described them; omitted otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DocumentFieldChange> Changes { get; init; }
 }

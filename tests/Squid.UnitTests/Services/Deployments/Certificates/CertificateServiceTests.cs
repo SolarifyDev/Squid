@@ -6,9 +6,11 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Certificates;
+using Squid.Core.Services.Events;
 using Squid.Message.Commands.Deployments.Certificate;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Certificate;
+using Squid.Message.Models.Events;
 using Squid.Message.Requests.Deployments.Certificate;
 
 namespace Squid.UnitTests.Services.Deployments.Certificates;
@@ -537,6 +539,25 @@ public class CertificateServiceTests
 
         @event.Data.Name.ShouldBe("Updated Name");
         @event.Data.EnvironmentIds.ShouldBe(new List<int> { 2, 4 });
+    }
+
+    [Fact]
+    public async Task UpdateCertificateAsync_DescribesTheChangedFields_AndNeverTheSecrets()
+    {
+        var annotator = new Mock<IDocumentChangeAnnotator>();
+        var service = new CertificateService(_mapper, _dataProvider.Object, annotator.Object);
+        var entity = CreateExistingCertificateEntity();
+
+        _dataProvider.Setup(p => p.GetCertificateByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(entity);
+
+        await service.UpdateCertificateAsync(new UpdateCertificateCommand { Id = 1, Name = "Renamed", Notes = entity.Notes, EnvironmentIds = new List<int> { 7 } }, CancellationToken.None);
+
+        var invocation = annotator.Invocations.ShouldHaveSingleItem();
+        invocation.Arguments[0].ShouldBeSameAs(entity);
+
+        var changes = ((IReadOnlyList<DocumentFieldChange>)invocation.Arguments[1]).ToList();
+        changes.Select(c => c.Field).ShouldBe(new[] { "Name", "EnvironmentIds" }, ignoreOrder: true);
+        changes.ShouldContain(c => c.Field == "EnvironmentIds" && c.NewValue == "[7]");
     }
 
     [Fact]

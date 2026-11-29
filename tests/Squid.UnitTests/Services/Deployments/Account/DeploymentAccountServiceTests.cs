@@ -1,20 +1,40 @@
+using System.Linq;
 using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Account;
+using Squid.Core.Services.Events;
 using Squid.Message.Commands.Deployments.Account;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
+using Squid.Message.Models.Events;
 
 namespace Squid.UnitTests.Services.Deployments.Account;
 
 public class DeploymentAccountServiceTests
 {
     private readonly Mock<IDeploymentAccountDataProvider> _dataProvider = new();
+    private readonly Mock<IDocumentChangeAnnotator> _annotator = new();
     private readonly DeploymentAccountService _sut;
 
     public DeploymentAccountServiceTests()
     {
-        _sut = new DeploymentAccountService(_dataProvider.Object);
+        _sut = new DeploymentAccountService(_dataProvider.Object, _annotator.Object);
+    }
+
+    private DeploymentAccount GivenStored(AccountType type, object credentials, string name = "Acc", string environmentIds = null)
+    {
+        var existing = new DeploymentAccount { Id = 1, SpaceId = 1, Name = name, AccountType = type, Credentials = DeploymentAccountCredentialsConverter.Serialize(credentials), EnvironmentIds = environmentIds };
+
+        _dataProvider.Setup(p => p.GetAccountsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<DeploymentAccount> { existing });
+
+        return existing;
+    }
+
+    private IReadOnlyList<DocumentFieldChange> CapturedChanges()
+    {
+        var invocation = _annotator.Invocations.ShouldHaveSingleItem();
+
+        return (IReadOnlyList<DocumentFieldChange>)invocation.Arguments[1];
     }
 
     // ========================================================================
@@ -213,6 +233,129 @@ public class DeploymentAccountServiceTests
         await _sut.UpdateAsync(command, CancellationToken.None);
 
         existing.EnvironmentIds.ShouldBe("[1,2]");
+    }
+
+    [Fact]
+    public async Task Update_PartialCredentials_KeepsTheStoredSecret()
+    {
+        var existing = GivenStored(AccountType.UsernamePassword, new UsernamePasswordCredentials { Username = "admin", Password = "stored-secret" });
+
+        var result = await _sut.UpdateAsync(new UpdateDeploymentAccountCommand { Id = 1, SpaceId = 1, AccountType = AccountType.UsernamePassword, Credentials = JsonDocument.Parse("""{"username":"ops","password":""}""").RootElement }, CancellationToken.None);
+
+        var stored = DeploymentAccountCredentialsConverter.Deserialize(AccountType.UsernamePassword, existing.Credentials).ShouldBeOfType<UsernamePasswordCredentials>();
+        stored.Username.ShouldBe("ops");
+        stored.Password.ShouldBe("stored-secret");
+        result.DeploymentAccount.Credentials.ShouldBeOfType<UsernamePasswordCredentialsSummary>().PasswordHasValue.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Update_ClearCredentialFields_EmptiesTheSecret()
+    {
+        var existing = GivenStored(AccountType.SshKeyPair, new SshKeyPairCredentials { Username = "u", PrivateKeyFile = "KEY", PrivateKeyPassphrase = "pp" });
+
+        await _sut.UpdateAsync(new UpdateDeploymentAccountCommand { Id = 1, SpaceId = 1, AccountType = AccountType.SshKeyPair, ClearCredentialFields = new List<string> { "privateKeyPassphrase" } }, CancellationToken.None);
+
+        var stored = DeploymentAccountCredentialsConverter.Deserialize(AccountType.SshKeyPair, existing.Credentials).ShouldBeOfType<SshKeyPairCredentials>();
+        stored.PrivateKeyPassphrase.ShouldBeNull();
+        stored.PrivateKeyFile.ShouldBe("KEY");
+    }
+
+    [Fact]
+    public async Task Update_NameAndTypeLeftOut_KeepsThem()
+    {
+        var existing = GivenStored(AccountType.Token, new TokenCredentials { Token = "t" }, name: "Keep me");
+
+        await _sut.UpdateAsync(new UpdateDeploymentAccountCommand { Id = 1, SpaceId = 1, EnvironmentIds = new List<int> { 5 } }, CancellationToken.None);
+
+        existing.Name.ShouldBe("Keep me");
+        existing.AccountType.ShouldBe(AccountType.Token);
+        existing.EnvironmentIds.ShouldBe("[5]");
+    }
+
+    [Fact]
+    public async Task Update_TypeChangeWithoutFullCredentials_IsRejected_AndNothingIsSaved()
+    {
+        GivenStored(AccountType.Token, new TokenCredentials { Token = "t" });
+
+        await Should.ThrowAsync<FluentValidation.ValidationException>(() => _sut.UpdateAsync(new UpdateDeploymentAccountCommand { Id = 1, SpaceId = 1, AccountType = AccountType.UsernamePassword, Credentials = JsonDocument.Parse("""{"username":"u"}""").RootElement }, CancellationToken.None));
+
+        _dataProvider.Verify(p => p.UpdateAccountAsync(It.IsAny<DeploymentAccount>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Update_DescribesEachChangedField_WithSecretsMasked()
+    {
+        var existing = GivenStored(AccountType.UsernamePassword, new UsernamePasswordCredentials { Username = "admin", Password = "old-secret" }, name: "Old");
+
+        await _sut.UpdateAsync(new UpdateDeploymentAccountCommand { Id = 1, SpaceId = 1, Name = "New", AccountType = AccountType.UsernamePassword, Credentials = JsonDocument.Parse("""{"password":"new-secret"}""").RootElement }, CancellationToken.None);
+
+        _annotator.Invocations.ShouldHaveSingleItem().Arguments[0].ShouldBeSameAs(existing);
+
+        var changes = CapturedChanges();
+        changes.Select(c => c.Field).ShouldBe(new[] { "Name", "Credentials.Password" }, ignoreOrder: true);
+        changes.ShouldContain(c => c.Field == "Name" && c.OldValue == "Old" && c.NewValue == "New");
+
+        var secret = changes.Single(c => c.Field == "Credentials.Password");
+        secret.IsSecret.ShouldBeTrue();
+        secret.OldValue.ShouldBeNull();
+        secret.NewValue.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Update_TypeChange_RecordsTheCredentialsAsReplaced_WithoutValues()
+    {
+        GivenStored(AccountType.Token, new TokenCredentials { Token = "old-token" });
+
+        await _sut.UpdateAsync(new UpdateDeploymentAccountCommand { Id = 1, SpaceId = 1, AccountType = AccountType.UsernamePassword, Credentials = JsonDocument.Parse("""{"username":"u","password":"p"}""").RootElement }, CancellationToken.None);
+
+        var changes = CapturedChanges();
+        changes.ShouldContain(c => c.Field == "AccountType" && c.OldValue == "Token" && c.NewValue == "UsernamePassword");
+        changes.ShouldContain(c => c.Field == "Credentials" && c.IsSecret && c.OldValue == null && c.NewValue == null);
+    }
+
+    [Fact]
+    public void BuildCredentialsSummary_AwsRole_ShowsAccessKeyRoleArnAndPresenceOfSecrets()
+    {
+        var creds = new AwsRoleCredentials { AccessKey = "AKIA1", SecretKey = "sk", RoleArn = "arn:aws:iam::1:role/deploy", SessionDuration = "3600", ExternalId = "ext" };
+
+        var summary = DeploymentAccountService.BuildCredentialsSummary(AccountType.AmazonWebServicesRoleAccount, creds).ShouldBeOfType<AwsRoleCredentialsSummary>();
+
+        summary.AccessKey.ShouldBe("AKIA1");
+        summary.SecretKeyHasValue.ShouldBeTrue();
+        summary.RoleArn.ShouldBe("arn:aws:iam::1:role/deploy");
+        summary.SessionDuration.ShouldBe("3600");
+        summary.ExternalIdHasValue.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void BuildCredentialsSummary_AwsRoleWithoutOptionalSecrets_ReportsTheirAbsence()
+    {
+        var summary = DeploymentAccountService.BuildCredentialsSummary(AccountType.AmazonWebServicesRoleAccount, new AwsRoleCredentials { AccessKey = "AKIA1" }).ShouldBeOfType<AwsRoleCredentialsSummary>();
+
+        summary.SecretKeyHasValue.ShouldBeFalse();
+        summary.ExternalIdHasValue.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BuildCredentialsSummary_AwsOidc_ShowsRoleArnAndTokenPresence(bool hasToken)
+    {
+        var creds = new AwsOidcCredentials { RoleArn = "arn:aws:iam::1:role/oidc", WebIdentityToken = hasToken ? "jwt" : null };
+
+        var summary = DeploymentAccountService.BuildCredentialsSummary(AccountType.AmazonWebServicesOidcAccount, creds).ShouldBeOfType<AwsOidcCredentialsSummary>();
+
+        summary.RoleArn.ShouldBe("arn:aws:iam::1:role/oidc");
+        summary.WebIdentityTokenHasValue.ShouldBe(hasToken);
+    }
+
+    [Fact]
+    public void BuildCredentialsSummary_AwsStatic_IsUnchanged()
+    {
+        var summary = DeploymentAccountService.BuildCredentialsSummary(AccountType.AmazonWebServicesAccount, new AwsCredentials { AccessKey = "AKIA2", SecretKey = "sk" }).ShouldBeOfType<AwsCredentialsSummary>();
+
+        summary.AccessKey.ShouldBe("AKIA2");
+        summary.SecretKeyHasValue.ShouldBeTrue();
     }
 
     // ========================================================================

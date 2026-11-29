@@ -1,9 +1,11 @@
 using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Message.Commands.Deployments.Account;
+using Squid.Core.Services.Events;
 using Squid.Message.Enums;
 using Squid.Message.Json;
 using Squid.Message.Models.Deployments.Account;
+using Squid.Message.Models.Events;
 using Squid.Message.Requests.Deployments.Account;
 
 namespace Squid.Core.Services.Deployments.Account;
@@ -16,7 +18,7 @@ public interface IDeploymentAccountService : IScopedDependency
     Task<GetDeploymentAccountsResponse> GetAccountsAsync(GetDeploymentAccountsRequest request, CancellationToken cancellationToken);
 }
 
-public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvider) : IDeploymentAccountService
+public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvider, IDocumentChangeAnnotator annotator = null) : IDeploymentAccountService
 {
     public async Task<CreateDeploymentAccountResponseData> CreateAsync(CreateDeploymentAccountCommand command, CancellationToken cancellationToken)
     {
@@ -44,36 +46,71 @@ public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvide
 
     public async Task<UpdateDeploymentAccountResponseData> UpdateAsync(UpdateDeploymentAccountCommand command, CancellationToken cancellationToken)
     {
-        var accounts = await dataProvider.GetAccountsByIdsAsync(new List<int> { command.Id }, cancellationToken).ConfigureAwait(false);
-        
-        var entity = accounts.FirstOrDefault();
+        var entity = await LoadAccountAsync(command.Id, cancellationToken).ConfigureAwait(false);
+        var before = AccountState.Of(entity);
 
-        if (entity == null)
-            throw new Exception("DeploymentAccount not found");
+        var after = ApplyEdit(before, command);
 
-        entity.Name = command.Name;
-        entity.AccountType = command.AccountType;
-
-        if (command.EnvironmentIds != null)
-            entity.EnvironmentIds = SerializeEnvironmentIds(command.EnvironmentIds);
-
-        var incoming = DeploymentAccountCredentialsConverter.Deserialize(command.AccountType, command.Credentials);
-
-        entity.Credentials = incoming != null
-            ? DeploymentAccountCredentialsConverter.Serialize(incoming)
-            : entity.Credentials;
-
-        // Capture the plaintext credentials for the response BEFORE the provider encrypts
-        // entity.Credentials on write (the loaded entity arrives decrypted; a null incoming
-        // means we keep — and re-report — the existing credentials).
-        var summaryCredentials = DeploymentAccountCredentialsConverter.Deserialize(entity.AccountType, entity.Credentials);
+        WriteState(entity, after);
+        annotator?.Annotate(entity, DescribeChanges(before, after));
 
         await dataProvider.UpdateAccountAsync(entity, cancellationToken: cancellationToken).ConfigureAwait(false);
 
+        // Built from the plaintext credentials: the provider has encrypted entity.Credentials on write.
         return new UpdateDeploymentAccountResponseData
         {
-            DeploymentAccount = MapToDto(entity, summaryCredentials)
+            DeploymentAccount = MapToDto(entity, after.Credentials)
         };
+    }
+
+    private async Task<DeploymentAccount> LoadAccountAsync(int accountId, CancellationToken cancellationToken)
+    {
+        var accounts = await dataProvider.GetAccountsByIdsAsync(new List<int> { accountId }, cancellationToken).ConfigureAwait(false);
+
+        return accounts.FirstOrDefault() ?? throw new Exception("DeploymentAccount not found");
+    }
+
+    // An edit changes only what it sends: no name, no type (None) or no environment list keeps the stored one.
+    private static AccountState ApplyEdit(AccountState before, UpdateDeploymentAccountCommand command)
+    {
+        var accountType = command.AccountType == AccountType.None ? before.AccountType : command.AccountType;
+        var credentials = DeploymentAccountCredentialsMerger.Merge(before.AccountType, before.CredentialsJson, accountType, command.Credentials, command.ClearCredentialFields);
+
+        return new AccountState(command.Name ?? before.Name, accountType, command.EnvironmentIds != null ? SerializeEnvironmentIds(command.EnvironmentIds) : before.EnvironmentIds, credentials);
+    }
+
+    private static void WriteState(DeploymentAccount entity, AccountState state)
+    {
+        entity.Name = state.Name;
+        entity.AccountType = state.AccountType;
+        entity.EnvironmentIds = state.EnvironmentIds;
+        entity.Credentials = DeploymentAccountCredentialsConverter.Serialize(state.Credentials);
+    }
+
+    // Secrets inside the credentials are reported as changed without their values; a type change replaces the whole set.
+    internal static List<DocumentFieldChange> DescribeChanges(AccountState before, AccountState after)
+    {
+        var changes = new[]
+        {
+            DocumentChangeDiff.Value(nameof(DeploymentAccount.Name), before.Name, after.Name),
+            DocumentChangeDiff.Value(nameof(DeploymentAccount.AccountType), before.AccountType.ToString(), after.AccountType.ToString()),
+            DocumentChangeDiff.Value(nameof(DeploymentAccount.EnvironmentIds), before.EnvironmentIds, after.EnvironmentIds)
+        }.Where(c => c != null).ToList();
+
+        if (before.AccountType != after.AccountType)
+            changes.Add(new DocumentFieldChange { Field = nameof(DeploymentAccount.Credentials), IsSecret = true });
+        else
+            changes.AddRange(DocumentChangeDiff.Compare(before.Credentials, after.Credentials, nameof(DeploymentAccount.Credentials)));
+
+        return changes;
+    }
+
+    internal sealed record AccountState(string Name, AccountType AccountType, string EnvironmentIds, object Credentials)
+    {
+        public string CredentialsJson => DeploymentAccountCredentialsConverter.Serialize(Credentials);
+
+        // The loaded entity arrives decrypted, so its credentials are plaintext here.
+        public static AccountState Of(DeploymentAccount entity) => new(entity.Name, entity.AccountType, entity.EnvironmentIds, DeploymentAccountCredentialsConverter.Deserialize(entity.AccountType, entity.Credentials));
     }
 
     public async Task<DeleteDeploymentAccountsResponseData> DeleteAsync(DeleteDeploymentAccountsCommand command, CancellationToken cancellationToken)
@@ -138,10 +175,23 @@ public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvide
                 CertificateDataHasValue = creds is ClientCertificateCredentials cert && !string.IsNullOrEmpty(cert.ClientCertificateData),
                 CertificateKeyDataHasValue = creds is ClientCertificateCredentials certKey && !string.IsNullOrEmpty(certKey.ClientCertificateKeyData)
             },
-            AccountType.AmazonWebServicesAccount or AccountType.AmazonWebServicesRoleAccount => new AwsCredentialsSummary
+            AccountType.AmazonWebServicesAccount => new AwsCredentialsSummary
             {
                 AccessKey = (creds as AwsCredentials)?.AccessKey,
                 SecretKeyHasValue = creds is AwsCredentials aws && !string.IsNullOrEmpty(aws.SecretKey)
+            },
+            AccountType.AmazonWebServicesRoleAccount => new AwsRoleCredentialsSummary
+            {
+                AccessKey = (creds as AwsRoleCredentials)?.AccessKey,
+                SecretKeyHasValue = creds is AwsRoleCredentials role && !string.IsNullOrEmpty(role.SecretKey),
+                RoleArn = (creds as AwsRoleCredentials)?.RoleArn,
+                SessionDuration = (creds as AwsRoleCredentials)?.SessionDuration,
+                ExternalIdHasValue = creds is AwsRoleCredentials roleExt && !string.IsNullOrEmpty(roleExt.ExternalId)
+            },
+            AccountType.AmazonWebServicesOidcAccount => new AwsOidcCredentialsSummary
+            {
+                RoleArn = (creds as AwsOidcCredentials)?.RoleArn,
+                WebIdentityTokenHasValue = creds is AwsOidcCredentials awsOidc && !string.IsNullOrEmpty(awsOidc.WebIdentityToken)
             },
             AccountType.SshKeyPair => new SshKeyPairCredentialsSummary
             {

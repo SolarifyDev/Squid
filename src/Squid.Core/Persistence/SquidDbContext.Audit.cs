@@ -17,8 +17,12 @@ namespace Squid.Core.Persistence;
 /// fail the originating document change. Provenance comes from the same ICurrentUser the
 /// context already uses, so a portal/API edit is attributed to the editing user.</para>
 /// </summary>
-public partial class SquidDbContext
+public partial class SquidDbContext : IDocumentChangeAnnotator
 {
+    private readonly Dictionary<object, IReadOnlyList<DocumentFieldChange>> _documentChanges = new(ReferenceEqualityComparer.Instance);
+
+    public void Annotate(object document, IReadOnlyList<DocumentFieldChange> changes) => _documentChanges[document] = changes;
+
     private List<(object Entity, EventCategory Category)> CaptureDocumentAudits()
     {
         var captures = new List<(object, EventCategory)>();
@@ -67,13 +71,15 @@ public partial class SquidDbContext
             // Re-describe AFTER the save so insert-generated ids are populated on the entity.
             if (!_auditDocuments.TryDescribe(entity, out var documentType, out var keys)) continue;
 
-            events.Add(EventFactory.Build(BuildRequest(category, documentType, keys), _currentUser));
+            events.Add(EventFactory.Build(BuildRequest(category, documentType, keys, TakeChanges(entity)), _currentUser));
         }
 
         return events;
     }
 
-    private static RecordEventRequest BuildRequest(EventCategory category, string documentType, AuditDocumentKeys keys) => new()
+    private IReadOnlyList<DocumentFieldChange> TakeChanges(object entity) => _documentChanges.Remove(entity, out var changes) ? changes : null;
+
+    private static RecordEventRequest BuildRequest(EventCategory category, string documentType, AuditDocumentKeys keys, IReadOnlyList<DocumentFieldChange> changes) => new()
     {
         Category = category,
         SpaceId = keys.SpaceId,
@@ -81,7 +87,7 @@ public partial class SquidDbContext
         ReleaseId = keys.ReleaseId,
         EnvironmentId = keys.EnvironmentId,
         MachineId = keys.MachineId,
-        References = new DocumentEventReferences { DocumentType = documentType, Name = keys.Name }
+        References = new DocumentEventReferences { DocumentType = documentType, Name = keys.Name, Changes = changes }
     };
 
     private void DetachAll(IEnumerable<Event> events)
