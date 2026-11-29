@@ -80,6 +80,7 @@ public sealed class BuiltInPackageBrowser(IRepository repository) : IBuiltInPack
     }
 
     // The selection condition is ReleaseSelectionSql's, the one the delete and replace guards use, so the list can never name a release the guards ignore or the reverse.
+    // The columns are named the way the context's naming convention maps the properties of UsageRow.
     // The release and project are left-joined: a selection whose release row is gone still counts, because the guards count it.
     private Task<List<UsageRow>> QueryUsageRowsAsync(int feedId, string packageId, CancellationToken ct)
     {
@@ -95,7 +96,7 @@ public sealed class BuiltInPackageBrowser(IRepository repository) : IBuiltInPack
                        count(*) OVER (PARTITION BY h.pid) AS total,
                        row_number() OVER (PARTITION BY h.pid ORDER BY rel.created_date DESC NULLS LAST, h.rid DESC) AS rn
                 FROM hits h LEFT JOIN release rel ON rel.id = h.rid LEFT JOIN project pr ON pr.id = rel.project_id)
-            SELECT pid AS "PackageRowId", rid AS "ReleaseId", release_version AS "ReleaseVersion", project_id AS "ProjectId", project_name AS "ProjectName", total AS "Total"
+            SELECT pid AS package_row_id, rid AS release_id, release_version, project_id, project_name, total
             FROM ranked WHERE rn <= {{MaxUsedBy}}
             ORDER BY pid, rn
             """, feedId, packageId).ToListAsync(ct);

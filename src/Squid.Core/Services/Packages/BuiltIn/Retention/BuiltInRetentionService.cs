@@ -147,7 +147,7 @@ public sealed class BuiltInRetentionService(IBuiltInFeedLocator feeds, IBuiltInP
         {
             await repository.Database.ExecuteSqlRawAsync($$"""
                 UPDATE external_feed
-                SET properties = (COALESCE(NULLIF(properties, ''), '{}')::jsonb || jsonb_build_object('{{BuiltInRetentionProperties.LastRunDateKey}}', {0}::text, '{{BuiltInRetentionProperties.LastRunDeletedCountKey}}', {1}::text))::text
+                SET properties = (COALESCE(NULLIF(properties, '')::jsonb, jsonb_build_object()) || jsonb_build_object('{{BuiltInRetentionProperties.LastRunDateKey}}', {0}::text, '{{BuiltInRetentionProperties.LastRunDeletedCountKey}}', {1}::text))::text
                 WHERE id = {2}
                 """, [when, deleted.ToString(CultureInfo.InvariantCulture), feedId], ct).ConfigureAwait(false);
         }

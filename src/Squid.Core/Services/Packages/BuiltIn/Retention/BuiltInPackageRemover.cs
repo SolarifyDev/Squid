@@ -48,7 +48,7 @@ public sealed class BuiltInPackageRemover(IRepository repository) : IBuiltInPack
         var inUse = ReleaseSelectionSql.Selects("b.feed_id", "b.package_id", "b.version");
 
         return repository.Database.SqlQueryRaw<BuiltInVersionRow>($$"""
-            SELECT b.id AS "Id", b.package_id AS "PackageId", b.version AS "Version", b.published_date AS "PublishedDate", b.size_bytes AS "SizeBytes", {{inUse}} AS "InUse"
+            SELECT b.id, b.package_id, b.version, b.published_date, b.size_bytes, {{inUse}} AS in_use
             FROM builtin_package b WHERE b.feed_id = {0}
             """, feedId).ToListAsync(ct);
     }
