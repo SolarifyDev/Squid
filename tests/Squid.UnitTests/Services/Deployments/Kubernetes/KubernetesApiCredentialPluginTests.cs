@@ -63,4 +63,15 @@ public class KubernetesApiCredentialPluginTests
 
         return directory?.FullName ?? throw new InvalidOperationException("Squid.sln not found above the test output directory");
     }
+
+    [Theory]
+    [InlineData("/tmp")]
+    [InlineData("/web")]
+    [InlineData("/app")]
+    public void BundledPath_IsNeverInsideADirectoryAKubeconfigIsWrittenTo(string kubeconfigDirectory)
+    {
+        // Recent kubectl stores an exec command under the kubeconfig's directory relative to it, and one in that very
+        // directory as a bare name that it then looks up on PATH: the plugin must stay outside every such directory.
+        Path.GetRelativePath(kubeconfigDirectory, KubernetesApiCredentialPlugin.BundledPath).ShouldStartWith("..");
+    }
 }

@@ -178,10 +178,19 @@ public sealed class KubectlContextScriptHarness : IDisposable
     /// <summary>A stub squid-calamari in the stub directory, for the builder to hand the script as the token plugin.</summary>
     public string InstallStubCredentialPlugin()
     {
-        WriteExecutable("squid-calamari", StubCredentialPlugin);
+        WriteExecutable(Path.Combine(PluginDirectoryName, "squid-calamari"), StubCredentialPlugin);
 
-        return Path.Combine(_dir, "squid-calamari");
+        return Path.Combine(PluginDirectory, "squid-calamari");
     }
+
+    /// <summary>
+    /// Where a test puts squid-calamari: like the server's /squid/bin, never the directory the kubeconfig is written to.
+    /// Recent kubectl stores an exec command under the kubeconfig's directory relative to it, and one in that very
+    /// directory as a bare name, which it then looks up on PATH instead.
+    /// </summary>
+    public string PluginDirectory => Directory.CreateDirectory(Path.Combine(_dir, PluginDirectoryName)).FullName;
+
+    private const string PluginDirectoryName = "plugin-bin";
 
     /// <param name="credentialPlugin">The squid-calamari the server ships, or null (the default) for a server without one.</param>
     public static string Render(Template template, ScriptContext context, string userScript = "echo USER-SCRIPT-RAN", string credentialPlugin = null)
@@ -259,6 +268,7 @@ public sealed class KubectlContextScriptHarness : IDisposable
     private void WriteExecutable(string name, string content)
     {
         var path = Path.Combine(_dir, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content.Replace("\r\n", "\n"));
 
         if (!OperatingSystem.IsWindows())

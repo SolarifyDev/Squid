@@ -519,7 +519,7 @@ public class KubectlContextNativeEksTokenTests
         run.UseRealKubectl();
         run.HideTool("aws");
 
-        plugin = Path.Combine(run.WorkDirectory, "squid-calamari-argv");
+        plugin = Path.Combine(run.PluginDirectory, "squid-calamari-argv");
         File.WriteAllText(plugin, $"#!/bin/bash\nprintf 'plugin-argv %s\\n' \"$*\" >> \"$STUB_LOG\"\nexec '{RealPlugin}' \"$@\"\n");
         File.SetUnixFileMode(plugin, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
@@ -575,8 +575,14 @@ public class KubectlContextNativeEksTokenTests
         var args = exec.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString()).ToArray() : Array.Empty<string>();
         var env = exec.TryGetProperty("env", out var e) && e.ValueKind == JsonValueKind.Array ? e.EnumerateArray().ToDictionary(x => x.GetProperty("name").GetString(), x => x.GetProperty("value").GetString()) : new Dictionary<string, string>();
 
-        return new ExecConfig(exec.GetProperty("command").GetString(), args, env);
+        return new ExecConfig(ResolveExecCommand(kubeconfig, exec.GetProperty("command").GetString()), args, env);
     }
+
+    /// <summary>
+    /// The executable kubectl runs: recent kubectl stores a command under the kubeconfig's directory relative to it, and
+    /// resolves a command containing a '/' against that directory again (a bare name is looked up on PATH).
+    /// </summary>
+    private static string ResolveExecCommand(string kubeconfig, string command) => command.Contains('/') && !Path.IsPathRooted(command) ? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(kubeconfig))!, command)) : command;
 
     private static async Task<(int ExitCode, string Output)> RunKubectlAsync(string kubeconfig, params string[] args)
     {
