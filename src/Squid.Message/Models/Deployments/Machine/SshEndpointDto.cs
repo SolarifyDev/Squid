@@ -1,3 +1,4 @@
+using Squid.Message.Attributes;
 using Squid.Message.Enums;
 
 namespace Squid.Message.Models.Deployments.Machine;
@@ -19,6 +20,6 @@ public class SshEndpointDto
     public string ProxyHost { get; set; }
     public int ProxyPort { get; set; }
     public string ProxyUsername { get; set; }
-    public string ProxyPassword { get; set; }
+    [SecretField] public string ProxyPassword { get; set; }
     public List<EndpointResourceReference> ResourceReferences { get; set; }
 }

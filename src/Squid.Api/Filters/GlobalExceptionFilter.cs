@@ -115,6 +115,9 @@ public class GlobalExceptionFilter : IExceptionFilter
             EnrichForPermissionDenial(response, permissionEx);
         }
 
+        if (context.Exception is ValidationException validationEx)
+            response.FieldErrors = validationEx.Errors.Select(e => new SquidFieldError(e.PropertyName, e.ErrorMessage)).ToList();
+
         context.Result = new OkObjectResult(response);
         context.ExceptionHandled = true;
     }

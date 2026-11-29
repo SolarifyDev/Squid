@@ -35,7 +35,17 @@ public class SquidResponse : IResponse
     /// </summary>
     [JsonPropertyName("errorKind")]
     public string ErrorKind { get; set; }
+
+    /// <summary>
+    /// When <see cref="Code"/> is <see cref="HttpStatusCode.BadRequest"/> because the request failed validation, each
+    /// problem with the field it is about (for example <c>ProviderConfig.ClusterName</c>), so a form can show it next to
+    /// that field. Null otherwise.
+    /// </summary>
+    [JsonPropertyName("fieldErrors")]
+    public IReadOnlyList<SquidFieldError> FieldErrors { get; set; }
 }
+
+public sealed record SquidFieldError(string Field, string Message);
 
 public class SquidResponse<T> : SquidResponse
 {

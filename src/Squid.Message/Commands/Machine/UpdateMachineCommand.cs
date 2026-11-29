@@ -52,6 +52,15 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
 
     public string ProviderConfig { get; set; }
 
+    /// <summary>
+    /// The HTTP proxy kubectl reaches the cluster through. Fields left null keep their stored value, and a password
+    /// left null or empty keeps the stored password; an empty <c>Host</c> removes the proxy.
+    /// </summary>
+    public KubernetesApiEndpointProxyConfig Proxy { get; set; }
+
+    /// <summary>Authenticate with the service account of the pod Squid runs in, instead of an account. Null keeps the stored value.</summary>
+    public bool? UsePodServiceAccount { get; set; }
+
     // ── KubernetesAgent endpoint ────────────────────────────────────────
     // (SubscriptionId + Thumbprint are shared with TentaclePolling; Namespace shared above)
 

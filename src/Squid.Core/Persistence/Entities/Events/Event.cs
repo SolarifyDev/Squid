@@ -45,6 +45,9 @@ public class Event : IEntity<long>
     public int? MachineId { get; set; }
     public int? ServerTaskId { get; set; }
 
+    /// <summary>The audited document's own id on document events; its type is the references' DocumentType.</summary>
+    public int? DocumentId { get; set; }
+
     // ── Provenance ──
     public int? UserId { get; set; }
 

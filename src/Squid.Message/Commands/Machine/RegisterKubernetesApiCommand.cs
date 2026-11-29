@@ -28,6 +28,9 @@ public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePoli
     // Authenticate with the service account of the pod Squid runs in, instead of an account
     public bool UsePodServiceAccount { get; set; }
 
+    // Proxy (optional) — the HTTP proxy kubectl reaches the cluster through
+    public KubernetesApiEndpointProxyConfig Proxy { get; set; }
+
     // Resources — at least one required unless UsePodServiceAccount
     public List<EndpointResourceReference> ResourceReferences { get; set; }
 }

@@ -38,6 +38,23 @@ public class GlobalExceptionFilterTests
     }
 
     [Fact]
+    public void OnException_ValidationFailure_ReturnsBadRequest_WithEachFieldError()
+    {
+        var exception = new FluentValidation.ValidationException(new[] { new FluentValidation.Results.ValidationFailure("ProviderConfig.ClusterName", "Enter the EKS cluster name."), new FluentValidation.Results.ValidationFailure("ClusterUrl", "Enter the URL.") });
+
+        var response = Response(Execute(exception));
+
+        response.Code.ShouldBe(HttpStatusCode.BadRequest);
+        response.FieldErrors.ShouldBe(new[] { new SquidFieldError("ProviderConfig.ClusterName", "Enter the EKS cluster name."), new SquidFieldError("ClusterUrl", "Enter the URL.") });
+    }
+
+    [Fact]
+    public void OnException_OtherFailure_HasNoFieldErrors()
+    {
+        Response(Execute(new InvalidOperationException("boom"))).FieldErrors.ShouldBeNull();
+    }
+
+    [Fact]
     public void OnException_WhenOctopusImportSessionIsMissing_ReturnsNotFoundEnvelopeWithHttp200()
     {
         var exception = new OctopusImportSessionNotFoundException(Guid.NewGuid());
