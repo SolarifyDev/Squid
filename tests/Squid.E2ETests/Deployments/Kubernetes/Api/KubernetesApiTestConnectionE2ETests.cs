@@ -85,8 +85,8 @@ public class KubernetesApiTestConnectionE2ETests : KubernetesApiE2ETestBase, ICl
             ResourceReferences = new List<EndpointResourceReference> { new() { Type = EndpointResourceType.AuthenticationAccount, ResourceId = accountId } }
         }, CancellationToken.None)).MachineId);
 
-        var draft = new TestKubernetesApiConnectionCommand { SpaceId = SpaceId, MachineId = machineId, ClusterUrl = clusterUrl, Namespace = "kube-system", SkipTlsVerification = true };
-        var result = await _fixture.Run<ITargetConnectionTester, ConnectionTestResult>(tester => tester.TestDraftKubernetesApiAsync(draft, CancellationToken.None)).WaitAsync(TimeSpan.FromMinutes(3));
+        var draft = new TestMachineConnectionDraftCommand { SpaceId = SpaceId, MachineId = machineId, ClusterUrl = clusterUrl, Namespace = "kube-system", SkipTlsVerification = true };
+        var result = await _fixture.Run<ITargetConnectionTester, ConnectionTestResult>(tester => tester.TestDraftOfSavedAsync(draft, CancellationToken.None)).WaitAsync(TimeSpan.FromMinutes(3));
 
         result.Successful.ShouldBeTrue($"the saved target's account must be used; output: {result.Output}");
     }

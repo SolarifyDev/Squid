@@ -151,9 +151,9 @@ public class IntegrationTestConnection : TestBase
         var proxy = new KubernetesApiEndpointProxyConfig { Host = "127.0.0.1", Port = "1", Username = "u", Password = "stored-proxy-secret" };
         var machineId = (await Send<RegisterKubernetesApiCommand, RegisterMachineResponse>(new RegisterKubernetesApiCommand { SpaceId = SpaceId, MachineName = "behind-proxy", ClusterUrl = "https://kube.invalid:6443", SkipTlsVerification = true, Proxy = proxy, ResourceReferences = AccountRef(accountId) })).Data.MachineId;
         var before = await Run<IRepository, Machine>(repository => repository.QueryNoTracking<Machine>(m => m.Id == machineId).SingleAsync());
-        var draft = new TestKubernetesApiConnectionCommand { SpaceId = SpaceId, MachineId = machineId, ClusterUrl = "https://kube2.invalid:6443", SkipTlsVerification = true };
+        var draft = new TestMachineConnectionDraftCommand { SpaceId = SpaceId, MachineId = machineId, ClusterUrl = "https://kube2.invalid:6443", SkipTlsVerification = true };
 
-        var edited = await Send<TestKubernetesApiConnectionCommand, TestConnectionResponse>(draft).WaitAsync(TimeSpan.FromMinutes(3));
+        var edited = await Send<TestMachineConnectionDraftCommand, TestConnectionResponse>(draft).WaitAsync(TimeSpan.FromMinutes(3));
 
         edited.Data.Cause.ShouldBe(KubernetesConnectionFailureClassifier.ConnectionRefused, $"kubectl must have gone through the stored proxy; output: {edited.Data.Output}");
         edited.Data.Output.ShouldContain("kube2.invalid", Case.Sensitive, "the draft's Cluster URL replaces the stored one");

@@ -54,7 +54,9 @@ public class TargetConnectionTesterTests
 
     private void RunnerPrints(params string[] stderr) => _runner.Setup(r => r.RunAsync(It.IsAny<Machine>(), It.IsAny<string>(), It.IsAny<ScriptSyntax>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ScriptExecutionResult { Success = false, ExitCode = 1, StderrLines = stderr.ToList() });
 
-    private static TestKubernetesApiConnectionCommand Draft(int? machineId = null) => new() { SpaceId = SpaceId, MachineId = machineId, ClusterUrl = "https://kube.example:6443", ResourceReferences = new() { new EndpointResourceReference { Type = EndpointResourceType.AuthenticationAccount, ResourceId = 1 } } };
+    private static TestKubernetesApiConnectionCommand Draft() => new() { SpaceId = SpaceId, ClusterUrl = "https://kube.example:6443", ResourceReferences = new() { new EndpointResourceReference { Type = EndpointResourceType.AuthenticationAccount, ResourceId = 1 } } };
+
+    private static TestMachineConnectionDraftCommand EditDraft(int machineId) => new() { SpaceId = SpaceId, MachineId = machineId, ClusterUrl = "https://kube.example:6443" };
 
     private void Saved(Machine machine) => _machines.Setup(m => m.GetMachinesByIdAsync(machine.Id, It.IsAny<CancellationToken>())).ReturnsAsync(machine);
 
@@ -133,10 +135,9 @@ public class TargetConnectionTesterTests
     {
         Saved(SavedTarget(new KubernetesApiEndpointDto { CommunicationStyle = "KubernetesApi", ClusterUrl = "https://old.example", Namespace = "apps", Proxy = new KubernetesApiEndpointProxyConfig { Host = "proxy.corp", Port = "3128", Username = "u", Password = "stored-proxy-secret" }, ResourceReferences = Draft().ResourceReferences }));
 
-        var draft = Draft(77);
-        draft.Proxy = new KubernetesApiEndpointProxyConfig { Port = "8080", Password = "" };
+        var draft = EditDraft(77) with { Proxy = new KubernetesApiEndpointProxyConfig { Port = "8080", Password = "" } };
 
-        await _tester.TestDraftKubernetesApiAsync(draft, CancellationToken.None);
+        await _tester.TestDraftOfSavedAsync(draft, CancellationToken.None);
 
         var probed = _probed.ShouldHaveSingleItem();
         var endpoint = JsonSerializer.Deserialize<KubernetesApiEndpointDto>(probed.Endpoint);
@@ -152,7 +153,7 @@ public class TargetConnectionTesterTests
     {
         Saved(SavedTarget(new KubernetesApiEndpointDto { ClusterUrl = "https://kube.example" }, spaceId: SpaceId + 1));
 
-        await Should.ThrowAsync<MachineNotFoundException>(() => _tester.TestDraftKubernetesApiAsync(Draft(77), CancellationToken.None));
+        await Should.ThrowAsync<MachineNotFoundException>(() => _tester.TestDraftOfSavedAsync(EditDraft(77), CancellationToken.None));
         _probed.ShouldBeEmpty();
     }
 
@@ -161,7 +162,7 @@ public class TargetConnectionTesterTests
     {
         _machines.Setup(m => m.GetMachinesByIdAsync(77, It.IsAny<CancellationToken>())).ReturnsAsync(new Machine { Id = 77, SpaceId = SpaceId, Endpoint = """{"CommunicationStyle":"Ssh","Host":"h"}""" });
 
-        await Should.ThrowAsync<MachineEndpointUpdateNotApplicableException>(() => _tester.TestDraftKubernetesApiAsync(Draft(77), CancellationToken.None));
+        await Should.ThrowAsync<MachineEndpointUpdateNotApplicableException>(() => _tester.TestDraftOfSavedAsync(EditDraft(77), CancellationToken.None));
     }
 
     [Fact]
@@ -173,6 +174,22 @@ public class TargetConnectionTesterTests
         await _tester.TestDraftKubernetesApiAsync(draft, CancellationToken.None);
 
         JsonSerializer.Deserialize<KubernetesApiEndpointDto>(_probed.Single().Endpoint).UsePodServiceAccount.ShouldBeTrue();
+    }
+
+    // Testing a brand-new target is creating one; testing unsaved edits of a saved target is editing it.
+    [Theory]
+    [InlineData(typeof(TestKubernetesApiConnectionCommand), Permission.MachineCreate)]
+    [InlineData(typeof(TestMachineConnectionDraftCommand), Permission.MachineEdit)]
+    [InlineData(typeof(TestMachineConnectionCommand), Permission.MachineEdit)]
+    public void DraftCommands_RequireThePermissionOfWhatTheyTest(Type command, Permission expected)
+    {
+        command.GetCustomAttributes(typeof(Squid.Message.Attributes.RequiresPermissionAttribute), false).Cast<Squid.Message.Attributes.RequiresPermissionAttribute>().Select(a => a.Permission).ShouldBe(new[] { expected });
+    }
+
+    [Fact]
+    public void NewTargetDraft_CannotNameASavedTarget()
+    {
+        typeof(TestKubernetesApiConnectionCommand).GetProperty("MachineId").ShouldBeNull("editing a saved target goes through the MachineEdit draft route");
     }
 
     private static IEqualityComparer<KubernetesApiEndpointProxyConfig> Comparer() => EqualityComparer<KubernetesApiEndpointProxyConfig>.Create((a, b) => JsonSerializer.Serialize(a) == JsonSerializer.Serialize(b), p => 0);

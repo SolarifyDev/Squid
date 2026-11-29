@@ -5,6 +5,7 @@ using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.Machines.HealthCheck;
 using Squid.Core.Services.Machines.Validation;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Contracts;
 using Squid.Message.Enums;
 using Squid.Message.Models.Connectivity;
 using Squid.Message.Models.Deployments.Machine;
@@ -21,6 +22,8 @@ public interface ITargetConnectionTester : IScopedDependency
 {
     Task<ConnectionTestResult> TestDraftKubernetesApiAsync(TestKubernetesApiConnectionCommand draft, CancellationToken ct);
 
+    Task<ConnectionTestResult> TestDraftOfSavedAsync(TestMachineConnectionDraftCommand draft, CancellationToken ct);
+
     Task<ConnectionTestResult> TestSavedAsync(int machineId, int? spaceId, CancellationToken ct);
 }
 
@@ -30,13 +33,24 @@ public class TargetConnectionTester(ITransportRegistry transportRegistry, IMachi
     internal const string ConnectedCause = "Connected: the cluster answered with these credentials.";
     internal const string UnexplainedCause = "The connection check failed; the output has the details.";
 
-    public async Task<ConnectionTestResult> TestDraftKubernetesApiAsync(TestKubernetesApiConnectionCommand draft, CancellationToken ct)
+    // A new target is built as registering it would build it.
+    public Task<ConnectionTestResult> TestDraftKubernetesApiAsync(TestKubernetesApiConnectionCommand draft, CancellationToken ct)
     {
-        var machine = await BuildDraftMachineAsync(draft, ct).ConfigureAwait(false);
+        var machine = new Machine { Name = DraftTargetName, SpaceId = draft.SpaceId, Endpoint = JsonSerializer.Serialize(MachineRegistrationService.BuildKubernetesApiEndpoint(draft)) };
 
-        await targetValidator.ValidateAsync(JsonSerializer.Deserialize<KubernetesApiEndpointDto>(machine.Endpoint), draft.SpaceId, DraftEnvironmentIds(draft, machine), ct).ConfigureAwait(false);
+        return ValidateAndProbeAsync(machine, draft.EnvironmentIds ?? new List<int>(), ct);
+    }
 
-        return await ProbeUnrecordedAsync(machine, CommunicationStyle.KubernetesApi, ct).ConfigureAwait(false);
+    // An edited target is the saved target with the draft applied as saving the edit would apply it.
+    public async Task<ConnectionTestResult> TestDraftOfSavedAsync(TestMachineConnectionDraftCommand draft, CancellationToken ct)
+    {
+        var saved = await LoadInSpaceAsync(draft.MachineId, draft.SpaceId, ct).ConfigureAwait(false);
+
+        EnsureKubernetesApi(saved);
+
+        var machine = new Machine { Name = saved.Name, SpaceId = saved.SpaceId, EnvironmentIds = saved.EnvironmentIds, Endpoint = MachineService.MergeKubernetesApi(saved.Endpoint, AsEdit(draft)) };
+
+        return await ValidateAndProbeAsync(machine, draft.EnvironmentIds ?? ReadEnvironmentIds(saved), ct).ConfigureAwait(false);
     }
 
     public async Task<ConnectionTestResult> TestSavedAsync(int machineId, int? spaceId, CancellationToken ct)
@@ -48,19 +62,14 @@ public class TargetConnectionTester(ITransportRegistry transportRegistry, IMachi
         return Build(result.Successful, result.Cause, result.Detail);
     }
 
-    // A new target is built as registering it would build it; an edited one is the saved target with the draft applied as saving the edit would apply it.
-    private async Task<Machine> BuildDraftMachineAsync(TestKubernetesApiConnectionCommand draft, CancellationToken ct)
+    private async Task<ConnectionTestResult> ValidateAndProbeAsync(Machine machine, IReadOnlyCollection<int> environmentIds, CancellationToken ct)
     {
-        if (draft.MachineId == null) return new Machine { Name = DraftTargetName, SpaceId = draft.SpaceId, Endpoint = JsonSerializer.Serialize(MachineRegistrationService.BuildKubernetesApiEndpoint(draft)) };
+        await targetValidator.ValidateAsync(JsonSerializer.Deserialize<KubernetesApiEndpointDto>(machine.Endpoint), machine.SpaceId, environmentIds, ct).ConfigureAwait(false);
 
-        var saved = await LoadInSpaceAsync(draft.MachineId.Value, draft.SpaceId, ct).ConfigureAwait(false);
-
-        EnsureKubernetesApi(saved);
-
-        return new Machine { Name = saved.Name, SpaceId = saved.SpaceId, EnvironmentIds = saved.EnvironmentIds, Endpoint = MachineService.MergeKubernetesApi(saved.Endpoint, AsEdit(draft)) };
+        return await ProbeUnrecordedAsync(machine, CommunicationStyle.KubernetesApi, ct).ConfigureAwait(false);
     }
 
-    private static UpdateMachineCommand AsEdit(TestKubernetesApiConnectionCommand draft) => new()
+    private static UpdateMachineCommand AsEdit(IKubernetesApiConnectionSettings draft) => new()
     {
         ClusterUrl = draft.ClusterUrl,
         Namespace = draft.Namespace,
@@ -77,10 +86,10 @@ public class TargetConnectionTester(ITransportRegistry transportRegistry, IMachi
         var style = CommunicationStyleParser.Parse(machine.Endpoint);
 
         if (style != CommunicationStyle.KubernetesApi)
-            throw new MachineEndpointUpdateNotApplicableException(machine.Id, style.ToString(), nameof(TestKubernetesApiConnectionCommand.MachineId), nameof(CommunicationStyle.KubernetesApi));
+            throw new MachineEndpointUpdateNotApplicableException(machine.Id, style.ToString(), nameof(TestMachineConnectionDraftCommand.MachineId), nameof(CommunicationStyle.KubernetesApi));
     }
 
-    private static IReadOnlyCollection<int> DraftEnvironmentIds(TestKubernetesApiConnectionCommand draft, Machine machine) => draft.EnvironmentIds ?? (string.IsNullOrWhiteSpace(machine.EnvironmentIds) ? new List<int>() : JsonSerializer.Deserialize<List<int>>(machine.EnvironmentIds));
+    private static List<int> ReadEnvironmentIds(Machine machine) => string.IsNullOrWhiteSpace(machine.EnvironmentIds) ? new List<int>() : JsonSerializer.Deserialize<List<int>>(machine.EnvironmentIds);
 
     // The probe timeout is the one the sweep uses for this transport, so a draft check is bounded exactly like a real one.
     private async Task<ConnectionTestResult> ProbeUnrecordedAsync(Machine machine, CommunicationStyle style, CancellationToken ct)

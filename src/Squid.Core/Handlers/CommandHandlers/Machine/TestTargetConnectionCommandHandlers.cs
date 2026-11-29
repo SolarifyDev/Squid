@@ -13,6 +13,16 @@ public class TestKubernetesApiConnectionCommandHandler(ITargetConnectionTester t
     }
 }
 
+public class TestMachineConnectionDraftCommandHandler(ITargetConnectionTester tester) : ICommandHandler<TestMachineConnectionDraftCommand, TestConnectionResponse>
+{
+    public async Task<TestConnectionResponse> Handle(IReceiveContext<TestMachineConnectionDraftCommand> context, CancellationToken cancellationToken)
+    {
+        var result = await tester.TestDraftOfSavedAsync(context.Message, cancellationToken).ConfigureAwait(false);
+
+        return new TestConnectionResponse { Data = result };
+    }
+}
+
 public class TestMachineConnectionCommandHandler(ITargetConnectionTester tester) : ICommandHandler<TestMachineConnectionCommand, TestConnectionResponse>
 {
     public async Task<TestConnectionResponse> Handle(IReceiveContext<TestMachineConnectionCommand> context, CancellationToken cancellationToken)
