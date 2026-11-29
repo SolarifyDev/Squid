@@ -4,11 +4,15 @@ using Autofac;
 using Mediator.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using NSubstitute;
 using Shouldly;
+using Squid.Core.Jobs.RecurringJobs;
 using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
+using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Jobs;
@@ -16,6 +20,7 @@ using Squid.IntegrationTests.Base;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Constants;
+using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Runbook;
 using Xunit;
@@ -33,17 +38,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         const string versionBOutput = "runbook-version-b";
         const string versionBError = "runbook-version-b-error";
 
-        var project = await CreateProjectAsync();
-        var runbook = await fixture.Run<IRunbookService, RunbookDto>(service =>
-            service.CreateRunbookAsync(new CreateRunbookCommand
-            {
-                Runbook = new CreateRunbookModel
-                {
-                    Name = "Runbook execution E2E",
-                    ProjectId = project.Id,
-                    SpaceId = project.SpaceId
-                }
-            }));
+        var runbook = await CreateRunbookAsync("Runbook execution");
         var actionId = await SeedScriptAsync(runbook.ProcessId, $"echo '{versionAOutput}'");
         var versionA = await PublishAsync(runbook);
 
@@ -91,22 +86,146 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
 
         await fixture.Run<SquidDbContext>(async db =>
         {
-            (await db.Set<Release>().AnyAsync(release => release.ProjectId == project.Id)).ShouldBeFalse();
-            (await db.Set<Deployment>().AnyAsync(deployment => deployment.ProjectId == project.Id)).ShouldBeFalse();
+            (await db.Set<Release>().AnyAsync(release => release.ProjectId == runbook.ProjectId)).ShouldBeFalse();
+            (await db.Set<Deployment>().AnyAsync(deployment => deployment.ProjectId == runbook.ProjectId)).ShouldBeFalse();
         });
     }
 
-    private async Task<Project> CreateProjectAsync()
+    [Fact]
+    public async Task DuplicateDelivery_DuringExecutionAndAfterCancellation_DoesNotDispatchAgain()
+    {
+        var runbook = await CreateRunbookAsync("Runbook cancellation");
+        await SeedScriptAsync(runbook.ProcessId, "echo cancelled");
+        await PublishAsync(runbook);
+        var (run, job) = await QueueAsync(runbook);
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stopWorker = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var strategy = Substitute.For<IExecutionStrategy>();
+        strategy.ExecuteScriptAsync(Arg.Any<ScriptExecutionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                entered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, call.Arg<CancellationToken>());
+                return new ScriptExecutionResult();
+            });
+
+        var firstDelivery = DeliverWithStrategyAsync(run.TaskId, strategy, stopWorker.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await DeliverWithStrategyAsync(run.TaskId, strategy, stopWorker.Token).WaitAsync(TimeSpan.FromSeconds(5));
+            (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Executing);
+        }
+        finally
+        {
+            await stopWorker.CancelAsync();
+            await Should.ThrowAsync<OperationCanceledException>(() => firstDelivery);
+        }
+
+        await DeliverAsync(job);
+        strategy.ReceivedCalls().Count().ShouldBe(1);
+        var failed = await ReadTaskAsync(run.TaskId);
+        failed.State.ShouldBe(TaskState.Failed);
+        failed.CompletedTime.ShouldNotBeNull();
+        failed.ErrorMessage.ShouldContain("outcome may be unknown");
+        await fixture.Run<IServerTaskService>(async tasks =>
+            (await tasks.GetTaskLogsAsync(run.TaskId)).Items.ShouldBeEmpty());
+    }
+
+    [Fact]
+    public async Task Recovery_ClosesAbandonedRunsAndPreservesLiveOrConfirmedRuns()
+    {
+        var runbook = await CreateRunbookAsync("Runbook recovery");
+        await SeedScriptAsync(runbook.ProcessId, "echo should-not-replay");
+        await PublishAsync(runbook);
+        var (abandoned, abandonedJob) = await QueueAsync(runbook);
+        var (unconfirmed, unconfirmedJob) = await QueueAsync(runbook);
+        var (live, _) = await QueueAsync(runbook);
+        var (queued, _) = await QueueAsync(runbook);
+        var (recent, _) = await QueueAsync(runbook);
+        var old = DateTimeOffset.UtcNow.AddHours(-1);
+
+        // A crash leaves committed rows behind and never executes the worker's finally block.
+        await fixture.Run<IRunbookRunDataProvider, SquidDbContext>(async (runs, db) =>
+        {
+            (await runs.TryClaimAsync(abandoned.TaskId)).ShouldBeTrue();
+            (await runs.TryClaimAsync(live.TaskId)).ShouldBeTrue();
+            await db.Set<ServerTask>().Where(task => task.Id == abandoned.TaskId || task.Id == live.TaskId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.LastModifiedDate, old));
+            (await runs.RefreshExecutionHeartbeatAsync(live.TaskId)).ShouldBeTrue();
+
+            await db.Set<ServerTask>().Where(task => task.Id == queued.TaskId || task.Id == unconfirmed.TaskId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.QueueTime, old));
+            await db.Set<ServerTask>().Where(task => task.Id == unconfirmed.TaskId || task.Id == recent.TaskId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.JobId, (string)null));
+        });
+
+        await fixture.Run<RunbookInterruptedExecutionRecurringJob>(job => job.Execute());
+        await DeliverAsync(abandonedJob);
+        await DeliverAsync(unconfirmedJob);
+
+        var failed = await ReadTaskAsync(abandoned.TaskId);
+        failed.State.ShouldBe(TaskState.Failed);
+        failed.CompletedTime.ShouldNotBeNull();
+        failed.ErrorMessage.ShouldContain("outcome is unknown");
+        var dispatchFailed = await ReadTaskAsync(unconfirmed.TaskId);
+        dispatchFailed.State.ShouldBe(TaskState.Failed);
+        dispatchFailed.ErrorMessage.ShouldContain("dispatch was not confirmed");
+        (await ReadTaskAsync(live.TaskId)).State.ShouldBe(TaskState.Executing);
+        (await ReadTaskAsync(queued.TaskId)).State.ShouldBe(TaskState.Pending);
+        (await ReadTaskAsync(recent.TaskId)).State.ShouldBe(TaskState.Pending);
+        await fixture.Run<IServerTaskService>(async tasks =>
+        {
+            (await tasks.GetTaskLogsAsync(abandoned.TaskId)).Items.ShouldBeEmpty();
+            (await tasks.GetTaskLogsAsync(unconfirmed.TaskId)).Items.ShouldBeEmpty();
+        });
+    }
+
+    private Task<ServerTask> ReadTaskAsync(int taskId) => fixture.Run<IServerTaskDataProvider, ServerTask>(
+        tasks => tasks.GetServerTaskByIdNoTrackingAsync(taskId));
+
+    private Task<bool> DeliverWithStrategyAsync(int taskId, IExecutionStrategy strategy, CancellationToken ct) =>
+        fixture.Run<IRunbookTaskExecutor, bool>(async executor =>
+        {
+            await executor.ProcessAsync(taskId, ct);
+            return true;
+        }, builder =>
+        {
+            builder.Register(ctx =>
+            {
+                var listening = ctx.Resolve<IEnumerable<IDeploymentTransport>>()
+                    .Single(transport => transport.CommunicationStyle == CommunicationStyle.TentacleListening);
+                var transport = Substitute.For<IDeploymentTransport>();
+                transport.Strategy.Returns(strategy);
+                transport.Variables.Returns(listening.Variables);
+                var registry = Substitute.For<ITransportRegistry>();
+                registry.Resolve(CommunicationStyle.TentacleListening).Returns(transport);
+                return registry;
+            }).As<ITransportRegistry>();
+        });
+
+    private async Task<RunbookDto> CreateRunbookAsync(string name)
     {
         Project project = null;
         await fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
             var data = new TestDataBuilder(repository, unitOfWork);
             var variables = await data.CreateVariableSetAsync();
-            project = await data.CreateProjectAsync(variables.Id);
+            project = await data.CreateProjectAsync(variables.Id, deploymentProcessId: 0,
+                projectGroupId: 1, lifecycleId: 1, name: name);
             await data.UpdateVariableSetOwnerAsync(variables, project.Id);
         });
-        return project;
+        return await fixture.Run<IRunbookService, RunbookDto>(service =>
+            service.CreateRunbookAsync(new CreateRunbookCommand
+            {
+                Runbook = new CreateRunbookModel
+                {
+                    Name = name,
+                    ProjectId = project.Id,
+                    SpaceId = project.SpaceId
+                }
+            }));
     }
 
     private async Task<int> SeedScriptAsync(int processId, string script)

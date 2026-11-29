@@ -5,7 +5,6 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
-using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Machines;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
@@ -26,7 +25,7 @@ public sealed class RunbookTaskExecutor(
     ITransportRegistry transportRegistry,
     IEndpointContextBuilder endpointContextBuilder,
     IServerTaskService serverTaskService,
-    IServerTaskDataProvider serverTaskDataProvider) : IRunbookTaskExecutor
+    RunbookExecutionHeartbeat heartbeat) : IRunbookTaskExecutor
 {
     public async Task ProcessAsync(int serverTaskId, CancellationToken cancellationToken)
     {
@@ -41,6 +40,9 @@ public sealed class RunbookTaskExecutor(
         // delivery sees Executing or a terminal state and exits without touching the agent.
         if (!await runbookRunDataProvider.TryClaimAsync(serverTaskId, cancellationToken).ConfigureAwait(false))
             return;
+
+        using var stopHeartbeat = new CancellationTokenSource();
+        var heartbeatTask = heartbeat.RunAsync(serverTaskId, stopHeartbeat.Token);
 
         try
         {
@@ -106,12 +108,20 @@ public sealed class RunbookTaskExecutor(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await FailAsync(serverTaskId, "Runbook execution was interrupted.", CancellationToken.None).ConfigureAwait(false);
+            await runbookRunDataProvider.FailExecutionAsync(serverTaskId,
+                "Runbook execution was interrupted. The script outcome may be unknown and the task will not be replayed.",
+                CancellationToken.None).ConfigureAwait(false);
             throw;
         }
         catch (Exception exception)
         {
-            await FailAsync(serverTaskId, exception.Message, CancellationToken.None).ConfigureAwait(false);
+            await runbookRunDataProvider.FailExecutionAsync(serverTaskId, exception.Message, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            await stopHeartbeat.CancelAsync().ConfigureAwait(false);
+            await heartbeatTask.ConfigureAwait(false);
         }
     }
 
@@ -131,6 +141,10 @@ public sealed class RunbookTaskExecutor(
             .BuildAsync(machine.Endpoint, transport.Variables, cancellationToken)
             .ConfigureAwait(false);
         endpoint.MachineId = machine.Id;
+
+        // A worker that wakes up after recovery must not start any further scripts.
+        if (!await runbookRunDataProvider.RefreshExecutionHeartbeatAsync(task.Id, cancellationToken).ConfigureAwait(false))
+            throw new InvalidOperationException("The Runbook task is no longer executing.");
 
         return await transport.Strategy.ExecuteScriptAsync(new ScriptExecutionRequest
         {
@@ -168,21 +182,6 @@ public sealed class RunbookTaskExecutor(
 
         await serverTaskService.AddLogsAsync(taskId, entries, cancellationToken).ConfigureAwait(false);
         return sequence;
-    }
-
-    private async Task FailAsync(int taskId, string message, CancellationToken cancellationToken)
-    {
-        await serverTaskDataProvider.SetErrorMessageAsync(taskId, message, cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await serverTaskService
-                .TransitionStateAsync(taskId, TaskState.Executing, TaskState.Failed, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (ServerTaskStateTransitionException)
-        {
-            // Another completion path won the race; never replay the script.
-        }
     }
 
     private static bool IsEligibleTarget(
