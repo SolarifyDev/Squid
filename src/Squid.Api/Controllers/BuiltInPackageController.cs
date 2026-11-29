@@ -82,4 +82,53 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
 
         return Ok(response);
     }
+
+    /// <summary>Deletes one stored version. Refused with 409 while a release selects it. Needs <c>FeedEdit</c>.</summary>
+    [HttpPost("packages/version/delete")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteBuiltInPackageVersionResponse))]
+    public async Task<IActionResult> DeleteBuiltInPackageVersionAsync([FromBody] DeleteBuiltInPackageVersionCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<DeleteBuiltInPackageVersionCommand, DeleteBuiltInPackageVersionResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>How long the space's built-in feed keeps package versions; keep forever until it is set.</summary>
+    [HttpGet("retention")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetBuiltInRepositoryRetentionResponse))]
+    public async Task<IActionResult> GetBuiltInRepositoryRetentionAsync([FromQuery] GetBuiltInRepositoryRetentionRequest request, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetBuiltInRepositoryRetentionRequest, GetBuiltInRepositoryRetentionResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [HttpPost("retention")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SetBuiltInRepositoryRetentionResponse))]
+    public async Task<IActionResult> SetBuiltInRepositoryRetentionAsync([FromBody] SetBuiltInRepositoryRetentionCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<SetBuiltInRepositoryRetentionCommand, SetBuiltInRepositoryRetentionResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>What a retention run keeping <c>days</c> days would delete right now.</summary>
+    [HttpGet("retention/preview")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PreviewBuiltInRepositoryRetentionResponse))]
+    public async Task<IActionResult> PreviewBuiltInRepositoryRetentionAsync([FromQuery] PreviewBuiltInRepositoryRetentionRequest request, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<PreviewBuiltInRepositoryRetentionRequest, PreviewBuiltInRepositoryRetentionResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>What the space's built-in repository holds and which package store it keeps it in.</summary>
+    [HttpGet("summary")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetBuiltInRepositorySummaryResponse))]
+    public async Task<IActionResult> GetBuiltInRepositorySummaryAsync([FromQuery] GetBuiltInRepositorySummaryRequest request, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetBuiltInRepositorySummaryRequest, GetBuiltInRepositorySummaryResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
 }

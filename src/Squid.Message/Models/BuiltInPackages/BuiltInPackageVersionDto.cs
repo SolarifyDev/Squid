@@ -28,4 +28,10 @@ public class BuiltInPackageVersionDto
 
     /// <summary>What inspection found in the package. Null when the version was pushed before inspection existed, and left out of version lists.</summary>
     public PackageFacts Facts { get; set; }
+
+    /// <summary>How many releases select this version. Only filled in version lists.</summary>
+    public int UsedByReleaseCount { get; set; }
+
+    /// <summary>At most 5 of the releases that select this version, newest first. Only filled in version lists.</summary>
+    public List<BuiltInPackageReleaseUsageDto> UsedBy { get; set; } = new();
 }
