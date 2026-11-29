@@ -38,7 +38,7 @@ public sealed class BuiltInPackageBrowser(IRepository repository) : IBuiltInPack
 
         var total = await groups.CountAsync(ct).ConfigureAwait(false);
         var page = await groups
-            .Select(g => new BuiltInPackageDto { PackageId = g.Key, VersionCount = g.Count(), LastPublishedDate = g.Max(p => p.PublishedDate), TotalSizeBytes = g.Sum(p => p.SizeBytes) })
+            .Select(g => new BuiltInPackageDto { PackageId = g.Key, VersionCount = g.Count(), LastPublishedDate = g.Max(p => p.PublishedDate), TotalSizeBytes = g.Sum(p => p.BlobDeletedDate == null ? p.SizeBytes : 0) })
             .OrderBy(p => p.PackageId).Skip(skip).Take(take)
             .ToListAsync(ct).ConfigureAwait(false);
 
@@ -60,7 +60,7 @@ public sealed class BuiltInPackageBrowser(IRepository repository) : IBuiltInPack
 
         var versionCount = await versions.CountAsync(ct).ConfigureAwait(false);
         var packageCount = await versions.Select(p => p.PackageId).Distinct().CountAsync(ct).ConfigureAwait(false);
-        var size = await versions.SumAsync(p => p.SizeBytes, ct).ConfigureAwait(false);
+        var size = await versions.Where(p => p.BlobDeletedDate == null).SumAsync(p => p.SizeBytes, ct).ConfigureAwait(false);
 
         return new BuiltInRepositoryTotals(packageCount, versionCount, size);
     }

@@ -41,9 +41,27 @@ internal sealed partial class BuiltInPackagePushService
 
         var latest = await catalog.GetLatestAsync(_ctx.Feed.Id, _ctx.PackageId, ct).ConfigureAwait(false);
 
-        if (!HoldsTheSameContent(latest) || NamesAnotherVersion(latest)) return;
+        if (!HoldsTheSameContent(latest) || NamesAnotherVersion(latest) || IsNoLongerStored(latest)) return;
+
+        if (!await KeepWhenAskedToAsync(latest, ct)) return;
 
         throw new PackageContentUnchangedException(latest);
+    }
+
+    // The latest version's file was removed after its deployments: nothing to deduplicate against. The push writes it back (see BuiltInPackageRecorder.Restores).
+    private static bool IsNoLongerStored(Persistence.Entities.Deployments.BuiltInPackage latest) => latest.BlobDeletedDate != null;
+
+    // A kept push of the content an ephemeral version holds asks for these files to stay: the version becomes a kept one. An ephemeral push never turns a kept version
+    // into an ephemeral one. False when the file was removed in the meantime, so the push writes it back instead of answering with a version that has no file.
+    private async Task<bool> KeepWhenAskedToAsync(Persistence.Entities.Deployments.BuiltInPackage latest, CancellationToken ct)
+    {
+        if (_ctx.Command.DeleteAfterDeploy || !latest.DeleteAfterDeploy) return true;
+
+        if (!await catalog.KeepAsync(latest.Id, ct).ConfigureAwait(false)) return false;
+
+        latest.DeleteAfterDeploy = false;
+
+        return true;
     }
 
     // A row pushed before fingerprints existed has none and never matches.

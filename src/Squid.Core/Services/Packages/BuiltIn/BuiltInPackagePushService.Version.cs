@@ -55,6 +55,7 @@ internal sealed partial class BuiltInPackagePushService
 
     private async Task EnsureVersionWritableAsync(CancellationToken ct)
     {
-        _ctx.Replacing = await recorder.EnsureWritableAsync(_ctx.Feed.Id, _ctx.PackageId, _ctx.Version, ReplacesNamedVersion, ct).ConfigureAwait(false);
+        _ctx.Replacing = await recorder.EnsureWritableAsync(_ctx.Feed.Id, _ctx.PackageId, _ctx.Version, ReplacesNamedVersion, _ctx.Inspection.ContentFingerprint, ct).ConfigureAwait(false);
+        _ctx.Restoring = BuiltInPackageRecorder.Restores(_ctx.Replacing, _ctx.Inspection.ContentFingerprint);
     }
 }

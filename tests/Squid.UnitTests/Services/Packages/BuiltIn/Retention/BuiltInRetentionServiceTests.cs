@@ -149,9 +149,13 @@ public class BuiltInRetentionServiceTests
         var service = new Mock<IBuiltInRetentionService>();
         service.Setup(s => s.EnforceAllAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new EnforceBuiltInPackageRetentionResponseData { SpaceCount = 2, DeletedCount = 5 });
 
-        var handler = new Squid.Core.Handlers.CommandHandlers.BuiltInPackages.EnforceBuiltInPackageRetentionCommandHandler(service.Object);
+        var ephemeral = new Mock<Squid.Core.Services.Packages.BuiltIn.Ephemeral.IBuiltInEphemeralPackageService>();
+        ephemeral.Setup(e => e.ReleaseUnusedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(3);
+
+        var handler = new Squid.Core.Handlers.CommandHandlers.BuiltInPackages.EnforceBuiltInPackageRetentionCommandHandler(service.Object, ephemeral.Object);
         var response = await handler.Handle(new Mock<Mediator.Net.Context.IReceiveContext<EnforceBuiltInPackageRetentionCommand>>().Object, CancellationToken.None);
 
         response.Data.DeletedCount.ShouldBe(5);
+        response.Data.EphemeralReleasedCount.ShouldBe(3, "the daily run is also the backstop that removes ephemeral files nothing uses");
     }
 }

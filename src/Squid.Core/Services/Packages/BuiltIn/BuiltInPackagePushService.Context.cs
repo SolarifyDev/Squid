@@ -25,6 +25,9 @@ internal sealed partial class BuiltInPackagePushService
         public string Version { get; set; }
         public BuiltInPackage Replacing { get; set; }
 
+        /// <summary>The version's file was removed after its deployments and this push writes the same content back.</summary>
+        public bool Restoring { get; set; }
+
         // Storage
         public StoredBlob Blob { get; set; }
 

@@ -1,10 +1,11 @@
 using Squid.Core.Services.Deployments.Release;
+using Squid.Core.Services.Packages.BuiltIn.Ephemeral;
 using Squid.Message.Models.Deployments.Release;
 using Squid.Message.Requests.Deployments.Release;
 
 namespace Squid.Core.Handlers.RequestHandlers.Deployments.Release;
 
-public class GetReleaseDetailRequestHandler(IReleaseDataProvider releaseDataProvider, IReleaseSelectedPackageDataProvider selectedPackageDataProvider)
+public class GetReleaseDetailRequestHandler(IReleaseDataProvider releaseDataProvider, IReleaseSelectedPackageDataProvider selectedPackageDataProvider, IBuiltInReleasePackageState builtInPackages)
     : IRequestHandler<GetReleaseDetailRequest, GetReleaseDetailResponse>
 {
     public async Task<GetReleaseDetailResponse> Handle(IReceiveContext<GetReleaseDetailRequest> context, CancellationToken cancellationToken)
@@ -15,6 +16,7 @@ public class GetReleaseDetailRequestHandler(IReleaseDataProvider releaseDataProv
             throw new InvalidOperationException($"Release {context.Message.ReleaseId} not found");
 
         var packages = await selectedPackageDataProvider.GetByReleaseIdAsync(release.Id, cancellationToken).ConfigureAwait(false);
+        var noLongerStored = (await builtInPackages.ListNoLongerStoredAsync(release.Id, cancellationToken).ConfigureAwait(false)).Select(p => p.SelectionId).ToHashSet();
 
         return new GetReleaseDetailResponse
         {
@@ -31,7 +33,8 @@ public class GetReleaseDetailRequestHandler(IReleaseDataProvider releaseDataProv
                 {
                     ActionName = p.ActionName,
                     PackageReferenceName = p.PackageReferenceName,
-                    Version = p.Version
+                    Version = p.Version,
+                    PackageNoLongerStored = noLongerStored.Contains(p.Id)
                 }).ToList()
             }
         };

@@ -40,7 +40,7 @@ public class BuiltInPackageDeletionServiceTests
         });
     }
 
-    private BuiltInPackageDeletionService Service() => new(_feeds.Object, _packages.Object, _remover.Object, _registry.Object, _events.Object, _unitOfWork.Object, _lock.Object);
+    private BuiltInPackageDeletionService Service() => new(_feeds.Object, _packages.Object, _remover.Object, new BuiltInBlobRemover(_remover.Object, _registry.Object, _lock.Object), _events.Object, _unitOfWork.Object);
 
     private static DeleteBuiltInPackageVersionCommand Command() => new() { SpaceId = 7, PackageId = "Acme.Web", Version = "1.0.0" };
 

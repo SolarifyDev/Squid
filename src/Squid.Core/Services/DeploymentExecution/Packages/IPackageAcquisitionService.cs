@@ -10,6 +10,10 @@ public interface IPackageAcquisitionService : IScopedDependency
 
 public static class PackageAcquisitionServiceExtensions
 {
+    /// <summary>The folder that holds one sub-folder per deployment, each with the copies of the packages that deployment acquired.</summary>
+    public static string BuildPackageStorageRoot()
+        => Path.Combine(Path.GetTempPath(), "squid-packages");
+
     public static string BuildPackageStoragePath(int deploymentId)
-        => Path.Combine(Path.GetTempPath(), "squid-packages", deploymentId.ToString());
+        => Path.Combine(BuildPackageStorageRoot(), deploymentId.ToString());
 }

@@ -14,6 +14,10 @@ public sealed class BuiltInPackageFileStreamSource(IBuiltInPackageDataProvider p
     public async Task<PackageFileStream> OpenAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct)
     {
         var package = await packages.GetAsync(feed.Id, packageId, version, ct).ConfigureAwait(false) ?? throw new BuiltInPackageNotFoundException(feed.Id, packageId, version);
+
+        if (package.BlobDeletedDate != null)
+            throw new BuiltInPackageNoLongerStoredException(package.PackageId, package.Version);
+
         var store = await registry.ResolveAsync(package.StoreId, ct).ConfigureAwait(false);
         var blob = await store.OpenReadAsync(package.BlobKey, ct).ConfigureAwait(false);
 

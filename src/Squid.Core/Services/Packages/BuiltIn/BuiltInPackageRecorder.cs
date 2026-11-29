@@ -9,27 +9,37 @@ using Squid.Message.Enums.BuiltInPackages;
 namespace Squid.Core.Services.Packages.BuiltIn;
 
 /// <summary>Everything the index row of a push is made of.</summary>
-internal sealed record PackageRecording(ExternalFeed Feed, string PackageId, string Version, StagedUpload Staged, BuiltInPackageFormat Format, string ContentFingerprint, StoredBlob Blob, BuiltInPackageSource Source, BuiltInPackage Replacing, PackageFacts Facts);
+internal sealed record PackageRecording(ExternalFeed Feed, string PackageId, string Version, StagedUpload Staged, BuiltInPackageFormat Format, string ContentFingerprint, StoredBlob Blob, BuiltInPackageSource Source, BuiltInPackage Replacing, PackageFacts Facts, bool DeleteAfterDeploy);
 
 /// <summary>Decides whether a push may write its version, and writes the index row.</summary>
 internal interface IBuiltInPackageRecorder : IScopedDependency
 {
     /// <summary>
-    /// Null when the version is new, the existing row when it may be replaced. Throws <c>PackageVersionAlreadyExistsException</c> when it exists and <paramref name="replace"/> is not set,
+    /// Null when the version is new, the existing row when it may be replaced or restored. Throws <c>PackageVersionAlreadyExistsException</c> when it exists and <paramref name="replace"/> is not set,
     /// and <c>PackageVersionInUseException</c> when it is set but a release selects the version: a release is a promise that its version's bytes stay as they were.
+    /// A version whose file was removed after its deployments is restored, releases or not, when the push holds the same content (see <see cref="BuiltInPackageRecorder.Restores"/>).
     /// </summary>
-    Task<BuiltInPackage> EnsureWritableAsync(int feedId, string packageId, string version, bool replace, CancellationToken ct);
+    Task<BuiltInPackage> EnsureWritableAsync(int feedId, string packageId, string version, bool replace, string contentFingerprint, CancellationToken ct);
 
     Task<BuiltInPackage> RecordAsync(PackageRecording recording, CancellationToken ct);
 }
 
 internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider packages, IBuiltInPackageUsage usage, ICurrentUser currentUser, TimeProvider time = null) : IBuiltInPackageRecorder
 {
-    public async Task<BuiltInPackage> EnsureWritableAsync(int feedId, string packageId, string version, bool replace, CancellationToken ct)
+    /// <summary>
+    /// True when a push writes back the file of a version that was removed after its deployments: the same files (the content fingerprint), so every release that
+    /// selects the version gets exactly what it recorded. A row without a fingerprint never matches.
+    /// </summary>
+    public static bool Restores(BuiltInPackage existing, string contentFingerprint)
+    {
+        return existing?.BlobDeletedDate != null && existing.ContentFingerprint != null && existing.ContentFingerprint == contentFingerprint;
+    }
+
+    public async Task<BuiltInPackage> EnsureWritableAsync(int feedId, string packageId, string version, bool replace, string contentFingerprint, CancellationToken ct)
     {
         var existing = await packages.GetAsync(feedId, packageId, version, ct).ConfigureAwait(false);
 
-        if (existing == null) return null;
+        if (existing == null || Restores(existing, contentFingerprint)) return existing;
 
         if (!replace)
             throw new PackageVersionAlreadyExistsException(packageId, version);
@@ -55,7 +65,10 @@ internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider package
 
         row.Id = recording.Replacing.Id;
 
-        await packages.ReplaceContentAsync(row.Id, row, ct).ConfigureAwait(false);
+        if (Restores(recording.Replacing, recording.ContentFingerprint))
+            await packages.RestoreContentAsync(row.Id, row, ct).ConfigureAwait(false);
+        else
+            await packages.ReplaceContentAsync(row.Id, row, ct).ConfigureAwait(false);
 
         return row;
     }
@@ -77,7 +90,8 @@ internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider package
             PublishedDate = (time ?? TimeProvider.System).GetUtcNow(),
             PublishedBy = currentUser?.Id ?? CurrentUsers.InternalUser.Id,
             Source = r.Source.ToString().ToLowerInvariant(),
-            Facts = PackageFactsJson.Serialize(r.Facts)
+            Facts = PackageFactsJson.Serialize(r.Facts),
+            DeleteAfterDeploy = r.DeleteAfterDeploy
         };
     }
 }

@@ -70,6 +70,7 @@ public class GlobalExceptionFilter : IExceptionFilter
             InvalidPackageIdException => HttpStatusCode.BadRequest,
             PackageVersionAlreadyExistsException => HttpStatusCode.Conflict,
             PackageVersionInUseException => HttpStatusCode.Conflict,
+            BuiltInPackageNoLongerStoredException => HttpStatusCode.Conflict,
             BuiltInFeedStoreInvalidException => HttpStatusCode.BadRequest,
             BuiltInPackageTooLargeToDeployException => HttpStatusCode.Conflict,
             BuiltInPackageIntegrityException => HttpStatusCode.InternalServerError,
