@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Message.Models.Deployments.Machine;
@@ -36,6 +37,34 @@ public static class KubernetesApiAuthentication
         AwsInstanceRoleMethod => "the IAM role of the instance Squid runs on",
         _ => context?.GetAccountData()?.Source ?? $"a {method} account"
     };
+
+    // Same pattern Calamari uses (AwsCliAuth.GetEksClusterRegion): https://<id>[.<shard>].<region>.eks.amazonaws.com
+    private static readonly Regex EksClusterUrlRegion = new(@"^https:\/\/[^.]+(?:\.[^.]+)?\.([a-z0-9-]+)\.eks\.amazonaws\.com$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// The region the EKS token is signed for: the region typed on the target, else the one in an
+    /// EKS Cluster URL. The note (printed in the connection summary) says where a blank region came
+    /// from, or warns when the typed region disagrees with the Cluster URL.
+    /// </summary>
+    public static (string Region, string Note) ResolveAwsRegion(string configuredRegion, string clusterUrl)
+    {
+        var urlRegion = AwsRegionFromClusterUrl(clusterUrl);
+
+        if (string.IsNullOrWhiteSpace(configuredRegion))
+            return (urlRegion, urlRegion == null ? null : $"Region {urlRegion} is not set on the target; it was taken from the Cluster URL.");
+
+        if (urlRegion != null && !string.Equals(urlRegion, configuredRegion.Trim(), StringComparison.OrdinalIgnoreCase))
+            return (configuredRegion, $"Warning: the target's region '{configuredRegion}' differs from the region in the Cluster URL ('{urlRegion}'). The token is signed for '{configuredRegion}'; if the cluster runs in '{urlRegion}', fix the region on the target.");
+
+        return (configuredRegion, null);
+    }
+
+    internal static string AwsRegionFromClusterUrl(string clusterUrl)
+    {
+        var match = EksClusterUrlRegion.Match(clusterUrl?.Trim() ?? string.Empty);
+
+        return match.Success ? match.Groups[1].Value : null;
+    }
 
     private static bool UsesAwsInstanceRole(KubernetesApiEndpointDto endpoint)
     {

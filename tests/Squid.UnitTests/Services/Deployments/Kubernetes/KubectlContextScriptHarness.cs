@@ -35,12 +35,23 @@ public sealed class KubectlContextScriptHarness : IDisposable
         exit 0
         """;
 
+    // aws answers sts / eks from STUB_* variables and records the ambient credential variables it saw.
     private const string StubCloudCli = """
         #!/bin/bash
-        echo "$(basename "$0") $*" >> "$STUB_LOG"
-        case "$(basename "$0") $1 $2" in
-          "aws sts assume-role") echo '{"Credentials":{"AccessKeyId":"ASIAASSUMED","SecretAccessKey":"assumed-secret","SessionToken":"assumed-session"}}' ;;
-        esac
+        tool="$(basename "$0")"
+        echo "$tool $*" >> "$STUB_LOG"
+        if [ "$tool" = "aws" ]; then
+          echo "aws-env AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-<unset>} AWS_PROFILE=${AWS_PROFILE:-<unset>} AWS_DEFAULT_PROFILE=${AWS_DEFAULT_PROFILE:-<unset>}" >> "$STUB_LOG"
+          case "$1 $2" in
+            "sts assume-role") echo '{"Credentials":{"AccessKeyId":"ASIAASSUMED","SecretAccessKey":"assumed-secret","SessionToken":"assumed-session"}}' ;;
+            "sts get-caller-identity")
+              if [ -n "${STUB_STS_ERROR:-}" ]; then echo "$STUB_STS_ERROR" >&2; exit 254; fi
+              echo "${STUB_ARN:-arn:aws:iam::111122223333:user/ci}" ;;
+            "eks describe-cluster")
+              if [ -n "${STUB_EKS_ERROR:-}" ]; then echo "$STUB_EKS_ERROR" >&2; exit 254; fi
+              echo "${STUB_EKS_ENDPOINT:-https://k8s.example.com:6443}" ;;
+          esac
+        fi
         exit 0
         """;
 
@@ -90,7 +101,8 @@ public sealed class KubectlContextScriptHarness : IDisposable
         var scriptPath = Path.Combine(_dir, $"script-{Guid.NewGuid():N}.sh");
         await File.WriteAllTextAsync(scriptPath, script);
 
-        var startInfo = new ProcessStartInfo("bash", scriptPath) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        // Like production, the script runs in the step's work directory.
+        var startInfo = new ProcessStartInfo("bash", scriptPath) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = _dir };
 
         foreach (var (key, value) in _env)
             startInfo.Environment[key] = value;

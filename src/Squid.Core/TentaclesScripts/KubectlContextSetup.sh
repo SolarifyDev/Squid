@@ -4,7 +4,10 @@ umask 077
 b64d() { echo -n "$1" | base64 --decode; }
 
 # --- Configure kubectl context ---
-KUBECONFIG_PATH="$(mktemp /tmp/kubectl-config-XXXXXX)"
+# Runs in the step's work directory, which is deleted after the step: files the user script
+# still needs (kubeconfig, certificates, the AWS web identity token) live there.
+SCRATCH_DIR="$PWD"
+KUBECONFIG_PATH="$(mktemp "$SCRATCH_DIR/kubectl-config-XXXXXX")"
 export KUBECONFIG="$KUBECONFIG_PATH"
 
 KUBECTL_EXE="$(b64d '{{KubectlExe}}')"
@@ -23,6 +26,7 @@ AZURE_CONFIG_DIR=""
 # No trap — kubeconfig must persist for the user script process.
 # Temp credential files are cleaned up after kubectl config calls below.
 # Kubeconfig file is cleaned up when the work directory is deleted.
+AWS_EXEC_CONFIGURED=""
 
 # >>> shared kubectl context (KubectlContext.sh and KubectlContextSetup.sh keep this block byte-identical)
 TARGET_NAME="$(b64d '{{TargetName}}')"
@@ -65,7 +69,7 @@ fi
 
 CLUSTER_CERTIFICATE="$(b64d '{{ClusterCertificate}}')"
 if [ -n "$CLUSTER_CERTIFICATE" ]; then
-    CERT_PATH="$(mktemp /tmp/ca-cert-XXXXXX)"
+    CERT_PATH="$(mktemp "$SCRATCH_DIR/ca-cert-XXXXXX")"
     echo "$CLUSTER_CERTIFICATE" > "$CERT_PATH"
     CLUSTER_CMD+=("--certificate-authority=$CERT_PATH")
 fi
@@ -75,19 +79,23 @@ fi
 require_aws_cluster() {
     AWS_CLUSTER_NAME="$(b64d '{{AwsClusterName}}')"
     AWS_REGION="$(b64d '{{AwsRegion}}')"
+    AWS_REGION_NOTE="$(b64d '{{AwsRegionNote}}')"
     require_input "$AWS_CLUSTER_NAME" "the EKS cluster name is empty. Edit the target and enter the EKS cluster name exactly as 'aws eks list-clusters' shows it."
-    require_input "$AWS_REGION" "the AWS region is empty. Edit the target and enter the region the EKS cluster runs in, for example us-east-1."
+    require_input "$AWS_REGION" "the AWS region is empty and the Cluster URL is not an EKS endpoint it can be read from. Edit the target and enter the region the EKS cluster runs in, for example us-east-1."
     echo "  EKS cluster: $AWS_CLUSTER_NAME (region $AWS_REGION)"
+    if [ -n "$AWS_REGION_NOTE" ]; then echo "  $AWS_REGION_NOTE"; fi
 }
 
 require_aws_static_keys() {
     AWS_STATIC_ACCESS_KEY="$(b64d '{{AccessKey}}')"
     require_input "$AWS_STATIC_ACCESS_KEY" "the Access Key ID of $AUTH_IDENTITY is empty. Edit the AWS account and enter the access key ID."
-    CRED_FILE="$(mktemp /tmp/cred-aws-XXXXXX)"
+    CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-aws-XXXXXX")"
     b64d '{{SecretKey}}' > "$CRED_FILE"
     AWS_STATIC_SECRET_KEY="$(cat "$CRED_FILE")"
     require_input "$AWS_STATIC_SECRET_KEY" "the Secret Access Key of $AUTH_IDENTITY is empty. Edit the AWS account and enter the secret access key."
     echo "  Access key:  ****${AWS_STATIC_ACCESS_KEY: -4}"
+    # Static keys must be used alone: an ambient session token or profile would be mixed into the signature.
+    unset AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE
     export AWS_ACCESS_KEY_ID="$AWS_STATIC_ACCESS_KEY"
     export AWS_SECRET_ACCESS_KEY="$AWS_STATIC_SECRET_KEY"
 }
@@ -124,18 +132,47 @@ get_aks_credentials() {
     fi
 }
 
+# Endpoint-level role assumption (applies after any AWS auth method)
+assume_endpoint_role_if_configured() {
+    AWS_EP_ROLE_ARN="$(b64d '{{AwsEndpointAssumeRoleArn}}')"
+    if [ -z "$AWS_EP_ROLE_ARN" ]; then return 0; fi
+    AWS_EP_SESSION_DURATION="$(b64d '{{AwsEndpointAssumeRoleSessionDuration}}')"
+    AWS_EP_EXTERNAL_ID="$(b64d '{{AwsEndpointAssumeRoleExternalId}}')"
+    ASSUME_CMD=(aws sts assume-role --role-arn "$AWS_EP_ROLE_ARN" --role-session-name "squid-deploy")
+    if [ -n "$AWS_EP_SESSION_DURATION" ]; then ASSUME_CMD+=(--duration-seconds "$AWS_EP_SESSION_DURATION"); fi
+    if [ -n "$AWS_EP_EXTERNAL_ID" ]; then ASSUME_CMD+=(--external-id "$AWS_EP_EXTERNAL_ID"); fi
+    echo "Assuming endpoint-level AWS role: $AWS_EP_ROLE_ARN"
+    ASSUMED="$("${ASSUME_CMD[@]}")" || { echo "ERROR: aws sts assume-role failed for endpoint role" >&2; exit 1; }
+    export AWS_ACCESS_KEY_ID="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")"
+    export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
+    export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
+}
+
+# The kubeconfig carries the credentials the `aws eks get-token` plugin needs (--exec-env), so
+# kubectl authenticates the same way whether it runs inside this script or in a separate
+# (non-shell) user-script process that never sees this script's environment.
 set_aws_exec_credentials() {
+    assume_endpoint_role_if_configured
+    AWS_EXEC_ENV=()
+    if [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
+        AWS_EXEC_ENV+=("--exec-env=AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" "--exec-env=AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}" "--exec-env=AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}")
+    fi
+    if [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then
+        AWS_EXEC_ENV+=("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$AWS_WEB_IDENTITY_TOKEN_FILE" "--exec-env=AWS_ROLE_ARN=${AWS_ROLE_ARN:-}")
+    fi
     "$KUBECTL_EXE" config set-credentials "$USER_NAME" \
         --exec-api-version=client.authentication.k8s.io/v1beta1 \
         --exec-command=aws \
         --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$AWS_CLUSTER_NAME" --exec-arg="--region" --exec-arg="$AWS_REGION" "$@" \
+        ${AWS_EXEC_ENV[@]+"${AWS_EXEC_ENV[@]}"} \
         || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+    AWS_EXEC_CONFIGURED="true"
 }
 
 # Set credentials based on account type
 case "$ACCOUNT_TYPE" in
     "Token")
-        CRED_FILE="$(mktemp /tmp/cred-token-XXXXXX)"
+        CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-token-XXXXXX")"
         b64d '{{Token}}' > "$CRED_FILE"
         TOKEN="$(cat "$CRED_FILE")"
         require_input "$TOKEN" "the token of $AUTH_IDENTITY is empty. Edit the account and paste a valid bearer (service account) token."
@@ -143,7 +180,7 @@ case "$ACCOUNT_TYPE" in
             || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
         ;;
     "UsernamePassword")
-        CRED_FILE="$(mktemp /tmp/cred-pass-XXXXXX)"
+        CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-pass-XXXXXX")"
         b64d '{{Password}}' > "$CRED_FILE"
         AUTH_USERNAME="$(b64d '{{Username}}')"
         AUTH_PASSWORD="$(cat "$CRED_FILE")"
@@ -157,8 +194,8 @@ case "$ACCOUNT_TYPE" in
         CLIENT_KEY="$(b64d '{{ClientCertificateKeyData}}')"
         require_input "$CLIENT_CERT" "the client certificate of $AUTH_IDENTITY is empty. Select a client certificate that contains the certificate PEM."
         require_input "$CLIENT_KEY" "the client certificate of $AUTH_IDENTITY has no private key. Upload the certificate together with its private key (PEM with key, or PFX with its password)."
-        CLIENT_CERT_PATH="$(mktemp /tmp/client-cert-XXXXXX)"
-        CLIENT_KEY_PATH="$(mktemp /tmp/client-key-XXXXXX)"
+        CLIENT_CERT_PATH="$(mktemp "$SCRATCH_DIR/client-cert-XXXXXX")"
+        CLIENT_KEY_PATH="$(mktemp "$SCRATCH_DIR/client-key-XXXXXX")"
         echo "$CLIENT_CERT" > "$CLIENT_CERT_PATH"
         echo "$CLIENT_KEY" > "$CLIENT_KEY_PATH"
         "$KUBECTL_EXE" config set-credentials "$USER_NAME" --client-certificate="$CLIENT_CERT_PATH" --client-key="$CLIENT_KEY_PATH" \
@@ -189,7 +226,7 @@ case "$ACCOUNT_TYPE" in
         require_aws_cluster
         AWS_ROLE_ARN="$(b64d '{{AwsRoleArn}}')"
         require_input "$AWS_ROLE_ARN" "the role ARN of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and enter the ARN of the role to assume."
-        AWS_WEB_IDENTITY_FILE="$(mktemp /tmp/aws-token-XXXXXX)"
+        AWS_WEB_IDENTITY_FILE="$(mktemp "$SCRATCH_DIR/aws-token-XXXXXX")"
         b64d '{{AwsWebIdentityToken}}' > "$AWS_WEB_IDENTITY_FILE"
         if [ ! -s "$AWS_WEB_IDENTITY_FILE" ]; then
             fail_connect "the web identity token of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and provide the OIDC token."
@@ -204,9 +241,9 @@ case "$ACCOUNT_TYPE" in
         ;;
     "AzureServicePrincipal")
         require_azure_login
-        AZURE_CONFIG_DIR="$(mktemp -d /tmp/azure-cli-XXXXXX)"
+        AZURE_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/azure-cli-XXXXXX")"
         export AZURE_CONFIG_DIR
-        CRED_FILE="$(mktemp /tmp/cred-azure-XXXXXX)"
+        CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-azure-XXXXXX")"
         b64d '{{AzureKey}}' > "$CRED_FILE"
         if [ ! -s "$CRED_FILE" ]; then
             fail_connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
@@ -218,7 +255,7 @@ case "$ACCOUNT_TYPE" in
         ;;
     "AzureOidc")
         require_azure_login
-        AZURE_CONFIG_DIR="$(mktemp -d /tmp/azure-cli-XXXXXX)"
+        AZURE_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/azure-cli-XXXXXX")"
         export AZURE_CONFIG_DIR
         AZURE_OIDC_TOKEN="$(b64d '{{AzureOidcToken}}')"
         require_input "$AZURE_OIDC_TOKEN" "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
@@ -235,7 +272,7 @@ case "$ACCOUNT_TYPE" in
         require_input "$GKE_CLUSTER" "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
         require_input "$GKE_PROJECT" "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
         require_input "$GKE_ZONE$GKE_REGION" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
-        GKE_KEY_FILE="$(mktemp /tmp/gcp-key-XXXXXX)"
+        GKE_KEY_FILE="$(mktemp "$SCRATCH_DIR/gcp-key-XXXXXX")"
         b64d '{{GcpJsonKey}}' > "$GKE_KEY_FILE"
         if [ ! -s "$GKE_KEY_FILE" ]; then
             fail_connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
@@ -271,21 +308,6 @@ case "$ACCOUNT_TYPE" in
         ;;
 esac
 
-# --- Endpoint-level role assumption (applies after any AWS auth method) ---
-AWS_EP_ROLE_ARN="$(b64d '{{AwsEndpointAssumeRoleArn}}')"
-if [ -n "$AWS_EP_ROLE_ARN" ]; then
-    AWS_EP_SESSION_DURATION="$(b64d '{{AwsEndpointAssumeRoleSessionDuration}}')"
-    AWS_EP_EXTERNAL_ID="$(b64d '{{AwsEndpointAssumeRoleExternalId}}')"
-    ASSUME_CMD=(aws sts assume-role --role-arn "$AWS_EP_ROLE_ARN" --role-session-name "squid-deploy")
-    if [ -n "$AWS_EP_SESSION_DURATION" ]; then ASSUME_CMD+=(--duration-seconds "$AWS_EP_SESSION_DURATION"); fi
-    if [ -n "$AWS_EP_EXTERNAL_ID" ]; then ASSUME_CMD+=(--external-id "$AWS_EP_EXTERNAL_ID"); fi
-    echo "Assuming endpoint-level AWS role: $AWS_EP_ROLE_ARN"
-    ASSUMED="$("${ASSUME_CMD[@]}")" || { echo "ERROR: aws sts assume-role failed for endpoint role" >&2; exit 1; }
-    export AWS_ACCESS_KEY_ID="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")"
-    export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
-    export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
-fi
-
 # --- Proxy configuration ---
 PROXY_HOST="$(b64d '{{ProxyHost}}')"
 PROXY_PORT="$(b64d '{{ProxyPort}}')"
@@ -314,10 +336,10 @@ if [ "$NAMESPACE" != "default" ] && [ -n "$NAMESPACE" ]; then
 fi
 # <<< shared kubectl context
 
-# Clean up temp credential files — kubeconfig references paths directly so certs must stay
+# Clean up temp credential files — kubeconfig references paths directly so certs (and the AWS
+# web identity token the exec plugin reads) must stay until the work directory is deleted
 rm -f "$CRED_FILE" 2>/dev/null || true
 rm -f "$GKE_KEY_FILE" 2>/dev/null || true
-rm -f "$AWS_WEB_IDENTITY_FILE" 2>/dev/null || true
 
 # --- Output environment variables for the caller ---
 echo "SQUID_KUBECONFIG=$KUBECONFIG_PATH"

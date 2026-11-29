@@ -71,6 +71,7 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
         string B64(string value) => ShellEscapeHelper.Base64Encode(value ?? string.Empty);
 
         var authMethod = KubernetesApiAuthentication.ResolveMethod(endpoint, context?.Endpoint);
+        var awsRegion = KubernetesApiAuthentication.ResolveAwsRegion(awsEks?.Region, endpoint?.ClusterUrl);
 
         return template
             .Replace("{{KubectlExe}}", B64(customKubectlPath), StringComparison.Ordinal)
@@ -94,7 +95,8 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
             .Replace("{{AccessKey}}", B64(awsCreds?.AccessKey ?? awsRoleCreds?.AccessKey), StringComparison.Ordinal)
             .Replace("{{SecretKey}}", B64(awsCreds?.SecretKey ?? awsRoleCreds?.SecretKey), StringComparison.Ordinal)
             .Replace("{{AwsClusterName}}", B64(awsEks?.ClusterName), StringComparison.Ordinal)
-            .Replace("{{AwsRegion}}", B64(awsEks?.Region), StringComparison.Ordinal)
+            .Replace("{{AwsRegion}}", B64(awsRegion.Region), StringComparison.Ordinal)
+            .Replace("{{AwsRegionNote}}", B64(awsRegion.Note), StringComparison.Ordinal)
             .Replace("{{AwsAssumeRoleArn}}", B64(awsRoleCreds?.RoleArn), StringComparison.Ordinal)
             .Replace("{{AwsAssumeRoleSessionDuration}}", B64(awsRoleCreds?.SessionDuration), StringComparison.Ordinal)
             .Replace("{{AwsAssumeRoleExternalId}}", B64(awsRoleCreds?.ExternalId), StringComparison.Ordinal)

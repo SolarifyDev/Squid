@@ -83,6 +83,28 @@ public class KubernetesApiHealthCheckRealStackTests : IDisposable
     }
 
     [Fact]
+    public async Task AwsTokenRejected_DetailStartsWithTheAwsVerdict()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        _stubs.SetEnv("STUB_API_ERROR", "error: You must be logged in to the server (the server has asked for the client to provide credentials)");
+        _stubs.SetEnv("STUB_EKS_ERROR", "An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: prod.");
+        _accounts.Setup(a => a.GetAccountByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentAccount { Id = 5, Name = "ops", AccountType = AccountType.AmazonWebServicesAccount, Credentials = JsonSerializer.Serialize(new AwsCredentials { AccessKey = "AKIAIOSFODNN7EXAMPLE", SecretKey = "secret-key-value" }) });
+
+        var machine = Target();
+        var endpoint = JsonSerializer.Deserialize<KubernetesApiEndpointDto>(machine.Endpoint);
+        endpoint.ProviderType = KubernetesApiEndpointProviderType.AwsEks;
+        endpoint.ProviderConfig = JsonSerializer.Serialize(new KubernetesApiAwsEksConfig { ClusterName = "prod", Region = "us-east-1" });
+        machine.Endpoint = JsonSerializer.Serialize(endpoint);
+
+        var result = await BuildStrategy().CheckHealthAsync(machine, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(60));
+
+        result.Healthy.ShouldBeFalse();
+        result.Detail.ShouldStartWith("EKS cluster 'prod' was not found in region 'us-east-1' (checked as arn:aws:iam::111122223333:user/ci). The token is signed for that cluster name, so the cluster rejects it. Fix the EKS cluster name or region on the target.", customMessage: result.Detail);
+        result.Detail.ShouldNotContain("secret-key-value");
+    }
+
+    [Fact]
     public async Task ReferencedAccountDeleted_DetailIsTheNamedConfigurationError()
     {
         _accounts.Setup(a => a.GetAccountByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync((DeploymentAccount)null);

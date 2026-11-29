@@ -69,9 +69,11 @@ try {
     function Require-AwsCluster {
         $script:AWS_CLUSTER_NAME = B64D "{{AwsClusterName}}"
         $script:AWS_REGION = B64D "{{AwsRegion}}"
+        $awsRegionNote = B64D "{{AwsRegionNote}}"
         Require-Input $AWS_CLUSTER_NAME "the EKS cluster name is empty. Edit the target and enter the EKS cluster name exactly as 'aws eks list-clusters' shows it."
-        Require-Input $AWS_REGION "the AWS region is empty. Edit the target and enter the region the EKS cluster runs in, for example us-east-1."
+        Require-Input $AWS_REGION "the AWS region is empty and the Cluster URL is not an EKS endpoint it can be read from. Edit the target and enter the region the EKS cluster runs in, for example us-east-1."
         Write-Host "  EKS cluster: $AWS_CLUSTER_NAME (region $AWS_REGION)"
+        if ($awsRegionNote) { Write-Host "  $awsRegionNote" }
     }
 
     function Require-AwsStaticKeys {
@@ -83,6 +85,8 @@ try {
         Require-Input $secretKey "the Secret Access Key of $AUTH_IDENTITY is empty. Edit the AWS account and enter the secret access key."
         $suffix = if ($accessKey.Length -ge 4) { $accessKey.Substring($accessKey.Length - 4) } else { "" }
         Write-Host "  Access key:  ****$suffix"
+        # Static keys must be used alone: an ambient session token or profile would be mixed into the signature.
+        Remove-Item Env:AWS_SESSION_TOKEN, Env:AWS_PROFILE, Env:AWS_DEFAULT_PROFILE -ErrorAction SilentlyContinue
         $env:AWS_ACCESS_KEY_ID = $accessKey
         $env:AWS_SECRET_ACCESS_KEY = $secretKey
     }
@@ -116,8 +120,31 @@ try {
         }
     }
 
+    # Endpoint-level role assumption (applies after any AWS auth method)
+    function Invoke-EndpointRoleAssumption {
+        $awsEpRoleArn = B64D "{{AwsEndpointAssumeRoleArn}}"
+        if ($awsEpRoleArn -eq "") { return }
+        $awsEpSessionDuration = B64D "{{AwsEndpointAssumeRoleSessionDuration}}"
+        $awsEpExternalId = B64D "{{AwsEndpointAssumeRoleExternalId}}"
+        $assumeArgs = @("sts", "assume-role", "--role-arn", $awsEpRoleArn, "--role-session-name", "squid-deploy")
+        if ($awsEpSessionDuration -ne "") { $assumeArgs += @("--duration-seconds", $awsEpSessionDuration) }
+        if ($awsEpExternalId -ne "") { $assumeArgs += @("--external-id", $awsEpExternalId) }
+        Write-Host "Assuming endpoint-level AWS role: $awsEpRoleArn"
+        $assumedJson = & aws @assumeArgs
+        if ($LASTEXITCODE -ne 0) { throw "aws sts assume-role failed for endpoint role" }
+        $assumed = $assumedJson | ConvertFrom-Json
+        $env:AWS_ACCESS_KEY_ID = $assumed.Credentials.AccessKeyId
+        $env:AWS_SECRET_ACCESS_KEY = $assumed.Credentials.SecretAccessKey
+        $env:AWS_SESSION_TOKEN = $assumed.Credentials.SessionToken
+    }
+
+    # The kubeconfig carries the credentials the `aws eks get-token` plugin needs (--exec-env), the
+    # same as KubectlContext.sh, so kubectl authenticates identically in every process that uses it.
     function Set-AwsExecCredentials([string[]]$ExtraArgs = @()) {
+        Invoke-EndpointRoleAssumption
         $execArgs = @("config", "set-credentials", $userName, "--exec-api-version=client.authentication.k8s.io/v1beta1", "--exec-command=aws", "--exec-arg=eks", "--exec-arg=get-token", "--exec-arg=--cluster-name", "--exec-arg=$AWS_CLUSTER_NAME", "--exec-arg=--region", "--exec-arg=$AWS_REGION") + $ExtraArgs
+        if ($env:AWS_ACCESS_KEY_ID) { $execArgs += @("--exec-env=AWS_ACCESS_KEY_ID=$($env:AWS_ACCESS_KEY_ID)", "--exec-env=AWS_SECRET_ACCESS_KEY=$($env:AWS_SECRET_ACCESS_KEY)", "--exec-env=AWS_SESSION_TOKEN=$($env:AWS_SESSION_TOKEN)") }
+        if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $execArgs += @("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)", "--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)") }
         & $kubectlExe @execArgs
         if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
     }
@@ -266,23 +293,6 @@ try {
         default {
             Fail-Connect "the authentication method '$ACCOUNT_TYPE' of $AUTH_IDENTITY cannot be used for a Kubernetes target. Use a Token, Username/Password, Client Certificate, AWS, Azure or Google Cloud account, or the Pod Service Account."
         }
-    }
-
-    # --- Endpoint-level role assumption (applies after any AWS auth method) ---
-    $awsEpRoleArn = B64D "{{AwsEndpointAssumeRoleArn}}"
-    if ($awsEpRoleArn -ne "") {
-        $awsEpSessionDuration = B64D "{{AwsEndpointAssumeRoleSessionDuration}}"
-        $awsEpExternalId = B64D "{{AwsEndpointAssumeRoleExternalId}}"
-        $assumeArgs = @("sts", "assume-role", "--role-arn", $awsEpRoleArn, "--role-session-name", "squid-deploy")
-        if ($awsEpSessionDuration -ne "") { $assumeArgs += @("--duration-seconds", $awsEpSessionDuration) }
-        if ($awsEpExternalId -ne "") { $assumeArgs += @("--external-id", $awsEpExternalId) }
-        Write-Host "Assuming endpoint-level AWS role: $awsEpRoleArn"
-        $assumedJson = & aws @assumeArgs
-        if ($LASTEXITCODE -ne 0) { throw "aws sts assume-role failed for endpoint role" }
-        $assumed = $assumedJson | ConvertFrom-Json
-        $env:AWS_ACCESS_KEY_ID = $assumed.Credentials.AccessKeyId
-        $env:AWS_SECRET_ACCESS_KEY = $assumed.Credentials.SecretAccessKey
-        $env:AWS_SESSION_TOKEN = $assumed.Credentials.SessionToken
     }
 
     # --- Proxy configuration ---

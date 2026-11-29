@@ -42,6 +42,14 @@ public class KubernetesConnectionFailureClassifierTests
         C.Classify(output).ShouldBe("Cannot connect to Kubernetes target 'prod-eks': the token of account 'ops' (id 5, Token) is empty. Edit the account and paste a valid bearer (service account) token.");
     }
 
+    [Fact]
+    public void Classify_ProviderDiagnosis_WinsOverTheKubectlMessage()
+    {
+        var output = new[] { "error: You must be logged in to the server (the server has asked for the client to provide credentials)", "DIAGNOSIS: EKS cluster 'prod' was not found in region 'us-east-1'." };
+
+        C.Classify(output).ShouldBe("EKS cluster 'prod' was not found in region 'us-east-1'.");
+    }
+
     [Theory]
     [InlineData("something unexpected happened")]
     [InlineData("")]
