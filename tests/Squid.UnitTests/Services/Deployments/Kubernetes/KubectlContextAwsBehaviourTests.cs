@@ -27,68 +27,80 @@ public class KubectlContextAwsBehaviourTests
 
     // === Diagnostics: the verdict names the real cause ===
 
-    [Fact]
-    public async Task Rejected_BadKeys_VerdictSaysAwsRejectedTheKeys()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejected_BadKeys_VerdictSaysAwsRejectedTheKeys(bool native)
     {
         if (OperatingSystem.IsWindows()) return;
 
-        using var run = await RunHealthProbeAsync(("STUB_STS_ERROR", "An error occurred (InvalidClientTokenId) when calling the GetCallerIdentity operation: The security token included in the request is invalid."));
+        using var run = await RunHealthProbeAsync(native, ("STUB_STS_ERROR", "An error occurred (InvalidClientTokenId) when calling the GetCallerIdentity operation: The security token included in the request is invalid."));
 
         run.ExitCode.ShouldBe(1, run.Diagnostics());
         Verdict(run).ShouldBe($"DIAGNOSIS: AWS rejected the credentials of {Identity} (An error occurred (InvalidClientTokenId) when calling the GetCallerIdentity operation: The security token included in the request is invalid.). The access key is wrong, inactive or deleted, or the secret key does not belong to it. Fix or rotate the keys.");
-        run.Calls.ShouldNotContain(c => c.StartsWith("aws eks describe-cluster"));
+        run.Calls.ShouldNotContain(c => c.StartsWith("aws eks describe-cluster") || c.Contains("kube-diagnose --query=cluster-endpoint"));
     }
 
-    [Fact]
-    public async Task Rejected_StsUnreachable_SaysCannotVerify_WithoutBlamingTheKeys()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejected_StsUnreachable_SaysCannotVerify_WithoutBlamingTheKeys(bool native)
     {
         if (OperatingSystem.IsWindows()) return;
 
-        using var run = await RunHealthProbeAsync(("STUB_STS_ERROR", "Could not connect to the endpoint URL: \"https://sts.amazonaws.com/\""));
+        using var run = await RunHealthProbeAsync(native, ("STUB_STS_ERROR", "Could not connect to the endpoint URL: \"https://sts.amazonaws.com/\""));
 
         run.ExitCode.ShouldBe(1, run.Diagnostics());
         Verdict(run).ShouldBeNull(run.Diagnostics());
         run.Stderr.ShouldContain("AWS diagnostics: could not verify the credentials with AWS STS: Could not connect to the endpoint URL");
     }
 
-    [Fact]
-    public async Task Rejected_ClusterNotInRegion_VerdictSaysFixNameOrRegion()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejected_ClusterNotInRegion_VerdictSaysFixNameOrRegion(bool native)
     {
         if (OperatingSystem.IsWindows()) return;
 
-        using var run = await RunHealthProbeAsync(("STUB_EKS_ERROR", "An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: prod."));
+        using var run = await RunHealthProbeAsync(native, ("STUB_EKS_ERROR", "An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: prod."));
 
         Verdict(run).ShouldBe("DIAGNOSIS: EKS cluster 'prod' was not found in region 'us-east-1' (checked as arn:aws:iam::111122223333:user/ci). The token is signed for that cluster name, so the cluster rejects it. Fix the EKS cluster name or region on the target.");
     }
 
-    [Fact]
-    public async Task Rejected_ClusterExistsElsewhere_VerdictNamesBothEndpoints()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejected_ClusterExistsElsewhere_VerdictNamesBothEndpoints(bool native)
     {
         if (OperatingSystem.IsWindows()) return;
 
-        using var run = await RunHealthProbeAsync(("STUB_EKS_ENDPOINT", "https://OTHER.gr7.us-east-1.eks.amazonaws.com"));
+        using var run = await RunHealthProbeAsync(native, ("STUB_EKS_ENDPOINT", "https://OTHER.gr7.us-east-1.eks.amazonaws.com"));
 
         Verdict(run).ShouldBe("DIAGNOSIS: EKS cluster 'prod' in 'us-east-1' has endpoint https://OTHER.gr7.us-east-1.eks.amazonaws.com, but the target's Cluster URL is https://k8s.example.com:6443. The token is signed for 'prod', so a different cluster rejects it. Make the cluster name, region and Cluster URL refer to the same cluster.");
     }
 
-    [Fact]
-    public async Task Rejected_IdentityAndClusterFine_VerdictSaysAddAnAccessEntryForTheArn()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejected_IdentityAndClusterFine_VerdictSaysAddAnAccessEntryForTheArn(bool native)
     {
         if (OperatingSystem.IsWindows()) return;
 
-        using var run = await RunHealthProbeAsync();
+        using var run = await RunHealthProbeAsync(native);
 
         run.ExitCode.ShouldBe(1, run.Diagnostics());
         Verdict(run).ShouldBe($"DIAGNOSIS: AWS accepts the credentials of {Identity} (IAM identity arn:aws:iam::111122223333:user/ci) and EKS cluster 'prod' exists in 'us-east-1', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for arn:aws:iam::111122223333:user/ci (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:user/ci, then associate an access policy) or map it in the aws-auth ConfigMap.");
         KubernetesConnectionFailureClassifier.Classify((run.Stdout + "\n" + run.Stderr).Split('\n')).ShouldBe(Verdict(run)["DIAGNOSIS: ".Length..]);
     }
 
-    [Fact]
-    public async Task Rejected_DescribeDenied_AssumedRole_VerdictIsConditional_AndNamesTheRoleArn()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejected_DescribeDenied_AssumedRole_VerdictIsConditional_AndNamesTheRoleArn(bool native)
     {
         if (OperatingSystem.IsWindows()) return;
 
-        using var run = await RunHealthProbeAsync(("STUB_ARN", "arn:aws:sts::111122223333:assumed-role/deployer/squid-deploy"), ("STUB_EKS_ERROR", "An error occurred (AccessDeniedException) when calling the DescribeCluster operation: not authorized"));
+        using var run = await RunHealthProbeAsync(native, ("STUB_ARN", "arn:aws:sts::111122223333:assumed-role/deployer/squid-deploy"), ("STUB_EKS_ERROR", "An error occurred (AccessDeniedException) when calling the DescribeCluster operation: not authorized"));
 
         run.Stderr.ShouldContain("AWS diagnostics: cannot verify the cluster name and region: arn:aws:sts::111122223333:assumed-role/deployer/squid-deploy may not call eks:DescribeCluster (deployments do not need it).");
         Verdict(run).ShouldBe($"DIAGNOSIS: AWS accepts the credentials of {Identity} (IAM identity arn:aws:sts::111122223333:assumed-role/deployer/squid-deploy), but the cluster rejected the token. If the EKS cluster name 'prod' and region 'us-east-1' are right, arn:aws:iam::111122223333:role/deployer is not authorized in the cluster: add an EKS access entry for it (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:role/deployer, then associate an access policy) or map it in the aws-auth ConfigMap.");
@@ -96,15 +108,17 @@ public class KubectlContextAwsBehaviourTests
 
     // === Diagnostics never change a run's outcome ===
 
-    [Fact]
-    public async Task Success_RunsNoDiagnostics()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Success_RunsNoDiagnostics(bool native)
     {
         if (OperatingSystem.IsWindows()) return;
 
-        using var run = await RunHealthProbeAsync(apiError: null);
+        using var run = await RunHealthProbeAsync(native, apiError: null);
 
         run.ExitCode.ShouldBe(0, run.Diagnostics());
-        run.Calls.ShouldNotContain(c => c.StartsWith("aws sts get-caller-identity"));
+        run.Calls.ShouldNotContain(c => c.StartsWith("aws sts get-caller-identity") || c.Contains("kube-diagnose"));
     }
 
     [Fact]
@@ -255,23 +269,39 @@ public class KubectlContextAwsBehaviourTests
     [InlineData("\"--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)\", \"--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)\"")]
     [InlineData("function Set-AwsExecCredentials([string[]]$ExtraArgs = @()) {\n        Invoke-EndpointRoleAssumption")]
     [InlineData("if ($awsRegionNote) { Write-Host \"  $awsRegionNote\" }")]
+    // squid-calamari as the token plugin (KubectlContextNativeEksTokenTests runs the bash side for real).
+    [InlineData("$kubeCredentialPlugin = B64D \"{{KubeCredentialPlugin}}\"")]
+    [InlineData("$awsPluginArgs = @(\"--provider=aws-eks\", \"--cluster-name=$AWS_CLUSTER_NAME\", \"--region=$AWS_REGION\") + $script:awsRoleChain")]
+    [InlineData("$execCommand = @(\"--exec-command=$kubeCredentialPlugin\", \"--exec-arg=kube-credential\") + @($awsPluginArgs | ForEach-Object { \"--exec-arg=$_\" })")]
+    [InlineData("$execCommand = @(\"--exec-command=aws\", \"--exec-arg=eks\", \"--exec-arg=get-token\", \"--exec-arg=--cluster-name\", \"--exec-arg=$AWS_CLUSTER_NAME\", \"--exec-arg=--region\", \"--exec-arg=$AWS_REGION\") + $ExtraArgs")]
+    [InlineData("$script:awsRoleChain += \"--assume-role-arn=$RoleArn\"\n            if ($Duration -ne \"\") { $script:awsRoleChain += \"--assume-role-duration-seconds=$Duration\" }")]
+    [InlineData("$externalIdVar = \"SQUID_AWS_EXTERNAL_ID_$($script:awsRoleSecretVars.Count + 1)\"")]
+    [InlineData("$script:awsRoleChain += \"--assume-role-external-id-env=$externalIdVar\"")]
+    [InlineData("foreach ($var in $script:awsRoleSecretVars) { $execArgs += \"--exec-env=$var=$((Get-Item -Path \"Env:$var\").Value)\" }")]
+    [InlineData("Invoke-AwsRoleAssumption $awsRoleArn $awsSessionDuration $awsExternalId \"aws sts assume-role failed\"")]
+    [InlineData("Invoke-AwsRoleAssumption $awsEpRoleArn $awsEpSessionDuration $awsEpExternalId \"aws sts assume-role failed for endpoint role\"")]
     public void PowerShellTemplate_MirrorsTheBashAwsCredentialHandling(string statement)
     {
         Squid.Core.Services.Common.UtilService.GetEmbeddedScriptContent("KubectlContext.ps1").Replace("\r\n", "\n").ShouldContain(statement, customMessage: "drift detected — KubectlContext.ps1 must handle AWS credentials like KubectlContext.sh");
     }
 
-    private static async Task<KubectlContextScriptHarness> RunHealthProbeAsync(params (string Key, string Value)[] stubs) => await RunHealthProbeAsync(Unauthorized, stubs);
+    private static async Task<KubectlContextScriptHarness> RunHealthProbeAsync(bool native, params (string Key, string Value)[] stubs) => await RunHealthProbeAsync(native, Unauthorized, stubs);
 
-    private static async Task<KubectlContextScriptHarness> RunHealthProbeAsync(string apiError, params (string Key, string Value)[] stubs)
+    /// <param name="native">The server ships squid-calamari: it signs the token and answers the diagnostics, and no AWS CLI is installed.</param>
+    private static async Task<KubectlContextScriptHarness> RunHealthProbeAsync(bool native, string apiError, params (string Key, string Value)[] stubs)
     {
         var run = new KubectlContextScriptHarness();
+        var plugin = native ? run.InstallStubCredentialPlugin() : null;
 
+        if (native) run.HideTool("aws");
         if (apiError != null) run.SetEnv("STUB_API_ERROR", apiError);
 
         foreach (var (key, value) in stubs)
             run.SetEnv(key, value);
 
-        await run.RunAsync(Render(Template.Context, StaticKeys(), KubernetesApiHealthCheckStrategy.HealthCheckScript));
+        await run.RunAsync(Render(Template.Context, StaticKeys(), KubernetesApiHealthCheckStrategy.HealthCheckScript, plugin));
+
+        if (native) run.Calls.ShouldNotContain(c => c.StartsWith("aws "), run.Diagnostics());
 
         return run;
     }

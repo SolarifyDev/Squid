@@ -132,31 +132,64 @@ try {
         }
     }
 
-    # Endpoint-level role assumption (applies after any AWS auth method)
-    function Invoke-EndpointRoleAssumption {
-        $awsEpRoleArn = B64D "{{AwsEndpointAssumeRoleArn}}"
-        if ($awsEpRoleArn -eq "") { return }
-        $awsEpSessionDuration = B64D "{{AwsEndpointAssumeRoleSessionDuration}}"
-        $awsEpExternalId = B64D "{{AwsEndpointAssumeRoleExternalId}}"
-        $assumeArgs = @("sts", "assume-role", "--role-arn", $awsEpRoleArn, "--role-session-name", "squid-deploy")
-        if ($awsEpSessionDuration -ne "") { $assumeArgs += @("--duration-seconds", $awsEpSessionDuration) }
-        if ($awsEpExternalId -ne "") { $assumeArgs += @("--external-id", $awsEpExternalId) }
-        Write-Host "Assuming endpoint-level AWS role: $awsEpRoleArn"
+    # EKS tokens: when the server ships squid-calamari and it can sign for this account and region, kubectl runs it
+    # as the credential plugin (it signs the token itself, no AWS CLI needed); otherwise `aws eks get-token`, as before.
+    $kubeCredentialPlugin = B64D "{{KubeCredentialPlugin}}"
+    $script:awsRoleChain = @()
+    $script:awsRoleSecretVars = @()
+
+    # Assume an IAM role with the current credentials. squid-calamari assumes it every time it signs a token, so the
+    # token never outlives the role session; the AWS CLI path assumes it once here and exports the session credentials.
+    function Invoke-AwsRoleAssumption([string]$RoleArn, [string]$Duration, [string]$ExternalId, [string]$Failure) {
+        if ($kubeCredentialPlugin) {
+            $script:awsRoleChain += "--assume-role-arn=$RoleArn"
+            if ($Duration -ne "") { $script:awsRoleChain += "--assume-role-duration-seconds=$Duration" }
+            # The external id is a secret: the argument names the variable that carries it.
+            if ($ExternalId -ne "") {
+                $externalIdVar = "SQUID_AWS_EXTERNAL_ID_$($script:awsRoleSecretVars.Count + 1)"
+                Set-Item -Path "Env:$externalIdVar" -Value $ExternalId
+                $script:awsRoleSecretVars += $externalIdVar
+                $script:awsRoleChain += "--assume-role-external-id-env=$externalIdVar"
+            }
+            return
+        }
+        $assumeArgs = @("sts", "assume-role", "--role-arn", $RoleArn, "--role-session-name", "squid-deploy")
+        if ($Duration -ne "") { $assumeArgs += @("--duration-seconds", $Duration) }
+        if ($ExternalId -ne "") { $assumeArgs += @("--external-id", $ExternalId) }
         $assumedJson = & aws @assumeArgs
-        if ($LASTEXITCODE -ne 0) { throw "aws sts assume-role failed for endpoint role" }
+        if ($LASTEXITCODE -ne 0) { throw $Failure }
         $assumed = $assumedJson | ConvertFrom-Json
         $env:AWS_ACCESS_KEY_ID = $assumed.Credentials.AccessKeyId
         $env:AWS_SECRET_ACCESS_KEY = $assumed.Credentials.SecretAccessKey
         $env:AWS_SESSION_TOKEN = $assumed.Credentials.SessionToken
     }
 
-    # The kubeconfig carries the credentials the `aws eks get-token` plugin needs (--exec-env), the
-    # same as KubectlContext.sh, so kubectl authenticates identically in every process that uses it.
+    # Endpoint-level role assumption (applies after any AWS auth method)
+    function Invoke-EndpointRoleAssumption {
+        $awsEpRoleArn = B64D "{{AwsEndpointAssumeRoleArn}}"
+        if ($awsEpRoleArn -eq "") { return }
+        $awsEpSessionDuration = B64D "{{AwsEndpointAssumeRoleSessionDuration}}"
+        $awsEpExternalId = B64D "{{AwsEndpointAssumeRoleExternalId}}"
+        Write-Host "Assuming endpoint-level AWS role: $awsEpRoleArn"
+        Invoke-AwsRoleAssumption $awsEpRoleArn $awsEpSessionDuration $awsEpExternalId "aws sts assume-role failed for endpoint role"
+    }
+
+    # The kubeconfig carries the credentials the token plugin needs (--exec-env), the same as KubectlContext.sh,
+    # so kubectl authenticates identically in every process that uses it. Secrets go only there: the plugin's
+    # arguments are names, regions and ARNs. Extra arguments are for `aws eks get-token`.
     function Set-AwsExecCredentials([string[]]$ExtraArgs = @()) {
         Invoke-EndpointRoleAssumption
-        $execArgs = @("config", "set-credentials", $userName, "--exec-api-version=client.authentication.k8s.io/v1beta1", "--exec-command=aws", "--exec-arg=eks", "--exec-arg=get-token", "--exec-arg=--cluster-name", "--exec-arg=$AWS_CLUSTER_NAME", "--exec-arg=--region", "--exec-arg=$AWS_REGION") + $ExtraArgs
+        if ($kubeCredentialPlugin) {
+            $awsPluginArgs = @("--provider=aws-eks", "--cluster-name=$AWS_CLUSTER_NAME", "--region=$AWS_REGION") + $script:awsRoleChain
+            $execCommand = @("--exec-command=$kubeCredentialPlugin", "--exec-arg=kube-credential") + @($awsPluginArgs | ForEach-Object { "--exec-arg=$_" })
+            Write-Host "  EKS token:   signed by Squid ($kubeCredentialPlugin kube-credential)"
+        } else {
+            $execCommand = @("--exec-command=aws", "--exec-arg=eks", "--exec-arg=get-token", "--exec-arg=--cluster-name", "--exec-arg=$AWS_CLUSTER_NAME", "--exec-arg=--region", "--exec-arg=$AWS_REGION") + $ExtraArgs
+        }
+        $execArgs = @("config", "set-credentials", $userName, "--exec-api-version=client.authentication.k8s.io/v1beta1") + $execCommand
         if ($env:AWS_ACCESS_KEY_ID) { $execArgs += @("--exec-env=AWS_ACCESS_KEY_ID=$($env:AWS_ACCESS_KEY_ID)", "--exec-env=AWS_SECRET_ACCESS_KEY=$($env:AWS_SECRET_ACCESS_KEY)", "--exec-env=AWS_SESSION_TOKEN=$($env:AWS_SESSION_TOKEN)") }
         if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $execArgs += @("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)", "--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)") }
+        foreach ($var in $script:awsRoleSecretVars) { $execArgs += "--exec-env=$var=$((Get-Item -Path "Env:$var").Value)" }
         & $kubectlExe @execArgs
         if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
     }
@@ -205,15 +238,7 @@ try {
             $awsSessionDuration = B64D "{{AwsAssumeRoleSessionDuration}}"
             $awsExternalId = B64D "{{AwsAssumeRoleExternalId}}"
             Require-AwsStaticKeys
-            $assumeArgs = @("sts", "assume-role", "--role-arn", $awsRoleArn, "--role-session-name", "squid-deploy")
-            if ($awsSessionDuration -ne "") { $assumeArgs += @("--duration-seconds", $awsSessionDuration) }
-            if ($awsExternalId -ne "") { $assumeArgs += @("--external-id", $awsExternalId) }
-            $assumedJson = & aws @assumeArgs
-            if ($LASTEXITCODE -ne 0) { throw "aws sts assume-role failed" }
-            $assumed = $assumedJson | ConvertFrom-Json
-            $env:AWS_ACCESS_KEY_ID = $assumed.Credentials.AccessKeyId
-            $env:AWS_SECRET_ACCESS_KEY = $assumed.Credentials.SecretAccessKey
-            $env:AWS_SESSION_TOKEN = $assumed.Credentials.SessionToken
+            Invoke-AwsRoleAssumption $awsRoleArn $awsSessionDuration $awsExternalId "aws sts assume-role failed"
             Set-AwsExecCredentials
         }
         "AmazonWebServicesOidcAccount" {

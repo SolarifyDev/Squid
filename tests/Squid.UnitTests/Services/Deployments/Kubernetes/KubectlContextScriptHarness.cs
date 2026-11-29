@@ -79,8 +79,26 @@ public sealed class KubectlContextScriptHarness : IDisposable
         exit 0
         """;
 
+    // squid-calamari as the token plugin: answers kube-diagnose from the same STUB_* variables as the aws stub, with the
+    // AWS CLI's error lines (what the real kube-diagnose prints is pinned in Squid.Calamari.Tests), and records the
+    // credential variables it was given.
+    private const string StubCredentialPlugin = """
+        #!/bin/bash
+        echo "squid-calamari $*" >> "$STUB_LOG"
+        echo "squid-calamari-env AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-<unset>} AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-<unset>} AWS_ROLE_ARN=${AWS_ROLE_ARN:-<unset>}" >> "$STUB_LOG"
+        case "$1 $2" in
+          "kube-diagnose --query=caller-arn")
+            if [ -n "${STUB_STS_ERROR:-}" ]; then echo "$STUB_STS_ERROR" >&2; exit 1; fi
+            echo "${STUB_ARN:-arn:aws:iam::111122223333:user/ci}" ;;
+          "kube-diagnose --query=cluster-endpoint")
+            if [ -n "${STUB_EKS_ERROR:-}" ]; then echo "$STUB_EKS_ERROR" >&2; exit 1; fi
+            echo "${STUB_EKS_ENDPOINT:-https://k8s.example.com:6443}" ;;
+        esac
+        exit 0
+        """;
+
     // System tools the templates and stubs use; linked into an isolated bin so a test can hide a CLI.
-    private static readonly string[] SystemTools = { "base64", "mktemp", "rm", "cat", "python3", "sed", "tr", "grep", "basename", "head", "tail", "env", "mkdir", "printf" };
+    private static readonly string[] SystemTools = { "base64", "mktemp", "rm", "cat", "python3", "sed", "tr", "grep", "basename", "head", "tail", "env", "mkdir", "printf", "cp" };
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"squid-kctx-{Guid.NewGuid():N}");
     private readonly Dictionary<string, string> _env;
@@ -107,6 +125,16 @@ public sealed class KubectlContextScriptHarness : IDisposable
         var real = FindOnHostPath("kubectl") ?? throw new InvalidOperationException("these tests need a real kubectl on PATH to write kubeconfigs (only `kubectl config` runs; no cluster is contacted)");
 
         _env["STUB_REAL_KUBECTL"] = real;
+    }
+
+    /// <summary>Every kubectl call runs the host's real kubectl (no stub, no call log), e.g. against a local API server.</summary>
+    public void UseRealKubectl()
+    {
+        var real = FindOnHostPath("kubectl") ?? throw new InvalidOperationException("these tests need a real kubectl on PATH");
+        var stub = Path.Combine(_dir, "kubectl");
+
+        File.Delete(stub);
+        File.CreateSymbolicLink(stub, real);
     }
 
     /// <summary>Removes a CLI: PATH becomes the stubs plus an isolated bin of basic system tools, so a host install cannot leak in.</summary>
@@ -145,9 +173,18 @@ public sealed class KubectlContextScriptHarness : IDisposable
     /// <summary>PATH (stubs first), the call log and every stub knob — for running the script through another process runner.</summary>
     public IReadOnlyDictionary<string, string> StubEnvironment => _env;
 
-    public static string Render(Template template, ScriptContext context, string userScript = "echo USER-SCRIPT-RAN")
+    /// <summary>A stub squid-calamari in the stub directory, for the builder to hand the script as the token plugin.</summary>
+    public string InstallStubCredentialPlugin()
     {
-        var builder = new KubernetesApiContextScriptBuilder();
+        WriteExecutable("squid-calamari", StubCredentialPlugin);
+
+        return Path.Combine(_dir, "squid-calamari");
+    }
+
+    /// <param name="credentialPlugin">The squid-calamari the server ships, or null (the default) for a server without one.</param>
+    public static string Render(Template template, ScriptContext context, string userScript = "echo USER-SCRIPT-RAN", string credentialPlugin = null)
+    {
+        var builder = new KubernetesApiContextScriptBuilder(credentialPlugin);
 
         return template == Template.Context ? builder.WrapWithContext(userScript, context) : builder.BuildSetupScript(context);
     }

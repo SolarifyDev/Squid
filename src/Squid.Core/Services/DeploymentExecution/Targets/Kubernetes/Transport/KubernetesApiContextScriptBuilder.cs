@@ -18,6 +18,16 @@ public interface IKubernetesApiContextScriptBuilder : IScopedDependency
 
 public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuilder
 {
+    private readonly string _credentialPlugin;
+
+    public KubernetesApiContextScriptBuilder() : this(KubernetesApiCredentialPlugin.FindBundled()) { }
+
+    /// <param name="credentialPlugin">The squid-calamari kubectl can run as its credential plugin, or null when the server has none.</param>
+    internal KubernetesApiContextScriptBuilder(string credentialPlugin)
+    {
+        _credentialPlugin = credentialPlugin;
+    }
+
     public string WrapWithContext(string userScript, ScriptContext context, string customKubectlPath = null)
     {
         var syntax = context?.Syntax ?? Message.Models.Deployments.Execution.ScriptSyntax.Bash;
@@ -25,7 +35,7 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
         var templateName = isBash ? "KubectlContext.sh" : "KubectlContext.ps1";
         var template = UtilService.GetEmbeddedScriptContent(templateName);
 
-        var populated = PopulateTemplate(template, context, customKubectlPath);
+        var populated = PopulateTemplate(template, context, customKubectlPath, _credentialPlugin);
 
         return populated.Replace("{{UserScript}}", userScript ?? string.Empty, StringComparison.Ordinal);
     }
@@ -34,10 +44,10 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
     {
         var template = UtilService.GetEmbeddedScriptContent("KubectlContextSetup.sh");
 
-        return PopulateTemplate(template, context, customKubectlPath);
+        return PopulateTemplate(template, context, customKubectlPath, _credentialPlugin);
     }
 
-    private static string PopulateTemplate(string template, ScriptContext context, string customKubectlPath)
+    private static string PopulateTemplate(string template, ScriptContext context, string customKubectlPath, string credentialPlugin)
     {
         var endpoint = EndpointVariableFactory.TryDeserialize<KubernetesApiEndpointDto>(context?.Endpoint?.EndpointJson);
 
@@ -108,6 +118,7 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
             .Replace("{{AwsEndpointAssumeRoleArn}}", B64(awsEks?.AssumeRoleArn), StringComparison.Ordinal)
             .Replace("{{AwsEndpointAssumeRoleSessionDuration}}", B64(awsEks?.AssumeRoleSessionDuration), StringComparison.Ordinal)
             .Replace("{{AwsEndpointAssumeRoleExternalId}}", B64(awsEks?.AssumeRoleExternalId), StringComparison.Ordinal)
+            .Replace("{{KubeCredentialPlugin}}", B64(KubernetesApiCredentialPlugin.ForAws(authMethod, awsRegion.Region, credentialPlugin)), StringComparison.Ordinal)
             // Azure
             .Replace("{{AzureClientId}}", B64(azureCreds?.ClientId ?? azureOidcCreds?.ClientId), StringComparison.Ordinal)
             .Replace("{{AzureTenantId}}", B64(azureCreds?.TenantId ?? azureOidcCreds?.TenantId), StringComparison.Ordinal)
