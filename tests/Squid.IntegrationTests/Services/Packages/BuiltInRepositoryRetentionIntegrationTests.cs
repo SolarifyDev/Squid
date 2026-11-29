@@ -445,6 +445,29 @@ public class BuiltInRepositoryRetentionIntegrationTests : TestBase, IDisposable
         (await GetRetentionAsync(setup)).LastRunDate.ShouldBeNull("a feed that keeps forever is not run at all");
     }
 
+    // The highest version is an ephemeral upload whose file went after its deployment (its release keeps the row); the older kept version is the newest one a new
+    // release can still deploy, and retention must not take it.
+    [Fact]
+    public async Task Run_WhenTheHighestVersionsFileWasRemoved_KeepsTheHighestStoredVersion()
+    {
+        var setup = await SetUpAsync();
+        var project = await InsertProjectAsync(setup.SpaceId, "Web Shop");
+
+        await PushAsync(setup, "Acme.Web", "1.0.0", daysOld: 100);
+        await PushAsync(setup, "Acme.Web", "2.0.0", daysOld: 100);
+        await PushAsync(setup, "Acme.Web", "3.0.0", daysOld: 100);
+        await SelectAsync(setup, await InsertReleaseAsync(setup.SpaceId, project, "9.0.0"), "Acme.Web", "3.0.0");
+        await Run<IRepository>(r => r.Database.ExecuteSqlInterpolatedAsync($"UPDATE builtin_package SET delete_after_deploy = true, blob_deleted_date = now() WHERE feed_id = {setup.FeedId} AND version = '3.0.0'"));
+        await SetRetentionAsync(setup, keepForever: false, days: 30);
+
+        var preview = await Run<IBuiltInRetentionService, PreviewBuiltInRepositoryRetentionResponseData>(s => s.PreviewAsync(setup.SpaceId, 30, CancellationToken.None));
+
+        await EnforceAsync();
+
+        preview.VersionCount.ShouldBe(1, "only 1.0.0: 3.0.0 is selected and highest, 2.0.0 is the highest version that still holds its file");
+        (await VersionsOfAsync(setup, "Acme.Web")).ShouldBe(["2.0.0", "3.0.0"]);
+    }
+
     [Fact]
     public async Task Run_DeletesWhatThePreviewPromised_AndNothingElse()
     {

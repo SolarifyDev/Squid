@@ -8,9 +8,9 @@ public class BuiltInRetentionRuleTests
 {
     private static readonly DateTimeOffset Now = new(2026, 6, 30, 12, 0, 0, TimeSpan.Zero);
 
-    private static BuiltInVersionRow Row(int id, string package, string version, int daysOld, bool inUse = false, long size = 100)
+    private static BuiltInVersionRow Row(int id, string package, string version, int daysOld, bool inUse = false, long size = 100, bool fileRemoved = false)
     {
-        return new BuiltInVersionRow { Id = id, PackageId = package, Version = version, PublishedDate = Now.AddDays(-daysOld), SizeBytes = size, InUse = inUse };
+        return new BuiltInVersionRow { Id = id, PackageId = package, Version = version, PublishedDate = Now.AddDays(-daysOld), SizeBytes = size, InUse = inUse, FileRemoved = fileRemoved };
     }
 
     private static List<int> Expired(int days, params BuiltInVersionRow[] rows)
@@ -134,6 +134,24 @@ public class BuiltInRetentionRuleTests
     public void SelectExpired_WhenTheHighestIsInUse_TheOthersAreStillJudgedOnTheirOwn()
     {
         var expired = Expired(30, Row(1, "A", "3.0.0", 100, inUse: true), Row(2, "A", "2.0.0", 100), Row(3, "A", "1.0.0", 100));
+
+        expired.ShouldBe([2, 3]);
+    }
+
+    // An ephemeral version whose file was removed after its deployments can be the highest, but it can no longer be deployed (the version list leaves it out).
+    // The newest version that still holds its file is then what keeps the package deployable, and it is kept too.
+    [Fact]
+    public void SelectExpired_WhenTheHighestHasNoFile_TheHighestStoredVersionIsKeptToo()
+    {
+        var expired = Expired(30, Row(1, "A", "3.0.0", 100, inUse: true, fileRemoved: true), Row(2, "A", "2.0.0", 100), Row(3, "A", "1.0.0", 100));
+
+        expired.ShouldBe([3]);
+    }
+
+    [Fact]
+    public void SelectExpired_WhenOnlyTheHighestHasAFile_NothingExtraIsKept()
+    {
+        var expired = Expired(30, Row(1, "A", "3.0.0", 100), Row(2, "A", "2.0.0", 100, fileRemoved: true), Row(3, "A", "1.0.0", 100));
 
         expired.ShouldBe([2, 3]);
     }
