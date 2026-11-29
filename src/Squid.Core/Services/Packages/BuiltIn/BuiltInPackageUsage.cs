@@ -19,12 +19,20 @@ internal static class ReleaseSelectionSql
     /// </summary>
     public static string Selects(string feedId, string packageId, string version)
     {
+        return $"EXISTS (SELECT 1 FROM release_selected_package r WHERE {Matches("r", feedId, packageId, version)})";
+    }
+
+    /// <summary>
+    /// The condition itself, for a query that needs the selecting rows and not only whether there are any (which releases use a version): true for the
+    /// <c>release_selected_package</c> row aliased <paramref name="selection"/> when it selects the version. <see cref="Selects"/> is this inside an EXISTS, so the two
+    /// cannot disagree.
+    /// </summary>
+    public static string Matches(string selection, string feedId, string packageId, string version)
+    {
         return $"""
-            EXISTS (
-                SELECT 1 FROM release_selected_package r
-                WHERE r.feed_id = {feedId} AND r.version = {version}
-                  AND (lower(r.package_reference_name) = lower({packageId})
-                       OR NOT EXISTS (SELECT 1 FROM builtin_package n WHERE n.feed_id = r.feed_id AND lower(n.package_id) = lower(r.package_reference_name))))
+            {selection}.feed_id = {feedId} AND {selection}.version = {version}
+              AND (lower({selection}.package_reference_name) = lower({packageId})
+                   OR NOT EXISTS (SELECT 1 FROM builtin_package n WHERE n.feed_id = {selection}.feed_id AND lower(n.package_id) = lower({selection}.package_reference_name)))
             """;
     }
 }

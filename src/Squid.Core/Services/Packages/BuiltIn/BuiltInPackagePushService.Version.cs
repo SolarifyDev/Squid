@@ -31,8 +31,7 @@ internal sealed partial class BuiltInPackagePushService
             try
             {
                 await EnsureVersionWritableAsync(ct);
-                await WriteBlobAsync(ct);
-                await RecordVersionAsync(ct);
+                await WriteBlobAndRecordVersionAsync(ct);
 
                 return;
             }

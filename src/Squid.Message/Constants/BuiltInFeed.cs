@@ -9,6 +9,15 @@ public static class BuiltInFeed
     /// <summary>Feed property naming the package store new pushes go to. Empty or absent means the default store.</summary>
     public const string StoreIdProperty = "StoreId";
 
+    /// <summary>The fewest days a retention setting may keep a version.</summary>
+    public const int MinRetentionDays = 1;
+
+    /// <summary>The most days a retention setting may keep a version: ten years.</summary>
+    public const int MaxRetentionDays = 3650;
+
+    /// <summary>The most packages one page of the package list returns.</summary>
+    public const int MaxPackagePageSize = 100;
+
     /// <summary>The largest package a push accepts: 2 GiB.</summary>
     public const long MaxPackageSizeBytes = 2L * 1024 * 1024 * 1024;
 

@@ -1,4 +1,5 @@
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
+using Squid.Core.Services.Packages.BuiltIn.Retention;
 using Squid.Message.Commands.Deployments.ExternalFeed;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
@@ -61,9 +62,13 @@ public class ExternalFeedService(IMapper mapper, IExternalFeedDataProvider exter
 
         // Keep existing password when update request doesn't provide a new one.
         var existingPassword = entity.Password;
-        
+        var existingProperties = entity.Properties;
+
         mapper.Map(command, entity);
-        
+
+        // What only the built-in feed's retention endpoints write is not the edit form's to drop.
+        if (BuiltInFeed.IsBuiltIn(entity.FeedType)) entity.Properties = BuiltInRetentionProperties.Preserve(existingProperties, entity.Properties);
+
         if (string.IsNullOrWhiteSpace(command.PasswordNewValue)) entity.Password = existingPassword;
 
         // The built-in feed has no URI and the column cannot be null.

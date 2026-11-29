@@ -175,9 +175,13 @@ internal sealed class InMemoryBlobStore : IPackageBlobStore
 
     public string Kind => "Memory";
 
+    /// <summary>Runs on every write, so a test can see what was going on around it.</summary>
+    public Action OnPut { get; set; }
+
     public Task PutAsync(string key, Stream content, CancellationToken ct)
     {
         Puts++;
+        OnPut?.Invoke();
 
         using var copy = new MemoryStream();
 
@@ -270,6 +274,29 @@ internal sealed class SpyAssigner(IPackageVersionAssigner inner) : IPackageVersi
     public Task<string> PreviewAsync(string template, VersionTokenContext sample, CancellationToken ct) => inner.PreviewAsync(template, sample, ct);
 }
 
+/// <summary>Runs the work straight away, remembering which files were locked and whether the work ran while the lock was held.</summary>
+internal sealed class RecordingBlobLock : IBuiltInBlobLock
+{
+    public List<(int StoreId, string BlobKey)> Locked { get; } = new();
+
+    public bool Held { get; private set; }
+
+    public async Task RunAsync(int storeId, string blobKey, Func<Task> work, CancellationToken ct)
+    {
+        Locked.Add((storeId, blobKey));
+        Held = true;
+
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            Held = false;
+        }
+    }
+}
+
 /// <summary>Everything a push needs, in memory, wired the way the container wires it.</summary>
 internal sealed class PushHarness
 {
@@ -282,6 +309,8 @@ internal sealed class PushHarness
     public InMemoryBlobStore Blobs { get; } = new();
 
     public FakeBlobStoreRegistry Registry { get; }
+
+    public RecordingBlobLock BlobLock { get; } = new();
 
     public FakeUsage Usage { get; } = new();
 
@@ -306,7 +335,7 @@ internal sealed class PushHarness
 
     public BuiltInPackagePushService Service(Squid.Core.Services.Identity.ICurrentUser user = null)
     {
-        return new BuiltInPackagePushService(new BuiltInPackageCatalog(new FakeFeedLocator(Feed), Packages), new BuiltInUploadAcceptor(new BuiltInArchiveVerifier(new PackageInspectionService(Inspectors))), new BuiltInVersionResolver(Assigner, Rules), new BuiltInBlobWriter(Stores, Registry), new BuiltInPackageRecorder(Packages, Usage, user, TimeProvider.System));
+        return new BuiltInPackagePushService(new BuiltInPackageCatalog(new FakeFeedLocator(Feed), Packages), new BuiltInUploadAcceptor(new BuiltInArchiveVerifier(new PackageInspectionService(Inspectors))), new BuiltInVersionResolver(Assigner, Rules), new BuiltInBlobWriter(Stores, Registry), new BuiltInPackageRecorder(Packages, Usage, user, TimeProvider.System), BlobLock);
     }
 
     public static Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand Push(byte[] bytes, string fileName = "Acme.Web.1.0.0.zip", string packageId = null, string version = null, bool replace = false)
