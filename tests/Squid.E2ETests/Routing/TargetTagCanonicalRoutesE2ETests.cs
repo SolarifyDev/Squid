@@ -5,10 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Shouldly;
-using Squid.Core.Persistence.Entities.Account;
-using Squid.Core.Services.Authorization;
 using Squid.Core.Services.DataSeeding;
-using Squid.Core.Services.Teams;
 using Squid.E2ETests.Infrastructure;
 using Xunit;
 
@@ -26,7 +23,7 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
 {
     private const int SpaceId = 1;
     private const string DeprecationSince20261129 = "@1795910400";
-    private const string SuccessorLink = "</api/target-tags>; rel=\"successor-version\"";
+    private const string SuccessorLink = "</api/v2/target-tags>; rel=\"successor-version\"";
 
     private readonly ApiHostE2EFixture<TargetTagCanonicalRoutesE2ETests> _fixture;
 
@@ -40,8 +37,8 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
 
     public async Task InitializeAsync()
     {
-        _ownerJwt = await CreateUserWithRoleAsync(BuiltInRoles.SpaceOwner);
-        _viewerJwt = await CreateUserWithRoleAsync(BuiltInRoles.ProjectViewer);
+        _ownerJwt = await RoutingTestUsers.CreateWithRoleAsync(_fixture, BuiltInRoles.SpaceOwner, SpaceId);
+        _viewerJwt = await RoutingTestUsers.CreateWithRoleAsync(_fixture, BuiltInRoles.ProjectViewer, SpaceId);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -53,7 +50,7 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
         var canonicalName = UniqueName();
 
         var legacy = await SendAsync(_ownerJwt, HttpMethod.Post, "/api/target-tags/create", new { name = legacyName });
-        var canonical = await SendAsync(_ownerJwt, HttpMethod.Post, "/api/target-tags", new { name = canonicalName });
+        var canonical = await SendAsync(_ownerJwt, HttpMethod.Post, "/api/v2/target-tags", new { name = canonicalName });
 
         legacy.Status.ShouldBe(HttpStatusCode.OK);
         canonical.Status.ShouldBe(HttpStatusCode.OK);
@@ -64,7 +61,7 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
 
     [Theory]
     [InlineData("/api/target-tags/create", HttpStatusCode.OK)]
-    [InlineData("/api/target-tags", HttpStatusCode.InternalServerError)]
+    [InlineData("/api/v2/target-tags", HttpStatusCode.InternalServerError)]
     public async Task UnhandledError_LegacyAnswersHttp200_CanonicalAnswersHttp500_WithTheEnvelopeCode500(string path, HttpStatusCode expectedStatus)
     {
         var name = UniqueName();
@@ -81,7 +78,7 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
     public async Task Delete_LegacyAndCanonical_ReturnTheSameEnvelope_WithHttp200()
     {
         var legacy = await SendAsync(_ownerJwt, HttpMethod.Post, "/api/target-tags/delete", new { ids = new[] { 987654 } });
-        var canonical = await SendAsync(_ownerJwt, HttpMethod.Delete, "/api/target-tags/987654");
+        var canonical = await SendAsync(_ownerJwt, HttpMethod.Delete, "/api/v2/target-tags/987654");
 
         legacy.Status.ShouldBe(HttpStatusCode.OK);
         canonical.Status.ShouldBe(HttpStatusCode.OK);
@@ -96,8 +93,8 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
         await CreateAsync(UniqueName());
 
         var legacy = await SendAsync(_ownerJwt, HttpMethod.Get, "/api/target-tags/list");
-        var canonical = await SendAsync(_ownerJwt, HttpMethod.Get, $"/api/target-tags?take={Squid.Message.Requests.PagedRequest.MaxTake}");
-        var page = await SendAsync(_ownerJwt, HttpMethod.Get, "/api/target-tags?skip=1&take=1");
+        var canonical = await SendAsync(_ownerJwt, HttpMethod.Get, $"/api/v2/target-tags?take={Squid.Message.Requests.PagedRequest.MaxTake}");
+        var page = await SendAsync(_ownerJwt, HttpMethod.Get, "/api/v2/target-tags?skip=1&take=1");
 
         legacy.Body["data"]!.AsObject().Select(p => p.Key).ShouldBe(["targetTags"]);
         canonical.Body["data"]!["items"]!.ToJsonString().ShouldBe(legacy.Body["data"]!["targetTags"]!.ToJsonString());
@@ -106,8 +103,8 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
     }
 
     [Theory]
-    [InlineData("POST", "/api/target-tags/create", "POST", "/api/target-tags", true)]
-    [InlineData("POST", "/api/target-tags/delete", "DELETE", "/api/target-tags/1", false)]
+    [InlineData("POST", "/api/target-tags/create", "POST", "/api/v2/target-tags", true)]
+    [InlineData("POST", "/api/target-tags/delete", "DELETE", "/api/v2/target-tags/1", false)]
     public async Task PermissionDenied_LegacyAnswersHttp200_CanonicalAnswersHttp403_WithTheSameEnvelope(string legacyMethod, string legacyPath, string canonicalMethod, string canonicalPath, bool isCreate)
     {
         object body = isCreate ? new { name = UniqueName() } : new { ids = new[] { 1 } };
@@ -128,7 +125,7 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
     [InlineData("skip=-1")]
     public async Task InvalidPaging_CanonicalAnswersHttp400_LegacyListIgnoresPaging(string query)
     {
-        var canonical = await SendAsync(_ownerJwt, HttpMethod.Get, $"/api/target-tags?{query}");
+        var canonical = await SendAsync(_ownerJwt, HttpMethod.Get, $"/api/v2/target-tags?{query}");
         var legacy = await SendAsync(_ownerJwt, HttpMethod.Get, $"/api/target-tags/list?{query}");
 
         canonical.Status.ShouldBe(HttpStatusCode.BadRequest);
@@ -142,9 +139,9 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
     [InlineData("POST", "/api/target-tags/create", true)]
     [InlineData("POST", "/api/target-tags/delete", true)]
     [InlineData("GET", "/api/target-tags/list", true)]
-    [InlineData("POST", "/api/target-tags", false)]
-    [InlineData("DELETE", "/api/target-tags/987654", false)]
-    [InlineData("GET", "/api/target-tags", false)]
+    [InlineData("POST", "/api/v2/target-tags", false)]
+    [InlineData("DELETE", "/api/v2/target-tags/987654", false)]
+    [InlineData("GET", "/api/v2/target-tags", false)]
     public async Task OnlyLegacyRoutes_AdvertiseDeprecationAndTheirSuccessor(string method, string path, bool legacy)
     {
         object body = method == "GET" || method == "DELETE" ? null : path.EndsWith("delete") ? new { ids = new[] { 987654 } } : new { name = UniqueName() };
@@ -162,7 +159,7 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
         var target = await CreateAsync(UniqueName());
         var bystander = await CreateAsync(UniqueName());
 
-        var response = await SendAsync(_ownerJwt, HttpMethod.Delete, $"/api/target-tags/{target}?ids={bystander}", new { ids = new[] { bystander } });
+        var response = await SendAsync(_ownerJwt, HttpMethod.Delete, $"/api/v2/target-tags/{target}?ids={bystander}", new { ids = new[] { bystander } });
         var remaining = await ListIdsAsync();
 
         response.Status.ShouldBe(HttpStatusCode.OK);
@@ -191,14 +188,14 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
 
     private async Task<int> CreateAsync(string name)
     {
-        var response = await SendAsync(_ownerJwt, HttpMethod.Post, "/api/target-tags", new { name });
+        var response = await SendAsync(_ownerJwt, HttpMethod.Post, "/api/v2/target-tags", new { name });
 
         return response.Body["data"]!["targetTag"]!["id"]!.GetValue<int>();
     }
 
     private async Task<List<int>> ListIdsAsync()
     {
-        var response = await SendAsync(_ownerJwt, HttpMethod.Get, $"/api/target-tags?take={Squid.Message.Requests.PagedRequest.MaxTake}");
+        var response = await SendAsync(_ownerJwt, HttpMethod.Get, $"/api/v2/target-tags?take={Squid.Message.Requests.PagedRequest.MaxTake}");
 
         return response.Body["data"]!["items"]!.AsArray().Select(n => n!["id"]!.GetValue<int>()).ToList();
     }
@@ -216,37 +213,5 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
         var raw = await response.Content.ReadAsStringAsync();
 
         return new ApiResponse(response.StatusCode, raw, JsonNode.Parse(raw), response.Headers);
-    }
-
-    private async Task<string> CreateUserWithRoleAsync(BuiltInRoleDefinition role)
-    {
-        var userName = $"canonical-e2e-{Guid.NewGuid():N}";
-        var user = await _fixture.CreateUserAsync(userName, "123456");
-
-        await _fixture.Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>((teams, roles, scopedRoles) => GrantRoleAsync(teams, roles, scopedRoles, user.UserAccount.Id, role));
-
-        return (await _fixture.LoginAsync(userName, "123456")).AccessToken;
-    }
-
-    private static async Task GrantRoleAsync(ITeamDataProvider teams, IUserRoleDataProvider roles, IScopedUserRoleDataProvider scopedRoles, int userId, BuiltInRoleDefinition definition)
-    {
-        var team = new Team { Name = $"canonical-e2e-team-{userId}", SpaceId = SpaceId };
-
-        await teams.AddAsync(team);
-        await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = userId });
-
-        var role = await roles.GetByNameAsync(definition.Name) ?? await AddRoleAsync(roles, definition);
-
-        await scopedRoles.AddAsync(new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = SpaceId });
-    }
-
-    private static async Task<UserRole> AddRoleAsync(IUserRoleDataProvider roles, BuiltInRoleDefinition definition)
-    {
-        var role = new UserRole { Name = definition.Name, IsBuiltIn = true };
-
-        await roles.AddAsync(role);
-        await roles.SetPermissionsAsync(role.Id, definition.Permissions.Select(p => p.ToString()).ToList());
-
-        return role;
     }
 }

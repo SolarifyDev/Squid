@@ -1,13 +1,11 @@
 using System.Linq;
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ActionConstraints;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
-using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Squid.Api.Routing;
@@ -18,77 +16,90 @@ namespace Squid.UnitTests.Routing;
 /// <summary>Runs the convention inside the real MVC application-model pipeline (<c>AddControllers</c> + <c>[ApiController]</c>) over test controllers and inspects the action descriptors it produces.</summary>
 public class CanonicalRouteConventionTests
 {
-    [Fact]
-    public void CanonicalRoute_IsMarkedWithItsOperationId_AndKeepsItsVerb()
-    {
-        var create = Single(Build(typeof(WidgetsController)), "POST", "api/widgets");
+    private static readonly DateTimeOffset DeprecatedSince = new(2026, 11, 29, 0, 0, 0, TimeSpan.Zero);
 
-        Metadata<CanonicalRouteMetadata>(create).OperationId.ShouldBe("Widgets_CreateWidget");
-        Metadata<LegacyRouteMetadata>(create).ShouldBeNull();
+    [Fact]
+    public void LegacyRoutes_AreExactlyTheDeclaredOnes_WithTheirDeclaredBinding()
+    {
+        var withConvention = Build(true, typeof(WidgetsController)).Where(a => Metadata<CanonicalRouteMetadata>(a) == null).Select(DescribeWithBinding).OrderBy(d => d);
+        var withoutConvention = Build(false, typeof(WidgetsController)).Where(a => a.MethodInfo.Name != nameof(WidgetsController.ListWidgetsAsync)).Select(DescribeWithBinding).OrderBy(d => d);
+
+        withConvention.ShouldBe(withoutConvention);
     }
 
     [Theory]
-    [InlineData("POST", "api/widgets/create", "Widgets_CreateWidget_Legacy", "POST", "api/widgets")]
-    [InlineData("POST", "api/widgets/delete", "Widgets_DeleteWidgets_Legacy", "DELETE", "api/widgets/{id:int}")]
-    [InlineData("GET", "api/widgets/list", "Widgets_ListWidgetsLegacy_Legacy", "GET", "api/widgets")]
-    [InlineData("POST", "legacy-widgets/create", "Widgets_CreateWidget_Legacy2", "POST", "api/widgets")]
-    public void LegacyRoute_IsItsOwnSelector_PointingAtItsCanonicalSuccessor(string method, string template, string operationId, string successorMethod, string successorTemplate)
+    [InlineData("POST", "api/v2/widgets", "Widgets_CreateWidget", "Body")]
+    [InlineData("POST", "api/v2/widget-things", "Widgets_CreateWidget2", "Body")]
+    [InlineData("PUT", "api/v2/widgets/{id:int}", "Widgets_UpdateWidget", "Body")]
+    [InlineData("DELETE", "api/v2/widgets/{id:int}", "Widgets_DeleteWidgets", "Query")]
+    [InlineData("GET", "api/v2/widgets", "Widgets_ListWidgets", "Query")]
+    public void CanonicalRoute_IsACopyUnderTheVersionPrefix_BindingABodyFromTheQueryOnlyWhenBodyless(string method, string template, string operationId, string bindingSource)
     {
-        var legacy = Single(Build(typeof(WidgetsController)), method, template);
+        var canonical = Single(Build(true, typeof(WidgetsController)), method, template);
 
-        legacy.EndpointMetadata.OfType<HttpMethodMetadata>().Single().HttpMethods.ShouldBe([method]);
+        Metadata<CanonicalRouteMetadata>(canonical).OperationId.ShouldBe(operationId);
+        Metadata<LegacyRouteMetadata>(canonical).ShouldBeNull();
+        canonical.EndpointMetadata.OfType<HttpMethodMetadata>().Single().HttpMethods.ShouldBe([method]);
+        canonical.Parameters.Single(p => p.ParameterType != typeof(CancellationToken)).BindingInfo!.BindingSource!.Id.ShouldBe(bindingSource);
+    }
+
+    [Theory]
+    [InlineData("POST", "api/widgets/create", "POST", "api/v2/widgets")]
+    [InlineData("POST", "api/widgets/update", "PUT", "api/v2/widgets/{id:int}")]
+    [InlineData("POST", "api/widgets/delete", "DELETE", "api/v2/widgets/{id:int}")]
+    [InlineData("GET", "api/widgets/list", "GET", "api/v2/widgets")]
+    public void LegacyRouteWithASuccessor_PointsAtIt(string method, string template, string successorMethod, string successorTemplate)
+    {
+        Metadata<LegacyRouteMetadata>(Single(Build(true, typeof(WidgetsController)), method, template)).ShouldBe(new LegacyRouteMetadata(successorMethod, successorTemplate, DeprecatedSince));
+    }
+
+    [Fact]
+    public void LegacyRouteWithoutASuccessor_CarriesNoRouteMetadata()
+    {
+        var legacy = Single(Build(true, typeof(WidgetsController)), "POST", "api/widgets/archive");
+
+        Metadata<LegacyRouteMetadata>(legacy).ShouldBeNull();
         Metadata<CanonicalRouteMetadata>(legacy).ShouldBeNull();
-        Metadata<LegacyRouteMetadata>(legacy).ShouldBe(new LegacyRouteMetadata(operationId, successorMethod, successorTemplate, new DateTimeOffset(2026, 11, 29, 0, 0, 0, TimeSpan.Zero)));
     }
 
     [Fact]
-    public void LegacyOnlyAction_HasNoCanonicalRouteOfItsOwn()
+    public void CanonicalRoute_KeepsTheActionsOtherEndpointMetadata_ButNotItsRouteAttributes()
     {
-        var routes = Build(typeof(WidgetsController)).Where(a => a.MethodInfo.Name == nameof(WidgetsController.ListWidgetsLegacyAsync)).Select(Describe);
+        var canonical = Single(Build(true, typeof(WidgetsController)), "PUT", "api/v2/widgets/{id:int}");
 
-        routes.ShouldBe(["GET api/widgets/list"]);
-    }
-
-    [Theory]
-    [InlineData("POST", "api/widgets/delete", "Body")]
-    [InlineData("DELETE", "api/widgets/{id:int}", "Query")]
-    [InlineData("PUT", "api/widgets/{id:int}", "Body")]
-    [InlineData("POST", "api/widgets/update", "Body")]
-    public void BodyParameter_IsBoundFromTheQueryStringOnlyOnABodylessCanonicalRoute(string method, string template, string expectedSource)
-    {
-        var action = Single(Build(typeof(WidgetsController)), method, template);
-
-        action.Parameters.Single(p => p.ParameterType != typeof(CancellationToken)).BindingInfo!.BindingSource!.Id.ShouldBe(expectedSource);
-    }
-
-    [Fact]
-    public void LegacyRoute_KeepsTheActionsOtherEndpointMetadata()
-    {
-        var legacy = Single(Build(typeof(WidgetsController)), "POST", "api/widgets/update");
-
-        legacy.EndpointMetadata.OfType<AllowAnonymousAttribute>().ShouldNotBeEmpty("an action-level attribute such as [AllowAnonymous] must reach the legacy endpoint too");
-        legacy.EndpointMetadata.OfType<LegacyRouteAttribute>().ShouldBeEmpty();
-        legacy.EndpointMetadata.OfType<HttpPutAttribute>().ShouldBeEmpty("the canonical verb attribute must not leak onto the legacy route");
+        canonical.EndpointMetadata.OfType<AllowAnonymousAttribute>().ShouldNotBeEmpty("an action-level attribute such as [AllowAnonymous] must reach the canonical endpoint too");
+        canonical.EndpointMetadata.OfType<HttpPostAttribute>().ShouldBeEmpty("the legacy verb attribute must not leak onto the canonical route");
+        canonical.EndpointMetadata.OfType<CanonicalRouteAttribute>().ShouldBeEmpty();
     }
 
     [Fact]
     public void ControllerWithoutMarker_IsLeftExactlyAsDeclared()
     {
-        var routes = Build(typeof(UntouchedController));
+        var routes = Build(true, typeof(UntouchedController));
 
         routes.Select(Describe).ShouldBe(["POST api/untouched/create"]);
         routes.SelectMany(a => a.EndpointMetadata).ShouldNotContain(m => m is CanonicalRouteMetadata || m is LegacyRouteMetadata);
     }
 
     [Theory]
-    [InlineData(typeof(LegacyWithoutMarkerController), "is not marked [CanonicalRoutes]")]
-    [InlineData(typeof(UnknownSuccessorController), "has no canonical successor")]
+    [InlineData("api/target-tags", null, "api/v2/target-tags")]
+    [InlineData("api", null, "api/v2")]
+    [InlineData("auth", null, "api/v2/auth")]
+    [InlineData("system", null, "api/v2/system")]
+    [InlineData("api/userroles", "user-roles", "api/v2/user-roles")]
+    public void CanonicalBase_ReplacesTheLeadingApiSegmentWithThePrefix_UnlessOverridden(string controllerRoute, string resource, string expected)
+    {
+        CanonicalRouteConvention.CanonicalBase(controllerRoute, resource).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(typeof(CanonicalWithoutMarkerController), "is not marked [CanonicalRoutes]")]
+    [InlineData(typeof(UnknownSuccessorController), "names no action that declares a [CanonicalRoute]")]
     [InlineData(typeof(UnboundRouteParameterController), "matches no action parameter")]
     [InlineData(typeof(BadDateController), "needs DeprecatedSince as yyyy-MM-dd")]
-    [InlineData(typeof(RoutelessActionController), "declares neither an [Http*] route nor a [LegacyRoute]")]
     public void Misconfiguration_FailsAtStartup(Type controller, string expectedMessage)
     {
-        var exception = Should.Throw<InvalidOperationException>(() => Build(controller));
+        var exception = Should.Throw<InvalidOperationException>(() => Build(true, controller));
 
         exception.Message.ShouldContain(expectedMessage);
     }
@@ -99,16 +110,23 @@ public class CanonicalRouteConventionTests
 
     private static string Describe(ControllerActionDescriptor action) => $"{action.ActionConstraints.OfType<HttpMethodActionConstraint>().Single().HttpMethods.Single()} {action.AttributeRouteInfo!.Template}";
 
-    private static IReadOnlyList<ControllerActionDescriptor> Build(params Type[] controllers)
+    private static string DescribeWithBinding(ControllerActionDescriptor action) => $"{Describe(action)} [{string.Join(", ", action.Parameters.Select(p => $"{p.Name}:{p.BindingInfo?.BindingSource?.Id}"))}] {string.Join(",", action.FilterDescriptors.Select(f => f.Filter.GetType().Name))}";
+
+    private static IReadOnlyList<ControllerActionDescriptor> Build(bool withConvention, params Type[] controllers)
     {
         var services = new ServiceCollection();
 
         services.AddLogging();
-        services.AddControllers(o => o.Conventions.Add(new CanonicalRouteConvention())).ConfigureApplicationPartManager(m => ReplaceControllers(m, controllers));
+        services.AddControllers(o => AddConvention(o, withConvention)).ConfigureApplicationPartManager(m => ReplaceControllers(m, controllers));
 
         using var provider = services.BuildServiceProvider();
 
         return provider.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToList();
+    }
+
+    private static void AddConvention(MvcOptions options, bool withConvention)
+    {
+        if (withConvention) options.Conventions.Add(new CanonicalRouteConvention());
     }
 
     private static void ReplaceControllers(ApplicationPartManager manager, Type[] controllers)
@@ -148,25 +166,29 @@ public class CanonicalRouteConventionTests
     [CanonicalRoutes("2026-11-29")]
     public class WidgetsController : ControllerBase
     {
-        [HttpPost]
-        [LegacyRoute("POST", "create")]
-        [LegacyRoute("POST", "/legacy-widgets/create")]
+        [HttpPost("create")]
+        [CanonicalRoute("POST", "")]
+        [CanonicalRoute("POST", "/api/v2/widget-things")]
         public IActionResult CreateWidgetAsync([FromBody] WidgetCommand command) => Ok();
 
-        [HttpPut("{id:int}")]
-        [LegacyRoute("POST", "update")]
+        [HttpPost("update")]
+        [CanonicalRoute("PUT", "{id:int}")]
         [AllowAnonymous]
         public IActionResult UpdateWidgetAsync([FromBody] WidgetCommand command) => Ok();
 
-        [HttpDelete("{id:int}")]
-        [LegacyRoute("POST", "delete")]
+        [HttpPost("delete")]
+        [CanonicalRoute("DELETE", "{id:int}")]
         public IActionResult DeleteWidgetsAsync([FromBody] DeleteWidgetsCommand command, CancellationToken ct) => Ok();
 
-        [HttpGet]
-        public IActionResult ListWidgetsAsync([FromQuery] ListWidgetsRequest request) => Ok();
+        [HttpPost("archive")]
+        public IActionResult ArchiveWidgetAsync([FromBody] WidgetCommand command) => Ok();
 
-        [LegacyRoute("GET", "list", Successor = nameof(ListWidgetsAsync))]
-        public IActionResult ListWidgetsLegacyAsync([FromQuery] ListWidgetsRequest request) => Ok();
+        [HttpGet("list")]
+        [SucceededBy(nameof(ListWidgetsAsync))]
+        public IActionResult GetWidgetsAsync([FromQuery] ListWidgetsRequest request) => Ok();
+
+        [CanonicalRoute("GET", "")]
+        public IActionResult ListWidgetsAsync([FromQuery] ListWidgetsRequest request) => Ok();
     }
 
     [ApiController]
@@ -178,11 +200,11 @@ public class CanonicalRouteConventionTests
     }
 
     [ApiController]
-    [Route("api/legacy-without-marker")]
-    public class LegacyWithoutMarkerController : ControllerBase
+    [Route("api/canonical-without-marker")]
+    public class CanonicalWithoutMarkerController : ControllerBase
     {
-        [HttpPost]
-        [LegacyRoute("POST", "create")]
+        [HttpPost("create")]
+        [CanonicalRoute("POST", "")]
         public IActionResult CreateAsync([FromBody] WidgetCommand command) => Ok();
     }
 
@@ -191,7 +213,8 @@ public class CanonicalRouteConventionTests
     [CanonicalRoutes("2026-11-29")]
     public class UnknownSuccessorController : ControllerBase
     {
-        [LegacyRoute("GET", "list", Successor = "NoSuchAction")]
+        [HttpGet("list")]
+        [SucceededBy("NoSuchAction")]
         public IActionResult ListAsync() => Ok();
     }
 
@@ -200,7 +223,8 @@ public class CanonicalRouteConventionTests
     [CanonicalRoutes("2026-11-29")]
     public class UnboundRouteParameterController : ControllerBase
     {
-        [HttpDelete("{widgetKey}")]
+        [HttpPost("delete")]
+        [CanonicalRoute("DELETE", "{widgetKey}")]
         public IActionResult DeleteAsync([FromBody] WidgetCommand command) => Ok();
     }
 
@@ -209,15 +233,7 @@ public class CanonicalRouteConventionTests
     [CanonicalRoutes("29/11/2026")]
     public class BadDateController : ControllerBase
     {
-        [HttpGet]
-        public IActionResult ListAsync() => Ok();
-    }
-
-    [ApiController]
-    [Route("api/routeless-action")]
-    [CanonicalRoutes("2026-11-29")]
-    public class RoutelessActionController : ControllerBase
-    {
+        [CanonicalRoute("GET", "")]
         public IActionResult ListAsync() => Ok();
     }
 }

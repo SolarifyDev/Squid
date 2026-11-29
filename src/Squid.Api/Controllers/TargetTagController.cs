@@ -16,8 +16,8 @@ public class TargetTagController : ControllerBase
         _mediator = mediator;
     }
 
-    [HttpPost]
-    [LegacyRoute("POST", "create")]
+    [HttpPost("create")]
+    [CanonicalRoute("POST", "")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateTargetTagResponse))]
     public async Task<IActionResult> CreateTargetTagAsync([FromBody] CreateTargetTagCommand command)
     {
@@ -26,8 +26,8 @@ public class TargetTagController : ControllerBase
         return Ok(response);
     }
 
-    [HttpDelete("{id:int}")]
-    [LegacyRoute("POST", "delete")]
+    [HttpPost("delete")]
+    [CanonicalRoute("DELETE", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteTargetTagsResponse))]
     public async Task<IActionResult> DeleteTargetTagsAsync([FromBody] DeleteTargetTagsCommand command)
     {
@@ -36,20 +36,21 @@ public class TargetTagController : ControllerBase
         return Ok(response);
     }
 
-    [HttpGet]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListTargetTagsResponse))]
-    public async Task<IActionResult> ListTargetTagsAsync([FromQuery] ListTargetTagsRequest request)
-    {
-        var response = await _mediator.RequestAsync<ListTargetTagsRequest, ListTargetTagsResponse>(request).ConfigureAwait(false);
-
-        return Ok(response);
-    }
-
-    [LegacyRoute("GET", "list", Successor = nameof(ListTargetTagsAsync))]
+    [HttpGet("list")]
+    [SucceededBy(nameof(ListTargetTagsAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetTargetTagsResponse))]
     public async Task<IActionResult> GetTargetTagsAsync([FromQuery] GetTargetTagsRequest request)
     {
         var response = await _mediator.RequestAsync<GetTargetTagsRequest, GetTargetTagsResponse>(request).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListTargetTagsResponse))]
+    public async Task<IActionResult> ListTargetTagsAsync([FromQuery] ListTargetTagsRequest request)
+    {
+        var response = await _mediator.RequestAsync<ListTargetTagsRequest, ListTargetTagsResponse>(request).ConfigureAwait(false);
 
         return Ok(response);
     }

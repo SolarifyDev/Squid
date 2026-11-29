@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.OpenApi.Models;
 using Shouldly;
 using Squid.Api.Routing;
 using Squid.E2ETests.Infrastructure;
@@ -18,9 +19,10 @@ namespace Squid.E2ETests.Routing;
 
 /// <summary>
 /// High fidelity: reads the route table, ApiExplorer descriptions and OpenAPI document of the real API host (Program host builder + Startup
-/// on a TestServer, real Postgres and Redis), so every controller and action is covered without editing this class. Two guards: no route
-/// that clients call today is lost or changes behaviour (the snapshot of the route table before canonical routes existed), and every
-/// controller migrated off <see cref="NotYetCanonical"/> follows the REST conventions (the ratchet: later batches only delete names from it).
+/// on a TestServer, real Postgres and Redis), so every controller and action is covered without editing this class. Two guards: the legacy
+/// route table (everything outside <see cref="CanonicalRoutesAttribute.Prefix"/>) is exactly the table captured from main before canonical
+/// routes existed, binding included; and every controller migrated off <see cref="NotYetCanonical"/> follows the REST conventions on its
+/// canonical routes (the ratchet: later batches only delete names from it).
 /// </summary>
 [Trait("Category", "E2E")]
 public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<CanonicalRouteConventionE2ETests>>
@@ -49,39 +51,48 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     public static TheoryData<string> CanonicalControllers => new(ControllerTypeNames().Except(NotYetCanonical));
 
     [Fact]
-    public void LegacyRouteTable_EveryRouteStillAnswersWithItsOldBehaviour()
+    public void LegacyRouteTable_IsExactlyTheTableCapturedFromMain_BindingIncluded()
     {
-        var hosted = _fixture.ControllerEndpoints().ToLookup(Describe);
+        var hosted = _fixture.ControllerEndpoints().Where(e => !IsUnderPrefix(e)).Select(DescribeWithBinding).OrderBy(d => d, StringComparer.Ordinal).ToList();
+        var captured = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, LegacyRouteTableFile)).Where(l => !string.IsNullOrWhiteSpace(l)).OrderBy(d => d, StringComparer.Ordinal).ToList();
 
-        var lost = LegacyRoutes().Where(r => !hosted.Contains(r)).ToList();
-        var nowCanonical = LegacyRoutes().Where(r => hosted[r].Any(IsCanonical)).ToList();
+        hosted.Except(captured).ShouldBeEmpty("routes outside the canonical prefix that main does not have (new routes belong under api/v2)");
+        captured.Except(hosted).ShouldBeEmpty("routes clients call today that are lost or bind differently");
+    }
 
-        lost.ShouldBeEmpty("these routes clients call today no longer resolve to an action; keep them with [LegacyRoute]");
-        nowCanonical.ShouldBeEmpty("these routes clients call today would switch to canonical status codes; an existing route must keep answering HTTP 200 with the status in the envelope");
+    [Fact]
+    public void CanonicalMetadata_IsExactlyTheRoutesUnderThePrefix_AndNothingThereIsLegacy()
+    {
+        var misplaced = _fixture.ControllerEndpoints().Where(e => IsCanonical(e) != IsUnderPrefix(e) || (IsUnderPrefix(e) && IsLegacy(e))).Select(Describe).ToList();
+
+        misplaced.ShouldBeEmpty($"canonical routes live under {CanonicalRoutesAttribute.Prefix}/ and only there");
     }
 
     [Fact]
     public void NotYetCanonical_ListsExactlyTheControllersWithoutCanonicalRoutes()
     {
-        var unmigrated = ControllerTypeNames().Where(c => !EndpointsOf(c).Any(e => IsCanonical(e) || IsLegacy(e))).ToArray();
+        var unmigrated = ControllerTypeNames().Where(c => !EndpointsOf(c).Any(IsCanonical)).ToArray();
 
         unmigrated.ShouldBe(NotYetCanonical.OrderBy(n => n, StringComparer.Ordinal).ToArray(), customMessage: "after migrating a controller, delete its name from NotYetCanonical so the conventions below hold it");
     }
 
-    [Theory]
-    [MemberData(nameof(CanonicalControllers))]
-    public void CanonicalController_EveryEndpointIsCanonicalOrLegacy(string controller)
+    [Fact]
+    public void LegacyRoutes_EverySuccessorIsACanonicalRoute()
     {
-        EndpointsOf(controller).Where(e => !IsCanonical(e) && !IsLegacy(e)).Select(Describe).ShouldBeEmpty();
+        var canonical = _fixture.ControllerEndpoints().Where(IsCanonical).Select(Describe).ToHashSet();
+
+        var orphans = _fixture.ControllerEndpoints().Where(IsLegacy).Where(e => !canonical.Contains(SuccessorOf(e))).Select(e => $"{Describe(e)} → {SuccessorOf(e)}").ToList();
+
+        orphans.ShouldBeEmpty();
     }
 
     [Theory]
     [MemberData(nameof(CanonicalControllers))]
-    public void CanonicalController_TemplatesAreLowercaseKebabResourceNouns(string controller)
+    public void CanonicalController_TemplatesAreLowercaseKebabPluralResourceNouns(string controller)
     {
         var violations = CanonicalEndpointsOf(controller).Where(e => !IsResourceTemplate(e.RoutePattern)).Select(Describe).ToList();
 
-        violations.ShouldBeEmpty("canonical templates start with api/, use lowercase-kebab literal segments and no RPC verb segments (create/update/delete/list/detail/save/set/get/add/remove)");
+        violations.ShouldBeEmpty("canonical templates are api/v2/<plural-noun>/..., lowercase-kebab literal segments and no RPC verb segments (create/update/delete/list/detail/save/set/get/add/remove)");
     }
 
     [Theory]
@@ -104,44 +115,32 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     [Theory]
     [MemberData(nameof(CanonicalControllers))]
-    public void CanonicalController_EveryEndpointDeclaresATyped200Response(string controller)
+    public void CanonicalController_EveryCanonicalRouteDeclaresATyped200Response(string controller)
     {
-        var untyped = EndpointsOf(controller).Where(e => Typed200Response(e) == null).Select(Describe).ToList();
+        var untyped = CanonicalEndpointsOf(controller).Where(e => Typed200Response(e) == null).Select(Describe).ToList();
 
         untyped.ShouldBeEmpty("declare [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(XResponse))]");
     }
 
-    [Theory]
-    [MemberData(nameof(CanonicalControllers))]
-    public void CanonicalController_EveryLegacyRouteHasACanonicalSuccessor(string controller)
-    {
-        var canonical = EndpointsOf(controller).Where(IsCanonical).Select(Describe).ToHashSet();
-
-        var orphans = EndpointsOf(controller).Where(IsLegacy).Where(e => !canonical.Contains(SuccessorOf(e))).Select(e => $"{Describe(e)} → {SuccessorOf(e)}").ToList();
-
-        orphans.ShouldBeEmpty("a legacy route must point at a canonical route of the same controller");
-    }
-
     [Fact]
-    public void OpenApi_CanonicalAndLegacyOperationsHaveUniqueIds_AndOnlyLegacyOnesAreDeprecated()
+    public void OpenApi_CanonicalOperationsHaveUniqueStableIds_AndOnlyLegacyRoutesWithASuccessorAreDeprecated()
     {
-        var operations = _fixture.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("v1").Paths.Values.SelectMany(p => p.Operations.Values).Where(o => o.OperationId != null).ToList();
-        var expected = _fixture.ControllerEndpoints().Where(e => IsCanonical(e) || IsLegacy(e)).ToList();
+        var document = _fixture.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("v1");
+        var canonicalIds = _fixture.ControllerEndpoints().Where(IsCanonical).Select(e => e.Metadata.GetMetadata<CanonicalRouteMetadata>().OperationId).ToList();
 
-        operations.Select(o => o.OperationId).ShouldBeUnique();
+        canonicalIds.ShouldBeUnique();
 
-        foreach (var endpoint in expected)
+        foreach (var endpoint in _fixture.ControllerEndpoints())
         {
-            var operation = operations.SingleOrDefault(o => o.OperationId == OperationIdOf(endpoint));
+            var operation = OperationOf(document, endpoint);
 
-            operation.ShouldNotBeNull($"{Describe(endpoint)} has no OpenAPI operation with id {OperationIdOf(endpoint)}");
-            operation.Deprecated.ShouldBe(IsLegacy(endpoint), $"{Describe(endpoint)}: only legacy operations are deprecated");
+            operation.Deprecated.ShouldBe(IsLegacy(endpoint), $"{Describe(endpoint)}: deprecated only when it has a canonical successor");
+
+            if (IsCanonical(endpoint)) operation.OperationId.ShouldBe(endpoint.Metadata.GetMetadata<CanonicalRouteMetadata>().OperationId);
         }
     }
 
     // ── Route table ──────────────────────────────────────────────────────────
-
-    private static IEnumerable<string> LegacyRoutes() => File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, LegacyRouteTableFile)).Where(l => !string.IsNullOrWhiteSpace(l));
 
     private static string[] ControllerTypeNames() => typeof(Squid.Api.Startup).Assembly.GetTypes().Where(t => t.IsClass && t.IsPublic && !t.IsAbstract && typeof(Microsoft.AspNetCore.Mvc.ControllerBase).IsAssignableFrom(t)).Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
@@ -151,11 +150,11 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     private static ControllerActionDescriptor ActionOf(Endpoint endpoint) => endpoint.Metadata.GetMetadata<ControllerActionDescriptor>();
 
+    private static bool IsUnderPrefix(RouteEndpoint endpoint) => endpoint.RoutePattern.RawText == CanonicalRoutesAttribute.Prefix || endpoint.RoutePattern.RawText!.StartsWith(CanonicalRoutesAttribute.Prefix + "/", StringComparison.Ordinal);
+
     private static bool IsCanonical(Endpoint endpoint) => endpoint.Metadata.GetMetadata<CanonicalRouteMetadata>() != null;
 
     private static bool IsLegacy(Endpoint endpoint) => endpoint.Metadata.GetMetadata<LegacyRouteMetadata>() != null;
-
-    private static string OperationIdOf(Endpoint endpoint) => endpoint.Metadata.GetMetadata<CanonicalRouteMetadata>()?.OperationId ?? endpoint.Metadata.GetMetadata<LegacyRouteMetadata>().OperationId;
 
     private static string SuccessorOf(Endpoint endpoint) => $"{endpoint.Metadata.GetMetadata<LegacyRouteMetadata>().SuccessorHttpMethod} {endpoint.Metadata.GetMetadata<LegacyRouteMetadata>().SuccessorTemplate}";
 
@@ -163,13 +162,15 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     private static string Describe(RouteEndpoint endpoint) => $"{HttpMethodOf(endpoint)} {endpoint.RoutePattern.RawText}";
 
+    private static string DescribeWithBinding(RouteEndpoint endpoint) => $"{Describe(endpoint)} [{string.Join(", ", ActionOf(endpoint).Parameters.Where(p => p.ParameterType != typeof(CancellationToken)).Select(p => $"{p.Name}:{p.BindingInfo?.BindingSource?.Id ?? "-"}"))}]";
+
     // ── Conventions ──────────────────────────────────────────────────────────
 
     private static bool IsResourceTemplate(RoutePattern pattern)
     {
-        var literals = pattern.PathSegments.Where(s => s.IsSimple && s.Parts[0] is RoutePatternLiteralPart).Select(s => ((RoutePatternLiteralPart)s.Parts[0]).Content).ToList();
+        var literals = pattern.PathSegments.Where(s => s.IsSimple && s.Parts[0] is RoutePatternLiteralPart).Select(s => ((RoutePatternLiteralPart)s.Parts[0]).Content).Skip(2).ToList();
 
-        return pattern.RawText!.StartsWith("api/", StringComparison.Ordinal) && literals.All(KebabSegment.IsMatch) && !literals.Any(RpcSegments.Contains);
+        return literals.Count > 0 && literals[0].EndsWith('s') && literals.All(KebabSegment.IsMatch) && !literals.Any(RpcSegments.Contains);
     }
 
     private static string ExpectedHttpMethod(Endpoint endpoint)
@@ -212,11 +213,19 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         return null;
     }
 
+    private ApiDescription DescriptionOf(Endpoint endpoint) => _fixture.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items.SelectMany(g => g.Items).Single(d => d.ActionDescriptor.Id == ActionOf(endpoint).Id);
+
     private Type Typed200Response(Endpoint endpoint)
     {
-        var description = _fixture.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items.SelectMany(g => g.Items).Single(d => d.ActionDescriptor.Id == ActionOf(endpoint).Id);
-        var ok = description.SupportedResponseTypes.SingleOrDefault(r => r.StatusCode == StatusCodes.Status200OK)?.Type;
+        var ok = DescriptionOf(endpoint).SupportedResponseTypes.SingleOrDefault(r => r.StatusCode == StatusCodes.Status200OK)?.Type;
 
         return ok == null || ok == typeof(void) || ok == typeof(object) ? null : ok;
+    }
+
+    private OpenApiOperation OperationOf(OpenApiDocument document, Endpoint endpoint)
+    {
+        var description = DescriptionOf(endpoint);
+
+        return document.Paths["/" + description.RelativePath].Operations[Enum.Parse<OperationType>(description.HttpMethod!, ignoreCase: true)];
     }
 }

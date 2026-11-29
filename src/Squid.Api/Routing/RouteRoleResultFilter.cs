@@ -4,7 +4,7 @@ namespace Squid.Api.Routing;
 
 /// <summary>
 /// Runs for every result, including the ones the exception filter produces: on a canonical route it sets the HTTP status the envelope
-/// carries (<see cref="ResponseStatusDecision"/>); on a legacy route it leaves the response exactly as it was and adds the deprecation
+/// carries (<see cref="ResponseStatusDecision"/>); on a legacy route that has a canonical successor it leaves the response exactly as it was and adds the deprecation
 /// headers (<see cref="LegacyRouteHeaders"/>). Routes of controllers not yet canonical are not touched.
 /// </summary>
 public sealed class RouteRoleResultFilter : IAlwaysRunResultFilter

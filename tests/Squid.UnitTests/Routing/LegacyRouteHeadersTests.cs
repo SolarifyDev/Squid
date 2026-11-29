@@ -32,7 +32,7 @@ public class LegacyRouteHeadersTests
         LegacyRouteHeaders.LinkValue(Metadata("api/target-tags/{id:int}"), "/squid", Values("id=4")).ShouldBe("</squid/api/target-tags/4>; rel=\"successor-version\"");
     }
 
-    private static LegacyRouteMetadata Metadata(string successorTemplate) => new("Op_Legacy", "GET", successorTemplate, DeprecatedSince);
+    private static LegacyRouteMetadata Metadata(string successorTemplate) => new("GET", successorTemplate, DeprecatedSince);
 
     private static RouteValueDictionary Values(string pairs)
     {

@@ -10,6 +10,8 @@ public interface ITargetTagDataProvider : IScopedDependency
 
     Task DeleteAsync(List<TargetTag> tags, bool forceSave = true, CancellationToken cancellationToken = default);
 
+    Task<List<TargetTag>> GetAllAsync(CancellationToken cancellationToken = default);
+
     Task<PagedResult<TargetTag>> GetPageAsync(int skip, int take, CancellationToken cancellationToken = default);
 
     Task<List<TargetTag>> GetByIdsAsync(List<int> ids, CancellationToken cancellationToken = default);
@@ -31,6 +33,14 @@ public class TargetTagDataProvider(IUnitOfWork unitOfWork, IRepository repositor
         await repository.DeleteAllAsync(tags, cancellationToken).ConfigureAwait(false);
 
         if (forceSave) await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<List<TargetTag>> GetAllAsync(CancellationToken cancellationToken = default)
+    {
+        return await repository.Query<TargetTag>()
+            .OrderBy(t => t.Name)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public async Task<PagedResult<TargetTag>> GetPageAsync(int skip, int take, CancellationToken cancellationToken = default)

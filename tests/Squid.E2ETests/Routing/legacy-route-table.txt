@@ -1,189 +1,189 @@
-DELETE auth/api-keys/{apiKeyId:int}
-GET api/builtin-feed/packages
-GET api/builtin-feed/packages/version
-GET api/builtin-feed/packages/version/recipes
-GET api/builtin-feed/packages/versions
-GET api/builtin-feed/retention
-GET api/builtin-feed/retention/preview
-GET api/builtin-feed/summary
-GET api/certificates/list
-GET api/channels/list
-GET api/deployment-accounts/list
-GET api/deployment-processes/detail/{id:int}
-GET api/deployment-processes/list
-GET api/deployment-processes/{projectId:int}/package-references
-GET api/deployment-steps/detail/{id:int}
-GET api/deployment-steps/list
-GET api/deployments/{id:int}
-GET api/environments/list
-GET api/events/list
-GET api/external-feeds/list
-GET api/external-feeds/package-versions
-GET api/external-feeds/search-packages
-GET api/lifecycles/list
-GET api/machine-policies/list
-GET api/machine-policies/{id:int}
-GET api/machines/connection-status
-GET api/machines/latest-agent-version
-GET api/machines/list
-GET api/machines/tentacle-downloads
-GET api/machines/{machineId:int}/connection-log
-GET api/machines/{machineId:int}/upgrade-events
-GET api/machines/{machineId:int}/upgrade-info
-GET api/machines/{machineId:int}/upgrade-log
-GET api/machines/{machineId:int}/upgrade-status
-GET api/octopus-import/sessions
-GET api/octopus-import/{sessionId:guid}/preview
-GET api/octopus-import/{sessionId:guid}/projects
-GET api/octopus-import/{sessionId:guid}/status
-GET api/package-stores/list
-GET api/package-stores/providers
-GET api/package-stores/{id:int}
-GET api/package-version-rules
-GET api/package-version-rules/list
-GET api/permissions/all
-GET api/permissions/me
-GET api/project-groups/list
-GET api/projects/detail/{id:int}
-GET api/projects/list
-GET api/projects/summaries
-GET api/projects/{id:int}/deployment-settings
-GET api/projects/{projectId:int}/progression
-GET api/releases/list
-GET api/releases/{releaseId:int}
-GET api/releases/{releaseId:int}/progression
-GET api/releases/{releaseId:int}/variable-snapshot
-GET api/server-configuration
-GET api/setup/status
-GET api/spaces/list
-GET api/spaces/{id:int}
-GET api/spaces/{id:int}/managers
-GET api/target-tags/list
-GET api/tasks
-GET api/tasks/{taskId:int}
-GET api/tasks/{taskId:int}/details
-GET api/tasks/{taskId:int}/interruptions
-GET api/tasks/{taskId:int}/logs
-GET api/tasks/{taskId:int}/nodes/{nodeId:long}/logs
-GET api/teams/list
-GET api/teams/{id:int}
-GET api/teams/{id:int}/members
-GET api/teams/{id:int}/roles
-GET api/userroles/list
-GET api/userroles/{id:int}
-GET api/users/list
-GET api/variable-sets/detail/{id:int}
-GET api/variable-sets/list
-GET auth/api-keys
-GET auth/me
-POST api/builtin-feed/packages/publish
-POST api/builtin-feed/packages/push
-POST api/builtin-feed/packages/version/delete
-POST api/builtin-feed/retention
-POST api/certificates/create
-POST api/certificates/delete
-POST api/certificates/replace
-POST api/certificates/update
-POST api/channels/create
-POST api/channels/delete
-POST api/channels/update
-POST api/chat/openclaw
-POST api/deployment-accounts/create
-POST api/deployment-accounts/delete
-POST api/deployment-accounts/test
-POST api/deployment-accounts/update
-POST api/deployment-accounts/{accountId:int}/test
-POST api/deployment-accounts/{accountId:int}/test-targets
-POST api/deployment-steps/create
-POST api/deployment-steps/delete
-POST api/deployment-steps/reorder
-POST api/deployment-steps/update
-POST api/deployments/create
-POST api/deployments/preview
-POST api/deployments/rollback
-POST api/environments/create
-POST api/environments/delete
-POST api/environments/update
-POST api/external-feeds/create
-POST api/external-feeds/delete
-POST api/external-feeds/package-notes
-POST api/external-feeds/test
-POST api/external-feeds/update
-POST api/interruptions/{id:int}/submit
-POST api/lifecycles/create
-POST api/lifecycles/delete
-POST api/lifecycles/update
-POST api/machine-policies/delete
-POST api/machine-policies/save
-POST api/machines/delete
-POST api/machines/generate-kubernetes-agent-install-script
-POST api/machines/generate-kubernetes-agent-upgrade-script
-POST api/machines/generate-tentacle-install-script
-POST api/machines/register/kubernetes-agent
-POST api/machines/register/kubernetes-api
-POST api/machines/register/openclaw
-POST api/machines/register/ssh
-POST api/machines/register/tentacle-listening
-POST api/machines/register/tentacle-polling
-POST api/machines/test-connection/kubernetes-api
-POST api/machines/update
-POST api/machines/{machineId:int}/health-check
-POST api/machines/{machineId:int}/test-connection
-POST api/machines/{machineId:int}/test-connection/draft
-POST api/machines/{machineId:int}/upgrade
-POST api/octopus-import/connect
-POST api/octopus-import/history/probe
-POST api/octopus-import/history/projects
-POST api/octopus-import/upload
-POST api/octopus-import/{sessionId:guid}/confirm
-POST api/octopus-import/{sessionId:guid}/extract
-POST api/octopus-import/{sessionId:guid}/history/fetch
-POST api/octopus-import/{sessionId:guid}/validate
-POST api/package-stores/create
-POST api/package-stores/delete
-POST api/package-stores/set-default
-POST api/package-stores/test
-POST api/package-stores/test-settings
-POST api/package-stores/update
-POST api/package-version-rules/set
-POST api/project-groups/create
-POST api/project-groups/delete
-POST api/project-groups/update
-POST api/projects/create
-POST api/projects/delete
-POST api/projects/update
-POST api/projects/{id:int}/deployment-settings
-POST api/releases/create
-POST api/releases/delete
-POST api/releases/update
-POST api/releases/update-variables
-POST api/spaces/create
-POST api/spaces/delete
-POST api/spaces/update
-POST api/target-tags/create
-POST api/target-tags/delete
-POST api/tasks/{taskId:int}/cancel
-POST api/tasks/{taskId:int}/force-cancel
-POST api/tasks/{taskId:int}/resume
-POST api/teams/create
-POST api/teams/delete
-POST api/teams/update
-POST api/teams/{id:int}/members/add
-POST api/teams/{id:int}/members/remove
-POST api/teams/{id:int}/roles/assign
-POST api/teams/{id:int}/roles/remove
-POST api/teams/{id:int}/roles/{scopedRoleId:int}/scope
-POST api/userroles/create
-POST api/userroles/delete
-POST api/userroles/update
-POST api/users/create
-POST api/variable-sets/create
-POST api/variable-sets/delete
-POST api/variable-sets/update
-POST auth/api-keys
-POST auth/change-password
-POST auth/login
-POST auth/users/{userId:int}/status
-POST system/bootstrap-keys/rotate
-PUT api/interruptions/{id:int}/responsible
-PUT api/octopus-import/{sessionId:guid}/projects/selection
+DELETE auth/api-keys/{apiKeyId:int} [apiKeyId:Path]
+GET api/builtin-feed/packages [request:Query]
+GET api/builtin-feed/packages/version [request:Query]
+GET api/builtin-feed/packages/version/recipes [request:Query]
+GET api/builtin-feed/packages/versions [request:Query]
+GET api/builtin-feed/retention [request:Query]
+GET api/builtin-feed/retention/preview [request:Query]
+GET api/builtin-feed/summary [request:Query]
+GET api/certificates/list [request:Query]
+GET api/channels/list [request:Query]
+GET api/deployment-accounts/list [request:Query]
+GET api/deployment-processes/detail/{id:int} [id:Path]
+GET api/deployment-processes/list [request:Query]
+GET api/deployment-processes/{projectId:int}/package-references [projectId:Path, channelId:Query]
+GET api/deployment-steps/detail/{id:int} [id:Path]
+GET api/deployment-steps/list [request:Query]
+GET api/deployments/{id:int} [id:Path, verbose:Query, tail:Query]
+GET api/environments/list [request:Query]
+GET api/events/list [request:Query]
+GET api/external-feeds/list [request:Query]
+GET api/external-feeds/package-versions [request:Query]
+GET api/external-feeds/search-packages [request:Query]
+GET api/lifecycles/list [request:Query]
+GET api/machine-policies/list []
+GET api/machine-policies/{id:int} [id:Path]
+GET api/machines/connection-status [request:Query]
+GET api/machines/latest-agent-version []
+GET api/machines/list [request:Query]
+GET api/machines/tentacle-downloads [request:Query]
+GET api/machines/{machineId:int}/connection-log [machineId:Path, request:Query]
+GET api/machines/{machineId:int}/upgrade-events [machineId:Path]
+GET api/machines/{machineId:int}/upgrade-info [machineId:Path]
+GET api/machines/{machineId:int}/upgrade-log [machineId:Path]
+GET api/machines/{machineId:int}/upgrade-status [machineId:Path]
+GET api/octopus-import/sessions [request:Query]
+GET api/octopus-import/{sessionId:guid}/preview [sessionId:Path, spaceId:Query]
+GET api/octopus-import/{sessionId:guid}/projects [sessionId:Path, request:Query]
+GET api/octopus-import/{sessionId:guid}/status [sessionId:Path, spaceId:Query]
+GET api/package-stores/list [request:Query]
+GET api/package-stores/providers [request:Query]
+GET api/package-stores/{id:int} [id:Path]
+GET api/package-version-rules [request:Query]
+GET api/package-version-rules/list [request:Query]
+GET api/permissions/all []
+GET api/permissions/me []
+GET api/project-groups/list [request:Query]
+GET api/projects/detail/{id:int} [id:Path]
+GET api/projects/list [request:Query]
+GET api/projects/summaries [request:Query]
+GET api/projects/{id:int}/deployment-settings [id:Path]
+GET api/projects/{projectId:int}/progression [projectId:Path, request:Query]
+GET api/releases/list [request:Query]
+GET api/releases/{releaseId:int} [releaseId:Path]
+GET api/releases/{releaseId:int}/progression [releaseId:Path]
+GET api/releases/{releaseId:int}/variable-snapshot [releaseId:Path]
+GET api/server-configuration []
+GET api/setup/status []
+GET api/spaces/list []
+GET api/spaces/{id:int} [id:Path]
+GET api/spaces/{id:int}/managers [id:Path]
+GET api/target-tags/list [request:Query]
+GET api/tasks [request:Query]
+GET api/tasks/{taskId:int} [taskId:Path]
+GET api/tasks/{taskId:int}/details [taskId:Path, verbose:Query, tail:Query]
+GET api/tasks/{taskId:int}/interruptions [taskId:Path]
+GET api/tasks/{taskId:int}/logs [taskId:Path, afterSequenceNumber:Query, take:Query]
+GET api/tasks/{taskId:int}/nodes/{nodeId:long}/logs [taskId:Path, nodeId:Path, afterSequenceNumber:Query, take:Query]
+GET api/teams/list [request:Query]
+GET api/teams/{id:int} [id:Path]
+GET api/teams/{id:int}/members [id:Path]
+GET api/teams/{id:int}/roles [id:Path]
+GET api/userroles/list []
+GET api/userroles/{id:int} [id:Path]
+GET api/users/list []
+GET api/variable-sets/detail/{id:int} [id:Path]
+GET api/variable-sets/list [request:Query]
+GET auth/api-keys []
+GET auth/me []
+POST api/builtin-feed/packages/publish [command:Body]
+POST api/builtin-feed/packages/push [command:Query]
+POST api/builtin-feed/packages/version/delete [command:Body]
+POST api/builtin-feed/retention [command:Body]
+POST api/certificates/create [command:Body]
+POST api/certificates/delete [command:Body]
+POST api/certificates/replace [command:Body]
+POST api/certificates/update [command:Body]
+POST api/channels/create [command:Body]
+POST api/channels/delete [command:Body]
+POST api/channels/update [command:Body]
+POST api/chat/openclaw [command:Body]
+POST api/deployment-accounts/create [command:Body]
+POST api/deployment-accounts/delete [command:Body]
+POST api/deployment-accounts/test [command:Body]
+POST api/deployment-accounts/update [command:Body]
+POST api/deployment-accounts/{accountId:int}/test [accountId:Path, command:Body]
+POST api/deployment-accounts/{accountId:int}/test-targets [accountId:Path]
+POST api/deployment-steps/create [command:Body]
+POST api/deployment-steps/delete [command:Body]
+POST api/deployment-steps/reorder [command:Body]
+POST api/deployment-steps/update [command:Body]
+POST api/deployments/create [command:Body]
+POST api/deployments/preview [request:Body]
+POST api/deployments/rollback [command:Body]
+POST api/environments/create [command:Body]
+POST api/environments/delete [command:Body]
+POST api/environments/update [command:Body]
+POST api/external-feeds/create [command:Body]
+POST api/external-feeds/delete [command:Body]
+POST api/external-feeds/package-notes [request:Body]
+POST api/external-feeds/test [command:Body]
+POST api/external-feeds/update [command:Body]
+POST api/interruptions/{id:int}/submit [id:Path, command:Body]
+POST api/lifecycles/create [command:Body]
+POST api/lifecycles/delete [command:Body]
+POST api/lifecycles/update [command:Body]
+POST api/machine-policies/delete [command:Body]
+POST api/machine-policies/save [command:Body]
+POST api/machines/delete [command:Body]
+POST api/machines/generate-kubernetes-agent-install-script [command:Body]
+POST api/machines/generate-kubernetes-agent-upgrade-script [command:Body]
+POST api/machines/generate-tentacle-install-script [command:Body]
+POST api/machines/register/kubernetes-agent [command:Body]
+POST api/machines/register/kubernetes-api [command:Body]
+POST api/machines/register/openclaw [command:Body]
+POST api/machines/register/ssh [command:Body]
+POST api/machines/register/tentacle-listening [command:Body]
+POST api/machines/register/tentacle-polling [command:Body]
+POST api/machines/test-connection/kubernetes-api [command:Body]
+POST api/machines/update [command:Body]
+POST api/machines/{machineId:int}/health-check [machineId:Path]
+POST api/machines/{machineId:int}/test-connection [machineId:Path]
+POST api/machines/{machineId:int}/test-connection/draft [machineId:Path, command:Body]
+POST api/machines/{machineId:int}/upgrade [machineId:Path, body:Body]
+POST api/octopus-import/connect [command:Body]
+POST api/octopus-import/history/probe [command:Body]
+POST api/octopus-import/history/projects [request:Body]
+POST api/octopus-import/upload [request:Form]
+POST api/octopus-import/{sessionId:guid}/confirm [sessionId:Path, command:Query]
+POST api/octopus-import/{sessionId:guid}/extract [sessionId:Path, spaceId:Query]
+POST api/octopus-import/{sessionId:guid}/history/fetch [sessionId:Path, command:Body]
+POST api/octopus-import/{sessionId:guid}/validate [sessionId:Path, spaceId:Query, command:Body]
+POST api/package-stores/create [command:Body]
+POST api/package-stores/delete [command:Body]
+POST api/package-stores/set-default [command:Body]
+POST api/package-stores/test [command:Body]
+POST api/package-stores/test-settings [command:Body]
+POST api/package-stores/update [command:Body]
+POST api/package-version-rules/set [command:Body]
+POST api/project-groups/create [command:Body]
+POST api/project-groups/delete [command:Body]
+POST api/project-groups/update [command:Body]
+POST api/projects/create [command:Body]
+POST api/projects/delete [command:Body]
+POST api/projects/update [command:Body]
+POST api/projects/{id:int}/deployment-settings [id:Path, command:Body]
+POST api/releases/create [command:Body]
+POST api/releases/delete [command:Body]
+POST api/releases/update [command:Body]
+POST api/releases/update-variables [command:Body]
+POST api/spaces/create [command:Body]
+POST api/spaces/delete [command:Body]
+POST api/spaces/update [command:Body]
+POST api/target-tags/create [command:Body]
+POST api/target-tags/delete [command:Body]
+POST api/tasks/{taskId:int}/cancel [taskId:Path]
+POST api/tasks/{taskId:int}/force-cancel [taskId:Path]
+POST api/tasks/{taskId:int}/resume [taskId:Path]
+POST api/teams/create [command:Body]
+POST api/teams/delete [command:Body]
+POST api/teams/update [command:Body]
+POST api/teams/{id:int}/members/add [id:Path, command:Body]
+POST api/teams/{id:int}/members/remove [id:Path, command:Body]
+POST api/teams/{id:int}/roles/assign [id:Path, command:Body]
+POST api/teams/{id:int}/roles/remove [id:Path, command:Body]
+POST api/teams/{id:int}/roles/{scopedRoleId:int}/scope [id:Path, scopedRoleId:Path, command:Body]
+POST api/userroles/create [command:Body]
+POST api/userroles/delete [command:Body]
+POST api/userroles/update [command:Body]
+POST api/users/create [command:Body]
+POST api/variable-sets/create [command:Body]
+POST api/variable-sets/delete [command:Body]
+POST api/variable-sets/update [command:Body]
+POST auth/api-keys [command:Body]
+POST auth/change-password [command:Body]
+POST auth/login [request:Body]
+POST auth/users/{userId:int}/status [userId:Path, command:Body]
+POST system/bootstrap-keys/rotate [command:Body]
+PUT api/interruptions/{id:int}/responsible [id:Path, command:Body]
+PUT api/octopus-import/{sessionId:guid}/projects/selection [sessionId:Path, command:Body]
