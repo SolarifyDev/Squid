@@ -8,8 +8,18 @@ public class CapturingExecutionStrategy : IExecutionStrategy
 {
     private readonly object _lock = new();
     private readonly List<ScriptExecutionRequest> _capturedRequests = new();
+    private readonly Dictionary<string, byte[]> _packageFiles = new(StringComparer.Ordinal);
 
     public List<ScriptExecutionRequest> CapturedRequests => _capturedRequests;
+
+    /// <summary>
+    /// The bytes of every package file a captured request referenced, read while the script "runs", keyed by the file's path. The server removes its copies of the
+    /// acquired packages once the deployment ends, so a test that checks what was delivered reads it here, not from disk afterwards.
+    /// </summary>
+    public IReadOnlyDictionary<string, byte[]> PackageFiles
+    {
+        get { lock (_lock) return new Dictionary<string, byte[]>(_packageFiles, StringComparer.Ordinal); }
+    }
 
     public Func<ScriptExecutionRequest, ScriptExecutionResult> ResultFactory { get; set; }
 
@@ -19,6 +29,10 @@ public class CapturingExecutionStrategy : IExecutionStrategy
         lock (_lock)
         {
             _capturedRequests.Add(request);
+
+            foreach (var package in request.PackageReferences ?? [])
+                if (!string.IsNullOrEmpty(package?.LocalPath) && File.Exists(package.LocalPath))
+                    _packageFiles[package.LocalPath] = File.ReadAllBytes(package.LocalPath);
         }
 
         // ResultFactory may Thread.Sleep to simulate a long-running script. The
@@ -41,6 +55,7 @@ public class CapturingExecutionStrategy : IExecutionStrategy
         lock (_lock)
         {
             _capturedRequests.Clear();
+            _packageFiles.Clear();
         }
 
         ResultFactory = null;
