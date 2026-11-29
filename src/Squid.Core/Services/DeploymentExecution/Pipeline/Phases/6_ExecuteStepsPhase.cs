@@ -96,6 +96,7 @@ public sealed partial class ExecuteStepsPhase(
             if (_ctx.ResumeFromBatchIndex.HasValue && _currentBatchIndex <= _ctx.ResumeFromBatchIndex.Value)
             {
                 Log.Information("[Deploy] Skipping batch {BatchIndex} (already completed in previous run)", _currentBatchIndex);
+                await ReacquireSkippedPackagesAsync(batch, stepSortOrderByStep, runCts.Token).ConfigureAwait(false);
                 _currentBatchIndex++;
                 continue;
             }
@@ -111,6 +112,19 @@ public sealed partial class ExecuteStepsPhase(
 
             _currentBatchIndex++;
         }
+    }
+
+    // The acquired packages live only in this run's context, so a resumed run that skips the completed acquisition batch would hand the later steps no package at all.
+    // Skipping that batch acquires the release's packages again; one acquisition covers every package, so later skipped acquisition batches have nothing to add.
+    private async Task ReacquireSkippedPackagesAsync(List<DeploymentStepDto> batch, Dictionary<DeploymentStepDto, int> stepSortOrderByStep, CancellationToken ct)
+    {
+        var acquisition = batch.FirstOrDefault(IsSyntheticStep);
+
+        if (acquisition == null || _ctx.AcquiredPackages.Count > 0) return;
+
+        Log.Information("[Deploy] Acquiring packages again for the resumed run: the batch that acquired them completed in a previous run");
+
+        await AcquirePackagesAsync(stepSortOrderByStep[acquisition], ct).ConfigureAwait(false);
     }
 
     // Every step of the batch runs at once. A suspend cancels the siblings, whose own cancellation exceptions must not mask it: the suspension is
