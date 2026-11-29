@@ -12,8 +12,10 @@ public class CreateReleaseCommand : ICommand, ISpaceScoped
     public int? SpaceId { get; set; }
     public string Version { get; set; }
     
+    [ResourceScope(ResourceKind.Channel)]
     public int ChannelId { get; set; }
     
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
     
     public string ReleaseNote { get; set; }

@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Deployments.Process;
 public class GetDeploymentProcessRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.DeploymentProcess)]
     public int Id { get; set; }
 }
 

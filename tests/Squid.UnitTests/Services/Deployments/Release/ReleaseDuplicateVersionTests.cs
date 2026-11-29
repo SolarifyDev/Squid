@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.DeploymentCompletions;
 using Squid.Core.Services.Deployments.Environments;
@@ -50,7 +51,8 @@ public class ReleaseDuplicateVersionTests
             _progressionEvaluator.Object,
             _lifeCycleDataProvider.Object,
             _environmentDataProvider.Object,
-            _repository.Object);
+            _repository.Object,
+            new Mock<IResourceScopeFilter>().Object);
     }
 
     [Fact]

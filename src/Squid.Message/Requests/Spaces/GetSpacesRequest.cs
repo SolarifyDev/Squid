@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Spaces;
 
 [RequiresPermission(Permission.SpaceView)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class GetSpacesRequest : IRequest
 {
 }

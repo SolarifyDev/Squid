@@ -12,6 +12,7 @@ public class GetDeploymentProcessesRequest : IPaginatedRequest, ISpaceScoped
 
     public int PageSize { get; set; } = 20;
 
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
 
     public int SpaceId { get; set; }

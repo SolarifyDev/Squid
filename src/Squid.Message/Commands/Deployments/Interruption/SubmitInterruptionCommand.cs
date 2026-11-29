@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.Interruption;
 public class SubmitInterruptionCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Interruption)]
     public int InterruptionId { get; set; }
     public Dictionary<string, string> Values { get; set; } = new();
 }

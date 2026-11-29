@@ -1,12 +1,15 @@
+using System.Linq;
 using Mediator.Net.Context;
 using Mediator.Net.Contracts;
 using Squid.Core.Middlewares.Authorization;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 
 namespace Squid.UnitTests.Middlewares;
 
@@ -14,6 +17,13 @@ public class AuthorizationSpecificationTests
 {
     private readonly Mock<IAuthorizationService> _authorizationService = new();
     private readonly Mock<ICurrentUser> _currentUser = new();
+    private readonly Mock<IMessageScopeTargetResolver> _targetResolver = new();
+    private readonly Mock<IResourceScopeContext> _scopeContext = new();
+
+    public AuthorizationSpecificationTests()
+    {
+        _targetResolver.Setup(x => x.ResolveAsync(It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync(Array.Empty<ResourceScopeTarget>());
+    }
 
     // ── P1-D.6 (Phase-7): null-Id is now fail-closed for permissioned commands ─
     //
@@ -35,7 +45,7 @@ public class AuthorizationSpecificationTests
         _currentUser.Setup(x => x.Id).Returns((int?)null);
         _currentUser.Setup(x => x.IsInternal).Returns(false);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestCommandWithoutPermission());
 
@@ -52,7 +62,7 @@ public class AuthorizationSpecificationTests
         _currentUser.Setup(x => x.Id).Returns((int?)null);
         _currentUser.Setup(x => x.IsInternal).Returns(false);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSystemCommand());
 
@@ -69,7 +79,7 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestCommandWithoutPermission());
 
@@ -83,7 +93,7 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSystemCommand());
 
@@ -98,7 +108,7 @@ public class AuthorizationSpecificationTests
         _currentUser.Setup(x => x.Id).Returns(1);
         _authorizationService.Setup(x => x.EnsurePermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(new PermissionDeniedException(Permission.UserView, "Denied"));
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSystemCommand());
 
@@ -112,7 +122,7 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSpaceScopedCommand());
 
@@ -126,7 +136,7 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSystemCommand());
 
@@ -140,7 +150,7 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestCommandWithMultipleSystemPermissions());
 
@@ -157,7 +167,7 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSpaceOnlyCommandWithoutScope());
 
@@ -172,7 +182,7 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSpaceScopedCommand());
 
@@ -186,7 +196,7 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSystemCommand());
 
@@ -200,7 +210,7 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestMixedPermissionCommand());
 
@@ -219,7 +229,7 @@ public class AuthorizationSpecificationTests
             .Setup(x => x.EnsurePermissionAsync(It.Is<PermissionCheckRequest>(r => r.Permission == Permission.UserView), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new PermissionDeniedException(Permission.UserView, "Denied"));
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestCommandWithMultipleSystemPermissions());
 
@@ -238,7 +248,7 @@ public class AuthorizationSpecificationTests
         _currentUser.Setup(x => x.Id).Returns(Message.Constants.CurrentUsers.InternalUser.Id);
         _currentUser.Setup(x => x.IsInternal).Returns(true);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSystemCommand());
 
@@ -257,7 +267,7 @@ public class AuthorizationSpecificationTests
         _currentUser.Setup(x => x.Id).Returns(Message.Constants.CurrentUsers.InternalUser.Id);
         _currentUser.Setup(x => x.IsInternal).Returns(false);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestSystemCommand());
 
@@ -272,13 +282,100 @@ public class AuthorizationSpecificationTests
     {
         _currentUser.Setup(x => x.Id).Returns(1);
 
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object);
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
         context.Setup(c => c.Message).Returns(new TestMixedSpaceScopedCommand());
 
         await spec.BeforeExecute(context.Object, CancellationToken.None);
 
         _authorizationService.Verify(x => x.EnsurePermissionAsync(It.Is<PermissionCheckRequest>(r => r.Permission == Permission.TaskView && r.SpaceId == 7), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ========== Resource scopes ==========
+
+    [Fact]
+    public async Task ResolvedTargets_AreCheckedForEveryRequiredPermission()
+    {
+        _currentUser.Setup(x => x.Id).Returns(1);
+        var message = new TestSpaceScopedCommand();
+        IReadOnlyList<ResourceScopeTarget> targets = [new ResourceScopeTarget(3, 30, 300)];
+        _targetResolver.Setup(x => x.ResolveAsync(message, It.IsAny<CancellationToken>())).ReturnsAsync(targets);
+
+        await NewSpec().BeforeExecute(ContextFor(message), CancellationToken.None);
+
+        _authorizationService.Verify(x => x.EnsurePermissionAsync(It.Is<PermissionCheckRequest>(r => r.Permission == Permission.DeploymentCreate && r.SpaceId == 42 && r.Targets == targets), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, null)]
+    public async Task InternalOrUnresolvedCaller_ResolvesNoTargets(bool isInternal, int? userId)
+    {
+        _currentUser.Setup(x => x.IsInternal).Returns(isInternal);
+        _currentUser.Setup(x => x.Id).Returns(userId);
+
+        try { await NewSpec().BeforeExecute(ContextFor(new TestSpaceScopedCommand()), CancellationToken.None); }
+        catch (PermissionDeniedException) { }
+
+        _targetResolver.Verify(x => x.ResolveAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ScopeFrame_NamesTheCallerAndTheMessagesPermissions()
+    {
+        _currentUser.Setup(x => x.Id).Returns(1);
+        var message = new TestSpaceScopedCommand();
+
+        await NewSpec().BeforeExecute(ContextFor(message), CancellationToken.None);
+
+        _scopeContext.Verify(x => x.Enter(message, It.Is<ResourceScopeFrame>(f => f.UserId == 1 && f.SpaceId == 42 && f.Permissions.Single() == Permission.DeploymentCreate)), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ScopeFrame_IsUnrestricted_ForInternalCallersAndUnpermissionedMessages(bool internalCaller)
+    {
+        _currentUser.Setup(x => x.Id).Returns(1);
+        _currentUser.Setup(x => x.IsInternal).Returns(internalCaller);
+        ICommand message = internalCaller ? new TestSpaceScopedCommand() : new TestCommandWithoutPermission();
+
+        await NewSpec().BeforeExecute(ContextFor(message), CancellationToken.None);
+
+        _scopeContext.Verify(x => x.Enter(message, ResourceScopeFrame.Unrestricted), Times.Once);
+    }
+
+    [Fact]
+    public async Task RefusedMessage_EntersNoScopeFrame()
+    {
+        _currentUser.Setup(x => x.Id).Returns(1);
+        _authorizationService.Setup(x => x.EnsurePermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(new PermissionDeniedException(Permission.DeploymentCreate, "out of scope"));
+
+        await Should.ThrowAsync<PermissionDeniedException>(() => NewSpec().BeforeExecute(ContextFor(new TestSpaceScopedCommand()), CancellationToken.None));
+
+        _scopeContext.Verify(x => x.Enter(It.IsAny<object>(), It.IsAny<ResourceScopeFrame>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ScopeFrame_IsExited_AfterSuccessAndAfterFailure()
+    {
+        var message = new TestSpaceScopedCommand();
+        var spec = NewSpec();
+
+        await spec.AfterExecute(ContextFor(message), CancellationToken.None);
+        await Should.ThrowAsync<InvalidOperationException>(() => spec.OnException(new InvalidOperationException("boom"), ContextFor(message)));
+
+        _scopeContext.Verify(x => x.Exit(message), Times.Exactly(2));
+    }
+
+    private AuthorizationSpecification<IContext<IMessage>> NewSpec() => new(_authorizationService.Object, _currentUser.Object, _targetResolver.Object, _scopeContext.Object);
+
+    private static IContext<IMessage> ContextFor(IMessage message)
+    {
+        var context = new Mock<IContext<IMessage>>();
+        context.Setup(c => c.Message).Returns(message);
+
+        return context.Object;
     }
 
     // ========== Test Helper Classes ==========

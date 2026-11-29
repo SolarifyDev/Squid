@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.PackageStorage;
 
 [RequiresPermission(Permission.AdministerSystem)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class CreatePackageStoreCommand : ICommand
 {
     public string Name { get; set; }
@@ -25,6 +26,7 @@ public class CreatePackageStoreResponse : SquidResponse<PackageStoreDto>
 
 /// <summary>The kind of a store never changes: its saved settings only mean something to that kind.</summary>
 [RequiresPermission(Permission.AdministerSystem)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class UpdatePackageStoreCommand : ICommand
 {
     public int Id { get; set; }
@@ -43,6 +45,7 @@ public class UpdatePackageStoreResponse : SquidResponse<PackageStoreDto>
 
 /// <summary>The default store cannot be deleted: make another store the default first.</summary>
 [RequiresPermission(Permission.AdministerSystem)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class DeletePackageStoreCommand : ICommand
 {
     public int Id { get; set; }
@@ -53,6 +56,7 @@ public class DeletePackageStoreResponse : SquidResponse
 }
 
 [RequiresPermission(Permission.AdministerSystem)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class SetDefaultPackageStoreCommand : ICommand
 {
     public int Id { get; set; }
@@ -64,6 +68,7 @@ public class SetDefaultPackageStoreResponse : SquidResponse<PackageStoreDto>
 
 /// <summary>Writes, reads back and removes a probe file in the store, and records the outcome on it.</summary>
 [RequiresPermission(Permission.AdministerSystem)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class TestPackageStoreCommand : ICommand
 {
     public int Id { get; set; }
@@ -78,6 +83,7 @@ public class TestPackageStoreResponse : SquidResponse<PackageBlobStoreTestResult
 /// the same kind whose stored secrets fill in any secret left out or empty, so an edit can be tested without retyping them.
 /// </summary>
 [RequiresPermission(Permission.AdministerSystem)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class TestPackageStoreSettingsCommand : ICommand
 {
     public string Kind { get; set; }

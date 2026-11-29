@@ -11,9 +11,15 @@ public interface IAuthorizationService : IScopedDependency
     Task<PermissionCheckResult> CheckPermissionAsync(PermissionCheckRequest request, CancellationToken ct = default);
     Task EnsurePermissionAsync(PermissionCheckRequest request, CancellationToken ct = default);
     Task<ResourceScope> GetResourceScopeAsync(ResourceScopeRequest request, CancellationToken ct = default);
+
+    /// <summary>
+    /// The scope of every role that grants the permission in the space, one entry per role: <see cref="RoleScopeGrant.Unrestricted"/> alone
+    /// for a system administrator, empty when no role grants it.
+    /// </summary>
+    Task<IReadOnlyList<RoleScopeGrant>> GetScopeGrantsAsync(ResourceScopeRequest request, CancellationToken ct = default);
 }
 
-public class AuthorizationService(ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider) : IAuthorizationService
+public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider) : IAuthorizationService
 {
     public async Task<PermissionCheckResult> CheckPermissionAsync(PermissionCheckRequest request, CancellationToken ct = default)
     {
@@ -37,23 +43,11 @@ public class AuthorizationService(ITeamDataProvider teamDataProvider, IScopedUse
         if (filteredRoles.Count == 0)
             return PermissionCheckResult.Denied("No roles match the requested space context");
 
-        var permissionName = request.Permission.ToString();
+        var grantingRoleIds = FindGrantingRoles(filteredRoles, permissionsByRoleId, request.Permission.ToString());
 
-        foreach (var scopedRole in filteredRoles)
-        {
-            if (!permissionsByRoleId.TryGetValue(scopedRole.UserRoleId, out var permissions))
-                continue;
+        if (grantingRoleIds.Count == 0) return NotGranted(request);
 
-            if (!permissions.Contains(permissionName))
-                continue;
-
-            if (!await CheckScopeRestrictionsAsync(scopedRole.Id, request, ct).ConfigureAwait(false))
-                continue;
-
-            return PermissionCheckResult.Authorized();
-        }
-
-        return PermissionCheckResult.Denied($"Permission {request.Permission} not granted to user");
+        return await CheckTargetsAsync(grantingRoleIds, request, ct).ConfigureAwait(false);
     }
 
     public async Task EnsurePermissionAsync(PermissionCheckRequest request, CancellationToken ct = default)
@@ -193,34 +187,5 @@ public class AuthorizationService(ITeamDataProvider teamDataProvider, IScopedUse
         }
 
         return result;
-    }
-
-    private async Task<bool> CheckScopeRestrictionsAsync(int scopedUserRoleId, PermissionCheckRequest request, CancellationToken ct)
-    {
-        if (request.ProjectId.HasValue)
-        {
-            var projectScope = await scopedUserRoleDataProvider.GetProjectScopeAsync(scopedUserRoleId, ct).ConfigureAwait(false);
-
-            if (projectScope.Count > 0 && !projectScope.Contains(request.ProjectId.Value))
-                return false;
-        }
-
-        if (request.EnvironmentId.HasValue)
-        {
-            var envScope = await scopedUserRoleDataProvider.GetEnvironmentScopeAsync(scopedUserRoleId, ct).ConfigureAwait(false);
-
-            if (envScope.Count > 0 && !envScope.Contains(request.EnvironmentId.Value))
-                return false;
-        }
-
-        if (request.ProjectGroupId.HasValue)
-        {
-            var groupScope = await scopedUserRoleDataProvider.GetProjectGroupScopeAsync(scopedUserRoleId, ct).ConfigureAwait(false);
-
-            if (groupScope.Count > 0 && !groupScope.Contains(request.ProjectGroupId.Value))
-                return false;
-        }
-
-        return true;
     }
 }

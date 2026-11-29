@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Deployments.Process.Step;
 public class GetDeploymentStepsRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.DeploymentProcess)]
     public int ProcessId { get; set; }
 
     public int PageIndex { get; set; } = 1;
