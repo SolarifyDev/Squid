@@ -22,6 +22,7 @@ GKE_KEY_FILE=""
 AWS_WEB_IDENTITY_FILE=""
 CRED_FILE=""
 AZURE_CONFIG_DIR=""
+GCLOUD_CONFIG_DIR=""
 
 # No trap — kubeconfig must persist for the user script process.
 # Temp credential files are cleaned up after kubectl config calls below.
@@ -55,26 +56,31 @@ echo "  Auth method: $ACCOUNT_TYPE"
 echo "  Credentials: $AUTH_IDENTITY"
 echo "  Namespace:   ${NAMESPACE:-default}"
 
+# AKS and GKE: the cloud CLI writes the cluster, its credentials and a context into the kubeconfig.
+CLOUD_KUBECONFIG=""
 case "$ACCOUNT_TYPE" in
-    "AzureServicePrincipal"|"AzureOidc"|"GoogleCloudAccount") ;;
+    "AzureServicePrincipal"|"AzureOidc"|"GoogleCloudAccount") CLOUD_KUBECONFIG="true" ;;
     *) require_input "$CLUSTER_URL" "the Cluster URL is empty. Edit the target and enter the Kubernetes API server URL, for example https://my-cluster.example.com:6443." ;;
 esac
 
-# Set cluster
-CLUSTER_CMD=("$KUBECTL_EXE" config set-cluster "$CLUSTER_NAME" "--server=$CLUSTER_URL")
-
-if [ "$SKIP_TLS" = "True" ]; then
-    CLUSTER_CMD+=("--insecure-skip-tls-verify=true")
-fi
-
 CLUSTER_CERTIFICATE="$(b64d '{{ClusterCertificate}}')"
-if [ -n "$CLUSTER_CERTIFICATE" ]; then
-    CERT_PATH="$(mktemp "$SCRATCH_DIR/ca-cert-XXXXXX")"
-    echo "$CLUSTER_CERTIFICATE" > "$CERT_PATH"
-    CLUSTER_CMD+=("--certificate-authority=$CERT_PATH")
-fi
 
-"${CLUSTER_CMD[@]}" || { echo "ERROR: kubectl config set-cluster failed" >&2; exit 1; }
+# Set cluster
+if [ -z "$CLOUD_KUBECONFIG" ]; then
+    CLUSTER_CMD=("$KUBECTL_EXE" config set-cluster "$CLUSTER_NAME" "--server=$CLUSTER_URL")
+
+    if [ "$SKIP_TLS" = "True" ]; then
+        CLUSTER_CMD+=("--insecure-skip-tls-verify=true")
+    fi
+
+    if [ -n "$CLUSTER_CERTIFICATE" ]; then
+        CERT_PATH="$(mktemp "$SCRATCH_DIR/ca-cert-XXXXXX")"
+        echo "$CLUSTER_CERTIFICATE" > "$CERT_PATH"
+        CLUSTER_CMD+=("--certificate-authority=$CERT_PATH")
+    fi
+
+    "${CLUSTER_CMD[@]}" || { echo "ERROR: kubectl config set-cluster failed" >&2; exit 1; }
+fi
 
 require_aws_cluster() {
     AWS_CLUSTER_NAME="$(b64d '{{AwsClusterName}}')"
@@ -101,6 +107,7 @@ require_aws_static_keys() {
 }
 
 require_azure_login() {
+    command -v az >/dev/null 2>&1 || fail_connect "the Azure CLI (az) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Azure. Install the Azure CLI on the server."
     AZURE_CLIENT_ID="$(b64d '{{AzureClientId}}')"
     AZURE_TENANT_ID="$(b64d '{{AzureTenantId}}')"
     AZURE_SUBSCRIPTION_ID="$(b64d '{{AzureSubscriptionId}}')"
@@ -126,9 +133,11 @@ get_aks_credentials() {
         --file "$KUBECONFIG_PATH" --overwrite-existing \
         $AKS_ADMIN_FLAG \
         || { echo "ERROR: az aks get-credentials failed" >&2; exit 1; }
-    if command -v kubelogin &>/dev/null; then
+    # Microsoft Entra ID clusters get a kubeconfig that signs in through kubelogin; point it at the az login above.
+    if grep -qE "kubelogin|auth-provider" "$KUBECONFIG_PATH"; then
+        command -v kubelogin >/dev/null 2>&1 || fail_connect "AKS cluster '$AKS_CLUSTER_NAME' signs in with Microsoft Entra ID, which needs kubelogin, but kubelogin is not installed on the Squid server. Install kubelogin on the server, or enable 'Use admin credentials' on the target if the cluster allows local accounts."
         kubelogin convert-kubeconfig -l azurecli --kubeconfig "$KUBECONFIG_PATH" \
-            || echo "Warning: kubelogin convert failed, continuing without it"
+            || fail_connect "kubelogin could not switch the AKS kubeconfig to Azure CLI sign-in (kubelogin convert-kubeconfig -l azurecli failed)."
     fi
 }
 
@@ -272,13 +281,19 @@ case "$ACCOUNT_TYPE" in
         require_input "$GKE_CLUSTER" "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
         require_input "$GKE_PROJECT" "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
         require_input "$GKE_ZONE$GKE_REGION" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
+        command -v gcloud >/dev/null 2>&1 || fail_connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
+        command -v gke-gcloud-auth-plugin >/dev/null 2>&1 || fail_connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
         GKE_KEY_FILE="$(mktemp "$SCRATCH_DIR/gcp-key-XXXXXX")"
         b64d '{{GcpJsonKey}}' > "$GKE_KEY_FILE"
         if [ ! -s "$GKE_KEY_FILE" ]; then
             fail_connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
         fi
+        # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
+        GCLOUD_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/gcloud-XXXXXX")"
+        export CLOUDSDK_CONFIG="$GCLOUD_CONFIG_DIR"
         gcloud auth activate-service-account --key-file="$GKE_KEY_FILE" \
             || { echo "ERROR: gcloud auth failed" >&2; exit 1; }
+        rm -f "$GKE_KEY_FILE"
         GKE_LOC_FLAG=""
         if [ -n "$GKE_ZONE" ]; then GKE_LOC_FLAG="--zone=$GKE_ZONE"; fi
         if [ -n "$GKE_REGION" ]; then GKE_LOC_FLAG="--region=$GKE_REGION"; fi
@@ -323,11 +338,17 @@ if [ -n "$PROXY_HOST" ]; then
     export NO_PROXY="localhost,127.0.0.1"
 fi
 
-# Set context and use it
-"$KUBECTL_EXE" config set-context "$CONTEXT_NAME" --cluster="$CLUSTER_NAME" --user="$USER_NAME" --namespace="$NAMESPACE" \
-    || { echo "ERROR: kubectl config set-context failed" >&2; exit 1; }
-"$KUBECTL_EXE" config use-context "$CONTEXT_NAME" \
-    || { echo "ERROR: kubectl config use-context failed" >&2; exit 1; }
+# Set context and use it. For AKS / GKE keep the context the cloud CLI wrote (its user holds the
+# credentials) and only set the namespace; a context of our own would point at a user without any.
+if [ -n "$CLOUD_KUBECONFIG" ]; then
+    "$KUBECTL_EXE" config set-context --current --namespace="$NAMESPACE" \
+        || { echo "ERROR: kubectl config set-context failed" >&2; exit 1; }
+else
+    "$KUBECTL_EXE" config set-context "$CONTEXT_NAME" --cluster="$CLUSTER_NAME" --user="$USER_NAME" --namespace="$NAMESPACE" \
+        || { echo "ERROR: kubectl config set-context failed" >&2; exit 1; }
+    "$KUBECTL_EXE" config use-context "$CONTEXT_NAME" \
+        || { echo "ERROR: kubectl config use-context failed" >&2; exit 1; }
+fi
 
 # Create namespace if it doesn't exist
 if [ "$NAMESPACE" != "default" ] && [ -n "$NAMESPACE" ]; then
@@ -347,3 +368,4 @@ if [ -n "${HTTPS_PROXY:-}" ]; then echo "SQUID_HTTPS_PROXY=$HTTPS_PROXY"; fi
 if [ -n "${HTTP_PROXY:-}" ]; then echo "SQUID_HTTP_PROXY=$HTTP_PROXY"; fi
 if [ -n "${NO_PROXY:-}" ]; then echo "SQUID_NO_PROXY=$NO_PROXY"; fi
 if [ -n "${AZURE_CONFIG_DIR:-}" ]; then echo "SQUID_AZURE_CONFIG_DIR=$AZURE_CONFIG_DIR"; fi
+if [ -n "${GCLOUD_CONFIG_DIR:-}" ]; then echo "SQUID_CLOUDSDK_CONFIG=$GCLOUD_CONFIG_DIR"; fi

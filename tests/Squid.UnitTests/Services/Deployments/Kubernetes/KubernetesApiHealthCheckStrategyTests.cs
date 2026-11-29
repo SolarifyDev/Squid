@@ -42,6 +42,30 @@ public class KubernetesApiHealthCheckStrategyTests
         _scriptRunner.Verify(r => r.RunAsync(It.IsAny<Machine>(), It.IsAny<string>(), It.IsAny<ScriptSyntax>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Theory]
+    [InlineData(Squid.Message.Enums.KubernetesApiEndpointProviderType.AzureAks)]
+    [InlineData(Squid.Message.Enums.KubernetesApiEndpointProviderType.GcpGke)]
+    public async Task CheckHealth_AksOrGke_WithoutClusterUrl_StillProbes_TheProviderSuppliesIt(Squid.Message.Enums.KubernetesApiEndpointProviderType providerType)
+    {
+        var machine = new Machine { Id = 1, Name = "cloud", Endpoint = JsonSerializer.Serialize(new KubernetesApiEndpointDto { CommunicationStyle = "KubernetesApi", ClusterUrl = "", ProviderType = providerType }) };
+
+        var result = await _strategy.CheckHealthAsync(machine, null, CancellationToken.None);
+
+        result.Healthy.ShouldBeTrue(result.Detail);
+        _scriptRunner.Verify(r => r.RunAsync(machine, It.IsAny<string>(), ScriptSyntax.Bash, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CheckHealth_Eks_WithoutClusterUrl_IsStillRejected()
+    {
+        var machine = new Machine { Id = 1, Name = "eks", Endpoint = JsonSerializer.Serialize(new KubernetesApiEndpointDto { CommunicationStyle = "KubernetesApi", ClusterUrl = "", ProviderType = Squid.Message.Enums.KubernetesApiEndpointProviderType.AwsEks }) };
+
+        var result = await _strategy.CheckHealthAsync(machine, null, CancellationToken.None);
+
+        result.Healthy.ShouldBeFalse();
+        result.Detail.ShouldContain("has no Cluster URL");
+    }
+
     [Fact]
     public async Task CheckHealth_InvalidEndpointJson_ReturnsUnhealthy()
     {

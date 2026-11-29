@@ -3,6 +3,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.DeploymentExecution.Variables;
+using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Machine;
 
@@ -41,7 +42,7 @@ public class KubernetesApiHealthCheckStrategy : IHealthCheckStrategy
         if (endpoint == null)
             return new HealthCheckResult(false, "Failed to parse endpoint JSON");
 
-        if (string.IsNullOrEmpty(endpoint.ClusterUrl))
+        if (string.IsNullOrEmpty(endpoint.ClusterUrl) && !ProviderSuppliesClusterUrl(endpoint))
             return new HealthCheckResult(false, $"Kubernetes target '{machine.Name}' has no Cluster URL (ClusterUrl is empty). Edit the target and enter the Kubernetes API server URL.");
 
         try
@@ -63,6 +64,9 @@ public class KubernetesApiHealthCheckStrategy : IHealthCheckStrategy
             return new HealthCheckResult(false, $"Health check error: {ex.Message}");
         }
     }
+
+    // `az aks get-credentials` / `gcloud container clusters get-credentials` write the server URL themselves.
+    private static bool ProviderSuppliesClusterUrl(KubernetesApiEndpointDto endpoint) => endpoint.ProviderType is KubernetesApiEndpointProviderType.AzureAks or KubernetesApiEndpointProviderType.GcpGke;
 
     internal static HealthCheckResult BuildFailure(ScriptExecutionResult result)
     {
