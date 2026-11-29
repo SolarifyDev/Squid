@@ -19,6 +19,8 @@ GKE_KEY_FILE=""
 AWS_WEB_IDENTITY_FILE=""
 CRED_FILE=""
 AZURE_CONFIG_DIR=""
+SCRATCH_DIR="/tmp"
+AWS_EXEC_CONFIGURED=""
 
 cleanup() {
     rm -f "$KUBECONFIG_PATH" 2>/dev/null || true
@@ -32,7 +34,63 @@ cleanup() {
         rm -rf "$AZURE_CONFIG_DIR" 2>/dev/null || true
     fi
 }
-trap cleanup EXIT
+# Diagnostics only run when the script already failed, and never change its exit code.
+on_exit() {
+    local rc=$?
+    set +e
+    if [ "$rc" -ne 0 ] && [ "$AWS_EXEC_CONFIGURED" = "true" ]; then diagnose_aws_auth_failure; fi
+    cleanup
+    exit "$rc"
+}
+
+run_bounded() {
+    if command -v timeout >/dev/null 2>&1; then timeout 30 "$@"; else "$@"; fi
+}
+
+# When kubectl was rejected while authenticating through AWS, ask AWS (with the same
+# credentials) why: are the keys valid, which IAM identity are they, does the cluster exist?
+diagnose_aws_auth_failure() {
+    local probe identity principal describe endpoint
+    probe="$(run_bounded "$KUBECTL_EXE" get --raw /api --request-timeout=15s 2>&1)" && return 0
+    case "$probe" in
+        *"must be logged in"*|*"Unauthorized"*|*"system:anonymous"*) ;;
+        *) return 0 ;;
+    esac
+    command -v aws >/dev/null 2>&1 || return 0
+    echo "AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS..." >&2
+    if ! identity="$(run_bounded aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10 2>&1)"; then
+        case "$identity" in
+            *InvalidClientTokenId*|*SignatureDoesNotMatch*|*ExpiredToken*|*InvalidToken*|*UnrecognizedClient*|*AuthFailure*|*"Unable to locate credentials"*)
+                echo "DIAGNOSIS: AWS rejected the credentials of $AUTH_IDENTITY ($(echo "$identity" | grep -v '^$' | tail -n 1)). The access key is wrong, inactive or deleted, or the secret key does not belong to it. Fix or rotate the keys." >&2 ;;
+            *)
+                echo "AWS diagnostics: could not verify the credentials with AWS STS: $(echo "$identity" | grep -v '^$' | tail -n 1)" >&2 ;;
+        esac
+        return 0
+    fi
+    principal="$(echo "$identity" | sed -E 's#^arn:([^:]+):sts::([0-9]+):assumed-role/([^/]+)/.*$#arn:\1:iam::\2:role/\3#')"
+    echo "AWS diagnostics: AWS accepts the credentials; IAM identity: $identity" >&2
+    if ! describe="$(run_bounded aws eks describe-cluster --name "$AWS_CLUSTER_NAME" --region "$AWS_REGION" --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10 2>&1)"; then
+        case "$describe" in
+            *ResourceNotFoundException*)
+                echo "DIAGNOSIS: EKS cluster '$AWS_CLUSTER_NAME' was not found in region '$AWS_REGION' (checked as $identity). The token is signed for that cluster name, so the cluster rejects it. Fix the EKS cluster name or region on the target." >&2
+                return 0 ;;
+            *AccessDenied*)
+                echo "AWS diagnostics: cannot verify the cluster name and region: $identity may not call eks:DescribeCluster (deployments do not need it)." >&2 ;;
+            *)
+                echo "AWS diagnostics: cannot verify the cluster name and region: $(echo "$describe" | grep -v '^$' | tail -n 1)" >&2 ;;
+        esac
+        echo "DIAGNOSIS: AWS accepts the credentials of $AUTH_IDENTITY (IAM identity $identity), but the cluster rejected the token. If the EKS cluster name '$AWS_CLUSTER_NAME' and region '$AWS_REGION' are right, $principal is not authorized in the cluster: add an EKS access entry for it (aws eks create-access-entry --cluster-name $AWS_CLUSTER_NAME --region $AWS_REGION --principal-arn $principal, then associate an access policy) or map it in the aws-auth ConfigMap." >&2
+        return 0
+    fi
+    endpoint="${describe%/}"
+    if [ -n "$CLUSTER_URL" ] && [ "$(echo "${CLUSTER_URL%/}" | tr '[:upper:]' '[:lower:]')" != "$(echo "$endpoint" | tr '[:upper:]' '[:lower:]')" ]; then
+        echo "DIAGNOSIS: EKS cluster '$AWS_CLUSTER_NAME' in '$AWS_REGION' has endpoint $endpoint, but the target's Cluster URL is $CLUSTER_URL. The token is signed for '$AWS_CLUSTER_NAME', so a different cluster rejects it. Make the cluster name, region and Cluster URL refer to the same cluster." >&2
+        return 0
+    fi
+    echo "DIAGNOSIS: AWS accepts the credentials of $AUTH_IDENTITY (IAM identity $identity) and EKS cluster '$AWS_CLUSTER_NAME' exists in '$AWS_REGION', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for $principal (aws eks create-access-entry --cluster-name $AWS_CLUSTER_NAME --region $AWS_REGION --principal-arn $principal, then associate an access policy) or map it in the aws-auth ConfigMap." >&2
+}
+
+trap on_exit EXIT
 
 # >>> shared kubectl context (KubectlContext.sh and KubectlContextSetup.sh keep this block byte-identical)
 TARGET_NAME="$(b64d '{{TargetName}}')"
@@ -75,7 +133,7 @@ fi
 
 CLUSTER_CERTIFICATE="$(b64d '{{ClusterCertificate}}')"
 if [ -n "$CLUSTER_CERTIFICATE" ]; then
-    CERT_PATH="$(mktemp /tmp/ca-cert-XXXXXX)"
+    CERT_PATH="$(mktemp "$SCRATCH_DIR/ca-cert-XXXXXX")"
     echo "$CLUSTER_CERTIFICATE" > "$CERT_PATH"
     CLUSTER_CMD+=("--certificate-authority=$CERT_PATH")
 fi
@@ -85,19 +143,23 @@ fi
 require_aws_cluster() {
     AWS_CLUSTER_NAME="$(b64d '{{AwsClusterName}}')"
     AWS_REGION="$(b64d '{{AwsRegion}}')"
+    AWS_REGION_NOTE="$(b64d '{{AwsRegionNote}}')"
     require_input "$AWS_CLUSTER_NAME" "the EKS cluster name is empty. Edit the target and enter the EKS cluster name exactly as 'aws eks list-clusters' shows it."
-    require_input "$AWS_REGION" "the AWS region is empty. Edit the target and enter the region the EKS cluster runs in, for example us-east-1."
+    require_input "$AWS_REGION" "the AWS region is empty and the Cluster URL is not an EKS endpoint it can be read from. Edit the target and enter the region the EKS cluster runs in, for example us-east-1."
     echo "  EKS cluster: $AWS_CLUSTER_NAME (region $AWS_REGION)"
+    if [ -n "$AWS_REGION_NOTE" ]; then echo "  $AWS_REGION_NOTE"; fi
 }
 
 require_aws_static_keys() {
     AWS_STATIC_ACCESS_KEY="$(b64d '{{AccessKey}}')"
     require_input "$AWS_STATIC_ACCESS_KEY" "the Access Key ID of $AUTH_IDENTITY is empty. Edit the AWS account and enter the access key ID."
-    CRED_FILE="$(mktemp /tmp/cred-aws-XXXXXX)"
+    CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-aws-XXXXXX")"
     b64d '{{SecretKey}}' > "$CRED_FILE"
     AWS_STATIC_SECRET_KEY="$(cat "$CRED_FILE")"
     require_input "$AWS_STATIC_SECRET_KEY" "the Secret Access Key of $AUTH_IDENTITY is empty. Edit the AWS account and enter the secret access key."
     echo "  Access key:  ****${AWS_STATIC_ACCESS_KEY: -4}"
+    # Static keys must be used alone: an ambient session token or profile would be mixed into the signature.
+    unset AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE
     export AWS_ACCESS_KEY_ID="$AWS_STATIC_ACCESS_KEY"
     export AWS_SECRET_ACCESS_KEY="$AWS_STATIC_SECRET_KEY"
 }
@@ -134,18 +196,47 @@ get_aks_credentials() {
     fi
 }
 
+# Endpoint-level role assumption (applies after any AWS auth method)
+assume_endpoint_role_if_configured() {
+    AWS_EP_ROLE_ARN="$(b64d '{{AwsEndpointAssumeRoleArn}}')"
+    if [ -z "$AWS_EP_ROLE_ARN" ]; then return 0; fi
+    AWS_EP_SESSION_DURATION="$(b64d '{{AwsEndpointAssumeRoleSessionDuration}}')"
+    AWS_EP_EXTERNAL_ID="$(b64d '{{AwsEndpointAssumeRoleExternalId}}')"
+    ASSUME_CMD=(aws sts assume-role --role-arn "$AWS_EP_ROLE_ARN" --role-session-name "squid-deploy")
+    if [ -n "$AWS_EP_SESSION_DURATION" ]; then ASSUME_CMD+=(--duration-seconds "$AWS_EP_SESSION_DURATION"); fi
+    if [ -n "$AWS_EP_EXTERNAL_ID" ]; then ASSUME_CMD+=(--external-id "$AWS_EP_EXTERNAL_ID"); fi
+    echo "Assuming endpoint-level AWS role: $AWS_EP_ROLE_ARN"
+    ASSUMED="$("${ASSUME_CMD[@]}")" || { echo "ERROR: aws sts assume-role failed for endpoint role" >&2; exit 1; }
+    export AWS_ACCESS_KEY_ID="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")"
+    export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
+    export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
+}
+
+# The kubeconfig carries the credentials the `aws eks get-token` plugin needs (--exec-env), so
+# kubectl authenticates the same way whether it runs inside this script or in a separate
+# (non-shell) user-script process that never sees this script's environment.
 set_aws_exec_credentials() {
+    assume_endpoint_role_if_configured
+    AWS_EXEC_ENV=()
+    if [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
+        AWS_EXEC_ENV+=("--exec-env=AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" "--exec-env=AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}" "--exec-env=AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}")
+    fi
+    if [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then
+        AWS_EXEC_ENV+=("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$AWS_WEB_IDENTITY_TOKEN_FILE" "--exec-env=AWS_ROLE_ARN=${AWS_ROLE_ARN:-}")
+    fi
     "$KUBECTL_EXE" config set-credentials "$USER_NAME" \
         --exec-api-version=client.authentication.k8s.io/v1beta1 \
         --exec-command=aws \
         --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$AWS_CLUSTER_NAME" --exec-arg="--region" --exec-arg="$AWS_REGION" "$@" \
+        ${AWS_EXEC_ENV[@]+"${AWS_EXEC_ENV[@]}"} \
         || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+    AWS_EXEC_CONFIGURED="true"
 }
 
 # Set credentials based on account type
 case "$ACCOUNT_TYPE" in
     "Token")
-        CRED_FILE="$(mktemp /tmp/cred-token-XXXXXX)"
+        CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-token-XXXXXX")"
         b64d '{{Token}}' > "$CRED_FILE"
         TOKEN="$(cat "$CRED_FILE")"
         require_input "$TOKEN" "the token of $AUTH_IDENTITY is empty. Edit the account and paste a valid bearer (service account) token."
@@ -153,7 +244,7 @@ case "$ACCOUNT_TYPE" in
             || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
         ;;
     "UsernamePassword")
-        CRED_FILE="$(mktemp /tmp/cred-pass-XXXXXX)"
+        CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-pass-XXXXXX")"
         b64d '{{Password}}' > "$CRED_FILE"
         AUTH_USERNAME="$(b64d '{{Username}}')"
         AUTH_PASSWORD="$(cat "$CRED_FILE")"
@@ -167,8 +258,8 @@ case "$ACCOUNT_TYPE" in
         CLIENT_KEY="$(b64d '{{ClientCertificateKeyData}}')"
         require_input "$CLIENT_CERT" "the client certificate of $AUTH_IDENTITY is empty. Select a client certificate that contains the certificate PEM."
         require_input "$CLIENT_KEY" "the client certificate of $AUTH_IDENTITY has no private key. Upload the certificate together with its private key (PEM with key, or PFX with its password)."
-        CLIENT_CERT_PATH="$(mktemp /tmp/client-cert-XXXXXX)"
-        CLIENT_KEY_PATH="$(mktemp /tmp/client-key-XXXXXX)"
+        CLIENT_CERT_PATH="$(mktemp "$SCRATCH_DIR/client-cert-XXXXXX")"
+        CLIENT_KEY_PATH="$(mktemp "$SCRATCH_DIR/client-key-XXXXXX")"
         echo "$CLIENT_CERT" > "$CLIENT_CERT_PATH"
         echo "$CLIENT_KEY" > "$CLIENT_KEY_PATH"
         "$KUBECTL_EXE" config set-credentials "$USER_NAME" --client-certificate="$CLIENT_CERT_PATH" --client-key="$CLIENT_KEY_PATH" \
@@ -199,7 +290,7 @@ case "$ACCOUNT_TYPE" in
         require_aws_cluster
         AWS_ROLE_ARN="$(b64d '{{AwsRoleArn}}')"
         require_input "$AWS_ROLE_ARN" "the role ARN of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and enter the ARN of the role to assume."
-        AWS_WEB_IDENTITY_FILE="$(mktemp /tmp/aws-token-XXXXXX)"
+        AWS_WEB_IDENTITY_FILE="$(mktemp "$SCRATCH_DIR/aws-token-XXXXXX")"
         b64d '{{AwsWebIdentityToken}}' > "$AWS_WEB_IDENTITY_FILE"
         if [ ! -s "$AWS_WEB_IDENTITY_FILE" ]; then
             fail_connect "the web identity token of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and provide the OIDC token."
@@ -214,9 +305,9 @@ case "$ACCOUNT_TYPE" in
         ;;
     "AzureServicePrincipal")
         require_azure_login
-        AZURE_CONFIG_DIR="$(mktemp -d /tmp/azure-cli-XXXXXX)"
+        AZURE_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/azure-cli-XXXXXX")"
         export AZURE_CONFIG_DIR
-        CRED_FILE="$(mktemp /tmp/cred-azure-XXXXXX)"
+        CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-azure-XXXXXX")"
         b64d '{{AzureKey}}' > "$CRED_FILE"
         if [ ! -s "$CRED_FILE" ]; then
             fail_connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
@@ -228,7 +319,7 @@ case "$ACCOUNT_TYPE" in
         ;;
     "AzureOidc")
         require_azure_login
-        AZURE_CONFIG_DIR="$(mktemp -d /tmp/azure-cli-XXXXXX)"
+        AZURE_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/azure-cli-XXXXXX")"
         export AZURE_CONFIG_DIR
         AZURE_OIDC_TOKEN="$(b64d '{{AzureOidcToken}}')"
         require_input "$AZURE_OIDC_TOKEN" "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
@@ -245,7 +336,7 @@ case "$ACCOUNT_TYPE" in
         require_input "$GKE_CLUSTER" "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
         require_input "$GKE_PROJECT" "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
         require_input "$GKE_ZONE$GKE_REGION" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
-        GKE_KEY_FILE="$(mktemp /tmp/gcp-key-XXXXXX)"
+        GKE_KEY_FILE="$(mktemp "$SCRATCH_DIR/gcp-key-XXXXXX")"
         b64d '{{GcpJsonKey}}' > "$GKE_KEY_FILE"
         if [ ! -s "$GKE_KEY_FILE" ]; then
             fail_connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
@@ -280,21 +371,6 @@ case "$ACCOUNT_TYPE" in
         fail_connect "the authentication method '$ACCOUNT_TYPE' of $AUTH_IDENTITY cannot be used for a Kubernetes target. Use a Token, Username/Password, Client Certificate, AWS, Azure or Google Cloud account, or the Pod Service Account."
         ;;
 esac
-
-# --- Endpoint-level role assumption (applies after any AWS auth method) ---
-AWS_EP_ROLE_ARN="$(b64d '{{AwsEndpointAssumeRoleArn}}')"
-if [ -n "$AWS_EP_ROLE_ARN" ]; then
-    AWS_EP_SESSION_DURATION="$(b64d '{{AwsEndpointAssumeRoleSessionDuration}}')"
-    AWS_EP_EXTERNAL_ID="$(b64d '{{AwsEndpointAssumeRoleExternalId}}')"
-    ASSUME_CMD=(aws sts assume-role --role-arn "$AWS_EP_ROLE_ARN" --role-session-name "squid-deploy")
-    if [ -n "$AWS_EP_SESSION_DURATION" ]; then ASSUME_CMD+=(--duration-seconds "$AWS_EP_SESSION_DURATION"); fi
-    if [ -n "$AWS_EP_EXTERNAL_ID" ]; then ASSUME_CMD+=(--external-id "$AWS_EP_EXTERNAL_ID"); fi
-    echo "Assuming endpoint-level AWS role: $AWS_EP_ROLE_ARN"
-    ASSUMED="$("${ASSUME_CMD[@]}")" || { echo "ERROR: aws sts assume-role failed for endpoint role" >&2; exit 1; }
-    export AWS_ACCESS_KEY_ID="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")"
-    export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
-    export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
-fi
 
 # --- Proxy configuration ---
 PROXY_HOST="$(b64d '{{ProxyHost}}')"

@@ -11,6 +11,10 @@ public static class KubernetesConnectionFailureClassifier
     // Prefix of every input-validation failure the kubectl-context scripts print.
     public const string ScriptErrorMarker = "ERROR: Cannot connect to Kubernetes target";
 
+    // Prefix of a verdict the kubectl-context script reached by asking the cloud provider why the
+    // cluster rejected it (e.g. the AWS diagnostics); more specific than any kubectl message.
+    public const string DiagnosisMarker = "DIAGNOSIS: ";
+
     public const string CredentialPluginMissing = "A credential tool kubectl needs is not installed on the Squid server ({0}). Install it on the server, or use an account type that does not need it.";
     public const string ProxyFailed = "The configured proxy refused or could not forward the connection. Check the proxy host, port and credentials on the target.";
     public const string TlsFailed = "TLS verification failed: the cluster's certificate is not trusted. Select the cluster's CA certificate on the target, or enable 'Skip TLS verification' only for testing.";
@@ -37,7 +41,14 @@ public static class KubernetesConnectionFailureClassifier
     {
         var lines = outputLines?.Where(l => !string.IsNullOrWhiteSpace(l)).ToList() ?? new List<string>();
 
-        return FindScriptError(lines) ?? FindMissingCredentialPlugin(lines) ?? FindRuleCause(lines);
+        return FindDiagnosis(lines) ?? FindScriptError(lines) ?? FindMissingCredentialPlugin(lines) ?? FindRuleCause(lines);
+    }
+
+    private static string FindDiagnosis(List<string> lines)
+    {
+        var line = lines.FirstOrDefault(l => l.StartsWith(DiagnosisMarker, StringComparison.Ordinal));
+
+        return line?[DiagnosisMarker.Length..].Trim();
     }
 
     private static string FindScriptError(List<string> lines)

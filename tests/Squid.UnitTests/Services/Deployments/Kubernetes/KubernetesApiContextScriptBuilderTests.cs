@@ -949,7 +949,7 @@ public class KubernetesApiContextScriptBuilderTests
         var result = _builder.WrapWithContext("echo hi", ctx);
 
         result.ShouldContain("AZURE_CONFIG_DIR");
-        result.ShouldContain("mktemp -d /tmp/azure-cli-");
+        result.ShouldContain("mktemp -d \"$SCRATCH_DIR/azure-cli-");
     }
 
     [Theory]
@@ -1353,7 +1353,7 @@ public class KubernetesApiContextScriptBuilderTests
 
         if (syntax == ScriptSyntax.Bash)
         {
-            result.ShouldContain("mktemp /tmp/cred-token-");
+            result.ShouldContain("mktemp \"$SCRATCH_DIR/cred-token-");
             result.ShouldContain("cat \"$CRED_FILE\"");
         }
         else
@@ -1373,7 +1373,7 @@ public class KubernetesApiContextScriptBuilderTests
 
         if (syntax == ScriptSyntax.Bash)
         {
-            result.ShouldContain("mktemp /tmp/cred-pass-");
+            result.ShouldContain("mktemp \"$SCRATCH_DIR/cred-pass-");
             result.ShouldContain("cat \"$CRED_FILE\"");
         }
         else
@@ -1393,7 +1393,7 @@ public class KubernetesApiContextScriptBuilderTests
 
         if (syntax == ScriptSyntax.Bash)
         {
-            result.ShouldContain("mktemp /tmp/cred-aws-");
+            result.ShouldContain("mktemp \"$SCRATCH_DIR/cred-aws-");
             result.ShouldContain("cat \"$CRED_FILE\"");
         }
         else
@@ -1489,7 +1489,7 @@ public class KubernetesApiContextScriptBuilderTests
     {
         var result = _builder.BuildSetupScript(TokenContext());
 
-        result.ShouldNotContain("trap cleanup EXIT");
+        result.ShouldNotContain("trap on_exit EXIT");
     }
 
     [Fact]
@@ -1508,7 +1508,7 @@ public class KubernetesApiContextScriptBuilderTests
 
         // Existing behavior: contains user script, trap cleanup, and kubectl context setup
         result.ShouldContain("kubectl get pods");
-        result.ShouldContain("trap cleanup EXIT");
+        result.ShouldContain("trap on_exit EXIT");
         result.ShouldContain("KUBECONFIG_PATH=");
     }
 }
