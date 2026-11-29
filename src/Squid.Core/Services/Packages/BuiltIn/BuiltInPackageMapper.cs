@@ -21,6 +21,8 @@ public static class BuiltInPackageMapper
             PublishedDate = package.PublishedDate,
             PublishedBy = package.PublishedBy,
             Source = package.Source,
+            DeleteAfterDeploy = package.DeleteAfterDeploy,
+            BlobDeletedDate = package.BlobDeletedDate,
             Facts = withFacts ? PackageFactsJson.Deserialize(package.Facts) : null
         };
     }

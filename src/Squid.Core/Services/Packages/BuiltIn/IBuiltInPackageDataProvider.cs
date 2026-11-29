@@ -27,4 +27,14 @@ public interface IBuiltInPackageDataProvider : IScopedDependency
     /// check that no release selects the version: throws <c>PackageVersionInUseException</c> and changes nothing when one does.
     /// </summary>
     Task ReplaceContentAsync(int id, BuiltInPackage content, CancellationToken ct);
+
+    /// <summary>
+    /// Writes back the file of a version that was removed after its deployments: points the row at the new file and clears <c>BlobDeletedDate</c>. Unlike a replace
+    /// it is allowed while releases select the version, because the content fingerprint must equal the row's (part of the UPDATE): the releases get the same files.
+    /// Throws <c>PackageVersionAlreadyExistsException</c> and changes nothing when the row is stored again already or holds other content.
+    /// </summary>
+    Task RestoreContentAsync(int id, BuiltInPackage content, CancellationToken ct);
+
+    /// <summary>Makes an ephemeral version a kept one. False, changing nothing, when its file was removed first.</summary>
+    Task<bool> KeepAsync(int id, CancellationToken ct);
 }

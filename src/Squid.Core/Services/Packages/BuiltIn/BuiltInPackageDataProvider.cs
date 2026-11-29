@@ -67,16 +67,37 @@ public class BuiltInPackageDataProvider(IRepository repository, IUnitOfWork unit
         var updated = await repository.Database.ExecuteSqlRawAsync($$"""
             UPDATE builtin_package SET file_extension = {0}, size_bytes = {1}, sha256 = {2}, content_fingerprint = {3},
                 store_id = {4}, blob_key = {5}, published_date = {6}, published_by = {7}, source = {8},
-                facts = {9}::jsonb
-            WHERE id = {10} AND {{notSelected}}
-            """, [content.FileExtension, content.SizeBytes, content.Sha256, content.ContentFingerprint, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, id], ct).ConfigureAwait(false);
+                facts = {9}::jsonb, delete_after_deploy = {10}, blob_deleted_date = NULL
+            WHERE id = {11} AND {{notSelected}}
+            """, [content.FileExtension, content.SizeBytes, content.Sha256, content.ContentFingerprint, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, id], ct).ConfigureAwait(false);
 
         if (updated == 0)
             throw new PackageVersionInUseException(content.PackageId, content.Version);
     }
 
+    // The fingerprint check is part of the UPDATE, so two pushes of different content racing to restore one version can never both win, and a restore never gives a
+    // release other files than the ones it recorded.
+    public async Task RestoreContentAsync(int id, BuiltInPackage content, CancellationToken ct)
+    {
+        var updated = await repository.Database.ExecuteSqlRawAsync("""
+            UPDATE builtin_package SET file_extension = {0}, size_bytes = {1}, sha256 = {2}, store_id = {3}, blob_key = {4},
+                published_date = {5}, published_by = {6}, source = {7}, facts = {8}::jsonb, delete_after_deploy = {9}, blob_deleted_date = NULL
+            WHERE id = {10} AND blob_deleted_date IS NOT NULL AND content_fingerprint = {11}
+            """, [content.FileExtension, content.SizeBytes, content.Sha256, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, id, content.ContentFingerprint], ct).ConfigureAwait(false);
+
+        if (updated == 0)
+            throw new PackageVersionAlreadyExistsException(content.PackageId, content.Version);
+    }
+
+    public async Task<bool> KeepAsync(int id, CancellationToken ct)
+    {
+        var updated = await repository.Database.ExecuteSqlInterpolatedAsync($"UPDATE builtin_package SET delete_after_deploy = false WHERE id = {id} AND blob_deleted_date IS NULL", ct).ConfigureAwait(false);
+
+        return updated > 0;
+    }
+
     public Task<bool> HoldsFilesAsync(int storeId, CancellationToken ct)
     {
-        return repository.QueryNoTracking<BuiltInPackage>(p => p.StoreId == storeId).AnyAsync(ct);
+        return repository.QueryNoTracking<BuiltInPackage>(p => p.StoreId == storeId && p.BlobDeletedDate == null).AnyAsync(ct);
     }
 }

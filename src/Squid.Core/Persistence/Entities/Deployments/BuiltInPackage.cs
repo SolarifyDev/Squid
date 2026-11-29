@@ -35,4 +35,13 @@ public class BuiltInPackage : IEntity<int>
 
     /// <summary>The inspection result as JSON (jsonb). Null for a version pushed before inspection existed.</summary>
     public string Facts { get; set; }
+
+    /// <summary>Pushed as an ephemeral upload: the stored file is removed once no deployment that uses it is still running. False for every other version.</summary>
+    public bool DeleteAfterDeploy { get; set; }
+
+    /// <summary>
+    /// When the stored file was removed after its deployments ended. The row itself stays (its version, hashes and facts), so the releases and deployments that used
+    /// it keep an exact record; only the file is gone. Null while the file is stored.
+    /// </summary>
+    public DateTimeOffset? BlobDeletedDate { get; set; }
 }

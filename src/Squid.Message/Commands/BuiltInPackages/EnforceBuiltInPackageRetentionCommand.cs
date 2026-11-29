@@ -19,4 +19,7 @@ public class EnforceBuiltInPackageRetentionResponseData
     public int SpaceCount { get; set; }
 
     public int DeletedCount { get; set; }
+
+    /// <summary>How many ephemeral versions had their file removed by the backstop (pushed longer ago than the grace period, and no running deployment uses them).</summary>
+    public int EphemeralReleasedCount { get; set; }
 }
