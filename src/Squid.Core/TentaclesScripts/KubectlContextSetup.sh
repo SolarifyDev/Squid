@@ -24,6 +24,9 @@ AZURE_CONFIG_DIR=""
 # Temp credential files are cleaned up after kubectl config calls below.
 # Kubeconfig file is cleaned up when the work directory is deleted.
 
+# >>> shared kubectl context (KubectlContext.sh and KubectlContextSetup.sh keep this block byte-identical)
+TARGET_NAME="$(b64d '{{TargetName}}')"
+AUTH_IDENTITY="$(b64d '{{AuthIdentity}}')"
 CLUSTER_URL="$(b64d '{{ClusterUrl}}')"
 ACCOUNT_TYPE="$(b64d '{{AccountType}}')"
 SKIP_TLS="$(b64d '{{SkipTlsVerification}}')"
@@ -31,6 +34,27 @@ NAMESPACE="$(b64d '{{Namespace}}')"
 CLUSTER_NAME="squid-cluster"
 CONTEXT_NAME="squid-context"
 USER_NAME="squid-user"
+
+# Every connection failure names the target and the field to fix; secrets are never printed.
+fail_connect() {
+    echo "ERROR: Cannot connect to Kubernetes target '$TARGET_NAME': $1" >&2
+    exit 1
+}
+
+require_input() {
+    if [ -z "$1" ]; then fail_connect "$2"; fi
+}
+
+echo "Connecting to Kubernetes target '$TARGET_NAME'"
+echo "  Cluster URL: ${CLUSTER_URL:-(provided by the cloud provider)}"
+echo "  Auth method: $ACCOUNT_TYPE"
+echo "  Credentials: $AUTH_IDENTITY"
+echo "  Namespace:   ${NAMESPACE:-default}"
+
+case "$ACCOUNT_TYPE" in
+    "AzureServicePrincipal"|"AzureOidc"|"GoogleCloudAccount") ;;
+    *) require_input "$CLUSTER_URL" "the Cluster URL is empty. Edit the target and enter the Kubernetes API server URL, for example https://my-cluster.example.com:6443." ;;
+esac
 
 # Set cluster
 CLUSTER_CMD=("$KUBECTL_EXE" config set-cluster "$CLUSTER_NAME" "--server=$CLUSTER_URL")
@@ -48,12 +72,73 @@ fi
 
 "${CLUSTER_CMD[@]}" || { echo "ERROR: kubectl config set-cluster failed" >&2; exit 1; }
 
+require_aws_cluster() {
+    AWS_CLUSTER_NAME="$(b64d '{{AwsClusterName}}')"
+    AWS_REGION="$(b64d '{{AwsRegion}}')"
+    require_input "$AWS_CLUSTER_NAME" "the EKS cluster name is empty. Edit the target and enter the EKS cluster name exactly as 'aws eks list-clusters' shows it."
+    require_input "$AWS_REGION" "the AWS region is empty. Edit the target and enter the region the EKS cluster runs in, for example us-east-1."
+    echo "  EKS cluster: $AWS_CLUSTER_NAME (region $AWS_REGION)"
+}
+
+require_aws_static_keys() {
+    AWS_STATIC_ACCESS_KEY="$(b64d '{{AccessKey}}')"
+    require_input "$AWS_STATIC_ACCESS_KEY" "the Access Key ID of $AUTH_IDENTITY is empty. Edit the AWS account and enter the access key ID."
+    CRED_FILE="$(mktemp /tmp/cred-aws-XXXXXX)"
+    b64d '{{SecretKey}}' > "$CRED_FILE"
+    AWS_STATIC_SECRET_KEY="$(cat "$CRED_FILE")"
+    require_input "$AWS_STATIC_SECRET_KEY" "the Secret Access Key of $AUTH_IDENTITY is empty. Edit the AWS account and enter the secret access key."
+    echo "  Access key:  ****${AWS_STATIC_ACCESS_KEY: -4}"
+    export AWS_ACCESS_KEY_ID="$AWS_STATIC_ACCESS_KEY"
+    export AWS_SECRET_ACCESS_KEY="$AWS_STATIC_SECRET_KEY"
+}
+
+require_azure_login() {
+    AZURE_CLIENT_ID="$(b64d '{{AzureClientId}}')"
+    AZURE_TENANT_ID="$(b64d '{{AzureTenantId}}')"
+    AZURE_SUBSCRIPTION_ID="$(b64d '{{AzureSubscriptionId}}')"
+    AKS_CLUSTER_NAME="$(b64d '{{AksClusterName}}')"
+    AKS_RESOURCE_GROUP="$(b64d '{{AksClusterResourceGroup}}')"
+    require_input "$AZURE_CLIENT_ID" "the Client (application) ID of $AUTH_IDENTITY is empty. Edit the Azure account and enter the application ID."
+    require_input "$AZURE_TENANT_ID" "the Tenant ID of $AUTH_IDENTITY is empty. Edit the Azure account and enter the tenant (directory) ID."
+    require_input "$AZURE_SUBSCRIPTION_ID" "the Subscription ID of $AUTH_IDENTITY is empty. Edit the Azure account and enter the subscription ID."
+    require_input "$AKS_CLUSTER_NAME" "the AKS cluster name is empty. Edit the target and enter the AKS cluster name."
+    require_input "$AKS_RESOURCE_GROUP" "the AKS resource group is empty. Edit the target and enter the resource group of the AKS cluster."
+}
+
+get_aks_credentials() {
+    az account set --subscription "$AZURE_SUBSCRIPTION_ID" \
+        || { echo "ERROR: az account set failed" >&2; exit 1; }
+    AKS_ADMIN_FLAG=""
+    if [ "$(b64d '{{AksUseAdminCredentials}}')" = "True" ]; then
+        AKS_ADMIN_FLAG="--admin"
+    fi
+    az aks get-credentials \
+        --resource-group "$AKS_RESOURCE_GROUP" \
+        --name "$AKS_CLUSTER_NAME" \
+        --file "$KUBECONFIG_PATH" --overwrite-existing \
+        $AKS_ADMIN_FLAG \
+        || { echo "ERROR: az aks get-credentials failed" >&2; exit 1; }
+    if command -v kubelogin &>/dev/null; then
+        kubelogin convert-kubeconfig -l azurecli --kubeconfig "$KUBECONFIG_PATH" \
+            || echo "Warning: kubelogin convert failed, continuing without it"
+    fi
+}
+
+set_aws_exec_credentials() {
+    "$KUBECTL_EXE" config set-credentials "$USER_NAME" \
+        --exec-api-version=client.authentication.k8s.io/v1beta1 \
+        --exec-command=aws \
+        --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$AWS_CLUSTER_NAME" --exec-arg="--region" --exec-arg="$AWS_REGION" "$@" \
+        || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+}
+
 # Set credentials based on account type
 case "$ACCOUNT_TYPE" in
     "Token")
         CRED_FILE="$(mktemp /tmp/cred-token-XXXXXX)"
         b64d '{{Token}}' > "$CRED_FILE"
         TOKEN="$(cat "$CRED_FILE")"
+        require_input "$TOKEN" "the token of $AUTH_IDENTITY is empty. Edit the account and paste a valid bearer (service account) token."
         "$KUBECTL_EXE" config set-credentials "$USER_NAME" --token="$TOKEN" \
             || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
         ;;
@@ -62,12 +147,16 @@ case "$ACCOUNT_TYPE" in
         b64d '{{Password}}' > "$CRED_FILE"
         AUTH_USERNAME="$(b64d '{{Username}}')"
         AUTH_PASSWORD="$(cat "$CRED_FILE")"
+        require_input "$AUTH_USERNAME" "the username of $AUTH_IDENTITY is empty. Edit the account and enter the username."
+        require_input "$AUTH_PASSWORD" "the password of $AUTH_IDENTITY is empty. Edit the account and enter the password."
         "$KUBECTL_EXE" config set-credentials "$USER_NAME" --username="$AUTH_USERNAME" --password="$AUTH_PASSWORD" \
             || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
         ;;
     "ClientCertificate")
         CLIENT_CERT="$(b64d '{{ClientCertificateData}}')"
         CLIENT_KEY="$(b64d '{{ClientCertificateKeyData}}')"
+        require_input "$CLIENT_CERT" "the client certificate of $AUTH_IDENTITY is empty. Select a client certificate that contains the certificate PEM."
+        require_input "$CLIENT_KEY" "the client certificate of $AUTH_IDENTITY has no private key. Upload the certificate together with its private key (PEM with key, or PFX with its password)."
         CLIENT_CERT_PATH="$(mktemp /tmp/client-cert-XXXXXX)"
         CLIENT_KEY_PATH="$(mktemp /tmp/client-key-XXXXXX)"
         echo "$CLIENT_CERT" > "$CLIENT_CERT_PATH"
@@ -76,36 +165,17 @@ case "$ACCOUNT_TYPE" in
             || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
         ;;
     "AmazonWebServicesAccount")
-        AWS_CLUSTER_NAME="$(b64d '{{AwsClusterName}}')"
-        AWS_REGION="$(b64d '{{AwsRegion}}')"
-        if [ -z "$AWS_CLUSTER_NAME" ] || [ -z "$AWS_REGION" ]; then
-            echo "ERROR: AWS EKS cluster name and region must be configured on the Kubernetes target (ProviderType=AwsEks with ClusterName and Region)" >&2
-            exit 1
-        fi
-        CRED_FILE="$(mktemp /tmp/cred-aws-XXXXXX)"
-        b64d '{{SecretKey}}' > "$CRED_FILE"
-        export AWS_ACCESS_KEY_ID="$(b64d '{{AccessKey}}')"
-        export AWS_SECRET_ACCESS_KEY="$(cat "$CRED_FILE")"
-        "$KUBECTL_EXE" config set-credentials "$USER_NAME" \
-            --exec-api-version=client.authentication.k8s.io/v1beta1 \
-            --exec-command=aws \
-            --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$AWS_CLUSTER_NAME" --exec-arg="--region" --exec-arg="$AWS_REGION" \
-            || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+        require_aws_cluster
+        require_aws_static_keys
+        set_aws_exec_credentials
         ;;
     "AmazonWebServicesRoleAccount")
-        AWS_CLUSTER_NAME="$(b64d '{{AwsClusterName}}')"
-        AWS_REGION="$(b64d '{{AwsRegion}}')"
-        if [ -z "$AWS_CLUSTER_NAME" ] || [ -z "$AWS_REGION" ]; then
-            echo "ERROR: AWS EKS cluster name and region must be configured on the Kubernetes target (ProviderType=AwsEks with ClusterName and Region)" >&2
-            exit 1
-        fi
+        require_aws_cluster
         AWS_ROLE_ARN="$(b64d '{{AwsAssumeRoleArn}}')"
+        require_input "$AWS_ROLE_ARN" "the role ARN of $AUTH_IDENTITY is empty. Edit the AWS role account and enter the ARN of the role to assume."
         AWS_SESSION_DURATION="$(b64d '{{AwsAssumeRoleSessionDuration}}')"
         AWS_EXTERNAL_ID="$(b64d '{{AwsAssumeRoleExternalId}}')"
-        CRED_FILE="$(mktemp /tmp/cred-aws-XXXXXX)"
-        b64d '{{SecretKey}}' > "$CRED_FILE"
-        export AWS_ACCESS_KEY_ID="$(b64d '{{AccessKey}}')"
-        export AWS_SECRET_ACCESS_KEY="$(cat "$CRED_FILE")"
+        require_aws_static_keys
         ASSUME_CMD=(aws sts assume-role --role-arn "$AWS_ROLE_ARN" --role-session-name "squid-deploy")
         if [ -n "$AWS_SESSION_DURATION" ]; then ASSUME_CMD+=(--duration-seconds "$AWS_SESSION_DURATION"); fi
         if [ -n "$AWS_EXTERNAL_ID" ]; then ASSUME_CMD+=(--external-id "$AWS_EXTERNAL_ID"); fi
@@ -113,110 +183,91 @@ case "$ACCOUNT_TYPE" in
         export AWS_ACCESS_KEY_ID="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")"
         export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
         export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
-        "$KUBECTL_EXE" config set-credentials "$USER_NAME" \
-            --exec-api-version=client.authentication.k8s.io/v1beta1 \
-            --exec-command=aws \
-            --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$AWS_CLUSTER_NAME" --exec-arg="--region" --exec-arg="$AWS_REGION" \
-            || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+        set_aws_exec_credentials
         ;;
     "AmazonWebServicesOidcAccount")
-        AWS_CLUSTER_NAME="$(b64d '{{AwsClusterName}}')"
-        AWS_REGION="$(b64d '{{AwsRegion}}')"
-        if [ -z "$AWS_CLUSTER_NAME" ] || [ -z "$AWS_REGION" ]; then
-            echo "ERROR: AWS EKS cluster name and region must be configured on the Kubernetes target (ProviderType=AwsEks with ClusterName and Region)" >&2
-            exit 1
-        fi
+        require_aws_cluster
         AWS_ROLE_ARN="$(b64d '{{AwsRoleArn}}')"
+        require_input "$AWS_ROLE_ARN" "the role ARN of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and enter the ARN of the role to assume."
         AWS_WEB_IDENTITY_FILE="$(mktemp /tmp/aws-token-XXXXXX)"
         b64d '{{AwsWebIdentityToken}}' > "$AWS_WEB_IDENTITY_FILE"
+        if [ ! -s "$AWS_WEB_IDENTITY_FILE" ]; then
+            fail_connect "the web identity token of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and provide the OIDC token."
+        fi
         export AWS_WEB_IDENTITY_TOKEN_FILE="$AWS_WEB_IDENTITY_FILE"
         export AWS_ROLE_ARN="$AWS_ROLE_ARN"
-        "$KUBECTL_EXE" config set-credentials "$USER_NAME" \
-            --exec-api-version=client.authentication.k8s.io/v1beta1 \
-            --exec-command=aws \
-            --exec-arg=eks --exec-arg=get-token \
-            --exec-arg="--cluster-name" --exec-arg="$AWS_CLUSTER_NAME" \
-            --exec-arg="--region" --exec-arg="$AWS_REGION" \
-            --exec-arg="--role-arn" --exec-arg="$AWS_ROLE_ARN" \
-            || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+        set_aws_exec_credentials --exec-arg="--role-arn" --exec-arg="$AWS_ROLE_ARN"
         ;;
     "AwsEc2InstanceRole")
-        AWS_CLUSTER_NAME="$(b64d '{{AwsClusterName}}')"
-        AWS_REGION="$(b64d '{{AwsRegion}}')"
-        if [ -z "$AWS_CLUSTER_NAME" ] || [ -z "$AWS_REGION" ]; then
-            echo "ERROR: AWS EKS cluster name and region must be configured on the Kubernetes target (ProviderType=AwsEks with ClusterName and Region)" >&2
-            exit 1
-        fi
-        "$KUBECTL_EXE" config set-credentials "$USER_NAME" \
-            --exec-api-version=client.authentication.k8s.io/v1beta1 \
-            --exec-command=aws \
-            --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$AWS_CLUSTER_NAME" --exec-arg="--region" --exec-arg="$AWS_REGION" \
-            || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+        require_aws_cluster
+        set_aws_exec_credentials
         ;;
     "AzureServicePrincipal")
+        require_azure_login
         AZURE_CONFIG_DIR="$(mktemp -d /tmp/azure-cli-XXXXXX)"
         export AZURE_CONFIG_DIR
         CRED_FILE="$(mktemp /tmp/cred-azure-XXXXXX)"
         b64d '{{AzureKey}}' > "$CRED_FILE"
+        if [ ! -s "$CRED_FILE" ]; then
+            fail_connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
+        fi
         az login --service-principal \
-            -u "$(b64d '{{AzureClientId}}')" -p "$(cat "$CRED_FILE")" --tenant "$(b64d '{{AzureTenantId}}')" \
+            -u "$AZURE_CLIENT_ID" -p "$(cat "$CRED_FILE")" --tenant "$AZURE_TENANT_ID" \
             || { echo "ERROR: az login failed" >&2; exit 1; }
-        az account set --subscription "$(b64d '{{AzureSubscriptionId}}')" \
-            || { echo "ERROR: az account set failed" >&2; exit 1; }
-        AKS_ADMIN_FLAG=""
-        if [ "$(b64d '{{AksUseAdminCredentials}}')" = "True" ]; then
-            AKS_ADMIN_FLAG="--admin"
-        fi
-        az aks get-credentials \
-            --resource-group "$(b64d '{{AksClusterResourceGroup}}')" \
-            --name "$(b64d '{{AksClusterName}}')" \
-            --file "$KUBECONFIG_PATH" --overwrite-existing \
-            $AKS_ADMIN_FLAG \
-            || { echo "ERROR: az aks get-credentials failed" >&2; exit 1; }
-        if command -v kubelogin &>/dev/null; then
-            kubelogin convert-kubeconfig -l azurecli --kubeconfig "$KUBECONFIG_PATH" \
-                || echo "Warning: kubelogin convert failed, continuing without it"
-        fi
+        get_aks_credentials
         ;;
     "AzureOidc")
+        require_azure_login
         AZURE_CONFIG_DIR="$(mktemp -d /tmp/azure-cli-XXXXXX)"
         export AZURE_CONFIG_DIR
         AZURE_OIDC_TOKEN="$(b64d '{{AzureOidcToken}}')"
+        require_input "$AZURE_OIDC_TOKEN" "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
         az login --service-principal --federated-token "$AZURE_OIDC_TOKEN" \
-            -u "$(b64d '{{AzureClientId}}')" --tenant "$(b64d '{{AzureTenantId}}')" \
+            -u "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
             || { echo "ERROR: az login (OIDC) failed" >&2; exit 1; }
-        az account set --subscription "$(b64d '{{AzureSubscriptionId}}')" \
-            || { echo "ERROR: az account set failed" >&2; exit 1; }
-        AKS_ADMIN_FLAG=""
-        if [ "$(b64d '{{AksUseAdminCredentials}}')" = "True" ]; then
-            AKS_ADMIN_FLAG="--admin"
-        fi
-        az aks get-credentials \
-            --resource-group "$(b64d '{{AksClusterResourceGroup}}')" \
-            --name "$(b64d '{{AksClusterName}}')" \
-            --file "$KUBECONFIG_PATH" --overwrite-existing \
-            $AKS_ADMIN_FLAG \
-            || { echo "ERROR: az aks get-credentials failed" >&2; exit 1; }
-        if command -v kubelogin &>/dev/null; then
-            kubelogin convert-kubeconfig -l azurecli --kubeconfig "$KUBECONFIG_PATH" \
-                || echo "Warning: kubelogin convert failed, continuing without it"
-        fi
+        get_aks_credentials
         ;;
     "GoogleCloudAccount")
-        GKE_KEY_FILE="$(mktemp /tmp/gcp-key-XXXXXX)"
-        b64d '{{GcpJsonKey}}' > "$GKE_KEY_FILE"
-        gcloud auth activate-service-account --key-file="$GKE_KEY_FILE" \
-            || { echo "ERROR: gcloud auth failed" >&2; exit 1; }
+        GKE_CLUSTER="$(b64d '{{GkeClusterName}}')"
+        GKE_PROJECT="$(b64d '{{GkeProject}}')"
         GKE_ZONE="$(b64d '{{GkeZone}}')"
         GKE_REGION="$(b64d '{{GkeRegion}}')"
+        require_input "$GKE_CLUSTER" "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
+        require_input "$GKE_PROJECT" "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
+        require_input "$GKE_ZONE$GKE_REGION" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
+        GKE_KEY_FILE="$(mktemp /tmp/gcp-key-XXXXXX)"
+        b64d '{{GcpJsonKey}}' > "$GKE_KEY_FILE"
+        if [ ! -s "$GKE_KEY_FILE" ]; then
+            fail_connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
+        fi
+        gcloud auth activate-service-account --key-file="$GKE_KEY_FILE" \
+            || { echo "ERROR: gcloud auth failed" >&2; exit 1; }
         GKE_LOC_FLAG=""
         if [ -n "$GKE_ZONE" ]; then GKE_LOC_FLAG="--zone=$GKE_ZONE"; fi
         if [ -n "$GKE_REGION" ]; then GKE_LOC_FLAG="--region=$GKE_REGION"; fi
         GKE_INTERNAL="$(b64d '{{GkeUseClusterInternalIp}}')"
-        GKE_CMD=(gcloud container clusters get-credentials "$(b64d '{{GkeClusterName}}')" $GKE_LOC_FLAG --project="$(b64d '{{GkeProject}}')")
+        GKE_CMD=(gcloud container clusters get-credentials "$GKE_CLUSTER" $GKE_LOC_FLAG --project="$GKE_PROJECT")
         if [ "$GKE_INTERNAL" = "True" ]; then GKE_CMD+=("--internal-ip"); fi
         export KUBECONFIG="$KUBECONFIG_PATH"
         "${GKE_CMD[@]}" || { echo "ERROR: gcloud get-credentials failed" >&2; exit 1; }
+        ;;
+    "PodServiceAccount")
+        POD_SA_DIR="$(b64d '{{PodServiceAccountDirectory}}')"
+        if [ ! -f "$POD_SA_DIR/token" ]; then
+            fail_connect "the target uses the Pod Service Account, but $POD_SA_DIR/token does not exist, so Squid is not running in a Kubernetes pod with a mounted service account. Run Squid inside the cluster, or select an account on the target instead."
+        fi
+        if [ ! -s "$POD_SA_DIR/token" ]; then
+            fail_connect "the target uses the Pod Service Account, but $POD_SA_DIR/token is empty."
+        fi
+        "$KUBECTL_EXE" config set "users.$USER_NAME.tokenFile" "$POD_SA_DIR/token" \
+            || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+        if [ -z "$CLUSTER_CERTIFICATE" ] && [ "$SKIP_TLS" != "True" ] && [ -f "$POD_SA_DIR/ca.crt" ]; then
+            "$KUBECTL_EXE" config set-cluster "$CLUSTER_NAME" --certificate-authority="$POD_SA_DIR/ca.crt" \
+                || { echo "ERROR: kubectl config set-cluster failed" >&2; exit 1; }
+        fi
+        ;;
+    *)
+        fail_connect "the authentication method '$ACCOUNT_TYPE' of $AUTH_IDENTITY cannot be used for a Kubernetes target. Use a Token, Username/Password, Client Certificate, AWS, Azure or Google Cloud account, or the Pod Service Account."
         ;;
 esac
 
@@ -234,11 +285,6 @@ if [ -n "$AWS_EP_ROLE_ARN" ]; then
     export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
     export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
 fi
-
-# Clean up temp credential files — kubeconfig references paths directly so certs must stay
-rm -f "$CRED_FILE" 2>/dev/null || true
-rm -f "$GKE_KEY_FILE" 2>/dev/null || true
-rm -f "$AWS_WEB_IDENTITY_FILE" 2>/dev/null || true
 
 # --- Proxy configuration ---
 PROXY_HOST="$(b64d '{{ProxyHost}}')"
@@ -266,6 +312,12 @@ if [ "$NAMESPACE" != "default" ] && [ -n "$NAMESPACE" ]; then
     "$KUBECTL_EXE" get namespace -o name 2>/dev/null | grep -qx "namespace/$NAMESPACE" || \
         "$KUBECTL_EXE" create namespace "$NAMESPACE" || echo "Warning: Failed to create namespace $NAMESPACE, it may already exist"
 fi
+# <<< shared kubectl context
+
+# Clean up temp credential files — kubeconfig references paths directly so certs must stay
+rm -f "$CRED_FILE" 2>/dev/null || true
+rm -f "$GKE_KEY_FILE" 2>/dev/null || true
+rm -f "$AWS_WEB_IDENTITY_FILE" 2>/dev/null || true
 
 # --- Output environment variables for the caller ---
 echo "SQUID_KUBECONFIG=$KUBECONFIG_PATH"

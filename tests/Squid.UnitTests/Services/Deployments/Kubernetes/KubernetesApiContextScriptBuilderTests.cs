@@ -1,3 +1,4 @@
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
@@ -484,13 +485,20 @@ public class KubernetesApiContextScriptBuilderTests
     }
 
     [Fact]
-    public void WrapWithContext_NullAccount_DoesNotThrow()
+    public void WrapWithContext_NullAccount_ThrowsNotConfigured_InsteadOfAnonymousToken()
     {
         var ctx = CreateContext();
+        ctx.Endpoint.TargetName = "prod-eks";
 
-        var result = _builder.WrapWithContext("echo hi", ctx);
+        var ex = Should.Throw<KubernetesAuthenticationNotConfiguredException>(() => _builder.WrapWithContext("echo hi", ctx));
 
-        result.ShouldNotBeNullOrEmpty();
+        ex.TargetName.ShouldBe("prod-eks");
+    }
+
+    [Fact]
+    public void BuildSetupScript_NullAccount_ThrowsNotConfigured()
+    {
+        Should.Throw<KubernetesAuthenticationNotConfiguredException>(() => _builder.BuildSetupScript(CreateContext()));
     }
 
     [Fact]
@@ -502,14 +510,58 @@ public class KubernetesApiContextScriptBuilderTests
     }
 
     [Fact]
-    public void WrapWithContext_AllNull_DoesNotThrow()
+    public void WrapWithContext_AllNull_ThrowsNotConfigured()
     {
         var ctx = new ScriptContext { Endpoint = new EndpointContext(), Syntax = ScriptSyntax.Bash };
 
-        var result = _builder.WrapWithContext(null, ctx);
-
-        result.ShouldNotBeNullOrEmpty();
+        Should.Throw<KubernetesAuthenticationNotConfiguredException>(() => _builder.WrapWithContext(null, ctx));
     }
+
+    // === Auth method + identity (single source of truth) ===
+
+    [Theory]
+    [InlineData(ScriptSyntax.Bash)]
+    [InlineData(ScriptSyntax.PowerShell)]
+    public void WrapWithContext_TargetNameAndCredentialSource_AreRenderedForMessages(ScriptSyntax syntax)
+    {
+        var ctx = TokenContext(syntax);
+        ctx.Endpoint.TargetName = "prod-eks";
+        ctx.Endpoint.SetAccountData(AccountType.Token, JsonSerializer.Serialize(new TokenCredentials { Token = "t" }), "account 'ops' (id 5, Token)");
+
+        var result = _builder.WrapWithContext("echo hi", ctx);
+
+        result.ShouldContain(B64Quoted("prod-eks", syntax));
+        result.ShouldContain(B64Quoted("account 'ops' (id 5, Token)", syntax));
+    }
+
+    [Theory]
+    [InlineData(ScriptSyntax.Bash)]
+    [InlineData(ScriptSyntax.PowerShell)]
+    public void WrapWithContext_PodServiceAccount_NoAccount_RendersMethodMountPathAndIdentity(ScriptSyntax syntax)
+    {
+        var endpoint = new EndpointContext { EndpointJson = JsonSerializer.Serialize(new KubernetesApiEndpointDto { ClusterUrl = "https://k8s:6443", UsePodServiceAccount = true }) };
+
+        var result = _builder.WrapWithContext("echo hi", new ScriptContext { Endpoint = endpoint, Syntax = syntax });
+
+        result.ShouldContain(B64Quoted("PodServiceAccount", syntax));
+        result.ShouldContain(B64Quoted("/var/run/secrets/kubernetes.io/serviceaccount", syntax));
+        result.ShouldContain(B64Quoted("the service account of the pod Squid runs in", syntax));
+    }
+
+    [Fact]
+    public void WrapWithContext_PodServiceAccount_WinsOverAnAccount()
+    {
+        var ctx = TokenContext();
+        ctx.Endpoint.EndpointJson = JsonSerializer.Serialize(new KubernetesApiEndpointDto { ClusterUrl = "https://k8s:6443", UsePodServiceAccount = true });
+
+        var result = _builder.WrapWithContext("echo hi", ctx);
+
+        result.ShouldContain(B64Quoted("PodServiceAccount", ScriptSyntax.Bash));
+        result.ShouldNotContain(B64Quoted("Token", ScriptSyntax.Bash));
+    }
+
+    // A placeholder value is rendered between quotes: bash single, PowerShell double.
+    private static string B64Quoted(string value, ScriptSyntax syntax) => syntax == ScriptSyntax.Bash ? $"'{ShellEscapeHelper.Base64Encode(value)}'" : $"\"{ShellEscapeHelper.Base64Encode(value)}\"";
 
     // === Template Completeness Tests ===
 
@@ -794,8 +846,8 @@ public class KubernetesApiContextScriptBuilderTests
 
         var result = _builder.WrapWithContext("echo hi", new ScriptContext { Endpoint = endpoint, Syntax = ScriptSyntax.PowerShell });
 
-        result.ShouldContain("$aksAdminFlag = if ((B64D \"");
-        result.ShouldContain("\") -eq \"True\") { \"--admin\" }");
+        result.ShouldContain("if ((B64D \"");
+        result.ShouldContain("\") -eq \"True\") { $aksArgs += \"--admin\" }");
     }
 
     [Fact]

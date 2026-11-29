@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Variable;
@@ -29,7 +30,7 @@ public class TargetScriptRunner : ITargetScriptRunner
         if (transport == null)
             return Fail($"No transport for communication style {style}");
 
-        var endpointContext = await _endpointContextBuilder.BuildAsync(machine.Endpoint, transport.Variables, ct).ConfigureAwait(false);
+        var endpointContext = await _endpointContextBuilder.BuildAsync(machine, transport.Variables, ct).ConfigureAwait(false);
         var variables = transport.Variables.ContributeVariables(endpointContext);
 
         var request = new ScriptExecutionRequest
@@ -40,10 +41,31 @@ public class TargetScriptRunner : ITargetScriptRunner
             ContextPreparationPolicy = ContextPreparationPolicy.Apply,
             Syntax = syntax,
             Variables = variables,
-            EndpointContext = endpointContext
+            EndpointContext = endpointContext,
+            Masker = BuildSensitiveMasker(variables)
         };
 
-        return await transport.Strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
+        var result = await transport.Strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
+
+        return MaskOutput(result, request.Masker);
+    }
+
+    // Health-check output is persisted and shown in the UI; mask account secrets like the deploy path does.
+    private static SensitiveValueMasker BuildSensitiveMasker(List<VariableDto> variables)
+    {
+        var masker = new SensitiveValueMasker(variables.Where(v => v.IsSensitive && !string.IsNullOrEmpty(v.Value)).Select(v => v.Value));
+
+        return masker.ValueCount > 0 ? masker : null;
+    }
+
+    private static ScriptExecutionResult MaskOutput(ScriptExecutionResult result, SensitiveValueMasker masker)
+    {
+        if (masker == null || result == null) return result;
+
+        result.LogLines = result.LogLines?.Select(masker.Mask).ToList();
+        result.StderrLines = result.StderrLines?.Select(masker.Mask).ToList();
+
+        return result;
     }
 
     private static ScriptExecutionResult Fail(string message) => new()

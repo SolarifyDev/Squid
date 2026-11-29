@@ -18,13 +18,36 @@ try {
     $awsWebIdentityFile = $null
     $credFile = $null
 
+    $TARGET_NAME = B64D "{{TargetName}}"
+    $AUTH_IDENTITY = B64D "{{AuthIdentity}}"
     $clusterUrl = B64D "{{ClusterUrl}}"
-    $accountType = B64D "{{AccountType}}"
+    $ACCOUNT_TYPE = B64D "{{AccountType}}"
     $skipTls = B64D "{{SkipTlsVerification}}"
     $namespace = B64D "{{Namespace}}"
     $clusterName = "squid-cluster"
     $contextName = "squid-context"
     $userName = "squid-user"
+
+    # Every connection failure names the target and the field to fix; secrets are never printed.
+    # The messages are kept byte-identical with KubectlContext.sh.
+    function Fail-Connect([string]$Message) {
+        [Console]::Error.WriteLine("ERROR: Cannot connect to Kubernetes target '$TARGET_NAME': $Message")
+        exit 1
+    }
+
+    function Require-Input([string]$Value, [string]$Message) {
+        if ([string]::IsNullOrEmpty($Value)) { Fail-Connect $Message }
+    }
+
+    Write-Host "Connecting to Kubernetes target '$TARGET_NAME'"
+    Write-Host "  Cluster URL: $(if ($clusterUrl) { $clusterUrl } else { '(provided by the cloud provider)' })"
+    Write-Host "  Auth method: $ACCOUNT_TYPE"
+    Write-Host "  Credentials: $AUTH_IDENTITY"
+    Write-Host "  Namespace:   $(if ($namespace) { $namespace } else { 'default' })"
+
+    if (@("AzureServicePrincipal", "AzureOidc", "GoogleCloudAccount") -notcontains $ACCOUNT_TYPE) {
+        Require-Input $clusterUrl "the Cluster URL is empty. Edit the target and enter the Kubernetes API server URL, for example https://my-cluster.example.com:6443."
+    }
 
     # Set cluster
     $clusterArgs = @("config", "set-cluster", $clusterName, "--server=$clusterUrl")
@@ -43,12 +66,69 @@ try {
     & $kubectlExe @clusterArgs
     if ($LASTEXITCODE -ne 0) { throw "kubectl config set-cluster failed" }
 
+    function Require-AwsCluster {
+        $script:AWS_CLUSTER_NAME = B64D "{{AwsClusterName}}"
+        $script:AWS_REGION = B64D "{{AwsRegion}}"
+        Require-Input $AWS_CLUSTER_NAME "the EKS cluster name is empty. Edit the target and enter the EKS cluster name exactly as 'aws eks list-clusters' shows it."
+        Require-Input $AWS_REGION "the AWS region is empty. Edit the target and enter the region the EKS cluster runs in, for example us-east-1."
+        Write-Host "  EKS cluster: $AWS_CLUSTER_NAME (region $AWS_REGION)"
+    }
+
+    function Require-AwsStaticKeys {
+        $accessKey = B64D "{{AccessKey}}"
+        Require-Input $accessKey "the Access Key ID of $AUTH_IDENTITY is empty. Edit the AWS account and enter the access key ID."
+        $script:credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-aws-$([Guid]::NewGuid().ToString('N'))")
+        [System.IO.File]::WriteAllText($script:credFile, (B64D "{{SecretKey}}"))
+        $secretKey = [System.IO.File]::ReadAllText($script:credFile).Trim()
+        Require-Input $secretKey "the Secret Access Key of $AUTH_IDENTITY is empty. Edit the AWS account and enter the secret access key."
+        $suffix = if ($accessKey.Length -ge 4) { $accessKey.Substring($accessKey.Length - 4) } else { "" }
+        Write-Host "  Access key:  ****$suffix"
+        $env:AWS_ACCESS_KEY_ID = $accessKey
+        $env:AWS_SECRET_ACCESS_KEY = $secretKey
+    }
+
+    function Require-AzureLogin {
+        $script:AZURE_CLIENT_ID = B64D "{{AzureClientId}}"
+        $script:AZURE_TENANT_ID = B64D "{{AzureTenantId}}"
+        $script:AZURE_SUBSCRIPTION_ID = B64D "{{AzureSubscriptionId}}"
+        $script:AKS_CLUSTER_NAME = B64D "{{AksClusterName}}"
+        $script:AKS_RESOURCE_GROUP = B64D "{{AksClusterResourceGroup}}"
+        Require-Input $AZURE_CLIENT_ID "the Client (application) ID of $AUTH_IDENTITY is empty. Edit the Azure account and enter the application ID."
+        Require-Input $AZURE_TENANT_ID "the Tenant ID of $AUTH_IDENTITY is empty. Edit the Azure account and enter the tenant (directory) ID."
+        Require-Input $AZURE_SUBSCRIPTION_ID "the Subscription ID of $AUTH_IDENTITY is empty. Edit the Azure account and enter the subscription ID."
+        Require-Input $AKS_CLUSTER_NAME "the AKS cluster name is empty. Edit the target and enter the AKS cluster name."
+        Require-Input $AKS_RESOURCE_GROUP "the AKS resource group is empty. Edit the target and enter the resource group of the AKS cluster."
+    }
+
+    function Get-AksCredentials {
+        & az account set --subscription $AZURE_SUBSCRIPTION_ID
+        if ($LASTEXITCODE -ne 0) { throw "az account set failed" }
+        $aksArgs = @("aks", "get-credentials", "--resource-group", $AKS_RESOURCE_GROUP, "--name", $AKS_CLUSTER_NAME, "--file", $kubeconfigPath, "--overwrite-existing")
+        if ((B64D "{{AksUseAdminCredentials}}") -eq "True") { $aksArgs += "--admin" }
+        & az @aksArgs
+        if ($LASTEXITCODE -ne 0) { throw "az aks get-credentials failed" }
+        $kubeloginPath = Get-Command kubelogin -ErrorAction SilentlyContinue
+        if ($kubeloginPath) {
+            & kubelogin convert-kubeconfig -l azurecli --kubeconfig $kubeconfigPath
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "kubelogin convert failed, continuing without it"
+            }
+        }
+    }
+
+    function Set-AwsExecCredentials([string[]]$ExtraArgs = @()) {
+        $execArgs = @("config", "set-credentials", $userName, "--exec-api-version=client.authentication.k8s.io/v1beta1", "--exec-command=aws", "--exec-arg=eks", "--exec-arg=get-token", "--exec-arg=--cluster-name", "--exec-arg=$AWS_CLUSTER_NAME", "--exec-arg=--region", "--exec-arg=$AWS_REGION") + $ExtraArgs
+        & $kubectlExe @execArgs
+        if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+    }
+
     # Set credentials based on account type
-    switch ($accountType) {
+    switch ($ACCOUNT_TYPE) {
         "Token" {
             $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-token-$([Guid]::NewGuid().ToString('N'))")
             [System.IO.File]::WriteAllText($credFile, (B64D "{{Token}}"))
             $token = [System.IO.File]::ReadAllText($credFile).Trim()
+            Require-Input $token "the token of $AUTH_IDENTITY is empty. Edit the account and paste a valid bearer (service account) token."
             & $kubectlExe config set-credentials $userName --token="$token"
             if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
         }
@@ -57,12 +137,16 @@ try {
             [System.IO.File]::WriteAllText($credFile, (B64D "{{Password}}"))
             $authUsername = B64D "{{Username}}"
             $authPassword = [System.IO.File]::ReadAllText($credFile).Trim()
+            Require-Input $authUsername "the username of $AUTH_IDENTITY is empty. Edit the account and enter the username."
+            Require-Input $authPassword "the password of $AUTH_IDENTITY is empty. Edit the account and enter the password."
             & $kubectlExe config set-credentials $userName --username="$authUsername" --password="$authPassword"
             if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
         }
         "ClientCertificate" {
             $clientCert = B64D "{{ClientCertificateData}}"
             $clientKey = B64D "{{ClientCertificateKeyData}}"
+            Require-Input $clientCert "the client certificate of $AUTH_IDENTITY is empty. Select a client certificate that contains the certificate PEM."
+            Require-Input $clientKey "the client certificate of $AUTH_IDENTITY has no private key. Upload the certificate together with its private key (PEM with key, or PFX with its password)."
             $clientCertPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "client-cert-$([Guid]::NewGuid().ToString('N')).pem")
             $clientKeyPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "client-key-$([Guid]::NewGuid().ToString('N')).pem")
             [System.IO.File]::WriteAllText($clientCertPath, $clientCert)
@@ -71,34 +155,17 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
         }
         "AmazonWebServicesAccount" {
-            $awsClusterName = B64D "{{AwsClusterName}}"
-            $awsRegion = B64D "{{AwsRegion}}"
-            if ([string]::IsNullOrEmpty($awsClusterName) -or [string]::IsNullOrEmpty($awsRegion)) {
-                throw "AWS EKS cluster name and region must be configured on the Kubernetes target (ProviderType=AwsEks with ClusterName and Region)"
-            }
-            $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-aws-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($credFile, (B64D "{{SecretKey}}"))
-            $env:AWS_ACCESS_KEY_ID = B64D "{{AccessKey}}"
-            $env:AWS_SECRET_ACCESS_KEY = [System.IO.File]::ReadAllText($credFile).Trim()
-            & $kubectlExe config set-credentials $userName `
-                --exec-api-version=client.authentication.k8s.io/v1beta1 `
-                --exec-command=aws `
-                --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$awsClusterName" --exec-arg="--region" --exec-arg="$awsRegion"
-            if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+            Require-AwsCluster
+            Require-AwsStaticKeys
+            Set-AwsExecCredentials
         }
         "AmazonWebServicesRoleAccount" {
-            $awsClusterName = B64D "{{AwsClusterName}}"
-            $awsRegion = B64D "{{AwsRegion}}"
-            if ([string]::IsNullOrEmpty($awsClusterName) -or [string]::IsNullOrEmpty($awsRegion)) {
-                throw "AWS EKS cluster name and region must be configured on the Kubernetes target (ProviderType=AwsEks with ClusterName and Region)"
-            }
+            Require-AwsCluster
             $awsRoleArn = B64D "{{AwsAssumeRoleArn}}"
+            Require-Input $awsRoleArn "the role ARN of $AUTH_IDENTITY is empty. Edit the AWS role account and enter the ARN of the role to assume."
             $awsSessionDuration = B64D "{{AwsAssumeRoleSessionDuration}}"
             $awsExternalId = B64D "{{AwsAssumeRoleExternalId}}"
-            $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-aws-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($credFile, (B64D "{{SecretKey}}"))
-            $env:AWS_ACCESS_KEY_ID = B64D "{{AccessKey}}"
-            $env:AWS_SECRET_ACCESS_KEY = [System.IO.File]::ReadAllText($credFile).Trim()
+            Require-AwsStaticKeys
             $assumeArgs = @("sts", "assume-role", "--role-arn", $awsRoleArn, "--role-session-name", "squid-deploy")
             if ($awsSessionDuration -ne "") { $assumeArgs += @("--duration-seconds", $awsSessionDuration) }
             if ($awsExternalId -ne "") { $assumeArgs += @("--external-id", $awsExternalId) }
@@ -108,102 +175,69 @@ try {
             $env:AWS_ACCESS_KEY_ID = $assumed.Credentials.AccessKeyId
             $env:AWS_SECRET_ACCESS_KEY = $assumed.Credentials.SecretAccessKey
             $env:AWS_SESSION_TOKEN = $assumed.Credentials.SessionToken
-            & $kubectlExe config set-credentials $userName `
-                --exec-api-version=client.authentication.k8s.io/v1beta1 `
-                --exec-command=aws `
-                --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$awsClusterName" --exec-arg="--region" --exec-arg="$awsRegion"
-            if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+            Set-AwsExecCredentials
         }
         "AmazonWebServicesOidcAccount" {
-            $awsClusterName = B64D "{{AwsClusterName}}"
-            $awsRegion = B64D "{{AwsRegion}}"
-            if ([string]::IsNullOrEmpty($awsClusterName) -or [string]::IsNullOrEmpty($awsRegion)) {
-                throw "AWS EKS cluster name and region must be configured on the Kubernetes target (ProviderType=AwsEks with ClusterName and Region)"
-            }
+            Require-AwsCluster
             $awsRoleArn = B64D "{{AwsRoleArn}}"
+            Require-Input $awsRoleArn "the role ARN of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and enter the ARN of the role to assume."
+            $awsWebIdentityToken = B64D "{{AwsWebIdentityToken}}"
+            if ([string]::IsNullOrEmpty($awsWebIdentityToken)) {
+                Fail-Connect "the web identity token of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and provide the OIDC token."
+            }
             $awsWebIdentityFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "aws-token-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($awsWebIdentityFile, (B64D "{{AwsWebIdentityToken}}"))
+            [System.IO.File]::WriteAllText($awsWebIdentityFile, $awsWebIdentityToken)
             $env:AWS_WEB_IDENTITY_TOKEN_FILE = $awsWebIdentityFile
             $env:AWS_ROLE_ARN = $awsRoleArn
-            & $kubectlExe config set-credentials $userName `
-                --exec-api-version=client.authentication.k8s.io/v1beta1 `
-                --exec-command=aws `
-                --exec-arg=eks --exec-arg=get-token `
-                --exec-arg="--cluster-name" --exec-arg="$awsClusterName" `
-                --exec-arg="--region" --exec-arg="$awsRegion" `
-                --exec-arg="--role-arn" --exec-arg="$awsRoleArn"
-            if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+            Set-AwsExecCredentials @("--exec-arg=--role-arn", "--exec-arg=$awsRoleArn")
         }
         "AwsEc2InstanceRole" {
-            $awsClusterName = B64D "{{AwsClusterName}}"
-            $awsRegion = B64D "{{AwsRegion}}"
-            if ([string]::IsNullOrEmpty($awsClusterName) -or [string]::IsNullOrEmpty($awsRegion)) {
-                throw "AWS EKS cluster name and region must be configured on the Kubernetes target (ProviderType=AwsEks with ClusterName and Region)"
-            }
-            & $kubectlExe config set-credentials $userName `
-                --exec-api-version=client.authentication.k8s.io/v1beta1 `
-                --exec-command=aws `
-                --exec-arg=eks --exec-arg=get-token --exec-arg="--cluster-name" --exec-arg="$awsClusterName" --exec-arg="--region" --exec-arg="$awsRegion"
-            if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+            Require-AwsCluster
+            Set-AwsExecCredentials
         }
         "AzureServicePrincipal" {
+            Require-AzureLogin
             $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
             [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
             $env:AZURE_CONFIG_DIR = $azureConfigDir
             $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-azure-$([Guid]::NewGuid().ToString('N'))")
             [System.IO.File]::WriteAllText($credFile, (B64D "{{AzureKey}}"))
             $azureKey = [System.IO.File]::ReadAllText($credFile).Trim()
-            & az login --service-principal -u (B64D "{{AzureClientId}}") -p "$azureKey" --tenant (B64D "{{AzureTenantId}}")
+            if ([string]::IsNullOrEmpty($azureKey)) {
+                Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
+            }
+            & az login --service-principal -u $AZURE_CLIENT_ID -p "$azureKey" --tenant $AZURE_TENANT_ID
             if ($LASTEXITCODE -ne 0) { throw "az login failed" }
-            & az account set --subscription (B64D "{{AzureSubscriptionId}}")
-            if ($LASTEXITCODE -ne 0) { throw "az account set failed" }
-            $aksAdminFlag = if ((B64D "{{AksUseAdminCredentials}}") -eq "True") { "--admin" } else { "" }
-            if ($aksAdminFlag) {
-                & az aks get-credentials --resource-group (B64D "{{AksClusterResourceGroup}}") --name (B64D "{{AksClusterName}}") --file $kubeconfigPath --overwrite-existing $aksAdminFlag
-            } else {
-                & az aks get-credentials --resource-group (B64D "{{AksClusterResourceGroup}}") --name (B64D "{{AksClusterName}}") --file $kubeconfigPath --overwrite-existing
-            }
-            if ($LASTEXITCODE -ne 0) { throw "az aks get-credentials failed" }
-            $kubeloginPath = Get-Command kubelogin -ErrorAction SilentlyContinue
-            if ($kubeloginPath) {
-                & kubelogin convert-kubeconfig -l azurecli --kubeconfig $kubeconfigPath
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Warning "kubelogin convert failed, continuing without it"
-                }
-            }
+            Get-AksCredentials
         }
         "AzureOidc" {
+            Require-AzureLogin
             $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
             [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
             $env:AZURE_CONFIG_DIR = $azureConfigDir
             $azureOidcToken = B64D "{{AzureOidcToken}}"
-            & az login --service-principal --federated-token $azureOidcToken -u (B64D "{{AzureClientId}}") --tenant (B64D "{{AzureTenantId}}")
+            Require-Input $azureOidcToken "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
+            & az login --service-principal --federated-token $azureOidcToken -u $AZURE_CLIENT_ID --tenant $AZURE_TENANT_ID
             if ($LASTEXITCODE -ne 0) { throw "az login (OIDC) failed" }
-            & az account set --subscription (B64D "{{AzureSubscriptionId}}")
-            if ($LASTEXITCODE -ne 0) { throw "az account set failed" }
-            $aksAdminFlag = if ((B64D "{{AksUseAdminCredentials}}") -eq "True") { "--admin" } else { "" }
-            if ($aksAdminFlag) {
-                & az aks get-credentials --resource-group (B64D "{{AksClusterResourceGroup}}") --name (B64D "{{AksClusterName}}") --file $kubeconfigPath --overwrite-existing $aksAdminFlag
-            } else {
-                & az aks get-credentials --resource-group (B64D "{{AksClusterResourceGroup}}") --name (B64D "{{AksClusterName}}") --file $kubeconfigPath --overwrite-existing
-            }
-            if ($LASTEXITCODE -ne 0) { throw "az aks get-credentials failed" }
-            $kubeloginPath = Get-Command kubelogin -ErrorAction SilentlyContinue
-            if ($kubeloginPath) {
-                & kubelogin convert-kubeconfig -l azurecli --kubeconfig $kubeconfigPath
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Warning "kubelogin convert failed, continuing without it"
-                }
-            }
+            Get-AksCredentials
         }
         "GoogleCloudAccount" {
-            $gkeKeyFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcp-key-$([Guid]::NewGuid().ToString('N')).json")
-            [System.IO.File]::WriteAllText($gkeKeyFile, (B64D "{{GcpJsonKey}}"))
-            & gcloud auth activate-service-account --key-file="$gkeKeyFile"
-            if ($LASTEXITCODE -ne 0) { throw "gcloud auth failed" }
+            $gkeCluster = B64D "{{GkeClusterName}}"
+            $gkeProject = B64D "{{GkeProject}}"
             $gkeZone = B64D "{{GkeZone}}"
             $gkeRegion = B64D "{{GkeRegion}}"
-            $gkeArgs = @("container", "clusters", "get-credentials", (B64D "{{GkeClusterName}}"), "--project=$(B64D '{{GkeProject}}')")
+            Require-Input $gkeCluster "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
+            Require-Input $gkeProject "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
+            Require-Input "$gkeZone$gkeRegion" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
+            $gcpJsonKey = B64D "{{GcpJsonKey}}"
+            if ([string]::IsNullOrEmpty($gcpJsonKey)) {
+                Fail-Connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
+            }
+            $gkeKeyFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcp-key-$([Guid]::NewGuid().ToString('N')).json")
+            [System.IO.File]::WriteAllText($gkeKeyFile, $gcpJsonKey)
+            & gcloud auth activate-service-account --key-file="$gkeKeyFile"
+            if ($LASTEXITCODE -ne 0) { throw "gcloud auth failed" }
+            $gkeArgs = @("container", "clusters", "get-credentials", $gkeCluster, "--project=$gkeProject")
             if ($gkeZone -ne "") { $gkeArgs += "--zone=$gkeZone" }
             if ($gkeRegion -ne "") { $gkeArgs += "--region=$gkeRegion" }
             $gkeInternal = B64D "{{GkeUseClusterInternalIp}}"
@@ -211,6 +245,26 @@ try {
             $env:KUBECONFIG = $kubeconfigPath
             & gcloud @gkeArgs
             if ($LASTEXITCODE -ne 0) { throw "gcloud get-credentials failed" }
+        }
+        "PodServiceAccount" {
+            $POD_SA_DIR = B64D "{{PodServiceAccountDirectory}}"
+            $podSaToken = [System.IO.Path]::Combine($POD_SA_DIR, "token")
+            if (-not (Test-Path $podSaToken -PathType Leaf)) {
+                Fail-Connect "the target uses the Pod Service Account, but $POD_SA_DIR/token does not exist, so Squid is not running in a Kubernetes pod with a mounted service account. Run Squid inside the cluster, or select an account on the target instead."
+            }
+            if ((Get-Item $podSaToken).Length -eq 0) {
+                Fail-Connect "the target uses the Pod Service Account, but $POD_SA_DIR/token is empty."
+            }
+            & $kubectlExe config set "users.$userName.tokenFile" $podSaToken
+            if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+            $podSaCa = [System.IO.Path]::Combine($POD_SA_DIR, "ca.crt")
+            if ($clusterCertificate -eq "" -and $skipTls -ne "True" -and (Test-Path $podSaCa -PathType Leaf)) {
+                & $kubectlExe config set-cluster $clusterName --certificate-authority="$podSaCa"
+                if ($LASTEXITCODE -ne 0) { throw "kubectl config set-cluster failed" }
+            }
+        }
+        default {
+            Fail-Connect "the authentication method '$ACCOUNT_TYPE' of $AUTH_IDENTITY cannot be used for a Kubernetes target. Use a Token, Username/Password, Client Certificate, AWS, Azure or Google Cloud account, or the Pod Service Account."
         }
     }
 

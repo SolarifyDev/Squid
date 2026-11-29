@@ -34,7 +34,7 @@ public class SshHealthCheckStrategyTests
         });
         var machine = new Machine { Id = 1, Name = "ssh", Endpoint = endpoint, Roles = "[]" };
 
-        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<string>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()))
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<Machine>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EndpointContext { EndpointJson = endpoint });
 
         SshConnectionInfo captured = null;
@@ -114,7 +114,7 @@ public class SshHealthCheckStrategyTests
     [Fact]
     public async Task HealthCheck_ConnectionFailed_ReturnsFalseWithDetail()
     {
-        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<string>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()))
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<Machine>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EndpointContext { EndpointJson = "{}" });
 
         _connectionFactory.Setup(f => f.CreateScope(It.IsAny<SshConnectionInfo>()))
@@ -156,7 +156,7 @@ public class SshHealthCheckStrategyTests
     {
         var endpointContext = new EndpointContext { EndpointJson = "{}" };
 
-        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<string>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()))
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<Machine>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(endpointContext);
 
         SshConnectionInfo capturedInfo = null;
@@ -179,7 +179,7 @@ public class SshHealthCheckStrategyTests
     {
         var endpointContext = new EndpointContext { EndpointJson = "{}" };
 
-        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<string>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()))
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<Machine>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(endpointContext);
 
         SshConnectionInfo capturedInfo = null;

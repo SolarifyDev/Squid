@@ -25,6 +25,9 @@ public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePoli
     public KubernetesApiEndpointProviderType ProviderType { get; set; }
     public string ProviderConfig { get; set; }
 
-    // Resources — at least one required
+    // Authenticate with the service account of the pod Squid runs in, instead of an account
+    public bool UsePodServiceAccount { get; set; }
+
+    // Resources — at least one required unless UsePodServiceAccount
     public List<EndpointResourceReference> ResourceReferences { get; set; }
 }

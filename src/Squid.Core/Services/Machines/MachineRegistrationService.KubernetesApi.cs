@@ -30,6 +30,7 @@ public partial class MachineRegistrationService
             ClusterUrl = command.ClusterUrl,
             Namespace = command.Namespace,
             SkipTlsVerification = command.SkipTlsVerification.ToString(),
+            UsePodServiceAccount = command.UsePodServiceAccount,
             ProviderType = command.ProviderType,
             ProviderConfig = command.ProviderConfig,
             ResourceReferences = command.ResourceReferences,

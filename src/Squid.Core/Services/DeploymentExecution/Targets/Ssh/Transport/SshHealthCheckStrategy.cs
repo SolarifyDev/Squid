@@ -62,7 +62,7 @@ public class SshHealthCheckStrategy : IHealthCheckStrategy
     private async Task<SshConnectionInfo> BuildConnectionInfoAsync(Machine machine, SshEndpointDto endpoint, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct)
     {
         var contributor = new SshEndpointVariableContributor();
-        var endpointContext = await _endpointContextBuilder.BuildAsync(machine.Endpoint, contributor, ct).ConfigureAwait(false);
+        var endpointContext = await _endpointContextBuilder.BuildAsync(machine, contributor, ct).ConfigureAwait(false);
 
         var accountData = endpointContext.GetAccountData();
         var accountVars = AccountVariableExpander.Expand(accountData);

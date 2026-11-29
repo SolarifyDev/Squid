@@ -326,6 +326,7 @@ public class GuidedFailureTests
                 {
                     Machine = new Machine { Id = 1, Name = "machine-1", Roles = "[\"web\"]", HealthStatus = MachineHealthStatus.Healthy },
                     Transport = transport,
+                    EndpointContext = Squid.UnitTests.Services.Deployments.Kubernetes.KubernetesApiTestEndpoints.WithToken(),
                     CommunicationStyle = CommunicationStyle.KubernetesApi
                 }
             }
