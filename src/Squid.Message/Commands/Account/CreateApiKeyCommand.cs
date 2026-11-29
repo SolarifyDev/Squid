@@ -5,6 +5,12 @@ namespace Squid.Message.Commands.Account;
 public class CreateApiKeyCommand : ICommand
 {
     public string Description { get; set; }
+
+    /// <summary>When the key stops working. Leave this and <see cref="ExpiresInDays"/> empty for a key that never expires; set at most one of them.</summary>
+    public DateTimeOffset? ExpiresAt { get; set; }
+
+    /// <summary>Days from now until the key stops working. Leave this and <see cref="ExpiresAt"/> empty for a key that never expires; set at most one of them.</summary>
+    public int? ExpiresInDays { get; set; }
 }
 
 public class CreateApiKeyResponse : SquidResponse<CreateApiKeyResponseData>
