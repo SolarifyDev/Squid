@@ -16,7 +16,7 @@ public sealed class InterruptionScopeResolver(IRepository repository) : IResourc
         var rows = await (from interruption in repository.QueryNoTracking<DeploymentInterruption>(i => idList.Contains(i.Id))
             join deployment in repository.QueryNoTracking<Deployment>() on interruption.DeploymentId equals deployment.Id
             join project in repository.QueryNoTracking<Project>() on deployment.ProjectId equals project.Id
-            select new { project.Id, project.ProjectGroupId, deployment.EnvironmentId }).ToListAsync(ct).ConfigureAwait(false);
+            select new { project.Id, project.ProjectGroupId, deployment.EnvironmentId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         return rows.Select(r => ScopePlacement.Of(r.Id, r.ProjectGroupId, r.EnvironmentId)).Distinct().ToList();
     }

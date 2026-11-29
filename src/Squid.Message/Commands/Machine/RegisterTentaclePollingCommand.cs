@@ -6,7 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
-[SpaceLevelResource("agent self-registration names its environments by name, not by id")]
+[SpaceLevelResource("names its environments by name; the registration service checks them against the caller's scope as it resolves them, before anything is written")]
 public class RegisterTentaclePollingCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
 {
     public string MachineName { get; set; }

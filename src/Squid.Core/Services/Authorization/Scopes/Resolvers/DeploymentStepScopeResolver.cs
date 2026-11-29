@@ -16,7 +16,7 @@ public sealed class DeploymentStepScopeResolver(IRepository repository) : IResou
         var rows = await (from step in repository.QueryNoTracking<DeploymentStep>(s => idList.Contains(s.Id))
             join process in repository.QueryNoTracking<DeploymentProcess>() on step.ProcessId equals process.Id
             join project in repository.QueryNoTracking<Project>() on process.ProjectId equals project.Id
-            select new { project.Id, project.ProjectGroupId }).ToListAsync(ct).ConfigureAwait(false);
+            select new { project.Id, project.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         return rows.Select(r => ScopePlacement.Of(r.Id, r.ProjectGroupId)).Distinct().ToList();
     }

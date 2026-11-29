@@ -13,7 +13,7 @@ public sealed class ProjectScopeResolver(IRepository repository) : IResourceScop
     {
         var idList = ids.ToList();
 
-        var rows = await repository.QueryNoTracking<Project>(p => idList.Contains(p.Id)).Select(p => new { p.Id, p.ProjectGroupId }).ToListAsync(ct).ConfigureAwait(false);
+        var rows = await repository.QueryNoTracking<Project>(p => idList.Contains(p.Id)).Select(p => new { p.Id, p.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         return rows.Select(r => ScopePlacement.Of(r.Id, r.ProjectGroupId)).ToList();
     }

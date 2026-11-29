@@ -1,70 +1,77 @@
-using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Persistence.Entities.Account;
+using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization;
 
 public partial class AuthorizationService
 {
-    public async Task<IReadOnlyList<RoleScopeGrant>> GetScopeGrantsAsync(ResourceScopeRequest request, CancellationToken ct = default)
+    private sealed record CallerRoles(List<ScopedUserRoleWithScope> Roles, Dictionary<int, List<string>> PermissionsByRoleId, string DenialReason);
+
+    private async Task<PermissionGrants> LoadPermissionGrantsAsync(int userId, int? spaceId, Permission permission, CancellationToken ct)
     {
-        var teamIds = await teamDataProvider.GetTeamIdsByUserIdAsync(request.UserId, ct).ConfigureAwait(false);
-        if (teamIds.Count == 0) return [];
+        var grants = await LoadGrantsAsync(userId, spaceId, [permission], ct).ConfigureAwait(false);
 
-        var scopedRoles = await scopedUserRoleDataProvider.GetByTeamIdsAsync(teamIds, ct).ConfigureAwait(false);
-        if (scopedRoles.Count == 0) return [];
-
-        var permissionsByRoleId = await BatchLoadPermissionsAsync(scopedRoles, ct).ConfigureAwait(false);
-
-        if (HasAdministerSystem(scopedRoles, permissionsByRoleId)) return [RoleScopeGrant.Unrestricted];
-
-        var filteredRoles = FilterBySpace(scopedRoles, request.Permission, request.SpaceId);
-        var grantingRoleIds = FindGrantingRoles(filteredRoles, permissionsByRoleId, request.Permission.ToString());
-
-        return await LoadGrantsAsync(grantingRoleIds, ct).ConfigureAwait(false);
+        return grants[0];
     }
 
-    // Every target the request acts on must be covered by one granting role; a target two roles cover only between them is not covered.
-    private async Task<PermissionCheckResult> CheckTargetsAsync(List<int> grantingRoleIds, PermissionCheckRequest request, CancellationToken ct)
+    // One load of the caller's teams, roles WITH their scopes (a single query) and role permissions serves every permission asked for.
+    private async Task<IReadOnlyList<PermissionGrants>> LoadGrantsAsync(int userId, int? spaceId, IReadOnlyList<Permission> permissions, CancellationToken ct)
     {
-        var targets = CollectTargets(request);
+        var caller = await LoadCallerRolesAsync(userId, ct).ConfigureAwait(false);
 
-        if (targets.Count == 0) return PermissionCheckResult.Authorized();
+        if (caller.DenialReason != null) return permissions.Select(p => PermissionGrants.Denied(p, caller.DenialReason)).ToList();
 
-        var grants = await LoadGrantsAsync(grantingRoleIds, ct).ConfigureAwait(false);
+        if (HasAdministerSystem(caller)) return permissions.Select(p => new PermissionGrants(p, [RoleScopeGrant.Unrestricted])).ToList();
 
-        return targets.All(target => grants.Any(grant => ResourceScopeRules.Allows(grant, target))) ? PermissionCheckResult.Authorized() : NotGranted(request);
+        return permissions.Select(p => GrantsFor(caller, p, spaceId)).ToList();
     }
 
-    private static List<ResourceScopeTarget> CollectTargets(PermissionCheckRequest request)
+    private async Task<CallerRoles> LoadCallerRolesAsync(int userId, CancellationToken ct)
     {
-        var targets = request.Targets.ToList();
+        var teamIds = await teamDataProvider.GetTeamIdsByUserIdAsync(userId, ct).ConfigureAwait(false);
 
-        if (request.ProjectId.HasValue || request.EnvironmentId.HasValue || request.ProjectGroupId.HasValue)
-            targets.Add(new ResourceScopeTarget(request.ProjectId, request.ProjectGroupId, request.EnvironmentId));
+        if (teamIds.Count == 0) return new CallerRoles([], [], "User is not a member of any team");
 
-        return targets;
+        var roles = await scopedUserRoleDataProvider.GetWithScopesByTeamIdsAsync(teamIds, ct).ConfigureAwait(false);
+
+        if (roles.Count == 0) return new CallerRoles([], [], "No roles assigned to user's teams");
+
+        var permissionsByRoleId = await BatchLoadPermissionsAsync(roles, ct).ConfigureAwait(false);
+
+        return new CallerRoles(roles, permissionsByRoleId, null);
     }
 
-    private async Task<IReadOnlyList<RoleScopeGrant>> LoadGrantsAsync(List<int> scopedUserRoleIds, CancellationToken ct)
+    private static PermissionGrants GrantsFor(CallerRoles caller, Permission permission, int? spaceId)
     {
-        var grants = new List<RoleScopeGrant>();
+        var inSpace = FilterBySpace(caller.Roles, permission, spaceId);
 
-        foreach (var scopedUserRoleId in scopedUserRoleIds)
-            grants.Add(await LoadGrantAsync(scopedUserRoleId, ct).ConfigureAwait(false));
+        if (inSpace.Count == 0) return PermissionGrants.Denied(permission, "No roles match the requested space context");
 
-        return grants;
+        var granting = inSpace.Where(r => Holds(caller, r.Role, permission.ToString())).Select(r => r.Scope).ToList();
+
+        return granting.Count == 0 ? PermissionGrants.Denied(permission, NotGrantedReason(permission)) : new PermissionGrants(permission, granting);
     }
 
-    private async Task<RoleScopeGrant> LoadGrantAsync(int scopedUserRoleId, CancellationToken ct)
-    {
-        var projects = await scopedUserRoleDataProvider.GetProjectScopeAsync(scopedUserRoleId, ct).ConfigureAwait(false);
-        var groups = await scopedUserRoleDataProvider.GetProjectGroupScopeAsync(scopedUserRoleId, ct).ConfigureAwait(false);
-        var environments = await scopedUserRoleDataProvider.GetEnvironmentScopeAsync(scopedUserRoleId, ct).ConfigureAwait(false);
+    private static bool HasAdministerSystem(CallerRoles caller) => caller.Roles.Any(r => r.Role.SpaceId == null && Holds(caller, r.Role, nameof(Permission.AdministerSystem)));
 
-        return new RoleScopeGrant(ToSet(projects), ToSet(groups), ToSet(environments));
+    private static bool Holds(CallerRoles caller, ScopedUserRole role, string permissionName) => caller.PermissionsByRoleId.TryGetValue(role.UserRoleId, out var permissions) && permissions.Contains(permissionName);
+
+    private static List<ScopedUserRoleWithScope> FilterBySpace(List<ScopedUserRoleWithScope> roles, Permission permission, int? spaceId)
+    {
+        if (permission.CanApplyAtSystemLevel() && !permission.CanApplyAtSpaceLevel())
+            return roles.Where(r => r.Role.SpaceId == null).ToList();
+
+        return roles.Where(r => r.Role.SpaceId == null || r.Role.SpaceId == spaceId).ToList();
     }
 
-    private static HashSet<int> ToSet(List<int> ids) => ids == null ? [] : [.. ids];
+    private async Task<Dictionary<int, List<string>>> BatchLoadPermissionsAsync(List<ScopedUserRoleWithScope> roles, CancellationToken ct)
+    {
+        var result = new Dictionary<int, List<string>>();
 
-    private static PermissionCheckResult NotGranted(PermissionCheckRequest request) => PermissionCheckResult.Denied($"Permission {request.Permission} not granted to user");
+        foreach (var roleId in roles.Select(r => r.Role.UserRoleId).Distinct())
+            result[roleId] = await userRoleDataProvider.GetPermissionsAsync(roleId, ct).ConfigureAwait(false);
+
+        return result;
+    }
 }

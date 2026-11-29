@@ -13,7 +13,7 @@ public sealed class EnvironmentScopeResolver(IRepository repository) : IResource
     {
         var idList = ids.ToList();
 
-        var found = await repository.QueryNoTracking<Persistence.Entities.Deployments.Environment>(e => idList.Contains(e.Id)).Select(e => e.Id).ToListAsync(ct).ConfigureAwait(false);
+        var found = await repository.QueryNoTracking<Persistence.Entities.Deployments.Environment>(e => idList.Contains(e.Id)).Select(e => e.Id).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         return found.Select(ScopePlacement.OfEnvironment).ToList();
     }

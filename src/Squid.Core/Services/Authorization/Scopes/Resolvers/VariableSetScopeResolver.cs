@@ -14,7 +14,7 @@ public sealed class VariableSetScopeResolver(IRepository repository) : IResource
     {
         var idList = ids.ToList();
 
-        var owners = await repository.QueryNoTracking<VariableSet>(v => idList.Contains(v.Id)).Select(v => new { v.OwnerType, v.OwnerId }).ToListAsync(ct).ConfigureAwait(false);
+        var owners = await repository.QueryNoTracking<VariableSet>(v => idList.Contains(v.Id)).Select(v => new { v.OwnerType, v.OwnerId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         var projectTargets = await ResolveProjectOwnersAsync(owners.Where(o => o.OwnerType == VariableSetOwnerType.Project).Select(o => o.OwnerId).ToList(), ct).ConfigureAwait(false);
         var environmentTargets = owners.Where(o => o.OwnerType == VariableSetOwnerType.Environment).Select(o => ScopePlacement.OfEnvironment(o.OwnerId));
@@ -26,7 +26,7 @@ public sealed class VariableSetScopeResolver(IRepository repository) : IResource
     {
         if (projectIds.Count == 0) return [];
 
-        var rows = await repository.QueryNoTracking<Project>(p => projectIds.Contains(p.Id)).Select(p => new { p.Id, p.ProjectGroupId }).ToListAsync(ct).ConfigureAwait(false);
+        var rows = await repository.QueryNoTracking<Project>(p => projectIds.Contains(p.Id)).Select(p => new { p.Id, p.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         return rows.Select(r => ScopePlacement.Of(r.Id, r.ProjectGroupId)).ToList();
     }

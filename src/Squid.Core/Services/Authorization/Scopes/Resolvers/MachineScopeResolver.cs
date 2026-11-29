@@ -15,7 +15,7 @@ public sealed class MachineScopeResolver(IRepository repository) : IResourceScop
     {
         var idList = ids.ToList();
 
-        var environmentLists = await repository.QueryNoTracking<Machine>(m => idList.Contains(m.Id)).Select(m => m.EnvironmentIds).ToListAsync(ct).ConfigureAwait(false);
+        var environmentLists = await repository.QueryNoTracking<Machine>(m => idList.Contains(m.Id)).Select(m => m.EnvironmentIds).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         return environmentLists.SelectMany(DeploymentTargetFinder.ParseIds).Distinct().Select(ScopePlacement.OfEnvironment).ToList();
     }

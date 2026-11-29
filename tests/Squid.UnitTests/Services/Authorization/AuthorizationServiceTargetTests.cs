@@ -1,6 +1,7 @@
 using System.Linq;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Teams;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
@@ -20,7 +21,7 @@ public class AuthorizationServiceTargetTests
 
     public AuthorizationServiceTargetTests()
     {
-        _sut = new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object);
+        _sut = new AuthorizationService(_teams.Object, _scopedRoles.ServeRolesWithScopes().Object, _roles.Object);
 
         _teams.Setup(t => t.GetTeamIdsByUserIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync([5]);
         _scopedRoles.Setup(s => s.GetByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([new ScopedUserRole { Id = 100, TeamId = 5, UserRoleId = 50, SpaceId = 1 }, new ScopedUserRole { Id = 101, TeamId = 5, UserRoleId = 50, SpaceId = 1 }]);
@@ -93,6 +94,59 @@ public class AuthorizationServiceTargetTests
         var grants = await _sut.GetScopeGrantsAsync(new ResourceScopeRequest { UserId = 1, Permission = Permission.DeploymentCreate, SpaceId = 1 });
 
         grants.ShouldBe([RoleScopeGrant.Unrestricted]);
+    }
+
+    [Theory]
+    [InlineData("admin", false)]
+    [InlineData("-|-|-", false)]
+    [InlineData("1|-|-", true)]
+    [InlineData("-|-|100", true)]
+    public async Task AuthorizeMessage_ResolvesTargetsOnlyWhenEveryGrantingRoleIsRestricted(string caller, bool expectResolved)
+    {
+        ArrangeCaller(caller);
+        var resolved = 0;
+
+        await _sut.AuthorizeAsync(new MessageAuthorizationRequest(1, 1, [Permission.DeploymentCreate, Permission.DeploymentView], _ => { resolved++; return Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([new ResourceScopeTarget(1, 10, 100)]); }));
+
+        resolved.ShouldBe(expectResolved ? 1 : 0);
+        _scopedRoles.Verify(s => s.GetWithScopesByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Once, failMessage: "roles and scopes are loaded once for all of the message's permissions");
+        _teams.Verify(t => t.GetTeamIdsByUserIdAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AuthorizeMessage_CallerWithoutThePermission_IsRefusedBeforeAnyTargetIsResolved()
+    {
+        ArrangeCaller("1|-|-");
+        var resolved = 0;
+
+        var ex = await Should.ThrowAsync<PermissionDeniedException>(() => _sut.AuthorizeAsync(new MessageAuthorizationRequest(1, 1, [Permission.DeploymentCreate, Permission.ProjectDelete], _ => { resolved++; return Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([]); })));
+
+        ex.Permission.ShouldBe(Permission.ProjectDelete);
+        resolved.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task AuthorizeMessage_TargetOutOfScope_IsRefusedForThePermissionThatDoesNotCoverIt()
+    {
+        ArrangeCaller("1|-|100");
+
+        var ex = await Should.ThrowAsync<PermissionDeniedException>(() => _sut.AuthorizeAsync(new MessageAuthorizationRequest(1, 1, [Permission.DeploymentCreate], _ => Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([new ResourceScopeTarget(1, 10, 200)]))));
+
+        ex.Permission.ShouldBe(Permission.DeploymentCreate);
+    }
+
+    private void ArrangeCaller(string caller)
+    {
+        if (caller == "admin")
+        {
+            _scopedRoles.Setup(s => s.GetByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([new ScopedUserRole { Id = 100, TeamId = 5, UserRoleId = 60, SpaceId = null }]);
+            _roles.Setup(r => r.GetPermissionsAsync(60, It.IsAny<CancellationToken>())).ReturnsAsync([nameof(Permission.AdministerSystem)]);
+            return;
+        }
+
+        _scopedRoles.Setup(s => s.GetByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([new ScopedUserRole { Id = 100, TeamId = 5, UserRoleId = 50, SpaceId = 1 }]);
+        _roles.Setup(r => r.GetPermissionsAsync(50, It.IsAny<CancellationToken>())).ReturnsAsync([nameof(Permission.DeploymentCreate), nameof(Permission.DeploymentView)]);
+        ArrangeScope(100, caller);
     }
 
     private void ArrangeScope(int scopedUserRoleId, string scope)

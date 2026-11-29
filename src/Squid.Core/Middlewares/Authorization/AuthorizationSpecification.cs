@@ -35,14 +35,15 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         var attributes = messageType.GetCustomAttributes(typeof(RequiresPermissionAttribute), true).Cast<RequiresPermissionAttribute>().ToList();
         var spaceId = (context.Message as Message.Contracts.ISpaceScoped)?.SpaceId;
 
-        await AuthorizeAsync(context.Message, attributes, spaceId, cancellationToken).ConfigureAwait(false);
+        var frame = await AuthorizeAsync(context.Message, attributes, spaceId, cancellationToken).ConfigureAwait(false);
 
-        _scopeContext.Enter(context.Message, BuildScopeFrame(attributes, spaceId));
+        _scopeContext.Enter(context.Message, frame);
     }
 
-    private async Task AuthorizeAsync(object message, List<RequiresPermissionAttribute> attributes, int? spaceId, CancellationToken cancellationToken)
+    // Returns the caller's grants for the rest of the message (lists, mid-flow checks); internal callers and unpermissioned messages narrow nothing.
+    private async Task<ResourceScopeFrame> AuthorizeAsync(object message, List<RequiresPermissionAttribute> attributes, int? spaceId, CancellationToken cancellationToken)
     {
-        if (attributes.Count == 0) return;
+        if (attributes.Count == 0) return ResourceScopeFrame.Unrestricted;
 
         // P1-D.6 (Phase-7): bypass keyed off IsInternal, NOT off
         // Id == InternalUser.Id. Pre-fix any ApiUser stuck in a non-HTTP DI
@@ -50,7 +51,7 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         // silently bypassed every permission check on the command. The
         // IsInternal boolean is set on the concrete implementation type so
         // a stray Id collision can no longer impersonate internal context.
-        if (_currentUser.IsInternal) return;
+        if (_currentUser.IsInternal) return ResourceScopeFrame.Unrestricted;
 
         // Pre-fix: `if (_currentUser.Id == null) return;` ALSO bypassed —
         // any auth flow that produced a null Id (no token, malformed token,
@@ -65,10 +66,11 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
 
         EnsureSpaceContext(attributes, spaceId);
 
-        var targets = await _targetResolver.ResolveAsync(message, cancellationToken).ConfigureAwait(false);
+        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, attributes.Select(a => a.Permission).ToList(), ct => _targetResolver.ResolveAsync(message, ct));
 
-        foreach (var attr in attributes)
-            await _authorizationService.EnsurePermissionAsync(new PermissionCheckRequest { UserId = _currentUser.Id.Value, Permission = attr.Permission, SpaceId = spaceId, Targets = targets }, cancellationToken).ConfigureAwait(false);
+        var grants = await _authorizationService.AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);
+
+        return new ResourceScopeFrame(grants);
     }
 
     public Task Execute(TContext context, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -95,12 +97,5 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
             if (attr.Permission.GetScope() == PermissionScope.SpaceOnly && spaceId == null)
                 throw new PermissionDeniedException(attr.Permission, "SpaceOnly permission requires SpaceId context. Command must implement ISpaceScoped.");
         }
-    }
-
-    private ResourceScopeFrame BuildScopeFrame(List<RequiresPermissionAttribute> attributes, int? spaceId)
-    {
-        if (attributes.Count == 0 || _currentUser.IsInternal || _currentUser.Id == null) return ResourceScopeFrame.Unrestricted;
-
-        return new ResourceScopeFrame(_currentUser.Id, attributes.Select(a => a.Permission).ToList(), spaceId);
     }
 }

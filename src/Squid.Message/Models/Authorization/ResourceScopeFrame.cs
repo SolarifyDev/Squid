@@ -1,12 +1,11 @@
-using Squid.Message.Enums;
-
 namespace Squid.Message.Models.Authorization;
 
 /// <summary>
-/// Whose scope narrows the lists read while one message is handled: the caller and the permissions the message requires, in its space.
-/// A frame without a user (internal callers, messages without a permission) narrows nothing.
+/// The caller's grants for the permissions of the message being handled, as authorization loaded them; lists read while the message runs
+/// are narrowed by them and mid-flow targets are checked against them. A frame without grants (internal callers, messages without a
+/// permission) narrows nothing.
 /// </summary>
-public sealed record ResourceScopeFrame(int? UserId, IReadOnlyList<Permission> Permissions, int? SpaceId)
+public sealed record ResourceScopeFrame(IReadOnlyList<PermissionGrants> Grants)
 {
-    public static ResourceScopeFrame Unrestricted { get; } = new(null, [], null);
+    public static ResourceScopeFrame Unrestricted { get; } = new([]);
 }

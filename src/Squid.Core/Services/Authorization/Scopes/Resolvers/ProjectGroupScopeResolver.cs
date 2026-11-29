@@ -13,7 +13,7 @@ public sealed class ProjectGroupScopeResolver(IRepository repository) : IResourc
     {
         var idList = ids.ToList();
 
-        var found = await repository.QueryNoTracking<ProjectGroup>(g => idList.Contains(g.Id)).Select(g => g.Id).ToListAsync(ct).ConfigureAwait(false);
+        var found = await repository.QueryNoTracking<ProjectGroup>(g => idList.Contains(g.Id)).Select(g => g.Id).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         return found.Select(ScopePlacement.OfGroup).ToList();
     }

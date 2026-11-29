@@ -12,6 +12,14 @@ public static class ResourceScopeRules
 {
     public static bool Allows(RoleScopeGrant grant, ResourceScopeTarget target) => AllowsProjectDimension(grant, target) && AllowsEnvironment(grant, target.EnvironmentId);
 
+    /// <summary>Every target is covered by ONE of the granting roles; a target two roles cover only between them is not covered.</summary>
+    public static bool Covers(IReadOnlyList<RoleScopeGrant> grants, IReadOnlyCollection<ResourceScopeTarget> targets) => targets.All(target => grants.Any(grant => Allows(grant, target)));
+
+    /// <summary>True when no granting role leaves every dimension open, so the resources a message acts on decide the outcome.</summary>
+    public static bool IsRestricted(PermissionGrants permission) => !permission.Grants.Any(IsUnrestricted);
+
+    public static bool IsUnrestricted(RoleScopeGrant grant) => !IsProjectDimensionRestricted(grant) && !IsEnvironmentRestricted(grant);
+
     public static bool IsProjectDimensionRestricted(RoleScopeGrant grant) => grant.ProjectIds.Count > 0 || grant.ProjectGroupIds.Count > 0;
 
     public static bool IsEnvironmentRestricted(RoleScopeGrant grant) => grant.EnvironmentIds.Count > 0;

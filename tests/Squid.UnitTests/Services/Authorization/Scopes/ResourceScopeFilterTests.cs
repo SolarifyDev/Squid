@@ -2,7 +2,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
-using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
@@ -16,7 +16,6 @@ namespace Squid.UnitTests.Services.Authorization.Scopes;
 /// </summary>
 public class ResourceScopeFilterTests
 {
-    private readonly Mock<IAuthorizationService> _authorization = new();
     private readonly Mock<IRepository> _repository = new();
     private readonly ResourceScopeFilter _sut;
 
@@ -24,7 +23,7 @@ public class ResourceScopeFilterTests
 
     public ResourceScopeFilterTests()
     {
-        _sut = new ResourceScopeFilter(_authorization.Object, _repository.Object);
+        _sut = new ResourceScopeFilter(_repository.Object);
 
         _repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<Project, bool>>>())).Returns((Expression<Func<Project, bool>> predicate) => Projects.AsQueryable().Where(predicate).BuildMock());
     }
@@ -36,7 +35,7 @@ public class ResourceScopeFilterTests
 
         (await _sut.RestrictAsync(query, CancellationToken.None)).ShouldBeSameAs(query);
         (await _sut.FilterAsync(Projects, CancellationToken.None)).Count.ShouldBe(3);
-        _authorization.VerifyNoOtherCalls();
+        _repository.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -46,7 +45,7 @@ public class ResourceScopeFilterTests
         var query = Projects.AsQueryable();
 
         (await _sut.RestrictAsync(query, CancellationToken.None)).ShouldBeSameAs(query);
-        _authorization.VerifyNoOtherCalls();
+        _repository.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -116,8 +115,7 @@ public class ResourceScopeFilterTests
     [Fact]
     public async Task NoGrantingRole_SeesNothing()
     {
-        _authorization.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        _sut.Enter(this, new ResourceScopeFrame(1, [Permission.ProjectView], 1));
+        _sut.Enter(this, Frame((Permission.ProjectView, [])));
 
         (await _sut.FilterAsync(Projects, CancellationToken.None)).ShouldBeEmpty();
     }
@@ -125,8 +123,7 @@ public class ResourceScopeFilterTests
     [Fact]
     public async Task OneRoleWithoutRestriction_ShowsEverything()
     {
-        _authorization.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync([Grant("1|-|-"), RoleScopeGrant.Unrestricted]);
-        _sut.Enter(this, new ResourceScopeFrame(1, [Permission.ProjectView], 1));
+        _sut.Enter(this, Frame((Permission.ProjectView, [Grant("1|-|-"), RoleScopeGrant.Unrestricted])));
         var query = Projects.AsQueryable();
 
         (await _sut.RestrictAsync(query, CancellationToken.None)).ShouldBeSameAs(query);
@@ -135,22 +132,23 @@ public class ResourceScopeFilterTests
     [Fact]
     public async Task SeveralRequiredPermissions_EachNarrows()
     {
-        _authorization.Setup(a => a.GetScopeGrantsAsync(It.Is<ResourceScopeRequest>(r => r.Permission == Permission.ProjectView), It.IsAny<CancellationToken>())).ReturnsAsync([Grant("1,2|-|-")]);
-        _authorization.Setup(a => a.GetScopeGrantsAsync(It.Is<ResourceScopeRequest>(r => r.Permission == Permission.ReleaseView), It.IsAny<CancellationToken>())).ReturnsAsync([Grant("2,3|-|-")]);
-        _sut.Enter(this, new ResourceScopeFrame(1, [Permission.ProjectView, Permission.ReleaseView], 1));
+        _sut.Enter(this, Frame((Permission.ProjectView, [Grant("1,2|-|-")]), (Permission.ReleaseView, [Grant("2,3|-|-")])));
 
         (await _sut.FilterAsync(Projects, CancellationToken.None)).Select(p => p.Id).ShouldBe([2]);
     }
 
     [Fact]
-    public async Task Scope_IsLoadedOncePerMessage_ForTheCallerPermissionAndSpace()
+    public async Task UnrestrictedProjectDimension_ReadsNothing_AndRestrictedOneReadsProjectPlacementsOnce()
     {
-        EnterScoped("1|-|-");
+        EnterScoped("-|-|100");
+        await _sut.FilterAsync(Projects, CancellationToken.None);
+        _repository.VerifyNoOtherCalls();
 
+        EnterScoped("1|-|-");
         await _sut.FilterAsync(Projects, CancellationToken.None);
         await _sut.RestrictAsync(Projects.AsQueryable(), CancellationToken.None);
 
-        _authorization.Verify(a => a.GetScopeGrantsAsync(It.Is<ResourceScopeRequest>(r => r.UserId == 7 && r.Permission == Permission.ProjectView && r.SpaceId == 1), It.IsAny<CancellationToken>()), Times.Once);
+        _repository.Verify(r => r.QueryNoTracking(It.IsAny<Expression<Func<Project, bool>>>()), Times.Once);
     }
 
     [Fact]
@@ -158,9 +156,8 @@ public class ResourceScopeFilterTests
     {
         var outer = new object();
         var inner = new object();
-        _authorization.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync([Grant("1|-|-")]);
 
-        _sut.Enter(outer, new ResourceScopeFrame(7, [Permission.ProjectView], 1));
+        _sut.Enter(outer, Frame((Permission.ProjectView, [Grant("1|-|-")])));
         _sut.Enter(inner, ResourceScopeFrame.Unrestricted);
         (await _sut.FilterAsync(Projects, CancellationToken.None)).Count.ShouldBe(3);
 
@@ -175,21 +172,45 @@ public class ResourceScopeFilterTests
     public async Task ExitingAnOuterMessage_AlsoDropsAFrameAFailedInnerMessageLeft()
     {
         var outer = new object();
-        _authorization.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync([Grant("1|-|-")]);
 
         _sut.Enter(outer, ResourceScopeFrame.Unrestricted);
-        _sut.Enter(new object(), new ResourceScopeFrame(7, [Permission.ProjectView], 1));
+        _sut.Enter(new object(), Frame((Permission.ProjectView, [Grant("1|-|-")])));
         _sut.Exit(outer);
         _sut.Exit(new object());
 
         (await _sut.FilterAsync(Projects, CancellationToken.None)).Count.ShouldBe(3);
     }
 
-    private void EnterScoped(string scope)
+    [Fact]
+    public void Guard_OutsideAMessage_OrForAnUnrestrictedFrame_DoesNothing()
     {
-        _authorization.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync([Grant(scope)]);
-        _sut.Enter(this, new ResourceScopeFrame(7, [Permission.ProjectView], 1));
+        Should.NotThrow(() => _sut.Ensure([new ResourceScopeTarget(2, 20, 200)]));
+
+        _sut.Enter(new object(), ResourceScopeFrame.Unrestricted);
+        Should.NotThrow(() => _sut.Ensure([new ResourceScopeTarget(2, 20, 200)]));
+
+        _sut.Enter(new object(), Frame((Permission.ProjectView, [Grant("1|-|-"), RoleScopeGrant.Unrestricted])));
+        Should.NotThrow(() => _sut.Ensure([new ResourceScopeTarget(2, 20, 200)]));
     }
+
+    [Theory]
+    [InlineData(1, 10, 100, null)]
+    [InlineData(3, 10, 100, null)]
+    [InlineData(2, 20, 100, Permission.ProjectView)]
+    [InlineData(1, 10, 200, Permission.ReleaseView)]
+    public void Guard_RefusesTheFirstPermissionWhoseRolesDoNotCoverTheTarget(int projectId, int groupId, int environmentId, Permission? refused)
+    {
+        _sut.Enter(new object(), Frame((Permission.ProjectView, [Grant("-|10|-")]), (Permission.ReleaseView, [Grant("-|-|100")])));
+
+        var ex = Record.Exception(() => _sut.Ensure([new ResourceScopeTarget(projectId, groupId, environmentId)]));
+
+        (ex as PermissionDeniedException)?.Permission.ShouldBe(refused.GetValueOrDefault());
+        (ex == null).ShouldBe(refused == null);
+    }
+
+    private void EnterScoped(string scope) => _sut.Enter(new object(), Frame((Permission.ProjectView, [Grant(scope)])));
+
+    private static ResourceScopeFrame Frame(params (Permission Permission, RoleScopeGrant[] Grants)[] permissions) => new(permissions.Select(p => new PermissionGrants(p.Permission, p.Grants)).ToList());
 
     private static RoleScopeGrant Grant(string scope)
     {

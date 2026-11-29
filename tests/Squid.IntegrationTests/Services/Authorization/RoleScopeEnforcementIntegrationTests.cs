@@ -6,6 +6,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.IntegrationTests.Helpers;
@@ -42,7 +43,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// </summary>
 public class RoleScopeEnforcementIntegrationTests : TestBase
 {
-    public enum Caller { Unrestricted, Project, Environment, Group, Combined, Internal }
+    public enum Caller { Unrestricted, Project, Environment, Group, Combined, Internal, SpaceOneOnly }
 
     private static readonly Caller[] ScopedCallers = [Caller.Unrestricted, Caller.Project, Caller.Environment, Caller.Group, Caller.Combined];
 
@@ -120,6 +121,60 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
     public static TheoryData<string> InternalCases => new(Cases.Keys);
 
     public static TheoryData<Caller> AllCallers => new([.. ScopedCallers, Caller.Internal]);
+
+    /// <summary>
+    /// The space a permission is evaluated in is the one the message names (body or query), and a caller whose only role is in space 1 is
+    /// refused when the message names space 2, for a command and for a list. (The X-Space-Id header only fills a SpaceId the message left
+    /// empty, so these are the values an attacker controls.)
+    /// </summary>
+    [Fact]
+    public async Task CallerWithRolesOnlyInSpaceOne_NamingSpaceTwoInTheMessage_IsRefused()
+    {
+        var w = await SeedAsync();
+
+        (await IsDeniedAsync(Caller.SpaceOneOnly, m => m.SendAsync<DeleteEnvironmentsCommand, DeleteEnvironmentsResponse>(new DeleteEnvironmentsCommand { SpaceId = 2, Ids = [w.Staging] }))).ShouldBeTrue("command naming space 2 in its body");
+        (await IsDeniedAsync(Caller.SpaceOneOnly, m => m.RequestAsync<GetProjectsRequest, GetProjectsResponse>(new GetProjectsRequest { SpaceId = 2, PageIndex = 1, PageSize = 50 }))).ShouldBeTrue("list naming space 2 in its query");
+        (await IsDeniedAsync(Caller.SpaceOneOnly, m => m.RequestAsync<GetProjectsRequest, GetProjectsResponse>(new GetProjectsRequest { SpaceId = 1, PageIndex = 1, PageSize = 50 }))).ShouldBeFalse("the same list in the caller's own space");
+    }
+
+    /// <summary>
+    /// The administrator override (approving an interruption whose responsible team the caller is not in) honours the caller's scope on the
+    /// interruption's deployment — project, its project group and environment — for every kind of scoped override holder.
+    /// </summary>
+    [Theory]
+    [InlineData(Caller.Unrestricted, true, true)]
+    [InlineData(Caller.Project, true, false)]
+    [InlineData(Caller.Environment, true, false)]
+    [InlineData(Caller.Group, true, false)]
+    [InlineData(Caller.Combined, true, false)]
+    public async Task InterruptionOverride_HonoursTheHoldersScopeOnTheDeployment(Caller caller, bool overrideOnP1Staging, bool overrideOnP2Production)
+    {
+        var w = await SeedAsync();
+        var onP1Staging = await TeamInterruptionAsync(w.Task1S, w.Deployment1S);
+        var onP2Production = await TeamInterruptionAsync(w.Task2P, w.Deployment2P);
+
+        var first = await Run<IInterruptionAuthorizationService, InterruptionAccess>(s => s.GetAccessAsync(onP1Staging, UserIdOf(caller)));
+        var second = await Run<IInterruptionAuthorizationService, InterruptionAccess>(s => s.GetAccessAsync(onP2Production, UserIdOf(caller)));
+
+        first.ShouldBe(overrideOnP1Staging ? InterruptionAccess.AdministratorOverride : InterruptionAccess.Denied, customMessage: $"{caller} on P1/Staging");
+        second.ShouldBe(overrideOnP2Production ? InterruptionAccess.AdministratorOverride : InterruptionAccess.Denied, customMessage: $"{caller} on P2/Production");
+    }
+
+    // An interruption assigned to a team nobody is in, so only the override can act on it.
+    private async Task<DeploymentInterruption> TeamInterruptionAsync(int taskId, int deploymentId)
+    {
+        DeploymentInterruption interruption = null;
+
+        await Run<ITeamDataProvider, SquidDbContext>(async (teams, db) =>
+        {
+            var approvers = new Team { Name = $"approvers-{deploymentId}", SpaceId = 1 };
+            await teams.AddAsync(approvers);
+
+            interruption = await AddAsync(db, new DeploymentInterruption { ServerTaskId = taskId, DeploymentId = deploymentId, InterruptionType = InterruptionType.ManualIntervention, StepName = "Approve", ActionName = "Approve", SpaceId = 1, ResponsibleTeamIds = approvers.Id.ToString() });
+        });
+
+        return interruption;
+    }
 
     [Theory]
     [MemberData(nameof(AllCallers))]
@@ -337,26 +392,29 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
             await roles.AddAsync(role);
             await roles.SetPermissionsAsync(role.Id, Enum.GetValues<Permission>().Where(p => p != Permission.AdministerSystem).Select(p => p.ToString()).ToList());
 
-            await GrantAsync(teams, scopedRoles, role.Id, Caller.Unrestricted, [], [], []);
-            await GrantAsync(teams, scopedRoles, role.Id, Caller.Project, [w.Project1], [], []);
-            await GrantAsync(teams, scopedRoles, role.Id, Caller.Environment, [], [], [w.Staging]);
-            await GrantAsync(teams, scopedRoles, role.Id, Caller.Group, [], [w.GroupA], []);
-            await GrantAsync(teams, scopedRoles, role.Id, Caller.Combined, [w.Project1], [], [w.Staging]);
+            await GrantAsync(teams, scopedRoles, role.Id, Caller.Unrestricted, new RoleScope());
+            await GrantAsync(teams, scopedRoles, role.Id, Caller.Project, new RoleScope(Projects: [w.Project1]));
+            await GrantAsync(teams, scopedRoles, role.Id, Caller.Environment, new RoleScope(Environments: [w.Staging]));
+            await GrantAsync(teams, scopedRoles, role.Id, Caller.Group, new RoleScope(Groups: [w.GroupA]));
+            await GrantAsync(teams, scopedRoles, role.Id, Caller.Combined, new RoleScope(Projects: [w.Project1], Environments: [w.Staging]));
+            await GrantAsync(teams, scopedRoles, role.Id, Caller.SpaceOneOnly, new RoleScope(SpaceId: 1));
         });
     }
 
-    private static async Task GrantAsync(ITeamDataProvider teams, IScopedUserRoleDataProvider scopedRoles, int roleId, Caller caller, List<int> projects, List<int> groups, List<int> environments)
+    private sealed record RoleScope(List<int> Projects = null, List<int> Groups = null, List<int> Environments = null, int? SpaceId = null);
+
+    private static async Task GrantAsync(ITeamDataProvider teams, IScopedUserRoleDataProvider scopedRoles, int roleId, Caller caller, RoleScope scope)
     {
         var team = new Team { Name = $"team-{caller}", SpaceId = 1 };
         await teams.AddAsync(team);
         await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = UserIdOf(caller) });
 
-        var scopedRole = new ScopedUserRole { TeamId = team.Id, UserRoleId = roleId, SpaceId = null };
+        var scopedRole = new ScopedUserRole { TeamId = team.Id, UserRoleId = roleId, SpaceId = scope.SpaceId };
         await scopedRoles.AddAsync(scopedRole);
 
-        if (projects.Count > 0) await scopedRoles.SetProjectScopeAsync(scopedRole.Id, projects);
-        if (groups.Count > 0) await scopedRoles.SetProjectGroupScopeAsync(scopedRole.Id, groups);
-        if (environments.Count > 0) await scopedRoles.SetEnvironmentScopeAsync(scopedRole.Id, environments);
+        if (scope.Projects != null) await scopedRoles.SetProjectScopeAsync(scopedRole.Id, scope.Projects);
+        if (scope.Groups != null) await scopedRoles.SetProjectGroupScopeAsync(scopedRole.Id, scope.Groups);
+        if (scope.Environments != null) await scopedRoles.SetEnvironmentScopeAsync(scopedRole.Id, scope.Environments);
     }
 
     private static async Task<int> TaskAsync(TestDataBuilder builder, SquidDbContext db, int projectId, int environmentId)

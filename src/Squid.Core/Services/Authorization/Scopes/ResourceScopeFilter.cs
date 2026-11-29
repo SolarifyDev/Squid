@@ -1,11 +1,12 @@
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization.Scopes;
 
-public sealed class ResourceScopeFilter(IAuthorizationService authorizationService, IRepository repository) : IResourceScopeContext, IResourceScopeFilter
+public sealed class ResourceScopeFilter(IRepository repository) : IResourceScopeContext, IResourceScopeFilter, IResourceScopeGuard
 {
     private sealed class Frame(object message, ResourceScopeFrame scope)
     {
@@ -24,6 +25,16 @@ public sealed class ResourceScopeFilter(IAuthorizationService authorizationServi
         if (!_frames.Any(frame => ReferenceEquals(frame.Message, message))) return;
 
         while (!ReferenceEquals(_frames.Pop().Message, message)) { }
+    }
+
+    public void Ensure(IReadOnlyCollection<ResourceScopeTarget> targets)
+    {
+        if (_frames.Count == 0 || targets.Count == 0) return;
+
+        var uncovered = _frames.Peek().Scope.Grants.FirstOrDefault(permission => !ResourceScopeRules.Covers(permission.Grants, targets));
+
+        if (uncovered != null)
+            throw new PermissionDeniedException(uncovered.Permission, $"Permission {uncovered.Permission} not granted to user for the resources this request acts on");
     }
 
     public async Task<IQueryable<T>> RestrictAsync<T>(IQueryable<T> query, CancellationToken ct)
@@ -73,6 +84,7 @@ public sealed class ResourceScopeFilter(IAuthorizationService authorizationServi
 
     private static Func<T, bool> IsVisible<T>(IReadOnlyList<RoleScopeGrant> grants) => PredicateFor<T>(grants)?.Compile() ?? (_ => true);
 
+    // The grants authorization loaded for the message; expanding group/project membership is the only extra read, and only when restricted.
     private Task<IReadOnlyList<IReadOnlyList<RoleScopeGrant>>> CurrentVisibilityAsync(CancellationToken ct)
     {
         if (_frames.Count == 0) return Task.FromResult<IReadOnlyList<IReadOnlyList<RoleScopeGrant>>>([]);
@@ -84,16 +96,10 @@ public sealed class ResourceScopeFilter(IAuthorizationService authorizationServi
 
     private async Task<IReadOnlyList<IReadOnlyList<RoleScopeGrant>>> LoadVisibilityAsync(ResourceScopeFrame scope, CancellationToken ct)
     {
-        if (scope.UserId == null) return [];
-
         var perPermission = new List<IReadOnlyList<RoleScopeGrant>>();
 
-        foreach (var permission in scope.Permissions)
-        {
-            var grants = await authorizationService.GetScopeGrantsAsync(new ResourceScopeRequest { UserId = scope.UserId.Value, Permission = permission, SpaceId = scope.SpaceId }, ct).ConfigureAwait(false);
-
-            perPermission.Add(await ExpandForVisibilityAsync(grants, ct).ConfigureAwait(false));
-        }
+        foreach (var permission in scope.Grants)
+            perPermission.Add(await ExpandForVisibilityAsync(permission.Grants, ct).ConfigureAwait(false));
 
         return perPermission;
     }
@@ -115,7 +121,7 @@ public sealed class ResourceScopeFilter(IAuthorizationService authorizationServi
         var projectIds = grants.SelectMany(g => g.ProjectIds).Distinct().ToList();
         var groupIds = grants.SelectMany(g => g.ProjectGroupIds).Distinct().ToList();
 
-        var rows = await repository.QueryNoTracking<Project>(p => projectIds.Contains(p.Id) || groupIds.Contains(p.ProjectGroupId)).Select(p => new { p.Id, p.ProjectGroupId }).ToListAsync(ct).ConfigureAwait(false);
+        var rows = await repository.QueryNoTracking<Project>(p => projectIds.Contains(p.Id) || groupIds.Contains(p.ProjectGroupId)).Select(p => new { p.Id, p.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Visibility).ToListAsync(ct).ConfigureAwait(false);
 
         return rows.Select(r => (r.Id, r.ProjectGroupId)).ToList();
     }
