@@ -1,3 +1,4 @@
+using Squid.Api.Routing;
 using Squid.Message.Commands.TargetTag;
 using Squid.Message.Requests.TargetTag;
 
@@ -5,6 +6,7 @@ namespace Squid.Api.Controllers;
 
 [ApiController]
 [Route("api/target-tags")]
+[CanonicalRoutes("2026-11-29")]
 public class TargetTagController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -14,7 +16,8 @@ public class TargetTagController : ControllerBase
         _mediator = mediator;
     }
 
-    [HttpPost("create")]
+    [HttpPost]
+    [LegacyRoute("POST", "create")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateTargetTagResponse))]
     public async Task<IActionResult> CreateTargetTagAsync([FromBody] CreateTargetTagCommand command)
     {
@@ -23,7 +26,8 @@ public class TargetTagController : ControllerBase
         return Ok(response);
     }
 
-    [HttpPost("delete")]
+    [HttpDelete("{id:int}")]
+    [LegacyRoute("POST", "delete")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteTargetTagsResponse))]
     public async Task<IActionResult> DeleteTargetTagsAsync([FromBody] DeleteTargetTagsCommand command)
     {
@@ -32,7 +36,16 @@ public class TargetTagController : ControllerBase
         return Ok(response);
     }
 
-    [HttpGet("list")]
+    [HttpGet]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListTargetTagsResponse))]
+    public async Task<IActionResult> ListTargetTagsAsync([FromQuery] ListTargetTagsRequest request)
+    {
+        var response = await _mediator.RequestAsync<ListTargetTagsRequest, ListTargetTagsResponse>(request).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [LegacyRoute("GET", "list", Successor = nameof(ListTargetTagsAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetTargetTagsResponse))]
     public async Task<IActionResult> GetTargetTagsAsync([FromQuery] GetTargetTagsRequest request)
     {

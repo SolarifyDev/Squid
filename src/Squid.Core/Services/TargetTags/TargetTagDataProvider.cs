@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.TargetTags;
 
@@ -9,7 +10,7 @@ public interface ITargetTagDataProvider : IScopedDependency
 
     Task DeleteAsync(List<TargetTag> tags, bool forceSave = true, CancellationToken cancellationToken = default);
 
-    Task<List<TargetTag>> GetAllAsync(CancellationToken cancellationToken = default);
+    Task<PagedResult<TargetTag>> GetPageAsync(int skip, int take, CancellationToken cancellationToken = default);
 
     Task<List<TargetTag>> GetByIdsAsync(List<int> ids, CancellationToken cancellationToken = default);
 
@@ -32,12 +33,14 @@ public class TargetTagDataProvider(IUnitOfWork unitOfWork, IRepository repositor
         if (forceSave) await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<List<TargetTag>> GetAllAsync(CancellationToken cancellationToken = default)
+    public async Task<PagedResult<TargetTag>> GetPageAsync(int skip, int take, CancellationToken cancellationToken = default)
     {
-        return await repository.Query<TargetTag>()
-            .OrderBy(t => t.Name)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+        var query = repository.Query<TargetTag>();
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await query.OrderBy(t => t.Name).ThenBy(t => t.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<TargetTag> { Items = items, TotalCount = totalCount };
     }
 
     public async Task<List<TargetTag>> GetByIdsAsync(List<int> ids, CancellationToken cancellationToken = default)

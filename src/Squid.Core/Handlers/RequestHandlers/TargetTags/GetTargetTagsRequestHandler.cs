@@ -17,13 +17,13 @@ public class GetTargetTagsRequestHandler : IRequestHandler<GetTargetTagsRequest,
 
     public async Task<GetTargetTagsResponse> Handle(IReceiveContext<GetTargetTagsRequest> context, CancellationToken cancellationToken)
     {
-        var tags = await _dataProvider.GetAllAsync(cancellationToken).ConfigureAwait(false);
+        var page = await _dataProvider.GetPageAsync(0, int.MaxValue, cancellationToken).ConfigureAwait(false);
 
         return new GetTargetTagsResponse
         {
             Data = new GetTargetTagsResponseData
             {
-                TargetTags = _mapper.Map<List<TargetTagDto>>(tags)
+                TargetTags = _mapper.Map<List<TargetTagDto>>(page.Items)
             }
         };
     }

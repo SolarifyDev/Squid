@@ -2,6 +2,7 @@ using Correlate.AspNetCore;
 using Correlate.DependencyInjection;
 using Squid.Api.Filters;
 using Squid.Api.Controllers;
+using Squid.Api.Routing;
 using Squid.Core.Constants;
 using Squid.Core.Services.OctopusImport.Octopus;
 
@@ -35,6 +36,7 @@ public class Startup
         services.AddMvc(options =>
         {
             options.Filters.Add<GlobalExceptionFilter>();
+            options.AddCanonicalRoutes();
         });
     }
 
