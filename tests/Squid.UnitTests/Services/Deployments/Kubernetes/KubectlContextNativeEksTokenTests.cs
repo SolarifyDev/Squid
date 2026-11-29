@@ -54,7 +54,7 @@ public class KubectlContextNativeEksTokenTests
         cluster.AcceptedAny.ShouldBeTrue(cluster.Describe());
         run.Stdout.ShouldContain($"  EKS token:   signed by Squid ({plugin} kube-credential)");
 
-        var exec = KubeconfigExec(Path.Combine(run.WorkDirectory, "kubeconfig.copy"));
+        var exec = KubeconfigExec(CopiedKubeconfig(run), CopiedKubeconfigDirectory(run));
         exec.Command.ShouldBe(plugin);
         exec.Args.ShouldBe(new[] { "kube-credential", "--provider=aws-eks", "--cluster-name=prod", "--region=us-east-1" });
         exec.Env.Keys.ShouldBe(new[] { "SQUID_KUBE_CREDENTIAL_FILE" });
@@ -379,8 +379,8 @@ public class KubectlContextNativeEksTokenTests
         run.Calls.ShouldNotContain(c => c.StartsWith("aws "));
         run.Stdout.ShouldContain("Assuming endpoint-level AWS role: arn:aws:iam::444455556666:role/eks-admin");
 
-        var kubeconfig = template == Template.Setup ? SetupKubeconfig(run) : Path.Combine(run.WorkDirectory, "kubeconfig.copy");
-        var exec = KubeconfigExec(kubeconfig);
+        var kubeconfig = template == Template.Setup ? SetupKubeconfig(run) : CopiedKubeconfig(run);
+        var exec = KubeconfigExec(kubeconfig, template == Template.Setup ? null : CopiedKubeconfigDirectory(run));
         exec.Command.ShouldBe(plugin);
         exec.Args.ShouldBe(new[] { "kube-credential", "--provider=aws-eks", "--cluster-name=prod", "--region=eu-west-1", "--assume-role-arn=arn:aws:iam::111122223333:role/deployer", "--assume-role-duration-seconds=1800", "--assume-role-external-id-env=SQUID_AWS_EXTERNAL_ID_1", "--assume-role-arn=arn:aws:iam::444455556666:role/eks-admin", "--assume-role-external-id-env=SQUID_AWS_EXTERNAL_ID_2" });
         exec.Env.Keys.ShouldBe(new[] { "SQUID_KUBE_CREDENTIAL_FILE" });
@@ -528,7 +528,7 @@ public class KubectlContextNativeEksTokenTests
         return run;
     }
 
-    private static string CopyKubeconfigThen(string command) => $"cp \"$KUBECONFIG\" \"$PWD/kubeconfig.copy\"; if [ -n \"${{KUBE_CREDENTIAL_FILE:-}}\" ]; then cp \"$KUBE_CREDENTIAL_FILE\" \"$PWD/credential.copy\"; fi; {command}";
+    private static string CopyKubeconfigThen(string command) => $"cp \"$KUBECONFIG\" \"$PWD/kubeconfig.copy\"; printf %s \"${{KUBECONFIG%/*}}\" > \"$PWD/kubeconfig.dir\"; if [ -n \"${{KUBE_CREDENTIAL_FILE:-}}\" ]; then cp \"$KUBE_CREDENTIAL_FILE\" \"$PWD/credential.copy\"; fi; {command}";
 
     private static IEnumerable<string> PluginArgv(KubectlContextScriptHarness run) => run.Calls.Where(c => c.StartsWith("plugin-argv ")).Select(c => c["plugin-argv ".Length..]);
 
@@ -565,7 +565,7 @@ public class KubectlContextNativeEksTokenTests
     private sealed record ExecConfig(string Command, string[] Args, Dictionary<string, string> Env);
 
     /// <summary>The <c>exec</c> of the kubeconfig's user, read back by the real kubectl.</summary>
-    private static ExecConfig KubeconfigExec(string kubeconfig)
+    private static ExecConfig KubeconfigExec(string kubeconfig, string writtenIn = null)
     {
         var (exit, json) = RunKubectlAsync(kubeconfig, "config", "view", "--raw", "-o", "json").GetAwaiter().GetResult();
 
@@ -575,14 +575,19 @@ public class KubectlContextNativeEksTokenTests
         var args = exec.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString()).ToArray() : Array.Empty<string>();
         var env = exec.TryGetProperty("env", out var e) && e.ValueKind == JsonValueKind.Array ? e.EnumerateArray().ToDictionary(x => x.GetProperty("name").GetString(), x => x.GetProperty("value").GetString()) : new Dictionary<string, string>();
 
-        return new ExecConfig(ResolveExecCommand(kubeconfig, exec.GetProperty("command").GetString()), args, env);
+        return new ExecConfig(ResolveExecCommand(writtenIn ?? Path.GetDirectoryName(Path.GetFullPath(kubeconfig))!, exec.GetProperty("command").GetString()), args, env);
     }
 
     /// <summary>
     /// The executable kubectl runs: recent kubectl stores a command under the kubeconfig's directory relative to it, and
     /// resolves a command containing a '/' against that directory again (a bare name is looked up on PATH).
     /// </summary>
-    private static string ResolveExecCommand(string kubeconfig, string command) => command.Contains('/') && !Path.IsPathRooted(command) ? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(kubeconfig))!, command)) : command;
+    private static string ResolveExecCommand(string kubeconfigDirectory, string command) => command.Contains('/') && !Path.IsPathRooted(command) ? Path.GetFullPath(Path.Combine(kubeconfigDirectory, command)) : command;
+
+    // A copy of the script's kubeconfig: kubectl resolves its relative paths against the directory the original was written in.
+    private static string CopiedKubeconfig(KubectlContextScriptHarness run) => Path.Combine(run.WorkDirectory, "kubeconfig.copy");
+
+    private static string CopiedKubeconfigDirectory(KubectlContextScriptHarness run) => File.ReadAllText(Path.Combine(run.WorkDirectory, "kubeconfig.dir")).Trim();
 
     private static async Task<(int ExitCode, string Output)> RunKubectlAsync(string kubeconfig, params string[] args)
     {
