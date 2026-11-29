@@ -277,7 +277,11 @@ public class KubectlContextAwsBehaviourTests
     [InlineData("$script:awsRoleChain += \"--assume-role-arn=$RoleArn\"\n            if ($Duration -ne \"\") { $script:awsRoleChain += \"--assume-role-duration-seconds=$Duration\" }")]
     [InlineData("$externalIdVar = \"SQUID_AWS_EXTERNAL_ID_$($script:awsRoleSecretVars.Count + 1)\"")]
     [InlineData("$script:awsRoleChain += \"--assume-role-external-id-env=$externalIdVar\"")]
-    [InlineData("foreach ($var in $script:awsRoleSecretVars) { $execArgs += \"--exec-env=$var=$((Get-Item -Path \"Env:$var\").Value)\" }")]
+    [InlineData("$execArgs += \"--exec-env=SQUID_KUBE_CREDENTIAL_FILE=$(Write-KubeCredentialFile)\"")]
+    [InlineData("$names = @(\"AWS_ACCESS_KEY_ID\", \"AWS_SECRET_ACCESS_KEY\", \"AWS_SESSION_TOKEN\")\n        # The same credentials the AWS CLI path hands `aws eks get-token`: the web identity pair only for an OIDC account.\n        if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $names += @(\"AWS_WEB_IDENTITY_TOKEN_FILE\", \"AWS_ROLE_ARN\") }\n        $names += $script:awsRoleSecretVars")]
+    [InlineData("if ($value) { \"$name=$([Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($value)))\" }")]
+    [InlineData("if (-not $IsWindows) { & chmod 600 $script:kubeCredentialFile }")]
+    [InlineData("$gkeKeyFile, $awsWebIdentityFile, $credFile, $script:kubeCredentialFile)) {")]
     [InlineData("Invoke-AwsRoleAssumption $awsRoleArn $awsSessionDuration $awsExternalId \"aws sts assume-role failed\"")]
     [InlineData("Invoke-AwsRoleAssumption $awsEpRoleArn $awsEpSessionDuration $awsEpExternalId \"aws sts assume-role failed for endpoint role\"")]
     public void PowerShellTemplate_MirrorsTheBashAwsCredentialHandling(string statement)

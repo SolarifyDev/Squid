@@ -16,10 +16,10 @@ public sealed class AwsEksCredentialProvider(HttpClient http, TimeProvider clock
     public async Task<KubeCredential> GetAsync(KubeCredentialRequest request, CancellationToken ct)
     {
         var options = AwsEksOptions.Parse(request);
-        var sts = AwsStsClient.ForRegion(http, options.Region, clock);
+        var sts = AwsServiceEndpoint.Sts(http, options.Region, request, clock);
 
         var credentials = await AwsCredentialChain.ResolveAsync(request, options, sts, ct).ConfigureAwait(false);
 
-        return AwsEksToken.Create(credentials, options.ClusterName, options.Region, clock.GetUtcNow());
+        return AwsEksToken.Create(credentials, options.ClusterName, options.Region, clock.GetUtcNow(), sts.Endpoint);
     }
 }

@@ -40,10 +40,11 @@ public sealed class KubeCredentialCliCommandHandler : ICommandHandler
             return 0;
         }
 
-        var request = KubeCredentialRequest.Parse(args, _environment());
+        var provider = KubeCredentialRequest.Parse(args, new Dictionary<string, string>()).Option("--provider");
 
         try
         {
+            var request = KubeCredentialRequest.Parse(args, _environment());
             var credential = await _providers.Value.Resolve(request.Option("--provider")).GetAsync(request, ct).ConfigureAwait(false);
 
             await _stdout.WriteLineAsync(ExecCredential.Serialize(credential, request.Env(ExecCredential.ExecInfoVariable))).ConfigureAwait(false);
@@ -52,7 +53,7 @@ public sealed class KubeCredentialCliCommandHandler : ICommandHandler
         }
         catch (KubeCredentialException failure)
         {
-            await _stderr.WriteLineAsync($"{DiagnosisPrefix}Squid's {request.Option("--provider")} credential plugin could not get a Kubernetes token: {failure.Message}").ConfigureAwait(false);
+            await _stderr.WriteLineAsync($"{DiagnosisPrefix}Squid's {provider} credential plugin could not get a Kubernetes token: {failure.Message}").ConfigureAwait(false);
 
             return 1;
         }

@@ -38,10 +38,9 @@ public sealed class KubeDiagnoseCliCommandHandler : ICommandHandler
             return 0;
         }
 
-        var request = KubeCredentialRequest.Parse(args, _environment());
-
         try
         {
+            var request = KubeCredentialRequest.Parse(args, _environment());
             var answer = await _providers.Value.Resolve(request.Option("--provider")).QueryAsync(request.Option("--query"), request, ct).ConfigureAwait(false);
 
             await _stdout.WriteLineAsync(answer).ConfigureAwait(false);

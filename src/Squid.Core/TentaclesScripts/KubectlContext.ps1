@@ -17,6 +17,7 @@ try {
     $gkeKeyFile = $null
     $gcloudConfigDir = $null
     $awsWebIdentityFile = $null
+    $script:kubeCredentialFile = $null
     $credFile = $null
 
     $TARGET_NAME = B64D "{{TargetName}}"
@@ -174,9 +175,26 @@ try {
         Invoke-AwsRoleAssumption $awsEpRoleArn $awsEpSessionDuration $awsEpExternalId "aws sts assume-role failed for endpoint role"
     }
 
-    # The kubeconfig carries the credentials the token plugin needs (--exec-env), the same as KubectlContext.sh,
-    # so kubectl authenticates identically in every process that uses it. Secrets go only there: the plugin's
-    # arguments are names, regions and ARNs. Extra arguments are for `aws eks get-token`.
+    # squid-calamari reads its secrets from a file only its owner can read, which the kubeconfig names
+    # (SQUID_KUBE_CREDENTIAL_FILE), the same as KubectlContext.sh: no secret in any argument or in the kubeconfig.
+    function Write-KubeCredentialFile {
+        $script:kubeCredentialFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "kube-cred-$([Guid]::NewGuid().ToString('N'))")
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "")
+        if (-not $IsWindows) { & chmod 600 $script:kubeCredentialFile }
+        $names = @("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
+        # The same credentials the AWS CLI path hands `aws eks get-token`: the web identity pair only for an OIDC account.
+        if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $names += @("AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN") }
+        $names += $script:awsRoleSecretVars
+        $lines = foreach ($name in $names) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value) { "$name=$([Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($value)))" }
+        }
+        [System.IO.File]::WriteAllLines($script:kubeCredentialFile, [string[]]@($lines))
+        return $script:kubeCredentialFile
+    }
+
+    # The kubeconfig carries what the token plugin needs (--exec-env), the same as KubectlContext.sh, so
+    # kubectl authenticates identically in every process that uses it. Extra arguments are for `aws eks get-token`.
     function Set-AwsExecCredentials([string[]]$ExtraArgs = @()) {
         Invoke-EndpointRoleAssumption
         if ($kubeCredentialPlugin) {
@@ -187,9 +205,12 @@ try {
             $execCommand = @("--exec-command=aws", "--exec-arg=eks", "--exec-arg=get-token", "--exec-arg=--cluster-name", "--exec-arg=$AWS_CLUSTER_NAME", "--exec-arg=--region", "--exec-arg=$AWS_REGION") + $ExtraArgs
         }
         $execArgs = @("config", "set-credentials", $userName, "--exec-api-version=client.authentication.k8s.io/v1beta1") + $execCommand
-        if ($env:AWS_ACCESS_KEY_ID) { $execArgs += @("--exec-env=AWS_ACCESS_KEY_ID=$($env:AWS_ACCESS_KEY_ID)", "--exec-env=AWS_SECRET_ACCESS_KEY=$($env:AWS_SECRET_ACCESS_KEY)", "--exec-env=AWS_SESSION_TOKEN=$($env:AWS_SESSION_TOKEN)") }
-        if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $execArgs += @("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)", "--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)") }
-        foreach ($var in $script:awsRoleSecretVars) { $execArgs += "--exec-env=$var=$((Get-Item -Path "Env:$var").Value)" }
+        if ($kubeCredentialPlugin) {
+            $execArgs += "--exec-env=SQUID_KUBE_CREDENTIAL_FILE=$(Write-KubeCredentialFile)"
+        } else {
+            if ($env:AWS_ACCESS_KEY_ID) { $execArgs += @("--exec-env=AWS_ACCESS_KEY_ID=$($env:AWS_ACCESS_KEY_ID)", "--exec-env=AWS_SECRET_ACCESS_KEY=$($env:AWS_SECRET_ACCESS_KEY)", "--exec-env=AWS_SESSION_TOKEN=$($env:AWS_SESSION_TOKEN)") }
+            if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $execArgs += @("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)", "--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)") }
+        }
         & $kubectlExe @execArgs
         if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
     }
@@ -387,7 +408,7 @@ try {
 }
 finally {
     # Cleanup temp files (kubeconfig + certificates)
-    foreach ($tempFile in @($kubeconfigPath, $certPath, $clientCertPath, $clientKeyPath, $gkeKeyFile, $awsWebIdentityFile, $credFile)) {
+    foreach ($tempFile in @($kubeconfigPath, $certPath, $clientCertPath, $clientKeyPath, $gkeKeyFile, $awsWebIdentityFile, $credFile, $script:kubeCredentialFile)) {
         if ($tempFile -and (Test-Path $tempFile -ErrorAction SilentlyContinue)) {
             Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
         }

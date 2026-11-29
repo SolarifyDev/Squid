@@ -25,13 +25,13 @@ public sealed class AwsEksDiagnostics(HttpClient http, TimeProvider clock) : IKu
             throw new KubeCredentialException($"Unknown query '{query}' for {Name}. Known queries: {string.Join(", ", Queries)}.");
 
         var options = AwsEksOptions.Parse(request);
-        var sts = AwsStsClient.ForRegion(http, options.Region, clock);
+        var sts = AwsServiceEndpoint.Sts(http, options.Region, request, clock);
 
         var credentials = await AwsCredentialChain.ResolveAsync(request, options, sts, ct).ConfigureAwait(false);
 
         try
         {
-            return query == CallerArn ? (await sts.GetCallerIdentityAsync(credentials, ct).ConfigureAwait(false)).Arn : await DescribeClusterEndpointAsync(credentials, options, ct).ConfigureAwait(false);
+            return query == CallerArn ? (await sts.GetCallerIdentityAsync(credentials, ct).ConfigureAwait(false)).Arn : await DescribeClusterEndpointAsync(credentials, options, AwsServiceEndpoint.Resolve("eks", options.Region, request), ct).ConfigureAwait(false);
         }
         catch (Exception unreachable) when (unreachable is HttpRequestException or TaskCanceledException)
         {
@@ -40,9 +40,9 @@ public sealed class AwsEksDiagnostics(HttpClient http, TimeProvider clock) : IKu
     }
 
     // EKS DescribeCluster (https://docs.aws.amazon.com/eks/latest/APIReference/API_DescribeCluster.html): GET /clusters/{name}.
-    private async Task<string> DescribeClusterEndpointAsync(AwsSigningCredentials credentials, AwsEksOptions options, CancellationToken ct)
+    private async Task<string> DescribeClusterEndpointAsync(AwsSigningCredentials credentials, AwsEksOptions options, Uri eks, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(AwsEndpoints.ServiceUri("eks", options.Region), $"clusters/{Uri.EscapeDataString(options.ClusterName)}"));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(eks, $"clusters/{Uri.EscapeDataString(options.ClusterName)}"));
 
         new AwsSigV4(credentials, options.Region, "eks").Sign(request, string.Empty, contentType: null, clock.GetUtcNow());
 

@@ -98,7 +98,7 @@ public sealed class KubectlContextScriptHarness : IDisposable
         """;
 
     // System tools the templates and stubs use; linked into an isolated bin so a test can hide a CLI.
-    private static readonly string[] SystemTools = { "base64", "mktemp", "rm", "cat", "python3", "sed", "tr", "grep", "basename", "head", "tail", "env", "mkdir", "printf", "cp" };
+    private static readonly string[] SystemTools = { "base64", "mktemp", "rm", "cat", "python3", "sed", "tr", "grep", "basename", "head", "tail", "env", "mkdir", "printf", "cp", "sleep", "ls" };
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"squid-kctx-{Guid.NewGuid():N}");
     private readonly Dictionary<string, string> _env;
@@ -189,13 +189,23 @@ public sealed class KubectlContextScriptHarness : IDisposable
         return template == Template.Context ? builder.WrapWithContext(userScript, context) : builder.BuildSetupScript(context);
     }
 
-    public async Task<int> RunAsync(string script)
+    /// <summary>The PowerShell on this host's PATH, or null (CI's Ubuntu runners have pwsh; not every dev host does).</summary>
+    public static string FindPowerShell() => (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(':').Where(d => d.Length > 0).Select(d => Path.Combine(d, "pwsh")).FirstOrDefault(File.Exists);
+
+    public Task<int> RunAsync(string script) => RunAsync(script, "bash", ".sh");
+
+    /// <summary>Runs a rendered KubectlContext.ps1 under the host's pwsh, with the same stubs on PATH.</summary>
+    public Task<int> RunPowerShellAsync(string script) => RunAsync(script, FindPowerShell() ?? throw new InvalidOperationException("pwsh is not on PATH"), ".ps1", "-NoProfile", "-NonInteractive", "-File");
+
+    private async Task<int> RunAsync(string script, string shell, string extension, params string[] shellArgs)
     {
-        var scriptPath = Path.Combine(_dir, $"script-{Guid.NewGuid():N}.sh");
+        var scriptPath = Path.Combine(_dir, $"script-{Guid.NewGuid():N}{extension}");
         await File.WriteAllTextAsync(scriptPath, script);
 
         // Like production, the script runs in the step's work directory.
-        var startInfo = new ProcessStartInfo("bash", scriptPath) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = _dir };
+        var startInfo = new ProcessStartInfo(shell) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = _dir };
+
+        foreach (var arg in shellArgs.Append(scriptPath)) startInfo.ArgumentList.Add(arg);
 
         foreach (var (key, value) in _env)
             startInfo.Environment[key] = value;

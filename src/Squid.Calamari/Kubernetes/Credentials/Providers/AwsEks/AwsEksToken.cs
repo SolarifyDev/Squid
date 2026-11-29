@@ -17,16 +17,17 @@ public static class AwsEksToken
 
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(14);
 
-    public static KubeCredential Create(AwsSigningCredentials credentials, string clusterName, string region, DateTimeOffset now)
+    /// <param name="stsEndpoint">The STS endpoint the URL targets; the region's regional endpoint when null.</param>
+    public static KubeCredential Create(AwsSigningCredentials credentials, string clusterName, string region, DateTimeOffset now, Uri stsEndpoint = null)
     {
-        var url = PresignedUrl(credentials, clusterName, region, now);
+        var url = PresignedUrl(credentials, clusterName, region, now, stsEndpoint ?? AwsEndpoints.ServiceUri("sts", region));
 
         return new KubeCredential(Prefix + Base64UrlWithoutPadding(url), now + Lifetime);
     }
 
-    public static string PresignedUrl(AwsSigningCredentials credentials, string clusterName, string region, DateTimeOffset now)
+    private static string PresignedUrl(AwsSigningCredentials credentials, string clusterName, string region, DateTimeOffset now, Uri stsEndpoint)
     {
-        var getCallerIdentity = new Uri(AwsEndpoints.ServiceUri("sts", region), "?Action=GetCallerIdentity&Version=2011-06-15");
+        var getCallerIdentity = new Uri(stsEndpoint, "?Action=GetCallerIdentity&Version=2011-06-15");
         var signer = new AwsSigV4(credentials, region, "sts");
 
         return signer.Presign(getCallerIdentity, new Dictionary<string, string> { [ClusterIdHeader] = clusterName }, PresignedUrlExpiresSeconds, now);
