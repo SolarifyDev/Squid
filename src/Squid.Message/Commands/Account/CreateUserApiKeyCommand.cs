@@ -1,0 +1,35 @@
+using System.Text.Json.Serialization;
+using Squid.Message.Attributes;
+using Squid.Message.Contracts;
+using Squid.Message.Enums;
+using Squid.Message.Requests.Account;
+using Squid.Message.Response;
+
+namespace Squid.Message.Commands.Account;
+
+/// <summary>Creates a key for the caller, or, with <see cref="Permission.UserEdit"/>, for a service account. Never for another person.</summary>
+[RequiresPermission(Permission.UserEdit, UnlessSelf = true)]
+public class CreateUserApiKeyCommand : ICommand, IUserScoped, IApiKeyLifetime
+{
+    /// <summary>The owner of the new key, taken from the route; null means the caller. Never read from the body.</summary>
+    [JsonIgnore]
+    public int? UserId { get; set; }
+
+    public string Description { get; set; }
+
+    /// <summary>When the key stops working. Leave this and <see cref="ExpiresInDays"/> empty for a key that never expires; set at most one of them.</summary>
+    public DateTimeOffset? ExpiresAt { get; set; }
+
+    /// <summary>Days from now until the key stops working. Leave this and <see cref="ExpiresAt"/> empty for a key that never expires; set at most one of them.</summary>
+    public int? ExpiresInDays { get; set; }
+}
+
+public class CreateUserApiKeyResponse : SquidResponse<CreateUserApiKeyResponseData>
+{
+}
+
+/// <summary>The created key as every list shows it, plus the raw key: the only time it is ever returned.</summary>
+public class CreateUserApiKeyResponseData : ApiKeyDto
+{
+    public string ApiKey { get; set; }
+}

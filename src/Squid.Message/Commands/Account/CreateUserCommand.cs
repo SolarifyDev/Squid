@@ -13,6 +13,9 @@ public class CreateUserCommand : ICommand
     public string Password { get; set; }
 
     public string? DisplayName { get; set; }
+
+    /// <summary>Creates a service account: it never logs in, has no password (<see cref="Password"/> is ignored) and is used through API keys only.</summary>
+    public bool IsService { get; set; }
 }
 
 public class CreateUserResponse : SquidResponse<CreateUserResponseData>

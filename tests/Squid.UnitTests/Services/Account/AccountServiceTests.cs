@@ -455,6 +455,57 @@ public class AccountServiceTests
 
     #endregion
 
+    #region Service accounts
+
+    [Theory]
+    [InlineData(false, "wrong-password")]   // a person with a wrong password: the reference failure
+    [InlineData(true, "Test@123456")]       // a service account, even with the password its hash would accept
+    [InlineData(true, "")]                  // a service account with the empty password its stored hash holds
+    [InlineData(true, "anything")]
+    public async Task Login_ServiceAccount_FailsExactlyLikeAWrongPassword(bool isService, string password)
+    {
+        var user = CreateUserWithPassword("Test@123456");
+        user.IsService = isService;
+        SetupFindUser(user);
+
+        var ex = await Should.ThrowAsync<UnauthorizedAccessException>(() => _sut.LoginAsync(new LoginRequest { UserName = user.UserName, Password = password }));
+
+        ex.Message.ShouldBe("Invalid username or password", "a service account must not be told apart from a wrong password");
+        _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Test@123456")]
+    public async Task CreateUser_ServiceAccount_NeedsNoPassword_AndStoresNoUsableOne(string password)
+    {
+        UserAccount inserted = null;
+        _repository.Setup(r => r.AnyAsync<UserAccount>(It.IsAny<Expression<Func<UserAccount, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _repository.Setup(r => r.InsertAsync(It.IsAny<UserAccount>(), It.IsAny<CancellationToken>())).Callback<UserAccount, CancellationToken>((u, _) => inserted = u);
+        _teamDataProvider.Setup(p => p.GetAllBySpaceAsync(0, It.IsAny<CancellationToken>())).ReturnsAsync(new List<Team>());
+
+        var result = await _sut.CreateUserAsync(new CreateUserCommand { UserName = "publisher", Password = password, IsService = true });
+
+        result.UserAccount.IsService.ShouldBeTrue();
+        inserted.IsService.ShouldBeTrue();
+        inserted.PasswordHash.ShouldBeEmpty("a service account has no usable password, whatever the request carried");
+        _passwordHasher.VerifyHashedPassword(inserted, inserted.PasswordHash, password ?? string.Empty).ShouldBe(PasswordVerificationResult.Failed);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("12345")]
+    public async Task CreateUser_Person_StillNeedsAnAcceptablePassword(string password)
+    {
+        _repository.Setup(r => r.AnyAsync<UserAccount>(It.IsAny<Expression<Func<UserAccount, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        await Should.ThrowAsync<ArgumentException>(() => _sut.CreateUserAsync(new CreateUserCommand { UserName = "alice", Password = password }));
+    }
+
+    #endregion
+
     #region Helpers
 
     private UserAccount CreateUserWithPassword(string password)

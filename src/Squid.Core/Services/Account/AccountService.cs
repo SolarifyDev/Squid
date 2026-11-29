@@ -59,6 +59,9 @@ public class AccountService : IAccountService
     private readonly IUserTokenService _userTokenService;
     private readonly ITeamDataProvider _teamDataProvider;
     private readonly ICacheManager _cacheManager;
+    /// <summary>What a service account stores as its password hash: no password verifies against it, and login refuses service accounts before trying.</summary>
+    private const string UnusablePasswordHash = "";
+
     private readonly PasswordHasher<UserAccount> _passwordHasher = new();
 
     public AccountService(IRepository repository, IUnitOfWork unitOfWork, IUserTokenService userTokenService, ITeamDataProvider teamDataProvider, ICacheManager cacheManager)
@@ -78,11 +81,7 @@ public class AccountService : IAccountService
         if (string.IsNullOrWhiteSpace(userName))
             throw new ArgumentException("UserName is required");
 
-        if (string.IsNullOrWhiteSpace(password))
-            throw new ArgumentException("Password is required");
-
-        if (password.Length < 6)
-            throw new ArgumentException("Password length must be at least 6 characters");
+        if (!command.IsService) EnsurePasswordAcceptable(password);
 
         var normalizedUserName = userName.ToUpperInvariant();
         var exists = await _repository.AnyAsync<UserAccount>(x => x.NormalizedUserName == normalizedUserName, cancellationToken).ConfigureAwait(false);
@@ -99,11 +98,12 @@ public class AccountService : IAccountService
             DisplayName = displayName,
             IsDisabled = false,
             IsSystem = false,
+            IsService = command.IsService,
             CreatedDate = DateTime.UtcNow,
             LastModifiedDate = DateTime.UtcNow
         };
 
-        user.PasswordHash = _passwordHasher.HashPassword(user, password);
+        user.PasswordHash = command.IsService ? UnusablePasswordHash : _passwordHasher.HashPassword(user, password);
 
         await _repository.InsertAsync(user, cancellationToken).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -128,7 +128,7 @@ public class AccountService : IAccountService
         var user = await _repository.FirstOrDefaultAsync<UserAccount>(
             x => x.NormalizedUserName == userName.ToUpperInvariant(), cancellationToken).ConfigureAwait(false);
 
-        if (user == null || user.IsDisabled)
+        if (user == null || user.IsDisabled || user.IsService)
             throw new UnauthorizedAccessException("Invalid username or password");
 
         var verifyResult = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
@@ -273,17 +273,7 @@ public class AccountService : IAccountService
         var keys = await _repository.Query<UserAccountApiKey>(x => x.UserAccountId == userId && !x.IsDisabled)
             .ToListAsync(ct).ConfigureAwait(false);
 
-        return keys.Select(k => new ApiKeyDto
-        {
-            Id = k.Id,
-            MaskedKey = MaskStoredKey(k),
-            Description = k.Description,
-            CreatedDate = k.CreatedDate,
-            Hint = k.KeyHint,
-            ExpiresAt = k.ExpiresAt,
-            LastUsedAt = k.LastUsedAt,
-            IsExpired = ApiKeyExpiry.IsExpired(k.ExpiresAt, DateTimeOffset.UtcNow)
-        }).ToList();
+        return keys.Select(k => ApiKeyProjection.ToDto(k, DateTimeOffset.UtcNow)).ToList();
     }
 
     public async Task<ApiKeyWithSecret?> FindApiKeyByDescriptionAsync(int userId, string description, CancellationToken ct = default)
@@ -352,15 +342,13 @@ public class AccountService : IAccountService
         };
     }
 
-    private static string MaskStoredKey(UserAccountApiKey key)
+    private static void EnsurePasswordAcceptable(string password)
     {
-        return ApiKeyMaterial.IsHashedPlaceholder(key.ApiKey) ? $"{key.KeyHint}****" : MaskApiKey(key.ApiKey);
-    }
+        if (string.IsNullOrWhiteSpace(password))
+            throw new ArgumentException("Password is required");
 
-    private static string MaskApiKey(string apiKey)
-    {
-        if (string.IsNullOrEmpty(apiKey) || apiKey.Length <= 8) return "****";
-        return string.Concat(apiKey.AsSpan(0, 4), "****", apiKey.AsSpan(apiKey.Length - 4));
+        if (password.Length < 6)
+            throw new ArgumentException("Password length must be at least 6 characters");
     }
 
     private async Task AddToEveryoneTeamAsync(int userId, CancellationToken ct)
@@ -387,6 +375,7 @@ public class AccountService : IAccountService
             DisplayName = user.DisplayName,
             IsSystem = user.IsSystem,
             IsDisabled = user.IsDisabled,
+            IsService = user.IsService,
             CreatedDate = user.CreatedDate
         };
     }

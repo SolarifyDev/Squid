@@ -34,7 +34,7 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         "AccountController", "BuiltInPackageController", "CertificateController", "ChannelController", "ChatController", "DeploymentAccountController", "DeploymentController", "DeploymentProcessController",
         "DeploymentStepController", "EnvironmentController", "EventsController", "ExternalFeedController", "InterruptionController", "LifeCycleController", "MachineController", "MachinePolicyController",
         "OctopusImportController", "PackageStoreController", "PackageVersionRuleController", "PermissionController", "ProjectController", "ProjectGroupController", "ReleaseController", "ServerConfigurationController",
-        "ServerTaskController", "SetupStatusController", "SpaceController", "SystemController", "TeamController", "UserController", "UserRoleController", "VariableSetController"
+        "ServerTaskController", "SetupStatusController", "SpaceController", "SystemController", "TeamController", "UserRoleController", "VariableSetController"
     ];
 
     private static readonly HashSet<string> RpcSegments = new(StringComparer.OrdinalIgnoreCase) { "create", "update", "delete", "list", "detail", "save", "set", "get", "add", "remove" };

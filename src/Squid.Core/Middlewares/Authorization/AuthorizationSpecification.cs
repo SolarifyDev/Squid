@@ -5,6 +5,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Message.Attributes;
 using Squid.Message.Constants;
+using Squid.Message.Contracts;
 using Squid.Message.Enums;
 
 namespace Squid.Core.Middlewares.Authorization;
@@ -56,6 +57,8 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
 
         foreach (RequiresPermissionAttribute attr in attributes)
         {
+            if (IsWaivedForSelf(attr, context.Message, _currentUser.Id.Value)) continue;
+
             if (attr.Permission.GetScope() == PermissionScope.SpaceOnly && spaceId == null)
                 throw new PermissionDeniedException(attr.Permission, "SpaceOnly permission requires SpaceId context. Command must implement ISpaceScoped.");
 
@@ -69,6 +72,9 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
             await _authorizationService.EnsurePermissionAsync(request, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    /// <summary>"Acts on their own resource, or holds the permission": a permission declared <c>UnlessSelf</c> is waived when the <see cref="IUserScoped"/> message names the caller (or no one, which means the caller). Anything else needs the permission.</summary>
+    public static bool IsWaivedForSelf(RequiresPermissionAttribute attribute, IMessage message, int callerId) => attribute.UnlessSelf && message is IUserScoped scoped && (scoped.UserId ?? callerId) == callerId;
 
     public Task Execute(TContext context, CancellationToken cancellationToken) => Task.CompletedTask;
 

@@ -226,6 +226,61 @@ public class BuiltInRoleSeederIntegrationTests : TestBase
         }).ConfigureAwait(false);
     }
 
+    [Fact]
+    public async Task SeedRoles_OnAnInstallationThatPredatesAgentPublisher_AddsIt_AndLeavesCustomRolesUntouched()
+    {
+        var earlierBuiltIns = BuiltInRoles.All.Where(r => r != BuiltInRoles.AgentPublisher).ToList();
+        string[] customPermissions = ["ProjectView", "DeploymentCreate"];
+
+        await Run<IUserRoleDataProvider>(async provider =>
+        {
+            foreach (var definition in earlierBuiltIns) await AddRoleAsync(provider, definition.Name, true, definition.Permissions.Select(p => p.ToString()).ToList()).ConfigureAwait(false);
+
+            await AddRoleAsync(provider, "CI deployer (custom)", false, customPermissions.ToList()).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+        await RunDataSeeders().ConfigureAwait(false);
+
+        await Run<IUserRoleDataProvider>(async provider =>
+        {
+            var publisher = await provider.GetByNameAsync(BuiltInRoles.AgentPublisher.Name).ConfigureAwait(false);
+            publisher.ShouldNotBeNull("an upgraded installation must gain the new built-in role");
+            publisher.IsBuiltIn.ShouldBeTrue();
+            (await provider.GetPermissionsAsync(publisher.Id).ConfigureAwait(false)).OrderBy(p => p).ShouldBe(BuiltInRoles.AgentPublisher.Permissions.Select(p => p.ToString()).OrderBy(p => p));
+
+            var custom = await provider.GetByNameAsync("CI deployer (custom)").ConfigureAwait(false);
+            custom.IsBuiltIn.ShouldBeFalse();
+            (await provider.GetPermissionsAsync(custom.Id).ConfigureAwait(false)).OrderBy(p => p).ShouldBe(customPermissions.OrderBy(p => p));
+            (await provider.GetAllAsync().ConfigureAwait(false)).Count(r => r.IsBuiltIn).ShouldBe(BuiltInRoles.All.Count);
+        }).ConfigureAwait(false);
+    }
+
+    [Fact]
+    public async Task SeedRoles_ACustomRoleAlreadyNamedLikeANewBuiltIn_IsLeftUntouched()
+    {
+        string[] customPermissions = ["ProjectView"];
+
+        await Run<IUserRoleDataProvider>(provider => AddRoleAsync(provider, BuiltInRoles.AgentPublisher.Name, false, customPermissions.ToList())).ConfigureAwait(false);
+
+        await RunDataSeeders().ConfigureAwait(false);
+
+        await Run<IUserRoleDataProvider>(async provider =>
+        {
+            var role = await provider.GetByNameAsync(BuiltInRoles.AgentPublisher.Name).ConfigureAwait(false);
+
+            role.IsBuiltIn.ShouldBeFalse("the operator's own role must not be taken over by the seeder");
+            (await provider.GetPermissionsAsync(role.Id).ConfigureAwait(false)).ShouldBe(customPermissions);
+        }).ConfigureAwait(false);
+    }
+
+    private static async Task AddRoleAsync(IUserRoleDataProvider provider, string name, bool isBuiltIn, List<string> permissions)
+    {
+        var role = new UserRole { Name = name, Description = name, IsBuiltIn = isBuiltIn };
+
+        await provider.AddAsync(role).ConfigureAwait(false);
+        await provider.SetPermissionsAsync(role.Id, permissions).ConfigureAwait(false);
+    }
+
     private async Task RunDataSeeders()
     {
         await Run<ILifetimeScope>(async scope =>
