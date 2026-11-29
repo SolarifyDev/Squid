@@ -1,6 +1,6 @@
 name: Squid Image E2E
 
-# Builds the all-in-one image (Dockerfile.Api, target squid) from this commit + SquidWeb main and runs every
+# Builds the all-in-one image (Dockerfile.Api, target squid) from this commit + the latest SquidWeb release and runs every
 # documented start mode against it: setup wizard, unattended, external PostgreSQL, generated admin.
 on:
   pull_request:
@@ -13,15 +13,18 @@ on:
       - 'deploy/scripts/install-squid.sh'
       - 'Dockerfile.Api'
       - '.github/workflows/squid-image-e2e.yml'
+      - 'deploy/docker/squid/squidweb-ref.sh'
   workflow_dispatch:
     inputs:
       squidweb_ref:
-        description: 'SquidWeb ref to bundle'
+        description: 'SquidWeb tag or branch to bundle (default: its latest x.y.z release tag)'
         required: false
-        default: 'main'
 
 permissions:
   contents: read
+
+env:
+  SQUIDWEB_REPO: https://github.com/SolarifyDev/SquidWeb.git
 
 jobs:
   e2e:
@@ -30,13 +33,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout SquidWeb
-        uses: actions/checkout@v4
-        with:
-          repository: SolarifyDev/SquidWeb
-          ref: ${{ inputs.squidweb_ref || 'main' }}
-          path: .squidweb
-          token: ${{ secrets.SQUIDWEB_READ_TOKEN || github.token }}
+      - name: Fetch SquidWeb
+        env:
+          INPUT_REF: ${{ inputs.squidweb_ref }}
+        run: |
+          REF=$(deploy/docker/squid/squidweb-ref.sh "$SQUIDWEB_REPO" "$INPUT_REF")
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$REF" "$SQUIDWEB_REPO" .squidweb
+          echo "Bundling SquidWeb \`$REF\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

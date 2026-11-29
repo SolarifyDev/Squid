@@ -9,6 +9,9 @@ on:
       version:
         description: 'Version tag for the Docker image (overrides auto-generated tag)'
         required: false
+      squidweb_ref:
+        description: 'SquidWeb tag or branch to bundle (default: its latest x.y.z release tag)'
+        required: false
 
 permissions:
   contents: read
@@ -27,12 +30,15 @@ env:
   # under the same namespace and credentials as the Tentacle / agent images.
   SQUID_IMAGE: ${{ vars.SQUID_DOCKER_HUB }}/squid
   EXPECTED_SHA: ${{ github.sha }}
+  # Web UI sources bundled into the all-in-one image.
+  SQUIDWEB_REPO: https://github.com/SolarifyDev/SquidWeb.git
 
 jobs:
   resolve-tag:
     runs-on: ubuntu-latest
     outputs:
       image_tag: ${{ steps.tag.outputs.tag }}
+      squidweb_ref: ${{ steps.squidweb.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,6 +77,16 @@ jobs:
           # Replace + with - for valid Docker tag
           TAG="${RAW//+/-}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # Resolved once here so both platform builds bundle the same web UI.
+      - name: Resolve SquidWeb release
+        id: squidweb
+        env:
+          INPUT_REF: ${{ inputs.squidweb_ref }}
+        run: |
+          REF=$(deploy/docker/squid/squidweb-ref.sh "$SQUIDWEB_REPO" "$INPUT_REF")
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Bundling SquidWeb \`$REF\`" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     runs-on: ubuntu-latest
@@ -190,15 +206,10 @@ jobs:
             exit 1
           fi
 
-      # SquidWeb is a separate repository; SQUIDWEB_READ_TOKEN (contents:read on it) is only needed
-      # while that repository is private.
-      - name: Checkout SquidWeb
-        uses: actions/checkout@v4
-        with:
-          repository: SolarifyDev/SquidWeb
-          ref: main
-          path: .squidweb
-          token: ${{ secrets.SQUIDWEB_READ_TOKEN || github.token }}
+      - name: Fetch SquidWeb
+        env:
+          SQUIDWEB_REF: ${{ needs.resolve-tag.outputs.squidweb_ref }}
+        run: git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$SQUIDWEB_REF" "$SQUIDWEB_REPO" .squidweb
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -230,6 +241,7 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.resolve-tag.outputs.image_tag }}
+            squidweb.version=${{ needs.resolve-tag.outputs.squidweb_ref }}
           no-cache: true
           pull: true
 
