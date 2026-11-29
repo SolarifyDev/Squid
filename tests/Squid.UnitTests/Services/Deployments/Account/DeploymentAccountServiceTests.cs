@@ -358,6 +358,36 @@ public class DeploymentAccountServiceTests
         summary.SecretKeyHasValue.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task Delete_AccountStillUsed_IsRefused_AndNothingIsDeleted()
+    {
+        var finder = new Mock<Squid.Core.Services.Deployments.Usage.IResourceUsageFinder>();
+        var sut = new DeploymentAccountService(_dataProvider.Object, usageFinder: finder.Object);
+        var usage = new Squid.Message.Models.Deployments.Usage.ResourceUsage { ResourceId = 1, UsedByKind = "deployment target", UsedById = 9, UsedByName = "k8s" };
+
+        _dataProvider.Setup(p => p.GetAccountsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<DeploymentAccount> { new() { Id = 1, Name = "a" }, new() { Id = 2, Name = "b" } });
+        finder.Setup(f => f.FindAccountUsagesAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.Count == 2 && ids.Contains(1) && ids.Contains(2)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<Squid.Message.Models.Deployments.Usage.ResourceUsage> { usage });
+
+        var ex = await Should.ThrowAsync<Squid.Core.Services.Deployments.Account.Exceptions.DeploymentAccountInUseException>(() => sut.DeleteAsync(new DeleteDeploymentAccountsCommand { Ids = new List<int> { 1, 2 } }, CancellationToken.None));
+
+        ex.Usages.ShouldHaveSingleItem().ShouldBe(usage);
+        _dataProvider.Verify(p => p.DeleteAccountsAsync(It.IsAny<List<DeploymentAccount>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Delete_AccountNotUsed_IsDeleted()
+    {
+        var finder = new Mock<Squid.Core.Services.Deployments.Usage.IResourceUsageFinder>();
+        var sut = new DeploymentAccountService(_dataProvider.Object, usageFinder: finder.Object);
+
+        _dataProvider.Setup(p => p.GetAccountsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<DeploymentAccount> { new() { Id = 1 } });
+        finder.Setup(f => f.FindAccountUsagesAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<Squid.Message.Models.Deployments.Usage.ResourceUsage>());
+
+        await sut.DeleteAsync(new DeleteDeploymentAccountsCommand { Ids = new List<int> { 1 } }, CancellationToken.None);
+
+        _dataProvider.Verify(p => p.DeleteAccountsAsync(It.Is<List<DeploymentAccount>>(l => l.Count == 1), true, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ========================================================================
     // BuildCredentialsSummary
     // ========================================================================

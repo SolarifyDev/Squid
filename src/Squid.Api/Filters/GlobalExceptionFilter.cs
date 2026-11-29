@@ -5,6 +5,8 @@ using Serilog;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Deployments.Account.Exceptions;
+using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
@@ -32,6 +34,8 @@ public class GlobalExceptionFilter : IExceptionFilter
             PackageVersionFeedNotFoundException => HttpStatusCode.NotFound,
             PackageVersionTemplateException => HttpStatusCode.BadRequest,
             MachineNameConflictException => HttpStatusCode.Conflict,
+            DeploymentAccountInUseException => HttpStatusCode.Conflict,
+            CertificateInUseException => HttpStatusCode.Conflict,
             MachineEndpointUpdateNotApplicableException => HttpStatusCode.BadRequest,
             OctopusImportSessionNotFoundException => HttpStatusCode.NotFound,
             OctopusImportSessionStateTransitionException => HttpStatusCode.Conflict,

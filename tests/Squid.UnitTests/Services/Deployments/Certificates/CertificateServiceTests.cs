@@ -718,6 +718,22 @@ public class CertificateServiceTests
     // === DeleteCertificatesAsync ===
 
     [Fact]
+    public async Task DeleteCertificatesAsync_CertificateStillUsed_IsRefused_AndNothingIsDeleted()
+    {
+        var finder = new Mock<Squid.Core.Services.Deployments.Usage.IResourceUsageFinder>();
+        var service = new CertificateService(_mapper, _dataProvider.Object, usageFinder: finder.Object);
+        var usage = new Squid.Message.Models.Deployments.Usage.ResourceUsage { ResourceId = 4, UsedByKind = "variable", UsedById = 8, UsedByName = "Tls" };
+
+        _dataProvider.Setup(p => p.GetCertificatesByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<Certificate> { new() { Id = 4 } });
+        finder.Setup(f => f.FindCertificateUsagesAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.Single() == 4), It.IsAny<CancellationToken>())).ReturnsAsync(new List<Squid.Message.Models.Deployments.Usage.ResourceUsage> { usage });
+
+        var ex = await Should.ThrowAsync<Squid.Core.Services.Deployments.Certificates.Exceptions.CertificateInUseException>(() => service.DeleteCertificatesAsync(new DeleteCertificatesCommand { Ids = new List<int> { 4 } }, CancellationToken.None));
+
+        ex.Usages.ShouldHaveSingleItem().ShouldBe(usage);
+        _dataProvider.Verify(p => p.DeleteCertificatesAsync(It.IsAny<List<Certificate>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task DeleteCertificatesAsync_AllFound_NoFailIds()
     {
         var entities = new List<Certificate>
