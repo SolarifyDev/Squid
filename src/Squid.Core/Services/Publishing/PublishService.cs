@@ -58,6 +58,10 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
 
         _ctx.FeedId = feed.Id;
         _ctx.Package = package ?? throw new BuiltInPackageNotFoundException(feed.Id, _ctx.Command.PackageId, _ctx.Command.Version);
+
+        if (package.BlobDeletedDate != null)
+            throw new BuiltInPackageNoLongerStoredException(package.PackageId, package.Version);
+
         _ctx.Facts = PackageFactsJson.Deserialize(package.Facts) ?? throw new PublishFactsMissingException(package.PackageId, package.Version);
     }
 

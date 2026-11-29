@@ -21,6 +21,9 @@ public sealed class BuiltInFeedPackageSource(IBuiltInPackageDataProvider package
     {
         var package = await packages.GetAsync(feed.Id, packageId, version, ct).ConfigureAwait(false) ?? throw new BuiltInPackageNotFoundException(feed.Id, packageId, version);
 
+        if (package.BlobDeletedDate != null)
+            throw new BuiltInPackageNoLongerStoredException(package.PackageId, package.Version);
+
         if (package.SizeBytes > Array.MaxLength)
             throw new BuiltInPackageTooLargeToDeployException(package.PackageId, package.Version, package.SizeBytes);
 

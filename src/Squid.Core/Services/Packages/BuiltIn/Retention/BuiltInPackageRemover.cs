@@ -15,7 +15,10 @@ public interface IBuiltInPackageRemover : IScopedDependency
     /// </summary>
     Task<bool> DeleteIfUnusedAsync(int id, CancellationToken ct);
 
-    /// <summary>True when any version still points at the blob. Blobs are named by content, so several versions, even of different packages, can share one.</summary>
+    /// <summary>
+    /// True when any stored version still points at the blob. Blobs are named by content, so several versions, even of different packages, can share one. A version
+    /// whose file was removed after its deployments keeps its blob key as a record, but no longer holds the file.
+    /// </summary>
     Task<bool> IsBlobReferencedAsync(int storeId, string blobKey, CancellationToken ct);
 
     /// <summary>Every version of the feed with whether a release selects it, for retention to choose from.</summary>
@@ -40,7 +43,7 @@ public sealed class BuiltInPackageRemover(IRepository repository) : IBuiltInPack
 
     public Task<bool> IsBlobReferencedAsync(int storeId, string blobKey, CancellationToken ct)
     {
-        return repository.QueryNoTracking<BuiltInPackage>(p => p.StoreId == storeId && p.BlobKey == blobKey).AnyAsync(ct);
+        return repository.QueryNoTracking<BuiltInPackage>(p => p.StoreId == storeId && p.BlobKey == blobKey && p.BlobDeletedDate == null).AnyAsync(ct);
     }
 
     public Task<List<BuiltInVersionRow>> ListVersionRowsAsync(int feedId, CancellationToken ct)
@@ -48,7 +51,7 @@ public sealed class BuiltInPackageRemover(IRepository repository) : IBuiltInPack
         var inUse = ReleaseSelectionSql.Selects("b.feed_id", "b.package_id", "b.version");
 
         return repository.Database.SqlQueryRaw<BuiltInVersionRow>($$"""
-            SELECT b.id, b.package_id, b.version, b.published_date, b.size_bytes, {{inUse}} AS in_use
+            SELECT b.id, b.package_id, b.version, b.published_date, CASE WHEN b.blob_deleted_date IS NULL THEN b.size_bytes ELSE 0 END AS size_bytes, {{inUse}} AS in_use
             FROM builtin_package b WHERE b.feed_id = {0}
             """, feedId).ToListAsync(ct);
     }

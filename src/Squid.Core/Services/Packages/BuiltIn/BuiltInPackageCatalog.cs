@@ -13,6 +13,9 @@ internal interface IBuiltInPackageCatalog : IScopedDependency
 
     /// <summary>The newest version of the package by version order, or null when it has none.</summary>
     Task<BuiltInPackage> GetLatestAsync(int feedId, string packageId, CancellationToken ct);
+
+    /// <summary>Makes an ephemeral version a kept one. False when its file was removed first.</summary>
+    Task<bool> KeepAsync(int id, CancellationToken ct);
 }
 
 internal sealed class BuiltInPackageCatalog(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages) : IBuiltInPackageCatalog
@@ -20,6 +23,8 @@ internal sealed class BuiltInPackageCatalog(IBuiltInFeedLocator feeds, IBuiltInP
     public Task<ExternalFeed> GetFeedAsync(int spaceId, CancellationToken ct) => feeds.GetAsync(spaceId, ct);
 
     public Task<string> ResolveCanonicalIdAsync(int feedId, string packageId, CancellationToken ct) => packages.ResolveCanonicalIdAsync(feedId, packageId, ct);
+
+    public Task<bool> KeepAsync(int id, CancellationToken ct) => packages.KeepAsync(id, ct);
 
     public async Task<BuiltInPackage> GetLatestAsync(int feedId, string packageId, CancellationToken ct)
     {

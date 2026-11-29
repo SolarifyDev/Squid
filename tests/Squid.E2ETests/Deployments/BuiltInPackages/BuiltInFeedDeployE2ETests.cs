@@ -33,7 +33,7 @@ namespace Squid.E2ETests.Deployments.BuiltInPackages;
 /// </summary>
 [Trait("Category", "E2E")]
 [Collection(Squid.E2ETests.Deployments.Publishing.PublishCollections.Pipeline)]
-public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPipelineFixture<BuiltInFeedDeployE2ETests>>, IDisposable
+public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPipelineFixture<BuiltInFeedDeployE2ETests>>, IDisposable
 {
     private const string ActionName = "Run packaged script";
     private const string PackageId = "Acme.Web";
@@ -257,14 +257,14 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
         return (await _fixture.Run<IBuiltInFeedLocator, ExternalFeed>(l => l.GetAsync(_spaceId, CancellationToken.None))).Id;
     }
 
-    private Task<PushBuiltInPackageResponseData> PushAsync(byte[] bytes, string fileName, string version, bool replace = false)
+    private Task<PushBuiltInPackageResponseData> PushAsync(byte[] bytes, string fileName, string version, bool replace = false, bool deleteAfterDeploy = false)
     {
-        var command = new PushBuiltInPackageCommand { SpaceId = _spaceId, FileName = fileName, Version = version, Replace = replace, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
+        var command = new PushBuiltInPackageCommand { SpaceId = _spaceId, FileName = fileName, Version = version, Replace = replace, DeleteAfterDeploy = deleteAfterDeploy, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
 
         return _fixture.Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
     }
 
-    private sealed record Seeded(int ServerTaskId, int DeploymentId);
+    private sealed record Seeded(int ServerTaskId, int DeploymentId, int ReleaseId = 0, int ProjectId = 0, int ChannelId = 0, int EnvironmentId = 0);
 
     private async Task<Seeded> SeedDeploymentAsync(int builtInFeedId, string packageVersion)
     {
@@ -299,35 +299,41 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
             await repository.InsertAsync(new ReleaseSelectedPackage { ReleaseId = release.Id, FeedId = builtInFeedId, ActionName = ActionName, PackageReferenceName = PackageId, Version = packageVersion });
             await unitOfWork.SaveChangesAsync();
 
-            var deployment = new Deployment
-            {
-                Name = $"E2E BuiltIn Deployment {Guid.NewGuid().ToString("N")[..6]}",
-                SpaceId = 1,
-                ChannelId = channel.Id,
-                ProjectId = project.Id,
-                ReleaseId = release.Id,
-                EnvironmentId = environment.Id,
-                DeployedBy = 1,
-                CreatedDate = DateTimeOffset.UtcNow,
-                Json = string.Empty
-            };
-
-            await repository.InsertAsync(deployment);
-            await unitOfWork.SaveChangesAsync();
-
-            var serverTask = NewServerTask(project.Id, environment.Id);
-
-            await repository.InsertAsync(serverTask);
-            await unitOfWork.SaveChangesAsync();
-
-            deployment.TaskId = serverTask.Id;
-            await repository.UpdateAsync(deployment);
-            await unitOfWork.SaveChangesAsync();
-
-            seeded = new Seeded(serverTask.Id, deployment.Id);
+            seeded = await InsertDeploymentAsync(repository, unitOfWork, new Seeded(0, 0, release.Id, project.Id, channel.Id, environment.Id));
         });
 
         return seeded;
+    }
+
+    // A deployment of the release and its pending server task, as the deployment service would create them.
+    private static async Task<Seeded> InsertDeploymentAsync(IRepository repository, IUnitOfWork unitOfWork, Seeded of)
+    {
+        var deployment = new Deployment
+        {
+            Name = $"E2E BuiltIn Deployment {Guid.NewGuid().ToString("N")[..6]}",
+            SpaceId = 1,
+            ChannelId = of.ChannelId,
+            ProjectId = of.ProjectId,
+            ReleaseId = of.ReleaseId,
+            EnvironmentId = of.EnvironmentId,
+            DeployedBy = 1,
+            CreatedDate = DateTimeOffset.UtcNow,
+            Json = string.Empty
+        };
+
+        await repository.InsertAsync(deployment);
+        await unitOfWork.SaveChangesAsync();
+
+        var serverTask = NewServerTask(of.ProjectId, of.EnvironmentId);
+
+        await repository.InsertAsync(serverTask);
+        await unitOfWork.SaveChangesAsync();
+
+        deployment.TaskId = serverTask.Id;
+        await repository.UpdateAsync(deployment);
+        await unitOfWork.SaveChangesAsync();
+
+        return of with { ServerTaskId = serverTask.Id, DeploymentId = deployment.Id };
     }
 
     private static async Task InsertMachineAsync(IRepository repository, IUnitOfWork unitOfWork, Environment environment)

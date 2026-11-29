@@ -162,8 +162,41 @@ internal sealed class FakeBuiltInPackageDataProvider : IBuiltInPackageDataProvid
         row.BlobKey = content.BlobKey;
         row.Source = content.Source;
         row.Facts = content.Facts;
+        row.DeleteAfterDeploy = content.DeleteAfterDeploy;
+        row.BlobDeletedDate = null;
 
         return Task.CompletedTask;
+    }
+
+    public int Restores { get; private set; }
+
+    public Task RestoreContentAsync(int id, BuiltInPackage content, CancellationToken ct)
+    {
+        Restores++;
+
+        var row = _rows.Single(r => r.Id == id);
+
+        if (row.BlobDeletedDate == null || row.ContentFingerprint != content.ContentFingerprint)
+            throw new PackageVersionAlreadyExistsException(content.PackageId, content.Version);
+
+        row.Sha256 = content.Sha256;
+        row.StoreId = content.StoreId;
+        row.BlobKey = content.BlobKey;
+        row.DeleteAfterDeploy = content.DeleteAfterDeploy;
+        row.BlobDeletedDate = null;
+
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> KeepAsync(int id, CancellationToken ct)
+    {
+        var row = _rows.Single(r => r.Id == id);
+
+        if (row.BlobDeletedDate != null) return Task.FromResult(false);
+
+        row.DeleteAfterDeploy = false;
+
+        return Task.FromResult(true);
     }
 }
 
@@ -338,8 +371,8 @@ internal sealed class PushHarness
         return new BuiltInPackagePushService(new BuiltInPackageCatalog(new FakeFeedLocator(Feed), Packages), new BuiltInUploadAcceptor(new BuiltInArchiveVerifier(new PackageInspectionService(Inspectors))), new BuiltInVersionResolver(Assigner, Rules), new BuiltInBlobWriter(Stores, Registry), new BuiltInPackageRecorder(Packages, Usage, user, TimeProvider.System), BlobLock);
     }
 
-    public static Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand Push(byte[] bytes, string fileName = "Acme.Web.1.0.0.zip", string packageId = null, string version = null, bool replace = false)
+    public static Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand Push(byte[] bytes, string fileName = "Acme.Web.1.0.0.zip", string packageId = null, string version = null, bool replace = false, bool deleteAfterDeploy = false)
     {
-        return new Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand { SpaceId = SpaceId, FileName = fileName, PackageId = packageId, Version = version, Replace = replace, Content = new MemoryStream(bytes) };
+        return new Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand { SpaceId = SpaceId, FileName = fileName, PackageId = packageId, Version = version, Replace = replace, DeleteAfterDeploy = deleteAfterDeploy, Content = new MemoryStream(bytes) };
     }
 }
