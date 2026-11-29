@@ -17,6 +17,9 @@ public sealed class BuiltInVersionRow
 
     /// <summary>True when a release selects this version (see <c>ReleaseSelectionSql</c>).</summary>
     public bool InUse { get; set; }
+
+    /// <summary>True when the version's file was removed after its deployments (an ephemeral upload): the row stays, but the version can no longer be deployed.</summary>
+    public bool FileRemoved { get; set; }
 }
 
 /// <summary>

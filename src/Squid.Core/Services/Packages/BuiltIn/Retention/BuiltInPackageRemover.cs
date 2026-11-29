@@ -51,7 +51,7 @@ public sealed class BuiltInPackageRemover(IRepository repository) : IBuiltInPack
         var inUse = ReleaseSelectionSql.Selects("b.feed_id", "b.package_id", "b.version");
 
         return repository.Database.SqlQueryRaw<BuiltInVersionRow>($$"""
-            SELECT b.id, b.package_id, b.version, b.published_date, CASE WHEN b.blob_deleted_date IS NULL THEN b.size_bytes ELSE 0 END AS size_bytes, {{inUse}} AS in_use
+            SELECT b.id, b.package_id, b.version, b.published_date, CASE WHEN b.blob_deleted_date IS NULL THEN b.size_bytes ELSE 0 END AS size_bytes, {{inUse}} AS in_use, b.blob_deleted_date IS NOT NULL AS file_removed
             FROM builtin_package b WHERE b.feed_id = {0}
             """, feedId).ToListAsync(ct);
     }
