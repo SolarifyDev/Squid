@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Identity;
@@ -61,10 +62,14 @@ public class EventService : IEventService
         if (request.DeploymentId.HasValue) query = query.Where(e => e.DeploymentId == request.DeploymentId);
         if (request.EnvironmentId.HasValue) query = query.Where(e => e.EnvironmentId == request.EnvironmentId);
         if (request.MachineId.HasValue) query = query.Where(e => e.MachineId == request.MachineId);
+        if (request.DocumentId.HasValue) query = query.Where(e => e.DocumentId == request.DocumentId);
+        if (!string.IsNullOrWhiteSpace(request.DocumentType)) query = query.Where(e => EF.Functions.JsonContains(e.ReferencesJson, DocumentTypeFilter(request.DocumentType)));
         if (request.BeforeId.HasValue) query = query.Where(e => e.Id < request.BeforeId.Value);
 
         return query;
     }
+
+    private static string DocumentTypeFilter(string documentType) => JsonSerializer.Serialize(new { DocumentType = documentType });
 
     private static GetEventsResponseData BuildPage(List<Event> rows, int take)
     {
@@ -97,6 +102,7 @@ public class EventService : IEventService
             EnvironmentId = e.EnvironmentId,
             MachineId = e.MachineId,
             ServerTaskId = e.ServerTaskId,
+            DocumentId = e.DocumentId,
             UserId = e.UserId,
             Username = e.Username,
             EstablishedWith = (int)e.EstablishedWith,

@@ -32,6 +32,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
     private readonly IPollingTrustDistributor _trustDistributor;
     private readonly SelfCertSetting _selfCertSetting;
     private readonly Security.IAtRestSecretProtector _protector;
+    private readonly Validation.IKubernetesApiTargetValidator _targetValidator;
 
     // Protector optional: DI supplies the real one so an SSH proxy password is encrypted at rest before
     // the endpoint JSON is persisted. Without one (tests), it is stored as-is (pre-feature behaviour).
@@ -41,7 +42,8 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         IEnvironmentDataProvider environmentDataProvider,
         IPollingTrustDistributor trustDistributor,
         SelfCertSetting selfCertSetting,
-        Security.IAtRestSecretProtector protector = null)
+        Security.IAtRestSecretProtector protector = null,
+        Validation.IKubernetesApiTargetValidator targetValidator = null)
     {
         _dataProvider = dataProvider;
         _policyDataProvider = policyDataProvider;
@@ -49,6 +51,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         _trustDistributor = trustDistributor;
         _selfCertSetting = selfCertSetting;
         _protector = protector;
+        _targetValidator = targetValidator;
     }
 
     private async Task EnsureUniqueNameAsync(string name, int spaceId, CancellationToken ct)

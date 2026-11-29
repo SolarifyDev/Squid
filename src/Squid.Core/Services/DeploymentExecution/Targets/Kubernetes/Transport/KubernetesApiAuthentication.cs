@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Machine;
 
 namespace Squid.Core.Services.DeploymentExecution.Kubernetes;
@@ -20,8 +21,9 @@ public static class KubernetesApiAuthentication
 
     public static string ResolveMethod(KubernetesApiEndpointDto endpoint, EndpointContext context)
     {
-        if (endpoint?.UsePodServiceAccount == true) return PodServiceAccountMethod;
-        if (UsesAwsInstanceRole(endpoint)) return AwsInstanceRoleMethod;
+        var accountless = ResolveAccountlessMethod(endpoint);
+
+        if (accountless != null) return accountless;
 
         var account = context?.GetAccountData();
 
@@ -30,6 +32,18 @@ public static class KubernetesApiAuthentication
 
         return account.AuthenticationAccountType.ToString();
     }
+
+    /// <summary>The method of a target that authenticates without an account (the pod's service account, the EKS instance role), or null.</summary>
+    public static string ResolveAccountlessMethod(KubernetesApiEndpointDto endpoint)
+    {
+        if (endpoint?.UsePodServiceAccount == true) return PodServiceAccountMethod;
+        if (UsesAwsInstanceRole(endpoint)) return AwsInstanceRoleMethod;
+
+        return null;
+    }
+
+    // `az aks get-credentials` / `gcloud container clusters get-credentials` write the server URL themselves.
+    public static bool ProviderSuppliesClusterUrl(KubernetesApiEndpointProviderType providerType) => providerType is KubernetesApiEndpointProviderType.AzureAks or KubernetesApiEndpointProviderType.GcpGke;
 
     public static string DescribeCredentials(string method, EndpointContext context) => method switch
     {
@@ -59,7 +73,7 @@ public static class KubernetesApiAuthentication
         return (configuredRegion, null);
     }
 
-    internal static string AwsRegionFromClusterUrl(string clusterUrl)
+    public static string AwsRegionFromClusterUrl(string clusterUrl)
     {
         var match = EksClusterUrlRegion.Match(clusterUrl?.Trim() ?? string.Empty);
 

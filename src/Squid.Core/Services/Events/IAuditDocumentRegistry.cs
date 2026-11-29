@@ -1,3 +1,4 @@
+using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.PackageStorage;
 using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
@@ -53,7 +54,7 @@ public sealed class AuditDocumentRegistry : IAuditDocumentRegistry
         if (entity is null || !Mappings.TryGetValue(entity.GetType(), out var mapping)) return false;
 
         documentType = mapping.DocumentType;
-        keys = mapping.Extract(entity);
+        keys = mapping.Extract(entity) with { DocumentId = (entity as IEntity<int>)?.Id };
 
         return true;
     }

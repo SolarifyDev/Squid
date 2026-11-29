@@ -26,6 +26,7 @@ public static class EventFactory
         EnvironmentId = request.EnvironmentId,
         MachineId = request.MachineId,
         ServerTaskId = request.ServerTaskId,
+        DocumentId = request.DocumentId,
         UserId = ResolveUserId(currentUser),
         Username = ResolveUsername(currentUser),
         // established-with + user-agent need the HTTP auth scheme / request headers;
