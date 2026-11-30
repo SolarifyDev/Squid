@@ -27,7 +27,7 @@ public class TargetTagController : ControllerBase
     }
 
     [HttpPost("delete")]
-    [CanonicalRoute("DELETE", "{id:int}")]
+    [SucceededBy(nameof(DeleteTargetTagAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteTargetTagsResponse))]
     public async Task<IActionResult> DeleteTargetTagsAsync([FromBody] DeleteTargetTagsCommand command)
     {
@@ -51,6 +51,15 @@ public class TargetTagController : ControllerBase
     public async Task<IActionResult> ListTargetTagsAsync([FromQuery] ListTargetTagsRequest request)
     {
         var response = await _mediator.RequestAsync<ListTargetTagsRequest, ListTargetTagsResponse>(request).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("DELETE", "{id:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteTargetTagResponse))]
+    public async Task<IActionResult> DeleteTargetTagAsync([FromQuery] DeleteTargetTagCommand command)
+    {
+        var response = await _mediator.SendAsync<DeleteTargetTagCommand, DeleteTargetTagResponse>(command).ConfigureAwait(false);
 
         return Ok(response);
     }
