@@ -8,7 +8,7 @@ public class CreateApiKeyCommandHandler(IAccountService accountService, ICurrent
 {
     public async Task<CreateApiKeyResponse> Handle(IReceiveContext<CreateApiKeyCommand> context, CancellationToken cancellationToken)
     {
-        var result = await accountService.CreateApiKeyAsync(currentUser.Id!.Value, context.Message.Description, cancellationToken).ConfigureAwait(false);
+        var result = await accountService.CreateApiKeyAsync(currentUser.Id!.Value, context.Message, cancellationToken).ConfigureAwait(false);
 
         return new CreateApiKeyResponse { Data = result };
     }

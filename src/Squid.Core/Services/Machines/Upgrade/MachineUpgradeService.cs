@@ -47,69 +47,29 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
     private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan LockRetry = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>
-    /// Upper bound of the upgrade progress-polling window (1.6.x fix for
-    /// "events endpoint has no real-time data during the upgrade" UX
-    /// gap). During this window, health checks fire at <see cref="UpgradePollingIntervalSeconds"/>
-    /// intervals — each one re-captures the agent's upgrade-events JSONL +
-    /// Phase B log via Capabilities RPC, populating the server-side
-    /// timeline store so the FE's 2-3s polling sees near-real-time
-    /// progress.
-    ///
-    /// <para>Sized to cover the FULL typical Phase A + Phase B + Halibut
-    /// reconnect sequence. Empirical timing from local end-to-end tests:
-    /// click → Phase A start: ~1s; Phase A download + method-selected:
-    /// 30s (apt path); Phase B binary swap: 1s; systemctl restart +
-    /// tentacle reconnect: 30-35s; healthz-pass + success: at ~T+63s.
-    /// Setting the window to 90s (30 × 3s jobs) comfortably covers this
-    /// including the reconnect jitter variance, with 30 × ~200ms ≈ 6s
-    /// of worst-case wasted Capabilities RPCs — negligible.</para>
-    ///
-    /// <para>The 45s predecessor was chosen assuming the typical sequence
-    /// ended at ~T+40s — that held for tarball install but apt install
-    /// has ~20s extra in package-download + dpkg-runtime that pushes
-    /// terminal events to T+60-65s, past the window. Symptom: UI showed
-    /// "stalled" even though agent was healthy — FE never saw the
-    /// terminal `success` event because server's events store stopped
-    /// refreshing at T+45s and the subsequent manual health check was
-    /// 30s later (FE's post-Initiated setTimeout).</para>
-    /// </summary>
-    internal const int UpgradePollingWindowSeconds = 90;
-
-    /// <summary>
-    /// Interval between health checks during the upgrade polling window.
-    /// 3s matches the FE integration guide's recommended poll cadence —
-    /// UI sees events arrive within one FE poll cycle after they're
-    /// emitted on the agent.
-    ///
-    /// <para>Job count = window / interval = 90 / 3 = 30 Hangfire jobs
-    /// per upgrade. Each is a quick Capabilities RPC (~20ms on local,
-    /// ~200ms over WAN). Upper-bound ~6s of CPU time across all 30
-    /// jobs, negligible.</para>
-    /// </summary>
-    internal const int UpgradePollingIntervalSeconds = 3;
-
     private readonly IMachineDataProvider _machineDataProvider;
     private readonly IMachineRuntimeCapabilitiesCache _runtimeCache;
-    private readonly IMachineRuntimeCapabilitiesPersistence _runtimePersistence;
+    private readonly IMachineCapabilitiesStoreAccess _capabilitiesStore;
     private readonly ITentacleVersionRegistry _versionRegistry;
     private readonly IEnumerable<IMachineUpgradeStrategy> _strategies;
     private readonly IRedisSafeRunner _redisLock;
     private readonly ISquidBackgroundJobClient _backgroundJobClient;
     private readonly IUpgradeDispatchMetadataStore _dispatchMetadata;
     private readonly IInFlightScriptStore _inFlightScriptStore;
+    private readonly IUpgradeEventTimelineStore _upgradeEventStore;
 
-    public MachineUpgradeService(IMachineDataProvider machineDataProvider, IMachineRuntimeCapabilitiesCache runtimeCache, ITentacleVersionRegistry versionRegistry, IEnumerable<IMachineUpgradeStrategy> strategies, IRedisSafeRunner redisLock, ISquidBackgroundJobClient backgroundJobClient, IMachineRuntimeCapabilitiesPersistence runtimePersistence = null, IUpgradeDispatchMetadataStore dispatchMetadata = null, IInFlightScriptStore inFlightScriptStore = null)
+    public MachineUpgradeService(IMachineDataProvider machineDataProvider, IMachineRuntimeCapabilitiesCache runtimeCache, ITentacleVersionRegistry versionRegistry, IEnumerable<IMachineUpgradeStrategy> strategies, IRedisSafeRunner redisLock, ISquidBackgroundJobClient backgroundJobClient, IMachineCapabilitiesStoreAccess capabilitiesStore = null, IUpgradeDispatchMetadataStore dispatchMetadata = null, IInFlightScriptStore inFlightScriptStore = null, IUpgradeEventTimelineStore upgradeEventStore = null)
     {
         _machineDataProvider = machineDataProvider;
         _runtimeCache = runtimeCache;
-        _runtimePersistence = runtimePersistence;
+        _capabilitiesStore = capabilitiesStore;
         _versionRegistry = versionRegistry;
         _strategies = strategies;
         _redisLock = redisLock;
         _backgroundJobClient = backgroundJobClient;
         _dispatchMetadata = dispatchMetadata;
         _inFlightScriptStore = inFlightScriptStore;
+        _upgradeEventStore = upgradeEventStore;
     }
 
     public async Task<UpgradeMachineResponseData> UpgradeAsync(UpgradeMachineCommand command, CancellationToken ct)
@@ -663,7 +623,7 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
 
     private async Task<UpgradeMachineResponseData> RunStrategyAsync(Persistence.Entities.Deployments.Machine machine, IMachineUpgradeStrategy strategy, string targetVersion, string currentVersion, CancellationToken ct)
     {
-        // Schedule rapid-polling health checks BEFORE the strategy dispatch so
+        // Start upgrade-progress polling BEFORE the strategy dispatch so
         // the server-side upgrade-events timeline fills up during the observer
         // wait (50–180s for LinuxTentacle — scope detach + systemctl restart +
         // Halibut reconnect). Previously this was called AFTER the dispatch
@@ -671,15 +631,14 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
         // the entire observer-wait window — looked exactly like a broken API
         // even though the agent was actively running the upgrade script.
         //
-        // Fire-and-forget via Hangfire — no observable side effect if the
-        // strategy then fails-fast at validation (e.g. invalid target version).
-        // Worst case is a burst of 15 cheap Capabilities RPCs against a
-        // machine that didn't actually upgrade; trivially tolerable.
-        ScheduleRapidPolling(machine.Id);
+        // Fire-and-forget via Hangfire. If the strategy then fails before the
+        // script runs, the run is never seen in flight and polling stops at
+        // UpgradeProgressPoller.DefaultCeiling, the same budget as before.
+        ScheduleProgressPolling(machine.Id, strategy);
 
         var outcome = await strategy.UpgradeAsync(machine, targetVersion, ct).ConfigureAwait(false);
 
-        InvalidateCacheIfChanged(machine.Id, outcome);
+        await InvalidateCacheIfChangedAsync(machine.Id, outcome).ConfigureAwait(false);
 
         return BuildResponse(machine, currentVersion, targetVersion, outcome.Status, outcome.Detail);
     }
@@ -705,82 +664,44 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
     /// <see cref="MachineUpgradeStatus"/> value can't accidentally miss
     /// invalidation because the orchestrator never inspects the enum here.</para>
     /// </summary>
-    private void InvalidateCacheIfChanged(int machineId, MachineUpgradeOutcome outcome)
+    private async Task InvalidateCacheIfChangedAsync(int machineId, MachineUpgradeOutcome outcome)
     {
         if (!outcome.AgentVersionMayHaveChanged) return;
 
         _runtimeCache.Invalidate(machineId);
 
-        // H2 — also NULL out the persisted snapshot so the next server pod
-        // restart doesn't hydrate the stale pre-upgrade version. Fire-and-forget
-        // with logging — if the DB write fails, the in-memory invalidation is
-        // already done and the next successful health check will overwrite the
-        // stale row with current data.
-        if (_runtimePersistence == null) return;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await _runtimePersistence.InvalidateAsync(machineId, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                Log.Warning(ex,
-                    "Failed to invalidate persisted runtime capabilities for machine {MachineId} after upgrade. " +
-                    "In-memory cache is cleared; next health check will overwrite the stale DB row.",
-                    machineId);
-            }
-        });
+        await TombstonePersistedCapabilitiesAsync(machineId).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Schedules the rapid-polling burst that populates the server-side
-    /// upgrade-events timeline during the observer wait window. Called
-    /// BEFORE strategy dispatch so the FE's /upgrade-events polling sees
-    /// live data (vs. "empty" for 50–180s while observer waits for the
-    /// restart-disconnected script to re-report).
-    ///
-    /// <para>Each scheduled job is a Capabilities RPC that re-reads the
-    /// agent's upgrade-events JSONL + last-upgrade.json + Phase B log.
-    /// Jobs fire every <see cref="UpgradePollingIntervalSeconds"/> seconds
-    /// for <see cref="UpgradePollingWindowSeconds"/> seconds total.</para>
-    ///
-    /// <para>Fire-and-forget: errors here must not bubble back to the
-    /// operator's HTTP request (a failed observability-poll is cosmetic).
-    /// Try/catch guards against Hangfire storage exceptions (Redis down etc).</para>
-    ///
-    /// <para>Early-completion: if the upgrade finishes in 10s, the remaining
-    /// jobs still fire — each is a cheap no-op Capabilities RPC that reads
-    /// the same terminal state. ~200ms × 15 jobs = 3s of wasted work —
-    /// tolerable for the UX win.</para>
+    /// H2 — also tombstone the persisted snapshot so other pods and the next restart don't load the
+    /// pre-upgrade version (a lost tombstone makes the next dispatch's <c>SyncFromStoreAsync</c> re-adopt
+    /// the old snapshot and re-advertise V2 on an agent that just downgraded). Awaited, and run through
+    /// the store-access abstraction so it gets its own lifetime scope and DbContext instead of borrowing
+    /// this request's. A failed write is logged, not thrown: the in-memory invalidation is already done.
     /// </summary>
-    private void ScheduleRapidPolling(int machineId)
+    private async Task TombstonePersistedCapabilitiesAsync(int machineId)
     {
+        if (_capabilitiesStore == null) return;
+
         try
         {
-            for (var seconds = UpgradePollingIntervalSeconds; seconds <= UpgradePollingWindowSeconds; seconds += UpgradePollingIntervalSeconds)
-            {
-                _backgroundJobClient.Schedule<IMachineHealthCheckService>(
-                    svc => svc.ManualHealthCheckAsync(machineId, CancellationToken.None),
-                    TimeSpan.FromSeconds(seconds));
-            }
-
-            Log.Information(
-                "[UpgradeAudit] Scheduled {JobCount} rapid health checks for machine {MachineId} at {Interval}s intervals over {Window}s window",
-                UpgradePollingWindowSeconds / UpgradePollingIntervalSeconds,
-                machineId,
-                UpgradePollingIntervalSeconds,
-                UpgradePollingWindowSeconds);
+            await _capabilitiesStore.RunAsync(async persistence => { await persistence.InvalidateAsync(machineId, CancellationToken.None).ConfigureAwait(false); return true; }).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            Log.Warning(ex,
-                "[UpgradeAudit] Failed to schedule upgrade-progress polling for machine {MachineId} — " +
-                "UI will show stale version/events until next scheduled health check fires",
-                machineId);
+            Log.Warning(ex, "Failed to invalidate persisted runtime capabilities for machine {MachineId} after upgrade. In-memory cache is cleared; next health check will overwrite the stale DB row.", machineId);
         }
     }
+
+    /// <summary>
+    /// Starts the upgrade-progress polling that keeps the server-side upgrade timeline fresh while the agent upgrades
+    /// (see <see cref="UpgradeProgressPoller"/>). Called BEFORE strategy dispatch so the UI's /upgrade-events polling sees
+    /// live data during the observer wait. Polling runs until the agent reports this run's terminal status, bounded by
+    /// the strategy's worst case. The status the agent reported before this dispatch is the baseline that tells a
+    /// previous run's terminal status apart from this one's. Fire-and-forget: a failed schedule is cosmetic.
+    /// </summary>
+    private void ScheduleProgressPolling(int machineId, IMachineUpgradeStrategy strategy) => UpgradeProgressPoller.Start(_backgroundJobClient, machineId, UpgradeProgressPoller.CeilingFor(strategy), _upgradeEventStore?.GetStatus(machineId)?.StartedAt);
 
     // ── Response shaping ─────────────────────────────────────────────────────
 

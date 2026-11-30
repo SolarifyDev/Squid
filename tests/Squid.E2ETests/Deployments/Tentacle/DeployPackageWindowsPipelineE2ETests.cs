@@ -87,7 +87,7 @@ public class DeployPackageWindowsPipelineE2ETests
         captured.PackageReferences.Count.ShouldBe(1);
         captured.PackageReferences[0].PackageId.ShouldBe(PackageId);
         captured.PackageReferences[0].Version.ShouldBe(PackageVersion);
-        File.Exists(captured.PackageReferences[0].LocalPath).ShouldBeTrue();
+        ExecutionCapture.PackageFiles.ShouldContainKey(captured.PackageReferences[0].LocalPath, "the package file existed while the step ran");
 
         Var(captured, SpecialVariables.Action.PackageId).ShouldBe(PackageId);
         Var(captured, SpecialVariables.Action.PackageVersion).ShouldBe(PackageVersion);
@@ -361,7 +361,7 @@ public class DeployPackageWindowsPipelineE2ETests
         var captured = ExecutionCapture.CapturedRequests[0];
         captured.PackageReferences.ShouldNotBeNull();
         captured.PackageReferences.Count.ShouldBe(1);
-        File.Exists(captured.PackageReferences[0].LocalPath).ShouldBeTrue();
+        ExecutionCapture.PackageFiles.ShouldContainKey(captured.PackageReferences[0].LocalPath, "the package file existed while the step ran");
         (captured.PackageReferences[0].LocalPath.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)
             || Path.GetExtension(captured.PackageReferences[0].LocalPath).Equals(".gz", StringComparison.OrdinalIgnoreCase))
             .ShouldBeTrue("Windows pipeline should preserve GitHub-style .tar.gz acquisition extension. Path=" +

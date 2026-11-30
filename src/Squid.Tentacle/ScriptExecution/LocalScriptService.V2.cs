@@ -17,20 +17,34 @@ public partial class LocalScriptService
     public ScriptStatusResponseV2 StartScript(StartScriptCommandV2 command)
     {
         var ticket = command.ScriptTicket;
-        var ticketId = ticket.TaskId;
+        var v1 = ScriptV2Mapping.ToV1(command);
 
-        if (TryClaimStartOrReadKnown(ticket, out var known)) return known!;
+        return StartOnce(v1, () => PeekKnownV2(ticket), () => ScriptV2Mapping.Pending(ticket, 0), () => LaunchClaimedV2(v1));
+    }
 
-        try
-        {
-            var v1 = StartScript(ScriptV2Mapping.ToV1(command));
+    // Under the ticket lock, after the pre-lock drain: the tracked or persisted script, else the tombstone of a released ticket.
+    private ScriptStatusResponseV2? PeekKnownV2(ScriptTicket ticket)
+    {
+        if (TryBuildStatusV2(ticket, 0, out var known, drain: false)) return known;
 
-            return TryBuildStatusV2(ticket, 0, out var started) ? started! : ScriptV2Mapping.FromV1Terminal(v1);
-        }
-        finally
-        {
-            _startsInFlight.TryRemove(ticketId, out _);
-        }
+        return TryReadTombstoneStatusV2(ticket, out known) ? known : null;
+    }
+
+    // V2 answers a known ticket before it gates a new one: drain and admission are checked once the ticket is claimed.
+    private ScriptStatusResponseV2 LaunchClaimedV2(StartScriptCommand command)
+    {
+        var v1 = RejectClaimedStart(command) ?? LaunchClaimed(command);
+
+        return TryBuildStatusV2(command.ScriptTicket, 0, out var started) ? started! : ScriptV2Mapping.FromV1Terminal(v1);
+    }
+
+    private ScriptStatusResponse? RejectClaimedStart(StartScriptCommand command)
+    {
+        var rejection = _draining ? BuildDrainRejection(command) : TryEvaluateAdmission(command, out var denial) ? denial : null;
+
+        if (rejection != null) EndStartClaim(command.ScriptTicket.TaskId);
+
+        return rejection;
     }
 
     public ScriptStatusResponseV2 GetStatus(ScriptStatusRequestV2 request)
@@ -51,22 +65,25 @@ public partial class LocalScriptService
     {
         var ticket = command.Ticket;
 
-        if (_startsInFlight.ContainsKey(ticket.TaskId))
-        {
-            _cancellationRegistry.Cancel(ticket);
+        // A start in flight carries the cancel out once its script is tracked; until then the cancel is pending.
+        if (TryHandCancelToStarter(ticket, CancelOrigin.V2)) return ScriptV2Mapping.Pending(ticket, command.LastLogSequence);
 
-            return ScriptV2Mapping.Pending(ticket, command.LastLogSequence);
-        }
+        return CancelOutsideStartV2(ticket, command.LastLogSequence);
+    }
 
+    private ScriptStatusResponseV2 CancelOutsideStartV2(ScriptTicket ticket, long lastLogSequence)
+    {
         // Kill + bounded drain happen OUTSIDE the ticket lock: the lock is one of 64 shared stripes, so waiting on a
         // process or its output pipe while holding it would stall unrelated tickets.
         if (_scripts.TryGetValue(ticket.TaskId, out var live) && ShouldIssueCancelV2(live)) IssueCancelV2(ticket, live);
 
+        DrainOutputOutsideTicketLock(ticket);
+
         lock (_ticketLocks.For(ticket.TaskId))
         {
-            if (_scripts.TryGetValue(ticket.TaskId, out var running)) return CancelRunningV2(ticket, command.LastLogSequence, running);
+            if (_scripts.TryGetValue(ticket.TaskId, out var running)) return CancelRunningV2(ticket, lastLogSequence, running);
 
-            return ReadFinalStatusV2(ticket, command.LastLogSequence);
+            return ReadFinalStatusV2(ticket, lastLogSequence);
         }
     }
 
@@ -81,26 +98,13 @@ public partial class LocalScriptService
             // Flag first for the same reason as GetStatus: a Start finishing between the _scripts and _startsInFlight reads must not look absent.
             var startInFlight = _startsInFlight.ContainsKey(ticket.TaskId);
 
+            CompleteStateLookupHookForTests?.Invoke();
+
             if (_scripts.TryRemove(ticket.TaskId, out var running)) return CompleteRunningV2(ticket, command.LastLogSequence, running);
 
             if (startInFlight) return ScriptV2Mapping.NotYetComplete(ScriptV2Mapping.Pending(ticket, command.LastLogSequence));
 
             return CompleteNotRunningV2(ticket, command.LastLogSequence);
-        }
-    }
-
-    private bool TryClaimStartOrReadKnown(ScriptTicket ticket, out ScriptStatusResponseV2? known)
-    {
-        lock (_ticketLocks.For(ticket.TaskId))
-        {
-            if (TryBuildStatusV2(ticket, 0, out known)) return true;
-
-            if (TryReadTombstoneStatusV2(ticket, out known)) return true;
-
-            if (_startsInFlight.TryAdd(ticket.TaskId, 0)) return false;
-
-            known = ScriptV2Mapping.Pending(ticket, 0);
-            return true;
         }
     }
 
@@ -114,23 +118,37 @@ public partial class LocalScriptService
         return status != null;
     }
 
-    private bool TryBuildStatusV2(ScriptTicket ticket, long lastLogSequence, out ScriptStatusResponseV2? status)
+    // The ONE place the bounded output drain is done for a ticket that is about to be handled under its lock: the lock is one
+    // of 64 shared stripes, so the drain (up to the drain budget while a background child holds stdout) must come first.
+    // Under the lock BuildStatusV2 runs with drain:false, so a script that exits after this call is reported as still
+    // running until the next poll instead of stalling every ticket in the stripe.
+    private void DrainOutputOutsideTicketLock(ScriptTicket ticket)
+    {
+        if (_scripts.TryGetValue(ticket.TaskId, out var running)) AwaitOutputDrained(running);
+
+        AfterPreLockDrainHookForTests?.Invoke();
+    }
+
+    private bool TryBuildStatusV2(ScriptTicket ticket, long lastLogSequence, out ScriptStatusResponseV2? status, bool drain = true)
     {
         if (_scripts.TryGetValue(ticket.TaskId, out var running))
         {
-            status = BuildStatusV2(ticket, running, lastLogSequence);
+            status = BuildStatusV2(ticket, running, lastLogSequence, drain);
             return true;
         }
 
         return TryBuildPersistedStatusV2(ticket, lastLogSequence, out status);
     }
 
-    private ScriptStatusResponseV2 BuildStatusV2(ScriptTicket ticket, RunningScript running, long lastLogSequence)
+    private ScriptStatusResponseV2 BuildStatusV2(ScriptTicket ticket, RunningScript running, long lastLogSequence, bool drain = true)
     {
         // Read before draining: see BuildStatus.
         var exited = running.Process.HasExited;
 
-        AwaitOutputDrained(running);
+        if (drain) AwaitOutputDrained(running);
+
+        // Without a drain, "exited" is only trustworthy once the output is complete; otherwise the final lines could be missing from a Complete.
+        if (!drain && !running.OutputDrained) exited = false;
 
         var (logs, next) = ReadLogsAndCursor(running, lastLogSequence - 1);
 
@@ -204,6 +222,9 @@ public partial class LocalScriptService
 
     private static bool ShouldIssueCancelV2(RunningScript running) => !running.V2CancelIssued && !running.V2Canceled && IsProcessRunning(running);
 
+    /// <summary>Test-only: runs in a V2 Cancel after it flagged the script as cancelled and before it kills the process.</summary>
+    internal Action? AfterCancelFlaggedHookForTests { get; set; }
+
     // Kills the process and waits (bounded) for it and its output to go away. Must run without the ticket lock.
     private void IssueCancelV2(ScriptTicket ticket, RunningScript running)
     {
@@ -212,6 +233,8 @@ public partial class LocalScriptService
         // Flag BEFORE the kill so the exit callback does not record the kill signal's exit code.
         MarkCancelRequested(running);
         running.V2CancelIssued = true;
+
+        AfterCancelFlaggedHookForTests?.Invoke();
 
         try
         {
@@ -238,7 +261,7 @@ public partial class LocalScriptService
             FinalizeState(running, ScriptExitCodes.Canceled);
         }
 
-        return BuildStatusV2(ticket, running, lastLogSequence);
+        return BuildStatusV2(ticket, running, lastLogSequence, drain: false);
     }
 
     // Outside the ticket lock: lets a finishing script exit and its output drain (both bounded) before the lock is taken.

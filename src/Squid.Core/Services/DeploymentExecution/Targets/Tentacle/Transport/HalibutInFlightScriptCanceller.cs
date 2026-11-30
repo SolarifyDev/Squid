@@ -23,21 +23,25 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
     private readonly IMachineDataProvider _machines;
     private readonly IScriptDispatcherSelector _selector;
     private readonly IHalibutScriptObserver _observer;
+    private readonly IMachineCapabilitiesRefresher _capabilitiesRefresher;
     private readonly RpcRetryHandler _retry;
     private readonly TimeSpan _grace;
+    private readonly TimeProvider _time;
 
-    public HalibutInFlightScriptCanceller(IInFlightScriptStore store, IMachineDataProvider machines, IScriptDispatcherSelector selector, IHalibutScriptObserver observer, HalibutSetting halibutSetting) : this(store, machines, selector, observer, new RpcRetryHandler(halibutSetting.RpcRetry))
+    public HalibutInFlightScriptCanceller(IInFlightScriptStore store, IMachineDataProvider machines, IScriptDispatcherSelector selector, IHalibutScriptObserver observer, HalibutSetting halibutSetting, IMachineCapabilitiesRefresher capabilitiesRefresher = null) : this(store, machines, selector, observer, new RpcRetryHandler(halibutSetting.RpcRetry), capabilitiesRefresher: capabilitiesRefresher)
     {
     }
 
-    internal HalibutInFlightScriptCanceller(IInFlightScriptStore store, IMachineDataProvider machines, IScriptDispatcherSelector selector, IHalibutScriptObserver observer, RpcRetryHandler retry, TimeSpan? grace = null)
+    internal HalibutInFlightScriptCanceller(IInFlightScriptStore store, IMachineDataProvider machines, IScriptDispatcherSelector selector, IHalibutScriptObserver observer, RpcRetryHandler retry, TimeSpan? grace = null, IMachineCapabilitiesRefresher capabilitiesRefresher = null, TimeProvider time = null)
     {
         _store = store;
         _machines = machines;
         _selector = selector;
         _observer = observer;
+        _capabilitiesRefresher = capabilitiesRefresher;
         _retry = retry;
         _grace = grace ?? DefaultCancelGrace;
+        _time = time;
     }
 
     public async Task CancelAllAsync(int serverTaskId, CancellationToken ct = default)
@@ -48,7 +52,9 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
 
         Log.Information("[Cancel] Task {TaskId} has {Count} in-flight agent script(s); cancelling them before its checkpoint is released", serverTaskId, scripts.Count);
 
-        await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, ct))).ConfigureAwait(false);
+        var endpoints = await ResolveEndpointsAsync(scripts, ct).ConfigureAwait(false);
+
+        await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, ct))).ConfigureAwait(false);
     }
 
     private async Task<IReadOnlyList<InFlightScript>> ListScriptsAsync(int serverTaskId, CancellationToken ct)
@@ -66,11 +72,11 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
     }
 
     // One agent failing must not stop the others, nor the cancel itself.
-    private async Task CancelOneAsync(int serverTaskId, InFlightScript script, CancellationToken ct)
+    private async Task CancelOneAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, CancellationToken ct)
     {
         try
         {
-            await CancelOnAgentAsync(serverTaskId, script, ct).ConfigureAwait(false);
+            await CancelOnAgentAsync(serverTaskId, script, endpoints, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -78,7 +84,7 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         }
     }
 
-    private async Task CancelOnAgentAsync(int serverTaskId, InFlightScript script, CancellationToken ct)
+    private async Task CancelOnAgentAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, CancellationToken ct)
     {
         if (script.Protocol == null)
         {
@@ -86,28 +92,53 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
             return;
         }
 
-        var endpoint = await ResolveEndpointAsync(script, ct).ConfigureAwait(false);
-
-        if (endpoint == null) return;
-
-        var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer);
-        var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
-
-        await session.CancelAsync(new ScriptTicket(script.Ticket)).WaitAsync(_retry.CancelBudget + _grace, ct).ConfigureAwait(false);
-
-        Log.Information("[Cancel] Cancelled script {Ticket} (protocol {Protocol}) on machine {MachineId} for task {TaskId}", script.Ticket, script.Protocol, script.Slot.MachineId, serverTaskId);
-    }
-
-    private async Task<ServiceEndPoint> ResolveEndpointAsync(InFlightScript script, CancellationToken ct)
-    {
-        var machine = await _machines.GetMachinesByIdAsync(script.Slot.MachineId, ct).ConfigureAwait(false);
-
-        if (machine == null)
+        if (!endpoints.TryGetValue(script.Slot.MachineId, out var endpoint))
         {
-            Log.Warning("[Cancel] Machine {MachineId} no longer exists; script {Ticket} cannot be cancelled", script.Slot.MachineId, script.Ticket);
-            return null;
+            Log.Warning("[Cancel] Machine {MachineId} is unavailable; script {Ticket} cannot be cancelled", script.Slot.MachineId, script.Ticket);
+            return;
         }
 
-        return HalibutMachineExecutionStrategy.ParseMachineEndpoint(machine);
+        var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time));
+        var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
+        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, new ScriptTicket(script.Ticket)), ct).ConfigureAwait(false);
+
+        Log.Information("[Cancel] Cancelled script {Ticket} (protocol {Protocol}) on machine {MachineId} for task {TaskId}", script.Ticket, outcome.Version, script.Slot.MachineId, serverTaskId);
+    }
+
+    // Every database read happens here, one at a time: the machine provider uses the caller's single scoped DbContext, which EF refuses to use from
+    // several concurrent operations. Only the agent RPCs that follow run in parallel. A machine that cannot be read is left out, so only its scripts are skipped.
+    private async Task<IReadOnlyDictionary<int, ServiceEndPoint>> ResolveEndpointsAsync(IReadOnlyList<InFlightScript> scripts, CancellationToken ct)
+    {
+        var endpoints = new Dictionary<int, ServiceEndPoint>();
+
+        foreach (var machineId in scripts.Select(s => s.Slot.MachineId).Distinct())
+        {
+            var endpoint = await ResolveEndpointAsync(machineId, ct).ConfigureAwait(false);
+
+            if (endpoint != null) endpoints[machineId] = endpoint;
+        }
+
+        return endpoints;
+    }
+
+    private async Task<ServiceEndPoint> ResolveEndpointAsync(int machineId, CancellationToken ct)
+    {
+        try
+        {
+            var machine = await _machines.GetMachinesByIdAsync(machineId, ct).ConfigureAwait(false);
+
+            if (machine == null)
+            {
+                Log.Warning("[Cancel] Machine {MachineId} no longer exists; its in-flight scripts cannot be cancelled", machineId);
+                return null;
+            }
+
+            return HalibutMachineExecutionStrategy.ParseMachineEndpoint(machine);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Log.Warning(ex, "[Cancel] Could not resolve machine {MachineId}; its in-flight scripts may keep running on the agent", machineId);
+            return null;
+        }
     }
 }

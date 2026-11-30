@@ -62,7 +62,7 @@ public sealed class KubernetesApiIntentRenderer : IIntentRenderer
             StepName = intent.StepName,
             ActionName = intent.ActionName,
             ExecutionMode = ExecutionMode.DirectScript,
-            ContextPreparationPolicy = ContextPreparationPolicy.Apply,
+            ContextPreparationPolicy = ContextPolicyFor(intent.Syntax),
             PayloadKind = PayloadKind.None,
             Variables = context.EffectiveVariables.ToList(),
             Machine = context.Target.Machine,
@@ -98,7 +98,7 @@ public sealed class KubernetesApiIntentRenderer : IIntentRenderer
             StepName = intent.StepName,
             ActionName = intent.ActionName,
             ExecutionMode = ExecutionMode.DirectScript,
-            ContextPreparationPolicy = ContextPreparationPolicy.Apply,
+            ContextPreparationPolicy = ContextPolicyFor(intent.Syntax),
             PayloadKind = PayloadKind.None,
             Variables = context.EffectiveVariables.ToList(),
             Machine = context.Target.Machine,
@@ -126,7 +126,7 @@ public sealed class KubernetesApiIntentRenderer : IIntentRenderer
             StepName = intent.StepName,
             ActionName = intent.ActionName,
             ExecutionMode = ExecutionMode.DirectScript,
-            ContextPreparationPolicy = ContextPreparationPolicy.Apply,
+            ContextPreparationPolicy = ContextPolicyFor(intent.Syntax),
             PayloadKind = PayloadKind.None,
             Variables = context.EffectiveVariables.ToList(),
             Machine = context.Target.Machine,
@@ -152,7 +152,7 @@ public sealed class KubernetesApiIntentRenderer : IIntentRenderer
             StepName = intent.StepName,
             ActionName = intent.ActionName,
             ExecutionMode = ExecutionMode.DirectScript,
-            ContextPreparationPolicy = ContextPreparationPolicy.Apply,
+            ContextPreparationPolicy = ContextPolicyFor(intent.Syntax),
             PayloadKind = PayloadKind.None,
             Variables = context.EffectiveVariables.ToList(),
             Machine = context.Target.Machine,
@@ -180,6 +180,13 @@ public sealed class KubernetesApiIntentRenderer : IIntentRenderer
 
         return WrapWithKubectlContext(scriptBody, syntax, context, targetNamespace);
     }
+
+    // This renderer is the single owner of the kubectl context for the shell syntaxes it wraps:
+    // the output is marked Skip so LocalProcessExecutionStrategy does not wrap it a second time
+    // (a second copy re-exports static AWS keys over an assumed role and re-arms the cleanup trap,
+    // leaking the first copy's kubeconfig and credentials). Unwrapped syntaxes keep Apply so the
+    // strategy's context preparer still sets up kubectl for them.
+    private static ContextPreparationPolicy ContextPolicyFor(ScriptSyntax syntax) => ScriptSyntaxHelper.IsShellSyntax(syntax) ? ContextPreparationPolicy.Skip : ContextPreparationPolicy.Apply;
 
     private string WrapWithKubectlContext(string scriptBody, ScriptSyntax syntax, IntentRenderContext context, string targetNamespace)
     {

@@ -61,7 +61,7 @@ public partial class TestBase
             {
                 var dbContextBuilder = new DbContextOptionsBuilder<SquidDbContext>();
                 dbContextBuilder.UseNpgsql(isolatedConnectionString).UseSnakeCaseNamingConvention();
-                return new SquidDbContext(dbContextBuilder.Options, new InternalUser(), c.Resolve<IAuditDocumentRegistry>());
+                return new SquidDbContext(dbContextBuilder.Options, new InternalUser(), c.Resolve<IAuditDocumentRegistry>(), c.Resolve<IRequestProvenanceAccessor>());
             })
             .AsSelf()
             .As<DbContext>()

@@ -420,6 +420,61 @@ public class MachineRegistrationServiceTests
         awsConfig.Region.ShouldBe("us-west-2");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RegisterKubernetesApi_PodServiceAccountFlag_IsPersistedOnTheEndpoint(bool usePodServiceAccount)
+    {
+        Machine captured = null;
+        _machineDataProvider
+            .Setup(x => x.AddMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Callback<Machine, bool, CancellationToken>((m, _, _) => captured = m)
+            .Returns(Task.CompletedTask);
+
+        await _service.RegisterKubernetesApiAsync(new RegisterKubernetesApiCommand { MachineName = "in-cluster", ClusterUrl = "https://kubernetes.default.svc", SpaceId = 1, UsePodServiceAccount = usePodServiceAccount }, CancellationToken.None);
+
+        JsonSerializer.Deserialize<KubernetesApiEndpointDto>(captured.Endpoint).UsePodServiceAccount.ShouldBe(usePodServiceAccount);
+    }
+
+    [Theory]
+    [InlineData(true, true)]    // Pod Service Account needs no account or certificate reference
+    [InlineData(false, false)]  // everything else still needs at least one
+    public void RegisterKubernetesApiValidator_ResourceReferences_OptionalOnlyForPodServiceAccount(bool usePodServiceAccount, bool expectedValid)
+    {
+        var validator = new Squid.Core.Validators.Machines.RegisterKubernetesApiCommandValidator();
+
+        var result = validator.Validate(new RegisterKubernetesApiCommand { ClusterUrl = "https://kubernetes.default.svc", UsePodServiceAccount = usePodServiceAccount, ResourceReferences = new List<EndpointResourceReference>() });
+
+        result.IsValid.ShouldBe(expectedValid);
+    }
+
+    [Theory]
+    [InlineData("""{"clusterName":"prod","region":"us-east-1","useInstanceRole":true}""", true)]   // the EKS instance role logs in
+    [InlineData("""{"clusterName":"prod","region":"us-east-1"}""", false)]
+    [InlineData("{not json", false)]
+    public void RegisterKubernetesApiValidator_ResourceReferences_OptionalForTheEksInstanceRole(string providerConfig, bool expectedValid)
+    {
+        var validator = new Squid.Core.Validators.Machines.RegisterKubernetesApiCommandValidator();
+
+        var result = validator.Validate(new RegisterKubernetesApiCommand { ClusterUrl = "https://eks.example", ProviderType = Squid.Message.Enums.KubernetesApiEndpointProviderType.AwsEks, ProviderConfig = providerConfig, ResourceReferences = new List<EndpointResourceReference>() });
+
+        result.IsValid.ShouldBe(expectedValid);
+    }
+
+    [Theory]
+    [InlineData(Squid.Message.Enums.KubernetesApiEndpointProviderType.AzureAks, true)]   // az aks get-credentials supplies the URL
+    [InlineData(Squid.Message.Enums.KubernetesApiEndpointProviderType.GcpGke, true)]     // gcloud ... get-credentials supplies the URL
+    [InlineData(Squid.Message.Enums.KubernetesApiEndpointProviderType.AwsEks, false)]
+    [InlineData(Squid.Message.Enums.KubernetesApiEndpointProviderType.None, false)]
+    public void RegisterKubernetesApiValidator_ClusterUrl_OptionalOnlyForAksAndGke(Squid.Message.Enums.KubernetesApiEndpointProviderType providerType, bool expectedValid)
+    {
+        var validator = new Squid.Core.Validators.Machines.RegisterKubernetesApiCommandValidator();
+
+        var result = validator.Validate(new RegisterKubernetesApiCommand { ProviderType = providerType, ResourceReferences = new List<EndpointResourceReference> { new() { Type = Squid.Message.Enums.EndpointResourceType.AuthenticationAccount, ResourceId = 1 } } });
+
+        result.IsValid.ShouldBe(expectedValid);
+    }
+
     [Fact]
     public async Task RegisterKubernetesApi_WithoutProvider_ProviderTypeIsNone()
     {

@@ -1,0 +1,176 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc.ActionConstraints;
+using Microsoft.AspNetCore.Mvc.ApplicationModels;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Mvc.Routing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
+
+namespace Squid.Api.Routing;
+
+/// <summary>
+/// Builds the canonical endpoints of every <see cref="CanonicalRoutesAttribute"/> controller. Each <see cref="CanonicalRouteAttribute"/>
+/// becomes a route on a COPY of its action, under <see cref="CanonicalRoutesAttribute.Prefix"/>: the copy is marked canonical, and a
+/// canonical GET or DELETE binds a former body parameter from the query string since those requests carry no body. The original action
+/// model keeps its declared routes, binding and filters exactly; the only thing added to it is the successor metadata of a legacy route
+/// that now has a canonical successor (its own action's, or the one <see cref="SucceededByAttribute"/> names), which drives the deprecation
+/// headers. An action declared with <see cref="CanonicalRouteAttribute"/> only is canonical only. Misconfiguration fails the host at startup.
+/// </summary>
+public sealed class CanonicalRouteConvention : IApplicationModelConvention
+{
+    private const string DateFormat = "yyyy-MM-dd";
+
+    private static readonly HashSet<string> BodylessMethods = new(StringComparer.OrdinalIgnoreCase) { HttpMethods.Get, HttpMethods.Delete };
+
+    public void Apply(ApplicationModel application)
+    {
+        foreach (var controller in application.Controllers) Apply(controller);
+    }
+
+    private static void Apply(ControllerModel controller)
+    {
+        var marker = controller.Attributes.OfType<CanonicalRoutesAttribute>().SingleOrDefault();
+
+        if (marker == null)
+        {
+            EnsureNothingDeclared(controller);
+            return;
+        }
+
+        var deprecatedSince = ParseDeprecatedSince(marker, controller);
+        var canonicalBase = CanonicalBase(controller, marker);
+        var declaring = controller.Actions.Where(HasCanonicalRoutes).ToList();
+
+        foreach (var action in declaring) controller.Actions.Add(BuildCanonicalCopy(controller, action, canonicalBase));
+
+        foreach (var action in declaring.Where(a => !a.Selectors.Any(HasHttpMethod))) controller.Actions.Remove(action);
+
+        foreach (var action in controller.Actions.Where(a => !IsCanonical(a)).ToList()) LinkSuccessor(controller, action, deprecatedSince);
+    }
+
+    // ── Canonical ────────────────────────────────────────────────────────────
+
+    private static ActionModel BuildCanonicalCopy(ControllerModel controller, ActionModel action, string canonicalBase)
+    {
+        var copy = new ActionModel(action);
+        var template = copy.Selectors.First();
+        var routes = action.Attributes.OfType<CanonicalRouteAttribute>().ToList();
+
+        copy.Selectors.Clear();
+
+        for (var i = 0; i < routes.Count; i++) copy.Selectors.Add(BuildCanonicalSelector(template, routes[i], canonicalBase, OperationId(action, i)));
+
+        if (copy.Selectors.All(IsBodyless)) BindBodyFromQuery(copy);
+
+        EnsureRouteParametersBind(controller, copy);
+
+        return copy;
+    }
+
+    private static SelectorModel BuildCanonicalSelector(SelectorModel template, CanonicalRouteAttribute route, string canonicalBase, string operationId)
+    {
+        var selector = new SelectorModel(template) { AttributeRouteModel = new AttributeRouteModel { Template = "/" + AttributeRouteModel.CombineTemplates(canonicalBase, route.Template) } };
+        var acceptCorsPreflight = template.EndpointMetadata.OfType<HttpMethodMetadata>().FirstOrDefault()?.AcceptCorsPreflight ?? false;
+
+        RemoveRouteSpecificItems(selector);
+
+        selector.ActionConstraints.Add(new HttpMethodActionConstraint([route.HttpMethod]));
+        selector.EndpointMetadata.Add(new HttpMethodMetadata([route.HttpMethod], acceptCorsPreflight));
+        selector.EndpointMetadata.Add(new CanonicalRouteMetadata(operationId));
+
+        return selector;
+    }
+
+    private static void RemoveRouteSpecificItems(SelectorModel selector)
+    {
+        foreach (var constraint in selector.ActionConstraints.OfType<HttpMethodActionConstraint>().ToList()) selector.ActionConstraints.Remove(constraint);
+
+        foreach (var item in selector.EndpointMetadata.Where(m => m is IRouteTemplateProvider or IActionHttpMethodProvider or IHttpMethodMetadata or CanonicalRouteAttribute or SucceededByAttribute).ToList()) selector.EndpointMetadata.Remove(item);
+    }
+
+    private static void BindBodyFromQuery(ActionModel action)
+    {
+        foreach (var parameter in action.Parameters.Where(p => p.BindingInfo?.BindingSource == BindingSource.Body)) parameter.BindingInfo.BindingSource = BindingSource.Query;
+    }
+
+    private static void EnsureRouteParametersBind(ControllerModel controller, ActionModel action)
+    {
+        foreach (var name in action.Selectors.SelectMany(s => RoutePatternFactory.Parse(FullTemplate(controller, s)).Parameters).Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!RouteParameterBinds(action, name))
+                throw new InvalidOperationException($"Canonical route parameter '{name}' of {controller.ControllerName}.{action.ActionName} matches no action parameter and no property (by name or [FromRouteValue]) of a bound message");
+        }
+    }
+
+    private static bool RouteParameterBinds(ActionModel action, string name) => action.Parameters.Any(p => string.Equals(p.ParameterName, name, StringComparison.OrdinalIgnoreCase) || RouteValueBinder.FindProperty(p.ParameterType, name) != null);
+
+    // ── Legacy ───────────────────────────────────────────────────────────────
+
+    private static void LinkSuccessor(ControllerModel controller, ActionModel action, DateTimeOffset deprecatedSince)
+    {
+        var successor = ResolveSuccessor(controller, action);
+
+        if (successor == null) return;
+
+        var selector = successor.Selectors.First();
+        var metadata = new LegacyRouteMetadata(HttpMethodOf(selector), FullTemplate(controller, selector), deprecatedSince);
+
+        foreach (var legacy in action.Selectors) legacy.EndpointMetadata.Add(metadata);
+    }
+
+    private static ActionModel ResolveSuccessor(ControllerModel controller, ActionModel action)
+    {
+        var named = action.Attributes.OfType<SucceededByAttribute>().SingleOrDefault()?.ActionMethodName;
+        var name = HasCanonicalRoutes(action) ? action.ActionMethod.Name : named;
+
+        if (name == null) return null;
+
+        return controller.Actions.SingleOrDefault(a => a.ActionMethod.Name == name && IsCanonical(a))
+            ?? throw new InvalidOperationException($"[SucceededBy(\"{name}\")] on {controller.ControllerName}.{action.ActionName} names no action that declares a [CanonicalRoute]");
+    }
+
+    private static void EnsureNothingDeclared(ControllerModel controller)
+    {
+        if (controller.Actions.Any(a => HasCanonicalRoutes(a) || a.Attributes.OfType<SucceededByAttribute>().Any()))
+            throw new InvalidOperationException($"{controller.ControllerName} declares [CanonicalRoute] or [SucceededBy] but is not marked [CanonicalRoutes]");
+    }
+
+    // ── Shared ───────────────────────────────────────────────────────────────
+
+    private static bool HasCanonicalRoutes(ActionModel action) => action.Attributes.OfType<CanonicalRouteAttribute>().Any();
+
+    private static bool IsCanonical(ActionModel action) => action.Selectors.Any(s => s.EndpointMetadata.OfType<CanonicalRouteMetadata>().Any());
+
+    private static bool HasHttpMethod(SelectorModel selector) => HttpMethodOf(selector) != null;
+
+    private static string HttpMethodOf(SelectorModel selector) => selector.ActionConstraints.OfType<HttpMethodActionConstraint>().SelectMany(c => c.HttpMethods).SingleOrDefault();
+
+    private static bool IsBodyless(SelectorModel selector) => BodylessMethods.Contains(HttpMethodOf(selector));
+
+    private static string FullTemplate(ControllerModel controller, SelectorModel selector) => AttributeRouteModel.CombineTemplates(ControllerRoute(controller), selector.AttributeRouteModel?.Template);
+
+    private static string ControllerRoute(ControllerModel controller) => controller.Selectors.Select(s => s.AttributeRouteModel?.Template).FirstOrDefault(t => t != null);
+
+    private static string OperationId(ActionModel action, int index) => $"{action.Controller.ControllerName}_{action.ActionName}{(index == 0 ? string.Empty : (index + 1).ToString(CultureInfo.InvariantCulture))}";
+
+    public static string CanonicalBase(string controllerRoute, string resource)
+    {
+        if (!string.IsNullOrEmpty(resource)) return $"{CanonicalRoutesAttribute.Prefix}/{resource}";
+
+        var segments = (controllerRoute ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries).ToList();
+
+        if (segments.FirstOrDefault() == "api") segments.RemoveAt(0);
+
+        return string.Join("/", new[] { CanonicalRoutesAttribute.Prefix }.Concat(segments));
+    }
+
+    private static string CanonicalBase(ControllerModel controller, CanonicalRoutesAttribute marker) => CanonicalBase(ControllerRoute(controller), marker.Resource);
+
+    private static DateTimeOffset ParseDeprecatedSince(CanonicalRoutesAttribute marker, ControllerModel controller)
+    {
+        if (!DateTimeOffset.TryParseExact(marker.DeprecatedSince, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date))
+            throw new InvalidOperationException($"[CanonicalRoutes] on {controller.ControllerName} needs DeprecatedSince as {DateFormat}, got '{marker.DeprecatedSince}'");
+
+        return date;
+    }
+}

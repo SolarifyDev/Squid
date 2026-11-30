@@ -9,6 +9,9 @@ on:
       version:
         description: 'Version tag for the Docker image (overrides auto-generated tag)'
         required: false
+      squidweb_ref:
+        description: 'SquidWeb tag or branch to bundle (default: its latest x.y.z release tag)'
+        required: false
 
 permissions:
   contents: read
@@ -27,12 +30,15 @@ env:
   # under the same namespace and credentials as the Tentacle / agent images.
   SQUID_IMAGE: ${{ vars.SQUID_DOCKER_HUB }}/squid
   EXPECTED_SHA: ${{ github.sha }}
+  # Web UI sources bundled into the all-in-one image.
+  SQUIDWEB_REPO: https://github.com/SolarifyDev/SquidWeb.git
 
 jobs:
   resolve-tag:
     runs-on: ubuntu-latest
     outputs:
       image_tag: ${{ steps.tag.outputs.tag }}
+      squidweb_ref: ${{ steps.squidweb.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,6 +77,16 @@ jobs:
           # Replace + with - for valid Docker tag
           TAG="${RAW//+/-}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # Resolved once here so both platform builds bundle the same web UI.
+      - name: Resolve SquidWeb release
+        id: squidweb
+        env:
+          INPUT_REF: ${{ inputs.squidweb_ref }}
+        run: |
+          REF=$(deploy/docker/squid/squidweb-ref.sh "$SQUIDWEB_REPO" "$INPUT_REF")
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Bundling SquidWeb \`$REF\`" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     runs-on: ubuntu-latest
@@ -190,15 +206,10 @@ jobs:
             exit 1
           fi
 
-      # SquidWeb is a separate repository; SQUIDWEB_READ_TOKEN (contents:read on it) is only needed
-      # while that repository is private.
-      - name: Checkout SquidWeb
-        uses: actions/checkout@v4
-        with:
-          repository: SolarifyDev/SquidWeb
-          ref: main
-          path: .squidweb
-          token: ${{ secrets.SQUIDWEB_READ_TOKEN || github.token }}
+      - name: Fetch SquidWeb
+        env:
+          SQUIDWEB_REF: ${{ needs.resolve-tag.outputs.squidweb_ref }}
+        run: git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$SQUIDWEB_REF" "$SQUIDWEB_REPO" .squidweb
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -230,6 +241,7 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.resolve-tag.outputs.image_tag }}
+            squidweb.version=${{ needs.resolve-tag.outputs.squidweb_ref }}
           no-cache: true
           pull: true
 
@@ -268,3 +280,41 @@ jobs:
         run: |
           docker manifest create --amend "$SQUID_IMAGE:latest" "$SQUID_IMAGE:$IMAGE_TAG-amd64" "$SQUID_IMAGE:$IMAGE_TAG-arm64"
           docker manifest push "$SQUID_IMAGE:latest"
+
+  # Helm chart for the server (deploy/helm/squid-server), versioned with the image it defaults to.
+  # Pushed as oci://registry-1.docker.io/<namespace>/squid-server, next to the image, never onto it.
+  helm-squid-server:
+    runs-on: ubuntu-latest
+    needs: [resolve-tag, manifest-squid]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Verify checkout matches event SHA
+        run: |
+          ACTUAL=$(git rev-parse HEAD)
+          if [ "$ACTUAL" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checkout SHA mismatch. Expected $EXPECTED_SHA, got $ACTUAL"
+            exit 1
+          fi
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+
+      - name: Login to Docker Hub OCI registry
+        env:
+          DOCKER_USERNAME: ${{ secrets.SQUID_DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.SQUID_DOCKER_PASSWORD }}
+        run: echo "$DOCKER_PASSWORD" | helm registry login registry-1.docker.io -u "$DOCKER_USERNAME" --password-stdin
+
+      - name: Package and push Helm chart
+        env:
+          IMAGE_TAG: ${{ needs.resolve-tag.outputs.image_tag }}
+          CHART_REGISTRY: oci://registry-1.docker.io/${{ vars.SQUID_DOCKER_HUB }}
+        run: |
+          cp -r deploy/helm/squid-server "$RUNNER_TEMP/squid-server"
+          sed -i "s/^version:.*/version: ${IMAGE_TAG}/" "$RUNNER_TEMP/squid-server/Chart.yaml"
+          sed -i "s/^appVersion:.*/appVersion: \"${IMAGE_TAG}\"/" "$RUNNER_TEMP/squid-server/Chart.yaml"
+          helm package "$RUNNER_TEMP/squid-server" --destination "$RUNNER_TEMP"
+          helm push "$RUNNER_TEMP/squid-server-${IMAGE_TAG}.tgz" "$CHART_REGISTRY"

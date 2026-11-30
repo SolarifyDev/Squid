@@ -1,3 +1,4 @@
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Account;
@@ -43,13 +44,16 @@ public class EndpointContextBuilderTests
 
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(account);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var result = await _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None);
 
         result.EndpointJson.ShouldBe(endpointJson);
         var accountData = result.GetAccountData();
         accountData.ShouldNotBeNull();
         accountData.AuthenticationAccountType.ShouldBe(AccountType.Token);
         accountData.CredentialsJson.ShouldContain("test-token");
+        accountData.Source.ShouldBe("account '' (id 10, Token)");
+        result.TargetName.ShouldBe("k8s-target");
+        result.MachineId.ShouldBe(1);
     }
 
     [Fact]
@@ -60,7 +64,7 @@ public class EndpointContextBuilderTests
         _variableContributor.Setup(v => v.ParseResourceReferences(endpointJson))
             .Returns(new EndpointResourceReferences { References = new List<EndpointResourceReference>() });
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var result = await _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None);
 
         result.EndpointJson.ShouldBe(endpointJson);
         result.GetAccountData().ShouldBeNull();
@@ -68,7 +72,7 @@ public class EndpointContextBuilderTests
     }
 
     [Fact]
-    public async Task Build_AccountNotFound_ReturnsContextWithoutCredentials()
+    public async Task Build_AccountNotFound_ThrowsNamingTargetAndAccountId()
     {
         var endpointJson = """{"communicationStyle":"KubernetesApi"}""";
 
@@ -83,9 +87,11 @@ public class EndpointContextBuilderTests
 
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(99, It.IsAny<CancellationToken>())).ReturnsAsync((DeploymentAccount)null);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var ex = await Should.ThrowAsync<EndpointAccountNotFoundException>(() => _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None));
 
-        result.GetAccountData().ShouldBeNull();
+        ex.TargetName.ShouldBe("k8s-target");
+        ex.AccountId.ShouldBe(99);
+        ex.Message.ShouldBe("Deployment target 'k8s-target' uses account 99, but that account no longer exists. Edit the target and select an existing account.");
     }
 
     [Fact]
@@ -105,7 +111,7 @@ public class EndpointContextBuilderTests
 
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(cert);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var result = await _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None);
 
         result.GetCertificate(EndpointResourceType.ClientCertificate).ShouldBe(TestCertWithKeyPem);
         var accountData = result.GetAccountData();
@@ -130,14 +136,14 @@ public class EndpointContextBuilderTests
 
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(cert);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var result = await _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None);
 
         result.GetCertificate(EndpointResourceType.ClusterCertificate).ShouldBe(TestCertPem);
         result.GetAccountData().ShouldBeNull();
     }
 
     [Fact]
-    public async Task Build_CertificateNotFound_SkipsGracefully()
+    public async Task Build_ClientCertificateNotFound_ThrowsNamingTargetAndCertificateId()
     {
         var endpointJson = """{"communicationStyle":"KubernetesApi"}""";
 
@@ -152,9 +158,12 @@ public class EndpointContextBuilderTests
 
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(99, It.IsAny<CancellationToken>())).ReturnsAsync((Certificate)null);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var ex = await Should.ThrowAsync<EndpointCertificateNotFoundException>(() => _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None));
 
-        result.GetCertificate(EndpointResourceType.ClientCertificate).ShouldBeNull();
+        ex.TargetName.ShouldBe("k8s-target");
+        ex.CertificateId.ShouldBe(99);
+        ex.CertificateType.ShouldBe(EndpointResourceType.ClientCertificate);
+        ex.Message.ShouldBe("Deployment target 'k8s-target' uses client certificate 99, but that certificate no longer exists. Edit the target and select an existing certificate.");
     }
 
     [Fact]
@@ -177,7 +186,7 @@ public class EndpointContextBuilderTests
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(account);
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(cert);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var result = await _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None);
 
         result.GetAccountData().ShouldNotBeNull();
         result.GetAccountData().AuthenticationAccountType.ShouldBe(AccountType.Token);
@@ -226,7 +235,7 @@ public class EndpointContextBuilderTests
     // ========================================================================
 
     [Fact]
-    public async Task Build_AccountReferenced_NotFoundInDb_ReturnsWithoutCredentials()
+    public async Task Build_AccountReferenced_NotFoundInDb_Throws_AfterOneLookup()
     {
         var endpointJson = """{"communicationStyle":"KubernetesApi"}""";
 
@@ -241,14 +250,13 @@ public class EndpointContextBuilderTests
 
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync((DeploymentAccount)null);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        await Should.ThrowAsync<EndpointAccountNotFoundException>(() => _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None));
 
-        result.GetAccountData().ShouldBeNull();
         _accountDataProvider.Verify(a => a.GetAccountByIdAsync(42, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task Build_CertificateReferenced_NotFoundInDb_ReturnsWithoutCertificate()
+    public async Task Build_ClusterCertificateReferenced_NotFoundInDb_Throws()
     {
         var endpointJson = """{"communicationStyle":"KubernetesApi"}""";
 
@@ -257,15 +265,16 @@ public class EndpointContextBuilderTests
             {
                 References = new List<EndpointResourceReference>
                 {
-                    new() { Type = EndpointResourceType.ClientCertificate, ResourceId = 55 }
+                    new() { Type = EndpointResourceType.ClusterCertificate, ResourceId = 55 }
                 }
             });
 
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(55, It.IsAny<CancellationToken>())).ReturnsAsync((Certificate)null);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var ex = await Should.ThrowAsync<EndpointCertificateNotFoundException>(() => _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None));
 
-        result.GetCertificate(EndpointResourceType.ClientCertificate).ShouldBeNull();
+        ex.CertificateType.ShouldBe(EndpointResourceType.ClusterCertificate);
+        ex.Message.ShouldBe("Deployment target 'k8s-target' uses cluster CA certificate 55, but that certificate no longer exists. Edit the target and select an existing certificate.");
         _certificateDataProvider.Verify(c => c.GetCertificateByIdAsync(55, It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -378,7 +387,7 @@ public class EndpointContextBuilderTests
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(clientCert);
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(clusterCert);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var result = await _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None);
 
         result.GetAccountData().ShouldNotBeNull();
         result.GetCertificate(EndpointResourceType.ClientCertificate).ShouldBe(TestCertWithKeyPem);
@@ -403,7 +412,7 @@ public class EndpointContextBuilderTests
 
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(account);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var result = await _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None);
 
         result.GetAccountData().ShouldNotBeNull();
         _accountDataProvider.Verify(a => a.GetAccountByIdAsync(10, It.IsAny<CancellationToken>()), Times.Once);
@@ -541,7 +550,7 @@ public class EndpointContextBuilderTests
 
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(cert);
 
-        var result = await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        var result = await _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None);
 
         var decoded = result.GetCertificate(EndpointResourceType.ClusterCertificate);
         decoded.ShouldStartWith("-----BEGIN CERTIFICATE-----");
@@ -568,6 +577,8 @@ public class EndpointContextBuilderTests
 
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(account);
 
-        return await _builder.BuildAsync(endpointJson, _variableContributor.Object, CancellationToken.None);
+        return await _builder.BuildAsync(Target(endpointJson), _variableContributor.Object, CancellationToken.None);
     }
+
+    private static Machine Target(string endpointJson) => new() { Id = 1, Name = "k8s-target", Endpoint = endpointJson };
 }

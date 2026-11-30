@@ -17,6 +17,11 @@ public class EndpointContext
     /// </summary>
     public int? MachineId { get; set; }
 
+    /// <summary>
+    /// Display name of the deployment target, used to name the target in connection errors.
+    /// </summary>
+    public string TargetName { get; set; }
+
     public Dictionary<EndpointResourceType, string> ResolvedResources { get; set; } = new();
 
     public ResolvedAuthenticationAccountData GetAccountData()
@@ -26,9 +31,9 @@ public class EndpointContext
         return JsonSerializer.Deserialize<ResolvedAuthenticationAccountData>(json, SquidJsonDefaults.CaseInsensitive);
     }
 
-    public void SetAccountData(AccountType accountType, string credentialsJson)
+    public void SetAccountData(AccountType accountType, string credentialsJson, string source = null)
     {
-        ResolvedResources[EndpointResourceType.AuthenticationAccount] = JsonSerializer.Serialize(new ResolvedAuthenticationAccountData { AuthenticationAccountType = accountType, CredentialsJson = credentialsJson });
+        ResolvedResources[EndpointResourceType.AuthenticationAccount] = JsonSerializer.Serialize(new ResolvedAuthenticationAccountData { AuthenticationAccountType = accountType, CredentialsJson = credentialsJson, Source = source });
     }
 
     public string GetCertificate(EndpointResourceType type)
@@ -48,6 +53,12 @@ public class ResolvedAuthenticationAccountData
 {
     public AccountType AuthenticationAccountType { get; set; }
     public string CredentialsJson { get; set; }
+
+    /// <summary>
+    /// Non-secret description of where the credentials come from (e.g. <c>account 'prod' (id 5, Token)</c>),
+    /// printed in connection summaries and errors so an operator knows which record to fix.
+    /// </summary>
+    public string Source { get; set; }
 }
 
 public class ScriptContext

@@ -27,7 +27,7 @@ public class MessageValidatorSpecification<TContext> : IPipeSpecification<TConte
     {
         if (ShouldExecute(context, cancellationToken))
         {
-            foreach (var validator in _messageValidators.Where(x => x.ForMessageType == context.Message.GetType()))
+            foreach (var validator in _messageValidators.Where(x => x.ForMessageType.IsInstanceOfType(context.Message)))
             {
                 validator.ValidateMessage(context.Message);
             }

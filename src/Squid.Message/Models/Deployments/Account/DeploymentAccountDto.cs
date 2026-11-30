@@ -36,6 +36,19 @@ public class AwsCredentialsSummary
     public bool SecretKeyHasValue { get; set; }
 }
 
+public class AwsRoleCredentialsSummary : AwsCredentialsSummary
+{
+    public string RoleArn { get; set; }
+    public string SessionDuration { get; set; }
+    public bool ExternalIdHasValue { get; set; }
+}
+
+public class AwsOidcCredentialsSummary
+{
+    public string RoleArn { get; set; }
+    public bool WebIdentityTokenHasValue { get; set; }
+}
+
 public class SshKeyPairCredentialsSummary
 {
     public string Username { get; set; }

@@ -1,3 +1,4 @@
+using Squid.CloudAuth.Azure;
 using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
@@ -18,6 +19,21 @@ public interface IKubernetesApiContextScriptBuilder : IScopedDependency
 
 public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuilder
 {
+    private readonly string _credentialPlugin;
+    private readonly string _azureCloudName;
+
+    public KubernetesApiContextScriptBuilder() : this(KubernetesApiCredentialPlugin.FindBundled(), KubernetesApiCredentialPlugin.AzureCloudName(Environment.GetEnvironmentVariable)) { }
+
+    /// <param name="credentialPlugin">The squid-calamari kubectl can run as its credential plugin, or null when the server has none.</param>
+    internal KubernetesApiContextScriptBuilder(string credentialPlugin) : this(credentialPlugin, AzureClouds.Public.Name) { }
+
+    /// <param name="azureCloudName">The Azure cloud (Azure CLI name) AKS targets sign in to.</param>
+    internal KubernetesApiContextScriptBuilder(string credentialPlugin, string azureCloudName)
+    {
+        _credentialPlugin = credentialPlugin;
+        _azureCloudName = azureCloudName;
+    }
+
     public string WrapWithContext(string userScript, ScriptContext context, string customKubectlPath = null)
     {
         var syntax = context?.Syntax ?? Message.Models.Deployments.Execution.ScriptSyntax.Bash;
@@ -25,7 +41,7 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
         var templateName = isBash ? "KubectlContext.sh" : "KubectlContext.ps1";
         var template = UtilService.GetEmbeddedScriptContent(templateName);
 
-        var populated = PopulateTemplate(template, context, customKubectlPath);
+        var populated = PopulateTemplate(template, context, customKubectlPath, _credentialPlugin, _azureCloudName);
 
         return populated.Replace("{{UserScript}}", userScript ?? string.Empty, StringComparison.Ordinal);
     }
@@ -34,10 +50,10 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
     {
         var template = UtilService.GetEmbeddedScriptContent("KubectlContextSetup.sh");
 
-        return PopulateTemplate(template, context, customKubectlPath);
+        return PopulateTemplate(template, context, customKubectlPath, _credentialPlugin, _azureCloudName);
     }
 
-    private static string PopulateTemplate(string template, ScriptContext context, string customKubectlPath)
+    private static string PopulateTemplate(string template, ScriptContext context, string customKubectlPath, string credentialPlugin, string azureCloudName)
     {
         var endpoint = EndpointVariableFactory.TryDeserialize<KubernetesApiEndpointDto>(context?.Endpoint?.EndpointJson);
 
@@ -70,14 +86,18 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
 
         string B64(string value) => ShellEscapeHelper.Base64Encode(value ?? string.Empty);
 
-        var effectiveAccountType = awsEks?.UseInstanceRole == true
-            ? "AwsEc2InstanceRole"
-            : accountData?.AuthenticationAccountType.ToString() ?? "Token";
+        var authMethod = KubernetesApiAuthentication.ResolveMethod(endpoint, context?.Endpoint);
+        var awsRegion = KubernetesApiAuthentication.ResolveAwsRegion(awsEks?.Region, endpoint?.ClusterUrl);
+        var azureCloud = AzureClouds.Find(azureCloudName);
+        var credentialPluginForTarget = KubernetesApiCredentialPlugin.ForAws(authMethod, awsRegion.Region, credentialPlugin) ?? KubernetesApiCredentialPlugin.ForAzure(authMethod, azureCloudName, azureAks?.UseAdminCredentials == true, credentialPlugin);
 
         return template
             .Replace("{{KubectlExe}}", B64(customKubectlPath), StringComparison.Ordinal)
+            .Replace("{{TargetName}}", B64(context?.Endpoint?.TargetName), StringComparison.Ordinal)
+            .Replace("{{AuthIdentity}}", B64(KubernetesApiAuthentication.DescribeCredentials(authMethod, context?.Endpoint)), StringComparison.Ordinal)
+            .Replace("{{PodServiceAccountDirectory}}", B64(KubernetesApiAuthentication.PodServiceAccountDirectory), StringComparison.Ordinal)
             .Replace("{{ClusterUrl}}", B64(endpoint?.ClusterUrl), StringComparison.Ordinal)
-            .Replace("{{AccountType}}", B64(effectiveAccountType), StringComparison.Ordinal)
+            .Replace("{{AccountType}}", B64(authMethod), StringComparison.Ordinal)
             .Replace("{{SkipTlsVerification}}", B64(endpoint?.SkipTlsVerification ?? KubernetesBooleanValues.False), StringComparison.Ordinal)
             .Replace("{{Namespace}}", B64(ResolveNamespace(context, endpoint)), StringComparison.Ordinal)
             .Replace("{{ClusterCertificate}}", B64(clusterCert), StringComparison.Ordinal)
@@ -93,7 +113,8 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
             .Replace("{{AccessKey}}", B64(awsCreds?.AccessKey ?? awsRoleCreds?.AccessKey), StringComparison.Ordinal)
             .Replace("{{SecretKey}}", B64(awsCreds?.SecretKey ?? awsRoleCreds?.SecretKey), StringComparison.Ordinal)
             .Replace("{{AwsClusterName}}", B64(awsEks?.ClusterName), StringComparison.Ordinal)
-            .Replace("{{AwsRegion}}", B64(awsEks?.Region), StringComparison.Ordinal)
+            .Replace("{{AwsRegion}}", B64(awsRegion.Region), StringComparison.Ordinal)
+            .Replace("{{AwsRegionNote}}", B64(awsRegion.Note), StringComparison.Ordinal)
             .Replace("{{AwsAssumeRoleArn}}", B64(awsRoleCreds?.RoleArn), StringComparison.Ordinal)
             .Replace("{{AwsAssumeRoleSessionDuration}}", B64(awsRoleCreds?.SessionDuration), StringComparison.Ordinal)
             .Replace("{{AwsAssumeRoleExternalId}}", B64(awsRoleCreds?.ExternalId), StringComparison.Ordinal)
@@ -105,6 +126,7 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
             .Replace("{{AwsEndpointAssumeRoleArn}}", B64(awsEks?.AssumeRoleArn), StringComparison.Ordinal)
             .Replace("{{AwsEndpointAssumeRoleSessionDuration}}", B64(awsEks?.AssumeRoleSessionDuration), StringComparison.Ordinal)
             .Replace("{{AwsEndpointAssumeRoleExternalId}}", B64(awsEks?.AssumeRoleExternalId), StringComparison.Ordinal)
+            .Replace("{{KubeCredentialPlugin}}", B64(credentialPluginForTarget), StringComparison.Ordinal)
             // Azure
             .Replace("{{AzureClientId}}", B64(azureCreds?.ClientId ?? azureOidcCreds?.ClientId), StringComparison.Ordinal)
             .Replace("{{AzureTenantId}}", B64(azureCreds?.TenantId ?? azureOidcCreds?.TenantId), StringComparison.Ordinal)
@@ -113,6 +135,8 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
             .Replace("{{AzureOidcToken}}", B64(azureOidcCreds?.Jwt), StringComparison.Ordinal)
             .Replace("{{AksClusterName}}", B64(azureAks?.ClusterName), StringComparison.Ordinal)
             .Replace("{{AksClusterResourceGroup}}", B64(azureAks?.ResourceGroup), StringComparison.Ordinal)
+            .Replace("{{AzureAuthorityHost}}", B64(azureCloud?.AuthorityHost.AbsoluteUri), StringComparison.Ordinal)
+            .Replace("{{AzureResourceManager}}", B64(azureCloud?.ResourceManager.AbsoluteUri), StringComparison.Ordinal)
             .Replace("{{AksUseAdminCredentials}}", B64(azureAks?.UseAdminCredentials == true ? "True" : ""), StringComparison.Ordinal)
             // GCP
             .Replace("{{GcpJsonKey}}", B64(gcpCreds?.JsonKey), StringComparison.Ordinal)
