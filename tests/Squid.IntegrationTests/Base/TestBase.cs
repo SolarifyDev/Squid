@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Squid.IntegrationTests.Helpers;
 
 namespace Squid.IntegrationTests.Base;
 
@@ -15,7 +16,7 @@ public partial class TestBase : IAsyncLifetime, IDisposable
     protected TestBase(string testTopic, string databaseName, Action<ContainerBuilder> extraRegistration = null)
     {
         _testTopic = testTopic;
-        _databaseName = databaseName;
+        _databaseName = TestDatabaseNames.ForProcess(databaseName);
 
         if (!Containers.TryGetValue(testTopic, out var root))
         {
