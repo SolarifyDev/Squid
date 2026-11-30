@@ -62,9 +62,10 @@ public class KubectlContextTemplateSyntaxTests
 
     private static async Task AssertPowerShellParsesAsync(string script, string label)
     {
-        const string parse = "$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$errors); if ($errors) { $errors | ForEach-Object { \"$($_.Extent.StartLineNumber): $($_.Message)\" }; exit 1 }";
+        // The path is a GUID-named temp file (no quote in it), so it is safe inside single quotes.
+        static string Parse(string path) => $"$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{path}', [ref]$null, [ref]$errors); if ($errors) {{ $errors | ForEach-Object {{ \"$($_.Extent.StartLineNumber): $($_.Message)\" }}; exit 1 }}";
 
-        var (exit, output) = await ParseAsync(FindPowerShell(), script, ".ps1", path => new[] { "-NoProfile", "-NonInteractive", "-Command", parse, path });
+        var (exit, output) = await ParseAsync(FindPowerShell(), script, ".ps1", path => new[] { "-NoProfile", "-NonInteractive", "-Command", Parse(path) });
 
         exit.ShouldBe(0, $"{label} does not parse:\n{output}");
     }
