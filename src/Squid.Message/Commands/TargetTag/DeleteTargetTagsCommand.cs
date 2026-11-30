@@ -9,6 +9,8 @@ namespace Squid.Message.Commands.TargetTag;
 public class DeleteTargetTagsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+
+    [FromRouteValue("id")]
     public List<int> Ids { get; set; }
 }
 
