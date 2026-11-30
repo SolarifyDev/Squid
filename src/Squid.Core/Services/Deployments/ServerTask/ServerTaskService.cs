@@ -68,7 +68,7 @@ public partial class ServerTaskService : IServerTaskService
         IServerTaskDataProvider serverTaskDataProvider,
         IActivityLogDataProvider activityLogDataProvider,
         IServerTaskLogDataProvider serverTaskLogDataProvider,
-        IRunbookTaskAccessGuard runbookTaskAccessGuard = null)
+        IRunbookTaskAccessGuard runbookTaskAccessGuard)
     {
         _serverTaskDataProvider = serverTaskDataProvider;
         _activityLogDataProvider = activityLogDataProvider;

@@ -119,6 +119,28 @@ public class RunbookController : ControllerBase
             : Accepted(response);
     }
 
+    [HttpGet("runs/{runId:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunResponse))]
+    public async Task<IActionResult> GetRunStatusAsync(int runId, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
+            new GetRunbookRunRequest { RunId = runId }, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [HttpGet("runs/{runId:int}/logs")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunLogsResponse))]
+    public async Task<IActionResult> GetRunLogsAsync(int runId, [FromQuery] long? afterSequenceNumber,
+        [FromQuery] int? take, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
+            new GetRunbookRunLogsRequest { RunId = runId, AfterSequenceNumber = afterSequenceNumber, Take = take },
+            cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("eligible-environments/{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookEligibleEnvironmentsResponse))]
     public async Task<IActionResult> EligibleEnvironmentsAsync(
