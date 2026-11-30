@@ -154,7 +154,7 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
                 new GetProjectTriggerHistoryRequest { ProjectId = input.ProjectId, TriggerId = id }),
             b => b.RegisterInstance<ICurrentUser>(new Actor(input.UserId)));
 
-        history.Data.Count.ShouldBe(1);
+        history.Data.TotalCount.ShouldBe(1);
         return history.Data.Items.Single();
     }
 

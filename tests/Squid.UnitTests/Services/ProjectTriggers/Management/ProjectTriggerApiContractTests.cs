@@ -15,6 +15,7 @@ using Serilog.Core;
 using Serilog.Events;
 using Squid.Api.Controllers;
 using Squid.Api.Filters;
+using Squid.Api.Routing;
 using Squid.Core.Middlewares.Logging;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Models.ProjectTriggers;
@@ -29,17 +30,36 @@ public class ProjectTriggerApiContractTests
     public void RoutesRequireAuthenticationAndExposeAllManagementOperations()
     {
         var controller = typeof(ProjectTriggerController);
-        controller.GetCustomAttribute<AuthorizeAttribute>().ShouldNotBeNull();
-        controller.GetCustomAttribute<RouteAttribute>().Template.ShouldBe("api/project-triggers");
-        var routes = controller.GetMethods().SelectMany(method => method.GetCustomAttributes<HttpMethodAttribute>())
-            .Select(route => $"{route.HttpMethods.Single()} {route.Template}").OrderBy(x => x).ToArray();
 
-        routes.ShouldBe(["GET detail", "GET history", "GET list", "GET types", "POST create", "POST delete", "POST disable", "POST enable", "POST update"]);
+        controller.GetCustomAttribute<AuthorizeAttribute>().ShouldNotBeNull();
+        var canonical = controller.GetCustomAttribute<CanonicalRoutesAttribute>();
+        canonical.ShouldNotBeNull();
+        CanonicalRouteConvention.CanonicalBase(controller.GetCustomAttribute<RouteAttribute>().Template, canonical.Resource)
+            .ShouldBe("api/v2/project-triggers");
+        controller.GetMethods().SelectMany(method => method.GetCustomAttributes<HttpMethodAttribute>()).ShouldBeEmpty();
+
+        var routes = controller.GetMethods()
+            .SelectMany(method => method.GetCustomAttributes<CanonicalRouteAttribute>())
+            .Select(route => $"{route.HttpMethod} /{route.Template}")
+            .ToArray();
+
+        routes.ShouldBe(
+        [
+            "GET /",
+            "GET /{triggerId:int}",
+            "GET /{triggerId:int}/history",
+            "GET /types",
+            "POST /",
+            "PUT /{triggerId:int}",
+            "POST /{triggerId:int}/enable",
+            "POST /{triggerId:int}/disable",
+            "DELETE /{triggerId:int}"
+        ], ignoreOrder: true);
     }
 
     [Theory]
-    [InlineData("/api/project-triggers/create", false)]
-    [InlineData("/api/project-triggers/create", true)]
+    [InlineData("/api/v2/project-triggers", false)]
+    [InlineData("/api/v2/project-triggers", true)]
     [InlineData("/api/channels/create", false)]
     [InlineData("/api/channels/create", true)]
     public void UnexpectedErrorsUseTheRepositoryMessageFormat(string path, bool hasInnerException)

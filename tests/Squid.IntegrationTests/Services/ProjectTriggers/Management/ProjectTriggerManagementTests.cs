@@ -45,7 +45,8 @@ public class ProjectTriggerManagementTests() : TestBase("ProjectTriggerManagemen
 
         var types = (await Run<IMediator, GetProjectTriggerTypesResponse>(m => m.RequestAsync<GetProjectTriggerTypesRequest, GetProjectTriggerTypesResponse>(
             new GetProjectTriggerTypesRequest { ProjectId = _project }), RegisterCaller)).Data;
-        types.ShouldBe([Capability]);
+        types.Items.ShouldBe([Capability]);
+        types.TotalCount.ShouldBe(1);
     }
 
     [Fact]

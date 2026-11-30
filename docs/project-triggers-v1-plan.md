@@ -26,7 +26,7 @@
 
 ### 四个分支共用的调用契约
 
-`/api/project-triggers` 提供 `GET list/detail/history/types` 和 `POST create/update/enable/disable/delete`。所有接口均传 `projectId`，详情和历史按项目及 Space 校验归属。列表返回类型、动作、启停、描述、最近检查及结果和下次到期时间。分页从 1 开始，默认每页 20 条，上限 100 条。删除后可按原 ID 查历史。[项目触发器 Controller](../src/Squid.Api/Controllers/ProjectTriggerController.cs)
+项目触发器的 API 基址为 `/api/v2/project-triggers`。集合路径支持 `GET` 列表和 `POST` 创建，`/{triggerId}` 支持 `GET` 详情、`PUT` 更新和 `DELETE` 删除。`GET /types` 查询能力，`GET /{triggerId}/history` 查询历史，`POST /{triggerId}/enable` 和 `POST /{triggerId}/disable` 管理启停。所有接口均传 `projectId`，详情和历史按项目及 Space 校验归属。列表返回类型、动作、启停、描述、最近检查及结果和下次到期时间。分页从 1 开始，默认每页 20 条，上限 100 条。删除后可按原 ID 查历史。[项目触发器 Controller](../src/Squid.Api/Controllers/ProjectTriggerController.cs)
 
 | 接口或数据 | 公共输入和输出 |
 | --- | --- |
@@ -50,15 +50,15 @@
 
 ### 在公共分支上接入一个来源
 
-先用 `GET /api/project-triggers/types?projectId=17` 读取当前用户可访问项目的能力表。生产构建在首次接入具体来源前返回空的 `data` 数组。测试宿主注册 `Scheduled` 与 `DeployNewRelease` 的组合，示范如何沿真实管理、授权和部署路径接入。下面的 Channel 和环境字段属于这个测试处理器。[消息契约](../src/Squid.Message/Models/ProjectTriggers/ProjectTriggerDto.cs) · [测试来源](../tests/Squid.E2ETests/Infrastructure/ProjectTriggerE2EFixture.cs)
+先用 `GET /api/v2/project-triggers/types?projectId=17` 读取当前用户可访问项目的能力表。生产构建在首次接入具体来源前返回空的 `data.items` 数组。测试宿主注册 `Scheduled` 与 `DeployNewRelease` 的组合，示范如何沿真实管理、授权和部署路径接入。下面的 Channel 和环境字段属于这个测试处理器。[消息契约](../src/Squid.Message/Models/ProjectTriggers/ProjectTriggerDto.cs) · [测试来源](../tests/Squid.E2ETests/Infrastructure/ProjectTriggerE2EFixture.cs)
 
-在注册了示例处理器的 API 宿主上，`POST /api/project-triggers/create` 可使用以下请求体。仓库端到端用例通过 Mediator 提交同一命令。
+在注册了示例处理器的 API 宿主上，`POST /api/v2/project-triggers` 可使用以下请求体。仓库端到端用例通过 Mediator 提交同一命令。
 
 ```json
 {"projectId":17,"name":"Test 部署","triggerType":"Scheduled","actionType":"DeployNewRelease","configuration":{"schemaVersion":1,"channelId":4,"environmentId":9}}
 ```
 
-例如，创建成功时 `data` 为 `{"id":31,"revision":1,"executionUserId":8,"isDisabled":false,"isDeleted":false}`。更新是完整替换，需传 `projectId`、`triggerId`、`expectedRevision` 及新的 `name`、`triggerType`、`actionType`、`configuration`。要保留描述也须传 `description`，省略会清空它。启用、停用或删除只需前三个字段。修订号冲突时，`msg` 提示刷新后重试，调用方应先重新读取详情。`GET /api/project-triggers/history?projectId=17&triggerId=31` 返回 `data.count` 和 `data.items`。`ReleaseCreated` 可直接关联 `releaseId`，`Dispatched` 通过 `deploymentId` 和 `taskId` 追踪实际部署结果。[写入命令](../src/Squid.Message/Commands/ProjectTriggers/CreateProjectTriggerCommand.cs) · [查询](../src/Squid.Message/Requests/ProjectTriggers/GetProjectTriggerHistoryRequest.cs)
+例如，创建成功时 `data` 为 `{"id":31,"revision":1,"executionUserId":8,"isDisabled":false,"isDeleted":false}`。更新是完整替换，`triggerId` 放在路径中，请求体传 `projectId`、`expectedRevision` 及新的 `name`、`triggerType`、`actionType`、`configuration`。要保留描述也须传 `description`，省略会清空它。启用和停用只需在请求体传 `projectId` 和 `expectedRevision`，删除则通过查询参数传这两个字段。修订号冲突时，`msg` 提示刷新后重试，调用方应先重新读取详情。`GET /api/v2/project-triggers/31/history?projectId=17` 返回 `data.totalCount` 和 `data.items`。`ReleaseCreated` 可直接关联 `releaseId`，`Dispatched` 通过 `deploymentId` 和 `taskId` 追踪实际部署结果。[写入命令](../src/Squid.Message/Commands/ProjectTriggers/CreateProjectTriggerCommand.cs) · [查询](../src/Squid.Message/Requests/ProjectTriggers/GetProjectTriggerHistoryRequest.cs)
 
 1. 实现 `IProjectTriggerHandler`，声明一组已支持的类型与动作。`ValidateAsync` 解析带版本的配置并返回涉及的 Channel、来源和目的环境。`EvaluateAsync` 返回下一游标、检查摘要和零到多条包含稳定 `OccurrenceKey` 的事实。一个事实返回动作计划或可公开的跳过原因，配置与证据只存凭据引用。[处理器契约](../src/Squid.Core/Services/ProjectTriggers/ProjectTriggerContracts.cs)
 2. 事件发布者调用 `IProjectTriggerObserver.ObserveAsync`。需要轮询的分支另实现 `IProjectTriggerPollingSource`，为每个来源给出稳定的 `SourceKey`，在评估结果中给出下次 UTC 到期时间。扫描器每分钟唤醒，精确的日期、时区及停用后恢复规则由 Scheduled 分支实现。[观察入口](../src/Squid.Core/Services/ProjectTriggers/Runtime/ProjectTriggerObserver.cs) · [轮询入口](../src/Squid.Core/Services/ProjectTriggers/Runtime/ProjectTriggerDueScanner.cs)
