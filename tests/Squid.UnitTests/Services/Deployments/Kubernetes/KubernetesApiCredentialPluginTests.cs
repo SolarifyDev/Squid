@@ -82,6 +82,65 @@ public class KubernetesApiCredentialPluginTests
         KubernetesApiCredentialPlugin.AzureCloudNameVariable.ShouldBe("AZURE_CLOUD_NAME");
     }
 
+    public static IEnumerable<object[]> GoogleCells() => new[]
+    {
+        new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey(), false, Plugin },
+        new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey(tokenUri: "https://oauth2.europe-west3.rep.googleapis.com/token"), false, Plugin },
+        new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey(), true, null },
+        new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.Key("external"), false, null },
+        new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey().Replace("\"service_account\"", "\"external_account\""), false, null },
+        new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.Key("foreign-token-uri"), false, null },
+        new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.Key("universe"), false, null },
+        new object[] { "GoogleCloudAccount", """{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}""", false, null },
+        new object[] { "GoogleCloudAccount", """{"type":"impersonated_service_account","service_account_impersonation_url":"https://iamcredentials.googleapis.com/x"}""", false, null },
+        new object[] { "GoogleCloudAccount", "", false, null },
+        new object[] { "GoogleCloudAccount", null, false, null },
+        new object[] { "GoogleCloudAccount", "not json", false, null },
+        new object[] { "AzureServicePrincipal", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey(), false, null },
+        new object[] { "Token", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey(), false, null },
+        new object[] { null, KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey(), false, null }
+    };
+
+    [Theory]
+    [MemberData(nameof(GoogleCells))]
+    public void ForGoogle_NativeOnlyForAGoogleServiceAccountKey_OnAServerThatDoesNotTuneGcloud(string method, string jsonKey, bool gcloudConfigured, string expected)
+    {
+        KubernetesApiCredentialPlugin.ForGoogle(method, jsonKey, gcloudConfigured, Plugin).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void ForGoogle_NoPluginShipped_KeepsGcloud()
+    {
+        KubernetesApiCredentialPlugin.ForGoogle("GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey(), gcloudConnectionConfigured: false, pluginPath: null).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GcloudConnectionVariables_AreGcloudsOwn_AndPinned()
+    {
+        // gcloud reads these properties from the environment (CLOUDSDK_<SECTION>_<PROPERTY>); an operator who set one for the
+        // gcloud path keeps it. Renaming or dropping one would silently move that server off gcloud.
+        KubernetesApiCredentialPlugin.GcloudConnectionVariables.ShouldBe(new[] { "CLOUDSDK_API_ENDPOINT_OVERRIDES_CONTAINER", "CLOUDSDK_AUTH_TOKEN_HOST", "CLOUDSDK_CORE_UNIVERSE_DOMAIN", "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "CLOUDSDK_PROXY_TYPE", "CLOUDSDK_PROXY_ADDRESS", "CLOUDSDK_PROXY_PORT", "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE" });
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("CLOUDSDK_CONFIG", "/home/squid/.config/gcloud", false)]
+    [InlineData("CLOUDSDK_PYTHON", "python3", false)]
+    [InlineData("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", "", false)]
+    [InlineData("CLOUDSDK_API_ENDPOINT_OVERRIDES_CONTAINER", "https://container.private.googleapis.com/", true)]
+    [InlineData("CLOUDSDK_AUTH_TOKEN_HOST", "https://oauth2.p.googleapis.com/token", true)]
+    [InlineData("CLOUDSDK_CORE_UNIVERSE_DOMAIN", "s3nsapis.fr", true)]
+    [InlineData("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", "deployer@p.iam.gserviceaccount.com", true)]
+    [InlineData("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "/var/run/token", true)]
+    [InlineData("CLOUDSDK_PROXY_TYPE", "http", true)]
+    [InlineData("CLOUDSDK_PROXY_ADDRESS", "proxy.corp", true)]
+    [InlineData("CLOUDSDK_PROXY_PORT", "3128", true)]
+    [InlineData("CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE", "/etc/ssl/corp.pem", true)]
+    public void GcloudConnectionConfigured_OnlyWhenTheEnvironmentSetsOneOfThem(string variable, string value, bool expected)
+    {
+        KubernetesApiCredentialPlugin.GcloudConnectionConfigured(name => name == variable ? value : null).ShouldBe(expected);
+    }
+
     [Fact]
     public void BundledPath_IsWhereTheApiImageCopiesSquidCalamari()
     {

@@ -32,10 +32,14 @@ namespace Squid.WindowsTentacleE2ETests;
 [Collection(WindowsTentacleHostStateCollection.Name)]
 public sealed class TentacleScmFatalExitRecoveryE2ETests
 {
-    // One fatal->restart cycle = the host's graceful-stop wait + the production restart delay; the bound covers every restart the
-    // production policy grants plus a fixed margin for sc.exe latency, so a change to either production value moves the wait with it.
+    // The SCM repeats the LAST `sc failure` action for every failure beyond the configured list, so it keeps restarting a failing
+    // agent with no give-up limit. Two failures past the configured restart entries proves the repeat, not just the list.
+    private const int RequiredRecoveryActions = WindowsServiceHost.DefaultRestartCount + 2;
+
+    // One fatal->restart cycle = the host's graceful-stop wait + the production restart delay; the bound covers every required
+    // cycle plus a fixed margin for sc.exe latency, so a change to either production value moves the wait with it.
     private static readonly TimeSpan RestartCycle = new HostOptions().ShutdownTimeout + TimeSpan.FromMilliseconds(WindowsServiceHost.DefaultRestartDelayMs);
-    private static readonly TimeSpan RestartBound = RestartCycle * WindowsServiceHost.DefaultRestartCount + TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan RestartBound = RestartCycle * RequiredRecoveryActions + TimeSpan.FromSeconds(30);
     private static readonly TimeSpan NoRestartObservation = TimeSpan.FromSeconds(30);
 
     // "The X service terminated unexpectedly. It has done this N time(s). The following corrective action will be taken…" —
@@ -43,7 +47,7 @@ public sealed class TentacleScmFatalExitRecoveryE2ETests
     private const int ScmRecoveryActionEventId = 7031;
 
     [Fact]
-    public void FatalStartupError_ReportsNonZeroExit_AndScmRestartsService()
+    public void FatalStartupError_ReportsNonZeroExit_AndScmKeepsRestartingService()
     {
         if (!WindowsTentacleBinaryFixture.IsAvailable) return;
         if (!WindowsServiceFixture.IsAvailable) return;
@@ -62,11 +66,13 @@ public sealed class TentacleScmFatalExitRecoveryE2ETests
         RunSc("qfailureflag", ctx.ServiceName).stdout.ShouldContain("TRUE",
             customMessage: $"Failure-actions flag not set on '{ctx.ServiceName}': SCM would ignore a graceful non-zero stop. Check `sc qfailureflag {ctx.ServiceName}`.");
 
-        var observation = ObserveScmRecovery(ctx.ServiceName, installedAtUtc, RestartBound);
+        var observation = ObserveScmRecovery(ctx.ServiceName, installedAtUtc, RequiredRecoveryActions, RestartBound);
 
-        // A SECOND recovery event can only be logged after the SCM restarted the service and the restarted agent failed again.
-        observation.RecoveryActions.ShouldBeGreaterThanOrEqualTo(2,
-            customMessage: $"SCM did not restart '{ctx.ServiceName}' within {RestartBound.TotalSeconds}s after a fatal agent error: {observation.RecoveryActions} System-log event(s) {ScmRecoveryActionEventId} (corrective action) seen, need 2. " +
+        // Every recovery event after the first is logged only after the SCM restarted the service and the restarted agent failed again;
+        // more events than configured restart entries proves the SCM repeats the last action rather than giving up.
+        observation.RecoveryActions.ShouldBeGreaterThanOrEqualTo(RequiredRecoveryActions,
+            customMessage: $"SCM did not keep restarting '{ctx.ServiceName}' within {RestartBound.TotalSeconds}s after a fatal agent error: {observation.RecoveryActions} System-log event(s) {ScmRecoveryActionEventId} (corrective action) seen, need {RequiredRecoveryActions} " +
+                           $"(configured restart entries: {WindowsServiceHost.DefaultRestartCount}; fewer than that means no restart, exactly that means the SCM stopped repeating the last action). " +
                            $"Install exit: {installExit}. Last sc queryex: {observation.LastScOutput.ReplaceLineEndings(" ")}. Non-zero WIN32_EXIT_CODE while STOPPED seen: {observation.SawNonZeroExitCode}. " +
                            $"If the exit code was never non-zero the agent is not reporting failure to SCM (ServiceBase.ExitCode); " +
                            $"if it was, check `sc qfailure {ctx.ServiceName}` / `sc qfailureflag {ctx.ServiceName}` and `Get-WinEvent -FilterHashtable @{{LogName='System';Id={ScmRecoveryActionEventId}}}`.");
@@ -264,7 +270,7 @@ public sealed class TentacleScmFatalExitRecoveryE2ETests
 
     private sealed record RecoveryObservation(int RecoveryActions, bool SawNonZeroExitCode, string LastScOutput);
 
-    private static RecoveryObservation ObserveScmRecovery(string serviceName, DateTime sinceUtc, TimeSpan bound)
+    private static RecoveryObservation ObserveScmRecovery(string serviceName, DateTime sinceUtc, int required, TimeSpan bound)
     {
         var sawNonZero = false;
         var recoveries = 0;
@@ -279,7 +285,7 @@ public sealed class TentacleScmFatalExitRecoveryE2ETests
 
             recoveries = CountScmRecoveryActions(serviceName, sinceUtc);
 
-            if (recoveries >= 2) break;
+            if (recoveries >= required) break;
 
             Thread.Sleep(1_000);
         }

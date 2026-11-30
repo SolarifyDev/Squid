@@ -431,9 +431,9 @@ public sealed class WindowsServiceHostE2ETests
     // Test 12 — Restart-on-failure policy applied during install
     // (`sc qfailure` shows the configured actions).
     //
-    // WindowsServiceHost.Install runs `sc failure` after `sc create` to mirror
-    // systemd's "Restart=on-failure / RestartSec=10 / StartLimitBurst=3" trio.
-    // Operators on mixed Linux/Windows fleets see the SAME restart cadence.
+    // WindowsServiceHost.Install runs `sc failure` after `sc create` so the SCM
+    // restarts a failed agent every 10s, the same cadence as systemd's
+    // "Restart=on-failure / RestartSec=10" (but with no give-up limit).
     // A regression that drops `sc failure` would silently break that contract.
     // ========================================================================
 
