@@ -42,6 +42,7 @@ public class DevelopmentSwaggerE2ETests : IClassFixture<DevelopmentApiHostE2EFix
         var served = OpenApiHttp.Parse(await OpenApiHttp.ReadDocumentJsonAsync(_fixture, OpenApiDocuments.Full)).Document;
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Headers.ETag.ShouldBeNull();
         document.Paths.Keys.ShouldBe(served.Paths.Keys, ignoreOrder: true);
         document.Components.SecuritySchemes.Keys.ShouldBe([DevelopmentSwaggerUi.BearerDefinition]);
         document.SecurityRequirements.SelectMany(r => r.Keys).Select(s => s.Reference.Id).ShouldBe([DevelopmentSwaggerUi.BearerDefinition]);

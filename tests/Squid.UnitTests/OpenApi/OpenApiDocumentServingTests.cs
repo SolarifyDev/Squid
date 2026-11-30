@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.OpenApi.Models;
 using Squid.Api.OpenApi;
 using Swashbuckle.AspNetCore.Swagger;
-using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace Squid.UnitTests.OpenApi;
 
@@ -56,52 +55,6 @@ public class OpenApiDocumentServingTests
         second.ShouldBeSameAs(first);
         Encoding.UTF8.GetString(first.Json).ShouldNotContain("\n");
         provider.Verify(p => p.GetSwagger(OpenApiDocuments.Full, null, null), Times.Once);
-    }
-
-    [Fact]
-    public void XmlComments_MissingFiles_AreSkipped_AndTheGeneratorStillConfigures()
-    {
-        var empty = Directory.CreateTempSubdirectory("squid-openapi-xml-").FullName;
-        var options = new SwaggerGenOptions();
-
-        try
-        {
-            XmlCommentFiles.Present(empty).ShouldBeEmpty();
-            Should.NotThrow(() => XmlCommentFiles.IncludePresent(options, empty));
-            options.OperationFilterDescriptors.ShouldBeEmpty();
-        }
-        finally
-        {
-            Directory.Delete(empty, true);
-        }
-    }
-
-    [Fact]
-    public void XmlComments_PresentFiles_AreIncluded()
-    {
-        var directory = Directory.CreateTempSubdirectory("squid-openapi-xml-").FullName;
-        var options = new SwaggerGenOptions();
-
-        try
-        {
-            foreach (var name in XmlCommentFiles.AssemblyNames) File.WriteAllText(Path.Combine(directory, $"{name}.xml"), "<doc><members/></doc>");
-
-            XmlCommentFiles.Present(directory).Count.ShouldBe(XmlCommentFiles.AssemblyNames.Count);
-
-            XmlCommentFiles.IncludePresent(options, directory);
-
-            options.OperationFilterDescriptors.ShouldNotBeEmpty();
-        }
-        finally
-        {
-            Directory.Delete(directory, true);
-        }
-    }
-
-    [Fact]
-    public void XmlComments_AreShippedNextToTheApi()
-    {
-        XmlCommentFiles.Present(AppContext.BaseDirectory).Count.ShouldBe(XmlCommentFiles.AssemblyNames.Count, "GenerateDocumentationFile must stay on for Squid.Api and Squid.Message");
     }
 
     [Fact]

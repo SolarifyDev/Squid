@@ -6,21 +6,20 @@ using Swashbuckle.AspNetCore.SwaggerGen;
 namespace Squid.Api.OpenApi;
 
 /// <summary>
-/// <c>x-squid-permissions</c>: every permission the Mediator pipe demands of the message the action binds (its <c>[RequiresPermission]</c>
-/// attributes), each with its scope. Empty when the message demands none; absent when the action builds its message itself, since then the
-/// permissions cannot be read off the request.
+/// <c>x-squid-permissions</c>: every permission the Mediator pipe demands of the operation's message (its <c>[RequiresPermission]</c>
+/// attributes), each with its scope. Empty when the message demands none; absent when the message is unknown (<see cref="OperationMessages"/>).
 /// </summary>
-public sealed class PermissionsFilter : IOperationFilter
+public sealed class PermissionsFilter(OperationMessages messages) : IOperationFilter
 {
     public const string Extension = "x-squid-permissions";
 
     public void Apply(OpenApiOperation operation, OperationFilterContext context)
     {
-        if (context.ApiDescription.BoundMessageTypes().Count == 0) return;
+        if (messages.Resolve(context.ApiDescription) is not { } message) return;
 
         var permissions = new OpenApiArray();
 
-        permissions.AddRange(context.ApiDescription.RequiredPermissions().Select(Describe));
+        permissions.AddRange(message.RequiredPermissions.Select(Describe));
 
         operation.Extensions[Extension] = permissions;
     }

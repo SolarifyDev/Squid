@@ -68,6 +68,15 @@ public class OpenApiDocumentRouteE2ETests : IClassFixture<ApiHostE2EFixture<Open
     }
 
     [Fact]
+    public async Task EachDocument_HasItsOwnTag()
+    {
+        using var full = await _fixture.Client.SendAsync(Request(OpenApiHttp.DocumentPath(OpenApiDocuments.Full), Credential.Jwt));
+        using var canonical = await _fixture.Client.SendAsync(Request(OpenApiHttp.DocumentPath(OpenApiDocuments.Canonical), Credential.Jwt));
+
+        full.Headers.ETag!.ToString().ShouldNotBe(canonical.Headers.ETag!.ToString());
+    }
+
+    [Fact]
     public async Task IfNoneMatch_AnotherTag_AnswersTheDocument()
     {
         using var response = await _fixture.Client.SendAsync(OpenApiHttp.Get(OpenApiHttp.DocumentPath(OpenApiDocuments.Full), jwt: _fixture.Credentials.Jwt, ifNoneMatch: "\"stale\""));

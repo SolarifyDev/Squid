@@ -24,7 +24,8 @@ public static class OpenApiDocuments
         "Authenticate with a JWT (bearerAuth) or an API key in the X-API-KEY header (apiKeyAuth). " +
         "x-squid-route-role tells canonical operations (api/v2, the HTTP status is the envelope code) from legacy ones (handled errors answer HTTP 200, read the envelope code); " +
         "a legacy operation with a canonical successor is deprecated and names it in x-squid-successor. " +
-        "x-squid-permissions lists every permission the caller needs (absent when it cannot be derived from the bound request); " +
+        "x-squid-message names the Mediator message the operation sends, bound from the request or derived from the handler of its response type; " +
+        "x-squid-permissions lists every permission that message needs (absent when the message is unknown); " +
         "x-squid-space says whether the operation works inside a space, sent in the X-Space-Id header; " +
         "x-squid-paged marks lists paged with skip and take. Integer enums name their members in x-enum-varnames.";
 

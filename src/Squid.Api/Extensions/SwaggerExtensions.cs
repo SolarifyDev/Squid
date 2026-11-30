@@ -7,6 +7,8 @@ public static class SwaggerExtensions
     public static void AddCustomSwagger(this IServiceCollection services)
     {
         services.AddSingleton<OpenApiDocumentCache>();
+        services.AddSingleton(_ => MediatorMessageCatalog.FromHandlers(typeof(SquidModule).Assembly));
+        services.AddSingleton<OperationMessages>();
         services.AddSwaggerGen(c =>
         {
             foreach (var name in OpenApiDocuments.Names) c.SwaggerDoc(name, OpenApiDocuments.Info(name));
@@ -19,13 +21,13 @@ public static class SwaggerExtensions
             c.OperationFilter<OperationIdFilter>();
             c.OperationFilter<RouteRoleFilter>();
             c.OperationFilter<SecurityRequirementFilter>();
+            c.OperationFilter<MessageFilter>();
             c.OperationFilter<PermissionsFilter>();
             c.OperationFilter<SpaceScopeFilter>();
             c.OperationFilter<PagingOperationFilter>();
             c.OperationFilter<ErrorResponsesFilter>();
             c.SchemaFilter<PagingSchemaFilter>();
             c.SchemaFilter<EnumNamesSchemaFilter>();
-            XmlCommentFiles.IncludePresent(c, AppContext.BaseDirectory);
         });
     }
 }

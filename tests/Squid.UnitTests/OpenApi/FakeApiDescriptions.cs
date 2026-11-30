@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.OpenApi.Models;
+using Squid.Api.OpenApi;
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
@@ -33,6 +34,15 @@ public static class FakeApiDescriptions
 
         return new ApiDescription { ActionDescriptor = descriptor, HttpMethod = method, RelativePath = path };
     }
+
+    public static ApiDescription Returning(this ApiDescription description, Type response)
+    {
+        description.SupportedResponseTypes.Add(new ApiResponseType { StatusCode = 200, Type = response });
+
+        return description;
+    }
+
+    public static OperationMessages Messages(params (Type Message, Type Response)[] handled) => new(new MediatorMessageCatalog(handled));
 
     public static OperationFilterContext Context(ApiDescription description) => new(description, Generator(), new SchemaRepository(), description.Action()?.MethodInfo);
 
@@ -79,5 +89,13 @@ public sealed class UnguardedMessage : ICommand
 }
 
 public sealed class PagedMessage : PagedRequest, IRequest
+{
+}
+
+public sealed class WidgetResponse : IResponse
+{
+}
+
+public sealed class SharedResponse : IResponse
 {
 }

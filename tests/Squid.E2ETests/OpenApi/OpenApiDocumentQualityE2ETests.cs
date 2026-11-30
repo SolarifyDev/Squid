@@ -37,6 +37,20 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
 
     private static readonly string[] EmptyBody200 = ["POST api/releases/update-variables"];
 
+    // Bound actions whose 200 response type the map cannot name a message for: shared by several handlers, or answered by a handler without a response type.
+    private static readonly string[] BoundButNotDerivable =
+    [
+        "POST api/deployment-accounts/test: bound TestDeploymentAccountCommand, derived none", "POST api/deployment-accounts/{accountId}/test: bound TestSavedDeploymentAccountCommand, derived none",
+        "POST api/machines/register/kubernetes-agent: bound RegisterKubernetesAgentCommand, derived none", "POST api/machines/register/kubernetes-api: bound RegisterKubernetesApiCommand, derived none",
+        "POST api/machines/register/openclaw: bound RegisterOpenClawCommand, derived none", "POST api/machines/register/ssh: bound RegisterSshCommand, derived none",
+        "POST api/machines/register/tentacle-polling: bound RegisterTentaclePollingCommand, derived none", "POST api/machines/register/tentacle-listening: bound RegisterTentacleListeningCommand, derived none",
+        "POST api/machines/test-connection/kubernetes-api: bound TestKubernetesApiConnectionCommand, derived none", "POST api/machines/{machineId}/test-connection/draft: bound TestMachineConnectionDraftCommand, derived none",
+        "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none", "POST api/releases/delete: bound DeleteReleaseCommand, derived none"
+    ];
+
+    // Actions that bind no message and whose 200 response type no single handler produces (shared TestConnectionResponse) or that send no Mediator message at all.
+    private static readonly string[] WithoutKnownMessage = ["POST api/machines/{machineId}/test-connection", "GET api/server-configuration", "GET api/setup/status"];
+
     private readonly ApiHostE2EFixture<OpenApiDocumentQualityE2ETests> _fixture;
 
     public OpenApiDocumentQualityE2ETests(ApiHostE2EFixture<OpenApiDocumentQualityE2ETests> fixture)
@@ -124,7 +138,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     }
 
     [Fact]
-    public async Task Permissions_AreTheBoundMessagesAttributes_ForAProgrammaticSample()
+    public async Task Permissions_AreTheOperationMessagesAttributes_ForAProgrammaticSample()
     {
         var document = await ReadAsync(OpenApiDocuments.Full);
         var sample = PermissionSample().ToList();
@@ -134,18 +148,35 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         foreach (var endpoint in sample)
         {
             var operation = OperationOf(document, endpoint);
-            var messages = BoundMessages(endpoint);
+            var message = MessageOf(endpoint);
 
-            if (messages.Count == 0)
+            if (message == null)
             {
                 operation.Extensions.ShouldNotContainKey(PermissionsFilter.Extension, KeyOf(endpoint));
                 continue;
             }
 
-            var expected = messages.SelectMany(m => m.GetCustomAttributes<RequiresPermissionAttribute>(true)).Select(a => a.Permission.ToString()).Distinct().ToList();
+            var expected = message.GetCustomAttributes<RequiresPermissionAttribute>(true).Select(a => a.Permission.ToString()).Distinct().ToList();
 
             PermissionNames(operation).ShouldBe(expected, ignoreOrder: false, customMessage: KeyOf(endpoint));
+            ((OpenApiString)((OpenApiObject)operation.Extensions[MessageFilter.Extension])["name"]).Value.ShouldBe(message.Name, KeyOf(endpoint));
         }
+    }
+
+    [Fact]
+    public void HandlerMap_DerivesExactlyTheBoundMessage_ForEveryActionThatBindsOne()
+    {
+        var mismatches = _fixture.ControllerEndpoints().Where(e => BoundMessages(e).Count == 1).Where(e => DerivedMessage(e) != BoundMessages(e)[0]).Select(e => $"{KeyOf(e)}: bound {BoundMessages(e)[0].Name}, derived {DerivedMessage(e)?.Name ?? "none"}").ToList();
+
+        mismatches.ShouldBe(BoundButNotDerivable, ignoreOrder: true, customMessage: "the response-type → message map must agree with the bound message wherever it names one; the not-derivable list may only shrink");
+    }
+
+    [Fact]
+    public void OperationsWithoutAKnownMessage_AreExactlyThePinnedOnes()
+    {
+        var unknown = _fixture.ControllerEndpoints().Where(e => MessageOf(e) == null).Select(KeyOf).ToList();
+
+        unknown.ShouldBe(WithoutKnownMessage, ignoreOrder: true, customMessage: "an action whose message is neither bound nor the only producer of its 200 response type; the list may only shrink");
     }
 
     [Fact]
@@ -153,15 +184,26 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     {
         var document = await ReadAsync(OpenApiDocuments.Full);
 
-        foreach (var endpoint in _fixture.ControllerEndpoints().Where(e => BoundMessages(e).Count > 0))
+        foreach (var endpoint in _fixture.ControllerEndpoints().Where(e => MessageOf(e) != null))
         {
             var operation = OperationOf(document, endpoint);
-            var scoped = BoundMessages(endpoint).Any(m => typeof(ISpaceScoped).IsAssignableFrom(m));
+            var scoped = typeof(ISpaceScoped).IsAssignableFrom(MessageOf(endpoint));
             var space = (OpenApiObject)operation.Extensions[SpaceScopeFilter.Extension];
 
             ((OpenApiBoolean)space["scoped"]).Value.ShouldBe(scoped, KeyOf(endpoint));
             operation.Parameters.Any(p => p.In == ParameterLocation.Header && p.Name == SpaceScopeFilter.HeaderName).ShouldBe(scoped, KeyOf(endpoint));
         }
+    }
+
+    [Theory]
+    [InlineData(OpenApiDocuments.Full)]
+    [InlineData(OpenApiDocuments.Canonical)]
+    public async Task Descriptions_AreOnlyTheGeneratedOnes_NeverSourceComments(string documentName)
+    {
+        var document = await ReadAsync(documentName);
+        var allowed = new HashSet<string> { SpaceScopeFilter.HeaderDescription, PagingSchema.SkipDescription, PagingSchema.TakeDescription };
+
+        Descriptions(document).Where(d => !string.IsNullOrEmpty(d) && !allowed.Contains(d)).Distinct().ShouldBeEmpty("operation, parameter and schema descriptions are generated; source XML comments are not published");
     }
 
     [Fact]
@@ -218,8 +260,8 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     }
 
     [Theory]
-    [InlineData(OpenApiDocuments.Full, 850_000)]
-    [InlineData(OpenApiDocuments.Canonical, 20_000)]
+    [InlineData(OpenApiDocuments.Full, 510_000)]
+    [InlineData(OpenApiDocuments.Canonical, 14_000)]
     public async Task Document_StaysWithinItsSizeBudget(string documentName, int budgetBytes)
     {
         var json = await OpenApiHttp.ReadDocumentJsonAsync(_fixture, documentName);
@@ -249,6 +291,15 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
 
     private static bool IsCanonical(Endpoint endpoint) => endpoint.Metadata.GetMetadata<CanonicalRouteMetadata>() != null;
 
+    private Type MessageOf(Endpoint endpoint) => BoundMessages(endpoint).Count switch
+    {
+        1 => BoundMessages(endpoint)[0],
+        0 => DerivedMessage(endpoint),
+        _ => null
+    };
+
+    private Type DerivedMessage(Endpoint endpoint) => _fixture.Services.GetRequiredService<MediatorMessageCatalog>().MessageProducing(DescriptionOf(endpoint).OkResponseType());
+
     private static IReadOnlyList<Type> BoundMessages(Endpoint endpoint) => endpoint.Metadata.GetMetadata<ControllerActionDescriptor>().Parameters.Select(p => p.ParameterType).Where(t => typeof(IMessage).IsAssignableFrom(t)).Distinct().ToList();
 
     private ApiDescription DescriptionOf(Endpoint endpoint) => _fixture.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items.SelectMany(g => g.Items).Single(d => d.ActionDescriptor.Id == endpoint.Metadata.GetMetadata<ControllerActionDescriptor>().Id);
@@ -262,6 +313,16 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     private static IEnumerable<(string Key, OpenApiOperation Operation)> Operations(OpenApiDocument document) => document.Paths.SelectMany(p => p.Value.Operations.Select(o => ($"{o.Key.ToString().ToUpperInvariant()} {p.Key.TrimStart('/')}", o.Value)));
 
     private OpenApiOperation OperationOf(OpenApiDocument document, Endpoint endpoint) => Operations(document).Single(o => o.Key == KeyOf(endpoint)).Operation;
+
+    private static IEnumerable<string> Descriptions(OpenApiDocument document)
+    {
+        var operations = Operations(document).Select(o => o.Operation).ToList();
+        var schemas = document.Components.Schemas.Values.Concat(operations.SelectMany(o => o.Parameters).Select(p => p.Schema)).Where(s => s != null).SelectMany(SchemaTree);
+
+        return operations.SelectMany(o => new[] { o.Summary, o.Description }.Concat(o.Parameters.Select(p => p.Description)).Concat(o.RequestBody == null ? [] : [o.RequestBody.Description])).Concat(schemas.Select(s => s.Description));
+    }
+
+    private static IEnumerable<OpenApiSchema> SchemaTree(OpenApiSchema schema) => new[] { schema }.Concat(schema.Properties.Values.Where(p => p.Reference == null).SelectMany(SchemaTree));
 
     private static OpenApiSchema TakeSchema(OpenApiDocument document, OpenApiOperation operation, Type message) => operation.Parameters.SingleOrDefault(p => string.Equals(p.Name, nameof(PagedRequest.Take), StringComparison.OrdinalIgnoreCase))?.Schema ?? document.Components.Schemas[OpenApiSchemaIds.For(message)].Properties["take"];
 

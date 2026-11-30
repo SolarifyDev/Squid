@@ -1,11 +1,8 @@
-using System.Reflection;
 using Mediator.Net.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Squid.Api.Routing;
-using Squid.Message.Attributes;
-using Squid.Message.Enums;
 
 namespace Squid.Api.OpenApi;
 
@@ -29,6 +26,6 @@ public static class ApiDescriptionExtensions
     /// <summary>The Mediator messages the action binds from the request (body, query or route); empty when the action builds its message itself.</summary>
     public static IReadOnlyList<Type> BoundMessageTypes(this ApiDescription description) => description.ActionDescriptor.Parameters.Select(p => p.ParameterType).Where(t => typeof(IMessage).IsAssignableFrom(t)).Distinct().ToList();
 
-    /// <summary>Every permission the Mediator pipe demands of the bound messages, in declaration order.</summary>
-    public static IReadOnlyList<Permission> RequiredPermissions(this ApiDescription description) => description.BoundMessageTypes().SelectMany(t => t.GetCustomAttributes<RequiresPermissionAttribute>(true)).Select(a => a.Permission).Distinct().ToList();
+    /// <summary>The type the action declares for its 200 response; null when it declares none or an empty body.</summary>
+    public static Type OkResponseType(this ApiDescription description) => description.SupportedResponseTypes.FirstOrDefault(r => r.StatusCode == StatusCodes.Status200OK)?.Type is { } type && type != typeof(void) ? type : null;
 }

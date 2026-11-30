@@ -18,7 +18,7 @@ public class OpenApiFiltersTests
     [InlineData(typeof(UnguardedMessage), new string[0])]
     public void Permissions_AreTheBoundMessagesAttributes_WithTheirScope(Type message, string[] expected)
     {
-        var operation = Apply(new PermissionsFilter(), FakeApiDescriptions.Of("GET", "api/widgets", message));
+        var operation = Apply(new PermissionsFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("GET", "api/widgets", message));
 
         ((OpenApiArray)operation.Extensions[PermissionsFilter.Extension]).Cast<OpenApiObject>().Select(p => $"{((OpenApiString)p["name"]).Value}:{((OpenApiString)p["scope"]).Value}").ShouldBe(expected);
     }
@@ -26,7 +26,7 @@ public class OpenApiFiltersTests
     [Fact]
     public void Permissions_AreAbsent_WhenTheActionBindsNoMessage()
     {
-        Apply(new PermissionsFilter(), FakeApiDescriptions.Of("GET", "api/widgets")).Extensions.ShouldNotContainKey(PermissionsFilter.Extension);
+        Apply(new PermissionsFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("GET", "api/widgets")).Extensions.ShouldNotContainKey(PermissionsFilter.Extension);
     }
 
     [Theory]
@@ -35,7 +35,7 @@ public class OpenApiFiltersTests
     [InlineData(typeof(UnguardedMessage), false, false)]
     public void Space_IsScopedWhenTheMessageIs_AndTheHeaderIsRequiredOnlyForASpaceOnlyPermission(Type message, bool scoped, bool required)
     {
-        var operation = Apply(new SpaceScopeFilter(), FakeApiDescriptions.Of("GET", "api/widgets", message));
+        var operation = Apply(new SpaceScopeFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("GET", "api/widgets", message));
         var space = (OpenApiObject)operation.Extensions[SpaceScopeFilter.Extension];
         var header = operation.Parameters.SingleOrDefault(p => p.Name == SpaceScopeFilter.HeaderName);
 
@@ -52,10 +52,50 @@ public class OpenApiFiltersTests
     [Fact]
     public void Space_IsAbsent_WhenTheActionBindsNoMessage()
     {
-        var operation = Apply(new SpaceScopeFilter(), FakeApiDescriptions.Of("GET", "api/widgets"));
+        var operation = Apply(new SpaceScopeFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("GET", "api/widgets"));
 
         operation.Extensions.ShouldNotContainKey(SpaceScopeFilter.Extension);
         operation.Parameters.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Message_IsTheBoundOne_OrTheOneWhoseHandlerProducesTheDeclaredResponse()
+    {
+        var messages = FakeApiDescriptions.Messages((typeof(SpaceOnlyMessage), typeof(WidgetResponse)), (typeof(PagedMessage), typeof(SharedResponse)), (typeof(UnguardedMessage), typeof(SharedResponse)));
+
+        messages.Resolve(FakeApiDescriptions.Of("GET", "api/widgets", typeof(SystemOnlyScopedMessage)).Returning(typeof(WidgetResponse))).ShouldBe(new OperationMessage(typeof(SystemOnlyScopedMessage), false));
+        messages.Resolve(FakeApiDescriptions.Of("GET", "api/widgets/{id}").Returning(typeof(WidgetResponse))).ShouldBe(new OperationMessage(typeof(SpaceOnlyMessage), true));
+        messages.Resolve(FakeApiDescriptions.Of("GET", "api/widgets/{id}").Returning(typeof(SharedResponse))).ShouldBeNull();
+        messages.Resolve(FakeApiDescriptions.Of("GET", "api/widgets/{id}").Returning(typeof(PagedResponseNobodyProduces))).ShouldBeNull();
+        messages.Resolve(FakeApiDescriptions.Of("GET", "api/widgets/{id}")).ShouldBeNull();
+    }
+
+    [Fact]
+    public void DerivedMessage_GivesPermissionsSpaceAndTheMessageName_MarkedAsFromTheHandler()
+    {
+        var messages = FakeApiDescriptions.Messages((typeof(SpaceOnlyMessage), typeof(WidgetResponse)));
+        var description = FakeApiDescriptions.Of("GET", "api/widgets/{id}").Returning(typeof(WidgetResponse));
+        var operation = FakeApiDescriptions.Operation();
+        var context = FakeApiDescriptions.Context(description);
+
+        foreach (var filter in new IOperationFilter[] { new MessageFilter(messages), new PermissionsFilter(messages), new SpaceScopeFilter(messages) }) filter.Apply(operation, context);
+
+        var message = (OpenApiObject)operation.Extensions[MessageFilter.Extension];
+
+        ((OpenApiString)message["name"]).Value.ShouldBe(nameof(SpaceOnlyMessage));
+        ((OpenApiString)message["source"]).Value.ShouldBe(OperationMessage.HandlerSource);
+        ((OpenApiArray)operation.Extensions[PermissionsFilter.Extension]).Count.ShouldBe(2);
+        operation.Parameters.Single().Required.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Catalog_ReadsTheResponseOfEveryRequestAndCommandHandler_AndSkipsHandlersWithoutOne()
+    {
+        var catalog = MediatorMessageCatalog.FromHandlers(typeof(OpenApiFiltersTests).Assembly);
+
+        catalog.MessageProducing(typeof(WidgetResponse)).ShouldBe(typeof(SpaceOnlyMessage));
+        catalog.MessageProducing(typeof(SharedResponse)).ShouldBe(typeof(UnguardedMessage));
+        catalog.MessageProducing(typeof(PagedResponseNobodyProduces)).ShouldBeNull();
     }
 
     [Fact]
@@ -187,5 +227,24 @@ public class OpenApiFiltersTests
         filter.Apply(operation, FakeApiDescriptions.Context(description));
 
         return operation;
+    }
+
+    private sealed class PagedResponseNobodyProduces
+    {
+    }
+
+    private sealed class WidgetRequestHandler : Mediator.Net.Contracts.IRequestHandler<SpaceOnlyMessage, WidgetResponse>
+    {
+        public Task<WidgetResponse> Handle(Mediator.Net.Context.IReceiveContext<SpaceOnlyMessage> context, CancellationToken cancellationToken) => Task.FromResult(new WidgetResponse());
+    }
+
+    private sealed class SharedCommandHandler : Mediator.Net.Contracts.ICommandHandler<UnguardedMessage, SharedResponse>
+    {
+        public Task<SharedResponse> Handle(Mediator.Net.Context.IReceiveContext<UnguardedMessage> context, CancellationToken cancellationToken) => Task.FromResult(new SharedResponse());
+    }
+
+    private sealed class ResponselessCommandHandler : Mediator.Net.Contracts.ICommandHandler<UnguardedMessage>
+    {
+        public Task Handle(Mediator.Net.Context.IReceiveContext<UnguardedMessage> context, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }
