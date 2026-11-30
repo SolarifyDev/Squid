@@ -26,12 +26,15 @@ public class RollbackDeploymentCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
 
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
 
+    [ResourceScope(ResourceKind.Environment)]
     public int EnvironmentId { get; set; }
 
     /// <summary>Optional explicit rollback target. Null = auto-resolve the
     /// previous successful release for the environment.</summary>
+    [ResourceScope(ResourceKind.Release)]
     public int? ReleaseId { get; set; }
 
     public string Name { get; set; }

@@ -11,6 +11,7 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Settings.SelfCert;
 using Squid.Core.Settings.System;
+using Squid.IntegrationTests.Helpers;
 
 namespace Squid.IntegrationTests.Base;
 
@@ -87,8 +88,20 @@ public partial class TestBase
 
         var isolatedConnectionString = GetIsolatedConnectionString(configuration);
 
+        TestDatabaseNames.SweepLeftoversOnce(isolatedConnectionString);
+
         new DbUpRunner(isolatedConnectionString).Run();
         ShouldRunDbUpDatabases[_databaseName] = true;
+
+        DropAtProcessExit(isolatedConnectionString);
+    }
+
+    /// <summary>The database is unique to this test process, so nothing reuses it after the process ends; drop it then (best effort, the sweep catches what is left).</summary>
+    private void DropAtProcessExit(string connectionString)
+    {
+        var databaseName = _databaseName;
+
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => TestDatabaseNames.DropQuietly(connectionString, databaseName);
     }
 
     private void ClearDatabaseRecords()

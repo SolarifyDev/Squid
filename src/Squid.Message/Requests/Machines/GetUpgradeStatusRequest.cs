@@ -48,6 +48,7 @@ public class GetUpgradeStatusRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
 
+    [ResourceScope(ResourceKind.Machine)]
     public int MachineId { get; set; }
 }
 

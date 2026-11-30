@@ -5,6 +5,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.BuiltInPackages;
 
 [RequiresPermission(Permission.FeedView)]
+[SpaceLevelResource("feeds and packages are space-level infrastructure")]
 public class GetBuiltInRepositoryRetentionRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

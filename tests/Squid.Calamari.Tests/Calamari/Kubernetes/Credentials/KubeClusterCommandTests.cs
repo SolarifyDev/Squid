@@ -89,11 +89,11 @@ public class KubeClusterCommandTests : IDisposable
 
     [Theory]
     [InlineData(false, "DIAGNOSIS: Squid's azure-aks plugin could not get the cluster's kubeconfig: --kubeconfig is required.")]
-    [InlineData(true, "DIAGNOSIS: Squid's gcp-gke plugin could not get the cluster's kubeconfig: Unknown credential provider 'gcp-gke'. Known providers: azure-aks.")]
+    [InlineData(true, "DIAGNOSIS: Squid's oci-oke plugin could not get the cluster's kubeconfig: Unknown credential provider 'oci-oke'. Known providers: azure-aks, gcp-gke.")]
     public async Task MalformedArguments_AreRefusedBeforeCallingAzure(bool withKubeconfig, string expected)
     {
         var azure = new FakeAws();
-        var args = withKubeconfig ? Args.Select(a => a == "--provider=azure-aks" ? "--provider=gcp-gke" : a).ToArray() : AksClusterProviderTests.ClusterArgs;
+        var args = withKubeconfig ? Args.Select(a => a == "--provider=azure-aks" ? "--provider=oci-oke" : a).ToArray() : AksClusterProviderTests.ClusterArgs;
 
         var run = await ClusterAsync(azure, args);
 

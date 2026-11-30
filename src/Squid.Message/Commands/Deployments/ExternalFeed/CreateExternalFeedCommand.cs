@@ -7,6 +7,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedEdit)]
+[SpaceLevelResource("feeds and packages are space-level infrastructure")]
 public class CreateExternalFeedCommand : ICommand, ISpaceScoped
 {
     public string FeedType { get; set; }

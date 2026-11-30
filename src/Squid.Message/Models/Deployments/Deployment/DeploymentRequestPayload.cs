@@ -1,12 +1,16 @@
 using System.Text.Json.Serialization;
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
 
 namespace Squid.Message.Models.Deployments.Deployment;
 
 public class DeploymentRequestPayload
 {
+    [ResourceScope(ResourceKind.Release)]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
     public int ReleaseId { get; set; }
 
+    [ResourceScope(ResourceKind.Environment)]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
     public int EnvironmentId { get; set; }
 
@@ -26,9 +30,11 @@ public class DeploymentRequestPayload
 
     public Dictionary<string, string> FormValues { get; set; } = new();
 
+    [ResourceScopeExempt("deployment targets inside the deployment's environment; the planner only picks machines of that environment")]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
     public List<int> SpecificMachineIds { get; set; } = new();
 
+    [ResourceScopeExempt("deployment targets inside the deployment's environment; the planner only picks machines of that environment")]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
     public List<int> ExcludedMachineIds { get; set; } = new();
 

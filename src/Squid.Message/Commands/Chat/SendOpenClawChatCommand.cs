@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Chat;
 
 [RequiresPermission(Permission.MachineEdit)]
+[SpaceLevelResource("sends a chat to the space's OpenClaw agents")]
 public class SendOpenClawChatCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

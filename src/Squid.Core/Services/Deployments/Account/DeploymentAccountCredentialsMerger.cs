@@ -42,7 +42,7 @@ public static class DeploymentAccountCredentialsMerger
 
             if (property == null) continue;
 
-            var value = ReadString(sent.Value);
+            var value = CredentialFieldTrimming.Normalize(property, ReadString(sent.Value));
 
             if (IsSecret(property) && string.IsNullOrEmpty(value)) continue;
 

@@ -30,7 +30,7 @@ public sealed class KubeClusterCliCommandHandler : ICommandHandler
 
     public CommandDescriptor Descriptor { get; } = new(
         "kube-cluster",
-        "kube-cluster  --provider=<name> --kubeconfig=<path> [provider options]   (azure-aks: --authority-host=<url> --tenant-id=<id> --client-id=<id> --login=spn|workloadidentity --resource-manager=<url> --subscription-id=<id> --resource-group=<name> --cluster-name=<name> --exec-command=<squid-calamari>)",
+        "kube-cluster  --provider=<name> --kubeconfig=<path> [provider options]   (azure-aks: --authority-host=<url> --tenant-id=<id> --client-id=<id> --login=spn|workloadidentity --resource-manager=<url> --subscription-id=<id> --resource-group=<name> --cluster-name=<name> --exec-command=<squid-calamari>; gcp-gke: --container-api=<url> --project=<id> --location=<zone or region> --cluster-name=<name> [--internal-ip] --exec-command=<squid-calamari>)",
         "Write a cloud cluster's kubeconfig, its user signing in through kube-credential. Secrets are read from the credential file, never from arguments.");
 
     public async Task<int> ExecuteAsync(string[] args, CancellationToken ct)

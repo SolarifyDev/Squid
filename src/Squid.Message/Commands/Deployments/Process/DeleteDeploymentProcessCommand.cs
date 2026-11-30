@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.Process;
 public class DeleteDeploymentProcessCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.DeploymentProcess)]
     public int Id { get; set; }
 }
 

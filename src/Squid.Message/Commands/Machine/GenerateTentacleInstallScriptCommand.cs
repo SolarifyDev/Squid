@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
+[SpaceLevelResource("generates an install script; the agent's environments are checked when it registers")]
 public class GenerateTentacleInstallScriptCommand : ICommand, ISpaceScoped
 {
     // Target machine metadata

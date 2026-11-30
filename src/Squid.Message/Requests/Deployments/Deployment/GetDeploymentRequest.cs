@@ -10,6 +10,7 @@ namespace Squid.Message.Requests.Deployments.Deployment;
 public class GetDeploymentRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Deployment)]
     public int Id { get; set; }
 
     public bool? Verbose { get; set; }

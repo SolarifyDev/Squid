@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.ProjectGroup;
 public class DeleteProjectGroupsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.ProjectGroup)]
     public List<int> Ids { get; set; }
 }
 

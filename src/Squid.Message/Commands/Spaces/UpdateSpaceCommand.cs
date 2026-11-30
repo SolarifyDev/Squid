@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Spaces;
 
 [RequiresPermission(Permission.SpaceEdit)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class UpdateSpaceCommand : ICommand
 {
     public int Id { get; set; }

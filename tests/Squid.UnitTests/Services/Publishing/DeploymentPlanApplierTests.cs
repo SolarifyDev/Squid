@@ -1,4 +1,6 @@
 using System.Linq;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Process.Step;
@@ -8,7 +10,9 @@ using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Project;
+using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.Project;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Models.Publishing;
 using ChannelEntity = Squid.Core.Persistence.Entities.Deployments.Channel;
@@ -32,6 +36,7 @@ public class DeploymentPlanApplierTests
     private readonly Mock<IDeploymentStepPropertyDataProvider> _stepProperties = new();
     private readonly Mock<IReleaseDataProvider> _releaseData = new();
     private readonly Mock<IChannelDataProvider> _channels = new();
+    private readonly Mock<IResourceScopeGuard> _scopeGuard = new();
     private readonly List<CreateProjectCommand> _createdProjects = new();
     private readonly List<CreateDeploymentStepCommand> _createdSteps = new();
     private readonly List<(CreateDeploymentStepCommand Command, int Order)> _insertedSteps = new();
@@ -64,7 +69,7 @@ public class DeploymentPlanApplierTests
             .ReturnsAsync(() => _upsertChanges);
     }
 
-    private DeploymentPlanApplier Applier() => new(_projects.Object, _projectData.Object, _published.Object, _steps.Object, _stepData.Object, _stepProperties.Object, _releaseData.Object, _channels.Object);
+    private DeploymentPlanApplier Applier() => new(_projects.Object, _projectData.Object, _published.Object, _steps.Object, _stepData.Object, _stepProperties.Object, _releaseData.Object, _channels.Object, _scopeGuard.Object);
 
     private static ProjectEntity NewProject(string json) => new() { Id = ProjectId, SpaceId = SpaceId, DeploymentProcessId = ProcessId, Json = json };
 
@@ -286,6 +291,30 @@ public class DeploymentPlanApplierTests
         var ex = await Should.ThrowAsync<PublishProjectNameConflictException>(() => Applier().ApplyAsync(Application(Plan()), CancellationToken.None));
 
         ex.Name.ShouldBe("Acme.Web");
+        _projects.Verify(p => p.CreateProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExistingProject_IsCheckedAgainstTheCallersScopeInTheTargetEnvironment_BeforeAnyWrite()
+    {
+        ProjectExistsWithMarker("old");
+        _scopeGuard.Setup(g => g.Ensure(It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new PermissionDeniedException(Permission.ProcessEdit, "out of scope"));
+
+        await Should.ThrowAsync<PermissionDeniedException>(() => Applier().ApplyAsync(Application(Plan()), CancellationToken.None));
+
+        _scopeGuard.Verify(g => g.Ensure(It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Single() == new ResourceScopeTarget(ProjectId, 0, EnvironmentId))), Times.Once);
+        _steps.VerifyNoOtherCalls();
+        _published.Verify(p => p.UpsertEnvironmentVariableAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task NewProject_TheDefaultProjectGroupIsChecked_BeforeTheProjectIsCreated()
+    {
+        _scopeGuard.Setup(g => g.Ensure(It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new PermissionDeniedException(Permission.ProjectCreate, "out of scope"));
+
+        await Should.ThrowAsync<PermissionDeniedException>(() => Applier().ApplyAsync(Application(Plan()), CancellationToken.None));
+
+        _scopeGuard.Verify(g => g.Ensure(It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Single() == new ResourceScopeTarget(null, 11, EnvironmentId))), Times.Once);
         _projects.Verify(p => p.CreateProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

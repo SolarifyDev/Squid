@@ -49,6 +49,7 @@ namespace Squid.Message.Requests.Machines;
 /// generator rather than replacing it.</para>
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class GetTentacleDownloadsRequest : IRequest
 {
     /// <summary>
