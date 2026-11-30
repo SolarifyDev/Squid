@@ -368,6 +368,9 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
             var variableSet1 = await builder.CreateVariableSetAsync(VariableSetOwnerType.Project, project1.Id);
             var variableSet2 = await builder.CreateVariableSetAsync(VariableSetOwnerType.Project, project2.Id);
             var librarySet = await builder.CreateVariableSetAsync(VariableSetOwnerType.LibraryVariableSet, 0);
+
+            // Linked to its library record as a created library set is: an orphan would be repaired (written) by the first list read, so two reads would differ.
+            await builder.UpdateVariableSetOwnerAsync(librarySet, (await builder.CreateLibraryVariableSetAsync(librarySet.Id)).Id);
             var machineS = await builder.CreateMachineAsync(staging.Id, "Machine S");
             var machineP = await builder.CreateMachineAsync(production.Id, "Machine P");
             var interruption2 = await AddAsync(db, new DeploymentInterruption { ServerTaskId = task2P, DeploymentId = deployment2P.Id, InterruptionType = InterruptionType.ManualIntervention, StepName = "Approve", ActionName = "Approve", SpaceId = 1 });
