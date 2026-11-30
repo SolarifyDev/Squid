@@ -35,6 +35,53 @@ public class KubernetesApiCredentialPluginTests
         KubernetesApiCredentialPlugin.ForAws(method, "us-east-1", pluginPath: null).ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("AzureServicePrincipal", "AzureCloud", false, Plugin)]
+    [InlineData("AzureOidc", "AzureCloud", false, Plugin)]
+    [InlineData("AzureServicePrincipal", "AzureChinaCloud", false, Plugin)]
+    [InlineData("AzureOidc", "AzureChinaCloud", false, Plugin)]
+    [InlineData("AzureServicePrincipal", "AzureUSGovernment", false, Plugin)]
+    [InlineData("AzureOidc", "AzureUSGovernment", false, Plugin)]
+    [InlineData("AzureServicePrincipal", "AzureCloud", true, null)]
+    [InlineData("AzureOidc", "AzureCloud", true, null)]
+    [InlineData("AzureServicePrincipal", "AzureGermanCloud", false, null)]
+    [InlineData("AzureOidc", "MyAzureStack", false, null)]
+    [InlineData("AzureServicePrincipal", "azurecloud", false, null)]
+    [InlineData("AzureServicePrincipal", null, false, null)]
+    [InlineData("AmazonWebServicesAccount", "AzureCloud", false, null)]
+    [InlineData("GoogleCloudAccount", "AzureCloud", false, null)]
+    [InlineData("Token", "AzureCloud", false, null)]
+    [InlineData(null, "AzureCloud", false, null)]
+    public void ForAzure_NativeOnlyForAzureAccounts_InACloudItSignsIn_WithoutAdminCredentials(string method, string cloud, bool admin, string expected)
+    {
+        KubernetesApiCredentialPlugin.ForAzure(method, cloud, admin, Plugin).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("AzureServicePrincipal")]
+    [InlineData("AzureOidc")]
+    public void ForAzure_NoPluginShipped_KeepsTheAzureCli(string method)
+    {
+        KubernetesApiCredentialPlugin.ForAzure(method, "AzureCloud", useAdminCredentials: false, pluginPath: null).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(null, "AzureCloud")]
+    [InlineData("", "AzureCloud")]
+    [InlineData("AzureChinaCloud", "AzureChinaCloud")]
+    [InlineData("AzureGermanCloud", "AzureGermanCloud")]
+    public void AzureCloudName_IsAzureCloudNameVariable_ElseTheGlobalCloud(string variable, string expected)
+    {
+        KubernetesApiCredentialPlugin.AzureCloudName(name => name == "AZURE_CLOUD_NAME" ? variable : "unrelated").ShouldBe(expected);
+    }
+
+    [Fact]
+    public void AzureCloudNameVariable_IsTheAzureCliOverrideOfAzCloudSet()
+    {
+        // The Azure CLI reads [cloud] name from AZURE_CLOUD_NAME; renaming this would stop honouring an operator's setting.
+        KubernetesApiCredentialPlugin.AzureCloudNameVariable.ShouldBe("AZURE_CLOUD_NAME");
+    }
+
     [Fact]
     public void BundledPath_IsWhereTheApiImageCopiesSquidCalamari()
     {
