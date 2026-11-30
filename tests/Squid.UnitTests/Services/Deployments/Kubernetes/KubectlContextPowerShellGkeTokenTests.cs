@@ -137,7 +137,7 @@ public class KubectlContextPowerShellGkeTokenTests
         run.Calls.ShouldNotContain(c => c.StartsWith("squid-calamari "));
     }
 
-    private static string[] GcloudCalls(KubectlContextScriptHarness run) => run.Calls.Where(c => c.StartsWith("gcloud ")).Select(c => Regex.Replace(c, @"\S*gcp-key-[0-9a-f]+\.json", "<keyfile>")).ToArray();
+    private static string[] GcloudCalls(KubectlContextScriptHarness run) => run.Calls.Where(c => c.StartsWith("gcloud ")).Select(c => Regex.Replace(c, @"[^\s=]*gcp-key-[0-9a-f]+\.json", "<keyfile>")).ToArray();
 
     // The gcloud calls KubectlContext.ps1 has always made: --project before the location, and both --zone and --region
     // when both are set (bash keeps only the region).
