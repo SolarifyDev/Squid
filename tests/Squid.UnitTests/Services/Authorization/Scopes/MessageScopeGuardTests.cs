@@ -8,7 +8,7 @@ namespace Squid.UnitTests.Services.Authorization.Scopes;
 /// <summary>
 /// Guards the declarations the authorization pipeline relies on. Every id of a resource that belongs to a space is declared with
 /// [ResourceScope], whether its kind also sits in projects and environments (a project, a release) or only in a space (an account, a feed, a
-/// lifecycle, a team): the pipeline evaluates the permission in that resource's space, so an undeclared id would let a caller reach another
+/// lifecycle, a team; machine policies excepted, see their exemption): the pipeline evaluates the permission in that resource's space, so an undeclared id would let a caller reach another
 /// space. [SpaceLevelResource] therefore means the message carries no such id at all (it creates, lists, or acts on the space or on global
 /// things). Adding a permissioned message fails here until it does one or the other (and a space-level one is added to the pinned list below).
 /// </summary>
@@ -25,17 +25,19 @@ public class MessageScopeGuardTests
     [
         "AutoMachineHealthCheckCommand", "ConfirmOctopusImportCommand", "ConnectOctopusImportCommand", "CreateCertificateCommand", "CreateDeploymentAccountCommand",
         "CreateEnvironmentCommand", "CreateExternalFeedCommand", "CreateLifeCycleCommand", "CreatePackageStoreCommand", "CreateProjectGroupCommand", "CreateSpaceCommand",
-        "CreateTargetTagCommand", "CreateTeamCommand", "CreateUserCommand", "CreateUserRoleCommand", "DeleteBuiltInPackageVersionCommand", "DeletePackageStoreCommand",
-        "DeleteSpaceCommand", "DeleteUserRoleCommand", "EnforceRetentionPolicyCommand", "ExtractOctopusImportCommand", "FetchOctopusImportHistoryCommand",
-        "GenerateKubernetesAgentInstallScriptCommand", "GenerateTentacleInstallScriptCommand", "GetBuiltInPackageVersionRequest", "GetBuiltInRepositoryRetentionRequest",
-        "GetBuiltInRepositorySummaryRequest", "GetCertificatesRequest", "GetConnectionStatusRequest", "GetDeploymentAccountsRequest", "GetEnvironmentsRequest",
-        "GetExternalFeedsRequest", "GetLatestKubernetesAgentVersionRequest", "GetLifecycleRequest", "GetMachinePoliciesRequest", "GetMachinesRequest",
-        "GetOctopusImportPreviewRequest", "GetOctopusImportProjectsRequest", "GetOctopusImportStatusRequest", "GetPackageStoreRequest", "GetProjectGroupsRequest",
-        "GetProjectSummariesRequest", "GetProjectsRequest", "GetRecipeRecommendationsRequest", "GetSpaceManagersRequest", "GetSpaceRequest", "GetSpacesRequest",
-        "GetTargetTagsRequest", "GetTeamMembersRequest", "GetTeamRequest", "GetTeamRolesRequest", "GetTeamsRequest", "GetTentacleDownloadsRequest", "GetUserRoleRequest",
-        "GetUserRolesRequest", "GetUsersRequest", "ListBuiltInPackageVersionsRequest", "ListBuiltInPackagesRequest", "ListOctopusImportSessionsRequest",
-        "ListOctopusServerProjectsRequest", "ListPackageStoreProvidersRequest", "ListPackageStoresRequest", "PreviewBuiltInRepositoryRetentionRequest",
-        "ProbeOctopusServerCommand", "PushBuiltInPackageCommand", "RotateBootstrapApiKeyCommand", "SelectOctopusImportProjectsCommand", "SendOpenClawChatCommand",
+        "CreateTargetTagCommand", "CreateTeamCommand", "CreateUserCommand", "CreateUserRoleCommand", "DeleteBuiltInPackageVersionCommand", "DeleteMachinePolicyCommand",
+        "DeletePackageStoreCommand", "DeleteSpaceCommand", "DeleteUserRoleCommand", "EnforceRetentionPolicyCommand", "ExtractOctopusImportCommand",
+        "FetchOctopusImportHistoryCommand", "GenerateKubernetesAgentInstallScriptCommand", "GenerateTentacleInstallScriptCommand", "GetBuiltInPackageVersionRequest",
+        "GetBuiltInRepositoryRetentionRequest", "GetBuiltInRepositorySummaryRequest", "GetCertificatesRequest", "GetConnectionStatusRequest",
+        "GetDeploymentAccountsRequest", "GetEnvironmentsRequest", "GetExternalFeedsRequest", "GetLatestKubernetesAgentVersionRequest", "GetLifecycleRequest",
+        "GetMachinePoliciesRequest", "GetMachinePolicyRequest", "GetMachinesRequest", "GetOctopusImportPreviewRequest", "GetOctopusImportProjectsRequest",
+        "GetOctopusImportStatusRequest", "GetPackageStoreRequest", "GetProjectGroupsRequest", "GetProjectSummariesRequest", "GetProjectsRequest",
+        "GetRecipeRecommendationsRequest", "GetSpaceManagersRequest", "GetSpaceRequest", "GetSpacesRequest", "GetTargetTagsRequest", "GetTeamMembersRequest",
+        "GetTeamRequest", "GetTeamRolesRequest", "GetTeamsRequest", "GetTentacleDownloadsRequest", "GetUserRoleRequest", "GetUserRolesRequest", "GetUsersRequest",
+        "ListBuiltInPackageVersionsRequest", "ListBuiltInPackagesRequest", "ListOctopusImportSessionsRequest", "ListOctopusServerProjectsRequest",
+        "ListPackageStoreProvidersRequest", "ListPackageStoresRequest", "PreviewBuiltInRepositoryRetentionRequest", "ProbeOctopusServerCommand",
+        "PushBuiltInPackageCommand", "RegisterKubernetesAgentCommand", "RegisterTentacleListeningCommand", "RegisterTentaclePollingCommand",
+        "RotateBootstrapApiKeyCommand", "SaveMachinePolicyCommand", "SelectOctopusImportProjectsCommand", "SendOpenClawChatCommand",
         "SetBuiltInRepositoryRetentionCommand", "SetDefaultPackageStoreCommand", "TestDeploymentAccountCommand", "TestPackageStoreCommand",
         "TestPackageStoreSettingsCommand", "UpdatePackageStoreCommand", "UpdateSpaceCommand", "UpdateUserRoleCommand", "UpdateUserStatusCommand",
         "UploadOctopusImportCommand", "ValidateOctopusImportCommand"

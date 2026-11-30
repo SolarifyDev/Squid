@@ -39,7 +39,7 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
     [ResourceScope(ResourceKind.Environment)]
     public List<int> EnvironmentIds { get; set; }
 
-    [ResourceScope(ResourceKind.MachinePolicy)]
+    [ResourceScopeExempt("machine policies have been listed to, and assigned from, every space; narrowing them needs a data migration decision")]
     public int? MachinePolicyId { get; set; }
 
     // ── KubernetesApi endpoint ──────────────────────────────────────────

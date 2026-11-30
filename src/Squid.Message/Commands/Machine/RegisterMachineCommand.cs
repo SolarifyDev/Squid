@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
+[SpaceLevelResource("names its environments by name; the registration service checks them against the caller's scope as it resolves them, before anything is written")]
 public class RegisterKubernetesAgentCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
 {
     public string MachineName { get; set; }
@@ -20,7 +21,7 @@ public class RegisterKubernetesAgentCommand : ICommand, ISpaceScoped, IMachinePo
     public string ReleaseName { get; set; }
     public string HelmNamespace { get; set; }
     public string ChartRef { get; set; }
-    [ResourceScope(ResourceKind.MachinePolicy)]
+    [ResourceScopeExempt("machine policies have been listed to, and assigned from, every space; narrowing them needs a data migration decision")]
     public int? MachinePolicyId { get; set; }
 }
 

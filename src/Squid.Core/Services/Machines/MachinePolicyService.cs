@@ -12,9 +12,6 @@ public interface IMachinePolicyService : IScopedDependency
 {
     Task<GetMachinePoliciesResponse> GetAllAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>The policies of the space plus the ones every space shares (the default policy, and any stored without a space); every policy when no space is named.</summary>
-    Task<GetMachinePoliciesResponse> GetVisibleInSpaceAsync(int? spaceId, CancellationToken cancellationToken = default);
-
     Task<GetMachinePolicyResponse> GetByIdAsync(GetMachinePolicyRequest request, CancellationToken cancellationToken = default);
 
     Task<SaveMachinePolicyResponse> SaveAsync(SaveMachinePolicyCommand command, CancellationToken cancellationToken = default);
@@ -34,18 +31,6 @@ public class MachinePolicyService(IMachinePolicyDataProvider dataProvider, IMach
     {
         var policies = await dataProvider.GetAllAsync(cancellationToken).ConfigureAwait(false);
 
-        return ToResponse(policies);
-    }
-
-    public async Task<GetMachinePoliciesResponse> GetVisibleInSpaceAsync(int? spaceId, CancellationToken cancellationToken = default)
-    {
-        var policies = spaceId.HasValue ? await dataProvider.GetVisibleInSpaceAsync(spaceId.Value, cancellationToken).ConfigureAwait(false) : await dataProvider.GetAllAsync(cancellationToken).ConfigureAwait(false);
-
-        return ToResponse(policies);
-    }
-
-    private static GetMachinePoliciesResponse ToResponse(List<MachinePolicy> policies)
-    {
         return new GetMachinePoliciesResponse
         {
             Data = new GetMachinePoliciesResponseData
@@ -82,7 +67,7 @@ public class MachinePolicyService(IMachinePolicyDataProvider dataProvider, IMach
             return new SaveMachinePolicyResponse { Data = ToDto(existing) };
         }
 
-        var entity = new MachinePolicy { SpaceId = dto.SpaceId, IsDefault = dto.IsDefault };
+        var entity = new MachinePolicy();
 
         ApplyDto(entity, dto);
         await dataProvider.AddAsync(entity, cancellationToken).ConfigureAwait(false);
@@ -141,11 +126,12 @@ public class MachinePolicyService(IMachinePolicyDataProvider dataProvider, IMach
         };
     }
 
-    // A policy keeps the space and default flag it was created with: they decide which spaces may reach it.
     internal static void ApplyDto(MachinePolicy entity, MachinePolicyDto dto)
     {
+        entity.SpaceId = dto.SpaceId;
         entity.Name = dto.Name;
         entity.Description = dto.Description;
+        entity.IsDefault = dto.IsDefault;
         entity.MachineHealthCheckPolicy = Serialize(dto.MachineHealthCheckPolicy);
         entity.MachineConnectivityPolicy = Serialize(dto.MachineConnectivityPolicy);
         entity.MachineCleanupPolicy = Serialize(dto.MachineCleanupPolicy);

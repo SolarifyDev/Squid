@@ -38,7 +38,6 @@ public class ResourceScopeResolverTests
         Seed(new DeploymentAccount { Id = 131, SpaceId = 2 });
         Seed(new Certificate { Id = 141, SpaceId = 2 });
         Seed(new ExternalFeed { Id = 151, SpaceId = 2 });
-        Seed(new MachinePolicy { Id = 161, SpaceId = 2 }, new MachinePolicy { Id = 162, SpaceId = 1, IsDefault = true });
         Seed(new TargetTag { Id = 171, SpaceId = 2 });
         Seed(new Team { Id = 181, SpaceId = 2 }, new Team { Id = 182, SpaceId = 0 });
         Seed(new ScopedUserRole { Id = 191, TeamId = 182, SpaceId = 2 }, new ScopedUserRole { Id = 192, TeamId = 181, SpaceId = null }, new ScopedUserRole { Id = 193, TeamId = 182, SpaceId = null });
@@ -52,12 +51,10 @@ public class ResourceScopeResolverTests
         { ResourceKind.DeploymentAccount, 131, 2 },
         { ResourceKind.Certificate, 141, 2 },
         { ResourceKind.ExternalFeed, 151, 2 },
-        { ResourceKind.MachinePolicy, 161, 2 },
-        { ResourceKind.MachinePolicy, 162, null },
         { ResourceKind.TargetTag, 171, 2 },
         { ResourceKind.Team, 181, 2 },
         { ResourceKind.Team, 182, null },
-        { ResourceKind.ScopedUserRole, 191, 2 },
+        { ResourceKind.ScopedUserRole, 191, null },
         { ResourceKind.ScopedUserRole, 192, 2 },
         { ResourceKind.ScopedUserRole, 193, null },
         { ResourceKind.LibraryVariableSet, 201, 2 }

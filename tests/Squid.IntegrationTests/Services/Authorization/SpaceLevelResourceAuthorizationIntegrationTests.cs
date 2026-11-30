@@ -36,8 +36,8 @@ using Squid.Message.Requests.TargetTag;
 namespace Squid.IntegrationTests.Services.Authorization;
 
 /// <summary>
-/// Resources that belong to a space but sit in no project or environment (lifecycles, accounts, certificates, feeds, machine policies,
-/// target tags, teams, role assignments, library variable sets), through the REAL mediator pipeline on REAL Postgres with spaces 1 and 2.
+/// Resources that belong to a space but sit in no project or environment (lifecycles, accounts, certificates, feeds, target tags, teams,
+/// role assignments, library variable sets; machine policies stay shared by every space), through the REAL mediator pipeline on REAL Postgres with spaces 1 and 2.
 /// The HTTP client factory is replaced by a recording one, so a feed search can be shown to make no upstream call when refused. Callers
 /// hold every permission except AdministerSystem through one role: SpaceOne in space 1, SpaceTwo in space 2, BothSpaces in both; plus a
 /// system administrator and the internal (job) caller.
@@ -48,7 +48,7 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
 
     public enum Outcome { Authorized, NotFound, Denied }
 
-    private sealed record Space(int Id, int Lifecycle, int Account, int Certificate, int Feed, int Policy, int Tag, int Team, int Assignment, int LibrarySet, int LibraryVariableSet, int Group, int Project, int Environment);
+    private sealed record Space(int Id, int Lifecycle, int Account, int Certificate, int Feed, int Policy, int Tag, int Team, int Assignment, int LibrarySet, int LibraryVariableSet, int Group, int Project, int Environment, int Machine = 0);
 
     private sealed record World(Space One, Space Two, int DefaultPolicy, int SharedTeam);
 
@@ -67,8 +67,6 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
         ["read feed (search upstream)"] = (m, s, named) => m.RequestAsync<SearchFeedPackagesRequest, SearchFeedPackagesResponse>(new SearchFeedPackagesRequest { SpaceId = named, FeedId = s.Feed, Query = "pkg" }),
         ["read feed (versions upstream)"] = (m, s, named) => m.RequestAsync<SearchFeedPackageVersionsRequest, SearchFeedPackageVersionsResponse>(new SearchFeedPackageVersionsRequest { SpaceId = named, FeedId = s.Feed, PackageId = "pkg" }),
         ["write feed"] = (m, s, named) => m.SendAsync<DeleteExternalFeedsCommand, DeleteExternalFeedsResponse>(new DeleteExternalFeedsCommand { SpaceId = named, Ids = [s.Feed] }),
-        ["read machine policy"] = (m, s, named) => m.RequestAsync<GetMachinePolicyRequest, GetMachinePolicyResponse>(new GetMachinePolicyRequest { SpaceId = named, Id = s.Policy }),
-        ["write machine policy"] = (m, s, named) => m.SendAsync<DeleteMachinePolicyCommand, DeleteMachinePolicyResponse>(new DeleteMachinePolicyCommand { SpaceId = named, Id = s.Policy }),
         ["write target tag"] = (m, s, named) => m.SendAsync<DeleteTargetTagsCommand, DeleteTargetTagsResponse>(new DeleteTargetTagsCommand { SpaceId = named, Ids = [s.Tag] }),
         ["write team"] = (m, s, named) => m.SendAsync<AddTeamMemberCommand, AddTeamMemberResponse>(new AddTeamMemberCommand { SpaceId = named, TeamId = s.Team, UserId = 7399 }),
         ["write role assignment"] = (m, s, named) => m.SendAsync<RemoveRoleFromTeamCommand, RemoveRoleFromTeamResponse>(new RemoveRoleFromTeamCommand { SpaceId = named, TeamId = s.Team, ScopedUserRoleId = s.Assignment }),
@@ -126,14 +124,43 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
         (await OutcomeAsync(Caller.SpaceOne, m => ById[caseName](m, missing, 1))).ShouldBe(Outcome.Authorized, customMessage: $"{caseName}: missing id");
     }
 
-    /// <summary>Resources every space shares stay reachable from every space, as before: the default machine policy and a space-0 team.</summary>
+    /// <summary>A team every space shares (space 0) stays reachable from every space, as before.</summary>
     [Fact]
-    public async Task SharedResources_StayReachableFromEverySpace()
+    public async Task SharedTeam_StaysReachableFromEverySpace()
     {
         var w = await SeedAsync();
 
-        (await OutcomeAsync(Caller.SpaceTwo, m => m.RequestAsync<GetMachinePolicyRequest, GetMachinePolicyResponse>(new GetMachinePolicyRequest { SpaceId = 2, Id = w.DefaultPolicy }))).ShouldBe(Outcome.Authorized, customMessage: "default policy from space 2");
         (await OutcomeAsync(Caller.SpaceTwo, m => m.SendAsync<AddTeamMemberCommand, AddTeamMemberResponse>(new AddTeamMemberCommand { SpaceId = 2, TeamId = w.SharedTeam, UserId = 7399 }))).ShouldBe(Outcome.Authorized, customMessage: "space-0 team from space 2");
+    }
+
+    /// <summary>
+    /// A team may hold a role in another space than its own (the team settings page offers every space). Such an assignment belongs to its
+    /// team, so it is managed where the team is: naming the team's space, or the space the role grants in by a caller holding both.
+    /// </summary>
+    [Theory]
+    [InlineData(Caller.SpaceOne, 1)]
+    [InlineData(Caller.BothSpaces, 2)]
+    public async Task RoleAssignmentGrantingInAnotherSpace_IsManagedWithItsTeam(Caller caller, int named)
+    {
+        var w = await SeedAsync();
+        var crossSpaceAssignment = await AssignAsync(w.One.Team, 2);
+
+        (await OutcomeAsync(caller, m => m.SendAsync<UpdateRoleScopeCommand, UpdateRoleScopeResponse>(new UpdateRoleScopeCommand { SpaceId = named, TeamId = w.One.Team, ScopedUserRoleId = crossSpaceAssignment }))).ShouldBe(Outcome.Authorized, customMessage: "scope the assignment");
+        (await OutcomeAsync(caller, m => m.SendAsync<RemoveRoleFromTeamCommand, RemoveRoleFromTeamResponse>(new RemoveRoleFromTeamCommand { SpaceId = named, TeamId = w.One.Team, ScopedUserRoleId = crossSpaceAssignment }))).ShouldBe(Outcome.Authorized, customMessage: "remove the assignment");
+    }
+
+    private async Task<int> AssignAsync(int teamId, int grantSpaceId)
+    {
+        var id = 0;
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var role = await AddAsync(db, new UserRole { Name = $"cross-space-{Guid.NewGuid():N}", IsBuiltIn = false });
+
+            id = (await AddAsync(db, new ScopedUserRole { TeamId = teamId, UserRoleId = role.Id, SpaceId = grantSpaceId })).Id;
+        });
+
+        return id;
     }
 
     // A create or update naming space 1 that references a space-only resource of space 2.
@@ -141,8 +168,7 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
     {
         ["project of space 1 on a space-2 lifecycle"] = (m, w) => m.SendAsync<CreateProjectCommand, CreateProjectResponse>(new CreateProjectCommand { Project = new CreateOrUpdateProjectModel { SpaceId = 1, Name = "cross", ProjectGroupId = w.One.Group, LifecycleId = w.Two.Lifecycle } }),
         ["project of space 1 including a space-2 library variable set"] = (m, w) => m.SendAsync<CreateProjectCommand, CreateProjectResponse>(new CreateProjectCommand { Project = new CreateOrUpdateProjectModel { SpaceId = 1, Name = "cross", ProjectGroupId = w.One.Group, LifecycleId = w.One.Lifecycle, IncludedLibraryVariableSetIds = [w.Two.LibraryVariableSet] } }),
-        ["space-1 team given a space-2 role assignment to remove"] = (m, w) => m.SendAsync<RemoveRoleFromTeamCommand, RemoveRoleFromTeamResponse>(new RemoveRoleFromTeamCommand { SpaceId = 1, TeamId = w.One.Team, ScopedUserRoleId = w.Two.Assignment }),
-        ["space-1 policy saved with a space-2 update account"] = (m, w) => m.SendAsync<SaveMachinePolicyCommand, SaveMachinePolicyResponse>(new SaveMachinePolicyCommand { MachinePolicy = new() { Id = w.One.Policy, SpaceId = 1, Name = "p", MachineUpdatePolicy = new() { TentacleUpdateAccountId = w.Two.Account } } })
+        ["space-1 team given a space-2 role assignment to remove"] = (m, w) => m.SendAsync<RemoveRoleFromTeamCommand, RemoveRoleFromTeamResponse>(new RemoveRoleFromTeamCommand { SpaceId = 1, TeamId = w.One.Team, ScopedUserRoleId = w.Two.Assignment })
     };
 
     public static TheoryData<string, Caller> NestedForeignCases()
@@ -178,20 +204,22 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
         summary.Data.Environments.Select(e => e.Id).ShouldBe([w.One.Environment]);
     }
 
-    /// <summary>The policy list of a space shows its own policies and the shared default, no longer another space's policies.</summary>
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task MachinePolicies_ListTheSpacesOwnAndTheSharedDefault(int spaceId)
+    /// <summary>
+    /// Machine policies keep today's behaviour: every space lists every space's policies, and a machine of space 2 can be saved with a
+    /// non-default policy that lives in space 1 (installs with several spaces may already hold such assignments).
+    /// </summary>
+    [Fact]
+    public async Task MachinePolicies_StayListedToAndAssignableFromEverySpace()
     {
         var w = await SeedAsync();
-        var own = spaceId == 1 ? w.One : w.Two;
-        var other = spaceId == 1 ? w.Two : w.One;
 
-        var list = await AsAsync(spaceId == 1 ? Caller.SpaceOne : Caller.SpaceTwo, m => m.RequestAsync<GetMachinePoliciesRequest, GetMachinePoliciesResponse>(new GetMachinePoliciesRequest { SpaceId = spaceId }));
+        var list = await AsAsync(Caller.SpaceTwo, m => m.RequestAsync<GetMachinePoliciesRequest, GetMachinePoliciesResponse>(new GetMachinePoliciesRequest { SpaceId = 2 }));
+        var policy = await AsAsync(Caller.SpaceTwo, m => m.RequestAsync<GetMachinePolicyRequest, GetMachinePolicyResponse>(new GetMachinePolicyRequest { SpaceId = 2, Id = w.One.Policy }));
+        await AsAsync(Caller.SpaceTwo, m => m.SendAsync<UpdateMachineCommand, UpdateMachineResponse>(new UpdateMachineCommand { SpaceId = 2, MachineId = w.Two.Machine, MachinePolicyId = w.One.Policy }));
 
-        list.Data.MachinePolicies.Select(p => p.Id).ShouldBe([w.DefaultPolicy, own.Policy], ignoreOrder: true);
-        list.Data.MachinePolicies.Select(p => p.Id).ShouldNotContain(other.Policy);
+        list.Data.MachinePolicies.Select(p => p.Id).ShouldBe([w.One.Policy, w.Two.Policy, w.DefaultPolicy], ignoreOrder: true);
+        policy.Data.Id.ShouldBe(w.One.Policy);
+        (await Run<SquidDbContext, int?>(async db => (await db.Set<Machine>().AsNoTracking().SingleAsync(x => x.Id == w.Two.Machine)).MachinePolicyId)).ShouldBe(w.One.Policy);
     }
 
     /// <summary>
@@ -331,16 +359,17 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
             var assignedRole = await AddAsync(db, new UserRole { Name = $"Assigned role {spaceId}", IsBuiltIn = false });
             var assignment = await AddAsync(db, new ScopedUserRole { TeamId = team.Id, UserRoleId = assignedRole.Id, SpaceId = spaceId });
             var librarySet = await builder.CreateVariableSetAsync(VariableSetOwnerType.LibraryVariableSet, 0);
+            var machine = await builder.CreateMachineAsync(environment.Id, $"Machine {spaceId}");
             var libraryVariableSet = await AddAsync(db, new LibraryVariableSet { Name = $"Library {spaceId}", VariableSetId = librarySet.Id, ContentType = "Variables", Json = string.Empty, SpaceId = spaceId, CreatedDate = now, LastModifiedDate = now });
 
             librarySet.OwnerId = libraryVariableSet.Id;
 
-            foreach (var row in new object[] { lifecycle, group, environment, project, librarySet }) db.Entry(row).Property("SpaceId").CurrentValue = spaceId;
+            foreach (var row in new object[] { lifecycle, group, environment, project, librarySet, machine }) db.Entry(row).Property("SpaceId").CurrentValue = spaceId;
             foreach (var channel in db.Set<Channel>().Where(c => c.ProjectId == project.Id)) channel.SpaceId = spaceId;
 
             await db.SaveChangesAsync();
 
-            space = new Space(spaceId, lifecycle.Id, account.Id, certificate.Id, feed.Id, policy.Id, tag.Id, team.Id, assignment.Id, librarySet.Id, libraryVariableSet.Id, group.Id, project.Id, environment.Id);
+            space = new Space(spaceId, lifecycle.Id, account.Id, certificate.Id, feed.Id, policy.Id, tag.Id, team.Id, assignment.Id, librarySet.Id, libraryVariableSet.Id, group.Id, project.Id, environment.Id, machine.Id);
         });
 
         return space;

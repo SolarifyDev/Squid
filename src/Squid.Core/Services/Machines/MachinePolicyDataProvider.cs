@@ -7,8 +7,6 @@ public interface IMachinePolicyDataProvider : IScopedDependency
 {
     Task<List<MachinePolicy>> GetAllAsync(CancellationToken cancellationToken = default);
 
-    Task<List<MachinePolicy>> GetVisibleInSpaceAsync(int spaceId, CancellationToken cancellationToken = default);
-
     Task<MachinePolicy> GetByIdAsync(int id, CancellationToken cancellationToken = default);
 
     Task<MachinePolicy> GetDefaultAsync(CancellationToken cancellationToken = default);
@@ -25,12 +23,6 @@ public class MachinePolicyDataProvider(IUnitOfWork unitOfWork, IRepository repos
     public async Task<List<MachinePolicy>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         return await repository.GetAllAsync<MachinePolicy>(cancellationToken).ConfigureAwait(false);
-    }
-
-    // The space's own policies, the default every space's machines use, and any policy saved without a space.
-    public async Task<List<MachinePolicy>> GetVisibleInSpaceAsync(int spaceId, CancellationToken cancellationToken = default)
-    {
-        return await repository.QueryNoTracking<MachinePolicy>(p => p.SpaceId == spaceId || p.SpaceId <= 0 || p.IsDefault).OrderBy(p => p.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<MachinePolicy> GetByIdAsync(int id, CancellationToken cancellationToken = default)

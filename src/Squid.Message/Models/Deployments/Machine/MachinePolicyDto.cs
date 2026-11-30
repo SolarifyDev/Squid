@@ -5,7 +5,6 @@ namespace Squid.Message.Models.Deployments.Machine;
 
 public class MachinePolicyDto
 {
-    [ResourceScope(ResourceKind.MachinePolicy)]
     public int Id { get; set; }
 
     public int SpaceId { get; set; }
@@ -78,7 +77,7 @@ public class MachineUpdatePolicyDto
 
     public AgentUpdateBehavior KubernetesAgentUpdateBehavior { get; set; }
 
-    [ResourceScope(ResourceKind.DeploymentAccount)]
+    [ResourceScopeExempt("a machine policy is shared by every space, so the account it updates agents with is read from whichever space edits it")]
     public int? TentacleUpdateAccountId { get; set; }
 }
 
