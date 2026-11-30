@@ -15,6 +15,7 @@ using Serilog.Core;
 using Serilog.Events;
 using Squid.Api.Controllers;
 using Squid.Api.Filters;
+using Squid.Api.Routing;
 using Squid.Core.Middlewares.Logging;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.ProjectTriggers.Management;
@@ -31,17 +32,36 @@ public class ProjectTriggerApiContractTests
     public void RoutesRequireAuthenticationAndExposeAllManagementOperations()
     {
         var controller = typeof(ProjectTriggerController);
-        controller.GetCustomAttribute<AuthorizeAttribute>().ShouldNotBeNull();
-        controller.GetCustomAttribute<RouteAttribute>().Template.ShouldBe("api/project-triggers");
-        var routes = controller.GetMethods().SelectMany(method => method.GetCustomAttributes<HttpMethodAttribute>())
-            .Select(route => $"{route.HttpMethods.Single()} {route.Template}").OrderBy(x => x).ToArray();
 
-        routes.ShouldBe(["GET detail", "GET history", "GET list", "GET types", "POST create", "POST delete", "POST disable", "POST enable", "POST update"]);
+        controller.GetCustomAttribute<AuthorizeAttribute>().ShouldNotBeNull();
+        var canonical = controller.GetCustomAttribute<CanonicalRoutesAttribute>();
+        canonical.ShouldNotBeNull();
+        CanonicalRouteConvention.CanonicalBase(controller.GetCustomAttribute<RouteAttribute>().Template, canonical.Resource)
+            .ShouldBe("api/v2/project-triggers");
+        controller.GetMethods().SelectMany(method => method.GetCustomAttributes<HttpMethodAttribute>()).ShouldBeEmpty();
+
+        var routes = controller.GetMethods()
+            .SelectMany(method => method.GetCustomAttributes<CanonicalRouteAttribute>())
+            .Select(route => $"{route.HttpMethod} /{route.Template}")
+            .ToArray();
+
+        routes.ShouldBe(
+        [
+            "GET /",
+            "GET /{triggerId:int}",
+            "GET /{triggerId:int}/history",
+            "GET /types",
+            "POST /",
+            "PUT /{triggerId:int}",
+            "POST /{triggerId:int}/enable",
+            "POST /{triggerId:int}/disable",
+            "DELETE /{triggerId:int}"
+        ], ignoreOrder: true);
     }
 
     [Theory]
-    [InlineData("/api/project-triggers/create", false)]
-    [InlineData("/api/project-triggers/create", true)]
+    [InlineData("/api/v2/project-triggers", false)]
+    [InlineData("/api/v2/project-triggers", true)]
     [InlineData("/api/channels/create", false)]
     [InlineData("/api/channels/create", true)]
     public void UnexpectedErrorsUseTheRepositoryMessageFormat(string path, bool hasInnerException)
@@ -63,9 +83,14 @@ public class ProjectTriggerApiContractTests
     [InlineData("missing", HttpStatusCode.NotFound)]
     [InlineData("stale revision", HttpStatusCode.Conflict)]
     [InlineData("space membership", HttpStatusCode.Forbidden)]
-    public void TriggerErrorsHaveStableResponseCodes(string problem, HttpStatusCode expected)
+    public void CanonicalTriggerErrorsReturnTheExpectedHttpStatusAndResponseCode(string problem, HttpStatusCode expected)
     {
-        var context = new ExceptionContext(new ActionContext(new DefaultHttpContext(), new RouteData(), new ActionDescriptor()), [])
+        var http = new DefaultHttpContext();
+        var metadata = new EndpointMetadataCollection(new CanonicalRouteMetadata(nameof(ProjectTriggerController)));
+        http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, metadata, nameof(ProjectTriggerController)));
+
+        var actionContext = new ActionContext(http, new RouteData(), new ActionDescriptor());
+        var context = new ExceptionContext(actionContext, [])
         {
             Exception = problem switch
             {
@@ -78,8 +103,12 @@ public class ProjectTriggerApiContractTests
 
         new GlobalExceptionFilter().OnException(context);
 
-        var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
-        response.Code.ShouldBe(expected);
+        var result = context.Result.ShouldBeOfType<OkObjectResult>();
+        var resultContext = new ResultExecutingContext(actionContext, [], result, controller: new object());
+        new RouteRoleResultFilter().OnResultExecuting(resultContext);
+
+        result.StatusCode.ShouldBe((int)expected);
+        result.Value.ShouldBeOfType<SquidResponse>().Code.ShouldBe(expected);
     }
 
     [Fact]

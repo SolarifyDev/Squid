@@ -8,6 +8,6 @@ public sealed class GetProjectTriggerHistoryRequest : ProjectTriggerPageRequest
     public int TriggerId { get; set; }
 }
 
-public sealed class GetProjectTriggerHistoryResponse : SquidResponse<ProjectTriggerPage<ProjectTriggerRunDto>>
+public sealed class GetProjectTriggerHistoryResponse : SquidResponse<PagedResult<ProjectTriggerRunDto>>
 {
 }

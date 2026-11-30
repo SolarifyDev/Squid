@@ -1,5 +1,7 @@
 using Squid.Core.Services.ProjectTriggers.Management;
+using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.ProjectTriggers;
+using Squid.Message.Response;
 
 namespace Squid.Core.Handlers.RequestHandlers.Deployments.Trigger;
 
@@ -18,7 +20,11 @@ public class GetProjectTriggersRequestHandler : IRequestHandler<GetProjectTrigge
 
         return new GetProjectTriggersResponse
         {
-            Data = data
+            Data = new PagedResult<ProjectTriggerSummaryDto>
+            {
+                Items = data.Items.ToList(),
+                TotalCount = data.Count
+            }
         };
     }
 }

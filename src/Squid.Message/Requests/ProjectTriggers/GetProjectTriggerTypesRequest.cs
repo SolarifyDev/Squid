@@ -7,6 +7,6 @@ public sealed class GetProjectTriggerTypesRequest : ProjectTriggerProjectScope, 
 {
 }
 
-public sealed class GetProjectTriggerTypesResponse : SquidResponse<IReadOnlyList<ProjectTriggerCapability>>
+public sealed class GetProjectTriggerTypesResponse : SquidResponse<PagedResult<ProjectTriggerCapability>>
 {
 }

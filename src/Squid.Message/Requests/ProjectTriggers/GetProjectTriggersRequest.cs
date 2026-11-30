@@ -7,6 +7,6 @@ public sealed class GetProjectTriggersRequest : ProjectTriggerPageRequest
 {
 }
 
-public sealed class GetProjectTriggersResponse : SquidResponse<ProjectTriggerPage<ProjectTriggerSummaryDto>>
+public sealed class GetProjectTriggersResponse : SquidResponse<PagedResult<ProjectTriggerSummaryDto>>
 {
 }
