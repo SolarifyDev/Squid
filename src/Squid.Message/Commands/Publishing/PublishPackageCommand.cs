@@ -28,6 +28,7 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
     /// <summary>Optional: the name of the project when it is created; the package id when absent. Ignored once the package has its project.</summary>
     public string ProjectName { get; set; }
 
+    [ResourceScope(ResourceKind.Environment)]
     public int EnvironmentId { get; set; }
 
     public List<string> TargetRoles { get; set; } = new();
@@ -36,6 +37,7 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
     public Dictionary<string, string> Inputs { get; set; } = new();
 
     /// <summary>Optional: used only when the project is created; the space's first project group when absent.</summary>
+    [ResourceScope(ResourceKind.ProjectGroup)]
     public int? ProjectGroupId { get; set; }
 
     /// <summary>Optional: used only when the project is created; the space's first lifecycle that lists the environment when absent.</summary>

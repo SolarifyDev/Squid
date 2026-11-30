@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.Channel;
 public class DeleteChannelsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Channel)]
     public List<int> Ids { get; set; }
 }
 

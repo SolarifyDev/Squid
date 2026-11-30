@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.LifeCycle;
 
 [RequiresPermission(Permission.LifecycleView)]
+[SpaceLevelResource("lifecycles are shared by projects across the space")]
 public class GetLifecycleRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

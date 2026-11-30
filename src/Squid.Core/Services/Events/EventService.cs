@@ -2,6 +2,7 @@ using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Events;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Message.Constants.Events;
 using Squid.Message.Enums.Events;
@@ -17,12 +18,14 @@ public class EventService : IEventService
     private readonly IRepository _repository;
     private readonly ICurrentUser _currentUser;
     private readonly IRequestProvenanceAccessor _provenance;
+    private readonly IResourceScopeFilter _scopeFilter;
 
-    public EventService(IRepository repository, ICurrentUser currentUser, IRequestProvenanceAccessor provenance)
+    public EventService(IRepository repository, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, IResourceScopeFilter scopeFilter)
     {
         _repository = repository;
         _currentUser = currentUser;
         _provenance = provenance;
+        _scopeFilter = scopeFilter;
     }
 
     public async Task RecordAsync(RecordEventRequest request, CancellationToken cancellationToken = default)
@@ -39,7 +42,9 @@ public class EventService : IEventService
 
         var take = Math.Clamp(request.Take, 1, MaxPageSize);
 
-        var rows = await BuildFilteredQuery(request)
+        var query = await _scopeFilter.RestrictAsync(BuildFilteredQuery(request), cancellationToken).ConfigureAwait(false);
+
+        var rows = await query
             .OrderByDescending(e => e.Id)
             .Take(take + 1)
             .ToListAsync(cancellationToken)

@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Security;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Variable;
@@ -50,9 +51,11 @@ public class VariableDataProvider : IVariableDataProvider
     private readonly IMapper _mapper;
     private readonly IVariableEncryptionService _encryptionService;
     private readonly IVariableScopeDataProvider _variableScopeDataProvider;
+    private readonly IResourceScopeFilter _scopeFilter;
 
-    public VariableDataProvider(IUnitOfWork unitOfWork, IRepository repository, IMapper mapper, IVariableEncryptionService encryptionService, IVariableScopeDataProvider variableScopeDataProvider)
+    public VariableDataProvider(IUnitOfWork unitOfWork, IRepository repository, IMapper mapper, IVariableEncryptionService encryptionService, IVariableScopeDataProvider variableScopeDataProvider, IResourceScopeFilter scopeFilter)
     {
+        _scopeFilter = scopeFilter;
         _unitOfWork = unitOfWork;
         _repository = repository;
         _mapper = mapper;
@@ -162,6 +165,8 @@ public class VariableDataProvider : IVariableDataProvider
 
         if (spaceId.HasValue)
             query = query.Where(vs => vs.SpaceId == spaceId.Value);
+
+        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 

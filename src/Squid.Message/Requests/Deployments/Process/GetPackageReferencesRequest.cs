@@ -8,7 +8,9 @@ namespace Squid.Message.Requests.Deployments.Process;
 public class GetPackageReferencesRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
+    [ResourceScope(ResourceKind.Channel)]
     public int? ChannelId { get; set; }
 }
 

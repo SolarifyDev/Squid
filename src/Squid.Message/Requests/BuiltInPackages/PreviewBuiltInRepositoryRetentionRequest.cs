@@ -6,6 +6,7 @@ namespace Squid.Message.Requests.BuiltInPackages;
 
 /// <summary>What a retention run keeping <see cref="Days"/> days would delete right now.</summary>
 [RequiresPermission(Permission.FeedView)]
+[SpaceLevelResource("feeds and packages are space-level infrastructure")]
 public class PreviewBuiltInRepositoryRetentionRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

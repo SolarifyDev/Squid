@@ -4,7 +4,7 @@ using System.Linq;
 using Squid.Core.Handlers.RequestHandlers.Deployments.Interruption;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
-using Squid.Core.Services.Deployments.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
@@ -28,7 +28,15 @@ public class GetPendingInterruptionsCanTakeResponsibilityTests
     // The handler asks the SAME authorization service submit / take-responsibility use, so what the UI
     // offers can never disagree with what the server accepts.
     private GetPendingInterruptionsRequestHandler CreateHandler()
-        => new(_interruptionService.Object, new InterruptionAuthorizationService(_teamDataProvider.Object, _authorization.Object, new Mock<IDeploymentDataProvider>().Object), _currentUser.Object);
+        => new(_interruptionService.Object, new InterruptionAuthorizationService(_teamDataProvider.Object, _authorization.Object, DeploymentsResolveToNothing()), _currentUser.Object);
+
+    private static IResourceScopeResolverRegistry DeploymentsResolveToNothing()
+    {
+        var resolver = new Mock<IResourceScopeResolver>();
+        resolver.Setup(r => r.ResolveAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
+        return Mock.Of<IResourceScopeResolverRegistry>(r => r.Get(Squid.Message.Enums.ResourceKind.Deployment) == resolver.Object);
+    }
 
     private void SetupUserTeams(params int[] teamIds)
     {

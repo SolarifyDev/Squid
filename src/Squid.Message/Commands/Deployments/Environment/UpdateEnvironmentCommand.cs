@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.Environment;
 [RequiresPermission(Permission.EnvironmentEdit)]
 public class UpdateEnvironmentCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Environment)]
     public int Id { get; set; }
 
     public int SpaceId { get; set; }

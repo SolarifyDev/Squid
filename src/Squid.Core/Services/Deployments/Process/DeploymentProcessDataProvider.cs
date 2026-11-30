@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 
 namespace Squid.Core.Services.Deployments.Process;
 
@@ -22,9 +23,11 @@ public class DeploymentProcessDataProvider : IDeploymentProcessDataProvider
 {
     private readonly IRepository _repository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IResourceScopeFilter _scopeFilter;
 
-    public DeploymentProcessDataProvider(IRepository repository, IUnitOfWork unitOfWork)
+    public DeploymentProcessDataProvider(IRepository repository, IUnitOfWork unitOfWork, IResourceScopeFilter scopeFilter)
     {
+        _scopeFilter = scopeFilter;
         _repository = repository;
         _unitOfWork = unitOfWork;
     }
@@ -66,6 +69,8 @@ public class DeploymentProcessDataProvider : IDeploymentProcessDataProvider
 
         if (projectId.HasValue)
             query = query.Where(p => p.ProjectId == projectId.Value);
+
+        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 

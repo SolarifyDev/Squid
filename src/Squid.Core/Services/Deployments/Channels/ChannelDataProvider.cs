@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 
 namespace Squid.Core.Services.Deployments.Channels;
 
@@ -22,7 +23,7 @@ public interface IChannelDataProvider : IScopedDependency
     Task<Channel> GetDefaultChannelByProjectIdAsync(int projectId, CancellationToken ct = default);
 }
 
-public class ChannelDataProvider(IUnitOfWork unitOfWork, IRepository repository) : IChannelDataProvider
+public class ChannelDataProvider(IUnitOfWork unitOfWork, IRepository repository, IResourceScopeFilter scopeFilter) : IChannelDataProvider
 {
     public async Task AddChannelAsync(Channel channel, bool forceSave = true, CancellationToken cancellationToken = default)
     {
@@ -57,6 +58,8 @@ public class ChannelDataProvider(IUnitOfWork unitOfWork, IRepository repository)
 
         if (!string.IsNullOrWhiteSpace(keyword))
             query = query.Where(c => c.Name.Contains(keyword));
+
+        query = await scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 

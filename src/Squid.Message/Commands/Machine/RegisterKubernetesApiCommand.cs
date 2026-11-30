@@ -14,6 +14,7 @@ public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePoli
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
     public List<string> Roles { get; set; }
+    [ResourceScope(ResourceKind.Environment)]
     public List<int> EnvironmentIds { get; set; }
 
     // Endpoint

@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization.Scopes;
 
 namespace Squid.Core.Services.Deployments.Release;
 
@@ -23,9 +24,11 @@ public class ReleaseDataProvider : IReleaseDataProvider
 {
     private readonly IRepository _repository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IResourceScopeFilter _scopeFilter;
 
-    public ReleaseDataProvider(IRepository repository, IUnitOfWork unitOfWork)
+    public ReleaseDataProvider(IRepository repository, IUnitOfWork unitOfWork, IResourceScopeFilter scopeFilter)
     {
+        _scopeFilter = scopeFilter;
         _repository = repository;
         _unitOfWork = unitOfWork;
     }
@@ -61,6 +64,8 @@ public class ReleaseDataProvider : IReleaseDataProvider
             query = query.Where(x => x.ChannelId == channelId.Value);
 
         query = query.Where(x => x.ProjectId == projectId);
+
+        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 

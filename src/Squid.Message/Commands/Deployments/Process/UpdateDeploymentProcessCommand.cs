@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Deployments.Process;
 public class UpdateDeploymentProcessCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.DeploymentProcess)]
     public int Id { get; set; }
     
     public string Name { get; set; }

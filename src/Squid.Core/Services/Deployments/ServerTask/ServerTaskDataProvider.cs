@@ -1,6 +1,7 @@
 using System.Data;
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.OctopusImport.Octopus;
@@ -54,9 +55,11 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
 
     // A suspending parallel step pauses the task while its siblings use the same scoped DbContext, so state transitions go through the gate.
     private readonly IScopedDbGate _dbGate;
+    private readonly IResourceScopeFilter _scopeFilter;
 
-    public ServerTaskDataProvider(IRepository repository, IUnitOfWork unitOfWork, IScopedDbGate dbGate = null)
+    public ServerTaskDataProvider(IRepository repository, IUnitOfWork unitOfWork, IResourceScopeFilter scopeFilter, IScopedDbGate dbGate = null)
     {
+        _scopeFilter = scopeFilter;
         _repository = repository;
         _unitOfWork = unitOfWork;
         _dbGate = dbGate ?? new ScopedDbGate();
@@ -327,6 +330,8 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
 
         if (!string.IsNullOrEmpty(state))
             query = query.Where(t => t.State == state);
+
+        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
 
         var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
