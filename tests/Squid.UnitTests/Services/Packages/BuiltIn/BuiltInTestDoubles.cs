@@ -162,8 +162,41 @@ internal sealed class FakeBuiltInPackageDataProvider : IBuiltInPackageDataProvid
         row.BlobKey = content.BlobKey;
         row.Source = content.Source;
         row.Facts = content.Facts;
+        row.DeleteAfterDeploy = content.DeleteAfterDeploy;
+        row.BlobDeletedDate = null;
 
         return Task.CompletedTask;
+    }
+
+    public int Restores { get; private set; }
+
+    public Task RestoreContentAsync(int id, BuiltInPackage content, CancellationToken ct)
+    {
+        Restores++;
+
+        var row = _rows.Single(r => r.Id == id);
+
+        if (row.BlobDeletedDate == null || row.ContentFingerprint != content.ContentFingerprint)
+            throw new PackageVersionAlreadyExistsException(content.PackageId, content.Version);
+
+        row.Sha256 = content.Sha256;
+        row.StoreId = content.StoreId;
+        row.BlobKey = content.BlobKey;
+        row.DeleteAfterDeploy = content.DeleteAfterDeploy;
+        row.BlobDeletedDate = null;
+
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> KeepAsync(int id, CancellationToken ct)
+    {
+        var row = _rows.Single(r => r.Id == id);
+
+        if (row.BlobDeletedDate != null) return Task.FromResult(false);
+
+        row.DeleteAfterDeploy = false;
+
+        return Task.FromResult(true);
     }
 }
 
@@ -175,9 +208,13 @@ internal sealed class InMemoryBlobStore : IPackageBlobStore
 
     public string Kind => "Memory";
 
+    /// <summary>Runs on every write, so a test can see what was going on around it.</summary>
+    public Action OnPut { get; set; }
+
     public Task PutAsync(string key, Stream content, CancellationToken ct)
     {
         Puts++;
+        OnPut?.Invoke();
 
         using var copy = new MemoryStream();
 
@@ -270,6 +307,29 @@ internal sealed class SpyAssigner(IPackageVersionAssigner inner) : IPackageVersi
     public Task<string> PreviewAsync(string template, VersionTokenContext sample, CancellationToken ct) => inner.PreviewAsync(template, sample, ct);
 }
 
+/// <summary>Runs the work straight away, remembering which files were locked and whether the work ran while the lock was held.</summary>
+internal sealed class RecordingBlobLock : IBuiltInBlobLock
+{
+    public List<(int StoreId, string BlobKey)> Locked { get; } = new();
+
+    public bool Held { get; private set; }
+
+    public async Task RunAsync(int storeId, string blobKey, Func<Task> work, CancellationToken ct)
+    {
+        Locked.Add((storeId, blobKey));
+        Held = true;
+
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            Held = false;
+        }
+    }
+}
+
 /// <summary>Everything a push needs, in memory, wired the way the container wires it.</summary>
 internal sealed class PushHarness
 {
@@ -282,6 +342,8 @@ internal sealed class PushHarness
     public InMemoryBlobStore Blobs { get; } = new();
 
     public FakeBlobStoreRegistry Registry { get; }
+
+    public RecordingBlobLock BlobLock { get; } = new();
 
     public FakeUsage Usage { get; } = new();
 
@@ -306,11 +368,11 @@ internal sealed class PushHarness
 
     public BuiltInPackagePushService Service(Squid.Core.Services.Identity.ICurrentUser user = null)
     {
-        return new BuiltInPackagePushService(new BuiltInPackageCatalog(new FakeFeedLocator(Feed), Packages), new BuiltInUploadAcceptor(new BuiltInArchiveVerifier(new PackageInspectionService(Inspectors))), new BuiltInVersionResolver(Assigner, Rules), new BuiltInBlobWriter(Stores, Registry), new BuiltInPackageRecorder(Packages, Usage, user, TimeProvider.System));
+        return new BuiltInPackagePushService(new BuiltInPackageCatalog(new FakeFeedLocator(Feed), Packages), new BuiltInUploadAcceptor(new BuiltInArchiveVerifier(new PackageInspectionService(Inspectors))), new BuiltInVersionResolver(Assigner, Rules), new BuiltInBlobWriter(Stores, Registry), new BuiltInPackageRecorder(Packages, Usage, user, TimeProvider.System), BlobLock);
     }
 
-    public static Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand Push(byte[] bytes, string fileName = "Acme.Web.1.0.0.zip", string packageId = null, string version = null, bool replace = false)
+    public static Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand Push(byte[] bytes, string fileName = "Acme.Web.1.0.0.zip", string packageId = null, string version = null, bool replace = false, bool deleteAfterDeploy = false)
     {
-        return new Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand { SpaceId = SpaceId, FileName = fileName, PackageId = packageId, Version = version, Replace = replace, Content = new MemoryStream(bytes) };
+        return new Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand { SpaceId = SpaceId, FileName = fileName, PackageId = packageId, Version = version, Replace = replace, DeleteAfterDeploy = deleteAfterDeploy, Content = new MemoryStream(bytes) };
     }
 }

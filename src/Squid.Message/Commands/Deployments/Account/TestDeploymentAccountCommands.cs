@@ -1,0 +1,50 @@
+using System.Text.Json;
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
+using Squid.Message.Models.Connectivity;
+using Squid.Message.Response;
+
+namespace Squid.Message.Commands.Deployments.Account;
+
+/// <summary>Tests credentials that are not saved yet: the same fields as creating an account.</summary>
+[RequiresPermission(Permission.AccountCreate)]
+public class TestDeploymentAccountCommand : ICommand, ISpaceScoped
+{
+    public int SpaceId { get; set; }
+    int? ISpaceScoped.SpaceId => SpaceId;
+    public AccountType AccountType { get; set; }
+    public JsonElement? Credentials { get; set; }
+}
+
+/// <summary>
+/// Tests a saved account. Optional edits (the same fields as updating it) are applied first without saving, so an edit
+/// form can test its changes; secrets the edit leaves out are taken from the saved account.
+/// </summary>
+[RequiresPermission(Permission.AccountEdit)]
+public class TestSavedDeploymentAccountCommand : ICommand, ISpaceScoped
+{
+    public int SpaceId { get; set; }
+    int? ISpaceScoped.SpaceId => SpaceId;
+    public int AccountId { get; set; }
+    public AccountType AccountType { get; set; }
+    public JsonElement? Credentials { get; set; }
+    public List<string> ClearCredentialFields { get; set; }
+}
+
+/// <summary>Runs the connection check of every target that logs in with the account (each one recorded like its manual health check).</summary>
+[RequiresPermission(Permission.AccountView)]
+[RequiresPermission(Permission.MachineEdit)]
+public class TestDeploymentAccountTargetsCommand : ICommand, ISpaceScoped
+{
+    public int SpaceId { get; set; }
+    int? ISpaceScoped.SpaceId => SpaceId;
+    public int AccountId { get; set; }
+}
+
+public class TestDeploymentAccountResponse : SquidResponse<ConnectionTestResult>
+{
+}
+
+public class TestDeploymentAccountTargetsResponse : SquidResponse<List<TargetConnectionTestResult>>
+{
+}

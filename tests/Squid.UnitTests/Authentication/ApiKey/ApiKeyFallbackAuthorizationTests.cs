@@ -12,8 +12,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Squid.Api.Extensions;
-using Squid.Core.Services.Account;
-using Squid.Core.Services.Caching;
+using Squid.Core.Services.Account.ApiKeys;
+using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
 using Squid.Message.Response;
 
@@ -49,24 +49,21 @@ public sealed class ApiKeyFallbackAuthorizationTests : IAsyncLifetime
             IsDisabled = false
         };
 
-        var accountService = new Mock<IAccountService>();
-        accountService
-            .Setup(s => s.GetByApiKeyAsync("valid-api-key", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(user);
-
-        var cacheManager = new Mock<ICacheManager>();
-        cacheManager
-            .Setup(c => c.GetOrAddAsync(
-                It.IsAny<string>(),
-                It.IsAny<Func<string, Task<UserAccountDto>>>(),
-                It.IsAny<ICachingSetting>(),
-                It.IsAny<CancellationToken>()))
-            .Returns((string cacheKey, Func<string, Task<UserAccountDto>> whenNotFound, ICachingSetting _, CancellationToken _) => whenNotFound(cacheKey));
+        var apiKeyAuthenticationService = new Mock<IApiKeyAuthenticationService>();
+        apiKeyAuthenticationService
+            .Setup(s => s.AuthenticateKeyAsync("valid-api-key", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiKeyAuthenticationResultDto
+            {
+                Outcome = ApiKeyAuthenticationOutcome.Authenticated,
+                Identity = new ApiKeyIdentityDto { KeyId = 31, User = user }
+            });
+        apiKeyAuthenticationService
+            .Setup(s => s.AuthenticateKeyAsync("invalid-api-key", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiKeyAuthenticationResultDto { Outcome = ApiKeyAuthenticationOutcome.Rejected });
 
         builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
         builder.Services.AddCustomAuthentication(configuration);
-        builder.Services.AddSingleton(accountService.Object);
-        builder.Services.AddSingleton(cacheManager.Object);
+        builder.Services.AddSingleton(apiKeyAuthenticationService.Object);
 
         _app = builder.Build();
         _app.UseRouting();

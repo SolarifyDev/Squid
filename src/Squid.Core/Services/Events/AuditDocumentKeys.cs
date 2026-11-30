@@ -15,5 +15,8 @@ public sealed record AuditDocumentKeys
     public int? EnvironmentId { get; init; }
     public int? MachineId { get; init; }
 
+    /// <summary>The document's own id, so its history can be listed exactly (an account, a certificate, a target).</summary>
+    public int? DocumentId { get; init; }
+
     public string Name { get; init; }
 }

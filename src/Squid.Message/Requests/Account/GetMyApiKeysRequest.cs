@@ -21,4 +21,8 @@ public class ApiKeyDto
     public string MaskedKey { get; set; }
     public string Description { get; set; }
     public DateTimeOffset CreatedDate { get; set; }
+    public string Hint { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public DateTimeOffset? LastUsedAt { get; set; }
+    public bool IsExpired { get; set; }
 }

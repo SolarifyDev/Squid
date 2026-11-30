@@ -16,6 +16,12 @@ public class UpdateDeploymentAccountCommand : ICommand, ISpaceScoped
     public AccountType AccountType { get; set; }
     public JsonElement? Credentials { get; set; }
     public List<int> EnvironmentIds { get; set; }
+
+    /// <summary>
+    /// Secret credential fields to empty (for example <c>["privateKeyPassphrase"]</c>). A secret left out of
+    /// <see cref="Credentials"/>, or sent as null or "", keeps its stored value, so clearing one must be asked for here.
+    /// </summary>
+    public List<string> ClearCredentialFields { get; set; }
 }
 
 public class UpdateDeploymentAccountResponse : SquidResponse<UpdateDeploymentAccountResponseData>

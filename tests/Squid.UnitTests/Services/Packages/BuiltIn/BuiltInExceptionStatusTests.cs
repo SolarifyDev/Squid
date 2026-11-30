@@ -30,6 +30,7 @@ public class BuiltInExceptionStatusTests
         yield return [new InvalidPackageIdException("a b", "spaces"), HttpStatusCode.BadRequest];
         yield return [new PackageVersionAlreadyExistsException("p", "1.0.0"), HttpStatusCode.Conflict];
         yield return [new PackageVersionInUseException("p", "1.0.0"), HttpStatusCode.Conflict];
+        yield return [new BuiltInPackageNoLongerStoredException("p", "1.0.0"), HttpStatusCode.Conflict];
         yield return [new BuiltInFeedStoreInvalidException(1, "x"), HttpStatusCode.BadRequest];
         yield return [new BuiltInPackageTooLargeToDeployException("p", "1", 1), HttpStatusCode.Conflict];
         yield return [new PackageStoreInUseException(1), HttpStatusCode.Conflict];

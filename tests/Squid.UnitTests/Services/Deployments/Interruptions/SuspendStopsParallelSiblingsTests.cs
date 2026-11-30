@@ -142,6 +142,7 @@ public class SuspendStopsParallelSiblingsTests
     {
         Machine = new Machine { Id = id, Name = name, Roles = $"[\"{role}\"]", HealthStatus = MachineHealthStatus.Healthy },
         Transport = new Transport(strategy),
+        EndpointContext = Squid.UnitTests.Services.Deployments.Kubernetes.KubernetesApiTestEndpoints.WithToken(),
         CommunicationStyle = CommunicationStyle.KubernetesApi
     };
 

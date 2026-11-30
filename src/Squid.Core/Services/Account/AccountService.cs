@@ -1,7 +1,7 @@
-using System.Security.Cryptography;
 using Microsoft.AspNetCore.Identity;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Account.ApiKeys;
 using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Teams;
@@ -21,6 +21,7 @@ public interface IAccountService : IScopedDependency
     Task ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default);
     Task UpdateUserStatusAsync(int userId, bool isDisabled, int currentUserId, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, string description, CancellationToken ct = default);
+    Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default);
     Task DeleteApiKeyAsync(int apiKeyId, int currentUserId, CancellationToken ct = default);
     Task<List<ApiKeyDto>> GetApiKeysAsync(int userId, CancellationToken ct = default);
 
@@ -174,10 +175,9 @@ public class AccountService : IAccountService
     {
         if (string.IsNullOrWhiteSpace(apiKey)) return null;
 
-        var apiKeyEntity = await _repository.FirstOrDefaultAsync<UserAccountApiKey>(
-            x => x.ApiKey == apiKey && !x.IsDisabled, cancellationToken).ConfigureAwait(false);
+        var apiKeyEntity = await _repository.FirstOrDefaultAsync(ApiKeyLookup.ActiveByRawKey(apiKey), cancellationToken).ConfigureAwait(false);
 
-        if (apiKeyEntity == null) return null;
+        if (apiKeyEntity == null || ApiKeyExpiry.IsExpired(apiKeyEntity.ExpiresAt, DateTimeOffset.UtcNow)) return null;
 
         return await GetByIdAsync(apiKeyEntity.UserAccountId, cancellationToken).ConfigureAwait(false);
     }
@@ -231,19 +231,15 @@ public class AccountService : IAccountService
             await InvalidateApiKeyCacheForUserAsync(userId, ct).ConfigureAwait(false);
     }
 
-    public async Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, string description, CancellationToken ct = default)
+    public Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, string description, CancellationToken ct = default)
     {
-        var rawKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        return CreateApiKeyAsync(userId, new CreateApiKeyCommand { Description = description }, ct);
+    }
 
-        var entity = new UserAccountApiKey
-        {
-            UserAccountId = userId,
-            ApiKey = rawKey,
-            Description = description,
-            IsDisabled = false,
-            CreatedDate = DateTimeOffset.UtcNow,
-            LastModifiedDate = DateTimeOffset.UtcNow
-        };
+    public async Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default)
+    {
+        var rawKey = ApiKeyMaterial.Generate();
+        var entity = BuildApiKeyEntity(userId, command, rawKey);
 
         await _repository.InsertAsync(entity, ct).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -252,7 +248,7 @@ public class AccountService : IAccountService
         {
             Id = entity.Id,
             ApiKey = rawKey,
-            Description = description
+            Description = command.Description
         };
     }
 
@@ -269,8 +265,7 @@ public class AccountService : IAccountService
         await _repository.UpdateAsync(apiKey, ct).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
 
-        var cacheKey = $"auth:apikey:user:{apiKey.ApiKey}";
-        await _cacheManager.RemoveAsync(cacheKey, new RedisCachingSetting(), ct).ConfigureAwait(false);
+        await EvictApiKeysFromCacheAsync([apiKey], ct).ConfigureAwait(false);
     }
 
     public async Task<List<ApiKeyDto>> GetApiKeysAsync(int userId, CancellationToken ct = default)
@@ -281,9 +276,13 @@ public class AccountService : IAccountService
         return keys.Select(k => new ApiKeyDto
         {
             Id = k.Id,
-            MaskedKey = MaskApiKey(k.ApiKey),
+            MaskedKey = MaskStoredKey(k),
             Description = k.Description,
-            CreatedDate = k.CreatedDate
+            CreatedDate = k.CreatedDate,
+            Hint = k.KeyHint,
+            ExpiresAt = k.ExpiresAt,
+            LastUsedAt = k.LastUsedAt,
+            IsExpired = ApiKeyExpiry.IsExpired(k.ExpiresAt, DateTimeOffset.UtcNow)
         }).ToList();
     }
 
@@ -312,7 +311,7 @@ public class AccountService : IAccountService
 
         await _repository.UpdateAllAsync(matches, ct).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
-        await InvalidateApiKeyCacheForUserAsync(userId, ct).ConfigureAwait(false);
+        await EvictApiKeysFromCacheAsync(matches, ct).ConfigureAwait(false);
 
         return matches.Count;
     }
@@ -322,11 +321,40 @@ public class AccountService : IAccountService
         var keys = await _repository.Query<UserAccountApiKey>(x => x.UserAccountId == userId && !x.IsDisabled)
             .ToListAsync(ct).ConfigureAwait(false);
 
-        foreach (var key in keys)
-        {
-            var cacheKey = $"auth:apikey:user:{key.ApiKey}";
+        await EvictApiKeysFromCacheAsync(keys, ct).ConfigureAwait(false);
+    }
+
+    // Covers this release's and the previous release's entries; a key revoked by a replica still on the previous release stays in this release's hash entry until its TTL ends.
+    private async Task EvictApiKeysFromCacheAsync(IEnumerable<UserAccountApiKey> keys, CancellationToken ct)
+    {
+        foreach (var cacheKey in keys.SelectMany(ApiKeyCacheKeys.EvictionKeysFor))
             await _cacheManager.RemoveAsync(cacheKey, new RedisCachingSetting(), ct).ConfigureAwait(false);
-        }
+    }
+
+    private static UserAccountApiKey BuildApiKeyEntity(int userId, CreateApiKeyCommand command, string rawKey)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var keyHash = ApiKeyMaterial.Hash(rawKey);
+        var kind = ApiKeyKinds.Resolve(userId, command.Description);
+
+        return new UserAccountApiKey
+        {
+            UserAccountId = userId,
+            ApiKey = ApiKeyMaterial.StoredValue(rawKey, keyHash, kind),
+            KeyHash = keyHash,
+            KeyHint = ApiKeyMaterial.Hint(rawKey),
+            Kind = kind,
+            ExpiresAt = ApiKeyExpiry.Resolve(command.ExpiresAt, command.ExpiresInDays, now),
+            Description = command.Description,
+            IsDisabled = false,
+            CreatedDate = now,
+            LastModifiedDate = now
+        };
+    }
+
+    private static string MaskStoredKey(UserAccountApiKey key)
+    {
+        return ApiKeyMaterial.IsHashedPlaceholder(key.ApiKey) ? $"{key.KeyHint}****" : MaskApiKey(key.ApiKey);
     }
 
     private static string MaskApiKey(string apiKey)

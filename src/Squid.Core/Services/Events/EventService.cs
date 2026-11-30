@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Identity;
 using Squid.Message.Constants.Events;
@@ -14,11 +16,13 @@ public class EventService : IEventService
 
     private readonly IRepository _repository;
     private readonly ICurrentUser _currentUser;
+    private readonly IRequestProvenanceAccessor _provenance;
 
-    public EventService(IRepository repository, ICurrentUser currentUser)
+    public EventService(IRepository repository, ICurrentUser currentUser, IRequestProvenanceAccessor provenance)
     {
         _repository = repository;
         _currentUser = currentUser;
+        _provenance = provenance;
     }
 
     public async Task RecordAsync(RecordEventRequest request, CancellationToken cancellationToken = default)
@@ -26,7 +30,7 @@ public class EventService : IEventService
         // Document snapshots (the EventDocumentSnapshot side table) are written by
         // the document-audit path in a later step, where the saved event id is
         // available to link them. PR-1 records the event itself.
-        await _repository.InsertAsync(EventFactory.Build(request, _currentUser), cancellationToken).ConfigureAwait(false);
+        await _repository.InsertAsync(EventFactory.Build(request, _currentUser, _provenance.Current), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<GetEventsResponseData> GetEventsAsync(GetEventsRequest request, CancellationToken cancellationToken = default)
@@ -41,7 +45,9 @@ public class EventService : IEventService
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return BuildPage(rows, take);
+        var apiKeyHints = await LoadApiKeyHintsAsync(rows, cancellationToken).ConfigureAwait(false);
+
+        return BuildPage(rows, take, apiKeyHints);
     }
 
     public async Task<int> PruneByServerTaskIdsAsync(IReadOnlyCollection<int> serverTaskIds, CancellationToken cancellationToken = default)
@@ -61,25 +67,38 @@ public class EventService : IEventService
         if (request.DeploymentId.HasValue) query = query.Where(e => e.DeploymentId == request.DeploymentId);
         if (request.EnvironmentId.HasValue) query = query.Where(e => e.EnvironmentId == request.EnvironmentId);
         if (request.MachineId.HasValue) query = query.Where(e => e.MachineId == request.MachineId);
+        if (request.DocumentId.HasValue) query = query.Where(e => e.DocumentId == request.DocumentId);
+        if (!string.IsNullOrWhiteSpace(request.DocumentType)) query = query.Where(e => EF.Functions.JsonContains(e.ReferencesJson, DocumentTypeFilter(request.DocumentType)));
         if (request.BeforeId.HasValue) query = query.Where(e => e.Id < request.BeforeId.Value);
 
         return query;
     }
 
-    private static GetEventsResponseData BuildPage(List<Event> rows, int take)
+    private static string DocumentTypeFilter(string documentType) => JsonSerializer.Serialize(new { DocumentType = documentType });
+
+    private async Task<Dictionary<int, string>> LoadApiKeyHintsAsync(List<Event> rows, CancellationToken cancellationToken)
+    {
+        var keyIds = rows.Where(e => e.ApiKeyId.HasValue).Select(e => e.ApiKeyId.Value).Distinct().ToList();
+
+        if (keyIds.Count == 0) return new Dictionary<int, string>();
+
+        return await _repository.QueryNoTracking<UserAccountApiKey>(k => keyIds.Contains(k.Id)).ToDictionaryAsync(k => k.Id, k => k.KeyHint, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static GetEventsResponseData BuildPage(List<Event> rows, int take, Dictionary<int, string> apiKeyHints)
     {
         var hasMore = rows.Count > take;
         var page = hasMore ? rows.Take(take).ToList() : rows;
 
         return new GetEventsResponseData
         {
-            Events = page.Select(ToDto).ToList(),
+            Events = page.Select(e => ToDto(e, apiKeyHints)).ToList(),
             HasMore = hasMore,
             NextCursor = hasMore && page.Count > 0 ? page[^1].Id : null
         };
     }
 
-    private static EventDto ToDto(Event e)
+    private static EventDto ToDto(Event e, Dictionary<int, string> apiKeyHints)
     {
         var descriptor = EventCategoryRegistry.Describe(e.Category);
 
@@ -97,14 +116,19 @@ public class EventService : IEventService
             EnvironmentId = e.EnvironmentId,
             MachineId = e.MachineId,
             ServerTaskId = e.ServerTaskId,
+            DocumentId = e.DocumentId,
             UserId = e.UserId,
             Username = e.Username,
             EstablishedWith = (int)e.EstablishedWith,
             EstablishedWithName = DescribeEstablishedWith(e.EstablishedWith),
             UserAgent = e.UserAgent,
-            Occurred = e.Occurred
+            Occurred = e.Occurred,
+            ApiKeyId = e.ApiKeyId,
+            ApiKeyHint = ApiKeyHintOf(e, apiKeyHints)
         };
     }
+
+    private static string ApiKeyHintOf(Event e, Dictionary<int, string> apiKeyHints) => e.ApiKeyId.HasValue ? apiKeyHints.GetValueOrDefault(e.ApiKeyId.Value) : null;
 
     private static string DescribeEstablishedWith(EventIdentityEstablishedWith value) => value switch
     {

@@ -1,3 +1,4 @@
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -254,20 +255,24 @@ public class KubernetesApiEndpointVariableContributorTests
     // === ContributeVariables — null/empty account ===
 
     [Fact]
-    public void ContributeVariables_NullAccount_DefaultsToToken()
+    public void ContributeVariables_NullAccount_ThrowsNamedNotConfigured_InsteadOfSilentToken()
     {
-        var ctx = new EndpointContext { EndpointJson = MakeEndpointJson() };
-        var vars = _contributor.ContributeVariables(ctx);
+        var ctx = new EndpointContext { EndpointJson = MakeEndpointJson(), TargetName = "prod-eks" };
 
-        vars.ShouldContain(v => v.Name == "Squid.Account.AccountType" && v.Value == "Token");
+        var ex = Should.Throw<KubernetesAuthenticationNotConfiguredException>(() => _contributor.ContributeVariables(ctx));
+
+        ex.TargetName.ShouldBe("prod-eks");
+        ex.Message.ShouldStartWith("Kubernetes target 'prod-eks' has no authentication configured");
     }
 
     [Fact]
-    public void ContributeVariables_NullAccount_CredentialsJsonEmpty()
+    public void ContributeVariables_PodServiceAccount_NoAccount_ReportsPodServiceAccount_CredentialsJsonEmpty()
     {
-        var ctx = new EndpointContext { EndpointJson = MakeEndpointJson() };
+        var ctx = new EndpointContext { EndpointJson = JsonSerializer.Serialize(new KubernetesApiEndpointDto { ClusterUrl = "https://k8s:6443", UsePodServiceAccount = true }) };
+
         var vars = _contributor.ContributeVariables(ctx);
 
+        vars.ShouldContain(v => v.Name == "Squid.Account.AccountType" && v.Value == "PodServiceAccount");
         vars.ShouldContain(v => v.Name == "Squid.Account.CredentialsJson" && v.Value == string.Empty);
     }
 
@@ -380,9 +385,9 @@ public class KubernetesApiEndpointVariableContributorTests
     }
 
     [Fact]
-    public void ContributeVariables_NullAccount_NoAccountVariablesExpanded()
+    public void ContributeVariables_PodServiceAccount_NoAccountVariablesExpanded()
     {
-        var ctx = new EndpointContext { EndpointJson = MakeEndpointJson() };
+        var ctx = new EndpointContext { EndpointJson = JsonSerializer.Serialize(new KubernetesApiEndpointDto { ClusterUrl = "https://k8s:6443", UsePodServiceAccount = true }) };
         var vars = _contributor.ContributeVariables(ctx);
 
         vars.ShouldNotContain(v => v.Name == "Squid.Account.Token");

@@ -7,6 +7,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Packages;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
@@ -32,7 +33,7 @@ namespace Squid.E2ETests.Deployments.BuiltInPackages;
 /// </summary>
 [Trait("Category", "E2E")]
 [Collection(Squid.E2ETests.Deployments.Publishing.PublishCollections.Pipeline)]
-public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPipelineFixture<BuiltInFeedDeployE2ETests>>, IDisposable
+public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPipelineFixture<BuiltInFeedDeployE2ETests>>, IDisposable
 {
     private const string ActionName = "Run packaged script";
     private const string PackageId = "Acme.Web";
@@ -74,13 +75,11 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
 
         var deployed = await PushAndDeployAsync(pushed, $"{PackageId}.1.0.7.zip", "1.0.7");
 
-        File.Exists(deployed.Acquired).ShouldBeTrue($"the deployment should have acquired the pushed package at {deployed.Acquired}");
-        (await File.ReadAllBytesAsync(deployed.Acquired)).ShouldBe(pushed, "the acquired file must be exactly the bytes that were pushed");
+        _fixture.ExecutionCapture.PackageFiles.ShouldContainKey(deployed.Acquired, $"the deployment should have acquired the pushed package at {deployed.Acquired}");
+        _fixture.ExecutionCapture.PackageFiles[deployed.Acquired].ShouldBe(pushed, "the acquired file must be exactly the bytes that were pushed");
 
         // The release now relies on that version, so the feed refuses to overwrite it.
         await Should.ThrowAsync<PackageVersionInUseException>(() => PushAsync(BuildPackageVariant(), $"{PackageId}.1.0.7.zip", version: "1.0.7", replace: true));
-
-        Directory.Delete(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deployed.DeploymentId), recursive: true);
     }
 
     [Fact]
@@ -91,9 +90,7 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
         var deployed = await PushAndDeployAsync(pushed, $"{PackageId}.1.0.8.tar.gz", "1.0.8");
 
         deployed.Acquired.ShouldEndWith($"{PackageId}.1.0.8.tar.gz");
-        (await File.ReadAllBytesAsync(deployed.Acquired)).ShouldBe(pushed);
-
-        Directory.Delete(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deployed.DeploymentId), recursive: true);
+        _fixture.ExecutionCapture.PackageFiles[deployed.Acquired].ShouldBe(pushed);
     }
 
     [Fact]
@@ -112,10 +109,87 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
 
         var acquired = Path.Combine(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId), Hex(replacement), $"{PackageId}.1.0.9.zip");
 
-        (await File.ReadAllBytesAsync(acquired)).ShouldBe(replacement);
-        Directory.Exists(Path.Combine(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId), Hex(original))).ShouldBeFalse();
+        _fixture.ExecutionCapture.PackageFiles[acquired].ShouldBe(replacement);
+        _fixture.ExecutionCapture.PackageFiles.Keys.ShouldNotContain(k => k.Contains(Hex(original)), "the original bytes must never reach the deployment");
+    }
+
+    // === the server's working copy of an acquired package ===
+
+    [Fact]
+    public async Task SucceededDeployment_RemovesItsAcquiredCopy_AndKeepsTheStoredPackage()
+    {
+        var pushed = BuildPackage();
+
+        var deployed = await PushAndDeployAsync(pushed, $"{PackageId}.1.1.0.zip", "1.1.0");
+
+        _fixture.ExecutionCapture.PackageFiles.ShouldContainKey(deployed.Acquired, "the copy existed while the step ran");
+        Directory.Exists(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deployed.DeploymentId)).ShouldBeFalse($"the copy under {PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deployed.DeploymentId)} must be removed once the deployment ends; check AcquiredPackageCleanupHandler is registered");
+        Directory.EnumerateFiles(_storeRoot, "*", SearchOption.AllDirectories).ShouldNotBeEmpty("only the working copy goes: the stored package stays in the feed's store");
+    }
+
+    [Fact]
+    public async Task FailedDeployment_RemovesItsAcquiredCopy()
+    {
+        var feedId = await SeedBuiltInFeedAsync();
+
+        await PushAsync(BuildPackage(), $"{PackageId}.1.1.1.zip", "1.1.1");
+
+        var serverTask = await SeedDeploymentAsync(feedId, "1.1.1");
+
+        await Should.ThrowAsync<Squid.Core.Services.DeploymentExecution.Exceptions.DeploymentScriptException>(() => RunAsync(serverTask, _ => new ScriptExecutionResult { Success = false, ExitCode = 1 }));
+
+        await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Failed);
+        _fixture.ExecutionCapture.PackageFiles.ShouldNotBeEmpty("the package was acquired before the step failed");
+        Directory.Exists(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId)).ShouldBeFalse("a failed deployment's copy must be removed too");
+    }
+
+    [Fact]
+    public async Task PausedDeployment_KeepsItsAcquiredCopy_ForTheResume()
+    {
+        var feedId = await SeedBuiltInFeedAsync();
+
+        await PushAsync(BuildPackage(), $"{PackageId}.1.1.2.zip", "1.1.2");
+
+        var serverTask = await SeedDeploymentAsync(feedId, "1.1.2");
+
+        await RunAsync(serverTask, _ => throw new Squid.Core.Halibut.Resilience.AgentUnreachableException("e2e-target", 3));
+
+        await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Paused);
+        Directory.Exists(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId)).ShouldBeTrue("a paused deployment may resume and still need its copy");
 
         Directory.Delete(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(serverTask.DeploymentId), recursive: true);
+    }
+
+    [Fact]
+    public async Task ResumedDeployment_PausedAfterItsPackagesWereAcquired_StillGetsThePackage()
+    {
+        var pushed = BuildPackage();
+        var feedId = await SeedBuiltInFeedAsync();
+
+        await PushAsync(pushed, $"{PackageId}.1.2.0.zip", "1.2.0");
+
+        var serverTask = await SeedDeploymentAsync(feedId, "1.2.0");
+
+        // First run: the package is acquired (its batch completes and is checkpointed), then the step's agent is unreachable and the deployment pauses.
+        await RunAsync(serverTask, _ => throw new Squid.Core.Halibut.Resilience.AgentUnreachableException("e2e-target", 3));
+        await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Paused);
+
+        // The resume skips the completed acquisition batch; the step that uses the package must still be handed it.
+        await RunAsync(serverTask, _ => new ScriptExecutionResult { Success = true, ExitCode = 0 });
+        await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Success);
+
+        var resumed = _fixture.ExecutionCapture.CapturedRequests.Single(r => r.ScriptBody.Contains("built-in-feed-e2e-marker"));
+
+        resumed.PackageReferences.ShouldNotBeEmpty("the resumed step ran without its package: the acquisition batch was skipped on resume and nothing re-acquired it");
+        _fixture.ExecutionCapture.PackageFiles[resumed.PackageReferences.Single().LocalPath].ShouldBe(pushed);
+    }
+
+    private async Task RunAsync(Seeded serverTask, Func<ScriptExecutionRequest, ScriptExecutionResult> result)
+    {
+        _fixture.ExecutionCapture.Clear();
+        _fixture.ExecutionCapture.ResultFactory = result;
+
+        await _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(serverTask.ServerTaskId, CancellationToken.None));
     }
 
     private sealed record Deployed(string Acquired, int DeploymentId);
@@ -207,16 +281,16 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
         return (await _fixture.Run<IBuiltInFeedLocator, ExternalFeed>(l => l.GetAsync(_spaceId, CancellationToken.None))).Id;
     }
 
-    private Task<PushBuiltInPackageResponseData> PushAsync(byte[] bytes, string fileName, string version, bool replace = false)
+    private Task<PushBuiltInPackageResponseData> PushAsync(byte[] bytes, string fileName, string version, bool replace = false, bool deleteAfterDeploy = false)
     {
-        var command = new PushBuiltInPackageCommand { SpaceId = _spaceId, FileName = fileName, Version = version, Replace = replace, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
+        var command = new PushBuiltInPackageCommand { SpaceId = _spaceId, FileName = fileName, Version = version, Replace = replace, DeleteAfterDeploy = deleteAfterDeploy, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
 
         return _fixture.Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
     }
 
-    private sealed record Seeded(int ServerTaskId, int DeploymentId);
+    private sealed record Seeded(int ServerTaskId, int DeploymentId, int ReleaseId = 0, int ProjectId = 0, int ChannelId = 0, int EnvironmentId = 0);
 
-    private async Task<Seeded> SeedDeploymentAsync(int builtInFeedId, string packageVersion)
+    private async Task<Seeded> SeedDeploymentAsync(int builtInFeedId, string packageVersion, string packageReferenceName = PackageId)
     {
         Seeded seeded = null;
 
@@ -246,38 +320,44 @@ public class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPip
 
             var release = await builder.CreateReleaseAsync(project.Id, channel.Id, "1.0.0");
 
-            await repository.InsertAsync(new ReleaseSelectedPackage { ReleaseId = release.Id, FeedId = builtInFeedId, ActionName = ActionName, PackageReferenceName = PackageId, Version = packageVersion });
+            await repository.InsertAsync(new ReleaseSelectedPackage { ReleaseId = release.Id, FeedId = builtInFeedId, ActionName = ActionName, PackageReferenceName = packageReferenceName, Version = packageVersion });
             await unitOfWork.SaveChangesAsync();
 
-            var deployment = new Deployment
-            {
-                Name = $"E2E BuiltIn Deployment {Guid.NewGuid().ToString("N")[..6]}",
-                SpaceId = 1,
-                ChannelId = channel.Id,
-                ProjectId = project.Id,
-                ReleaseId = release.Id,
-                EnvironmentId = environment.Id,
-                DeployedBy = 1,
-                CreatedDate = DateTimeOffset.UtcNow,
-                Json = string.Empty
-            };
-
-            await repository.InsertAsync(deployment);
-            await unitOfWork.SaveChangesAsync();
-
-            var serverTask = NewServerTask(project.Id, environment.Id);
-
-            await repository.InsertAsync(serverTask);
-            await unitOfWork.SaveChangesAsync();
-
-            deployment.TaskId = serverTask.Id;
-            await repository.UpdateAsync(deployment);
-            await unitOfWork.SaveChangesAsync();
-
-            seeded = new Seeded(serverTask.Id, deployment.Id);
+            seeded = await InsertDeploymentAsync(repository, unitOfWork, new Seeded(0, 0, release.Id, project.Id, channel.Id, environment.Id));
         });
 
         return seeded;
+    }
+
+    // A deployment of the release and its pending server task, as the deployment service would create them.
+    private static async Task<Seeded> InsertDeploymentAsync(IRepository repository, IUnitOfWork unitOfWork, Seeded of)
+    {
+        var deployment = new Deployment
+        {
+            Name = $"E2E BuiltIn Deployment {Guid.NewGuid().ToString("N")[..6]}",
+            SpaceId = 1,
+            ChannelId = of.ChannelId,
+            ProjectId = of.ProjectId,
+            ReleaseId = of.ReleaseId,
+            EnvironmentId = of.EnvironmentId,
+            DeployedBy = 1,
+            CreatedDate = DateTimeOffset.UtcNow,
+            Json = string.Empty
+        };
+
+        await repository.InsertAsync(deployment);
+        await unitOfWork.SaveChangesAsync();
+
+        var serverTask = NewServerTask(of.ProjectId, of.EnvironmentId);
+
+        await repository.InsertAsync(serverTask);
+        await unitOfWork.SaveChangesAsync();
+
+        deployment.TaskId = serverTask.Id;
+        await repository.UpdateAsync(deployment);
+        await unitOfWork.SaveChangesAsync();
+
+        return of with { ServerTaskId = serverTask.Id, DeploymentId = deployment.Id };
     }
 
     private static async Task InsertMachineAsync(IRepository repository, IUnitOfWork unitOfWork, Environment environment)

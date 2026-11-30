@@ -1,3 +1,4 @@
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using System.Linq;
 using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -41,7 +42,7 @@ public class PrepareTargetsPhaseTests
         var expectedContext = new EndpointContext { EndpointJson = endpointJson };
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(expectedContext);
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(expectedContext);
 
         var ctx = CreateContext(MakeMachine("target-1", endpointJson));
 
@@ -95,13 +96,13 @@ public class PrepareTargetsPhaseTests
         var expectedContext = new EndpointContext { EndpointJson = endpointJson };
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(expectedContext);
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(expectedContext);
 
         var ctx = CreateContext(MakeMachine("target-1", endpointJson));
 
         await _phase.ExecuteAsync(ctx, CancellationToken.None);
 
-        _endpointContextBuilder.Verify(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>()), Times.Once);
+        _endpointContextBuilder.Verify(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -114,7 +115,7 @@ public class PrepareTargetsPhaseTests
 
         await _phase.ExecuteAsync(ctx, CancellationToken.None);
 
-        _endpointContextBuilder.Verify(b => b.BuildAsync(It.IsAny<string>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()), Times.Never);
+        _endpointContextBuilder.Verify(b => b.BuildAsync(It.IsAny<Machine>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -126,7 +127,7 @@ public class PrepareTargetsPhaseTests
         expectedContext.SetAccountData(AccountType.Token, """{"token":"test"}""");
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(expectedContext);
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(expectedContext);
 
         var ctx = CreateContext(MakeMachine("target-1", endpointJson));
 
@@ -147,7 +148,7 @@ public class PrepareTargetsPhaseTests
         var transport = CreateMockTransportWithRefs(CommunicationStyle.KubernetesApi, endpointJson, accountId: 10);
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
 
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(10, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DeploymentAccount { Id = 10, Name = "Test", EnvironmentIds = "[1,3]" });
@@ -166,7 +167,7 @@ public class PrepareTargetsPhaseTests
         var transport = CreateMockTransportWithRefs(CommunicationStyle.KubernetesApi, endpointJson, accountId: 10);
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
 
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(10, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DeploymentAccount { Id = 10, Name = "Test", EnvironmentIds = "[1,3]" });
@@ -183,7 +184,7 @@ public class PrepareTargetsPhaseTests
         var transport = CreateMockTransportWithRefs(CommunicationStyle.KubernetesApi, endpointJson, accountId: null);
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
 
         var ctx = CreateContext(MakeMachine("target-1", endpointJson));
 
@@ -199,7 +200,7 @@ public class PrepareTargetsPhaseTests
         var transport = CreateMockTransportWithRefs(CommunicationStyle.KubernetesApi, endpointJson, accountId: 10);
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
 
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync((DeploymentAccount)null);
 
@@ -223,7 +224,7 @@ public class PrepareTargetsPhaseTests
         transport.Setup(t => t.Variables.ContributeVariables(It.IsAny<EndpointContext>())).Returns(expectedVars);
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
 
         var ctx = CreateContext(MakeMachine("target-1", endpointJson));
 
@@ -257,7 +258,7 @@ public class PrepareTargetsPhaseTests
         transport.Setup(t => t.Variables.ContributeAdditionalVariablesAsync(It.IsAny<DeploymentProcessSnapshotDto>(), It.IsAny<ReleaseEntity>(), It.IsAny<CancellationToken>())).ReturnsAsync(additionalVars);
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJson, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJson), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJson });
 
         var ctx = CreateContext(MakeMachine("target-1", endpointJson));
 
@@ -279,8 +280,8 @@ public class PrepareTargetsPhaseTests
         var transport = CreateMockTransport(CommunicationStyle.KubernetesApi);
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJsonA, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJsonA });
-        _endpointContextBuilder.Setup(b => b.BuildAsync(endpointJsonB, transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJsonB });
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJsonA), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJsonA });
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.Is<Machine>(m => m.Endpoint == endpointJsonB), transport.Object.Variables, It.IsAny<CancellationToken>())).ReturnsAsync(new EndpointContext { EndpointJson = endpointJsonB });
 
         var ctx = CreateContext(MakeMachine("target-a", endpointJsonA), MakeMachine("target-b", endpointJsonB));
 
@@ -289,7 +290,7 @@ public class PrepareTargetsPhaseTests
         ctx.AllTargetsContext.Count.ShouldBe(2);
         ctx.AllTargetsContext[0].EndpointContext.EndpointJson.ShouldBe(endpointJsonA);
         ctx.AllTargetsContext[1].EndpointContext.EndpointJson.ShouldBe(endpointJsonB);
-        _endpointContextBuilder.Verify(b => b.BuildAsync(It.IsAny<string>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _endpointContextBuilder.Verify(b => b.BuildAsync(It.IsAny<Machine>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
     [Fact]
@@ -314,8 +315,8 @@ public class PrepareTargetsPhaseTests
             });
 
         _transportRegistry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
-        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<string>(), transport.Object.Variables, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string ep, IEndpointVariableContributor _, CancellationToken _) => new EndpointContext { EndpointJson = ep });
+        _endpointContextBuilder.Setup(b => b.BuildAsync(It.IsAny<Machine>(), transport.Object.Variables, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Machine m, IEndpointVariableContributor _, CancellationToken _) => new EndpointContext { EndpointJson = m.Endpoint });
 
         // First account in scope, second out of scope
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(10, It.IsAny<CancellationToken>()))
@@ -335,6 +336,49 @@ public class PrepareTargetsPhaseTests
     // ========================================================================
     // Helpers
     // ========================================================================
+
+    // ========================================================================
+    // Real EndpointContextBuilder + KubernetesApi contributor — the deploy path fails fast, named
+    // ========================================================================
+
+    [Fact]
+    public async Task Execute_RealBuilder_ReferencedAccountDeleted_FailsDeploymentNamingTargetAndAccount()
+    {
+        var endpointJson = MakeEndpointJsonWithAccount("KubernetesApi", 42);
+        var phase = RealKubernetesApiPhase(out var accounts);
+        accounts.Setup(a => a.GetAccountByIdAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync((DeploymentAccount)null);
+
+        var ex = await Should.ThrowAsync<EndpointAccountNotFoundException>(() => phase.ExecuteAsync(CreateContext(MakeMachine("prod-eks", endpointJson)), CancellationToken.None));
+
+        ex.TargetName.ShouldBe("prod-eks");
+        ex.AccountId.ShouldBe(42);
+    }
+
+    [Fact]
+    public async Task Execute_RealBuilder_NoAuthenticationSelected_FailsDeploymentNamingTarget()
+    {
+        var phase = RealKubernetesApiPhase(out _);
+
+        var ex = await Should.ThrowAsync<KubernetesAuthenticationNotConfiguredException>(() => phase.ExecuteAsync(CreateContext(MakeMachine("prod-eks", MakeEndpointJson("KubernetesApi"))), CancellationToken.None));
+
+        ex.TargetName.ShouldBe("prod-eks");
+    }
+
+    private static PrepareTargetsPhase RealKubernetesApiPhase(out Mock<IDeploymentAccountDataProvider> accounts)
+    {
+        accounts = new Mock<IDeploymentAccountDataProvider>();
+
+        var transport = new Mock<IDeploymentTransport>();
+        transport.Setup(t => t.CommunicationStyle).Returns(CommunicationStyle.KubernetesApi);
+        transport.Setup(t => t.Variables).Returns(new Squid.Core.Services.DeploymentExecution.Kubernetes.KubernetesApiEndpointVariableContributor());
+
+        var registry = new Mock<ITransportRegistry>();
+        registry.Setup(r => r.Resolve(CommunicationStyle.KubernetesApi)).Returns(transport.Object);
+
+        var builder = new EndpointContextBuilder(accounts.Object, Mock.Of<Squid.Core.Services.Deployments.Certificates.ICertificateDataProvider>());
+
+        return new PrepareTargetsPhase(registry.Object, builder, accounts.Object);
+    }
 
     private static string MakeEndpointJson(string style, string clusterUrl = "https://localhost:6443")
     {

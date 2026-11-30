@@ -1,4 +1,5 @@
 ﻿using Microsoft.OpenApi.Models;
+using Squid.Api.Routing;
 
 namespace Squid.Api.Extensions;
 
@@ -10,6 +11,7 @@ public static class SwaggerExtensions
         {
             c.SwaggerDoc("v1", new OpenApiInfo { Title = "Squid Api", Version = "v1" });
             c.EnableAnnotations();
+            c.OperationFilter<RouteRoleOperationFilter>();
             c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
             {
                 Description = @"JWT Authorization header using the Bearer scheme. \r\n\r\n 

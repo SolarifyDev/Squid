@@ -16,12 +16,12 @@ using Microsoft.IdentityModel.Tokens;
 using Squid.Api.Extensions;
 using Squid.Api.Filters;
 using Squid.Core.Persistence.Entities.Account;
-using Squid.Core.Services.Account;
+using Squid.Core.Services.Account.ApiKeys;
 using Squid.Core.Services.Authorization;
-using Squid.Core.Services.Caching;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.Message.Enums;
+using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
 using Squid.Message.Response;
 
@@ -66,8 +66,7 @@ public sealed class RealHttpAuthorizationMatrixTests : IAsyncLifetime
             })
             .Build();
 
-        var accountService = CreateAccountService();
-        var cacheManager = CreateCacheManager();
+        var apiKeyAuthenticationService = CreateApiKeyAuthenticationService();
         var teamDataProvider = CreateTeamDataProvider();
         var scopedUserRoleDataProvider = CreateScopedUserRoleDataProvider();
         var userRoleDataProvider = CreateUserRoleDataProvider();
@@ -82,8 +81,7 @@ public sealed class RealHttpAuthorizationMatrixTests : IAsyncLifetime
         builder.Services.AddScoped<ICurrentUser>(provider => provider.GetRequiredService<ApiUser>());
         builder.Services.AddScoped<IAuthorizationService, AuthorizationService>();
         builder.Services.AddCustomAuthentication(configuration);
-        builder.Services.AddScoped(_ => accountService.Object);
-        builder.Services.AddScoped(_ => cacheManager.Object);
+        builder.Services.AddScoped(_ => apiKeyAuthenticationService.Object);
         builder.Services.AddScoped(_ => teamDataProvider.Object);
         builder.Services.AddScoped(_ => scopedUserRoleDataProvider.Object);
         builder.Services.AddScoped(_ => userRoleDataProvider.Object);
@@ -213,36 +211,28 @@ public sealed class RealHttpAuthorizationMatrixTests : IAsyncLifetime
             ? $"/api/authorization-matrix?spaceId={spaceId.Value}"
             : "/api/authorization-matrix";
 
-    private static Mock<IAccountService> CreateAccountService()
+    private static Mock<IApiKeyAuthenticationService> CreateApiKeyAuthenticationService()
     {
-        var accountService = new Mock<IAccountService>();
+        var apiKeyAuthenticationService = new Mock<IApiKeyAuthenticationService>();
 
-        accountService
-            .Setup(service => service.GetByApiKeyAsync(SpaceApiKey, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new UserAccountDto { Id = SpaceUserId, UserName = "space-user", IsDisabled = false });
-        accountService
-            .Setup(service => service.GetByApiKeyAsync(SystemApiKey, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new UserAccountDto { Id = SystemUserId, UserName = "system-user", IsDisabled = false });
-        accountService
-            .Setup(service => service.GetByApiKeyAsync("invalid-api-key", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((UserAccountDto)null);
+        apiKeyAuthenticationService
+            .Setup(service => service.AuthenticateKeyAsync(SpaceApiKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AuthenticatedApiKey(new UserAccountDto { Id = SpaceUserId, UserName = "space-user", IsDisabled = false }));
+        apiKeyAuthenticationService
+            .Setup(service => service.AuthenticateKeyAsync(SystemApiKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AuthenticatedApiKey(new UserAccountDto { Id = SystemUserId, UserName = "system-user", IsDisabled = false }));
+        apiKeyAuthenticationService
+            .Setup(service => service.AuthenticateKeyAsync("invalid-api-key", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiKeyAuthenticationResultDto { Outcome = ApiKeyAuthenticationOutcome.Rejected });
 
-        return accountService;
+        return apiKeyAuthenticationService;
     }
 
-    private static Mock<ICacheManager> CreateCacheManager()
+    private static ApiKeyAuthenticationResultDto AuthenticatedApiKey(UserAccountDto user) => new()
     {
-        var cacheManager = new Mock<ICacheManager>();
-        cacheManager
-            .Setup(manager => manager.GetOrAddAsync(
-                It.IsAny<string>(),
-                It.IsAny<Func<string, Task<UserAccountDto>>>(),
-                It.IsAny<ICachingSetting>(),
-                It.IsAny<CancellationToken>()))
-            .Returns((string cacheKey, Func<string, Task<UserAccountDto>> whenNotFound, ICachingSetting _, CancellationToken _) => whenNotFound(cacheKey));
-
-        return cacheManager;
-    }
+        Outcome = ApiKeyAuthenticationOutcome.Authenticated,
+        Identity = new ApiKeyIdentityDto { KeyId = user.Id, User = user }
+    };
 
     private static Mock<ITeamDataProvider> CreateTeamDataProvider()
     {

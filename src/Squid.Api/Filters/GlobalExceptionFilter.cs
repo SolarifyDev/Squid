@@ -6,6 +6,8 @@ using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Deployments.Account.Exceptions;
+using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
@@ -41,6 +43,9 @@ public class GlobalExceptionFilter : IExceptionFilter
             PackageVersionFeedNotFoundException => HttpStatusCode.NotFound,
             PackageVersionTemplateException => HttpStatusCode.BadRequest,
             MachineNameConflictException => HttpStatusCode.Conflict,
+            DeploymentAccountInUseException => HttpStatusCode.Conflict,
+            DeploymentAccountNotFoundException => HttpStatusCode.NotFound,
+            CertificateInUseException => HttpStatusCode.Conflict,
             MachineEndpointUpdateNotApplicableException => HttpStatusCode.BadRequest,
             OctopusImportSessionNotFoundException => HttpStatusCode.NotFound,
             OctopusImportSessionStateTransitionException => HttpStatusCode.Conflict,
@@ -74,6 +79,7 @@ public class GlobalExceptionFilter : IExceptionFilter
             InvalidPackageIdException => HttpStatusCode.BadRequest,
             PackageVersionAlreadyExistsException => HttpStatusCode.Conflict,
             PackageVersionInUseException => HttpStatusCode.Conflict,
+            BuiltInPackageNoLongerStoredException => HttpStatusCode.Conflict,
             BuiltInFeedStoreInvalidException => HttpStatusCode.BadRequest,
             BuiltInPackageTooLargeToDeployException => HttpStatusCode.Conflict,
             BuiltInPackageIntegrityException => HttpStatusCode.InternalServerError,
@@ -119,6 +125,9 @@ public class GlobalExceptionFilter : IExceptionFilter
         {
             EnrichForPermissionDenial(response, permissionEx);
         }
+
+        if (context.Exception is ValidationException validationEx)
+            response.FieldErrors = validationEx.Errors.Select(e => new SquidFieldError(e.PropertyName, e.ErrorMessage)).ToList();
 
         context.Result = new ObjectResult(response)
         {

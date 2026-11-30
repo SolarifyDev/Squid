@@ -46,7 +46,7 @@ public class AuthenticationE2EFixture<TTestClass> : E2EFixtureBase<TTestClass>
             }));
     }
 
-    public async Task AddApiKeyAsync(int userId, string apiKey = "e2e-api-key", string? description = null)
+    public async Task AddApiKeyAsync(int userId, string apiKey = "e2e-api-key", string? description = null, bool isDisabled = false)
     {
         await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
@@ -55,7 +55,7 @@ public class AuthenticationE2EFixture<TTestClass> : E2EFixtureBase<TTestClass>
                 UserAccountId = userId,
                 ApiKey = apiKey,
                 Description = description,
-                IsDisabled = false,
+                IsDisabled = isDisabled,
                 CreatedDate = DateTimeOffset.UtcNow
             }).ConfigureAwait(false);
 

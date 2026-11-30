@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Squid.Api.Controllers;
 using Squid.Api.Extensions;
+using Squid.Api.Routing;
 
 namespace Squid.UnitTests.Setup;
 
@@ -101,7 +102,7 @@ public sealed class SwaggerContractTests
                 EnvironmentName = environmentName
             });
             builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
-            builder.Services.AddControllers().AddApplicationPart(typeof(ServerTaskController).Assembly);
+            builder.Services.AddControllers(options => options.AddCanonicalRoutes()).AddApplicationPart(typeof(ServerTaskController).Assembly);
             builder.Services.AddEndpointsApiExplorer();
             builder.Services.AddCustomSwagger();
 

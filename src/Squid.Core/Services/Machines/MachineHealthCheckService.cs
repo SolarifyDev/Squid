@@ -134,6 +134,7 @@ public class MachineHealthCheckService : IMachineHealthCheckService
         {
             Successful = probeResult.Healthy,
             Detail = probeResult.Detail ?? string.Empty,
+            Cause = probeResult.Cause,
             ErrorCode = ResolveUnreachableErrorCode(probeResult.Healthy, connectivityPolicy),
             AgentVersion = caps?.AgentVersion ?? string.Empty,
             Os = caps?.Os ?? string.Empty,

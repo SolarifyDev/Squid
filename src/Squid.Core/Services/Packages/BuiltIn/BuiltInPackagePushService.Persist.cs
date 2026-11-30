@@ -5,6 +5,19 @@ namespace Squid.Core.Services.Packages.BuiltIn;
 
 internal sealed partial class BuiltInPackagePushService
 {
+    // The file's lock is held from the look at the stored file to the commit of the row that points at it (one transaction), so a delete removing the same file
+    // either finishes before the look, and the file is written again, or waits until the row is there and finds it referenced. A failed attempt rolls the row back with it.
+    private async Task WriteBlobAndRecordVersionAsync(CancellationToken ct)
+    {
+        _ctx.Blob = await blobs.LocateAsync(_ctx.Feed, _ctx.Staged, _ctx.Format, ct).ConfigureAwait(false);
+
+        await blobLock.RunAsync(_ctx.Blob.StoreId, _ctx.Blob.Key, async () =>
+        {
+            await WriteBlobAsync(ct).ConfigureAwait(false);
+            await RecordVersionAsync(ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
     private async Task WriteBlobAsync(CancellationToken ct)
     {
         _ctx.Blob = await blobs.WriteAsync(_ctx.Feed, _ctx.Staged, _ctx.Format, ct).ConfigureAwait(false);
@@ -12,14 +25,16 @@ internal sealed partial class BuiltInPackagePushService
 
     private async Task RecordVersionAsync(CancellationToken ct)
     {
-        var recording = new PackageRecording(_ctx.Feed, _ctx.PackageId, _ctx.Version, _ctx.Staged, _ctx.Format, _ctx.Inspection.ContentFingerprint, _ctx.Blob, _ctx.Command.Source, _ctx.Replacing, _ctx.Facts);
+        var recording = new PackageRecording(_ctx.Feed, _ctx.PackageId, _ctx.Version, _ctx.Staged, _ctx.Format, _ctx.Inspection.ContentFingerprint, _ctx.Blob, _ctx.Command.Source, _ctx.Replacing, _ctx.Facts, _ctx.Command.DeleteAfterDeploy);
 
         _ctx.Recorded = await recorder.RecordAsync(recording, ct).ConfigureAwait(false);
     }
 
     private PushBuiltInPackageResponseData BuildResponse(BuiltInPackage row, bool deduplicated)
     {
-        return new PushBuiltInPackageResponseData { Package = BuiltInPackageMapper.ToDto(row, withFacts: true), Deduplicated = deduplicated, Replaced = !deduplicated && _ctx.Replacing != null };
+        var restored = !deduplicated && _ctx.Restoring;
+
+        return new PushBuiltInPackageResponseData { Package = BuiltInPackageMapper.ToDto(row, withFacts: true), Deduplicated = deduplicated, Replaced = !deduplicated && !restored && _ctx.Replacing != null, Restored = restored };
     }
 
     // Runs in finally: a file that cannot be removed is logged, never allowed to replace the push's own outcome (or its exception) with an IO error.
