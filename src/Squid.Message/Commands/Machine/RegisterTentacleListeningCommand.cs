@@ -6,7 +6,6 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
-[SpaceLevelResource("names its environments by name; the registration service checks them against the caller's scope as it resolves them, before anything is written")]
 public class RegisterTentacleListeningCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
 {
     public string MachineName { get; set; }
@@ -17,5 +16,6 @@ public class RegisterTentacleListeningCommand : ICommand, ISpaceScoped, IMachine
     public string Uri { get; set; }
     public string Thumbprint { get; set; }
     public string AgentVersion { get; set; }
+    [ResourceScope(ResourceKind.MachinePolicy)]
     public int? MachinePolicyId { get; set; }
 }

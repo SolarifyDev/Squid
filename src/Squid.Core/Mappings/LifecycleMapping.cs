@@ -13,8 +13,10 @@ public class LifecycleMapping : Profile
             .ForMember(x => x.OptionalDeploymentTargetIds, x => x.Ignore());
         CreateMap<LifecyclePhaseDto, LifecyclePhase>();
 
+        // A new lifecycle takes the model's space; a stored one stays in the space it was created in.
         CreateMap<LifeCycleModel, Lifecycle>()
-            .ForMember(dest => dest.Id, opt => opt.Ignore());
+            .ForMember(dest => dest.Id, opt => opt.Ignore())
+            .ForMember(dest => dest.SpaceId, opt => opt.Condition((_, dest) => dest.SpaceId == 0));
 
         CreateMap<LifecyclePhaseModel, LifecyclePhase>()
             .ForMember(dest => dest.Id, opt => opt.Ignore())

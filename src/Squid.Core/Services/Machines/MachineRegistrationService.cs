@@ -82,6 +82,14 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         };
     }
 
+    // Re-registering updates the agent's existing machine, so the caller must be acting in that machine's space.
+    private void EnsureExistingMachineInCallersSpace(Machine existing)
+    {
+        if (existing == null) return;
+
+        _scopeGuard?.Ensure(existing.SpaceId, []);
+    }
+
     private async Task<string> ResolveEnvironmentIdsAsync(string environmentNames, int spaceId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(environmentNames))

@@ -12,6 +12,7 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Channel;
+using Squid.Message.Commands.Deployments.ExternalFeed;
 using Squid.Message.Enums;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -30,11 +31,11 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
 
     public enum Cache { Cold, Warm }
 
-    public enum Request { ScopedCommand, PolledRead, FilteredList }
+    public enum Request { ScopedCommand, PolledRead, FilteredList, SpaceOnlyCommand }
 
     private const int BaselineAuthorizationCommands = 3;
 
-    private sealed record World(int Project1, int Channel1, int Task1, int Staging);
+    private sealed record World(int Project1, int Channel1, int Task1, int Staging, int Feed1);
 
     public AuthorizationQueryCostIntegrationTests() : base("AuthorizationQueryCost", "squid_it_authorization_query_cost")
     {
@@ -42,7 +43,8 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
 
     // Resolver commands: a system administrator never resolves; every other caller holding the permission needs the resources' space, which
     // a cold cache reads with the one resolver query a restricted caller already ran (it now also returns the space), and a warm cache
-    // answers without a query. Restricted callers still read placements (scopes can change); lists declare no resource and resolve nothing.
+    // answers without a query. Restricted callers still read placements (scopes can change); a kind that only belongs to a space has none to
+    // read, so it costs every caller nothing on a warm cache. Lists declare no resource and resolve nothing.
     [Theory]
     [InlineData(Caller.SystemAdministrator, Request.ScopedCommand, Cache.Cold, 0, 0)]
     [InlineData(Caller.SystemAdministrator, Request.ScopedCommand, Cache.Warm, 0, 0)]
@@ -80,6 +82,18 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
     [InlineData(Caller.EnvironmentScoped, Request.PolledRead, Cache.Warm, 1, 0)]
     [InlineData(Caller.EnvironmentScoped, Request.FilteredList, Cache.Cold, 0, 0)]
     [InlineData(Caller.EnvironmentScoped, Request.FilteredList, Cache.Warm, 0, 0)]
+    [InlineData(Caller.SystemAdministrator, Request.SpaceOnlyCommand, Cache.Cold, 0, 0)]
+    [InlineData(Caller.SystemAdministrator, Request.SpaceOnlyCommand, Cache.Warm, 0, 0)]
+    [InlineData(Caller.Unrestricted, Request.SpaceOnlyCommand, Cache.Cold, 1, 0)]
+    [InlineData(Caller.Unrestricted, Request.SpaceOnlyCommand, Cache.Warm, 0, 0)]
+    [InlineData(Caller.SpaceUnrestricted, Request.SpaceOnlyCommand, Cache.Cold, 1, 0)]
+    [InlineData(Caller.SpaceUnrestricted, Request.SpaceOnlyCommand, Cache.Warm, 0, 0)]
+    [InlineData(Caller.WithoutPermission, Request.SpaceOnlyCommand, Cache.Cold, 0, 0)]
+    [InlineData(Caller.WithoutPermission, Request.SpaceOnlyCommand, Cache.Warm, 0, 0)]
+    [InlineData(Caller.ProjectScoped, Request.SpaceOnlyCommand, Cache.Cold, 1, 0)]
+    [InlineData(Caller.ProjectScoped, Request.SpaceOnlyCommand, Cache.Warm, 0, 0)]
+    [InlineData(Caller.EnvironmentScoped, Request.SpaceOnlyCommand, Cache.Cold, 1, 0)]
+    [InlineData(Caller.EnvironmentScoped, Request.SpaceOnlyCommand, Cache.Warm, 0, 0)]
     public async Task Request_CostsTheBaselineAuthorizationReads_PlusOnlyWhatAScopeNeeds(Caller caller, Request request, Cache cache, int expectedResolverCommands, int expectedVisibilityCommands)
     {
         var world = await SeedAsync();
@@ -119,6 +133,7 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
     {
         Request.ScopedCommand => mediator.SendAsync<DeleteChannelsCommand, DeleteChannelsResponse>(new DeleteChannelsCommand { SpaceId = 1, Ids = [world.Channel1] }),
         Request.PolledRead => mediator.RequestAsync<GetServerTaskLogsRequest, GetServerTaskLogsResponse>(new GetServerTaskLogsRequest { TaskId = world.Task1 }),
+        Request.SpaceOnlyCommand => mediator.SendAsync<DeleteExternalFeedsCommand, DeleteExternalFeedsResponse>(new DeleteExternalFeedsCommand { SpaceId = 1, Ids = [world.Feed1] }),
         _ => mediator.RequestAsync<GetProjectsRequest, GetProjectsResponse>(new GetProjectsRequest { SpaceId = 1, PageIndex = 1, PageSize = 20 })
     };
 
@@ -174,12 +189,13 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
             var project = await builder.CreateProjectAsync(0, 0, group.Id, lifecycle.Id, "Project One");
             var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == project.Id);
             var task = await builder.CreateServerTaskAsync();
+            var feed = db.Set<ExternalFeed>().Add(new ExternalFeed { FeedType = "NuGet", FeedUri = "https://feed.invalid/v3/index.json", Name = "Feed", Slug = "feed", SpaceId = 1, LastModifiedDate = DateTimeOffset.UtcNow }).Entity;
 
             task.ProjectId = project.Id;
             task.EnvironmentId = staging.Id;
             await db.SaveChangesAsync();
 
-            world = new World(project.Id, channel.Id, task.Id, staging.Id);
+            world = new World(project.Id, channel.Id, task.Id, staging.Id, feed.Id);
         });
 
         await GrantAsync(world);

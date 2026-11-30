@@ -40,10 +40,15 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
 
     private async Task<IReadOnlyList<ResourceScopeTarget>> ResolveDeclarationAsync(ResourceScopeDeclaration declaration, object message, CancellationToken ct)
     {
+        if (IsSpaceOnly(declaration)) return [];
+
         var located = await LocateAsync(declaration, message, ct).ConfigureAwait(false);
 
         return located.SelectMany(resource => resource.Targets).Distinct().ToList();
     }
+
+    // A kind that only belongs to a space has no placement a role's scope could restrict, so there is nothing to read for it.
+    private bool IsSpaceOnly(ResourceScopeDeclaration declaration) => registry.Get(declaration.Kind) is SpaceOnlyResourceScopeResolver;
 
     private async Task<IEnumerable<int>> SpacesOfAsync(ResourceScopeDeclaration declaration, object message, CancellationToken ct)
     {

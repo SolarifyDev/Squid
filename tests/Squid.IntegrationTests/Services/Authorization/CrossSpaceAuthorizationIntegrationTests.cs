@@ -55,7 +55,7 @@ public class CrossSpaceAuthorizationIntegrationTests : TestBase
 
     public enum Outcome { Authorized, NotFound, Denied }
 
-    private sealed record Space(int Id, int Group, int Environment, int Project, int Process, int Step, int Channel, int Release, int Deployment, int Task, int VariableSet, int Machine, int Interruption);
+    private sealed record Space(int Id, int Group, int Environment, int Project, int Process, int Step, int Channel, int Release, int Deployment, int Task, int VariableSet, int Machine, int Interruption, int Lifecycle = 0);
 
     private sealed record World(Space One, Space Two);
 
@@ -260,7 +260,7 @@ public class CrossSpaceAuthorizationIntegrationTests : TestBase
         var w = await SeedAsync();
 
         await OutcomeAsync(Caller.BothSpaces, m => m.SendAsync<UpdateEnvironmentCommand, UpdateEnvironmentResponse>(new UpdateEnvironmentCommand { SpaceId = 1, Id = w.Two.Environment, Name = "renamed", Slug = "renamed" }));
-        await OutcomeAsync(Caller.BothSpaces, m => m.SendAsync<UpdateProjectCommand, UpdateProjectResponse>(new UpdateProjectCommand { Id = w.Two.Project, Project = new CreateOrUpdateProjectModel { SpaceId = 1, Name = "renamed", Slug = "renamed", ProjectGroupId = w.Two.Group, LifecycleId = 1, Json = "{}" } }));
+        await OutcomeAsync(Caller.BothSpaces, m => m.SendAsync<UpdateProjectCommand, UpdateProjectResponse>(new UpdateProjectCommand { Id = w.Two.Project, Project = new CreateOrUpdateProjectModel { SpaceId = 1, Name = "renamed", Slug = "renamed", ProjectGroupId = w.Two.Group, LifecycleId = w.Two.Lifecycle, Json = "{}" } }));
         await OutcomeAsync(Caller.BothSpaces, m => m.SendAsync<UpdateVariableSetCommand, UpdateVariableSetResponse>(new UpdateVariableSetCommand { SpaceId = 1, Id = w.Two.VariableSet, Name = "renamed", OwnerType = VariableSetOwnerType.Project, OwnerId = w.Two.Project }));
 
         await Run<SquidDbContext>(async db =>
@@ -372,7 +372,7 @@ public class CrossSpaceAuthorizationIntegrationTests : TestBase
 
             await db.SaveChangesAsync();
 
-            space = new Space(spaceId, group.Id, environment.Id, project.Id, process.Id, step.Id, channel.Id, release.Id, deployment.Id, task.Id, variableSet.Id, machine.Id, interruption.Id);
+            space = new Space(spaceId, group.Id, environment.Id, project.Id, process.Id, step.Id, channel.Id, release.Id, deployment.Id, task.Id, variableSet.Id, machine.Id, interruption.Id, lifecycle.Id);
         });
 
         return space;

@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Machine;
 [RequiresPermission(Permission.MachineCreate)]
 public class RegisterSshCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
 {
+    [ResourceScope(ResourceKind.MachinePolicy)]
     public int? MachinePolicyId { get; set; }
     public string MachineName { get; set; }
     public int SpaceId { get; set; }

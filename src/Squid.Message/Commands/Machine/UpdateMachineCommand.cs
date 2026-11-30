@@ -39,6 +39,7 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
     [ResourceScope(ResourceKind.Environment)]
     public List<int> EnvironmentIds { get; set; }
 
+    [ResourceScope(ResourceKind.MachinePolicy)]
     public int? MachinePolicyId { get; set; }
 
     // ── KubernetesApi endpoint ──────────────────────────────────────────

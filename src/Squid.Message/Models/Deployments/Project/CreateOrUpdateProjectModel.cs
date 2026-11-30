@@ -10,10 +10,11 @@ public class CreateOrUpdateProjectModel
     public bool IsDisabled { get; set; }
     [ResourceScope(ResourceKind.ProjectGroup)]
     public int ProjectGroupId { get; set; }
+    [ResourceScope(ResourceKind.Lifecycle)]
     public int LifecycleId { get; set; }
     public bool AutoCreateRelease { get; set; }
     public string Json { get; set; }
-    [ResourceScope(ResourceKind.VariableSet)]
+    [ResourceScope(ResourceKind.LibraryVariableSet)]
     public List<int> IncludedLibraryVariableSetIds { get; set; } = new();
     public bool DiscreteChannelRelease { get; set; }
     [ResourceScope(ResourceKind.Project)]

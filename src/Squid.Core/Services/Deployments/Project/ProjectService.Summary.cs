@@ -33,7 +33,7 @@ public partial class ProjectService
     private async Task<List<Persistence.Entities.Deployments.ProjectGroup>> LoadProjectGroupsAsync(GetProjectSummariesRequest request, CancellationToken ct)
     {
         if (request.ProjectGroupIds is { Count: > 0 })
-            return await _scopeFilter.FilterAsync(await _projectGroupDataProvider.GetProjectGroupsAsync(request.ProjectGroupIds, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            return await _scopeFilter.FilterAsync(InRequestedSpace(await _projectGroupDataProvider.GetProjectGroupsAsync(request.ProjectGroupIds, ct).ConfigureAwait(false), g => g.SpaceId, request.SpaceId), ct).ConfigureAwait(false);
 
         var (_, groups) = await _projectGroupDataProvider.GetProjectGroupPagingAsync(spaceId: request.SpaceId, ct: ct).ConfigureAwait(false);
 
@@ -43,7 +43,7 @@ public partial class ProjectService
     private async Task<List<Persistence.Entities.Deployments.Project>> LoadProjectsAsync(GetProjectSummariesRequest request, List<Persistence.Entities.Deployments.ProjectGroup> groups, CancellationToken ct)
     {
         if (request.ProjectIds is { Count: > 0 })
-            return await _scopeFilter.FilterAsync(await _projectDataProvider.GetProjectsAsync(request.ProjectIds, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            return await _scopeFilter.FilterAsync(InRequestedSpace(await _projectDataProvider.GetProjectsAsync(request.ProjectIds, ct).ConfigureAwait(false), p => p.SpaceId, request.SpaceId), ct).ConfigureAwait(false);
 
         var allProjects = await _projectDataProvider.GetAllProjectsAsync(request.SpaceId, ct).ConfigureAwait(false);
 
@@ -135,8 +135,11 @@ public partial class ProjectService
 
         var environments = await _environmentDataProvider.GetEnvironmentsByIdsAsync(environmentIds, ct).ConfigureAwait(false);
 
-        return await _scopeFilter.FilterAsync(environments, ct).ConfigureAwait(false);
+        return await _scopeFilter.FilterAsync(InRequestedSpace(environments, e => e.SpaceId, request.SpaceId), ct).ConfigureAwait(false);
     }
+
+    // Rows asked for by id are kept only when they belong to the space the dashboard is read in, like the rows it lists by itself.
+    private static List<T> InRequestedSpace<T>(IEnumerable<T> rows, Func<T, int> spaceOf, int? spaceId) => rows.Where(row => spaceId == null || spaceOf(row) == spaceId).ToList();
 
     private async Task<List<ProjectDashboardItemDto>> LoadDashboardItemsAsync(List<Persistence.Entities.Deployments.Project> projects, CancellationToken ct)
     {

@@ -7,6 +7,6 @@ public class GetMachinePoliciesRequestHandler(IMachinePolicyService service) : I
 {
     public async Task<GetMachinePoliciesResponse> Handle(IReceiveContext<GetMachinePoliciesRequest> context, CancellationToken cancellationToken)
     {
-        return await service.GetAllAsync(cancellationToken).ConfigureAwait(false);
+        return await service.GetVisibleInSpaceAsync(context.Message.SpaceId, cancellationToken).ConfigureAwait(false);
     }
 }
