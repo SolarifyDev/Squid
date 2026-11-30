@@ -59,17 +59,44 @@ public sealed class DeploymentCompletionHandler(
 
     public async Task<DeploymentOutcome> OnCancelledAsync(DeploymentTaskContext ctx, CancellationToken ct)
     {
-        Log.Information("[Deploy] Task {TaskId} cancelled", ctx.ServerTaskId);
+        var task = await serverTaskService.GetTaskAsync(ctx.ServerTaskId, ct).ConfigureAwait(false);
+        var fromState = task?.State ?? TaskState.Cancelling;
 
-        // Scripts first, so a task that reaches Cancelled never has an agent script left running (a crash between the two would otherwise orphan it).
-        // Safe even from a run that lost the lease: the task is Cancelling, and whichever run owns it cancels the same scripts.
+        if (TaskState.IsTerminal(fromState)) return DeploymentOutcome.NotRecorded;
+
+        // Cancel the scripts before recording a terminal state so they cannot be orphaned.
         await CancelInFlightScriptsAsync(ctx, ct).ConfigureAwait(false);
 
-        if (!await TransitionOwnedAsync(ctx, TaskState.Cancelling, TaskState.Cancelled, false, ct).ConfigureAwait(false)) return DeploymentOutcome.NotRecorded;
+        try
+        {
+            if (!await TransitionOwnedAsync(ctx, fromState, TaskState.Cancelled, false, ct).ConfigureAwait(false)) return DeploymentOutcome.NotRecorded;
+        }
+        catch (ServerTaskStateTransitionException ex) when (TaskState.IsTerminal(ex.FromState)
+            && (string.Equals(ex.ToState, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ex.ToState, TaskState.Cancelled, StringComparison.OrdinalIgnoreCase)))
+        {
+            return DeploymentOutcome.NotRecorded;
+        }
 
         await CleanupCheckpointAsync(ctx, ct).ConfigureAwait(false);
 
+        Log.Information("[Deploy] Task {TaskId} cancelled", ctx.ServerTaskId);
+
         return DeploymentOutcome.Cancelled;
+    }
+
+    private async Task EnsureCancellingAsync(DeploymentTaskContext ctx, CancellationToken ct)
+    {
+        try
+        {
+            await serverTaskService.TransitionStateAsync(ctx.ServerTaskId, TaskState.Executing, TaskState.Cancelling, ctx.LeaseOwner, ct).ConfigureAwait(false);
+        }
+        catch (ServerTaskStateTransitionException ex) when (
+            string.Equals(ex.FromState, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(ex.ToState, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase))
+        {
+            // An operator already requested cancellation after the state was read.
+        }
     }
 
     // The one mechanism every non-cancel outcome writes through. The write is conditional on the row still being in the state the run read; when it is
@@ -282,7 +309,20 @@ public sealed class DeploymentCompletionHandler(
         {
             await genericDataProvider.ExecuteInTransactionAsync(async cancellationToken =>
             {
-                await serverTaskService.TransitionStateAsync(ctx.ServerTaskId, fromState, toState, ctx.LeaseOwner, cancellationToken).ConfigureAwait(false);
+                var source = fromState;
+                if (toState == TaskState.Cancelled && string.Equals(source, TaskState.Executing, StringComparison.OrdinalIgnoreCase))
+                {
+                    await EnsureCancellingAsync(ctx, cancellationToken).ConfigureAwait(false);
+                    source = TaskState.Cancelling;
+                }
+
+                if (toState == TaskState.Paused && ctx.ResumeOnRedelivery)
+                    await serverTaskService.PauseForRedeliveryAsync(ctx.ServerTaskId, ctx.LeaseOwner, cancellationToken).ConfigureAwait(false);
+                else
+                    await serverTaskService.TransitionStateAsync(ctx.ServerTaskId, source, toState, ctx.LeaseOwner, cancellationToken).ConfigureAwait(false);
+
+                if (toState == TaskState.Cancelled)
+                    ctx.Deployment ??= await deploymentDataProvider.GetDeploymentByTaskIdAsync(ctx.ServerTaskId, cancellationToken).ConfigureAwait(false);
 
                 pending = await AddCompletionIfRequiredAsync(ctx, recordSuccess, cancellationToken).ConfigureAwait(false);
             }, ct).ConfigureAwait(false);
