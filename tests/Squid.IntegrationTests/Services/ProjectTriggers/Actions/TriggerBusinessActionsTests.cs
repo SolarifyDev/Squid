@@ -216,6 +216,7 @@ public class TriggerBusinessActionsTests() : TestBase("trigger-actions", "squid_
             var deployment = await db.Set<Deployment>().SingleAsync(d => d.Id == result.DeploymentId);
             var payload = DeploymentTargetFinder.ParseRequestPayload(deployment.Json);
             payload.SpecificMachineIds.ShouldBe(new[] { seed.MachineId });
+            deployment.MachineId.ShouldBe(seed.MachineId);
             payload.UseGuidedFailure.ShouldBeTrue();
             result.ReleaseId.ShouldBe(created.ReleaseId);
             (await db.Set<Release>().CountAsync()).ShouldBe(1);

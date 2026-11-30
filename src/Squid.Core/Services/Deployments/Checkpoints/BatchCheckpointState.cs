@@ -57,11 +57,17 @@ public sealed class BatchCheckpointState
     /// Record that <paramref name="stepId"/> completed on <paramref name="machineId"/>. Safe to
     /// call from parallel target executors — writes serialise on the instance lock.
     /// </summary>
-    public void AddCompleted(int stepId, int machineId)
+    public void AddCompleted(int stepId, int machineId, bool actionSucceeded = false)
     {
         lock (_gate)
         {
-            GetOrAddStep(stepId).CompletedMachineIds.Add(machineId);
+            var step = GetOrAddStep(stepId);
+            step.CompletedMachineIds.Add(machineId);
+            step.SuccessfulActionMachineIds ??= new HashSet<int>();
+
+            if (actionSucceeded)
+                step.SuccessfulActionMachineIds.Add(machineId);
+
             CompletedMachineIds.Add(machineId);
         }
     }
@@ -153,7 +159,8 @@ public sealed class BatchCheckpointState
                 StepStates = StepStates.ToDictionary(kv => kv.Key, kv => new StepCheckpointState
                 {
                     CompletedMachineIds = new HashSet<int>(kv.Value.CompletedMachineIds),
-                    FailedMachineIds = new HashSet<int>(kv.Value.FailedMachineIds)
+                    FailedMachineIds = new HashSet<int>(kv.Value.FailedMachineIds),
+                    SuccessfulActionMachineIds = kv.Value.SuccessfulActionMachineIds?.ToHashSet()
                 })
             };
         }
@@ -175,6 +182,8 @@ public sealed class StepCheckpointState
 {
     public HashSet<int> CompletedMachineIds { get; set; } = new();
     public HashSet<int> FailedMachineIds { get; set; } = new();
+    // Null denotes a checkpoint written before target action coverage was recorded.
+    public HashSet<int> SuccessfulActionMachineIds { get; set; }
 
     public bool IsTerminalFor(int machineId) => CompletedMachineIds.Contains(machineId) || FailedMachineIds.Contains(machineId);
 }

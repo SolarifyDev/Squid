@@ -16,6 +16,8 @@ using Serilog.Events;
 using Squid.Api.Controllers;
 using Squid.Api.Filters;
 using Squid.Core.Middlewares.Logging;
+using Squid.Core.Middlewares.SpaceScope;
+using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.ProjectTriggers;
@@ -55,6 +57,29 @@ public class ProjectTriggerApiContractTests
         var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
         response.Code.ShouldBe(HttpStatusCode.InternalServerError);
         response.Msg.ShouldBe(hasInnerException ? "Operation failed. → Provider unavailable." : "Operation failed.");
+    }
+
+    [Theory]
+    [InlineData("missing", HttpStatusCode.NotFound)]
+    [InlineData("stale revision", HttpStatusCode.Conflict)]
+    [InlineData("space membership", HttpStatusCode.Forbidden)]
+    public void TriggerErrorsHaveStableResponseCodes(string problem, HttpStatusCode expected)
+    {
+        var context = new ExceptionContext(new ActionContext(new DefaultHttpContext(), new RouteData(), new ActionDescriptor()), [])
+        {
+            Exception = problem switch
+            {
+                "missing" => new ProjectTriggerNotFoundException(),
+                "stale revision" => new ProjectTriggerRevisionConflictException(),
+                "space membership" => new CrossSpaceAccessDeniedException(3, 2),
+                _ => throw new ArgumentOutOfRangeException(nameof(problem))
+            }
+        };
+
+        new GlobalExceptionFilter().OnException(context);
+
+        var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
+        response.Code.ShouldBe(expected);
     }
 
     [Fact]

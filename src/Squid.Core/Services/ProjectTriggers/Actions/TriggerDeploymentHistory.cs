@@ -48,7 +48,7 @@ public sealed class TriggerDeploymentHistory : ITriggerDeploymentHistory
         return null;
     }
 
-    private static bool CoversEnvironment(string json)
+    internal static bool CoversEnvironment(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) return true;
 

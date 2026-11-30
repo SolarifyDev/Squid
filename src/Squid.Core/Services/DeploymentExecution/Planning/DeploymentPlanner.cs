@@ -130,7 +130,8 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
 
         if (matchedTargets.Count == 0)
         {
-            blockers.Add(BuildNoMatchingTargetsBlocker(step, requiredRoles));
+            if (!request.IsTargetAutoDeploy)
+                blockers.Add(BuildNoMatchingTargetsBlocker(step, requiredRoles));
 
             return new PlannedStep
             {

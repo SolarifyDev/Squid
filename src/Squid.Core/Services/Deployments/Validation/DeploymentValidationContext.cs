@@ -8,6 +8,10 @@ public sealed class DeploymentValidationContext
 
     public int? ChannelId { get; init; }
 
+    internal int? ProcessSnapshotId { get; init; }
+
+    internal IReadOnlySet<int> ApplicableActionIds { get; set; }
+
     public DateTimeOffset? QueueTime { get; init; }
 
     public DateTimeOffset? QueueTimeExpiry { get; init; }

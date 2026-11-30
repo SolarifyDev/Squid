@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Message.Models.Deployments.Variable;
@@ -36,7 +37,7 @@ public sealed class PrepareDeploymentPhase(
         InjectPackageAcquisitionSteps(ctx);
         DetectServerOnlyDeployment(ctx);
 
-        if (!ctx.IsServerOnlyDeployment)
+        if (!ctx.IsServerOnlyDeployment || ctx.TargetAutoDeployConfiguration != null)
         {
             await FindTargetsAsync(ctx, ct).ConfigureAwait(false);
             PreFilterTargetsByRoles(ctx);
@@ -156,6 +157,17 @@ public sealed class PrepareDeploymentPhase(
     private async Task FindTargetsAsync(DeploymentTaskContext ctx, CancellationToken ct)
     {
         ctx.AllTargets = await targetFinder.FindTargetsAsync(ctx.Deployment, ct).ConfigureAwait(false);
+
+        if (ctx.TargetAutoDeployConfiguration != null)
+        {
+            ctx.AllTargets = ctx.AllTargets.Where(machine => machine.Id == ctx.Deployment.MachineId
+                && machine.SpaceId == ctx.Deployment.SpaceId && DeploymentTargetTriggerHandler.IsAvailable(machine)
+                && DeploymentTargetFinder.ParseIds(machine.EnvironmentIds).Contains(ctx.Deployment.EnvironmentId)
+                && DeploymentTargetTriggerHandler.MatchesTags(ctx.TargetAutoDeployConfiguration, machine.Roles)).ToList();
+
+            if (ctx.AllTargets.Count != 1)
+                throw new DeploymentTargetException("The saved machine is no longer an available target for auto-deploy.", ctx.Deployment.Id);
+        }
 
         // Scope the transient-target policy to the targets the deployment would
         // actually use (matching at least one step role). An unavailable target in

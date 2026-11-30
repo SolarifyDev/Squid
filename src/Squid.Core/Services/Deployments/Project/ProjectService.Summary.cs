@@ -149,7 +149,7 @@ public partial class ProjectService
         if (projectIds.Count == 0) return new();
 
         var deployments = await _repository
-            .QueryNoTracking<Deployment>(d => projectIds.Contains(d.ProjectId))
+            .QueryNoTracking<Deployment>(d => projectIds.Contains(d.ProjectId) && d.MachineId == 0)
             .ToListAsync(ct).ConfigureAwait(false);
 
         if (deployments.Count == 0) return new();

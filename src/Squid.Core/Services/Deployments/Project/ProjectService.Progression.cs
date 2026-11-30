@@ -109,7 +109,7 @@ public partial class ProjectService
     {
         var channelIds = channels.Select(channel => channel.Id).ToList();
 
-        return from deployment in _repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId)
+        return from deployment in _repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && d.MachineId == 0)
             join release in _repository.QueryNoTracking<ReleaseEntity>(r => r.ProjectId == projectId && channelIds.Contains(r.ChannelId)) on deployment.ReleaseId equals release.Id
             select deployment;
     }

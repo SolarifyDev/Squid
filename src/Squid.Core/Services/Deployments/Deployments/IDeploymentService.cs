@@ -1,3 +1,4 @@
+using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Events.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Deployment;
@@ -11,6 +12,9 @@ public interface IDeploymentService : IScopedDependency
 
     /// <summary>Persists the validated deployment and task inside the caller's transaction. The trigger dispatcher owns enqueue after commit.</summary>
     Task<DeploymentCreatedEvent> CreateDeploymentForTriggerAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default);
+
+    Task<DeploymentCreatedEvent> CreateTargetAutoDeploymentAsync(
+        CreateDeploymentCommand command, SuccessfulTriggerDeployment baseline, CancellationToken cancellationToken = default);
 
     Task<DeploymentPreviewResult> PreviewDeploymentAsync(DeploymentRequestPayload deploymentRequestPayload, CancellationToken cancellationToken = default);
 

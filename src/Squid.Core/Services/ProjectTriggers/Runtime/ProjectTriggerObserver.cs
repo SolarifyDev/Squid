@@ -28,16 +28,21 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
         ArgumentNullException.ThrowIfNull(observation);
         ValidateKey(observation.SourceKey);
 
-        return await CheckAsync(triggerId, observation.SourceKey, observation, null, ct).ConfigureAwait(false) ?? 0;
+        return await CheckAsync(triggerId, observation.SourceKey, observation, null, null, ct).ConfigureAwait(false) ?? 0;
+    }
+
+    internal Task<int?> ObserveAsync(int triggerId, int executionRevision, TriggerObservation observation, CancellationToken ct)
+    {
+        return CheckAsync(triggerId, observation.SourceKey, observation, null, executionRevision, ct);
     }
 
     internal async Task<bool> PollAsync(int triggerId, string triggerType, string sourceKey, CancellationToken ct)
     {
-        return (await CheckAsync(triggerId, sourceKey, null, triggerType, ct).ConfigureAwait(false)).HasValue;
+        return (await CheckAsync(triggerId, sourceKey, null, triggerType, null, ct).ConfigureAwait(false)).HasValue;
     }
 
     private async Task<int?> CheckAsync(
-        int id, string key, TriggerObservation input, string pollingType, CancellationToken ct)
+        int id, string key, TriggerObservation input, string pollingType, int? executionRevision, CancellationToken ct)
     {
         ProjectTrigger initial = null;
 
@@ -48,7 +53,7 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
             var dataProvider = scope.Resolve<IProjectTriggerRunDataProvider>();
             var snapshot = await dataProvider.ReadSnapshotAsync(id, key, ct).ConfigureAwait(false);
 
-            if (snapshot == null ||
+            if (snapshot == null || (executionRevision.HasValue && snapshot.Trigger.ExecutionRevision != executionRevision) ||
                 initial != null && !ProjectTriggerRunPolicy.SameExecution(initial, snapshot.Trigger)) return null;
             if (pollingType != null && !IsDue(snapshot, pollingType)) return null;
 

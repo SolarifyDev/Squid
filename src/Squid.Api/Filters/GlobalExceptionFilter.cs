@@ -2,6 +2,7 @@ using System.Net;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Serilog;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -17,6 +18,7 @@ using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Core.Services.Packages.Versioning.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Response;
 
 namespace Squid.Api.Filters;
@@ -30,6 +32,7 @@ public class GlobalExceptionFilter : IExceptionFilter
             ValidationException => HttpStatusCode.BadRequest,
             UnauthorizedAccessException => HttpStatusCode.Unauthorized,
             PermissionDeniedException => HttpStatusCode.Forbidden,
+            CrossSpaceAccessDeniedException => HttpStatusCode.Forbidden,
             MachineNotFoundException => HttpStatusCode.NotFound,
             PackageVersionFeedNotFoundException => HttpStatusCode.NotFound,
             PackageVersionTemplateException => HttpStatusCode.BadRequest,
@@ -44,6 +47,8 @@ public class GlobalExceptionFilter : IExceptionFilter
             OctopusImportSessionExpiredException => HttpStatusCode.Conflict,
             ImportedServerTaskReadOnlyException => HttpStatusCode.Conflict,
             VariableSetVersionConflictException => HttpStatusCode.Conflict,
+            ProjectTriggerNotFoundException => HttpStatusCode.NotFound,
+            ProjectTriggerRevisionConflictException => HttpStatusCode.Conflict,
             OctopusRestException => HttpStatusCode.BadRequest,
             OctopusImportSessionNotServerSourceException => HttpStatusCode.BadRequest,
             OctopusImportHistoryServerMismatchException => HttpStatusCode.BadRequest,

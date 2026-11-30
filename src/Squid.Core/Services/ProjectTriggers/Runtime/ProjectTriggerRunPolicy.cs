@@ -24,7 +24,7 @@ internal static class ProjectTriggerRunPolicy
     internal static bool MatchesScope(TriggerActionPlan plan, TriggerResourceScope allowed)
     {
         return allowed != null && (allowed.ChannelId == null || allowed.ChannelId == plan.ChannelId) &&
-            allowed.SourceEnvironmentId == plan.SourceEnvironmentId && allowed.DestinationEnvironmentId == plan.EnvironmentId;
+            allowed.SourceEnvironmentId == plan.SourceEnvironmentId && allowed.MatchesDestination(plan.EnvironmentId);
     }
 
     internal static bool SameExecution(ProjectTrigger expected, ProjectTrigger current)

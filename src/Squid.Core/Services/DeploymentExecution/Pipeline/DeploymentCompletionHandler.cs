@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
@@ -323,6 +324,17 @@ public sealed class DeploymentCompletionHandler(
 
                 if (toState == TaskState.Cancelled)
                     ctx.Deployment ??= await deploymentDataProvider.GetDeploymentByTaskIdAsync(ctx.ServerTaskId, cancellationToken).ConfigureAwait(false);
+
+                if (toState == TaskState.Success && ctx.DeployedToMachineIds != null && ctx.Deployment != null)
+                {
+                    var deployment = await deploymentDataProvider.GetDeploymentByIdAsync(ctx.Deployment.Id, cancellationToken).ConfigureAwait(false);
+
+                    if (deployment != null)
+                    {
+                        deployment.DeployedToMachineIds = JsonSerializer.Serialize(ctx.DeployedToMachineIds);
+                        await deploymentDataProvider.UpdateDeploymentAsync(deployment, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+                }
 
                 pending = await AddCompletionIfRequiredAsync(ctx, recordSuccess, cancellationToken).ConfigureAwait(false);
             }, ct).ConfigureAwait(false);

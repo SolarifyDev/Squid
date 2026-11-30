@@ -1,0 +1,151 @@
+using System.Text.Json;
+using FluentValidation;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Filtering;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.ProjectTriggers.Management;
+using Squid.Message.Enums;
+using Squid.Message.Json;
+using Squid.Message.Models.ProjectTriggers;
+
+namespace Squid.Core.Services.ProjectTriggers.DeploymentTargets;
+
+public sealed class DeploymentTargetTriggerHandler(IProjectTriggerAccess access, ICurrentUser currentUser) : IProjectTriggerHandler
+{
+    public string TriggerType => ProjectTriggerTypes.DeploymentTarget;
+    public IReadOnlyList<string> ActionTypes { get; } = [ProjectTriggerActions.AutoDeploy];
+
+    public Task<TriggerResourceScope> ValidateAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    {
+        var configuration = ReadConfiguration(definition.ConfigurationJson);
+
+        return Task.FromResult(new TriggerResourceScope(DestinationEnvironmentIds: configuration.EnvironmentIds,
+            AllDestinationEnvironments: configuration.EnvironmentIds.Length == 0));
+    }
+
+    public async Task<TriggerEvaluation> EvaluateAsync(
+        ProjectTriggerDefinition definition, TriggerObservation observation, string cursor, CancellationToken ct)
+    {
+        var configuration = ReadConfiguration(definition.ConfigurationJson);
+        var evidence = JsonSerializer.Deserialize<AvailabilityEvidence>(observation.EvidenceJson, SquidJsonDefaults.CaseInsensitive);
+        var categories = configuration.EventCategories.Length == 0 ? AvailabilityCategories : configuration.EventCategories;
+
+        if (evidence == null || evidence.EventType != configuration.EventType || evidence.SpaceId != definition.SpaceId
+            || evidence.EventId <= 0 || evidence.MachineId <= 0
+            || (evidence.EventCategories == null
+                ? configuration.EventCategories.Length > 0
+                : !evidence.EventCategories.Any(categories.Contains))
+            || !MatchesTags(configuration, evidence.Tags ?? evidence.Roles))
+            return new TriggerEvaluation(cursor, [], "The machine event did not match the trigger.");
+
+        var environments = DeploymentTargetFinder.ParseIds(evidence.EnvironmentIds)
+            .Where(id => MatchesEnvironment(configuration, id)).Order();
+        var occurrences = new List<TriggerOccurrence>();
+
+        foreach (var environmentId in environments)
+        {
+            if (configuration.EnvironmentIds.Length == 0)
+            {
+                try
+                {
+                    await access.EnsureActionAsync(currentUser.Id.GetValueOrDefault(), definition,
+                        new TriggerResourceScope(DestinationEnvironmentId: environmentId), ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is PermissionDeniedException or ValidationException)
+                {
+                    continue;
+                }
+            }
+
+            occurrences.Add(new TriggerOccurrence(FormattableString.Invariant($"machine-available:{evidence.EventId}:{environmentId}:{evidence.MachineId}"),
+                observation.EvidenceJson, new TriggerActionPlan
+                {
+                    EnvironmentId = environmentId,
+                    SpecificMachineIds = [evidence.MachineId],
+                    MachineAvailabilityEventId = evidence.EventId
+                }));
+        }
+
+        return new TriggerEvaluation(cursor, occurrences, occurrences.Count == 0
+            ? "The machine event did not match an authorized environment." : "A machine event matched the trigger.");
+    }
+
+    internal static DeploymentTargetTriggerConfiguration ReadConfiguration(string json)
+    {
+        ProjectTriggerConfiguration.Validate(json);
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var input = NormalizeTags(document.RootElement);
+            var configuration = input.Deserialize<DeploymentTargetTriggerConfiguration>(SquidJsonDefaults.CaseInsensitive);
+
+            if (configuration == null || configuration.EventType != DeploymentTargetTriggerConfiguration.MachineBecameAvailable
+                || configuration.EnvironmentIds == null || configuration.EnvironmentIds.Any(id => id <= 0)
+                || configuration.EnvironmentIds.Distinct().Count() != configuration.EnvironmentIds.Length
+                || configuration.EventCategories == null || configuration.EventCategories.Any(category => !SupportedCategories.Contains(category))
+                || configuration.Tags == null || configuration.Tags.Any(string.IsNullOrWhiteSpace)
+                || input.EnumerateObject().Any(property => !ConfigurationFields.Contains(property.Name)))
+                throw new ArgumentException("Auto-deploy requires valid machine event categories, environment IDs, and target tags.");
+
+            return configuration;
+        }
+        catch (JsonException)
+        {
+            throw new ArgumentException("Invalid deployment target auto-deploy configuration.");
+        }
+    }
+
+    private static JsonElement NormalizeTags(JsonElement configuration)
+    {
+        string oldName = null;
+
+        foreach (var property in configuration.EnumerateObject())
+        {
+            if (property.Name.Equals("tags", StringComparison.OrdinalIgnoreCase)) return configuration;
+            if (property.Name.Equals("roles", StringComparison.OrdinalIgnoreCase)) oldName = property.Name;
+        }
+
+        if (oldName == null) return configuration;
+
+        return JsonSerializer.SerializeToElement(configuration.EnumerateObject()
+            .ToDictionary(p => p.Name == oldName ? "tags" : p.Name, p => p.Value));
+    }
+
+    internal static bool MatchesTags(DeploymentTargetTriggerConfiguration configuration, string machineTags)
+        => configuration.Tags.Length == 0 || DeploymentTargetFinder.ParseRoles(machineTags).Overlaps(configuration.Tags);
+
+    internal static bool MatchesEnvironment(DeploymentTargetTriggerConfiguration configuration, int environmentId)
+        => environmentId > 0 && (configuration.EnvironmentIds.Length == 0 || configuration.EnvironmentIds.Contains(environmentId));
+
+    internal static bool IsAvailable(Machine machine)
+        => !machine.IsDisabled && IsDeployableHealthStatus(machine.HealthStatus);
+
+    internal static bool IsDeployableHealthStatus(MachineHealthStatus healthStatus)
+        => healthStatus is MachineHealthStatus.Healthy or MachineHealthStatus.HasWarnings;
+
+    private static readonly string[] AvailabilityCategories =
+    [
+        DeploymentTargetTriggerConfiguration.MachineEnabled,
+        DeploymentTargetTriggerConfiguration.MachineFoundHealthy,
+        DeploymentTargetTriggerConfiguration.MachineFoundWithWarnings
+    ];
+
+    private static readonly HashSet<string> SupportedCategories =
+    [
+        ..AvailabilityCategories,
+        DeploymentTargetTriggerConfiguration.MachineCreated,
+        DeploymentTargetTriggerConfiguration.MachineDeploymentRelatedPropertyModified,
+        DeploymentTargetTriggerConfiguration.MachineDisabled,
+        DeploymentTargetTriggerConfiguration.MachineFoundUnavailable
+    ];
+
+    private static readonly HashSet<string> ConfigurationFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "schemaVersion", "eventType", "eventCategories", "environmentIds", "tags", "shouldRedeploy"
+    };
+
+    private sealed record AvailabilityEvidence(
+        long EventId, string EventType, int MachineId, int SpaceId, string EnvironmentIds, string Tags, string Roles, string[] EventCategories);
+}
