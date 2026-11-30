@@ -23,6 +23,19 @@ public class OpenApiFiltersTests
         ((OpenApiArray)operation.Extensions[PermissionsFilter.Extension]).Cast<OpenApiObject>().Select(p => $"{((OpenApiString)p["name"]).Value}:{((OpenApiString)p["scope"]).Value}").ShouldBe(expected);
     }
 
+    [Theory]
+    [InlineData(typeof(SelfOrPermissionMessage), new[] { "UserView:SystemOnly:unlessSelf", "UserEdit:SystemOnly" })]   // waived for the caller's own resources; the other one is always required
+    [InlineData(typeof(UnlessSelfWithoutUserScopeMessage), new[] { "UserView:SystemOnly" })]                         // the pipe cannot tell whose resource it is, so it never waives
+    [InlineData(typeof(SpaceOnlyMessage), new[] { "ProjectView:SpaceOnly", "ProjectEdit:SpaceOnly" })]
+    public void Permissions_MarkUnlessSelf_ExactlyWhenThePipeWaivesItForTheCaller(Type message, string[] expected)
+    {
+        var operation = Apply(new PermissionsFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("GET", "api/widgets", message));
+
+        ((OpenApiArray)operation.Extensions[PermissionsFilter.Extension]).Cast<OpenApiObject>().Select(Describe).ShouldBe(expected);
+    }
+
+    private static string Describe(OpenApiObject permission) => $"{((OpenApiString)permission["name"]).Value}:{((OpenApiString)permission["scope"]).Value}{(permission.TryGetValue("unlessSelf", out var flag) && ((OpenApiBoolean)flag).Value ? ":unlessSelf" : string.Empty)}";
+
     [Fact]
     public void Permissions_AreAbsent_WhenTheActionBindsNoMessage()
     {

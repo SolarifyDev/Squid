@@ -88,6 +88,18 @@ public sealed class UnguardedMessage : ICommand
 {
 }
 
+[RequiresPermission(Permission.UserView, UnlessSelf = true)]
+[RequiresPermission(Permission.UserEdit)]
+public sealed class SelfOrPermissionMessage : IRequest, IUserScoped
+{
+    public int? UserId { get; set; }
+}
+
+[RequiresPermission(Permission.UserView, UnlessSelf = true)]
+public sealed class UnlessSelfWithoutUserScopeMessage : IRequest
+{
+}
+
 public sealed class PagedMessage : PagedRequest, IRequest
 {
 }

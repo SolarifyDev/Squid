@@ -64,6 +64,16 @@ public class PermissionRoleResolverTests
         roles.Count.ShouldBeGreaterThanOrEqualTo(4);
     }
 
+    [Theory]
+    [InlineData(Permission.FeedEdit, new[] { "Space Owner", "Agent Publisher" })]
+    [InlineData(Permission.ProjectCreate, new[] { "Space Owner", "Agent Publisher" })]
+    [InlineData(Permission.ReleaseEdit, new[] { "Space Owner", "Agent Publisher" })]
+    [InlineData(Permission.ReleaseCreate, new[] { "Space Owner", "Project Contributor", "Agent Publisher" })]
+    public void GetBuiltInRolesGranting_PublishingPermissions_SuggestAgentPublisher(Permission permission, string[] expectedRoles)
+    {
+        PermissionRoleResolver.GetBuiltInRolesGranting(permission).ShouldBe(expectedRoles);
+    }
+
     [Fact]
     public void BuildOperatorHint_MachineCreate_ListsCorrectRoles()
     {

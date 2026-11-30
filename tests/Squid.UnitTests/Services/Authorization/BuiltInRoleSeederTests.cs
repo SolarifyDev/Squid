@@ -54,6 +54,32 @@ public class BuiltInRoleSeederTests
         }
     }
 
+    // ─── AgentPublisher ────────────────────────────────────────────────────
+
+    [Fact]
+    public void AgentPublisher_GrantsExactlyThePublishingPermissions()
+    {
+        Permission[] expected = [Permission.FeedView, Permission.FeedEdit, Permission.ProjectView, Permission.ProjectCreate, Permission.ProcessView, Permission.ProcessEdit, Permission.VariableView, Permission.ReleaseView, Permission.ReleaseCreate, Permission.ReleaseEdit, Permission.DeploymentView, Permission.DeploymentCreate, Permission.EnvironmentView, Permission.MachineView, Permission.LifecycleView, Permission.TaskView];
+
+        BuiltInRoles.AgentPublisher.Name.ShouldBe("Agent Publisher");
+        BuiltInRoles.AgentPublisher.Permissions.OrderBy(p => p).ShouldBe(expected.OrderBy(p => p), customMessage: "a publishing service account's blast radius: widen it deliberately, never by accident");
+        BuiltInRoles.AgentPublisher.IsReservedForSystem.ShouldBeFalse("operators assign it to the service accounts they create");
+        BuiltInRoles.All.ShouldContain(BuiltInRoles.AgentPublisher);
+    }
+
+    [Fact]
+    public void AgentPublisher_IsASpaceRole_ThatCanNeitherDeleteNorAdminister()
+    {
+        BuiltInRoles.AgentPublisher.Permissions.ShouldAllBe(p => p.CanApplyAtSpaceLevel());
+        BuiltInRoles.AgentPublisher.Permissions.Select(p => p.ToString()).ShouldNotContain(n => n.EndsWith("Delete"));
+    }
+
+    [Fact]
+    public void BuiltInRoles_ArePinnedByName()
+    {
+        BuiltInRoles.All.Select(r => r.Name).ShouldBe(["System Administrator", "Space Owner", "Project Deployer", "Project Contributor", "Project Viewer", "Environment Manager", "System Service Account", "Agent Publisher"], customMessage: "every name here is seeded on every installation and offered in 403 hints");
+    }
+
     // ─── SystemServiceAccount ──────────────────────────────────────────────
     // Reserved role used by the InternalUser bootstrap key (Tentacle install
     // scripts). Pinned narrowly: MachineView + MachineCreate + MachineEdit

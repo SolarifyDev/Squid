@@ -261,12 +261,14 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
 
     [Theory]
     [InlineData(OpenApiDocuments.Full, 510_000)]
-    [InlineData(OpenApiDocuments.Canonical, 14_000)]
+    [InlineData(OpenApiDocuments.Canonical, 33_000)]   // 29,859 bytes with the user and API-key routes (eight operations) plus target tags; about 10% headroom
     public async Task Document_StaysWithinItsSizeBudget(string documentName, int budgetBytes)
     {
         var json = await OpenApiHttp.ReadDocumentJsonAsync(_fixture, documentName);
 
-        System.Text.Encoding.UTF8.GetByteCount(json).ShouldBeLessThanOrEqualTo(budgetBytes, "the document grew past its budget: raise the budget here only as a deliberate decision");
+        var size = System.Text.Encoding.UTF8.GetByteCount(json);
+
+        size.ShouldBeLessThanOrEqualTo(budgetBytes, $"the {documentName} document is {size} bytes, past its {budgetBytes}-byte budget: raise the budget here only as a deliberate decision");
     }
 
     [Theory]
