@@ -1,7 +1,9 @@
+using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.ServerTask;
+using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.Core.Services.Deployments.Runbooks;
 
@@ -32,6 +34,13 @@ public interface IRunbookRunDataProvider : IScopedDependency
     Task<bool> TryClaimAsync(
         int serverTaskId,
         CancellationToken cancellationToken = default);
+
+    Task<bool> RefreshExecutionHeartbeatAsync(int serverTaskId, CancellationToken cancellationToken = default);
+
+    Task FailExecutionAsync(int serverTaskId, string message, CancellationToken cancellationToken = default);
+
+    Task RecoverInterruptedAsync(DateTimeOffset dispatchCutoff, DateTimeOffset heartbeatCutoff,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class RunbookRunDataProvider(
@@ -60,7 +69,7 @@ public sealed class RunbookRunDataProvider(
     {
         var now = DateTimeOffset.UtcNow;
         var dataVersion = Guid.NewGuid().ToByteArray();
-        var rows = await repository.ExecuteUpdateAsync<Persistence.Entities.Deployments.ServerTask>(
+        var rows = await repository.ExecuteUpdateAsync<ServerTaskEntity>(
             task => task.Id == serverTaskId
                     && task.ServerTaskType == RunbookTaskTypes.Runbook
                     && task.State == TaskState.Pending,
@@ -72,5 +81,53 @@ public sealed class RunbookRunDataProvider(
             cancellationToken).ConfigureAwait(false);
 
         return rows == 1;
+    }
+
+    public async Task<bool> RefreshExecutionHeartbeatAsync(int serverTaskId, CancellationToken cancellationToken = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var rows = await repository.ExecuteUpdateAsync<ServerTaskEntity>(
+            task => task.Id == serverTaskId && task.ServerTaskType == RunbookTaskTypes.Runbook
+                                            && task.State == TaskState.Executing,
+            setters => setters.SetProperty(task => task.LastModifiedDate, now), cancellationToken).ConfigureAwait(false);
+
+        return rows == 1;
+    }
+
+    public Task FailExecutionAsync(int serverTaskId, string message, CancellationToken cancellationToken = default) =>
+        MarkFailedAsync(task => task.Id == serverTaskId && task.ServerTaskType == RunbookTaskTypes.Runbook
+                                                       && task.State == TaskState.Executing, message, cancellationToken);
+
+    public async Task RecoverInterruptedAsync(DateTimeOffset dispatchCutoff, DateTimeOffset heartbeatCutoff,
+        CancellationToken cancellationToken = default)
+    {
+        // Check both conditions in the UPDATE so a concurrently recorded job ID,
+        // claim, heartbeat, or completion wins if it was committed first.
+        await MarkFailedAsync(task => task.ServerTaskType == RunbookTaskTypes.Runbook
+                                      && task.State == TaskState.Pending
+                                      && (task.JobId == null || task.JobId == "")
+                                      && task.QueueTime < dispatchCutoff,
+            "Runbook dispatch was not confirmed. The task was closed and will not be replayed.",
+            cancellationToken).ConfigureAwait(false);
+
+        await MarkFailedAsync(task => task.ServerTaskType == RunbookTaskTypes.Runbook
+                                      && task.State == TaskState.Executing
+                                      && task.LastModifiedDate < heartbeatCutoff,
+            "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.",
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task MarkFailedAsync(Expression<Func<ServerTaskEntity, bool>> predicate, string message, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var dataVersion = Guid.NewGuid().ToByteArray();
+        return repository.ExecuteUpdateAsync(predicate,
+            setters => setters
+                .SetProperty(task => task.State, TaskState.Failed)
+                .SetProperty(task => task.ErrorMessage, message)
+                .SetProperty(task => task.HasWarningsOrErrors, true)
+                .SetProperty(task => task.CompletedTime, now)
+                .SetProperty(task => task.LastModifiedDate, now)
+                .SetProperty(task => task.DataVersion, dataVersion), ct);
     }
 }
