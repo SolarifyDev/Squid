@@ -247,6 +247,7 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
     public async Task UnrestrictedCaller_ListsAreIdenticalToTheUnfilteredPath()
     {
         var w = await SeedAsync();
+        var before = await VariableSetStateAsync();
 
         foreach (var (name, read) in ListReads(w))
         {
@@ -255,7 +256,11 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
 
             unrestricted.ShouldBe(unfiltered, customMessage: $"{name}: an unscoped role must see exactly what it saw before scopes were enforced");
         }
+
+        (await VariableSetStateAsync()).ShouldBe(before, "the compared reads must write nothing; a read that writes returns its own clock's timestamp, which only matches the stored one by chance");
     }
+
+    private Task<string> VariableSetStateAsync() => Run<SquidDbContext, string>(async db => JsonSerializer.Serialize(new { Sets = await db.Set<VariableSet>().AsNoTracking().OrderBy(v => v.Id).Select(v => new { v.Id, v.OwnerId, v.LastModifiedDate }).ToListAsync(), Libraries = await db.Set<LibraryVariableSet>().CountAsync() }));
 
     private IEnumerable<(string Name, Func<Caller, Task<string>> Read)> ListReads(World w)
     {
