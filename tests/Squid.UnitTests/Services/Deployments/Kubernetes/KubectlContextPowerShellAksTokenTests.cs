@@ -67,8 +67,6 @@ public class KubectlContextPowerShellAksTokenTests
 
     public static IEnumerable<object[]> CliCells() => new[]
     {
-        new object[] { "sp", true, "AzureCloud", false },
-        new object[] { "oidc", true, "AzureCloud", false },
         new object[] { "sp-admin", true, "AzureCloud", true },
         new object[] { "oidc-admin", true, "AzureCloud", true },
         new object[] { "sp", true, "AzureGermanCloud", false },

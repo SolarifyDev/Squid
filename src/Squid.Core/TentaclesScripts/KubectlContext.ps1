@@ -150,7 +150,10 @@ try {
         [System.IO.File]::WriteAllText($script:kubeCredentialFile, "")
         if (-not $IsWindows) { & chmod 600 $script:kubeCredentialFile }
         [System.IO.File]::WriteAllText($script:kubeCredentialFile, "$SecretName=$SecretBase64`n")
-        $clusterArgs = @("kube-cluster", "--provider=azure-aks", "--authority-host=$(B64D "{{AzureAuthorityHost}}")", "--tenant-id=$AZURE_TENANT_ID", "--client-id=$AZURE_CLIENT_ID", "--login=$Login", "--resource-manager=$(B64D "{{AzureResourceManager}}")", "--subscription-id=$AZURE_SUBSCRIPTION_ID", "--resource-group=$AKS_RESOURCE_GROUP", "--cluster-name=$AKS_CLUSTER_NAME", "--kubeconfig=$kubeconfigPath", "--exec-command=$kubeCredentialPlugin")
+        # Decoded into variables first: an empty placeholder inside a nested "...$(B64D "")..." would not parse.
+        $azureAuthorityHost = B64D "{{AzureAuthorityHost}}"
+        $azureResourceManager = B64D "{{AzureResourceManager}}"
+        $clusterArgs = @("kube-cluster", "--provider=azure-aks", "--authority-host=$azureAuthorityHost", "--tenant-id=$AZURE_TENANT_ID", "--client-id=$AZURE_CLIENT_ID", "--login=$Login", "--resource-manager=$azureResourceManager", "--subscription-id=$AZURE_SUBSCRIPTION_ID", "--resource-group=$AKS_RESOURCE_GROUP", "--cluster-name=$AKS_CLUSTER_NAME", "--kubeconfig=$kubeconfigPath", "--exec-command=$kubeCredentialPlugin")
         $env:SQUID_KUBE_CREDENTIAL_FILE = $script:kubeCredentialFile
         try { $signIn = & $kubeCredentialPlugin @clusterArgs; $clusterExit = $LASTEXITCODE } finally { Remove-Item Env:SQUID_KUBE_CREDENTIAL_FILE -ErrorAction SilentlyContinue }
         if ($clusterExit -ne 0) { exit 1 }
