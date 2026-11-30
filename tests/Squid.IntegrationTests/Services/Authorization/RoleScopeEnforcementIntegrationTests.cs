@@ -14,10 +14,12 @@ using Squid.Message.Commands.Deployments.Channel;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Interruption;
+using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.ProjectGroup;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Enums.Events;
+using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Requests.Deployments.Channel;
 using Squid.Message.Requests.Deployments.Deployment;
 using Squid.Message.Requests.Deployments.Environment;
@@ -121,6 +123,22 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
     public static TheoryData<string> InternalCases => new(Cases.Keys);
 
     public static TheoryData<Caller> AllCallers => new([.. ScopedCallers, Caller.Internal]);
+
+    /// <summary>
+    /// Included library variable sets are ids of the space's library sets, a different table from variable sets: a number that happens
+    /// to equal another project's variable set must not make a project-scoped caller's edit of their own project look out of scope.
+    /// </summary>
+    [Fact]
+    public async Task ProjectScopedCaller_EditingTheirProject_WithALibrarySetWhoseIdMatchesAnotherProjectsVariableSet_Succeeds()
+    {
+        var w = await SeedAsync();
+        var project = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project1));
+        var edit = new UpdateProjectCommand { Id = project.Id, Project = new CreateOrUpdateProjectModel { Name = project.Name, Slug = project.Slug, ProjectGroupId = project.ProjectGroupId, LifecycleId = project.LifecycleId, Json = "{}", SpaceId = 1, IncludedLibraryVariableSetIds = [w.VariableSet2] } };
+
+        var outcome = await Record.ExceptionAsync(() => AsAsync(Caller.Project, m => m.SendAsync<UpdateProjectCommand, UpdateProjectResponse>(edit)));
+
+        outcome.ShouldBeNull($"the project-scoped caller's edit of their own project was refused: {outcome}");
+    }
 
     /// <summary>
     /// The space a permission is evaluated in is the one the message names (body or query), and a caller whose only role is in space 1 is
