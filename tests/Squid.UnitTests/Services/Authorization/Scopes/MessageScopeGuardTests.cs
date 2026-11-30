@@ -24,7 +24,7 @@ public class MessageScopeGuardTests
         "CreateCertificateCommand", "CreateDeploymentAccountCommand", "CreateEnvironmentCommand", "CreateExternalFeedCommand", "CreateLifeCycleCommand",
         "CreatePackageStoreCommand", "CreateProjectGroupCommand", "CreateSpaceCommand", "CreateTargetTagCommand", "CreateTeamCommand", "CreateUserCommand",
         "CreateUserRoleCommand", "DeleteBuiltInPackageVersionCommand", "DeleteCertificatesCommand", "DeleteDeploymentAccountsCommand", "DeleteExternalFeedsCommand",
-        "DeleteLifeCyclesCommand", "DeleteMachinePolicyCommand", "DeletePackageStoreCommand", "DeleteSpaceCommand", "DeleteTargetTagsCommand", "DeleteTeamCommand",
+        "DeleteLifeCyclesCommand", "DeleteMachinePolicyCommand", "DeletePackageStoreCommand", "DeleteSpaceCommand", "DeleteTargetTagCommand", "DeleteTargetTagsCommand", "DeleteTeamCommand",
         "DeleteUserRoleCommand", "EnforceRetentionPolicyCommand", "ExtractOctopusImportCommand", "FetchOctopusImportHistoryCommand",
         "GenerateKubernetesAgentInstallScriptCommand", "GenerateTentacleInstallScriptCommand", "GetBuiltInPackageVersionRequest", "GetBuiltInRepositoryRetentionRequest",
         "GetBuiltInRepositorySummaryRequest", "GetCertificatesRequest", "GetConnectionStatusRequest", "GetDeploymentAccountsRequest", "GetEnvironmentsRequest",
