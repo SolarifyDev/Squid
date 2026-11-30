@@ -9,6 +9,7 @@ public interface ITeamDataProvider : IScopedDependency
     Task<Team> GetByIdAsync(int id, CancellationToken ct = default, int? spaceId = null);
     Task<List<Team>> GetByIdsAsync(List<int> ids, CancellationToken ct = default);
     Task<List<Team>> GetAllBySpaceAsync(int spaceId, CancellationToken ct = default);
+    Task<List<Team>> GetAllSystemTeamsAsync(CancellationToken ct = default);
     Task AddAsync(Team team, bool forceSave = true, CancellationToken ct = default);
     Task UpdateAsync(Team team, bool forceSave = true, CancellationToken ct = default);
     Task DeleteAsync(Team team, bool forceSave = true, CancellationToken ct = default);
@@ -39,6 +40,11 @@ public class TeamDataProvider(IUnitOfWork unitOfWork, IRepository repository) : 
     public async Task<List<Team>> GetAllBySpaceAsync(int spaceId, CancellationToken ct = default)
     {
         return await FilterTeamsVisibleInSpace(repository.Query<Team>(), spaceId).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<Team>> GetAllSystemTeamsAsync(CancellationToken ct = default)
+    {
+        return await repository.Query<Team>(team => team.SpaceId == 0).ToListAsync(ct).ConfigureAwait(false);
     }
 
     private IQueryable<Team> FilterTeamsVisibleInSpace(IQueryable<Team> teams, int spaceId)

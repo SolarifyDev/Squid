@@ -101,7 +101,7 @@ public class AdminUserSeederIntegrationTests : TestBase, IDisposable
 
     private Task<bool> IsAdministratorAsync(int userId) => Run<ITeamDataProvider, bool>(async teams =>
     {
-        var administrators = (await teams.GetAllBySpaceAsync(0).ConfigureAwait(false)).Single(t => t.Name == BuiltInTeamNames.Administrators);
+        var administrators = (await teams.GetAllSystemTeamsAsync().ConfigureAwait(false)).Single(t => t.Name == BuiltInTeamNames.Administrators);
         var members = await teams.GetMembersByTeamIdAsync(administrators.Id).ConfigureAwait(false);
 
         return members.Any(m => m.UserId == userId);

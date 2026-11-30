@@ -277,6 +277,9 @@ public class UserRoleService(
 
         var scopedRoles = await scopedUserRoleDataProvider.GetByTeamIdsAsync(new List<int> { teamId }, ct).ConfigureAwait(false);
 
+        if (spaceId.HasValue)
+            scopedRoles = scopedRoles.Where(role => role.SpaceId == null || role.SpaceId == spaceId.Value).ToList();
+
         var dtos = new List<ScopedUserRoleDto>();
 
         foreach (var scopedRole in scopedRoles)

@@ -22,7 +22,7 @@ public class BuiltInTeamSeeder : IDataSeeder
 
     private static async Task SeedTeamWithRoleAsync(ITeamDataProvider teamProvider, IUserRoleDataProvider roleProvider, IScopedUserRoleDataProvider scopedRoleProvider, string teamName, string description, string roleName)
     {
-        var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+        var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
         var team = teams.FirstOrDefault(t => t.Name == teamName);
 
         if (team == null)
@@ -48,7 +48,7 @@ public class BuiltInTeamSeeder : IDataSeeder
 
     private static async Task SeedTeamAsync(ITeamDataProvider teamProvider, string teamName, string description)
     {
-        var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+        var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
 
         if (teams.Any(t => t.Name == teamName))
             return;

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Json;
 using Shouldly;
 using Squid.Api.Authentication.ApiKey;
 using Squid.Core.Persistence.Db;
@@ -7,6 +8,7 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.E2ETests.Infrastructure;
 using Squid.Message.Commands.Account;
 using Squid.Message.Requests.Account;
+using Squid.Message.Response;
 using Xunit;
 
 namespace Squid.E2ETests.Authentication;
@@ -47,7 +49,10 @@ public class ApiKeyHttpE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyHttpE2ET
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         Challenges(response).ShouldContain($"ApiKey error=\"invalid_token\", error_description=\"{expectedDescription}\"");
         Challenges(response).ShouldContain("Bearer", customMessage: "the JWT challenge must still be offered");
-        (await response.Content.ReadAsStringAsync()).ShouldBeEmpty("the 401 body is unchanged");
+        var body = await response.Content.ReadFromJsonAsync<SquidResponse>(ApiCall.Json);
+        body.ShouldNotBeNull();
+        body.Code.ShouldBe(HttpStatusCode.Unauthorized);
+        body.Msg.ShouldBe("Unauthorized");
     }
 
     [Fact]
@@ -85,10 +90,14 @@ public class ApiKeyHttpE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyHttpE2ET
     {
         var command = new CreateApiKeyCommand { Description = "invalid expiry", ExpiresInDays = expiresInDays, ExpiresAt = withDate ? DateTimeOffset.UtcNow.AddDays(dateOffsetDays == 0 ? 10 : dateOffsetDays) : null };
 
-        var response = await CreateKeyAsync(command);
+        using var request = new ApiCall(HttpMethod.Post, ProtectedPath) { Jwt = _fixture.Credentials.Jwt, Body = command }.ToRequest();
+        using var response = await _fixture.Client.SendAsync(request);
 
-        response.Code.ShouldBe(HttpStatusCode.BadRequest, customMessage: "this route reports handled errors as HTTP 200 with code 400 in the envelope");
-        response.Data.ShouldBeNull();
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var body = await response.Content.ReadFromJsonAsync<SquidResponse<CreateApiKeyResponseData>>(ApiCall.Json);
+        body.ShouldNotBeNull();
+        body.Code.ShouldBe(HttpStatusCode.BadRequest);
+        body.Data.ShouldBeNull();
     }
 
     private Task<Squid.Message.Response.SquidResponse<CreateApiKeyResponseData>> CreateKeyAsync(CreateApiKeyCommand command) => new ApiCall(HttpMethod.Post, ProtectedPath) { Jwt = _fixture.Credentials.Jwt, Body = command }.SendAsync<CreateApiKeyResponseData>(_fixture.Client);

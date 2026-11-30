@@ -81,7 +81,7 @@ public class BuiltInRoleSeederIntegrationTests : TestBase
 
         await Run<ITeamDataProvider, IScopedUserRoleDataProvider>(async (teamProvider, scopedProvider) =>
         {
-            var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+            var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
 
             var adminTeam = teams.FirstOrDefault(t => t.Name == "Squid Administrators");
             adminTeam.ShouldNotBeNull("Squid Administrators team should exist");
@@ -127,7 +127,7 @@ public class BuiltInRoleSeederIntegrationTests : TestBase
 
             admin.ShouldNotBeNull();
 
-            var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+            var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
 
             var adminTeam = teams.First(t => t.Name == "Squid Administrators");
             var adminMembers = await teamProvider.GetMembersByTeamIdAsync(adminTeam.Id).ConfigureAwait(false);
@@ -151,7 +151,7 @@ public class BuiltInRoleSeederIntegrationTests : TestBase
             defaultSpace.ShouldNotBeNull("Default space should exist after seeding");
             defaultSpace.Name.ShouldBe("Default");
 
-            var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+            var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
             var adminTeam = teams.First(t => t.Name == "Squid Administrators");
 
             defaultSpace.OwnerTeamId.ShouldBe(adminTeam.Id, "Default space OwnerTeamId should point to Administrators team");
@@ -165,7 +165,7 @@ public class BuiltInRoleSeederIntegrationTests : TestBase
 
         await Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider, IRepository>(async (teamProvider, roleProvider, scopedProvider, repository) =>
         {
-            var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+            var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
             var adminTeam = teams.First(t => t.Name == "Squid Administrators");
 
             var spaceOwnerRole = await roleProvider.GetByNameAsync("Space Owner").ConfigureAwait(false);
@@ -187,7 +187,7 @@ public class BuiltInRoleSeederIntegrationTests : TestBase
 
         await Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider, IRepository>(async (teamProvider, roleProvider, scopedProvider, repository) =>
         {
-            var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+            var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
             var adminTeam = teams.First(t => t.Name == "Squid Administrators");
 
             var spaceOwnerRole = await roleProvider.GetByNameAsync("Space Owner").ConfigureAwait(false);
@@ -200,6 +200,53 @@ public class BuiltInRoleSeederIntegrationTests : TestBase
             var spaceOwnerCount = adminScopedRoles.Count(sr => sr.UserRoleId == spaceOwnerRole.Id && sr.SpaceId == defaultSpace.Id);
             spaceOwnerCount.ShouldBe(1, "Running seed twice should not create duplicate Space Owner assignments");
         }).ConfigureAwait(false);
+    }
+
+    [Fact]
+    public async Task SeedRoles_TwoCompleteRuns_KeepSingleAdministratorsTeamStableOwnershipAndOneDefaultSpaceOwnerRole()
+    {
+        await RunDataSeeders().ConfigureAwait(false);
+
+        var ownerTeamIdBeforeSeeding = await Run<IRepository, int?>(async repository =>
+            (await repository.FirstOrDefaultAsync<Space>(s => s.IsDefault).ConfigureAwait(false)).OwnerTeamId).ConfigureAwait(false);
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var defaultSpace = await repository.FirstOrDefaultAsync<Space>(s => s.IsDefault).ConfigureAwait(false);
+            var administrators = await repository.FirstOrDefaultAsync<Team>(t => t.Name == BuiltInTeamNames.Administrators).ConfigureAwait(false);
+            defaultSpace.ShouldNotBeNull();
+            administrators.ShouldNotBeNull();
+            defaultSpace.OwnerTeamId = administrators.Id;
+            await repository.UpdateAsync(defaultSpace).ConfigureAwait(false);
+            await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+        var ownerTeamIdAfterFirstRun = await Run<IRepository, int?>(async repository =>
+            (await repository.FirstOrDefaultAsync<Space>(s => s.IsDefault).ConfigureAwait(false)).OwnerTeamId).ConfigureAwait(false);
+
+        await RunDataSeeders().ConfigureAwait(false);
+
+        var ownerTeamIdAfterSecondRun = await Run<IRepository, int?>(async repository =>
+        {
+            var administrators = await repository.ToListAsync<Team>(t => t.Name == BuiltInTeamNames.Administrators).ConfigureAwait(false);
+            administrators.Count.ShouldBe(1, "a second seeder run must not create another Squid Administrators team");
+
+            var defaultSpace = await repository.FirstOrDefaultAsync<Space>(s => s.IsDefault).ConfigureAwait(false);
+            defaultSpace.ShouldNotBeNull();
+
+            var spaceOwnerRole = await repository.FirstOrDefaultAsync<UserRole>(r => r.Name == BuiltInRoles.SpaceOwner.Name).ConfigureAwait(false);
+            spaceOwnerRole.ShouldNotBeNull();
+
+            var scopedRoles = await repository.ToListAsync<ScopedUserRole>(sr =>
+                sr.TeamId == administrators[0].Id
+                && sr.UserRoleId == spaceOwnerRole.Id
+                && sr.SpaceId == defaultSpace.Id).ConfigureAwait(false);
+            scopedRoles.Count.ShouldBe(1, "a second seeder run must not create another Default Space Owner assignment");
+
+            return defaultSpace.OwnerTeamId;
+        }).ConfigureAwait(false);
+
+        ownerTeamIdAfterSecondRun.ShouldBe(ownerTeamIdAfterFirstRun, "a second seeder run must not move Default Space ownership to a duplicate team");
     }
 
     [Fact]

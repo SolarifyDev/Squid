@@ -711,23 +711,26 @@ public class UserRoleServiceTests
     }
 
     [Fact]
-    public async Task GetTeamRoles_SystemTeam_IsVisibleInRequestedSpace()
+    public async Task GetTeamRoles_SharedTeam_FiltersRolesToSystemAndRequestedSpace()
     {
         _teamDataProvider.Setup(x => x.GetByIdAsync(10, It.IsAny<CancellationToken>(), 1))
             .ReturnsAsync(new Team { Id = 10, SpaceId = 0 });
         _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole>
         {
-            new() { Id = 100, TeamId = 10, UserRoleId = 50, SpaceId = 0 },
+            new() { Id = 100, TeamId = 10, UserRoleId = 50, SpaceId = null },
+            new() { Id = 101, TeamId = 10, UserRoleId = 51, SpaceId = 1 },
+            new() { Id = 102, TeamId = 10, UserRoleId = 52, SpaceId = 2 },
         });
         _userRoleDataProvider.Setup(x => x.GetByIdAsync(50, It.IsAny<CancellationToken>())).ReturnsAsync(new UserRole { Id = 50, Name = "Everyone" });
-        _scopedUserRoleDataProvider.Setup(x => x.GetProjectScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
-        _scopedUserRoleDataProvider.Setup(x => x.GetEnvironmentScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
-        _scopedUserRoleDataProvider.Setup(x => x.GetProjectGroupScopeAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
+        _userRoleDataProvider.Setup(x => x.GetByIdAsync(51, It.IsAny<CancellationToken>())).ReturnsAsync(new UserRole { Id = 51, Name = "Space Viewer" });
+        _userRoleDataProvider.Setup(x => x.GetByIdAsync(52, It.IsAny<CancellationToken>())).ReturnsAsync(new UserRole { Id = 52, Name = "Other Space" });
+        _scopedUserRoleDataProvider.Setup(x => x.GetProjectScopeAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
+        _scopedUserRoleDataProvider.Setup(x => x.GetEnvironmentScopeAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
+        _scopedUserRoleDataProvider.Setup(x => x.GetProjectGroupScopeAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
 
         var result = await _sut.GetTeamRolesAsync(10, spaceId: 1);
 
-        result.ShouldHaveSingleItem();
-        result[0].UserRoleName.ShouldBe("Everyone");
+        result.Select(role => role.UserRoleName).ShouldBe(["Everyone", "Space Viewer"]);
     }
 
     [Fact]

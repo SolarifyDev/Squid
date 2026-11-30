@@ -73,7 +73,11 @@ public sealed class RealHttpAuthorizationMatrixTests : IAsyncLifetime
 
         builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
         builder.Services
-            .AddControllers(options => options.Filters.Add<GlobalExceptionFilter>())
+            .AddControllers(options =>
+            {
+                options.Filters.Add<GlobalExceptionFilter>();
+                options.Filters.Add<BearerChallengeResultFilter>();
+            })
             .AddApplicationPart(typeof(RealHttpAuthorizationMatrixTests).Assembly);
         builder.Services.AddSquidApiBehavior();
         builder.Services.AddHttpContextAccessor();
@@ -172,7 +176,7 @@ public sealed class RealHttpAuthorizationMatrixTests : IAsyncLifetime
         using var response = await _client.SendAsync(request);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        response.Headers.WwwAuthenticate.ShouldContain(header => header.Scheme == "Bearer");
+        response.Headers.WwwAuthenticate.ShouldHaveSingleItem().Scheme.ShouldBe("Bearer");
         var body = await response.Content.ReadFromJsonAsync<SquidResponse>();
         body.ShouldNotBeNull();
         body.Code.ShouldBe(HttpStatusCode.Unauthorized);
@@ -180,7 +184,7 @@ public sealed class RealHttpAuthorizationMatrixTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task InvalidApiKey_ReturnsUnauthorized()
+    public async Task PresentedApiKey_AlsoChallengedByBearer_ReturnsBothChallengesAndOneEnvelope()
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, MatrixPath(OwnSpaceId));
         request.Headers.Add("X-API-KEY", "invalid-api-key");
@@ -188,6 +192,116 @@ public sealed class RealHttpAuthorizationMatrixTests : IAsyncLifetime
         using var response = await _client.SendAsync(request);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.Select(header => header.ToString()).ShouldBe(
+            new[] { "ApiKey error=\"invalid_token\", error_description=\"The API key is not valid\"", "Bearer" },
+            ignoreOrder: true);
+        var body = await response.Content.ReadFromJsonAsync<SquidResponse>();
+        body.ShouldNotBeNull();
+        body.Code.ShouldBe(HttpStatusCode.Unauthorized);
+        body.Msg.ShouldBe("Unauthorized");
+    }
+
+    [Fact]
+    public async Task ValidJwtAndValidApiKey_UsesTheApiKeyIdentity()
+    {
+        using var request = CreateRequest(OwnSpaceId, AuthKind.Jwt, SpaceUserId);
+        request.Headers.Add("X-API-KEY", SpaceApiKey);
+
+        using var response = await _client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AuthorizationMatrixResponse>();
+        body.ShouldNotBeNull();
+        body.UserId.ShouldBe(SpaceUserId);
+    }
+
+    [Fact]
+    public async Task ValidJwtWithRejectedApiKey_AuthenticatesAsTheJwtUser()
+    {
+        using var request = CreateRequest(OwnSpaceId, AuthKind.Jwt, SpaceUserId);
+        request.Headers.Add("X-API-KEY", "invalid-api-key");
+
+        using var response = await _client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AuthorizationMatrixResponse>();
+        body.ShouldNotBeNull();
+        body.UserId.ShouldBe(SpaceUserId);
+    }
+
+    [Fact]
+    public async Task RejectedJwtWithValidApiKey_AuthenticatesAsTheApiKeyUser()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, MatrixPath(OwnSpaceId));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "rejected-jwt");
+        request.Headers.Add("X-API-KEY", SpaceApiKey);
+
+        using var response = await _client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AuthorizationMatrixResponse>();
+        body.ShouldNotBeNull();
+        body.UserId.ShouldBe(SpaceUserId);
+    }
+
+    [Fact]
+    public async Task RejectedJwtAndRejectedApiKey_ReturnsBothChallengesAndOneEnvelope()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, MatrixPath(OwnSpaceId));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "rejected-jwt");
+        request.Headers.Add("X-API-KEY", "invalid-api-key");
+
+        using var response = await _client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.Select(header => header.ToString()).ShouldBe(
+            new[] { "ApiKey error=\"invalid_token\", error_description=\"The API key is not valid\"", "Bearer" },
+            ignoreOrder: true);
+        var body = await response.Content.ReadFromJsonAsync<SquidResponse>();
+        body.ShouldNotBeNull();
+        body.Code.ShouldBe(HttpStatusCode.Unauthorized);
+        body.Msg.ShouldBe("Unauthorized");
+    }
+
+    [Fact]
+    public async Task ControllerUnauthorizedResult_AddsBearerChallenge()
+    {
+        using var response = await _client.GetAsync("/api/authorization-matrix/unauthorized-result");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.ShouldHaveSingleItem().Scheme.ShouldBe("Bearer");
+    }
+
+    [Fact]
+    public async Task BodylessControllerUnauthorizedResult_AddsBearerChallenge()
+    {
+        using var response = await _client.GetAsync("/api/authorization-matrix/unauthorized-bodyless");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.ShouldHaveSingleItem().Scheme.ShouldBe("Bearer");
+    }
+
+    [Fact]
+    public async Task ResultFilter_DoesNotOverwriteExistingChallenge()
+    {
+        using var response = await _client.GetAsync("/api/authorization-matrix/unauthorized-api-key-challenge");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.ShouldHaveSingleItem().ToString().ShouldBe("ApiKey error=\"invalid_token\"");
+    }
+
+    [Fact]
+    public async Task UnauthorizedAccessException_AddsBearerChallenge()
+    {
+        using var response = await _client.GetAsync("/api/authorization-matrix/unauthorized-exception");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.ShouldHaveSingleItem().Scheme.ShouldBe("Bearer");
+
+        var body = await response.Content.ReadFromJsonAsync<SquidResponse>();
+        body.ShouldNotBeNull();
+        body.Code.ShouldBe(HttpStatusCode.Unauthorized);
+        body.Msg.ShouldBe("No current user");
     }
 
     private static HttpRequestMessage CreateRequest(int? spaceId, AuthKind authKind, int userId)
@@ -352,6 +466,29 @@ public sealed class RealHttpAuthorizationMatrixTestController(
 
         return Ok(new AuthorizationMatrixResponse { UserId = userId, SpaceId = spaceId });
     }
+
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+    [HttpGet("unauthorized-result")]
+    public IActionResult UnauthorizedResult()
+        => Unauthorized(new SquidResponse { Code = HttpStatusCode.Unauthorized, Msg = "Invalid token" });
+
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+    [HttpGet("unauthorized-bodyless")]
+    public IActionResult UnauthorizedBodyless()
+        => Unauthorized();
+
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+    [HttpGet("unauthorized-api-key-challenge")]
+    public IActionResult UnauthorizedApiKeyChallenge()
+    {
+        Response.Headers.WWWAuthenticate = "ApiKey error=\"invalid_token\"";
+        return Unauthorized(new SquidResponse { Code = HttpStatusCode.Unauthorized, Msg = "Invalid API key" });
+    }
+
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+    [HttpGet("unauthorized-exception")]
+    public IActionResult UnauthorizedException()
+        => throw new UnauthorizedAccessException("No current user");
 }
 
 public sealed class AuthorizationMatrixResponse

@@ -20,8 +20,8 @@ namespace Squid.E2ETests.Routing;
 /// <summary>
 /// High fidelity: reads the route table, ApiExplorer descriptions and OpenAPI document of the real API host (Program host builder + Startup
 /// on a TestServer, real Postgres and Redis), so every controller and action is covered without editing this class. Two guards: the legacy
-/// route table (everything outside <see cref="CanonicalRoutesAttribute.Prefix"/>) is exactly the table captured from main before canonical
-/// routes existed, binding included; and every controller migrated off <see cref="NotYetCanonical"/> follows the REST conventions on its
+/// route table (everything outside <see cref="CanonicalRoutesAttribute.Prefix"/>) preserves its paths and HTTP methods and matches the
+/// current approved binding table; and every controller migrated off <see cref="NotYetCanonical"/> follows the REST conventions on its
 /// canonical routes (the ratchet: later batches only delete names from it).
 /// </summary>
 [Trait("Category", "E2E")]
@@ -51,13 +51,13 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     public static TheoryData<string> CanonicalControllers => new(ControllerTypeNames().Except(NotYetCanonical));
 
     [Fact]
-    public void LegacyRouteTable_IsExactlyTheTableCapturedFromMain_BindingIncluded()
+    public void LegacyRouteTable_PreservesPathsAndMethods_WithTheCurrentApprovedBindings()
     {
         var hosted = _fixture.ControllerEndpoints().Where(e => !IsUnderPrefix(e)).Select(DescribeWithBinding).OrderBy(d => d, StringComparer.Ordinal).ToList();
         var captured = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, LegacyRouteTableFile)).Where(l => !string.IsNullOrWhiteSpace(l)).OrderBy(d => d, StringComparer.Ordinal).ToList();
 
-        hosted.Except(captured).ShouldBeEmpty("routes outside the canonical prefix that main does not have (new routes belong under api/v2)");
-        captured.Except(hosted).ShouldBeEmpty("routes clients call today that are lost or bind differently");
+        hosted.Except(captured).ShouldBeEmpty("routes outside the canonical prefix are not part of the approved legacy contract (new routes belong under api/v2); paths, methods and bindings must match the approved table");
+        captured.Except(hosted).ShouldBeEmpty("approved legacy paths, methods or bindings are missing or changed");
     }
 
     [Fact]

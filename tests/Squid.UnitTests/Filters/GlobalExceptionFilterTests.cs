@@ -54,6 +54,43 @@ public class GlobalExceptionFilterTests
     }
 
     [Fact]
+    public void BearerChallengeResultFilter_AddsBearerToUnauthorizedResult()
+    {
+        var httpContext = new DefaultHttpContext();
+        var actionContext = new ActionContext(httpContext, new RouteData(), new ActionDescriptor());
+        var resultContext = new ResultExecutingContext(actionContext, [], new UnauthorizedObjectResult(new SquidResponse { Code = HttpStatusCode.Unauthorized }), new object());
+
+        new BearerChallengeResultFilter().OnResultExecuting(resultContext);
+
+        httpContext.Response.Headers.WWWAuthenticate.ToString().ShouldBe("Bearer");
+    }
+
+    [Fact]
+    public void BearerChallengeResultFilter_AddsBearerToBodylessUnauthorizedResult()
+    {
+        var httpContext = new DefaultHttpContext();
+        var actionContext = new ActionContext(httpContext, new RouteData(), new ActionDescriptor());
+        var resultContext = new ResultExecutingContext(actionContext, [], new UnauthorizedResult(), new object());
+
+        new BearerChallengeResultFilter().OnResultExecuting(resultContext);
+
+        httpContext.Response.Headers.WWWAuthenticate.ToString().ShouldBe("Bearer");
+    }
+
+    [Fact]
+    public void BearerChallengeResultFilter_PreservesExistingChallenge()
+    {
+        var httpContext = new DefaultHttpContext();
+        httpContext.Response.Headers.WWWAuthenticate = "ApiKey error=\"invalid_token\"";
+        var actionContext = new ActionContext(httpContext, new RouteData(), new ActionDescriptor());
+        var resultContext = new ResultExecutingContext(actionContext, [], new UnauthorizedObjectResult(new SquidResponse { Code = HttpStatusCode.Unauthorized }), new object());
+
+        new BearerChallengeResultFilter().OnResultExecuting(resultContext);
+
+        httpContext.Response.Headers.WWWAuthenticate.ToString().ShouldBe("ApiKey error=\"invalid_token\"");
+    }
+
+    [Fact]
     public void OnException_OtherFailure_HasNoFieldErrors()
     {
         Response(Execute(new InvalidOperationException("boom"))).FieldErrors.ShouldBeNull();

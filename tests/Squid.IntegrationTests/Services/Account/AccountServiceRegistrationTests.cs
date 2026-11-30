@@ -45,7 +45,7 @@ public class AccountServiceRegistrationTests : TestBase
             await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
 
             // Simulate the auto-join that AccountService.CreateUserAsync does
-            var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+            var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
             var everyoneTeam = teams.FirstOrDefault(t => t.Name == "Everyone");
 
             everyoneTeam.ShouldNotBeNull();

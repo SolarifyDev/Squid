@@ -43,7 +43,7 @@ public class AccountServiceTests
         _repository.Setup(r => r.AnyAsync<UserAccount>(It.IsAny<Expression<Func<UserAccount, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
         var everyoneTeam = new Team { Id = 10, Name = "Everyone", SpaceId = 0 };
-        _teamDataProvider.Setup(p => p.GetAllBySpaceAsync(0, It.IsAny<CancellationToken>())).ReturnsAsync(new List<Team> { everyoneTeam });
+        _teamDataProvider.Setup(p => p.GetAllSystemTeamsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<Team> { everyoneTeam });
 
         await _sut.CreateUserAsync(new CreateUserCommand { UserName = "testuser", Password = "Test@123456" });
 
@@ -55,7 +55,7 @@ public class AccountServiceTests
     {
         _repository.Setup(r => r.AnyAsync<UserAccount>(It.IsAny<Expression<Func<UserAccount, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
-        _teamDataProvider.Setup(p => p.GetAllBySpaceAsync(0, It.IsAny<CancellationToken>())).ReturnsAsync(new List<Team>());
+        _teamDataProvider.Setup(p => p.GetAllSystemTeamsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<Team>());
 
         var result = await _sut.CreateUserAsync(new CreateUserCommand { UserName = "testuser", Password = "Test@123456" });
 

@@ -54,6 +54,10 @@ public sealed class ApiErrorContractTests : IAsyncLifetime
         body.ShouldNotBeNull();
         body.Code.ShouldBe(HttpStatusCode.BadRequest);
         body.Msg.ShouldNotBeNullOrWhiteSpace();
+        body.FieldErrors.ShouldNotBeNull();
+        var nameError = body.FieldErrors.ShouldHaveSingleItem();
+        nameError.Field.ShouldBe(nameof(ApiErrorContractRequest.Name));
+        nameError.Message.ShouldNotBeNullOrWhiteSpace();
     }
 
     private static int FreePort()

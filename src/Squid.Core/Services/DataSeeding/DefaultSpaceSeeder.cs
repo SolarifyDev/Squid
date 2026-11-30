@@ -56,7 +56,7 @@ public class DefaultSpaceSeeder : IDataSeeder
 
     private static async Task AssignAdministratorsSpaceOwnerAsync(ITeamDataProvider teamProvider, IUserRoleDataProvider roleProvider, IScopedUserRoleDataProvider scopedRoleProvider, IRepository repository, IUnitOfWork unitOfWork)
     {
-        var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+        var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
         var adminTeam = teams.FirstOrDefault(t => t.Name == "Squid Administrators");
 
         if (adminTeam == null) return;

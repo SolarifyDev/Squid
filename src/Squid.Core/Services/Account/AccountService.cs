@@ -365,7 +365,7 @@ public class AccountService : IAccountService
 
     private async Task AddToEveryoneTeamAsync(int userId, CancellationToken ct)
     {
-        var teams = await _teamDataProvider.GetAllBySpaceAsync(0, ct).ConfigureAwait(false);
+        var teams = await _teamDataProvider.GetAllSystemTeamsAsync(ct).ConfigureAwait(false);
         var everyoneTeam = teams.FirstOrDefault(t => t.Name == "Everyone");
 
         if (everyoneTeam == null) return;

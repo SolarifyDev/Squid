@@ -154,7 +154,7 @@ public class AdminUserSeeder : IDataSeeder
 
     private static async Task AddUserToTeamAsync(ITeamDataProvider teamProvider, int userId, string teamName)
     {
-        var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+        var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
         var team = teams.FirstOrDefault(t => t.Name == teamName);
 
         if (team == null) return;

@@ -113,6 +113,21 @@ public sealed class TeamVisibilityTests : IAsyncLifetime
         role.SpaceId.ShouldBe(roleSpaceId);
     }
 
+    [Fact]
+    public async Task SystemTeamQuery_ReturnsOwnerTeamThatSpaceVisibilityHides()
+    {
+        var provider = new TeamDataProvider(_db, new EfRepository(_db));
+
+        var systemTeams = await provider.GetAllSystemTeamsAsync();
+        systemTeams.ShouldContain(t => t.Id == OwnerA);
+        systemTeams.ShouldAllBe(t => t.SpaceId == 0);
+
+        var otherSpaceVisibleOwnerTeams = (await provider.GetAllBySpaceAsync(SpaceB))
+            .Where(t => t.Id == OwnerA)
+            .ToList();
+        otherSpaceVisibleOwnerTeams.ShouldBeEmpty("owner teams are hidden from every other space");
+    }
+
     [Theory]
     [InlineData(Everyone)]
     [InlineData(Administrators)]

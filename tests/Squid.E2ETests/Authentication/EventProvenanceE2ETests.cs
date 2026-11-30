@@ -146,7 +146,7 @@ public class EventProvenanceE2ETests : IClassFixture<ApiHostE2EFixture<EventProv
 
     private static async Task JoinAdministratorsAsync(ITeamDataProvider teams, int userId)
     {
-        var administrators = (await teams.GetAllBySpaceAsync(0)).Single(t => t.Name == BuiltInTeamNames.Administrators);
+        var administrators = (await teams.GetAllSystemTeamsAsync()).Single(t => t.Name == BuiltInTeamNames.Administrators);
 
         await teams.AddMemberAsync(new TeamMember { TeamId = administrators.Id, UserId = userId });
     }

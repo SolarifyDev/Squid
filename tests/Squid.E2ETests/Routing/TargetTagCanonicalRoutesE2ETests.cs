@@ -16,7 +16,7 @@ namespace Squid.E2ETests.Routing;
 /// Startup: authentication, MVC conventions and filters, the Mediator pipeline with authorization, space scope and validation) on a
 /// TestServer over a real, isolated Postgres database and Redis. Users get real built-in roles through teams in space 1. Target tags have no
 /// not-found or conflict outcome, so those status classes are covered by the status-decision unit table; this class proves the wiring with
-/// the outcomes the domain produces: success, permission denial (403) and validation (400).
+/// the outcomes the domain produces: success, permission denial (403), duplicate-name failure (500) and validation (400).
 /// </summary>
 [Trait("Category", "E2E")]
 public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<TargetTagCanonicalRoutesE2ETests>>, IAsyncLifetime
@@ -60,9 +60,9 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
     }
 
     [Theory]
-    [InlineData("/api/target-tags/create", HttpStatusCode.OK)]
+    [InlineData("/api/target-tags/create", HttpStatusCode.InternalServerError)]
     [InlineData("/api/v2/target-tags", HttpStatusCode.InternalServerError)]
-    public async Task UnhandledError_LegacyAnswersHttp200_CanonicalAnswersHttp500_WithTheEnvelopeCode500(string path, HttpStatusCode expectedStatus)
+    public async Task UnhandledError_LegacyAndCanonicalAnswerHttp500_WithTheEnvelopeCode500(string path, HttpStatusCode expectedStatus)
     {
         var name = UniqueName();
 
@@ -105,17 +105,18 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
     [Theory]
     [InlineData("POST", "/api/target-tags/create", "POST", "/api/v2/target-tags", true)]
     [InlineData("POST", "/api/target-tags/delete", "DELETE", "/api/v2/target-tags/1", false)]
-    public async Task PermissionDenied_LegacyAnswersHttp200_CanonicalAnswersHttp403_WithTheSameEnvelope(string legacyMethod, string legacyPath, string canonicalMethod, string canonicalPath, bool isCreate)
+    public async Task PermissionDenied_LegacyAndCanonicalAnswerHttp403_WithTheSameEnvelope(string legacyMethod, string legacyPath, string canonicalMethod, string canonicalPath, bool isCreate)
     {
         object body = isCreate ? new { name = UniqueName() } : new { ids = new[] { 1 } };
 
         var legacy = await SendAsync(_viewerJwt, new HttpMethod(legacyMethod), legacyPath, body);
         var canonical = await SendAsync(_viewerJwt, new HttpMethod(canonicalMethod), canonicalPath, isCreate ? body : null);
 
-        legacy.Status.ShouldBe(HttpStatusCode.OK, "a legacy route keeps answering HTTP 200 with the status in the envelope");
+        legacy.Status.ShouldBe(HttpStatusCode.Forbidden);
         canonical.Status.ShouldBe(HttpStatusCode.Forbidden);
         canonical.Raw.ShouldBe(legacy.Raw);
         legacy.Body["code"]!.GetValue<int>().ShouldBe(403);
+        canonical.Body["code"]!.GetValue<int>().ShouldBe(403);
         legacy.Body["missingPermission"]!.GetValue<string>().ShouldBe("MachineEdit");
     }
 

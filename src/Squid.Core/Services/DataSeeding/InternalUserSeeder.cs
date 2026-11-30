@@ -132,7 +132,7 @@ public class InternalUserSeeder : IDataSeeder
     /// </summary>
     private static async Task<Team> EnsureInternalServiceAccountsTeamAsync(ITeamDataProvider teamProvider)
     {
-        var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+        var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
         var existing = teams.FirstOrDefault(t => t.Name == InternalServiceAccountsTeamName);
 
         if (existing != null) return existing;

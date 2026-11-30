@@ -48,7 +48,7 @@ public class InternalUserSeederIntegrationTests : TestBase
 
         await Run<ITeamDataProvider>(async teamProvider =>
         {
-            var teams = await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false);
+            var teams = await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false);
             var team = teams.FirstOrDefault(t => t.Name == "Internal Service Accounts");
 
             team.ShouldNotBeNull(customMessage: "Internal Service Accounts team must exist in space 0 (system).");
@@ -65,7 +65,7 @@ public class InternalUserSeederIntegrationTests : TestBase
 
         await Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>(async (teamProvider, roleProvider, scopedProvider) =>
         {
-            var team = (await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false)).First(t => t.Name == "Internal Service Accounts");
+            var team = (await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false)).First(t => t.Name == "Internal Service Accounts");
             var role = await roleProvider.GetByNameAsync(BuiltInRoles.SystemServiceAccount.Name).ConfigureAwait(false);
 
             role.ShouldNotBeNull();
@@ -87,7 +87,7 @@ public class InternalUserSeederIntegrationTests : TestBase
 
         await Run<ITeamDataProvider>(async teamProvider =>
         {
-            var team = (await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false)).First(t => t.Name == "Internal Service Accounts");
+            var team = (await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false)).First(t => t.Name == "Internal Service Accounts");
             var members = await teamProvider.GetMembersByTeamIdAsync(team.Id).ConfigureAwait(false);
 
             members.ShouldContain(m => m.UserId == CurrentUsers.InternalUser.Id,
@@ -154,7 +154,7 @@ public class InternalUserSeederIntegrationTests : TestBase
             var users = await repository.ToListAsync<UserAccount>(u => u.Id == CurrentUsers.InternalUser.Id).ConfigureAwait(false);
             users.Count.ShouldBe(1, customMessage: "Running seeder N times must NOT duplicate the InternalUser row.");
 
-            var teams = (await teamProvider.GetAllBySpaceAsync(0).ConfigureAwait(false)).Where(t => t.Name == "Internal Service Accounts").ToList();
+            var teams = (await teamProvider.GetAllSystemTeamsAsync().ConfigureAwait(false)).Where(t => t.Name == "Internal Service Accounts").ToList();
             teams.Count.ShouldBe(1, customMessage: "Internal Service Accounts team must not be duplicated.");
 
             var members = await teamProvider.GetMembersByTeamIdAsync(teams[0].Id).ConfigureAwait(false);
