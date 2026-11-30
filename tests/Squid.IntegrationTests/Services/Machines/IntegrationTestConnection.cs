@@ -228,6 +228,50 @@ public class IntegrationTestConnection : TestBase
         script.ShouldContain("--exec-command=aws");
     }
 
+    // The Azure account tester signs in through the token client shared with squid-calamari's AKS plugin (Squid.CloudAuth);
+    // through the real container and mediator only the HTTP transport is replaced, so the request Entra ID would receive
+    // is asserted byte for byte (unchanged from before the shared client).
+    [Theory]
+    [InlineData(200, null, true)]
+    [InlineData(401, "AADSTS7000215", false)]
+    public async Task DraftAzureAccount_IsProvedWithAClientCredentialsSignIn_ThroughTheSharedClient(int status, string errorCode, bool expectSuccess)
+    {
+        var entra = new RecordingHandler(status, errorCode == null ? """{"token_type":"Bearer","expires_in":3599,"access_token":"never-shown"}""" : $$"""{"error":"invalid_client","error_description":"{{errorCode}}: Invalid client secret provided."}""");
+        var http = new Mock<ISquidHttpClientFactory>();
+        http.Setup(f => f.CreateClient(It.IsAny<TimeSpan?>(), It.IsAny<bool>(), It.IsAny<Dictionary<string, string>>())).Returns(() => new HttpClient(entra, disposeHandler: false));
+
+        var response = await Run<IMediator, TestDeploymentAccountResponse>(mediator => mediator.SendAsync<TestDeploymentAccountCommand, TestDeploymentAccountResponse>(new TestDeploymentAccountCommand { SpaceId = SpaceId, AccountType = AccountType.AzureServicePrincipal, Credentials = JsonSerializer.SerializeToElement(new AzureServicePrincipalCredentials { TenantId = "tenant-1", ClientId = "client-1", Key = "integration-secret", SubscriptionNumber = "sub" }) }), builder => { WithRedis(builder); builder.RegisterInstance(http.Object).As<ISquidHttpClientFactory>(); });
+
+        response.Data.Successful.ShouldBe(expectSuccess, response.Data.Cause);
+        entra.Uri.ShouldBe("https://login.microsoftonline.com/tenant-1/oauth2/v2.0/token");
+        entra.Body.ShouldBe("client_secret=integration-secret&client_id=client-1&scope=https%3A%2F%2Fmanagement.azure.com%2F.default&grant_type=client_credentials");
+        (response.Data.Cause + response.Data.Output).ShouldNotContain("integration-secret");
+        (response.Data.Cause + response.Data.Output).ShouldNotContain("never-shown");
+
+        if (!expectSuccess) response.Data.Cause.ShouldBe("Azure rejected the client secret: AADSTS7000215 — the secret is wrong. Use the secret's value, not its id.");
+    }
+
+    // The builder the container hands out finds no squid-calamari on this host (it is in the API image only), so an AKS
+    // target keeps the Azure CLI exactly as before; the native path is chosen only where the binary ships.
+    [Theory]
+    [InlineData(AccountType.AzureServicePrincipal)]
+    [InlineData(AccountType.AzureOidc)]
+    public async Task ContainerBuiltContextScript_WithoutBundledSquidCalamari_KeepsTheAzureCli(AccountType accountType)
+    {
+        if (File.Exists(KubernetesApiCredentialPlugin.BundledPath)) return;
+
+        var endpoint = new KubernetesApiEndpointDto { ClusterUrl = "", ProviderType = KubernetesApiEndpointProviderType.AzureAks, ProviderConfig = JsonSerializer.Serialize(new KubernetesApiAzureAksConfig { ClusterName = "aks", ResourceGroup = "rg" }) };
+        var context = new Squid.Core.Services.DeploymentExecution.Transport.EndpointContext { TargetName = "aks", EndpointJson = JsonSerializer.Serialize(endpoint) };
+        object credentials = accountType == AccountType.AzureOidc ? new AzureOidcCredentials { ClientId = "c", TenantId = "t", SubscriptionNumber = "s", Jwt = "j" } : new AzureServicePrincipalCredentials { ClientId = "c", TenantId = "t", SubscriptionNumber = "s", Key = "k" };
+        context.SetAccountData(accountType, JsonSerializer.Serialize(credentials), "account");
+
+        var script = await Run<IKubernetesApiContextScriptBuilder, string>(builder => Task.FromResult(builder.WrapWithContext("true", new Squid.Core.Services.DeploymentExecution.Transport.ScriptContext { Endpoint = context, Syntax = Squid.Message.Models.Deployments.Execution.ScriptSyntax.Bash })));
+
+        script.ShouldContain("KUBE_CREDENTIAL_PLUGIN=\"$(b64d '')\"");
+        script.ShouldContain("az aks get-credentials");
+        script.ShouldContain("--authority-host=$(b64d 'aHR0cHM6Ly9sb2dpbi5taWNyb3NvZnRvbmxpbmUuY29tLw==')", Case.Sensitive, "the global cloud's authority host, as the server has no AZURE_CLOUD_NAME");
+    }
+
     private sealed class RecordingHandler(int status, string body) : HttpMessageHandler
     {
         public string Uri { get; private set; }

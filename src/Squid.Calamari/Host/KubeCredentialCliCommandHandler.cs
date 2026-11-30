@@ -29,7 +29,7 @@ public sealed class KubeCredentialCliCommandHandler : ICommandHandler
 
     public CommandDescriptor Descriptor { get; } = new(
         "kube-credential",
-        "kube-credential  --provider=<name> [provider options]   (aws-eks: --cluster-name=<name> --region=<region> [--assume-role-arn=<arn> [--assume-role-external-id-env=<variable>] [--assume-role-duration-seconds=<n>]]...)",
+        "kube-credential  --provider=<name> [provider options]   (aws-eks: --cluster-name=<name> --region=<region> [--assume-role-arn=<arn> [--assume-role-external-id-env=<variable>] [--assume-role-duration-seconds=<n>]]...; azure-aks: --authority-host=<url> --tenant-id=<id> --client-id=<id> --login=spn|workloadidentity --server-id=<id>)",
         "Print a Kubernetes ExecCredential (client-go exec plugin). Secrets are read from the environment, never from arguments.");
 
     public async Task<int> ExecuteAsync(string[] args, CancellationToken ct)

@@ -7,5 +7,6 @@ public sealed class KubeCredentialCommandModule : ICommandModule
     {
         yield return new KubeCredentialCliCommandHandler();
         yield return new KubeDiagnoseCliCommandHandler();
+        yield return new KubeClusterCliCommandHandler();
     }
 }

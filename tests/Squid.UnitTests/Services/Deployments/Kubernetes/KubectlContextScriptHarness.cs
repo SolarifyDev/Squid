@@ -86,6 +86,22 @@ public sealed class KubectlContextScriptHarness : IDisposable
         #!/bin/bash
         echo "squid-calamari $*" >> "$STUB_LOG"
         echo "squid-calamari-env AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-<unset>} AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-<unset>} AWS_ROLE_ARN=${AWS_ROLE_ARN:-<unset>}" >> "$STUB_LOG"
+        # kube-cluster (AKS) answers STUB_AKS_SIGN_IN (Entra ID by default) and, for Entra ID, writes the kubeconfig the
+        # real one would: AKS's cluster and a user that runs this plugin. It records whether any Azure secret reached its
+        # environment (it must only come through the credential file) and keeps a copy of that file.
+        if [ "$1" = "kube-cluster" ]; then
+          echo "squid-calamari-azure-env SQUID_KUBE_CREDENTIAL_FILE=${SQUID_KUBE_CREDENTIAL_FILE:+set} AZURE_CLIENT_SECRET=${AZURE_CLIENT_SECRET:-<unset>} AZURE_FEDERATED_TOKEN=${AZURE_FEDERATED_TOKEN:-<unset>}" >> "$STUB_LOG"
+          if [ -n "${SQUID_KUBE_CREDENTIAL_FILE:-}" ]; then cp "$SQUID_KUBE_CREDENTIAL_FILE" "$(dirname "$STUB_LOG")/kube-cluster-credential.copy"; fi
+          if [ -n "${STUB_KUBE_CLUSTER_ERROR:-}" ]; then echo "$STUB_KUBE_CLUSTER_ERROR" >&2; exit 1; fi
+          sign_in="${STUB_AKS_SIGN_IN:-microsoft-entra-id}"
+          if [ "$sign_in" = "microsoft-entra-id" ]; then
+            kubeconfig=""
+            for arg in "$@"; do case "$arg" in --kubeconfig=*) kubeconfig="${arg#--kubeconfig=}" ;; esac; done
+            printf 'apiVersion: v1\nkind: Config\nclusters:\n- name: aks\n  cluster:\n    server: https://aks.hcp.eastus.azmk8s.io:443\ncontexts:\n- name: aks\n  context:\n    cluster: aks\n    user: clusterUser_rg_aks\ncurrent-context: aks\nusers:\n- name: clusterUser_rg_aks\n  user:\n    exec: {apiVersion: client.authentication.k8s.io/v1beta1, command: "%s", args: [kube-credential, --provider=azure-aks], env: [{name: SQUID_KUBE_CREDENTIAL_FILE, value: "%s"}]}\n' "$0" "${SQUID_KUBE_CREDENTIAL_FILE:-}" > "$kubeconfig"
+          fi
+          echo "$sign_in"
+          exit 0
+        fi
         case "$1 $2" in
           "kube-diagnose --query=caller-arn")
             if [ -n "${STUB_STS_ERROR:-}" ]; then echo "$STUB_STS_ERROR" >&2; exit 1; fi
@@ -98,7 +114,7 @@ public sealed class KubectlContextScriptHarness : IDisposable
         """;
 
     // System tools the templates and stubs use; linked into an isolated bin so a test can hide a CLI.
-    private static readonly string[] SystemTools = { "base64", "mktemp", "rm", "cat", "python3", "sed", "tr", "grep", "basename", "head", "tail", "env", "mkdir", "printf", "cp", "sleep", "ls" };
+    private static readonly string[] SystemTools = { "base64", "mktemp", "rm", "cat", "python3", "sed", "tr", "grep", "basename", "head", "tail", "env", "mkdir", "printf", "cp", "sleep", "ls", "dirname" };
 
     private static readonly string[] AmbientProxyVariables = { "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "ALL_PROXY", "all_proxy" };
 
@@ -193,9 +209,10 @@ public sealed class KubectlContextScriptHarness : IDisposable
     private const string PluginDirectoryName = "plugin-bin";
 
     /// <param name="credentialPlugin">The squid-calamari the server ships, or null (the default) for a server without one.</param>
-    public static string Render(Template template, ScriptContext context, string userScript = "echo USER-SCRIPT-RAN", string credentialPlugin = null)
+    /// <param name="azureCloud">The Azure cloud (Azure CLI name) the server's AZURE_CLOUD_NAME selects; the global cloud by default.</param>
+    public static string Render(Template template, ScriptContext context, string userScript = "echo USER-SCRIPT-RAN", string credentialPlugin = null, string azureCloud = "AzureCloud")
     {
-        var builder = new KubernetesApiContextScriptBuilder(credentialPlugin);
+        var builder = new KubernetesApiContextScriptBuilder(credentialPlugin, azureCloud);
 
         return template == Template.Context ? builder.WrapWithContext(userScript, context) : builder.BuildSetupScript(context);
     }
@@ -261,6 +278,11 @@ public sealed class KubectlContextScriptHarness : IDisposable
         ProviderConfig = providerConfig == null ? null : JsonSerializer.Serialize(providerConfig),
         UsePodServiceAccount = usePodServiceAccount
     };
+
+    /// <summary>Points the native AKS sign-in at a local Microsoft Entra ID / Azure Resource Manager instead of the global cloud's.</summary>
+    public static string RedirectAzure(string script, string authorityHost, string resourceManager) => script
+        .Replace(ShellEscapeHelper.Base64Encode(Squid.CloudAuth.Azure.AzureClouds.Public.AuthorityHost.AbsoluteUri), ShellEscapeHelper.Base64Encode(authorityHost), StringComparison.Ordinal)
+        .Replace(ShellEscapeHelper.Base64Encode(Squid.CloudAuth.Azure.AzureClouds.Public.ResourceManager.AbsoluteUri), ShellEscapeHelper.Base64Encode(resourceManager), StringComparison.Ordinal);
 
     /// <summary>Points the Pod Service Account branch at a test directory instead of the real mount.</summary>
     public static string RedirectPodServiceAccount(string script, string directory) => script.Replace(ShellEscapeHelper.Base64Encode(KubernetesApiAuthentication.PodServiceAccountDirectory), ShellEscapeHelper.Base64Encode(directory), StringComparison.Ordinal);
