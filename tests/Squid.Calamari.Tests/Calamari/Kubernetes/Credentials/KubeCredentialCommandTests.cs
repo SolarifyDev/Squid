@@ -88,8 +88,8 @@ public class KubeCredentialCommandTests
     }
 
     [Theory]
-    [InlineData(new[] { "--cluster-name=prod" }, "DIAGNOSIS: Squid's  credential plugin could not get a Kubernetes token: --provider is required. Known providers: aws-eks, azure-aks.")]
-    [InlineData(new[] { "--provider=gcp-gke" }, "DIAGNOSIS: Squid's gcp-gke credential plugin could not get a Kubernetes token: Unknown credential provider 'gcp-gke'. Known providers: aws-eks, azure-aks.")]
+    [InlineData(new[] { "--cluster-name=prod" }, "DIAGNOSIS: Squid's  credential plugin could not get a Kubernetes token: --provider is required. Known providers: aws-eks, azure-aks, gcp-gke.")]
+    [InlineData(new[] { "--provider=oci-oke" }, "DIAGNOSIS: Squid's oci-oke credential plugin could not get a Kubernetes token: Unknown credential provider 'oci-oke'. Known providers: aws-eks, azure-aks, gcp-gke.")]
     public async Task Credential_ProviderIsResolvedByName(string[] args, string expected)
     {
         var run = await CredentialAsync(new FakeAws(), StaticKey, args);

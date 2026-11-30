@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
+using Squid.CloudAuth.Google;
 using Squid.Core.Services.Http;
 using Squid.Message.Enums;
 using Squid.Message.Models.Connectivity;
@@ -10,11 +10,12 @@ namespace Squid.Core.Services.Deployments.Account.Testing.Testers;
 
 /// <summary>
 /// Proves a Google Cloud service account key: reads the JSON key, signs a token request with its private key and exchanges
-/// it at Google's token endpoint (the service-account flow gcloud uses). Google answers only for a live, enabled key.
+/// it at Google's token endpoint (the service-account flow gcloud uses). Google answers only for a live, enabled key. The
+/// signing and the exchange are Squid.CloudAuth's, shared with squid-calamari's GKE plugin.
 /// </summary>
 public class GcpCredentialTester(ISquidHttpClientFactory httpClientFactory, TimeProvider clock = null) : IAccountCredentialTester
 {
-    public const string DefaultTokenUri = "https://oauth2.googleapis.com/token";
+    public const string DefaultTokenUri = GoogleEndpoints.DefaultTokenUri;
     private const string Scope = "https://www.googleapis.com/auth/cloud-platform";
 
     public bool CanTest(AccountType accountType) => accountType == AccountType.GoogleCloudAccount;
@@ -35,16 +36,16 @@ public class GcpCredentialTester(ISquidHttpClientFactory httpClientFactory, Time
 
     private async Task<ConnectionTestResult> ExchangeAsync(ServiceAccountKey key, string assertion, CancellationToken ct)
     {
-        var form = new Dictionary<string, string> { ["grant_type"] = "urn:ietf:params:oauth:grant-type:jwt-bearer", ["assertion"] = assertion };
+        var form = new Dictionary<string, string> { ["grant_type"] = GoogleJwtBearer.GrantType, ["assertion"] = assertion };
 
         using var client = httpClientFactory.CreateClient();
         using var response = await client.PostAsync(key.TokenUri, new FormUrlEncodedContent(form), ct).ConfigureAwait(false);
 
         if (response.IsSuccessStatusCode) return CredentialTestResults.Passed($"Google accepted the key of {key.ClientEmail}.", key.ClientEmail);
 
-        var (error, description) = ReadError(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        var refused = GoogleServiceException.FromTokenResponse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
 
-        return CredentialTestResults.Failed(error == "invalid_grant" ? $"Google rejected the key: invalid_grant — {description}. The key may have been deleted or disabled, or the service account no longer exists." : $"Google refused the key: {error} — {description}", $"{error}: {description}");
+        return CredentialTestResults.Failed(refused.Error == "invalid_grant" ? $"Google rejected the key: invalid_grant — {refused.Description}. The key may have been deleted or disabled, or the service account no longer exists." : $"Google refused the key: {refused.Error} — {refused.Description}", $"{refused.Error}: {refused.Description}");
     }
 
     internal sealed record ServiceAccountKey(string ClientEmail, string PrivateKey, string TokenUri);
@@ -52,46 +53,18 @@ public class GcpCredentialTester(ISquidHttpClientFactory httpClientFactory, Time
     // Only Google's own token endpoints are called, whatever the key file says.
     internal static ServiceAccountKey ReadKey(string json)
     {
-        if (string.IsNullOrWhiteSpace(json)) return null;
+        var key = GoogleServiceAccountKey.Read(json);
 
-        try
-        {
-            var root = JsonDocument.Parse(json).RootElement;
+        if (key?.IsServiceAccount != true) return null;
 
-            if (Text(root, "type") != "service_account" || string.IsNullOrEmpty(Text(root, "client_email")) || string.IsNullOrEmpty(Text(root, "private_key"))) return null;
-
-            return new ServiceAccountKey(Text(root, "client_email"), Text(root, "private_key"), IsGoogleTokenUri(Text(root, "token_uri")) ? Text(root, "token_uri") : DefaultTokenUri);
-        }
-        catch (JsonException) { return null; }
+        return new ServiceAccountKey(key.ClientEmail, key.PrivateKey, GoogleEndpoints.IsGoogleTokenUri(key.TokenUri) ? key.TokenUri : DefaultTokenUri);
     }
-
-    private static bool IsGoogleTokenUri(string uri) => Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps && parsed.Host.EndsWith(".googleapis.com", StringComparison.OrdinalIgnoreCase);
 
     private static string SignAssertion(ServiceAccountKey key, DateTimeOffset now)
     {
-        var header = Base64Url(JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", typ = "JWT" }));
-        var claims = Base64Url(JsonSerializer.SerializeToUtf8Bytes(new { iss = key.ClientEmail, scope = Scope, aud = key.TokenUri, iat = now.ToUnixTimeSeconds(), exp = now.AddMinutes(10).ToUnixTimeSeconds() }));
+        var header = JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", typ = "JWT" });
+        var claims = JsonSerializer.SerializeToUtf8Bytes(new { iss = key.ClientEmail, scope = Scope, aud = key.TokenUri, iat = now.ToUnixTimeSeconds(), exp = now.AddMinutes(10).ToUnixTimeSeconds() });
 
-        using var rsa = RSA.Create();
-        rsa.ImportFromPem(key.PrivateKey);
-
-        var signature = rsa.SignData(Encoding.ASCII.GetBytes($"{header}.{claims}"), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-
-        return $"{header}.{claims}.{Base64Url(signature)}";
+        return GoogleJwtBearer.Sign(key.PrivateKey, header, claims);
     }
-
-    private static (string Error, string Description) ReadError(string json)
-    {
-        try
-        {
-            var root = JsonDocument.Parse(json).RootElement;
-
-            return (Text(root, "error") ?? "unknown", Text(root, "error_description") ?? string.Empty);
-        }
-        catch (JsonException) { return ("unknown", json); }
-    }
-
-    private static string Text(JsonElement root, string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
-    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }
