@@ -9,6 +9,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Release;
@@ -217,19 +218,23 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
         runs.ShouldAllBe(run => run.EnvironmentId == input.EnvironmentId && run.MachineId == newMachine);
         runs.Single(run => run.Status == ProjectTriggerRunStatuses.Skipped).Reason.ShouldContain("already in progress");
 
-        if (targetSelectionLost)
-            await fixture.Run<SquidDbContext>(db => db.Set<Deployment>().Where(d => d.Id == dispatched.DeploymentId)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(d => d.Json, "{}")));
-
-        await fixture.Run<IDeploymentTaskExecutor>(fixture.Deliveries.Skip(initialDeliveries).Single());
+        var delivery = fixture.Deliveries.Skip(initialDeliveries).Single();
 
         if (targetSelectionLost)
         {
+            await fixture.Run<SquidDbContext>(db => db.Set<Deployment>().Where(d => d.Id == dispatched.DeploymentId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(d => d.Json, "{}")));
+
+            var exception = await Should.ThrowAsync<DeploymentTargetException>(() => fixture.Run<IDeploymentTaskExecutor>(delivery));
+
+            exception.Message.ShouldContain("saved machine scope or baseline");
             fixture.ExecutionCapture.CapturedRequests.ShouldBeEmpty();
             await fixture.Run<IServerTaskDataProvider>(async tasks =>
                 (await tasks.GetServerTaskByIdNoTrackingAsync(dispatched.TaskId.Value)).State.ShouldBe(TaskState.Failed));
             return;
         }
+
+        await fixture.Run<IDeploymentTaskExecutor>(delivery);
 
         var request = fixture.ExecutionCapture.CapturedRequests.ShouldHaveSingleItem();
         request.Machine.Id.ShouldBe(newMachine);
@@ -369,7 +374,9 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
         return (user.Id, role.Id);
     }
 
-    private const string TestEndpoint = """{"CommunicationStyle":"KubernetesApi","ClusterUrl":"https://localhost:6443","Namespace":"default"}""";
+    private const string TestEndpoint = """
+        {"CommunicationStyle":"KubernetesApi","ClusterUrl":"https://localhost:6443","Namespace":"default","UsePodServiceAccount":true}
+        """;
 
     private sealed record TriggerInput(int ProjectId, int ChannelId, int EnvironmentId, int UserId, int RoleId, int SkippedActionId);
 
