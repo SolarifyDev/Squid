@@ -70,4 +70,10 @@ public class EventDto
     public string EstablishedWithName { get; set; } = string.Empty;
     public string? UserAgent { get; set; }
     public DateTimeOffset Occurred { get; set; }
+
+    /// <summary>The API key that authenticated the request the event was recorded in; null when no key did.</summary>
+    public int? ApiKeyId { get; set; }
+
+    /// <summary>The visible prefix of that key, as the key list shows it. Never the key or its hash.</summary>
+    public string? ApiKeyHint { get; set; }
 }

@@ -1,0 +1,48 @@
+using Squid.Core.Services.Events;
+using Squid.Core.Services.Identity;
+using Squid.Message.Enums.Events;
+using Squid.Message.Models.Events;
+
+namespace Squid.UnitTests.Events;
+
+public sealed class EventFactoryTests
+{
+    private static readonly RecordEventRequest Request = new() { Category = EventCategory.DocumentModified, SpaceId = 1 };
+
+    [Theory]
+    [InlineData(EventIdentityEstablishedWith.Server, null, null)]
+    [InlineData(EventIdentityEstablishedWith.SessionCookie, null, "Mozilla/5.0")]
+    [InlineData(EventIdentityEstablishedWith.ApiKey, 42, "squid-cli/2.1")]
+    [InlineData(EventIdentityEstablishedWith.Cli, null, "octo/9")]
+    public void Build_RecordsTheProvenanceItIsGiven(EventIdentityEstablishedWith establishedWith, int? apiKeyId, string userAgent)
+    {
+        var @event = EventFactory.Build(Request, ActingUser(7, "alice"), new RequestProvenance(establishedWith, apiKeyId, userAgent));
+
+        @event.EstablishedWith.ShouldBe(establishedWith);
+        @event.ApiKeyId.ShouldBe(apiKeyId);
+        @event.UserAgent.ShouldBe(userAgent);
+        @event.UserId.ShouldBe(7);
+        @event.Username.ShouldBe("alice");
+    }
+
+    [Fact]
+    public void Build_InternalUserOnServer_IsAttributedToSystem()
+    {
+        var @event = EventFactory.Build(Request, new InternalUser(), RequestProvenance.Server);
+
+        @event.EstablishedWith.ShouldBe(EventIdentityEstablishedWith.Server);
+        @event.ApiKeyId.ShouldBeNull();
+        @event.UserAgent.ShouldBeNull();
+        @event.UserId.ShouldBeNull();
+        @event.Username.ShouldBe("system");
+    }
+
+    private static ICurrentUser ActingUser(int id, string name)
+    {
+        var user = new Mock<ICurrentUser>();
+        user.Setup(u => u.Id).Returns(id);
+        user.Setup(u => u.Name).Returns(name);
+
+        return user.Object;
+    }
+}

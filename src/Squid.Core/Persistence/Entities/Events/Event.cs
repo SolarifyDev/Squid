@@ -58,5 +58,8 @@ public class Event : IEntity<long>
 
     public string? UserAgent { get; set; }
 
+    /// <summary>The API key that authenticated the request, when one did. No foreign key: the audit row outlives the key.</summary>
+    public int? ApiKeyId { get; set; }
+
     public DateTimeOffset Occurred { get; set; }
 }
