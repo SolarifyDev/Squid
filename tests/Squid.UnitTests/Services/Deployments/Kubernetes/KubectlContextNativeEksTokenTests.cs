@@ -348,7 +348,7 @@ public class KubectlContextNativeEksTokenTests
     [Theory]
     [InlineData(new[] { "kube-credential", "--provider=aws-eks", "--region=us-east-1" }, "DIAGNOSIS: Squid's aws-eks credential plugin could not get a Kubernetes token: --cluster-name is required.")]
     [InlineData(new[] { "kube-credential", "--provider=aws-eks", "--cluster-name=prod", "--region=us-east-1", "--assume-role-duration-seconds=900" }, "DIAGNOSIS: Squid's aws-eks credential plugin could not get a Kubernetes token: --assume-role-duration-seconds must follow the --assume-role-arn it applies to.")]
-    [InlineData(new[] { "kube-credential", "--provider=gcp-gke", "--cluster-name=prod" }, "DIAGNOSIS: Squid's gcp-gke credential plugin could not get a Kubernetes token: Unknown credential provider 'gcp-gke'. Known providers: aws-eks, azure-aks.")]
+    [InlineData(new[] { "kube-credential", "--provider=oci-oke", "--cluster-name=prod" }, "DIAGNOSIS: Squid's oci-oke credential plugin could not get a Kubernetes token: Unknown credential provider 'oci-oke'. Known providers: aws-eks, azure-aks, gcp-gke.")]
     public async Task MalformedArguments_RealBinary_ExitsNonZeroWithOneDiagnosisLine(string[] args, string expected)
     {
         if (OperatingSystem.IsWindows()) return;

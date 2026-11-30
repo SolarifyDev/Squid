@@ -1,5 +1,6 @@
 using Squid.Calamari.Kubernetes.Credentials.Providers.AwsEks;
 using Squid.Calamari.Kubernetes.Credentials.Providers.AzureAks;
+using Squid.Calamari.Kubernetes.Credentials.Providers.GcpGke;
 
 namespace Squid.Calamari.Kubernetes.Credentials;
 
@@ -12,6 +13,7 @@ public static class KubeCredentialProviders
     {
         yield return new AwsEksCredentialProvider(http ?? SharedHttp.Value, clock ?? TimeProvider.System);
         yield return new AzureAksCredentialProvider(http ?? SharedHttp.Value, clock ?? TimeProvider.System);
+        yield return new GcpGkeCredentialProvider(http ?? SharedHttp.Value, clock ?? TimeProvider.System);
     }
 
     public static IEnumerable<IKubeCredentialDiagnostics> Diagnostics(HttpClient http = null, TimeProvider clock = null)
@@ -22,5 +24,6 @@ public static class KubeCredentialProviders
     public static IEnumerable<IKubeClusterProvider> Clusters(HttpClient http = null, TimeProvider clock = null)
     {
         yield return new AksClusterProvider(http ?? SharedHttp.Value, clock ?? TimeProvider.System);
+        yield return new GkeClusterProvider(http ?? SharedHttp.Value, clock ?? TimeProvider.System);
     }
 }
