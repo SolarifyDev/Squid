@@ -56,7 +56,7 @@ public class MachineRegistrationServiceTests
             .ToList();
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(dbEnvs);
 
         _machineDataProvider
@@ -79,13 +79,13 @@ public class MachineRegistrationServiceTests
     public async Task RegisterAgent_NamedEnvironments_AreCheckedAgainstTheCallersScope_BeforeTheMachineIsSaved()
     {
         var guard = new Mock<IResourceScopeGuard>();
-        guard.Setup(g => g.Ensure(It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new PermissionDeniedException(Permission.MachineCreate, "out of scope"));
-        _environmentDataProvider.Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync([new DeploymentEnvironment { Id = 1, Name = "Test" }, new DeploymentEnvironment { Id = 2, Name = "Prd" }]);
+        guard.Setup(g => g.Ensure(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new PermissionDeniedException(Permission.MachineCreate, "out of scope"));
+        _environmentDataProvider.Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([new DeploymentEnvironment { Id = 1, Name = "Test" }, new DeploymentEnvironment { Id = 2, Name = "Prd" }]);
         var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, scopeGuard: guard.Object);
 
         await Should.ThrowAsync<PermissionDeniedException>(() => service.RegisterKubernetesAgentAsync(CreateCommand(environments: "Test,Prd"), CancellationToken.None));
 
-        guard.Verify(g => g.Ensure(It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Select(x => x.EnvironmentId).SequenceEqual(new int?[] { 1, 2 }))), Times.Once);
+        guard.Verify(g => g.Ensure(It.IsAny<int>(), It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Select(x => x.EnvironmentId).SequenceEqual(new int?[] { 1, 2 }))), Times.Once);
         _machineDataProvider.Verify(x => x.AddMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -93,7 +93,7 @@ public class MachineRegistrationServiceTests
     public async Task RegisterAgent_NoMatchingEnvironments_EnvironmentIdsEmpty()
     {
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider
@@ -133,7 +133,7 @@ public class MachineRegistrationServiceTests
         captured.ShouldNotBeNull();
         captured.EnvironmentIds.ShouldBe("[]");
         _environmentDataProvider.Verify(
-            x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()), Times.Never);
+            x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -153,7 +153,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(existing);
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>
             {
                 new() { Id = 1, Name = "Test" },
@@ -178,7 +178,7 @@ public class MachineRegistrationServiceTests
     public async Task RegisterAgent_NewRegistration_StoresAgentVersion()
     {
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider
@@ -215,7 +215,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(existing);
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment> { new() { Id = 1, Name = "Test" } });
 
         Machine captured = null;
@@ -236,7 +236,7 @@ public class MachineRegistrationServiceTests
     public async Task RegisterAgent_NewRegistration_StoresEndpointMetadata()
     {
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider
@@ -279,7 +279,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(existing);
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         Machine captured = null;
@@ -313,7 +313,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(new MachinePolicy { Id = 42, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider
@@ -339,7 +339,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync((MachinePolicy)null);
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider
@@ -372,7 +372,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(existing);
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         await _service.RegisterKubernetesAgentAsync(CreateCommand(subscriptionId: "sub-123"), CancellationToken.None);
@@ -523,7 +523,7 @@ public class MachineRegistrationServiceTests
     public async Task RegisterAgent_NewRegistration_ReconfiguresTrustAfterPersist()
     {
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider
@@ -559,7 +559,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(existing);
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         var callOrder = new List<string>();
@@ -814,7 +814,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(new MachinePolicy { Id = 1, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider
@@ -843,7 +843,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(new MachinePolicy { Id = 42, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider
@@ -873,7 +873,7 @@ public class MachineRegistrationServiceTests
     public async Task RegisterTentacleListening_NewMachine_CreatesWithCorrectEndpoint()
     {
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment> { new() { Id = 1, Name = "Production" } });
 
         _machineDataProvider
@@ -920,7 +920,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(existing);
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment> { new() { Id = 2, Name = "Staging" } });
 
         Machine captured = null;
@@ -953,7 +953,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(new MachinePolicy { Id = 1, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider
@@ -987,7 +987,7 @@ public class MachineRegistrationServiceTests
     public async Task RegisterTentaclePolling_NewMachine_CreatesWithCorrectEndpoint()
     {
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment> { new() { Id = 3, Name = "Dev" } });
 
         _machineDataProvider
@@ -1027,7 +1027,7 @@ public class MachineRegistrationServiceTests
             .ReturnsAsync(new MachinePolicy { Id = 1, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider
-            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentEnvironment>());
 
         _machineDataProvider

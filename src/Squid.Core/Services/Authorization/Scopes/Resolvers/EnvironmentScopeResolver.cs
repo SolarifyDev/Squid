@@ -5,16 +5,16 @@ using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization.Scopes.Resolvers;
 
-public sealed class EnvironmentScopeResolver(IRepository repository) : IResourceScopeResolver
+public sealed class EnvironmentScopeResolver(IRepository repository) : LocatingResourceScopeResolver
 {
-    public ResourceKind Kind => ResourceKind.Environment;
+    public override ResourceKind Kind => ResourceKind.Environment;
 
-    public async Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
+    public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var idList = ids.ToList();
 
-        var found = await repository.QueryNoTracking<Persistence.Entities.Deployments.Environment>(e => idList.Contains(e.Id)).Select(e => e.Id).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
+        var rows = await repository.QueryNoTracking<Persistence.Entities.Deployments.Environment>(e => idList.Contains(e.Id)).Select(e => new { e.Id, e.SpaceId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
-        return found.Select(ScopePlacement.OfEnvironment).ToList();
+        return rows.Select(r => ScopePlacement.Locate(Kind, r.Id, r.SpaceId, ScopePlacement.OfEnvironment(r.Id))).ToList();
     }
 }

@@ -82,7 +82,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         };
     }
 
-    private async Task<string> ResolveEnvironmentIdsAsync(string environmentNames, CancellationToken ct)
+    private async Task<string> ResolveEnvironmentIdsAsync(string environmentNames, int spaceId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(environmentNames))
             return "[]";
@@ -94,10 +94,10 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         if (names.Count == 0)
             return "[]";
 
-        var environments = await _environmentDataProvider.GetEnvironmentsByNamesAsync(names, ct).ConfigureAwait(false);
+        var environments = await _environmentDataProvider.GetEnvironmentsByNamesAsync(names, spaceId, ct).ConfigureAwait(false);
 
         // Named environments only become ids here: a scoped caller may register a machine only into environments in their scope.
-        _scopeGuard?.Ensure(environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
+        _scopeGuard?.Ensure(spaceId, environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
 
         return JsonSerializer.Serialize(environments.Select(e => e.Id).ToList());
     }

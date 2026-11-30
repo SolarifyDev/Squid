@@ -26,7 +26,9 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// </summary>
 public class AuthorizationQueryCostIntegrationTests : TestBase
 {
-    public enum Caller { SystemAdministrator, Unrestricted, WithoutPermission, ProjectScoped, EnvironmentScoped }
+    public enum Caller { SystemAdministrator, Unrestricted, WithoutPermission, ProjectScoped, EnvironmentScoped, SpaceUnrestricted }
+
+    public enum Cache { Cold, Warm }
 
     public enum Request { ScopedCommand, PolledRead, FilteredList }
 
@@ -38,33 +40,61 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
     {
     }
 
+    // Resolver commands: a system administrator never resolves; every other caller holding the permission needs the resources' space, which
+    // a cold cache reads with the one resolver query a restricted caller already ran (it now also returns the space), and a warm cache
+    // answers without a query. Restricted callers still read placements (scopes can change); lists declare no resource and resolve nothing.
     [Theory]
-    [InlineData(Caller.SystemAdministrator, Request.ScopedCommand, 0, 0)]
-    [InlineData(Caller.SystemAdministrator, Request.PolledRead, 0, 0)]
-    [InlineData(Caller.SystemAdministrator, Request.FilteredList, 0, 0)]
-    [InlineData(Caller.Unrestricted, Request.ScopedCommand, 0, 0)]
-    [InlineData(Caller.Unrestricted, Request.PolledRead, 0, 0)]
-    [InlineData(Caller.Unrestricted, Request.FilteredList, 0, 0)]
-    [InlineData(Caller.WithoutPermission, Request.ScopedCommand, 0, 0)]
-    [InlineData(Caller.WithoutPermission, Request.PolledRead, 0, 0)]
-    [InlineData(Caller.WithoutPermission, Request.FilteredList, 0, 0)]
-    [InlineData(Caller.ProjectScoped, Request.ScopedCommand, 1, 0)]
-    [InlineData(Caller.ProjectScoped, Request.PolledRead, 1, 0)]
-    [InlineData(Caller.ProjectScoped, Request.FilteredList, 0, 1)]
-    [InlineData(Caller.EnvironmentScoped, Request.ScopedCommand, 1, 0)]
-    [InlineData(Caller.EnvironmentScoped, Request.PolledRead, 1, 0)]
-    [InlineData(Caller.EnvironmentScoped, Request.FilteredList, 0, 0)]
-    public async Task Request_CostsTheBaselineAuthorizationReads_PlusOnlyWhatAScopeNeeds(Caller caller, Request request, int expectedResolverCommands, int expectedVisibilityCommands)
+    [InlineData(Caller.SystemAdministrator, Request.ScopedCommand, Cache.Cold, 0, 0)]
+    [InlineData(Caller.SystemAdministrator, Request.ScopedCommand, Cache.Warm, 0, 0)]
+    [InlineData(Caller.SystemAdministrator, Request.PolledRead, Cache.Cold, 0, 0)]
+    [InlineData(Caller.SystemAdministrator, Request.PolledRead, Cache.Warm, 0, 0)]
+    [InlineData(Caller.SystemAdministrator, Request.FilteredList, Cache.Cold, 0, 0)]
+    [InlineData(Caller.SystemAdministrator, Request.FilteredList, Cache.Warm, 0, 0)]
+    [InlineData(Caller.Unrestricted, Request.ScopedCommand, Cache.Cold, 1, 0)]
+    [InlineData(Caller.Unrestricted, Request.ScopedCommand, Cache.Warm, 0, 0)]
+    [InlineData(Caller.Unrestricted, Request.PolledRead, Cache.Cold, 1, 0)]
+    [InlineData(Caller.Unrestricted, Request.PolledRead, Cache.Warm, 0, 0)]
+    [InlineData(Caller.Unrestricted, Request.FilteredList, Cache.Cold, 0, 0)]
+    [InlineData(Caller.Unrestricted, Request.FilteredList, Cache.Warm, 0, 0)]
+    [InlineData(Caller.SpaceUnrestricted, Request.ScopedCommand, Cache.Cold, 1, 0)]
+    [InlineData(Caller.SpaceUnrestricted, Request.ScopedCommand, Cache.Warm, 0, 0)]
+    [InlineData(Caller.SpaceUnrestricted, Request.PolledRead, Cache.Cold, 1, 0)]
+    [InlineData(Caller.SpaceUnrestricted, Request.PolledRead, Cache.Warm, 0, 0)]
+    [InlineData(Caller.SpaceUnrestricted, Request.FilteredList, Cache.Cold, 0, 0)]
+    [InlineData(Caller.SpaceUnrestricted, Request.FilteredList, Cache.Warm, 0, 0)]
+    [InlineData(Caller.WithoutPermission, Request.ScopedCommand, Cache.Cold, 0, 0)]
+    [InlineData(Caller.WithoutPermission, Request.ScopedCommand, Cache.Warm, 0, 0)]
+    [InlineData(Caller.WithoutPermission, Request.PolledRead, Cache.Cold, 0, 0)]
+    [InlineData(Caller.WithoutPermission, Request.PolledRead, Cache.Warm, 0, 0)]
+    [InlineData(Caller.WithoutPermission, Request.FilteredList, Cache.Cold, 0, 0)]
+    [InlineData(Caller.WithoutPermission, Request.FilteredList, Cache.Warm, 0, 0)]
+    [InlineData(Caller.ProjectScoped, Request.ScopedCommand, Cache.Cold, 1, 0)]
+    [InlineData(Caller.ProjectScoped, Request.ScopedCommand, Cache.Warm, 1, 0)]
+    [InlineData(Caller.ProjectScoped, Request.PolledRead, Cache.Cold, 1, 0)]
+    [InlineData(Caller.ProjectScoped, Request.PolledRead, Cache.Warm, 1, 0)]
+    [InlineData(Caller.ProjectScoped, Request.FilteredList, Cache.Cold, 0, 1)]
+    [InlineData(Caller.ProjectScoped, Request.FilteredList, Cache.Warm, 0, 1)]
+    [InlineData(Caller.EnvironmentScoped, Request.ScopedCommand, Cache.Cold, 1, 0)]
+    [InlineData(Caller.EnvironmentScoped, Request.ScopedCommand, Cache.Warm, 1, 0)]
+    [InlineData(Caller.EnvironmentScoped, Request.PolledRead, Cache.Cold, 1, 0)]
+    [InlineData(Caller.EnvironmentScoped, Request.PolledRead, Cache.Warm, 1, 0)]
+    [InlineData(Caller.EnvironmentScoped, Request.FilteredList, Cache.Cold, 0, 0)]
+    [InlineData(Caller.EnvironmentScoped, Request.FilteredList, Cache.Warm, 0, 0)]
+    public async Task Request_CostsTheBaselineAuthorizationReads_PlusOnlyWhatAScopeNeeds(Caller caller, Request request, Cache cache, int expectedResolverCommands, int expectedVisibilityCommands)
     {
         var world = await SeedAsync();
         var commands = new CountingCommands();
         var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
 
+        await Run<IResourceSpaceCache>(spaces => { spaces.Clear(); return Task.CompletedTask; });
+
+        if (cache == Cache.Warm) await SendAsync(caller, request, world, _ => { });
+
         await SendAsync(caller, request, world, builder => CountCommands(builder, connectionString, commands));
 
-        commands.Authorization.ShouldBe(BaselineAuthorizationCommands, customMessage: $"{caller} / {request}: teams + roles-with-scopes (one query) + permissions of the one role; anything more is a per-role or per-permission reload");
-        commands.Resolver.ShouldBe(expectedResolverCommands, customMessage: $"{caller} / {request}: scope resolution must run only when every granting role is restricted");
-        commands.Visibility.ShouldBe(expectedVisibilityCommands, customMessage: $"{caller} / {request}: list visibility reads project placements only for a restricted project dimension");
+        commands.Authorization.ShouldBe(BaselineAuthorizationCommands, customMessage: $"{caller} / {request} / {cache}: teams + roles-with-scopes (one query) + permissions of the one role; anything more is a per-role or per-permission reload");
+        commands.Resolver.ShouldBe(expectedResolverCommands, customMessage: $"{caller} / {request} / {cache}: scope resolution must run only for a cold space cache or when every granting role is restricted");
+        commands.Visibility.ShouldBe(expectedVisibilityCommands, customMessage: $"{caller} / {request} / {cache}: list visibility reads project placements only for a restricted project dimension");
     }
 
     private async Task SendAsync(Caller caller, Request request, World world, Action<ContainerBuilder> registration)
@@ -170,6 +200,7 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
             await GrantAsync(teams, scopedRoles, Caller.WithoutPermission, viewer, new Scope([], []));
             await GrantAsync(teams, scopedRoles, Caller.ProjectScoped, everything, new Scope([w.Project1], []));
             await GrantAsync(teams, scopedRoles, Caller.EnvironmentScoped, everything, new Scope([], [w.Staging]));
+            await GrantAsync(teams, scopedRoles, Caller.SpaceUnrestricted, everything, new Scope([], [], SpaceId: 1));
         });
     }
 
@@ -183,7 +214,7 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
         return role.Id;
     }
 
-    private sealed record Scope(List<int> Projects, List<int> Environments);
+    private sealed record Scope(List<int> Projects, List<int> Environments, int? SpaceId = null);
 
     private static async Task GrantAsync(ITeamDataProvider teams, IScopedUserRoleDataProvider scopedRoles, Caller caller, int roleId, Scope scope)
     {
@@ -191,7 +222,7 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
         await teams.AddAsync(team);
         await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = UserIdOf(caller) });
 
-        var scopedRole = new ScopedUserRole { TeamId = team.Id, UserRoleId = roleId, SpaceId = null };
+        var scopedRole = new ScopedUserRole { TeamId = team.Id, UserRoleId = roleId, SpaceId = scope.SpaceId };
         await scopedRoles.AddAsync(scopedRole);
 
         if (scope.Projects.Count > 0) await scopedRoles.SetProjectScopeAsync(scopedRole.Id, scope.Projects);

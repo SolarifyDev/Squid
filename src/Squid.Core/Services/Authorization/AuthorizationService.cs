@@ -19,9 +19,10 @@ public interface IAuthorizationService : IScopedDependency
     Task<IReadOnlyList<RoleScopeGrant>> GetScopeGrantsAsync(ResourceScopeRequest request, CancellationToken ct = default);
 
     /// <summary>
-    /// Authorizes one message: loads the caller's roles and scopes once for all its permissions, refuses a permission no role grants, and
-    /// only when every granting role of some permission is restricted resolves the message's targets and requires each to be covered by
-    /// one role. Returns the grants so the rest of the message reuses them.
+    /// Authorizes one message: loads the caller's roles and scopes once for all its permissions, evaluates them in the space the message's
+    /// resources belong to (all of which must share one space), refuses a permission no role grants there, and only when every granting role
+    /// of some permission is restricted resolves the message's targets and requires each to be covered by one role. Returns the grants so the
+    /// rest of the message reuses them.
     /// </summary>
     Task<IReadOnlyList<PermissionGrants>> AuthorizeAsync(MessageAuthorizationRequest request, CancellationToken ct = default);
 }
@@ -61,7 +62,9 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
 
     public async Task<IReadOnlyList<PermissionGrants>> AuthorizeAsync(MessageAuthorizationRequest request, CancellationToken ct = default)
     {
-        var grants = await LoadGrantsAsync(request.UserId, request.SpaceId, request.Permissions, ct).ConfigureAwait(false);
+        var caller = await LoadCallerRolesAsync(request.UserId, ct).ConfigureAwait(false);
+
+        var grants = await GrantsInResourceSpaceAsync(caller, request, ct).ConfigureAwait(false);
 
         EnsureGranted(grants);
 

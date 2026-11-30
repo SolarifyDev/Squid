@@ -2,8 +2,11 @@ using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization.Scopes;
 
-public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry registry) : IMessageScopeTargetResolver
+public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry registry, IResourceSpaceCache spaceCache) : IMessageScopeTargetResolver
 {
+    // What each declaration of a message located, kept for the rest of the request so placements found while finding spaces are not read twice.
+    private readonly Dictionary<object, Dictionary<ResourceScopeDeclaration, IReadOnlyList<LocatedResource>>> _located = new(ReferenceEqualityComparer.Instance);
+
     public async Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(object message, CancellationToken ct)
     {
         var declarations = MessageScopeDeclarations.For(message.GetType());
@@ -13,6 +16,16 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
         var perProperty = await ResolveEachAsync(declarations, message, ct).ConfigureAwait(false);
 
         return ResourceScopeTargets.Combine(perProperty);
+    }
+
+    public async Task<IReadOnlyCollection<int>> ResolveSpacesAsync(object message, CancellationToken ct)
+    {
+        var spaces = new HashSet<int>();
+
+        foreach (var declaration in MessageScopeDeclarations.For(message.GetType()))
+            spaces.UnionWith(await SpacesOfAsync(declaration, message, ct).ConfigureAwait(false));
+
+        return spaces;
     }
 
     private async Task<IReadOnlyList<IReadOnlyList<ResourceScopeTarget>>> ResolveEachAsync(IReadOnlyList<ResourceScopeDeclaration> declarations, object message, CancellationToken ct)
@@ -27,10 +40,51 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
 
     private async Task<IReadOnlyList<ResourceScopeTarget>> ResolveDeclarationAsync(ResourceScopeDeclaration declaration, object message, CancellationToken ct)
     {
+        var located = await LocateAsync(declaration, message, ct).ConfigureAwait(false);
+
+        return located.SelectMany(resource => resource.Targets).Distinct().ToList();
+    }
+
+    private async Task<IEnumerable<int>> SpacesOfAsync(ResourceScopeDeclaration declaration, object message, CancellationToken ct)
+    {
+        var ids = MessageScopeDeclarations.ReadIds(declaration, message).ToList();
+        var cached = ids.Select(id => (Known: spaceCache.TryGet(declaration.Kind, id, out var spaceId), SpaceId: spaceId)).ToList();
+
+        if (cached.All(entry => entry.Known)) return BoundSpaces(cached.Select(entry => entry.SpaceId));
+
+        var located = await LocateAsync(declaration, message, ct).ConfigureAwait(false);
+
+        return BoundSpaces(located.Select(resource => resource.SpaceId));
+    }
+
+    private async Task<IReadOnlyList<LocatedResource>> LocateAsync(ResourceScopeDeclaration declaration, object message, CancellationToken ct)
+    {
+        var byDeclaration = LocatedFor(message);
+
+        if (byDeclaration.TryGetValue(declaration, out var known)) return known;
+
+        var located = await QueryAsync(declaration, message, ct).ConfigureAwait(false);
+
+        spaceCache.Remember(located);
+
+        return byDeclaration[declaration] = located;
+    }
+
+    private async Task<IReadOnlyList<LocatedResource>> QueryAsync(ResourceScopeDeclaration declaration, object message, CancellationToken ct)
+    {
         var ids = MessageScopeDeclarations.ReadIds(declaration, message).ToList();
 
         if (ids.Count == 0) return [];
 
-        return await registry.Get(declaration.Kind).ResolveAsync(ids, ct).ConfigureAwait(false);
+        return await registry.Get(declaration.Kind).LocateAsync(ids, ct).ConfigureAwait(false);
     }
+
+    private Dictionary<ResourceScopeDeclaration, IReadOnlyList<LocatedResource>> LocatedFor(object message)
+    {
+        if (!_located.TryGetValue(message, out var byDeclaration)) _located[message] = byDeclaration = new Dictionary<ResourceScopeDeclaration, IReadOnlyList<LocatedResource>>();
+
+        return byDeclaration;
+    }
+
+    private static IEnumerable<int> BoundSpaces(IEnumerable<int?> spaceIds) => spaceIds.Where(spaceId => spaceId.HasValue).Select(spaceId => spaceId.Value);
 }

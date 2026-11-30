@@ -37,6 +37,24 @@ public sealed class ResourceScopeFilter(IRepository repository) : IResourceScope
             throw new PermissionDeniedException(uncovered.Permission, $"Permission {uncovered.Permission} not granted to user for the resources this request acts on");
     }
 
+    public void Ensure(int spaceId, IReadOnlyCollection<ResourceScopeTarget> targets)
+    {
+        EnsureInAuthorizedSpace(spaceId);
+
+        Ensure(targets);
+    }
+
+    // A permission evaluated in one space says nothing about another; grants without a space hold everywhere.
+    private void EnsureInAuthorizedSpace(int spaceId)
+    {
+        if (_frames.Count == 0) return;
+
+        var elsewhere = _frames.Peek().Scope.Grants.FirstOrDefault(permission => permission.SpaceId.HasValue && permission.SpaceId != spaceId);
+
+        if (elsewhere != null)
+            throw new ResourceInUngrantedSpaceException(spaceId, elsewhere.SpaceId);
+    }
+
     public async Task<IQueryable<T>> RestrictAsync<T>(IQueryable<T> query, CancellationToken ct)
     {
         var columns = ResourceScopeColumnMap.ColumnsOf<T>();
