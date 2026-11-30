@@ -1,0 +1,367 @@
+### static Context
+exit=1
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=AKIAEXAMPLE1234 --exec-env=AWS_SECRET_ACCESS_KEY=static-secret --exec-env=AWS_SESSION_TOKEN=
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+kubectl get --raw /api
+kubectl get --raw /api --request-timeout=15s
+aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+  Access key:  ****1234
+--stderr--
+error: You must be logged in to the server (Unauthorized)
+AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS...
+AWS diagnostics: AWS accepts the credentials; IAM identity: arn:aws:iam::111122223333:user/ci
+DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServicesAccount) (IAM identity arn:aws:iam::111122223333:user/ci) and EKS cluster 'prod' exists in 'us-east-1', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for arn:aws:iam::111122223333:user/ci (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:user/ci, then associate an access policy) or map it in the aws-auth ConfigMap.
+
+### static Setup
+exit=0
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=AKIAEXAMPLE1234 --exec-env=AWS_SECRET_ACCESS_KEY=static-secret --exec-env=AWS_SESSION_TOKEN=
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+  Access key:  ****1234
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+--stderr--
+
+### static+ep Context
+exit=1
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+kubectl get --raw /api
+kubectl get --raw /api --request-timeout=15s
+aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+  Access key:  ****1234
+Assuming endpoint-level AWS role: arn:aws:iam::444455556666:role/eks-admin
+--stderr--
+error: You must be logged in to the server (Unauthorized)
+AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS...
+AWS diagnostics: AWS accepts the credentials; IAM identity: arn:aws:iam::111122223333:user/ci
+DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServicesAccount) (IAM identity arn:aws:iam::111122223333:user/ci) and EKS cluster 'prod' exists in 'us-east-1', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for arn:aws:iam::111122223333:user/ci (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:user/ci, then associate an access policy) or map it in the aws-auth ConfigMap.
+
+### static+ep Setup
+exit=0
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+  Access key:  ****1234
+Assuming endpoint-level AWS role: arn:aws:iam::444455556666:role/eks-admin
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+--stderr--
+
+### role Context
+exit=1
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id ext-account
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+kubectl get --raw /api
+kubectl get --raw /api --request-timeout=15s
+aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesRoleAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesRoleAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+  Access key:  ****1234
+--stderr--
+error: You must be logged in to the server (Unauthorized)
+AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS...
+AWS diagnostics: AWS accepts the credentials; IAM identity: arn:aws:iam::111122223333:user/ci
+DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServicesRoleAccount) (IAM identity arn:aws:iam::111122223333:user/ci) and EKS cluster 'prod' exists in 'us-east-1', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for arn:aws:iam::111122223333:user/ci (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:user/ci, then associate an access policy) or map it in the aws-auth ConfigMap.
+
+### role Setup
+exit=0
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id ext-account
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesRoleAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesRoleAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+  Access key:  ****1234
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+--stderr--
+
+### role+ep Context
+exit=1
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id ext-account
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+kubectl get --raw /api
+kubectl get --raw /api --request-timeout=15s
+aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesRoleAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesRoleAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+  Access key:  ****1234
+Assuming endpoint-level AWS role: arn:aws:iam::444455556666:role/eks-admin
+--stderr--
+error: You must be logged in to the server (Unauthorized)
+AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS...
+AWS diagnostics: AWS accepts the credentials; IAM identity: arn:aws:iam::111122223333:user/ci
+DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServicesRoleAccount) (IAM identity arn:aws:iam::111122223333:user/ci) and EKS cluster 'prod' exists in 'us-east-1', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for arn:aws:iam::111122223333:user/ci (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:user/ci, then associate an access policy) or map it in the aws-auth ConfigMap.
+
+### role+ep Setup
+exit=0
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id ext-account
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesRoleAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesRoleAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+  Access key:  ****1234
+Assuming endpoint-level AWS role: arn:aws:iam::444455556666:role/eks-admin
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+--stderr--
+
+### oidc Context
+exit=1
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-arg=--role-arn --exec-arg=arn:aws:iam::1:role/oidc --exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/aws-token-X --exec-env=AWS_ROLE_ARN=arn:aws:iam::1:role/oidc
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+kubectl get --raw /api
+kubectl get --raw /api --request-timeout=15s
+aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesOidcAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesOidcAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+--stderr--
+error: You must be logged in to the server (Unauthorized)
+AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS...
+AWS diagnostics: AWS accepts the credentials; IAM identity: arn:aws:iam::111122223333:user/ci
+DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServicesOidcAccount) (IAM identity arn:aws:iam::111122223333:user/ci) and EKS cluster 'prod' exists in 'us-east-1', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for arn:aws:iam::111122223333:user/ci (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:user/ci, then associate an access policy) or map it in the aws-auth ConfigMap.
+
+### oidc Setup
+exit=0
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-arg=--role-arn --exec-arg=arn:aws:iam::1:role/oidc --exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=<work>/aws-token-X --exec-env=AWS_ROLE_ARN=arn:aws:iam::1:role/oidc
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesOidcAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesOidcAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+--stderr--
+
+### oidc+ep Context
+exit=1
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-arg=--role-arn --exec-arg=arn:aws:iam::1:role/oidc --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session --exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/aws-token-X --exec-env=AWS_ROLE_ARN=arn:aws:iam::1:role/oidc
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+kubectl get --raw /api
+kubectl get --raw /api --request-timeout=15s
+aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesOidcAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesOidcAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+Assuming endpoint-level AWS role: arn:aws:iam::444455556666:role/eks-admin
+--stderr--
+error: You must be logged in to the server (Unauthorized)
+AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS...
+AWS diagnostics: AWS accepts the credentials; IAM identity: arn:aws:iam::111122223333:user/ci
+DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServicesOidcAccount) (IAM identity arn:aws:iam::111122223333:user/ci) and EKS cluster 'prod' exists in 'us-east-1', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for arn:aws:iam::111122223333:user/ci (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:user/ci, then associate an access policy) or map it in the aws-auth ConfigMap.
+
+### oidc+ep Setup
+exit=0
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-arg=--role-arn --exec-arg=arn:aws:iam::1:role/oidc --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session --exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=<work>/aws-token-X --exec-env=AWS_ROLE_ARN=arn:aws:iam::1:role/oidc
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AmazonWebServicesOidcAccount
+  Credentials: account 'ops' (id 5, AmazonWebServicesOidcAccount)
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+Assuming endpoint-level AWS role: arn:aws:iam::444455556666:role/eks-admin
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+--stderr--
+
+### instance Context
+exit=1
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+kubectl get --raw /api
+kubectl get --raw /api --request-timeout=15s
+aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AwsEc2InstanceRole
+  Credentials: the IAM role of the instance Squid runs on
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+--stderr--
+error: You must be logged in to the server (Unauthorized)
+AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS...
+AWS diagnostics: AWS accepts the credentials; IAM identity: arn:aws:iam::111122223333:user/ci
+DIAGNOSIS: AWS accepts the credentials of the IAM role of the instance Squid runs on (IAM identity arn:aws:iam::111122223333:user/ci) and EKS cluster 'prod' exists in 'us-east-1', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for arn:aws:iam::111122223333:user/ci (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:user/ci, then associate an access policy) or map it in the aws-auth ConfigMap.
+
+### instance Setup
+exit=0
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AwsEc2InstanceRole
+  Credentials: the IAM role of the instance Squid runs on
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+--stderr--
+
+### instance+ep Context
+exit=1
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+kubectl get --raw /api
+kubectl get --raw /api --request-timeout=15s
+aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AwsEc2InstanceRole
+  Credentials: the IAM role of the instance Squid runs on
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+Assuming endpoint-level AWS role: arn:aws:iam::444455556666:role/eks-admin
+--stderr--
+error: You must be logged in to the server (Unauthorized)
+AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS...
+AWS diagnostics: AWS accepts the credentials; IAM identity: arn:aws:iam::111122223333:user/ci
+DIAGNOSIS: AWS accepts the credentials of the IAM role of the instance Squid runs on (IAM identity arn:aws:iam::111122223333:user/ci) and EKS cluster 'prod' exists in 'us-east-1', but the cluster does not map that identity to a Kubernetes user. Add an EKS access entry for arn:aws:iam::111122223333:user/ci (aws eks create-access-entry --cluster-name prod --region us-east-1 --principal-arn arn:aws:iam::111122223333:user/ci, then associate an access policy) or map it in the aws-auth ConfigMap.
+
+### instance+ep Setup
+exit=0
+kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
+kubectl config use-context squid-context
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: https://k8s.example.com:6443
+  Auth method: AwsEc2InstanceRole
+  Credentials: the IAM role of the instance Squid runs on
+  Namespace:   default
+  EKS cluster: prod (region us-east-1)
+Assuming endpoint-level AWS role: arn:aws:iam::444455556666:role/eks-admin
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+--stderr--

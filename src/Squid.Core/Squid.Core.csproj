@@ -53,6 +53,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Squid.Message\Squid.Message.csproj" />
+    <ProjectReference Include="..\Squid.CloudAuth\Squid.CloudAuth.csproj" />
   </ItemGroup>
 
   <ItemGroup>
