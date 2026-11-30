@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Squid.CloudAuth.Aws;
 using Squid.Core.Services.DeploymentExecution.Kubernetes;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Message.Enums;
@@ -159,7 +160,7 @@ public class KubectlContextNativeEksTokenTests
     // === Failures: each names its real cause ===
 
     [Fact]
-    public async Task WrongSecret_ClusterRejects_DiagnosisSaysAwsRejectedTheKey()
+    public async Task WrongSecret_ClusterRejects_DiagnosisSaysTheSecretDoesNotBelongToTheKey()
     {
         if (OperatingSystem.IsWindows()) return;
 
@@ -173,9 +174,59 @@ public class KubectlContextNativeEksTokenTests
 
         run.ExitCode.ShouldNotBe(0, run.Diagnostics());
         cluster.Verdicts.ShouldContain(v => v.Detail == "signature does not match (wrong secret, cluster name or region)", cluster.Describe());
-        Verdict(run).ShouldBe($"DIAGNOSIS: AWS rejected the credentials of {Identity} (An error occurred (SignatureDoesNotMatch) when calling the GetCallerIdentity operation: The request signature we calculated does not match the signature you provided.). The access key is wrong, inactive or deleted, or the secret key does not belong to it. Fix or rotate the keys.", run.Diagnostics());
+        Verdict(run).ShouldBe($"DIAGNOSIS: AWS rejected the secret key of {Identity}: SignatureDoesNotMatch, so the Secret Access Key does not belong to its access key ID. Enter the secret key issued with that access key, or create a new key pair (access key ****{AccessKey[^4..]}, a long-term key (AKIA); region us-east-1; STS {aws.Url}/).", run.Diagnostics());
+        Verdict(run).ShouldBe("DIAGNOSIS: " + AwsKeyVerdicts.SecretDoesNotMatch(new AwsKeyCheck(Identity, AccessKey, "us-east-1", new Uri(aws.Url + "/"))));
         Classify(run).ShouldBe(Verdict(run)["DIAGNOSIS: ".Length..]);
         AssertNoSecretLeaked(run, Secret);
+        (run.Stdout + run.Stderr).ShouldNotContain(AccessKey);
+    }
+
+    // The production case: a valid key, and a cluster in an opt-in region (ap-east-1) the key's AWS account has not enabled.
+    // That region's STS answers InvalidClientTokenId as if the key did not exist; the partition's default STS knows it.
+    [Fact]
+    public async Task OptInRegionNotEnabled_ClusterRejects_DiagnosisSaysEnableTheRegion_ForTheKeysAccount()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        await using var aws = await FakeAwsServer.StartAsync();
+        aws.StsError("GetCallerIdentity", 403, "InvalidClientTokenId", "The security token included in the request is invalid.", region: "ap-east-1")
+           .Respond("GetCallerIdentity", 200, """<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/hk-deployer</Arn></GetCallerIdentityResult></GetCallerIdentityResponse>""", region: "us-east-1");
+        await using var cluster = await FakeEksApiServer.StartAsync("prod", "ap-east-1", Keys((AccessKey, "only-this-region-knows")), aws.HostAndPort);
+        using var run = NativeRun(out var plugin);
+        run.SetEnv("AWS_ENDPOINT_URL_STS", aws.Url);
+
+        await run.RunAsync(Render(Template.Context, StaticKeys(cluster.Url, new KubernetesApiAwsEksConfig { ClusterName = "prod", Region = "ap-east-1" }), KubernetesApiHealthCheckStrategy.HealthCheckScript, plugin));
+
+        run.ExitCode.ShouldNotBe(0, run.Diagnostics());
+        Verdict(run).ShouldBe($"DIAGNOSIS: AWS STS in region ap-east-1 does not recognize the credentials of {Identity} (InvalidClientTokenId), but the aws partition's STS {aws.Url}/ accepts them as arn:aws:iam::123456789012:user/hk-deployer: the key is valid, and region ap-east-1 is not enabled for AWS account 123456789012. Enable the opt-in region ap-east-1 for that account (AWS console: Account, AWS Regions), or use a key of the AWS account that runs the cluster ({AwsKeyVerdicts.Facts(new AwsKeyCheck(Identity, AccessKey, "ap-east-1", new Uri(aws.Url + "/")))}).", run.Diagnostics());
+
+        var identityCalls = aws.Requests.Where(r => r.Operation == "GetCallerIdentity").ToArray();
+        identityCalls.Select(r => FakeAwsServer.SigningRegion(r.Authorization)).ShouldBe(new[] { "ap-east-1", "us-east-1" }, "first the cluster's region, then the partition's default STS");
+        identityCalls.ShouldAllBe(r => r.Authorization.StartsWith($"AWS4-HMAC-SHA256 Credential={AccessKey}/"));
+        Classify(run).ShouldBe(Verdict(run)["DIAGNOSIS: ".Length..]);
+        AssertNoSecretLeaked(run, Secret);
+        (run.Stdout + run.Stderr).ShouldNotContain(AccessKey);
+    }
+
+    [Fact]
+    public async Task UnknownKey_ClusterRejects_DiagnosisSaysAwsDoesNotKnowTheKeyId_InThePartitionEither()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        await using var aws = await FakeAwsServer.StartAsync();
+        aws.StsError("GetCallerIdentity", 403, "InvalidClientTokenId", "The security token included in the request is invalid.", region: "ap-east-1")
+           .StsError("GetCallerIdentity", 403, "InvalidClientTokenId", "The security token included in the request is invalid.", region: "us-east-1");
+        // The fake API server names an unknown key in its 401 (EKS does not), so it knows this one with another secret.
+        await using var cluster = await FakeEksApiServer.StartAsync("prod", "ap-east-1", Keys((AccessKey, "not-what-sts-knows")), aws.HostAndPort);
+        using var run = NativeRun(out var plugin);
+        run.SetEnv("AWS_ENDPOINT_URL_STS", aws.Url);
+
+        await run.RunAsync(Render(Template.Context, StaticKeys(cluster.Url, new KubernetesApiAwsEksConfig { ClusterName = "prod", Region = "ap-east-1" }), KubernetesApiHealthCheckStrategy.HealthCheckScript, plugin));
+
+        Verdict(run).ShouldBe("DIAGNOSIS: " + AwsKeyVerdicts.UnknownAccessKey(new AwsKeyCheck(Identity, AccessKey, "ap-east-1", new Uri(aws.Url + "/")), "aws", new Uri(aws.Url + "/")), run.Diagnostics());
+        aws.Requests.Where(r => r.Operation == "GetCallerIdentity").Select(r => FakeAwsServer.SigningRegion(r.Authorization)).ShouldBe(new[] { "ap-east-1", "us-east-1" });
+        AssertNoSecretLeaked(run, Secret);
+        (run.Stdout + run.Stderr).ShouldNotContain(AccessKey);
     }
 
     [Fact]
@@ -297,7 +348,7 @@ public class KubectlContextNativeEksTokenTests
     [Theory]
     [InlineData(new[] { "kube-credential", "--provider=aws-eks", "--region=us-east-1" }, "DIAGNOSIS: Squid's aws-eks credential plugin could not get a Kubernetes token: --cluster-name is required.")]
     [InlineData(new[] { "kube-credential", "--provider=aws-eks", "--cluster-name=prod", "--region=us-east-1", "--assume-role-duration-seconds=900" }, "DIAGNOSIS: Squid's aws-eks credential plugin could not get a Kubernetes token: --assume-role-duration-seconds must follow the --assume-role-arn it applies to.")]
-    [InlineData(new[] { "kube-credential", "--provider=gcp-gke", "--cluster-name=prod" }, "DIAGNOSIS: Squid's gcp-gke credential plugin could not get a Kubernetes token: Unknown credential provider 'gcp-gke'. Known providers: aws-eks, azure-aks.")]
+    [InlineData(new[] { "kube-credential", "--provider=oci-oke", "--cluster-name=prod" }, "DIAGNOSIS: Squid's oci-oke credential plugin could not get a Kubernetes token: Unknown credential provider 'oci-oke'. Known providers: aws-eks, azure-aks, gcp-gke.")]
     public async Task MalformedArguments_RealBinary_ExitsNonZeroWithOneDiagnosisLine(string[] args, string expected)
     {
         if (OperatingSystem.IsWindows()) return;

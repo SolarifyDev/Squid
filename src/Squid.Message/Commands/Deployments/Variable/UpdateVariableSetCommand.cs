@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Variable;
@@ -8,6 +9,7 @@ namespace Squid.Message.Commands.Deployments.Variable;
 [RequiresPermission(Permission.VariableEdit)]
 public class UpdateVariableSetCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.VariableSet)]
     public int Id { get; set; }
 
     public string Name { get; set; }
@@ -17,6 +19,11 @@ public class UpdateVariableSetCommand : ICommand, ISpaceScoped
     public int OwnerId { get; set; }
 
     public VariableSetOwnerType OwnerType { get; set; }
+
+    /// <summary>The owning project when the set belongs to a project; the scope the authorization pipeline checks.</summary>
+    [JsonIgnore]
+    [ResourceScope(ResourceKind.Project)]
+    public int? OwnerProjectId => OwnerType == VariableSetOwnerType.Project ? OwnerId : null;
 
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;

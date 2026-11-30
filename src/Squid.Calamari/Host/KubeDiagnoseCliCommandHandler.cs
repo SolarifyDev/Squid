@@ -27,7 +27,7 @@ public sealed class KubeDiagnoseCliCommandHandler : ICommandHandler
 
     public CommandDescriptor Descriptor { get; } = new(
         "kube-diagnose",
-        "kube-diagnose  --provider=<name> --query=<query> [the provider's kube-credential options]   (aws-eks queries: caller-arn, cluster-endpoint)",
+        "kube-diagnose  --provider=<name> --query=<query> [the provider's kube-credential options]   (aws-eks queries: caller-arn, cluster-endpoint, partition-caller-arn)",
         "Ask the cloud a diagnostic question with the credentials kube-credential signs with.");
 
     public async Task<int> ExecuteAsync(string[] args, CancellationToken ct)

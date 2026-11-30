@@ -10,8 +10,10 @@ namespace Squid.Message.Commands.Deployments.Deployment;
 public class CreateDeploymentCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Release)]
     public int ReleaseId { get; set; }
 
+    [ResourceScope(ResourceKind.Environment)]
     public int EnvironmentId { get; set; }
 
     public string Name { get; set; }

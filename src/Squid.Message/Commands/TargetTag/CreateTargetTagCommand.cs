@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.TargetTag;
 
 [RequiresPermission(Permission.MachineEdit)]
+[SpaceLevelResource("machine policies and target tags are shared by machines across the space")]
 public class CreateTargetTagCommand : ICommand, ISpaceScoped
 {
     public string Name { get; set; }

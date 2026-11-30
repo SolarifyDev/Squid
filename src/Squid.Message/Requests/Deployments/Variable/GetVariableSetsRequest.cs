@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
 using Squid.Message.Response;
@@ -15,6 +16,11 @@ public class GetVariableSetsRequest : IPaginatedRequest, ISpaceScoped
     public VariableSetOwnerType? OwnerType { get; set; }
 
     public int? OwnerId { get; set; }
+
+    /// <summary>The owning project when the listing is for a project's sets; the scope the authorization pipeline checks.</summary>
+    [JsonIgnore]
+    [ResourceScope(ResourceKind.Project)]
+    public int? OwnerProjectId => OwnerType == VariableSetOwnerType.Project ? OwnerId : null;
 
     public int? SpaceId { get; set; }
 

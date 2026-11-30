@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Teams;
 
 [RequiresPermission(Permission.TeamCreate)]
+[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 public class CreateTeamCommand : ICommand
 {
     public string Name { get; set; }

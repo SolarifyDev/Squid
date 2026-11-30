@@ -11,6 +11,8 @@
     <PackageReference Include="Moq" Version="4.20.72" />
     <!-- Test-only reference implementation: the Azure token request squid-calamari sends is compared field by field with MSAL's. -->
     <PackageReference Include="Microsoft.Identity.Client" Version="4.88.0" />
+    <!-- Test-only reference implementation: the Google service account token request squid-calamari sends is compared field by field with Google.Apis.Auth's. -->
+    <PackageReference Include="Google.Apis.Auth" Version="1.67.0" />
     <PackageReference Include="Shouldly" Version="4.2.1" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">

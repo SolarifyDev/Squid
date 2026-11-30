@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Squid.Core.Halibut;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Events;
@@ -33,12 +35,14 @@ public class MachineService : IMachineService
     private readonly Security.IAtRestSecretProtector _protector;
     private readonly IKubernetesApiTargetValidator _targetValidator;
     private readonly IDocumentChangeAnnotator _annotator;
+    private readonly IResourceScopeFilter _scopeFilter;
 
     // Protector optional: DI supplies the real one so an updated SSH proxy password is re-encrypted at
     // rest. Without one (tests), the value is stored as-is (pre-feature behaviour). The target validator and
     // change annotator are optional the same way: without them an edit is neither checked nor described.
-    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null)
+    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null)
     {
+        _scopeFilter = scopeFilter;
         _mapper = mapper;
         _machineDataProvider = machineDataProvider;
         _trustDistributor = trustDistributor;
@@ -61,11 +65,7 @@ public class MachineService : IMachineService
         // truly system-level callers (AdministerSystem flow / health-
         // check sweep) — those go through GetMachinesAllSpacesPagingAsync
         // directly, NOT through this endpoint.
-        var (count, data) = request.SpaceId.HasValue
-            ? await _machineDataProvider.GetMachinesInSpacePagingAsync(
-                request.SpaceId.Value, request.PageIndex, request.PageSize, cancellationToken).ConfigureAwait(false)
-            : await _machineDataProvider.GetMachinesAllSpacesPagingAsync(
-                request.PageIndex, request.PageSize, cancellationToken).ConfigureAwait(false);
+        var (count, data) = await LoadVisibleMachinePageAsync(request, cancellationToken).ConfigureAwait(false);
 
         var machines = _mapper.Map<List<MachineDto>>(data);
 
@@ -80,6 +80,27 @@ public class MachineService : IMachineService
             }
         };
     }
+
+    // A machine's environments are a stored list the database cannot match against a role's scope, so a scoped caller's page is cut
+    // in memory from every machine of the request; anyone else pages in the database as before.
+    private async Task<(int Count, List<Machine> Machines)> LoadVisibleMachinePageAsync(GetMachinesRequest request, CancellationToken ct)
+    {
+        if (_scopeFilter == null || !await _scopeFilter.RestrictsAsync<Machine>(ct).ConfigureAwait(false)) return await LoadMachinePageAsync(request.SpaceId, request.PageIndex, request.PageSize, ct).ConfigureAwait(false);
+
+        var (_, all) = await LoadMachinePageAsync(request.SpaceId, null, null, ct).ConfigureAwait(false);
+        var visible = await _scopeFilter.FilterAsync(all, ct).ConfigureAwait(false);
+
+        return (visible.Count, PageInMemory(visible, request.PageIndex, request.PageSize));
+    }
+
+    private async Task<(int Count, List<Machine> Machines)> LoadMachinePageAsync(int? spaceId, int? pageIndex, int? pageSize, CancellationToken ct)
+    {
+        return spaceId.HasValue
+            ? await _machineDataProvider.GetMachinesInSpacePagingAsync(spaceId.Value, pageIndex, pageSize, ct).ConfigureAwait(false)
+            : await _machineDataProvider.GetMachinesAllSpacesPagingAsync(pageIndex, pageSize, ct).ConfigureAwait(false);
+    }
+
+    private static List<Machine> PageInMemory(List<Machine> machines, int? pageIndex, int? pageSize) => pageIndex.HasValue && pageSize.HasValue ? machines.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value).ToList() : machines;
 
     /// <summary>
     /// Post-map enrichment: AutoMapper profiles are stateless, but the

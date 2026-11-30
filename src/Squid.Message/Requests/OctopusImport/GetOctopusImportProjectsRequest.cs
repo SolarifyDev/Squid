@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.OctopusImport;
 
 /// <summary>The Octopus projects a session's source holds, with the session's current selection.</summary>
 [RequiresPermission(Permission.ProjectCreate)]
+[SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes")]
 public class GetOctopusImportProjectsRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -13,7 +13,8 @@ namespace Squid.UnitTests.Services.Deployments.Kubernetes;
 /// port, for the real squid-calamari binary to call through <c>AWS_ENDPOINT_URL_STS</c> / <c>AWS_ENDPOINT_URL_EKS</c>, the
 /// AWS SDK endpoint variables the AWS CLI honours too. Each operation answers with the next response queued for it;
 /// every request is recorded (operation, form body, Authorization header), so a test proves the calls, their order and
-/// the key that signed each.
+/// the key that signed each. A response queued for a region answers only requests signed for that region (the region in
+/// the SigV4 credential scope), the way each regional STS endpoint answers for itself.
 /// </summary>
 public sealed class FakeAwsServer : IAsyncDisposable
 {
@@ -51,9 +52,9 @@ public sealed class FakeAwsServer : IAsyncDisposable
 
     public ConcurrentQueue<(string Operation, string Body, string Authorization)> Requests { get; } = new();
 
-    public FakeAwsServer Respond(string operation, int status, string body, string errorType = null)
+    public FakeAwsServer Respond(string operation, int status, string body, string errorType = null, string region = null)
     {
-        _responses.GetOrAdd(operation, _ => new()).Enqueue((status, body, errorType));
+        _responses.GetOrAdd(region == null ? operation : $"{operation}@{region}", _ => new()).Enqueue((status, body, errorType));
 
         return this;
     }
@@ -65,7 +66,10 @@ public sealed class FakeAwsServer : IAsyncDisposable
         </{operation}Result></{operation}Response>
         """);
 
-    public FakeAwsServer StsError(string operation, int status, string code, string message) => Respond(operation, status, $"""<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><Error><Type>Sender</Type><Code>{code}</Code><Message>{message}</Message></Error><RequestId>r</RequestId></ErrorResponse>""");
+    public FakeAwsServer StsError(string operation, int status, string code, string message, string region = null) => Respond(operation, status, $"""<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><Error><Type>Sender</Type><Code>{code}</Code><Message>{message}</Message></Error><RequestId>r</RequestId></ErrorResponse>""", region: region);
+
+    /// <summary>The region a request was signed for: the third part of its SigV4 credential scope (key/date/region/service/aws4_request).</summary>
+    public static string SigningRegion(string authorization) => authorization.Split("Credential=", 2) is [_, var scope] ? scope.Split('/')[2] : null;
 
     public string[] Operations => Requests.Select(r => r.Operation).ToArray();
 
@@ -78,13 +82,15 @@ public sealed class FakeAwsServer : IAsyncDisposable
 
         if (Delay > TimeSpan.Zero) await Task.Delay(Delay, context.RequestAborted).ContinueWith(_ => { });
 
-        var (status, responseBody, errorType) = _responses.TryGetValue(operation, out var queue) && queue.TryDequeue(out var next) ? next : (500, $"no response queued for {operation}", null);
+        var (status, responseBody, errorType) = Next($"{operation}@{SigningRegion(context.Request.Headers.Authorization.ToString())}") ?? Next(operation) ?? (500, $"no response queued for {operation}", null);
 
         context.Response.StatusCode = status;
         if (errorType != null) context.Response.Headers["x-amzn-ErrorType"] = errorType;
 
         await context.Response.WriteAsync(responseBody);
     }
+
+    private (int, string, string)? Next(string key) => _responses.TryGetValue(key, out var queue) && queue.TryDequeue(out var next) ? next : null;
 
     public async ValueTask DisposeAsync()
     {

@@ -1,5 +1,5 @@
 using Squid.Core.Services.Authorization;
-using Squid.Core.Services.Deployments.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Teams;
 using Squid.UnitTests.Support;
@@ -25,7 +25,7 @@ public class InterruptionAuthorizationServiceEnvVarTests
         {
             System.Environment.SetEnvironmentVariable(InterruptionAuthorizationService.AdministratorOverrideEnabledEnvVar, raw);
 
-            var sut = new InterruptionAuthorizationService(new Mock<ITeamDataProvider>().Object, new Mock<IAuthorizationService>().Object, new Mock<IDeploymentDataProvider>().Object);
+            var sut = new InterruptionAuthorizationService(new Mock<ITeamDataProvider>().Object, new Mock<IAuthorizationService>().Object, new Mock<IResourceScopeResolverRegistry>().Object);
 
             sut.AdministratorOverrideEnabled.ShouldBe(expected);
         }

@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.ProjectGroup;
 [RequiresPermission(Permission.ProjectEdit)]
 public class UpdateProjectGroupCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.ProjectGroup)]
     public int Id { get; set; }
 
     public CreateOrUpdateProjectGroupModel ProjectGroup { get; set; }

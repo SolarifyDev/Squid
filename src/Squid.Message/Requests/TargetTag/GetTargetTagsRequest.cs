@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.TargetTag;
 
 [RequiresPermission(Permission.MachineView)]
+[SpaceLevelResource("machine policies and target tags are shared by machines across the space")]
 public class GetTargetTagsRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -2,10 +2,12 @@ using System.Text.Json;
 using System.Security.Cryptography.X509Certificates;
 using Squid.Core.Halibut;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Settings.SelfCert;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Machines;
 
@@ -33,6 +35,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
     private readonly SelfCertSetting _selfCertSetting;
     private readonly Security.IAtRestSecretProtector _protector;
     private readonly Validation.IKubernetesApiTargetValidator _targetValidator;
+    private readonly IResourceScopeGuard _scopeGuard;
 
     // Protector optional: DI supplies the real one so an SSH proxy password is encrypted at rest before
     // the endpoint JSON is persisted. Without one (tests), it is stored as-is (pre-feature behaviour).
@@ -43,8 +46,10 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         IPollingTrustDistributor trustDistributor,
         SelfCertSetting selfCertSetting,
         Security.IAtRestSecretProtector protector = null,
-        Validation.IKubernetesApiTargetValidator targetValidator = null)
+        Validation.IKubernetesApiTargetValidator targetValidator = null,
+        IResourceScopeGuard scopeGuard = null)
     {
+        _scopeGuard = scopeGuard;
         _dataProvider = dataProvider;
         _policyDataProvider = policyDataProvider;
         _environmentDataProvider = environmentDataProvider;
@@ -90,6 +95,9 @@ public partial class MachineRegistrationService : IMachineRegistrationService
             return "[]";
 
         var environments = await _environmentDataProvider.GetEnvironmentsByNamesAsync(names, ct).ConfigureAwait(false);
+
+        // Named environments only become ids here: a scoped caller may register a machine only into environments in their scope.
+        _scopeGuard?.Ensure(environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
 
         return JsonSerializer.Serialize(environments.Select(e => e.Id).ToList());
     }

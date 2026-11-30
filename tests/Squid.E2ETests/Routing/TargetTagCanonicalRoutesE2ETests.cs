@@ -75,15 +75,15 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
     }
 
     [Fact]
-    public async Task Delete_LegacyAndCanonical_ReturnTheSameEnvelope_WithHttp200()
+    public async Task DeleteOfAnUnknownId_LegacyReportsItInFailIds_CanonicalAnswers404()
     {
         var legacy = await SendAsync(_ownerJwt, HttpMethod.Post, "/api/target-tags/delete", new { ids = new[] { 987654 } });
         var canonical = await SendAsync(_ownerJwt, HttpMethod.Delete, "/api/v2/target-tags/987654");
 
         legacy.Status.ShouldBe(HttpStatusCode.OK);
-        canonical.Status.ShouldBe(HttpStatusCode.OK);
-        canonical.Raw.ShouldBe(legacy.Raw);
         legacy.Body["data"]!["failIds"]!.AsArray().Select(n => n!.GetValue<int>()).ShouldBe([987654]);
+        canonical.Status.ShouldBe(HttpStatusCode.NotFound);
+        canonical.Body["code"]!.GetValue<int>().ShouldBe(404);
     }
 
     [Fact]
@@ -136,19 +136,19 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
     }
 
     [Theory]
-    [InlineData("POST", "/api/target-tags/create", true)]
-    [InlineData("POST", "/api/target-tags/delete", true)]
-    [InlineData("GET", "/api/target-tags/list", true)]
-    [InlineData("POST", "/api/v2/target-tags", false)]
-    [InlineData("DELETE", "/api/v2/target-tags/987654", false)]
-    [InlineData("GET", "/api/v2/target-tags", false)]
-    public async Task OnlyLegacyRoutes_AdvertiseDeprecationAndTheirSuccessor(string method, string path, bool legacy)
+    [InlineData("POST", "/api/target-tags/create", true, HttpStatusCode.OK)]
+    [InlineData("POST", "/api/target-tags/delete", true, HttpStatusCode.OK)]
+    [InlineData("GET", "/api/target-tags/list", true, HttpStatusCode.OK)]
+    [InlineData("POST", "/api/v2/target-tags", false, HttpStatusCode.OK)]
+    [InlineData("DELETE", "/api/v2/target-tags/987654", false, HttpStatusCode.NotFound)]
+    [InlineData("GET", "/api/v2/target-tags", false, HttpStatusCode.OK)]
+    public async Task OnlyLegacyRoutes_AdvertiseDeprecationAndTheirSuccessor(string method, string path, bool legacy, HttpStatusCode expectedStatus)
     {
         object body = method == "GET" || method == "DELETE" ? null : path.EndsWith("delete") ? new { ids = new[] { 987654 } } : new { name = UniqueName() };
 
         var response = await SendAsync(_ownerJwt, new HttpMethod(method), path, body);
 
-        response.Status.ShouldBe(HttpStatusCode.OK);
+        response.Status.ShouldBe(expectedStatus);
         HeaderOf(response, "Deprecation").ShouldBe(legacy ? DeprecationSince20261129 : null);
         HeaderOf(response, "Link").ShouldBe(legacy ? SuccessorLink : null);
     }
@@ -159,11 +159,10 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
         var target = await CreateAsync(UniqueName());
         var bystander = await CreateAsync(UniqueName());
 
-        var response = await SendAsync(_ownerJwt, HttpMethod.Delete, $"/api/v2/target-tags/{target}?ids={bystander}", new { ids = new[] { bystander } });
+        var response = await SendAsync(_ownerJwt, HttpMethod.Delete, $"/api/v2/target-tags/{target}?id={bystander}", new { id = bystander });
         var remaining = await ListIdsAsync();
 
         response.Status.ShouldBe(HttpStatusCode.OK);
-        response.Body["data"]!["failIds"]!.AsArray().ShouldBeEmpty();
         remaining.ShouldNotContain(target, "the tag named by the URL must be deleted");
         remaining.ShouldContain(bystander, "an id in the query string or body must never redirect a canonical delete");
     }

@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Deployments.Interruption;
 public class GetPendingInterruptionsRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.ServerTask)]
     public int ServerTaskId { get; set; }
 }
 

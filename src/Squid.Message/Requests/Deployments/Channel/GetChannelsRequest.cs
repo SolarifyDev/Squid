@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Deployments.Channel;
 public class GetChannelsRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
     public int PageIndex { get; set; } = 1;
 

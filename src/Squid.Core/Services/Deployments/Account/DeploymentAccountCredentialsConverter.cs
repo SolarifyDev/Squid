@@ -4,6 +4,7 @@ using Squid.Message.Models.Deployments.Account;
 
 namespace Squid.Core.Services.Deployments.Account;
 
+/// <summary>Account credentials to and from their stored JSON; whitespace around a trimmed field is dropped on the way in (<see cref="CredentialFieldTrimming"/>).</summary>
 public static class DeploymentAccountCredentialsConverter
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -25,7 +26,7 @@ public static class DeploymentAccountCredentialsConverter
 
         var type = GetCredentialsType(accountType);
 
-        return type == null ? null : JsonSerializer.Deserialize(json, type, JsonOptions);
+        return type == null ? null : CredentialFieldTrimming.Apply(JsonSerializer.Deserialize(json, type, JsonOptions));
     }
 
     public static object Deserialize(AccountType accountType, JsonElement? json)
@@ -34,10 +35,10 @@ public static class DeploymentAccountCredentialsConverter
 
         var type = GetCredentialsType(accountType);
 
-        return type == null ? null : json.Value.Deserialize(type, JsonOptions);
+        return type == null ? null : CredentialFieldTrimming.Apply(json.Value.Deserialize(type, JsonOptions));
     }
 
-    private static Type GetCredentialsType(AccountType accountType)
+    public static Type GetCredentialsType(AccountType accountType)
     {
         return accountType switch
         {

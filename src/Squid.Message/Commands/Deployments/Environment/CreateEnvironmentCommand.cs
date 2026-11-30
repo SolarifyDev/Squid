@@ -7,6 +7,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Environment;
 
 [RequiresPermission(Permission.EnvironmentCreate)]
+[SpaceLevelResource("creates a new environment, which no environment scope can name yet")]
 public class CreateEnvironmentCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }

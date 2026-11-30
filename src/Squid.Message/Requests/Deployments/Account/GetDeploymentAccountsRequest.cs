@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Account;
 
 [RequiresPermission(Permission.AccountView)]
+[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
 public class GetDeploymentAccountsRequest : IPaginatedRequest, ISpaceScoped
 {
     public int PageIndex { get; set; } = 1;

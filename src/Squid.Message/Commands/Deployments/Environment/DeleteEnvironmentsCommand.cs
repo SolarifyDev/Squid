@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.Environment;
 public class DeleteEnvironmentsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Environment)]
     public List<int> Ids { get; set; }
 }
 

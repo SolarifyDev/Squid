@@ -5,6 +5,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedView)]
+[SpaceLevelResource("feeds and packages are space-level infrastructure")]
 public class SearchFeedPackagesRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

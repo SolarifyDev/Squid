@@ -1,3 +1,5 @@
+using Squid.Message.Attributes;
+
 namespace Squid.Message.Models.OctopusImport;
 
 /// <summary>
@@ -21,5 +23,6 @@ public class OctopusImportFillDestinationDto
     public string OwnerName { get; set; }
 
     /// <summary>The Squid variable set holding the variable; null for a feed.</summary>
+    [ResourceScopeExempt("Octopus import preview data, not a resource the message acts on")]
     public int? VariableSetId { get; set; }
 }

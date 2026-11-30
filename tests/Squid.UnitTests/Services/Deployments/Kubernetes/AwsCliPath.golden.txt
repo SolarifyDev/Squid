@@ -6,7 +6,7 @@ kubectl config set-context squid-context --cluster=squid-cluster --user=squid-us
 kubectl config use-context squid-context
 kubectl get --raw /api
 kubectl get --raw /api --request-timeout=15s
-aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws sts get-caller-identity --region us-east-1 --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
 aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
@@ -51,7 +51,7 @@ kubectl config set-context squid-context --cluster=squid-cluster --user=squid-us
 kubectl config use-context squid-context
 kubectl get --raw /api
 kubectl get --raw /api --request-timeout=15s
-aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws sts get-caller-identity --region us-east-1 --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
 aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
@@ -100,7 +100,7 @@ kubectl config set-context squid-context --cluster=squid-cluster --user=squid-us
 kubectl config use-context squid-context
 kubectl get --raw /api
 kubectl get --raw /api --request-timeout=15s
-aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws sts get-caller-identity --region us-east-1 --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
 aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
@@ -149,7 +149,7 @@ kubectl config set-context squid-context --cluster=squid-cluster --user=squid-us
 kubectl config use-context squid-context
 kubectl get --raw /api
 kubectl get --raw /api --request-timeout=15s
-aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws sts get-caller-identity --region us-east-1 --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
 aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
@@ -198,7 +198,7 @@ kubectl config set-context squid-context --cluster=squid-cluster --user=squid-us
 kubectl config use-context squid-context
 kubectl get --raw /api
 kubectl get --raw /api --request-timeout=15s
-aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws sts get-caller-identity --region us-east-1 --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
 aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
@@ -241,7 +241,7 @@ kubectl config set-context squid-context --cluster=squid-cluster --user=squid-us
 kubectl config use-context squid-context
 kubectl get --raw /api
 kubectl get --raw /api --request-timeout=15s
-aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws sts get-caller-identity --region us-east-1 --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
 aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
@@ -286,7 +286,7 @@ kubectl config set-context squid-context --cluster=squid-cluster --user=squid-us
 kubectl config use-context squid-context
 kubectl get --raw /api
 kubectl get --raw /api --request-timeout=15s
-aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws sts get-caller-identity --region us-east-1 --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
 aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
@@ -329,7 +329,7 @@ kubectl config set-context squid-context --cluster=squid-cluster --user=squid-us
 kubectl config use-context squid-context
 kubectl get --raw /api
 kubectl get --raw /api --request-timeout=15s
-aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+aws sts get-caller-identity --region us-east-1 --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
 aws eks describe-cluster --name prod --region us-east-1 --query cluster.endpoint --output text --cli-connect-timeout 10 --cli-read-timeout 10
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>

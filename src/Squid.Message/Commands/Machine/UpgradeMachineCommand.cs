@@ -21,6 +21,7 @@ namespace Squid.Message.Commands.Machine;
 [RequiresPermission(Permission.MachineEdit)]
 public class UpgradeMachineCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Machine)]
     public int MachineId { get; set; }
 
     /// <summary>
