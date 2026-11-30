@@ -102,6 +102,10 @@ try {
         if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
             Fail-Connect "the Azure CLI (az) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Azure. Install the Azure CLI on the server."
         }
+        Require-AzureInputs
+    }
+
+    function Require-AzureInputs {
         $script:AZURE_CLIENT_ID = B64D "{{AzureClientId}}"
         $script:AZURE_TENANT_ID = B64D "{{AzureTenantId}}"
         $script:AZURE_SUBSCRIPTION_ID = B64D "{{AzureSubscriptionId}}"
@@ -131,6 +135,33 @@ try {
                 Fail-Connect "kubelogin could not switch the AKS kubeconfig to Azure CLI sign-in (kubelogin convert-kubeconfig -l azurecli failed)."
             }
         }
+    }
+
+    # AKS without the Azure CLI or kubelogin, the same as KubectlContext.sh: squid-calamari signs the account in to
+    # Microsoft Entra ID, fetches the cluster's kubeconfig from Azure Resource Manager and switches its Entra ID user to
+    # `squid-calamari kube-credential`. The secret reaches the owner-only credential file as the base64 Squid rendered.
+    # Returns $false (keep the Azure CLI, as before) without squid-calamari or for a cluster with local accounts.
+    function Get-AksCredentialsNatively([string]$Login, [string]$SecretName, [string]$SecretBase64) {
+        if (-not $kubeCredentialPlugin) { return $false }
+        Require-AzureInputs
+        if ([string]::IsNullOrEmpty($SecretBase64) -and $Login -eq "spn") { Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret." }
+        if ([string]::IsNullOrEmpty($SecretBase64)) { Fail-Connect "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token." }
+        $script:kubeCredentialFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "kube-cred-$([Guid]::NewGuid().ToString('N'))")
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "")
+        if (-not $IsWindows) { & chmod 600 $script:kubeCredentialFile }
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "$SecretName=$SecretBase64`n")
+        $clusterArgs = @("kube-cluster", "--provider=azure-aks", "--authority-host=$(B64D "{{AzureAuthorityHost}}")", "--tenant-id=$AZURE_TENANT_ID", "--client-id=$AZURE_CLIENT_ID", "--login=$Login", "--resource-manager=$(B64D "{{AzureResourceManager}}")", "--subscription-id=$AZURE_SUBSCRIPTION_ID", "--resource-group=$AKS_RESOURCE_GROUP", "--cluster-name=$AKS_CLUSTER_NAME", "--kubeconfig=$kubeconfigPath", "--exec-command=$kubeCredentialPlugin")
+        $env:SQUID_KUBE_CREDENTIAL_FILE = $script:kubeCredentialFile
+        try { $signIn = & $kubeCredentialPlugin @clusterArgs; $clusterExit = $LASTEXITCODE } finally { Remove-Item Env:SQUID_KUBE_CREDENTIAL_FILE -ErrorAction SilentlyContinue }
+        if ($clusterExit -ne 0) { exit 1 }
+        if ("$signIn".Trim() -ne "microsoft-entra-id") {
+            Write-Host "  AKS cluster '$AKS_CLUSTER_NAME' signs in with local accounts: using the Azure CLI"
+            Remove-Item $script:kubeCredentialFile -Force -ErrorAction SilentlyContinue
+            $script:kubeCredentialFile = $null
+            return $false
+        }
+        Write-Host "  AKS token:   signed by Squid ($kubeCredentialPlugin kube-credential)"
+        return $true
     }
 
     # EKS tokens: when the server ships squid-calamari and it can sign for this account and region, kubectl runs it
@@ -281,30 +312,36 @@ try {
             Set-AwsExecCredentials
         }
         "AzureServicePrincipal" {
-            Require-AzureLogin
-            $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
-            $env:AZURE_CONFIG_DIR = $azureConfigDir
-            $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-azure-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($credFile, (B64D "{{AzureKey}}"))
-            $azureKey = [System.IO.File]::ReadAllText($credFile).Trim()
-            if ([string]::IsNullOrEmpty($azureKey)) {
-                Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
+            $aksSignedInNatively = Get-AksCredentialsNatively "spn" "AZURE_CLIENT_SECRET" "{{AzureKey}}"
+            if (-not $aksSignedInNatively) {
+                Require-AzureLogin
+                $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
+                [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
+                $env:AZURE_CONFIG_DIR = $azureConfigDir
+                $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-azure-$([Guid]::NewGuid().ToString('N'))")
+                [System.IO.File]::WriteAllText($credFile, (B64D "{{AzureKey}}"))
+                $azureKey = [System.IO.File]::ReadAllText($credFile).Trim()
+                if ([string]::IsNullOrEmpty($azureKey)) {
+                    Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
+                }
+                & az login --service-principal -u $AZURE_CLIENT_ID -p "$azureKey" --tenant $AZURE_TENANT_ID
+                if ($LASTEXITCODE -ne 0) { throw "az login failed" }
+                Get-AksCredentials
             }
-            & az login --service-principal -u $AZURE_CLIENT_ID -p "$azureKey" --tenant $AZURE_TENANT_ID
-            if ($LASTEXITCODE -ne 0) { throw "az login failed" }
-            Get-AksCredentials
         }
         "AzureOidc" {
-            Require-AzureLogin
-            $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
-            $env:AZURE_CONFIG_DIR = $azureConfigDir
-            $azureOidcToken = B64D "{{AzureOidcToken}}"
-            Require-Input $azureOidcToken "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
-            & az login --service-principal --federated-token $azureOidcToken -u $AZURE_CLIENT_ID --tenant $AZURE_TENANT_ID
-            if ($LASTEXITCODE -ne 0) { throw "az login (OIDC) failed" }
-            Get-AksCredentials
+            $aksSignedInNatively = Get-AksCredentialsNatively "workloadidentity" "AZURE_FEDERATED_TOKEN" "{{AzureOidcToken}}"
+            if (-not $aksSignedInNatively) {
+                Require-AzureLogin
+                $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
+                [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
+                $env:AZURE_CONFIG_DIR = $azureConfigDir
+                $azureOidcToken = B64D "{{AzureOidcToken}}"
+                Require-Input $azureOidcToken "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
+                & az login --service-principal --federated-token $azureOidcToken -u $AZURE_CLIENT_ID --tenant $AZURE_TENANT_ID
+                if ($LASTEXITCODE -ne 0) { throw "az login (OIDC) failed" }
+                Get-AksCredentials
+            }
         }
         "GoogleCloudAccount" {
             $gkeCluster = B64D "{{GkeClusterName}}"

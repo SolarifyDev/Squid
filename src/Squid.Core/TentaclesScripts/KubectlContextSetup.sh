@@ -109,6 +109,10 @@ require_aws_static_keys() {
 
 require_azure_login() {
     command -v az >/dev/null 2>&1 || fail_connect "the Azure CLI (az) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Azure. Install the Azure CLI on the server."
+    require_azure_inputs
+}
+
+require_azure_inputs() {
     AZURE_CLIENT_ID="$(b64d '{{AzureClientId}}')"
     AZURE_TENANT_ID="$(b64d '{{AzureTenantId}}')"
     AZURE_SUBSCRIPTION_ID="$(b64d '{{AzureSubscriptionId}}')"
@@ -140,6 +144,35 @@ get_aks_credentials() {
         kubelogin convert-kubeconfig -l azurecli --kubeconfig "$KUBECONFIG_PATH" \
             || fail_connect "kubelogin could not switch the AKS kubeconfig to Azure CLI sign-in (kubelogin convert-kubeconfig -l azurecli failed)."
     fi
+}
+
+# AKS without the Azure CLI or kubelogin: when the server ships squid-calamari, it signs the account in to Microsoft
+# Entra ID, fetches the cluster's kubeconfig from Azure Resource Manager (what `az aks get-credentials` does) and
+# switches its Entra ID user to `squid-calamari kube-credential` (what kubelogin does). The secret reaches the
+# credential file as the base64 Squid rendered, through printf (a builtin): no process sees it in its arguments.
+# A cluster with local accounts, or a server without squid-calamari, keeps the Azure CLI exactly as before.
+get_aks_credentials_natively() {
+    local login="$1" secret_name="$2" secret_b64="$3" sign_in
+    AKS_SIGNED_IN_NATIVELY=""
+    if [ -z "$KUBE_CREDENTIAL_PLUGIN" ]; then return 0; fi
+    require_azure_inputs
+    if [ -z "$secret_b64" ] && [ "$login" = "spn" ]; then fail_connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."; fi
+    if [ -z "$secret_b64" ]; then fail_connect "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."; fi
+    KUBE_CREDENTIAL_FILE="$(mktemp "$SCRATCH_DIR/kube-cred-XXXXXX")"
+    printf '%s=%s\n' "$secret_name" "$secret_b64" > "$KUBE_CREDENTIAL_FILE"
+    sign_in="$(SQUID_KUBE_CREDENTIAL_FILE="$KUBE_CREDENTIAL_FILE" "$KUBE_CREDENTIAL_PLUGIN" kube-cluster --provider=azure-aks \
+        "--authority-host=$(b64d '{{AzureAuthorityHost}}')" "--tenant-id=$AZURE_TENANT_ID" "--client-id=$AZURE_CLIENT_ID" "--login=$login" \
+        "--resource-manager=$(b64d '{{AzureResourceManager}}')" "--subscription-id=$AZURE_SUBSCRIPTION_ID" \
+        "--resource-group=$AKS_RESOURCE_GROUP" "--cluster-name=$AKS_CLUSTER_NAME" \
+        "--kubeconfig=$KUBECONFIG_PATH" "--exec-command=$KUBE_CREDENTIAL_PLUGIN")" || exit 1
+    if [ "$sign_in" != "microsoft-entra-id" ]; then
+        echo "  AKS cluster '$AKS_CLUSTER_NAME' signs in with local accounts: using the Azure CLI"
+        rm -f "$KUBE_CREDENTIAL_FILE"
+        KUBE_CREDENTIAL_FILE=""
+        return 0
+    fi
+    AKS_SIGNED_IN_NATIVELY="true"
+    echo "  AKS token:   signed by Squid ($KUBE_CREDENTIAL_PLUGIN kube-credential)"
 }
 
 # EKS tokens: when the server ships squid-calamari and it can sign for this account and region, kubectl runs it
@@ -291,29 +324,35 @@ case "$ACCOUNT_TYPE" in
         set_aws_exec_credentials
         ;;
     "AzureServicePrincipal")
-        require_azure_login
-        AZURE_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/azure-cli-XXXXXX")"
-        export AZURE_CONFIG_DIR
-        CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-azure-XXXXXX")"
-        b64d '{{AzureKey}}' > "$CRED_FILE"
-        if [ ! -s "$CRED_FILE" ]; then
-            fail_connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
+        get_aks_credentials_natively spn AZURE_CLIENT_SECRET '{{AzureKey}}'
+        if [ -z "$AKS_SIGNED_IN_NATIVELY" ]; then
+            require_azure_login
+            AZURE_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/azure-cli-XXXXXX")"
+            export AZURE_CONFIG_DIR
+            CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-azure-XXXXXX")"
+            b64d '{{AzureKey}}' > "$CRED_FILE"
+            if [ ! -s "$CRED_FILE" ]; then
+                fail_connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
+            fi
+            az login --service-principal \
+                -u "$AZURE_CLIENT_ID" -p "$(cat "$CRED_FILE")" --tenant "$AZURE_TENANT_ID" \
+                || { echo "ERROR: az login failed" >&2; exit 1; }
+            get_aks_credentials
         fi
-        az login --service-principal \
-            -u "$AZURE_CLIENT_ID" -p "$(cat "$CRED_FILE")" --tenant "$AZURE_TENANT_ID" \
-            || { echo "ERROR: az login failed" >&2; exit 1; }
-        get_aks_credentials
         ;;
     "AzureOidc")
-        require_azure_login
-        AZURE_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/azure-cli-XXXXXX")"
-        export AZURE_CONFIG_DIR
-        AZURE_OIDC_TOKEN="$(b64d '{{AzureOidcToken}}')"
-        require_input "$AZURE_OIDC_TOKEN" "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
-        az login --service-principal --federated-token "$AZURE_OIDC_TOKEN" \
-            -u "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
-            || { echo "ERROR: az login (OIDC) failed" >&2; exit 1; }
-        get_aks_credentials
+        get_aks_credentials_natively workloadidentity AZURE_FEDERATED_TOKEN '{{AzureOidcToken}}'
+        if [ -z "$AKS_SIGNED_IN_NATIVELY" ]; then
+            require_azure_login
+            AZURE_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/azure-cli-XXXXXX")"
+            export AZURE_CONFIG_DIR
+            AZURE_OIDC_TOKEN="$(b64d '{{AzureOidcToken}}')"
+            require_input "$AZURE_OIDC_TOKEN" "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
+            az login --service-principal --federated-token "$AZURE_OIDC_TOKEN" \
+                -u "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
+                || { echo "ERROR: az login (OIDC) failed" >&2; exit 1; }
+            get_aks_credentials
+        fi
         ;;
     "GoogleCloudAccount")
         GKE_CLUSTER="$(b64d '{{GkeClusterName}}')"
