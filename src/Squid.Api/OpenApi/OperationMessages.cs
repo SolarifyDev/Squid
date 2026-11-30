@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Squid.Message.Attributes;
+using Squid.Message.Contracts;
 using Squid.Message.Enums;
 
 namespace Squid.Api.OpenApi;
@@ -15,6 +16,12 @@ public sealed record OperationMessage(Type Type, bool Derived)
     public string Source => Derived ? HandlerSource : BoundSource;
 
     public IReadOnlyList<Permission> RequiredPermissions => Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Select(a => a.Permission).Distinct().ToList();
+
+    /// <summary>The permissions the pipe waives when a user-scoped message is about the caller (<c>[RequiresPermission(..., UnlessSelf = true)]</c> on an <see cref="IUserScoped"/> message).</summary>
+    public IReadOnlyList<Permission> WaivedForSelf => typeof(IUserScoped).IsAssignableFrom(Type) ? RequiredPermissions.Where(IsWaivedForSelf).ToList() : [];
+
+    // A permission declared more than once is waived only when every declaration says so.
+    private bool IsWaivedForSelf(Permission permission) => Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Where(a => a.Permission == permission).All(a => a.UnlessSelf);
 }
 
 /// <summary>

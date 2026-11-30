@@ -5,7 +5,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Shouldly;
+using Squid.Api.OpenApi;
 using Squid.Core.Persistence.Db;
+using Squid.E2ETests.OpenApi;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
 using Squid.Core.Services.Machines;
@@ -175,6 +177,40 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
         HeaderOf(response, "Deprecation").ShouldBe(expectedLegacy ? "@1795910400" : null);
         HeaderOf(response, "Link").ShouldBe(expectedLegacy ? "</api/v2/users/me/api-keys>; rel=\"successor-version\"" : null);
         response.StatusCode.ShouldBe(HttpStatusCode.OK, "the legacy answer itself is unchanged");
+    }
+
+    [Theory]
+    [InlineData("get", "/auth/api-keys", "get", "/api/v2/users/me/api-keys")]
+    [InlineData("post", "/auth/api-keys", "post", "/api/v2/users/me/api-keys")]
+    [InlineData("delete", "/auth/api-keys/{apiKeyId}", "delete", "/api/v2/users/me/api-keys/{id}")]
+    public async Task ServedDocuments_MarkTheLegacyKeyRoutesDeprecated_WithTheirMeSuccessor(string legacyMethod, string legacyPath, string successorMethod, string successorPath)
+    {
+        var v1 = JsonNode.Parse(await OpenApiHttp.ReadDocumentJsonAsync(_fixture, OpenApiDocuments.Full))!;
+        var v2 = JsonNode.Parse(await OpenApiHttp.ReadDocumentJsonAsync(_fixture, OpenApiDocuments.Canonical))!;
+        var legacy = v1["paths"]![legacyPath]![legacyMethod]!;
+        var successor = v2["paths"]![successorPath]![successorMethod]!;
+
+        legacy["deprecated"]!.GetValue<bool>().ShouldBeTrue();
+        legacy[RouteRoleFilter.SuccessorExtension]!.GetValue<string>().ShouldBe(successor["operationId"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("get", "/api/v2/users/me/api-keys", "ListUserApiKeysRequest", "UserView", true)]
+    [InlineData("get", "/api/v2/users/{userId}/api-keys", "ListUserApiKeysRequest", "UserView", true)]
+    [InlineData("post", "/api/v2/users/me/api-keys", "CreateUserApiKeyCommand", "UserEdit", true)]
+    [InlineData("post", "/api/v2/users/{userId}/api-keys", "CreateUserApiKeyCommand", "UserEdit", true)]
+    [InlineData("delete", "/api/v2/users/me/api-keys/{id}", "DeleteUserApiKeyCommand", "UserEdit", true)]
+    [InlineData("delete", "/api/v2/users/{userId}/api-keys/{id}", "DeleteUserApiKeyCommand", "UserEdit", true)]
+    [InlineData("get", "/api/v2/api-keys", "ListApiKeysRequest", "UserView", false)]
+    public async Task ServedCanonicalDocument_NamesEachKeyOperationsMessage_AndWhetherItsPermissionIsWaivedForTheCaller(string method, string path, string message, string permission, bool unlessSelf)
+    {
+        var operation = JsonNode.Parse(await OpenApiHttp.ReadDocumentJsonAsync(_fixture, OpenApiDocuments.Canonical))!["paths"]![path]![method]!;
+        var declared = operation[PermissionsFilter.Extension]!.AsArray().Single()!;
+
+        operation[MessageFilter.Extension]!["name"]!.GetValue<string>().ShouldBe(message, "the me action delegates to the {userId} action, but must still bind its message itself");
+        operation[MessageFilter.Extension]!["source"]!.GetValue<string>().ShouldBe(OperationMessage.BoundSource);
+        declared["name"]!.GetValue<string>().ShouldBe(permission);
+        (declared["unlessSelf"]?.GetValue<bool>() ?? false).ShouldBe(unlessSelf, "a client must know the permission is waived for the caller's own keys");
     }
 
     [Fact]
