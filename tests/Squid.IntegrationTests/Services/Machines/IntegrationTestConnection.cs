@@ -208,7 +208,7 @@ public class IntegrationTestConnection : TestBase
         sts.Authorization.ShouldContain("/us-east-1/sts/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=");
         (response.Data.Cause + response.Data.Output).ShouldNotContain("integration-secret");
 
-        if (!expectSuccess) response.Data.Cause.ShouldBe("AWS rejected the secret key: SignatureDoesNotMatch — the secret key does not belong to this access key.");
+        if (!expectSuccess) response.Data.Cause.ShouldBe("AWS rejected the secret key of this account: SignatureDoesNotMatch, so the Secret Access Key does not belong to its access key ID. Enter the secret key issued with that access key, or create a new key pair (access key ****ION1, a long-term key (AKIA); region us-east-1; STS https://sts.amazonaws.com/).");
     }
 
     // The builder the container hands out finds no squid-calamari on this host (it is in the API image only), so an EKS

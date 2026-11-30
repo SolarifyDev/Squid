@@ -36,18 +36,24 @@ public sealed class KubectlContextScriptHarness : IDisposable
         exit 0
         """;
 
-    // aws answers sts / eks from STUB_* variables and records the ambient credential variables it saw.
+    // aws answers sts / eks from STUB_* variables and records the ambient credential variables it saw. STS answers per
+    // region like the real regional endpoints: STUB_STS_ERROR_<region with _> / STUB_ARN_<region with _> win over
+    // STUB_STS_ERROR / STUB_ARN (e.g. STUB_STS_ERROR_ap_east_1 for an opt-in region the key's account has not enabled).
     private const string StubCloudCli = """
         #!/bin/bash
         tool="$(basename "$0")"
         echo "$tool $*" >> "$STUB_LOG"
         if [ "$tool" = "aws" ]; then
           echo "aws-env AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-<unset>} AWS_PROFILE=${AWS_PROFILE:-<unset>} AWS_DEFAULT_PROFILE=${AWS_DEFAULT_PROFILE:-<unset>}" >> "$STUB_LOG"
+          region=""; prev=""
+          for arg in "$@"; do if [ "$prev" = "--region" ]; then region="$arg"; fi; prev="$arg"; done
           case "$1 $2" in
             "sts assume-role") echo '{"Credentials":{"AccessKeyId":"ASIAASSUMED","SecretAccessKey":"assumed-secret","SessionToken":"assumed-session"}}' ;;
             "sts get-caller-identity")
-              if [ -n "${STUB_STS_ERROR:-}" ]; then echo "$STUB_STS_ERROR" >&2; exit 254; fi
-              echo "${STUB_ARN:-arn:aws:iam::111122223333:user/ci}" ;;
+              error_var="STUB_STS_ERROR_${region//-/_}"; error="${!error_var:-${STUB_STS_ERROR:-}}"
+              if [ -n "$error" ]; then echo "$error" >&2; exit 254; fi
+              arn_var="STUB_ARN_${region//-/_}"
+              echo "${!arn_var:-${STUB_ARN:-arn:aws:iam::111122223333:user/ci}}" ;;
             "eks describe-cluster")
               if [ -n "${STUB_EKS_ERROR:-}" ]; then echo "$STUB_EKS_ERROR" >&2; exit 254; fi
               echo "${STUB_EKS_ENDPOINT:-https://k8s.example.com:6443}" ;;
@@ -102,10 +108,19 @@ public sealed class KubectlContextScriptHarness : IDisposable
           echo "$sign_in"
           exit 0
         fi
+        # STS answers per region, as the aws stub does; partition-caller-arn asks the partition's default region.
+        stub_sts() {
+          error_var="STUB_STS_ERROR_${1//-/_}"; error="${!error_var:-${STUB_STS_ERROR:-}}"
+          if [ -n "$error" ]; then echo "$error" >&2; exit 1; fi
+          arn_var="STUB_ARN_${1//-/_}"
+          echo "${!arn_var:-${STUB_ARN:-arn:aws:iam::111122223333:user/ci}}"
+        }
+        region=""
+        for arg in "$@"; do case "$arg" in --region=*) region="${arg#--region=}" ;; esac; done
         case "$1 $2" in
-          "kube-diagnose --query=caller-arn")
-            if [ -n "${STUB_STS_ERROR:-}" ]; then echo "$STUB_STS_ERROR" >&2; exit 1; fi
-            echo "${STUB_ARN:-arn:aws:iam::111122223333:user/ci}" ;;
+          "kube-diagnose --query=caller-arn") stub_sts "$region" ;;
+          "kube-diagnose --query=partition-caller-arn")
+            case "$region" in cn-*) stub_sts cn-north-1 ;; us-gov-*) stub_sts us-gov-west-1 ;; *) stub_sts us-east-1 ;; esac ;;
           "kube-diagnose --query=cluster-endpoint")
             if [ -n "${STUB_EKS_ERROR:-}" ]; then echo "$STUB_EKS_ERROR" >&2; exit 1; fi
             echo "${STUB_EKS_ENDPOINT:-https://k8s.example.com:6443}" ;;
