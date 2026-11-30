@@ -43,9 +43,10 @@ public class E2EFixtureBase<TTestClass> : IAsyncLifetime
 
         Log.Logger = logger;
 
-        TestDatabaseNames.SweepLeftoversOnce(configuration["SquidStore:ConnectionString"]!);
+        TestDatabaseLifetime.SweepLeftoversOnce(configuration["SquidStore:ConnectionString"]!);
 
         _connectionString = CreateIsolatedConnectionString(configuration["SquidStore:ConnectionString"]!);
+        TestDatabaseLifetime.Claim(_connectionString, _databaseName);
         new DbUpRunner(_connectionString).Run();
 
         configuration["SquidStore:ConnectionString"] = _connectionString;
@@ -85,7 +86,7 @@ public class E2EFixtureBase<TTestClass> : IAsyncLifetime
         if (LifetimeScope is IDisposable disposable)
             disposable.Dispose();
 
-        await DropDatabaseAsync().ConfigureAwait(false);
+        TestDatabaseLifetime.Release(_databaseName);
     }
 
     protected virtual void RegisterOverrides(ContainerBuilder builder, IConfiguration configuration) { }
@@ -135,34 +136,6 @@ public class E2EFixtureBase<TTestClass> : IAsyncLifetime
         };
 
         return builder.ToString();
-    }
-
-    private async Task DropDatabaseAsync()
-    {
-        if (string.IsNullOrEmpty(_databaseName)) return;
-
-        if (!_databaseName.StartsWith("squid_e2e_", StringComparison.OrdinalIgnoreCase)) return;
-
-        var builder = new NpgsqlConnectionStringBuilder(_connectionString)
-        {
-            Database = "postgres"
-        };
-
-        await using var conn = new NpgsqlConnection(builder.ToString());
-        await conn.OpenAsync().ConfigureAwait(false);
-
-        await using var terminateCmd = conn.CreateCommand();
-        terminateCmd.CommandText = $"""
-            SELECT pg_terminate_backend(pg_stat_activity.pid)
-            FROM pg_stat_activity
-            WHERE pg_stat_activity.datname = '{_databaseName}'
-            AND pid <> pg_backend_pid()
-            """;
-        await terminateCmd.ExecuteNonQueryAsync().ConfigureAwait(false);
-
-        await using var dropCmd = conn.CreateCommand();
-        dropCmd.CommandText = $"DROP DATABASE IF EXISTS \"{_databaseName}\"";
-        await dropCmd.ExecuteNonQueryAsync().ConfigureAwait(false);
     }
 
     private static SelfCertSetting ResolveSelfCertSetting(IConfiguration configuration)
