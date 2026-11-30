@@ -39,6 +39,9 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
 
     public IServiceProvider Services => _host.Services;
 
+    /// <summary>The host environment the API runs in; production unless a fixture needs the Development-only pipeline.</summary>
+    protected virtual string EnvironmentName => Environments.Production;
+
     protected override void RegisterOverrides(ContainerBuilder builder, IConfiguration configuration)
     {
         base.RegisterOverrides(builder, configuration);
@@ -86,6 +89,7 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
     private IHost BuildHost() =>
         Program.CreateHostBuilder(Array.Empty<string>(), _configuration)
             .UseContentRoot(_contentRoot)
+            .UseEnvironment(EnvironmentName)
             .ConfigureAppConfiguration(c => c.AddConfiguration(_configuration))
             .ConfigureContainer<ContainerBuilder>(RegisterTestOverrides)
             .ConfigureWebHost(web => web.UseTestServer().ConfigureTestServices(RemoveHangfireJobServer))
