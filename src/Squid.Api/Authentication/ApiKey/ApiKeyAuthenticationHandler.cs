@@ -17,6 +17,8 @@ namespace Squid.Api.Authentication.ApiKey;
 /// </summary>
 public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthenticationOptions>
 {
+    public const string HeaderName = "X-API-KEY";
+
     private readonly IApiKeyAuthenticationService _apiKeys;
 
     public ApiKeyAuthenticationHandler(IOptionsMonitor<ApiKeyAuthenticationOptions> options, ILoggerFactory logger, UrlEncoder encoder, IApiKeyAuthenticationService apiKeys) : base(options, logger, encoder)
@@ -26,7 +28,7 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (!Request.Headers.TryGetValue("X-API-KEY", out var values))
+        if (!Request.Headers.TryGetValue(HeaderName, out var values))
             return AuthenticateResult.NoResult();
 
         var apiKey = values.ToString();

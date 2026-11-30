@@ -1,5 +1,4 @@
-﻿using Microsoft.OpenApi.Models;
-using Squid.Api.Routing;
+﻿using Squid.Api.OpenApi;
 
 namespace Squid.Api.Extensions;
 
@@ -7,40 +6,26 @@ public static class SwaggerExtensions
 {
     public static void AddCustomSwagger(this IServiceCollection services)
     {
+        services.AddSingleton<OpenApiDocumentCache>();
         services.AddSwaggerGen(c =>
         {
-            c.SwaggerDoc("v1", new OpenApiInfo { Title = "Squid Api", Version = "v1" });
+            foreach (var name in OpenApiDocuments.Names) c.SwaggerDoc(name, OpenApiDocuments.Info(name));
+
+            c.DocInclusionPredicate(OpenApiDocuments.Includes);
+            c.CustomSchemaIds(OpenApiSchemaIds.For);
             c.EnableAnnotations();
-            c.OperationFilter<RouteRoleOperationFilter>();
-            c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
-            {
-                Description = @"JWT Authorization header using the Bearer scheme. \r\n\r\n 
-                      Enter 'Bearer' [space] and then your token in the text input below.
-                      \r\n\r\nExample: 'Bearer 12345abcdef'",
-                Name = "Authorization",
-                In = ParameterLocation.Header,
-                Type = SecuritySchemeType.ApiKey,
-                Scheme = "Bearer"
-            });
-
-            c.AddSecurityRequirement(new OpenApiSecurityRequirement()
-            {
-                {
-                    new OpenApiSecurityScheme
-                    {
-                        Reference = new OpenApiReference
-                        {
-                            Type = ReferenceType.SecurityScheme,
-                            Id = "Bearer"
-                        },
-                        Scheme = "oauth2",
-                        Name = "Bearer",
-                        In = ParameterLocation.Header,
-
-                    },
-                    new List<string>()
-                }
-            });
+            c.AddSecurityDefinition(OpenApiSecuritySchemes.BearerAuth, OpenApiSecuritySchemes.Bearer());
+            c.AddSecurityDefinition(OpenApiSecuritySchemes.ApiKeyAuth, OpenApiSecuritySchemes.ApiKey());
+            c.OperationFilter<OperationIdFilter>();
+            c.OperationFilter<RouteRoleFilter>();
+            c.OperationFilter<SecurityRequirementFilter>();
+            c.OperationFilter<PermissionsFilter>();
+            c.OperationFilter<SpaceScopeFilter>();
+            c.OperationFilter<PagingOperationFilter>();
+            c.OperationFilter<ErrorResponsesFilter>();
+            c.SchemaFilter<PagingSchemaFilter>();
+            c.SchemaFilter<EnumNamesSchemaFilter>();
+            XmlCommentFiles.IncludePresent(c, AppContext.BaseDirectory);
         });
     }
 }
