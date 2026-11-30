@@ -6,6 +6,7 @@ namespace Squid.Message.Commands.TargetTag;
 
 /// <summary>Deletes one target tag of the request's space; a tag of another space, or none, is not found.</summary>
 [RequiresPermission(Permission.MachineEdit)]
+[SpaceLevelResource("machine policies and target tags are shared by machines across the space")]
 public class DeleteTargetTagCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
