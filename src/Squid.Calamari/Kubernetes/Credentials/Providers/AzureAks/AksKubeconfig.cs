@@ -13,7 +13,7 @@ public static class AksKubeconfig
 {
     public const string EntraIdSignIn = "microsoft-entra-id";
     public const string LocalAccountsSignIn = "local-accounts";
-    public const string ExecApiVersion = "client.authentication.k8s.io/v1beta1";
+    public const string ExecApiVersion = KubeconfigExecUser.ExecApiVersion;
 
     /// <param name="credentialArgs">The <c>kube-credential</c> arguments naming the identity; each user's <c>--server-id</c> is appended.</param>
     /// <returns>The rewritten kubeconfig, or null when no user signs in through Microsoft Entra ID.</returns>
@@ -29,7 +29,7 @@ public static class AksKubeconfig
 
             if (serverId == null) continue;
 
-            entry.Children[new YamlScalarNode("user")] = SquidExecUser(execCommand, credentialArgs.Append($"{AzureAksIdentity.ServerIdOption}={serverId}"), credentialFile);
+            entry.Children[new YamlScalarNode("user")] = KubeconfigExecUser.Node(execCommand, credentialArgs.Append($"{AzureAksIdentity.ServerIdOption}={serverId}"), credentialFile);
             rewritten++;
         }
 
@@ -57,22 +57,6 @@ public static class AksKubeconfig
         if (index >= 0 && index + 1 < args.Count && !args[index + 1].StartsWith('-')) return NullIfEmpty(args[index + 1]);
 
         return NullIfEmpty(args.FirstOrDefault(a => a.StartsWith(AzureAksIdentity.ServerIdOption + "=", StringComparison.Ordinal))?[(AzureAksIdentity.ServerIdOption.Length + 1)..]);
-    }
-
-    private static YamlMappingNode SquidExecUser(string execCommand, IEnumerable<string> args, string credentialFile)
-    {
-        var env = new YamlMappingNode { { "name", Quoted(KubeCredentialRequest.CredentialFileVariable) }, { "value", Quoted(credentialFile) } };
-        var exec = new YamlMappingNode
-        {
-            { "apiVersion", Quoted(ExecApiVersion) },
-            { "command", Quoted(execCommand) },
-            { "args", new YamlSequenceNode(args.Select(a => (YamlNode)Quoted(a))) },
-            { "env", new YamlSequenceNode(env) },
-            { "interactiveMode", "Never" },
-            { "provideClusterInfo", "false" }
-        };
-
-        return new YamlMappingNode { { "exec", exec } };
     }
 
     private static IEnumerable<YamlMappingNode> UserEntries(YamlStream stream) => (Child((YamlMappingNode)stream.Documents[0].RootNode, "users") as YamlSequenceNode)?.Children.OfType<YamlMappingNode>() ?? Enumerable.Empty<YamlMappingNode>();
@@ -103,8 +87,6 @@ public static class AksKubeconfig
     private static YamlNode Child(YamlMappingNode node, string key) => node.Children.TryGetValue(new YamlScalarNode(key), out var child) ? child : null;
 
     private static string Scalar(YamlMappingNode node, string key) => (Child(node, key) as YamlScalarNode)?.Value;
-
-    private static YamlScalarNode Quoted(string value) => new(value) { Style = ScalarStyle.DoubleQuoted };
 
     private static string NullIfEmpty(string value) => string.IsNullOrEmpty(value) ? null : value;
 }

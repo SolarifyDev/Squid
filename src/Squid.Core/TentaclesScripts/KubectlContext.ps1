@@ -86,6 +86,8 @@ try {
     function Require-AwsStaticKeys {
         $accessKey = B64D "{{AccessKey}}"
         Require-Input $accessKey "the Access Key ID of $AUTH_IDENTITY is empty. Edit the AWS account and enter the access key ID."
+        # A temporary key is valid only with its session token, which an AWS account does not store (AwsKeyVerdicts).
+        if ($accessKey -clike "ASIA*") { $AWS_KEY_SUFFIX = $accessKey.Substring($accessKey.Length - 4); Fail-Connect "the Access Key ID of $AUTH_IDENTITY is a temporary key (ASIA, ****$AWS_KEY_SUFFIX), which AWS accepts only with the session token issued with it, and Squid stores no session token. Use a long-term access key (AKIA) of an IAM user, or an AWS role or OIDC account for temporary credentials." }
         $script:credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-aws-$([Guid]::NewGuid().ToString('N'))")
         [System.IO.File]::WriteAllText($script:credFile, (B64D "{{SecretKey}}"))
         $secretKey = [System.IO.File]::ReadAllText($script:credFile).Trim()
@@ -164,6 +166,37 @@ try {
             return $false
         }
         Write-Host "  AKS token:   signed by Squid ($kubeCredentialPlugin kube-credential)"
+        return $true
+    }
+
+    # GKE without gcloud or gke-gcloud-auth-plugin, the same as KubectlContext.sh: squid-calamari signs the service account
+    # key in, describes the cluster through the Kubernetes Engine API and writes the kubeconfig with a user that runs
+    # `squid-calamari kube-credential`. The key reaches the owner-only credential file as the base64 Squid rendered.
+    # Returns $false (keep gcloud, as before) without squid-calamari or for a cluster reachable only through its DNS endpoint.
+    function Get-GkeCredentialsNatively {
+        if (-not $kubeCredentialPlugin) { return $false }
+        $script:kubeCredentialFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "kube-cred-$([Guid]::NewGuid().ToString('N'))")
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "")
+        if (-not $IsWindows) { & chmod 600 $script:kubeCredentialFile }
+        $gcpJsonKeyBase64 = "{{GcpJsonKey}}"
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "GOOGLE_SERVICE_ACCOUNT_KEY=$gcpJsonKeyBase64`n")
+        # Decoded into variables first: an empty placeholder inside a nested "...$(B64D "")..." would not parse.
+        $gkeContainerApi = B64D "{{GkeContainerApi}}"
+        $gkeLocation = if ($gkeRegion -ne "") { $gkeRegion } else { $gkeZone }
+        $clusterArgs = @("kube-cluster", "--provider=gcp-gke", "--container-api=$gkeContainerApi", "--project=$gkeProject", "--location=$gkeLocation", "--cluster-name=$gkeCluster")
+        $gkeInternal = B64D "{{GkeUseClusterInternalIp}}"
+        if ($gkeInternal -eq "True") { $clusterArgs += "--internal-ip" }
+        $clusterArgs += @("--kubeconfig=$kubeconfigPath", "--exec-command=$kubeCredentialPlugin")
+        $env:SQUID_KUBE_CREDENTIAL_FILE = $script:kubeCredentialFile
+        try { $signIn = & $kubeCredentialPlugin @clusterArgs; $clusterExit = $LASTEXITCODE } finally { Remove-Item Env:SQUID_KUBE_CREDENTIAL_FILE -ErrorAction SilentlyContinue }
+        if ($clusterExit -ne 0) { exit 1 }
+        if ("$signIn".Trim() -ne "google-oauth") {
+            Write-Host "  GKE cluster '$gkeCluster' is reachable only through its DNS endpoint: using gcloud"
+            Remove-Item $script:kubeCredentialFile -Force -ErrorAction SilentlyContinue
+            $script:kubeCredentialFile = $null
+            return $false
+        }
+        Write-Host "  GKE token:   signed by Squid ($kubeCredentialPlugin kube-credential)"
         return $true
     }
 
@@ -354,33 +387,36 @@ try {
             Require-Input $gkeCluster "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
             Require-Input $gkeProject "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
             Require-Input "$gkeZone$gkeRegion" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
-            if (-not (Get-Command gcloud -ErrorAction SilentlyContinue)) {
-                Fail-Connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
+            $gkeSignedInNatively = Get-GkeCredentialsNatively
+            if (-not $gkeSignedInNatively) {
+                if (-not (Get-Command gcloud -ErrorAction SilentlyContinue)) {
+                    Fail-Connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
+                }
+                if (-not (Get-Command gke-gcloud-auth-plugin -ErrorAction SilentlyContinue)) {
+                    Fail-Connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
+                }
+                $gcpJsonKey = B64D "{{GcpJsonKey}}"
+                if ([string]::IsNullOrEmpty($gcpJsonKey)) {
+                    Fail-Connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
+                }
+                $gkeKeyFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcp-key-$([Guid]::NewGuid().ToString('N')).json")
+                [System.IO.File]::WriteAllText($gkeKeyFile, $gcpJsonKey)
+                # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
+                $gcloudConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcloud-$([Guid]::NewGuid().ToString('N'))")
+                [System.IO.Directory]::CreateDirectory($gcloudConfigDir) | Out-Null
+                $env:CLOUDSDK_CONFIG = $gcloudConfigDir
+                & gcloud auth activate-service-account --key-file="$gkeKeyFile"
+                if ($LASTEXITCODE -ne 0) { throw "gcloud auth failed" }
+                Remove-Item $gkeKeyFile -Force -ErrorAction SilentlyContinue
+                $gkeArgs = @("container", "clusters", "get-credentials", $gkeCluster, "--project=$gkeProject")
+                if ($gkeZone -ne "") { $gkeArgs += "--zone=$gkeZone" }
+                if ($gkeRegion -ne "") { $gkeArgs += "--region=$gkeRegion" }
+                $gkeInternal = B64D "{{GkeUseClusterInternalIp}}"
+                if ($gkeInternal -eq "True") { $gkeArgs += "--internal-ip" }
+                $env:KUBECONFIG = $kubeconfigPath
+                & gcloud @gkeArgs
+                if ($LASTEXITCODE -ne 0) { throw "gcloud get-credentials failed" }
             }
-            if (-not (Get-Command gke-gcloud-auth-plugin -ErrorAction SilentlyContinue)) {
-                Fail-Connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
-            }
-            $gcpJsonKey = B64D "{{GcpJsonKey}}"
-            if ([string]::IsNullOrEmpty($gcpJsonKey)) {
-                Fail-Connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
-            }
-            $gkeKeyFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcp-key-$([Guid]::NewGuid().ToString('N')).json")
-            [System.IO.File]::WriteAllText($gkeKeyFile, $gcpJsonKey)
-            # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
-            $gcloudConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcloud-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.Directory]::CreateDirectory($gcloudConfigDir) | Out-Null
-            $env:CLOUDSDK_CONFIG = $gcloudConfigDir
-            & gcloud auth activate-service-account --key-file="$gkeKeyFile"
-            if ($LASTEXITCODE -ne 0) { throw "gcloud auth failed" }
-            Remove-Item $gkeKeyFile -Force -ErrorAction SilentlyContinue
-            $gkeArgs = @("container", "clusters", "get-credentials", $gkeCluster, "--project=$gkeProject")
-            if ($gkeZone -ne "") { $gkeArgs += "--zone=$gkeZone" }
-            if ($gkeRegion -ne "") { $gkeArgs += "--region=$gkeRegion" }
-            $gkeInternal = B64D "{{GkeUseClusterInternalIp}}"
-            if ($gkeInternal -eq "True") { $gkeArgs += "--internal-ip" }
-            $env:KUBECONFIG = $kubeconfigPath
-            & gcloud @gkeArgs
-            if ($LASTEXITCODE -ne 0) { throw "gcloud get-credentials failed" }
         }
         "PodServiceAccount" {
             $POD_SA_DIR = B64D "{{PodServiceAccountDirectory}}"

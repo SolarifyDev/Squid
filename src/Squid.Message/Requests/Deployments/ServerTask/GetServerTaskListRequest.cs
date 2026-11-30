@@ -8,6 +8,7 @@ namespace Squid.Message.Requests.Deployments.ServerTask;
 [RequiresPermission(Permission.TaskView)]
 public class GetServerTaskListRequest : IPaginatedRequest
 {
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
 
     public string State { get; set; }

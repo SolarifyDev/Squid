@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization.Scopes;
 using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
 namespace Squid.Core.Services.Deployments.Environments;
@@ -20,7 +21,7 @@ public interface IEnvironmentDataProvider : IScopedDependency
     Task<List<DeploymentEnvironment>> GetEnvironmentsByNamesAsync(List<string> names, CancellationToken cancellationToken);
 }
 
-public class EnvironmentDataProvider(IUnitOfWork unitOfWork, IRepository repository) : IEnvironmentDataProvider
+public class EnvironmentDataProvider(IUnitOfWork unitOfWork, IRepository repository, IResourceScopeFilter scopeFilter) : IEnvironmentDataProvider
 {
     public async Task AddEnvironmentAsync(DeploymentEnvironment environment, bool forceSave = true, CancellationToken cancellationToken = default)
     {
@@ -49,6 +50,8 @@ public class EnvironmentDataProvider(IUnitOfWork unitOfWork, IRepository reposit
 
         if (spaceId.HasValue)
             query = query.Where(e => e.SpaceId == spaceId.Value);
+
+        query = await scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 

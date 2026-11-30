@@ -97,7 +97,9 @@ public partial class ProjectService
 
         if (allEnvIds.Count == 0) return new();
 
-        return await _environmentDataProvider.GetEnvironmentsByIdsAsync(allEnvIds, ct).ConfigureAwait(false);
+        var environments = await _environmentDataProvider.GetEnvironmentsByIdsAsync(allEnvIds, ct).ConfigureAwait(false);
+
+        return await _scopeFilter.FilterAsync(environments, ct).ConfigureAwait(false);
     }
 
     private sealed record DashboardDeployment(int Id, int ReleaseId);
@@ -197,10 +199,9 @@ public partial class ProjectService
 
         if (releaseIds.Count == 0) return new();
 
-        return await _repository
-            .QueryNoTracking<Deployment>(d => releaseIds.Contains(d.ReleaseId))
-            .OrderByDescending(d => d.CreatedDate)
-            .ToListAsync(ct).ConfigureAwait(false);
+        var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => releaseIds.Contains(d.ReleaseId)), ct).ConfigureAwait(false);
+
+        return await query.OrderByDescending(d => d.CreatedDate).ToListAsync(ct).ConfigureAwait(false);
     }
 
     private async Task<Dictionary<int, List<int>>> EvaluateNextDeploymentsAsync(int projectId, List<Channel> channels, CancellationToken ct)

@@ -1,11 +1,15 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization;
 
 public interface IScopedUserRoleDataProvider : IScopedDependency
 {
     Task<List<ScopedUserRole>> GetByTeamIdsAsync(List<int> teamIds, CancellationToken ct = default);
+
+    /// <summary>The scoped roles of the teams together with each role's project, project group and environment scope, in ONE query.</summary>
+    Task<List<ScopedUserRoleWithScope>> GetWithScopesByTeamIdsAsync(List<int> teamIds, CancellationToken ct = default);
     Task<List<int>> GetProjectScopeAsync(int scopedUserRoleId, CancellationToken ct = default);
     Task<List<int>> GetEnvironmentScopeAsync(int scopedUserRoleId, CancellationToken ct = default);
     Task<List<int>> GetProjectGroupScopeAsync(int scopedUserRoleId, CancellationToken ct = default);
@@ -21,6 +25,46 @@ public class ScopedUserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repo
     public async Task<List<ScopedUserRole>> GetByTeamIdsAsync(List<int> teamIds, CancellationToken ct = default)
     {
         return await repository.Query<ScopedUserRole>(x => teamIds.Contains(x.TeamId)).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<ScopedUserRoleWithScope>> GetWithScopesByTeamIdsAsync(List<int> teamIds, CancellationToken ct = default)
+    {
+        var rows = await QueryRoleAndScopeRows(teamIds).ToListAsync(ct).ConfigureAwait(false);
+
+        return rows.GroupBy(r => r.RoleId).Select(ToRoleWithScope).ToList();
+    }
+
+    // One UNION ALL: a row per role (Kind 0) plus a row per scope entry (1 project, 2 project group, 3 environment).
+    private IQueryable<RoleScopeRow> QueryRoleAndScopeRows(List<int> teamIds)
+    {
+        var roles = repository.QueryNoTracking<ScopedUserRole>(r => teamIds.Contains(r.TeamId));
+
+        var roleRows = roles.Select(r => new RoleScopeRow { RoleId = r.Id, TeamId = r.TeamId, UserRoleId = r.UserRoleId, SpaceId = r.SpaceId, Kind = 0, ScopeId = 0 });
+        var projectRows = from s in repository.QueryNoTracking<ScopedUserRoleProject>() join r in roles on s.ScopedUserRoleId equals r.Id select new RoleScopeRow { RoleId = r.Id, TeamId = r.TeamId, UserRoleId = r.UserRoleId, SpaceId = r.SpaceId, Kind = 1, ScopeId = s.ProjectId };
+        var groupRows = from s in repository.QueryNoTracking<ScopedUserRoleProjectGroup>() join r in roles on s.ScopedUserRoleId equals r.Id select new RoleScopeRow { RoleId = r.Id, TeamId = r.TeamId, UserRoleId = r.UserRoleId, SpaceId = r.SpaceId, Kind = 2, ScopeId = s.ProjectGroupId };
+        var environmentRows = from s in repository.QueryNoTracking<ScopedUserRoleEnvironment>() join r in roles on s.ScopedUserRoleId equals r.Id select new RoleScopeRow { RoleId = r.Id, TeamId = r.TeamId, UserRoleId = r.UserRoleId, SpaceId = r.SpaceId, Kind = 3, ScopeId = s.EnvironmentId };
+
+        return roleRows.Concat(projectRows).Concat(groupRows).Concat(environmentRows);
+    }
+
+    private static ScopedUserRoleWithScope ToRoleWithScope(IGrouping<int, RoleScopeRow> rows)
+    {
+        var first = rows.First();
+        var role = new ScopedUserRole { Id = first.RoleId, TeamId = first.TeamId, UserRoleId = first.UserRoleId, SpaceId = first.SpaceId };
+
+        return new ScopedUserRoleWithScope(role, new RoleScopeGrant(ScopeIds(rows, 1), ScopeIds(rows, 2), ScopeIds(rows, 3)));
+    }
+
+    private static HashSet<int> ScopeIds(IEnumerable<RoleScopeRow> rows, int kind) => rows.Where(r => r.Kind == kind).Select(r => r.ScopeId).ToHashSet();
+
+    private sealed class RoleScopeRow
+    {
+        public int RoleId { get; init; }
+        public int TeamId { get; init; }
+        public int UserRoleId { get; init; }
+        public int? SpaceId { get; init; }
+        public int Kind { get; init; }
+        public int ScopeId { get; init; }
     }
 
     public async Task<List<int>> GetProjectScopeAsync(int scopedUserRoleId, CancellationToken ct = default)

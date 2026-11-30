@@ -5,6 +5,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Machines;
 
 [RequiresPermission(Permission.MachineView)]
+[SpaceLevelResource("reads the latest published agent version, which belongs to no machine")]
 public class GetLatestKubernetesAgentVersionRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

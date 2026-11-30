@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Account;
 
 [RequiresPermission(Permission.UserView)]
+[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 public class GetUsersRequest : IRequest
 {
 }

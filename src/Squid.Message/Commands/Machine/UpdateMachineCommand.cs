@@ -25,6 +25,7 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
 
+    [ResourceScope(ResourceKind.Machine)]
     public int MachineId { get; set; }
 
     // ── Common (any style) ──────────────────────────────────────────────
@@ -35,6 +36,7 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
 
     public List<string> Roles { get; set; }
 
+    [ResourceScope(ResourceKind.Environment)]
     public List<int> EnvironmentIds { get; set; }
 
     public int? MachinePolicyId { get; set; }

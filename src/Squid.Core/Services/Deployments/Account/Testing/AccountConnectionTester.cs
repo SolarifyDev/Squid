@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Usage;
@@ -25,7 +26,12 @@ public interface IAccountConnectionTester : IScopedDependency
 
 public class AccountConnectionTester(IEnumerable<IAccountCredentialTester> testers, IDeploymentAccountDataProvider accounts, IResourceUsageFinder usageFinder, ITargetConnectionTester targetTester, AccountConnectionTestSetting setting) : IAccountConnectionTester
 {
-    public Task<ConnectionTestResult> TestDraftAsync(TestDeploymentAccountCommand command, CancellationToken ct) => RunAsync(command.AccountType, DeploymentAccountCredentialsConverter.Deserialize(command.AccountType, command.Credentials), ct);
+    public async Task<ConnectionTestResult> TestDraftAsync(TestDeploymentAccountCommand command, CancellationToken ct)
+    {
+        var result = await RunAsync(command.AccountType, DeploymentAccountCredentialsConverter.Deserialize(command.AccountType, command.Credentials), ct).ConfigureAwait(false);
+
+        return WithWhitespaceNote(result, Untrimmed(command.AccountType, command.Credentials));
+    }
 
     // Unsaved edits are applied the way saving them would apply them, so secrets the edit leaves out come from the saved account.
     public async Task<ConnectionTestResult> TestSavedAsync(TestSavedDeploymentAccountCommand command, CancellationToken ct)
@@ -35,7 +41,9 @@ public class AccountConnectionTester(IEnumerable<IAccountCredentialTester> teste
 
         var credentials = DeploymentAccountCredentialsMerger.Merge(account.AccountType, account.Credentials, accountType, command.Credentials, command.ClearCredentialFields);
 
-        return await RunAsync(accountType, credentials, ct).ConfigureAwait(false);
+        var result = await RunAsync(accountType, credentials, ct).ConfigureAwait(false);
+
+        return WithWhitespaceNote(result, Untrimmed(account.AccountType, StoredJson(account.Credentials)).Union(Untrimmed(accountType, command.Credentials)).ToList());
     }
 
     public async Task<List<TargetConnectionTestResult>> TestTargetsAsync(TestDeploymentAccountTargetsCommand command, CancellationToken ct)
@@ -73,6 +81,18 @@ public class AccountConnectionTester(IEnumerable<IAccountCredentialTester> teste
             return CredentialTestResults.Failed($"The sign-in service could not be reached: {ex.Message}", ex.Message);
         }
     }
+
+    // Whitespace around a pasted key, ID or ARN is ignored wherever it is used; the test says so, so the account can be saved without it.
+    private static ConnectionTestResult WithWhitespaceNote(ConnectionTestResult result, IReadOnlyCollection<string> fields)
+    {
+        if (fields.Count == 0) return result;
+
+        return result with { Cause = $"{result.Cause} Note: {string.Join(", ", fields)} had leading or trailing whitespace (a space, tab, line break or non-breaking space), which is never part of such a value, so Squid ignored it. Save the account to store the value without it." };
+    }
+
+    private static IReadOnlyList<string> Untrimmed(AccountType accountType, JsonElement? json) => CredentialFieldTrimming.FieldsWithSurroundingWhitespace(DeploymentAccountCredentialsConverter.GetCredentialsType(accountType), json);
+
+    private static JsonElement? StoredJson(string json) => string.IsNullOrEmpty(json) ? null : JsonDocument.Parse(json).RootElement;
 
     private static ConnectionTestResult Unverifiable(AccountType accountType) => new()
     {

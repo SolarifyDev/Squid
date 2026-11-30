@@ -53,14 +53,97 @@ run_bounded() {
     if command -v timeout >/dev/null 2>&1; then timeout 30 "$@"; else "$@"; fi
 }
 
-# The two questions the diagnostics ask AWS, answered by squid-calamari with the identity it signs the token with
-# when it is the token plugin, else by the AWS CLI. Both print the answer, or AWS's error the way the AWS CLI does.
+# The questions the diagnostics ask AWS, answered by squid-calamari with the identity it signs the token with when it
+# is the token plugin, else by the AWS CLI. Both print the answer, or AWS's error the way the AWS CLI does. The caller
+# identity is asked of the cluster region's STS, the one EKS checks the token with.
 aws_caller_arn() {
     if [ -n "$KUBE_CREDENTIAL_PLUGIN" ]; then
         run_bounded "$KUBE_CREDENTIAL_PLUGIN" kube-diagnose --query=caller-arn "${AWS_PLUGIN_ARGS[@]}"
     else
-        run_bounded aws sts get-caller-identity --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+        run_bounded aws sts get-caller-identity --region "$AWS_REGION" --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
     fi
+}
+
+# The same question asked of the default STS of the region's partition, in region $1, which every AWS account has enabled.
+aws_partition_caller_arn() {
+    if [ -n "$KUBE_CREDENTIAL_PLUGIN" ]; then
+        run_bounded "$KUBE_CREDENTIAL_PLUGIN" kube-diagnose --query=partition-caller-arn "${AWS_PLUGIN_ARGS[@]}"
+    else
+        run_bounded aws sts get-caller-identity --region "$1" --query Arn --output text --cli-connect-timeout 10 --cli-read-timeout 10
+    fi
+}
+
+# "<partition> <region of its default STS>" for a region, or nothing for a partition Squid does not know
+# (AwsEndpoints.Partition / PartitionDefaultRegion).
+aws_partition() {
+    if [[ "$1" =~ ^cn-[a-z]+-[0-9]+$ ]]; then echo "aws-cn cn-north-1"
+    elif [[ "$1" =~ ^us-gov-[a-z]+-[0-9]+$ ]]; then echo "aws-us-gov us-gov-west-1"
+    elif [[ "$1" =~ ^(us|eu|ap|sa|ca|me|af|il|mx)-[a-z]+-[0-9]+$ ]]; then echo "aws us-east-1"
+    fi
+}
+
+# The STS endpoint of region $1, resolved as squid-calamari and the AWS CLI do (AwsServiceEndpoint.Resolve).
+aws_sts_endpoint() {
+    local url="${AWS_ENDPOINT_URL_STS:-}"
+    if [ -z "$url" ]; then url="${AWS_ENDPOINT_URL:-}"; fi
+    if [ -z "$url" ]; then
+        case "$1" in cn-*) url="https://sts.$1.amazonaws.com.cn/" ;; *) url="https://sts.$1.amazonaws.com/" ;; esac
+    fi
+    echo "${url%/}/"
+}
+
+# Facts every key verdict ends with (AwsKeyVerdicts.Facts): never the secret, a session token or the whole key ID.
+aws_key_facts() {
+    local key="${AWS_STATIC_ACCESS_KEY:-}" kind
+    case "$key" in
+        AKIA*) kind="a long-term key (AKIA)" ;;
+        ASIA*) kind="a temporary key (ASIA)" ;;
+        *) kind="not an AWS access key ID (those start with AKIA or ASIA)" ;;
+    esac
+    if [ -n "$key" ]; then echo "access key ****${key: -4}, $kind; region $AWS_REGION; STS $1"; else echo "region $AWS_REGION; STS $1"; fi
+}
+
+# STS refused the credentials: name what is wrong (the secret, the key ID, the region), not just that something is.
+diagnose_aws_rejected_credentials() {
+    local refusal facts
+    refusal="$(echo "$1" | grep -v '^$' | tail -n 1)"
+    facts="$(aws_key_facts "$(aws_sts_endpoint "$AWS_REGION")")"
+    case "$1" in
+        *SignatureDoesNotMatch*)
+            echo "DIAGNOSIS: AWS rejected the secret key of $AUTH_IDENTITY: SignatureDoesNotMatch, so the Secret Access Key does not belong to its access key ID. Enter the secret key issued with that access key, or create a new key pair ($facts)." >&2 ;;
+        *InvalidClientTokenId*)
+            diagnose_aws_unrecognized_credentials "$facts" ;;
+        *ExpiredToken*|*InvalidToken*|*UnrecognizedClient*|*AuthFailure*|*"Unable to locate credentials"*)
+            echo "DIAGNOSIS: AWS rejected the credentials of $AUTH_IDENTITY ($refusal). The access key is wrong, inactive or deleted, or the secret key does not belong to it. Fix or rotate the keys." >&2 ;;
+        *)
+            echo "AWS diagnostics: could not verify the credentials with AWS STS: $refusal" >&2 ;;
+    esac
+}
+
+# InvalidClientTokenId from the region's STS: either AWS does not know the key, or the key's AWS account has not enabled
+# this opt-in region. The partition's default STS, enabled for every account, tells the two apart.
+diagnose_aws_unrecognized_credentials() {
+    local facts="$1" partition default_region default_sts answer account
+    read -r partition default_region <<< "$(aws_partition "$AWS_REGION")"
+    if [ -z "$partition" ]; then aws_unconfirmed_verdict "$facts" "region $AWS_REGION is in no AWS partition Squid knows"; return 0; fi
+    default_sts="$(aws_sts_endpoint "$default_region")"
+    echo "AWS diagnostics: STS in region $AWS_REGION does not recognize the credentials; asking the $partition partition's STS $default_sts..." >&2
+    if answer="$(aws_partition_caller_arn "$default_region" 2>&1)"; then
+        answer="$(echo "$answer" | grep -v '^$' | tail -n 1)"
+        IFS=: read -r _ _ _ _ account _ <<< "$answer"
+        echo "DIAGNOSIS: AWS STS in region $AWS_REGION does not recognize the credentials of $AUTH_IDENTITY (InvalidClientTokenId), but the $partition partition's STS $default_sts accepts them as $answer: the key is valid, and region $AWS_REGION is not enabled for AWS account $account. Enable the opt-in region $AWS_REGION for that account (AWS console: Account, AWS Regions), or use a key of the AWS account that runs the cluster ($facts)." >&2
+        return 0
+    fi
+    case "$answer" in
+        *InvalidClientTokenId*)
+            echo "DIAGNOSIS: AWS does not recognize the access key ID of $AUTH_IDENTITY: InvalidClientTokenId, and the $partition partition's STS $default_sts does not know it either. The key was deleted, deactivated or mistyped, or belongs to another AWS partition (aws, aws-cn, aws-us-gov). Enter an active access key of the $partition partition ($facts)." >&2 ;;
+        *)
+            aws_unconfirmed_verdict "$facts" "$default_sts: $(echo "$answer" | grep -v '^$' | tail -n 1)" ;;
+    esac
+}
+
+aws_unconfirmed_verdict() {
+    echo "DIAGNOSIS: AWS STS in region $AWS_REGION does not recognize the credentials of $AUTH_IDENTITY (InvalidClientTokenId), and the cross-check with the partition's default STS did not complete ($2). Either the access key ID is unknown to AWS (deleted, deactivated, mistyped or from another partition) or region $AWS_REGION is not enabled for the key's AWS account ($1)." >&2
 }
 
 aws_cluster_endpoint() {
@@ -83,12 +166,7 @@ diagnose_aws_auth_failure() {
     [ -n "$KUBE_CREDENTIAL_PLUGIN" ] || command -v aws >/dev/null 2>&1 || return 0
     echo "AWS diagnostics: the cluster rejected the EKS token; checking the credentials with AWS..." >&2
     if ! identity="$(aws_caller_arn 2>&1)"; then
-        case "$identity" in
-            *InvalidClientTokenId*|*SignatureDoesNotMatch*|*ExpiredToken*|*InvalidToken*|*UnrecognizedClient*|*AuthFailure*|*"Unable to locate credentials"*)
-                echo "DIAGNOSIS: AWS rejected the credentials of $AUTH_IDENTITY ($(echo "$identity" | grep -v '^$' | tail -n 1)). The access key is wrong, inactive or deleted, or the secret key does not belong to it. Fix or rotate the keys." >&2 ;;
-            *)
-                echo "AWS diagnostics: could not verify the credentials with AWS STS: $(echo "$identity" | grep -v '^$' | tail -n 1)" >&2 ;;
-        esac
+        diagnose_aws_rejected_credentials "$identity"
         return 0
     fi
     principal="$(echo "$identity" | sed -E 's#^arn:([^:]+):sts::([0-9]+):assumed-role/([^/]+)/.*$#arn:\1:iam::\2:role/\3#')"
@@ -182,6 +260,8 @@ require_aws_cluster() {
 require_aws_static_keys() {
     AWS_STATIC_ACCESS_KEY="$(b64d '{{AccessKey}}')"
     require_input "$AWS_STATIC_ACCESS_KEY" "the Access Key ID of $AUTH_IDENTITY is empty. Edit the AWS account and enter the access key ID."
+    # A temporary key is valid only with its session token, which an AWS account does not store (AwsKeyVerdicts).
+    case "$AWS_STATIC_ACCESS_KEY" in ASIA*) AWS_KEY_SUFFIX="${AWS_STATIC_ACCESS_KEY: -4}"; fail_connect "the Access Key ID of $AUTH_IDENTITY is a temporary key (ASIA, ****$AWS_KEY_SUFFIX), which AWS accepts only with the session token issued with it, and Squid stores no session token. Use a long-term access key (AKIA) of an IAM user, or an AWS role or OIDC account for temporary credentials." ;; esac
     CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-aws-XXXXXX")"
     b64d '{{SecretKey}}' > "$CRED_FILE"
     AWS_STATIC_SECRET_KEY="$(cat "$CRED_FILE")"
@@ -259,6 +339,32 @@ get_aks_credentials_natively() {
     fi
     AKS_SIGNED_IN_NATIVELY="true"
     echo "  AKS token:   signed by Squid ($KUBE_CREDENTIAL_PLUGIN kube-credential)"
+}
+
+# GKE without gcloud or gke-gcloud-auth-plugin: when the server ships squid-calamari and the account's JSON key is a
+# Google service account key, squid-calamari signs it in, describes the cluster through the Kubernetes Engine API (what
+# `gcloud container clusters get-credentials` does) and writes the kubeconfig with a user that runs `squid-calamari
+# kube-credential` (what gke-gcloud-auth-plugin does). The key reaches the credential file as the base64 Squid rendered,
+# through printf (a builtin): no process sees it in its arguments. A cluster reachable only through its DNS endpoint, or
+# a server without squid-calamari, keeps gcloud exactly as before.
+get_gke_credentials_natively() {
+    local sign_in
+    GKE_SIGNED_IN_NATIVELY=""
+    if [ -z "$KUBE_CREDENTIAL_PLUGIN" ]; then return 0; fi
+    KUBE_CREDENTIAL_FILE="$(mktemp "$SCRATCH_DIR/kube-cred-XXXXXX")"
+    printf '%s=%s\n' GOOGLE_SERVICE_ACCOUNT_KEY '{{GcpJsonKey}}' > "$KUBE_CREDENTIAL_FILE"
+    GKE_CLUSTER_ARGS=("--provider=gcp-gke" "--container-api=$(b64d '{{GkeContainerApi}}')" "--project=$GKE_PROJECT" "--location=${GKE_REGION:-$GKE_ZONE}" "--cluster-name=$GKE_CLUSTER")
+    if [ "$(b64d '{{GkeUseClusterInternalIp}}')" = "True" ]; then GKE_CLUSTER_ARGS+=("--internal-ip"); fi
+    sign_in="$(SQUID_KUBE_CREDENTIAL_FILE="$KUBE_CREDENTIAL_FILE" "$KUBE_CREDENTIAL_PLUGIN" kube-cluster "${GKE_CLUSTER_ARGS[@]}" \
+        "--kubeconfig=$KUBECONFIG_PATH" "--exec-command=$KUBE_CREDENTIAL_PLUGIN")" || exit 1
+    if [ "$sign_in" != "google-oauth" ]; then
+        echo "  GKE cluster '$GKE_CLUSTER' is reachable only through its DNS endpoint: using gcloud"
+        rm -f "$KUBE_CREDENTIAL_FILE"
+        KUBE_CREDENTIAL_FILE=""
+        return 0
+    fi
+    GKE_SIGNED_IN_NATIVELY="true"
+    echo "  GKE token:   signed by Squid ($KUBE_CREDENTIAL_PLUGIN kube-credential)"
 }
 
 # EKS tokens: when the server ships squid-calamari and it can sign for this account and region, kubectl runs it
@@ -448,27 +554,30 @@ case "$ACCOUNT_TYPE" in
         require_input "$GKE_CLUSTER" "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
         require_input "$GKE_PROJECT" "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
         require_input "$GKE_ZONE$GKE_REGION" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
-        command -v gcloud >/dev/null 2>&1 || fail_connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
-        command -v gke-gcloud-auth-plugin >/dev/null 2>&1 || fail_connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
-        GKE_KEY_FILE="$(mktemp "$SCRATCH_DIR/gcp-key-XXXXXX")"
-        b64d '{{GcpJsonKey}}' > "$GKE_KEY_FILE"
-        if [ ! -s "$GKE_KEY_FILE" ]; then
-            fail_connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
+        get_gke_credentials_natively
+        if [ -z "$GKE_SIGNED_IN_NATIVELY" ]; then
+            command -v gcloud >/dev/null 2>&1 || fail_connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
+            command -v gke-gcloud-auth-plugin >/dev/null 2>&1 || fail_connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
+            GKE_KEY_FILE="$(mktemp "$SCRATCH_DIR/gcp-key-XXXXXX")"
+            b64d '{{GcpJsonKey}}' > "$GKE_KEY_FILE"
+            if [ ! -s "$GKE_KEY_FILE" ]; then
+                fail_connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
+            fi
+            # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
+            GCLOUD_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/gcloud-XXXXXX")"
+            export CLOUDSDK_CONFIG="$GCLOUD_CONFIG_DIR"
+            gcloud auth activate-service-account --key-file="$GKE_KEY_FILE" \
+                || { echo "ERROR: gcloud auth failed" >&2; exit 1; }
+            rm -f "$GKE_KEY_FILE"
+            GKE_LOC_FLAG=""
+            if [ -n "$GKE_ZONE" ]; then GKE_LOC_FLAG="--zone=$GKE_ZONE"; fi
+            if [ -n "$GKE_REGION" ]; then GKE_LOC_FLAG="--region=$GKE_REGION"; fi
+            GKE_INTERNAL="$(b64d '{{GkeUseClusterInternalIp}}')"
+            GKE_CMD=(gcloud container clusters get-credentials "$GKE_CLUSTER" $GKE_LOC_FLAG --project="$GKE_PROJECT")
+            if [ "$GKE_INTERNAL" = "True" ]; then GKE_CMD+=("--internal-ip"); fi
+            export KUBECONFIG="$KUBECONFIG_PATH"
+            "${GKE_CMD[@]}" || { echo "ERROR: gcloud get-credentials failed" >&2; exit 1; }
         fi
-        # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
-        GCLOUD_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/gcloud-XXXXXX")"
-        export CLOUDSDK_CONFIG="$GCLOUD_CONFIG_DIR"
-        gcloud auth activate-service-account --key-file="$GKE_KEY_FILE" \
-            || { echo "ERROR: gcloud auth failed" >&2; exit 1; }
-        rm -f "$GKE_KEY_FILE"
-        GKE_LOC_FLAG=""
-        if [ -n "$GKE_ZONE" ]; then GKE_LOC_FLAG="--zone=$GKE_ZONE"; fi
-        if [ -n "$GKE_REGION" ]; then GKE_LOC_FLAG="--region=$GKE_REGION"; fi
-        GKE_INTERNAL="$(b64d '{{GkeUseClusterInternalIp}}')"
-        GKE_CMD=(gcloud container clusters get-credentials "$GKE_CLUSTER" $GKE_LOC_FLAG --project="$GKE_PROJECT")
-        if [ "$GKE_INTERNAL" = "True" ]; then GKE_CMD+=("--internal-ip"); fi
-        export KUBECONFIG="$KUBECONFIG_PATH"
-        "${GKE_CMD[@]}" || { echo "ERROR: gcloud get-credentials failed" >&2; exit 1; }
         ;;
     "PodServiceAccount")
         POD_SA_DIR="$(b64d '{{PodServiceAccountDirectory}}')"

@@ -6,10 +6,12 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Certificate;
 
 [RequiresPermission(Permission.AccountCreate)]
+[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
 public class CreateCertificateCommand : ICommand, ISpaceScoped
 {
     public string Name { get; set; }
     public string Notes { get; set; }
+    [ResourceScopeExempt("the environments the account or certificate may be used in; it is managed at space level")]
     public List<int> EnvironmentIds { get; set; }
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;

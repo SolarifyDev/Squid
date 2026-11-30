@@ -13,8 +13,10 @@ public class GetReleasesRequest : IPaginatedRequest, ISpaceScoped
 
     public int PageSize { get; set; } = 20;
     
+    [ResourceScope(ResourceKind.Channel)]
     public int? ChannelId { get; set; }
     
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
 }
 

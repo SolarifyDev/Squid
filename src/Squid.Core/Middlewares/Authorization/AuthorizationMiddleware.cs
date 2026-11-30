@@ -1,23 +1,26 @@
 using Mediator.Net.Pipeline;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 
 namespace Squid.Core.Middlewares.Authorization;
 
 public static class AuthorizationMiddleware
 {
-    public static void UseAuthorization<TContext>(this IPipeConfigurator<TContext> configurator, IAuthorizationService authorizationService = null, ICurrentUser currentUser = null)
+    public static void UseAuthorization<TContext>(this IPipeConfigurator<TContext> configurator)
         where TContext : IContext<IMessage>
     {
-        if (configurator.DependencyScope == null && (authorizationService == null || currentUser == null))
+        if (configurator.DependencyScope == null)
         {
             throw new DependencyScopeNotConfiguredException(
-                $"Authorization dependencies are not provided and IDependencyScope is not configured. Please ensure {nameof(IAuthorizationService)} and {nameof(ICurrentUser)} are registered properly.");
+                $"IDependencyScope is not configured. Please ensure {nameof(IAuthorizationService)}, {nameof(ICurrentUser)}, {nameof(IMessageScopeTargetResolver)} and {nameof(IResourceScopeContext)} are registered properly.");
         }
 
-        authorizationService ??= configurator.DependencyScope.Resolve<IAuthorizationService>();
-        currentUser ??= configurator.DependencyScope.Resolve<ICurrentUser>();
+        var authorizationService = configurator.DependencyScope.Resolve<IAuthorizationService>();
+        var currentUser = configurator.DependencyScope.Resolve<ICurrentUser>();
+        var targetResolver = configurator.DependencyScope.Resolve<IMessageScopeTargetResolver>();
+        var scopeContext = configurator.DependencyScope.Resolve<IResourceScopeContext>();
 
-        configurator.AddPipeSpecification(new AuthorizationSpecification<TContext>(authorizationService, currentUser));
+        configurator.AddPipeSpecification(new AuthorizationSpecification<TContext>(authorizationService, currentUser, targetResolver, scopeContext));
     }
 }

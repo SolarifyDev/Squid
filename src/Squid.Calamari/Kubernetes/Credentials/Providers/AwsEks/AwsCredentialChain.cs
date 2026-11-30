@@ -37,8 +37,13 @@ public static class AwsCredentialChain
     private static AwsSigningCredentials StaticKey(KubeCredentialRequest request)
     {
         var secret = request.Env(SecretAccessKeyVariable) ?? throw new KubeCredentialException($"{AccessKeyIdVariable} is set but {SecretAccessKeyVariable} is empty.");
+        var key = new AwsSigningCredentials(request.Env(AccessKeyIdVariable), secret, request.Env(SessionTokenVariable));
 
-        return new AwsSigningCredentials(request.Env(AccessKeyIdVariable), secret, request.Env(SessionTokenVariable));
+        // AWS would refuse it as an unknown key (InvalidClientTokenId); say why before asking.
+        if (AwsKeyVerdicts.IsTemporaryKeyWithoutSessionToken(key))
+            throw new KubeCredentialException(AwsKeyVerdicts.TemporaryKeyWithoutSessionToken("the account", key.AccessKeyId));
+
+        return key;
     }
 
     private static async Task<AwsSigningCredentials> WebIdentityAsync(KubeCredentialRequest request, AwsStsClient sts, CancellationToken ct)
