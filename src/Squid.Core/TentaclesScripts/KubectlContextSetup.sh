@@ -96,6 +96,8 @@ require_aws_cluster() {
 require_aws_static_keys() {
     AWS_STATIC_ACCESS_KEY="$(b64d '{{AccessKey}}')"
     require_input "$AWS_STATIC_ACCESS_KEY" "the Access Key ID of $AUTH_IDENTITY is empty. Edit the AWS account and enter the access key ID."
+    # A temporary key is valid only with its session token, which an AWS account does not store (AwsKeyVerdicts).
+    case "$AWS_STATIC_ACCESS_KEY" in ASIA*) AWS_KEY_SUFFIX="${AWS_STATIC_ACCESS_KEY: -4}"; fail_connect "the Access Key ID of $AUTH_IDENTITY is a temporary key (ASIA, ****$AWS_KEY_SUFFIX), which AWS accepts only with the session token issued with it, and Squid stores no session token. Use a long-term access key (AKIA) of an IAM user, or an AWS role or OIDC account for temporary credentials." ;; esac
     CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-aws-XXXXXX")"
     b64d '{{SecretKey}}' > "$CRED_FILE"
     AWS_STATIC_SECRET_KEY="$(cat "$CRED_FILE")"

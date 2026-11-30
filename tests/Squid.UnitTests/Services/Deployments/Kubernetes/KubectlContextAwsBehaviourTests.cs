@@ -30,15 +30,29 @@ public class KubectlContextAwsBehaviourTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Rejected_BadKeys_VerdictSaysAwsRejectedTheKeys(bool native)
+    public async Task Rejected_UnknownKey_VerdictSaysAwsDoesNotKnowTheKeyId_InTheRegionNorThePartition(bool native)
     {
         if (OperatingSystem.IsWindows()) return;
 
         using var run = await RunHealthProbeAsync(native, ("STUB_STS_ERROR", "An error occurred (InvalidClientTokenId) when calling the GetCallerIdentity operation: The security token included in the request is invalid."));
 
         run.ExitCode.ShouldBe(1, run.Diagnostics());
-        Verdict(run).ShouldBe($"DIAGNOSIS: AWS rejected the credentials of {Identity} (An error occurred (InvalidClientTokenId) when calling the GetCallerIdentity operation: The security token included in the request is invalid.). The access key is wrong, inactive or deleted, or the secret key does not belong to it. Fix or rotate the keys.");
+        Verdict(run).ShouldBe($"DIAGNOSIS: AWS does not recognize the access key ID of {Identity}: InvalidClientTokenId, and the aws partition's STS https://sts.us-east-1.amazonaws.com/ does not know it either. The key was deleted, deactivated or mistyped, or belongs to another AWS partition (aws, aws-cn, aws-us-gov). Enter an active access key of the aws partition (access key ****MPLE, a long-term key (AKIA); region us-east-1; STS https://sts.us-east-1.amazonaws.com/).");
         run.Calls.ShouldNotContain(c => c.StartsWith("aws eks describe-cluster") || c.Contains("kube-diagnose --query=cluster-endpoint"));
+    }
+
+    // Other refusals of the credentials keep their verdict.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejected_ExpiredToken_KeepsTheGeneralVerdict(bool native)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var run = await RunHealthProbeAsync(native, ("STUB_STS_ERROR", "An error occurred (ExpiredToken) when calling the GetCallerIdentity operation: The security token included in the request is expired"));
+
+        Verdict(run).ShouldBe($"DIAGNOSIS: AWS rejected the credentials of {Identity} (An error occurred (ExpiredToken) when calling the GetCallerIdentity operation: The security token included in the request is expired). The access key is wrong, inactive or deleted, or the secret key does not belong to it. Fix or rotate the keys.");
+        run.Calls.Count(c => c.StartsWith("aws sts get-caller-identity") || c.Contains("caller-arn")).ShouldBe(1, "only InvalidClientTokenId is cross-checked with the partition");
     }
 
     [Theory]

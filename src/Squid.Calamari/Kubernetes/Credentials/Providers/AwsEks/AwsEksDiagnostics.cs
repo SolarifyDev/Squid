@@ -8,16 +8,19 @@ namespace Squid.Calamari.Kubernetes.Credentials.Providers.AwsEks;
 /// <c>aws sts get-caller-identity --query Arn</c> (<see cref="CallerArn"/>) and <c>aws eks describe-cluster --query
 /// cluster.endpoint</c> (<see cref="ClusterEndpoint"/>), with the identity the token was signed with. A refusal is thrown
 /// as <see cref="AwsServiceException"/>, whose message is the AWS CLI's (<c>An error occurred (Code) when calling the X
-/// operation: ...</c>), so the script reaches the same verdict either way.
+/// operation: ...</c>), so the script reaches the same verdict either way. <see cref="PartitionCallerArn"/> asks what
+/// <see cref="CallerArn"/> asks of the partition's default STS (<c>aws sts get-caller-identity --region us-east-1</c>),
+/// which tells a key AWS does not know apart from one whose account has not enabled the cluster's opt-in region.
 /// </summary>
 public sealed class AwsEksDiagnostics(HttpClient http, TimeProvider clock) : IKubeCredentialDiagnostics
 {
     public const string CallerArn = "caller-arn";
     public const string ClusterEndpoint = "cluster-endpoint";
+    public const string PartitionCallerArn = "partition-caller-arn";
 
     public string Name => AwsEksCredentialProvider.ProviderName;
 
-    public IReadOnlyCollection<string> Queries { get; } = new[] { CallerArn, ClusterEndpoint };
+    public IReadOnlyCollection<string> Queries { get; } = new[] { CallerArn, ClusterEndpoint, PartitionCallerArn };
 
     public async Task<string> QueryAsync(string query, KubeCredentialRequest request, CancellationToken ct)
     {
@@ -25,13 +28,13 @@ public sealed class AwsEksDiagnostics(HttpClient http, TimeProvider clock) : IKu
             throw new KubeCredentialException($"Unknown query '{query}' for {Name}. Known queries: {string.Join(", ", Queries)}.");
 
         var options = AwsEksOptions.Parse(request);
-        var sts = AwsServiceEndpoint.Sts(http, options.Region, request, clock);
+        var sts = AwsServiceEndpoint.Sts(http, query == PartitionCallerArn ? AwsEndpoints.PartitionDefaultRegion(options.Region) : options.Region, request, clock);
 
         var credentials = await AwsCredentialChain.ResolveAsync(request, options, sts, ct).ConfigureAwait(false);
 
         try
         {
-            return query == CallerArn ? (await sts.GetCallerIdentityAsync(credentials, ct).ConfigureAwait(false)).Arn : await DescribeClusterEndpointAsync(credentials, options, AwsServiceEndpoint.Resolve("eks", options.Region, request), ct).ConfigureAwait(false);
+            return query == ClusterEndpoint ? await DescribeClusterEndpointAsync(credentials, options, AwsServiceEndpoint.Resolve("eks", options.Region, request), ct).ConfigureAwait(false) : (await sts.GetCallerIdentityAsync(credentials, ct).ConfigureAwait(false)).Arn;
         }
         catch (Exception unreachable) when (unreachable is HttpRequestException or TaskCanceledException)
         {

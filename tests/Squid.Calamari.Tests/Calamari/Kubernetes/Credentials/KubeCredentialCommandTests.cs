@@ -30,12 +30,15 @@ public class KubeCredentialCommandTests
         return new Run(exit, stdout.ToString(), stderr.ToString());
     }
 
-    private static async Task<Run> DiagnoseAsync(FakeAws aws, string query)
+    private static Task<Run> DiagnoseAsync(FakeAws aws, string query) => DiagnoseAsync(aws, query, "us-east-1");
+
+    private static async Task<Run> DiagnoseAsync(FakeAws aws, string query, string region, string extraArg = null, Dictionary<string, string> env = null)
     {
         var (stdout, stderr) = (new StringWriter(), new StringWriter());
-        var handler = new KubeDiagnoseCliCommandHandler(KubeCredentialProviders.Diagnostics(aws.Client(), new FixedClock(Now)), stdout, stderr, () => StaticKey);
+        var handler = new KubeDiagnoseCliCommandHandler(KubeCredentialProviders.Diagnostics(aws.Client(), new FixedClock(Now)), stdout, stderr, () => env ?? StaticKey);
+        var args = new[] { "--provider=aws-eks", "--cluster-name=prod", $"--region={region}", $"--query={query}", extraArg }.Where(a => a != null).ToArray();
 
-        var exit = await handler.ExecuteAsync(EksArgs.Append($"--query={query}").ToArray(), CancellationToken.None);
+        var exit = await handler.ExecuteAsync(args, CancellationToken.None);
 
         return new Run(exit, stdout.ToString(), stderr.ToString());
     }
@@ -175,7 +178,94 @@ public class KubeCredentialCommandTests
 
         var run = await DiagnoseAsync(aws, "whoami");
 
-        run.Stderr.TrimEnd().ShouldBe("Unknown query 'whoami' for aws-eks. Known queries: caller-arn, cluster-endpoint.");
+        run.Stderr.TrimEnd().ShouldBe("Unknown query 'whoami' for aws-eks. Known queries: caller-arn, cluster-endpoint, partition-caller-arn.");
         aws.Requests.ShouldBeEmpty();
+    }
+
+    // === kube-diagnose partition-caller-arn: the same question, asked of the partition's default STS ===
+
+    [Theory]
+    [InlineData("ap-east-1", "https://sts.us-east-1.amazonaws.com/", "us-east-1")]
+    [InlineData("us-east-1", "https://sts.us-east-1.amazonaws.com/", "us-east-1")]
+    [InlineData("cn-northwest-1", "https://sts.cn-north-1.amazonaws.com.cn/", "cn-north-1")]
+    [InlineData("us-gov-east-1", "https://sts.us-gov-west-1.amazonaws.com/", "us-gov-west-1")]
+    public async Task Diagnose_PartitionCallerArn_AsksThePartitionsDefaultSts_SignedForItsRegion(string region, string expectedUri, string signingRegion)
+    {
+        var aws = new FakeAws().Respond(HttpStatusCode.OK, FakeAws.CallerIdentity("arn:aws:iam::123456789012:user/hk"));
+
+        var run = await DiagnoseAsync(aws, AwsEksDiagnostics.PartitionCallerArn, region);
+
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        run.Stdout.TrimEnd().ShouldBe("arn:aws:iam::123456789012:user/hk");
+        aws.Requests.Single().Request.RequestUri.ToString().ShouldBe(expectedUri);
+        FakeAws.Authorization(aws.Requests.Single().Request).ShouldStartWith($"AWS4-HMAC-SHA256 Credential=AKIASTATIC/20261129/{signingRegion}/sts/aws4_request");
+    }
+
+    [Fact]
+    public async Task Diagnose_CallerArn_InAnOptInRegion_AsksThatRegionsSts()
+    {
+        var aws = new FakeAws().Respond(HttpStatusCode.Forbidden, FakeAws.StsError("InvalidClientTokenId", "The security token included in the request is invalid."));
+
+        var run = await DiagnoseAsync(aws, AwsEksDiagnostics.CallerArn, "ap-east-1");
+
+        run.Stderr.TrimEnd().ShouldBe("An error occurred (InvalidClientTokenId) when calling the GetCallerIdentity operation: The security token included in the request is invalid.");
+        aws.Requests.Single().Request.RequestUri.ToString().ShouldBe("https://sts.ap-east-1.amazonaws.com/");
+    }
+
+    [Fact]
+    public async Task Diagnose_PartitionCallerArn_Rejected_PrintsTheAwsCliErrorLine()
+    {
+        var aws = new FakeAws().Respond(HttpStatusCode.Forbidden, FakeAws.StsError("InvalidClientTokenId", "The security token included in the request is invalid."));
+
+        var run = await DiagnoseAsync(aws, AwsEksDiagnostics.PartitionCallerArn, "ap-east-1");
+
+        run.ExitCode.ShouldNotBe(0);
+        run.Stderr.TrimEnd().ShouldBe("An error occurred (InvalidClientTokenId) when calling the GetCallerIdentity operation: The security token included in the request is invalid.");
+    }
+
+    // The role chain is assumed at the same STS, so the whole question goes to the partition.
+    [Fact]
+    public async Task Diagnose_PartitionCallerArn_WithARoleChain_AssumesItAtThePartitionsSts()
+    {
+        var aws = new FakeAws()
+            .Respond(HttpStatusCode.OK, FakeAws.AssumedRole("AssumeRole", "ASIAROLE", "role-secret", "role-session", "arn:aws:sts::123456789012:assumed-role/deployer/squid-deploy"))
+            .Respond(HttpStatusCode.OK, FakeAws.CallerIdentity("arn:aws:sts::123456789012:assumed-role/deployer/squid-deploy"));
+
+        var run = await DiagnoseAsync(aws, AwsEksDiagnostics.PartitionCallerArn, "ap-east-1", "--assume-role-arn=arn:aws:iam::123456789012:role/deployer");
+
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        aws.Requests.Select(r => r.Request.RequestUri.ToString()).ShouldBe(new[] { "https://sts.us-east-1.amazonaws.com/", "https://sts.us-east-1.amazonaws.com/" });
+        FakeAws.Authorization(aws.Requests[1].Request).ShouldStartWith("AWS4-HMAC-SHA256 Credential=ASIAROLE/20261129/us-east-1/sts/aws4_request");
+    }
+
+    // === A temporary key without its session token is refused before anything is signed or sent ===
+
+    [Theory]
+    [InlineData("kube-credential")]
+    [InlineData("kube-diagnose")]
+    public async Task TemporaryKeyWithoutSessionToken_IsRefused_BeforeCallingAws(string command)
+    {
+        var aws = new FakeAws();
+        var env = new Dictionary<string, string> { ["AWS_ACCESS_KEY_ID"] = "ASIAQWERTYUIOP12WXYZ", ["AWS_SECRET_ACCESS_KEY"] = "temp-secret" };
+
+        var run = command == "kube-credential" ? await CredentialAsync(aws, env, EksArgs) : await DiagnoseAsync(aws, AwsEksDiagnostics.CallerArn, "us-east-1", env: env);
+
+        run.ExitCode.ShouldNotBe(0);
+        run.Stdout.ShouldBeEmpty();
+        run.Stderr.ShouldContain("the Access Key ID of the account is a temporary key (ASIA, ****WXYZ), which AWS accepts only with the session token issued with it, and Squid stores no session token.");
+        run.Stderr.ShouldNotContain("temp-secret");
+        run.Stderr.ShouldNotContain("ASIAQWERTYUIOP12WXYZ");
+        aws.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task TemporaryKeyWithItsSessionToken_SignsAsBefore()
+    {
+        var env = new Dictionary<string, string> { ["AWS_ACCESS_KEY_ID"] = "ASIAQWERTYUIOP12WXYZ", ["AWS_SECRET_ACCESS_KEY"] = "temp-secret", ["AWS_SESSION_TOKEN"] = "the-session" };
+
+        var run = await CredentialAsync(new FakeAws(), env, EksArgs);
+
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        JsonDocument.Parse(run.Stdout).RootElement.GetProperty("status").GetProperty("token").GetString().ShouldBe(AwsEksToken.Create(new("ASIAQWERTYUIOP12WXYZ", "temp-secret", "the-session"), "prod", "us-east-1", Now).Token);
     }
 }
