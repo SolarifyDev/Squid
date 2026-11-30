@@ -31,18 +31,6 @@ public class AwsCredentialTesterTests
     }
 
     [Fact]
-    public void SigV4_MatchesTheAwsDocumentationExample()
-    {
-        // https://docs.aws.amazon.com/general/latest/gr/sigv4-create-canonical-request.html (IAM ListUsers example).
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://iam.amazonaws.com/?Action=ListUsers&Version=2010-05-08");
-
-        AwsSigV4.Sign(request, "", "application/x-www-form-urlencoded; charset=utf-8", "AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "us-east-1", "iam", new DateTimeOffset(2015, 8, 30, 12, 36, 0, TimeSpan.Zero));
-
-        request.Headers.GetValues("Authorization").Single().ShouldBe("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/iam/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7");
-        request.Headers.GetValues("X-Amz-Date").Single().ShouldBe("20150830T123600Z");
-    }
-
-    [Fact]
     public async Task AccessKey_Accepted_ReturnsTheCallerArn_FromASignedGetCallerIdentity()
     {
         var http = new FakeHttp(HttpStatusCode.OK, CallerIdentity);

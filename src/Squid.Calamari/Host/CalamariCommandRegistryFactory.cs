@@ -8,7 +8,7 @@ public static class CalamariCommandRegistryFactory
     }
 
     public static IReadOnlyList<ICommandModule> CreateDefaultModules()
-        => [new CoreCommandModule()];
+        => [new CoreCommandModule(), new KubeCredentialCommandModule()];
 
     public static CommandRegistry CreateFromModules(IEnumerable<ICommandModule> modules)
     {
