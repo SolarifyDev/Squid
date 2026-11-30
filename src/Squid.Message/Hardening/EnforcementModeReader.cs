@@ -11,7 +11,7 @@ namespace Squid.Message.Hardening;
 ///   <item><c>off</c> / <c>disabled</c> / <c>0</c> / <c>false</c> → <see cref="EnforcementMode.Off"/></item>
 ///   <item><c>warn</c> / <c>warning</c> → <see cref="EnforcementMode.Warn"/></item>
 ///   <item><c>strict</c> / <c>enforce</c> / <c>1</c> / <c>true</c> → <see cref="EnforcementMode.Strict"/></item>
-///   <item>(unset / blank / unrecognised) → <paramref name="defaultMode"/>
+///   <item>(unset / blank / unrecognised) → <c>defaultMode</c>
 ///         (typically <see cref="EnforcementMode.Warn"/>)</item>
 /// </list>
 ///
