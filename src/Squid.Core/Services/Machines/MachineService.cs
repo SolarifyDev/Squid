@@ -2,11 +2,14 @@ using System.Text.Json;
 using Squid.Core.Halibut;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Core.Services.Events;
 using Squid.Core.Services.Machines.Exceptions;
+using Squid.Core.Services.Machines.Validation;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Enums;
 using Squid.Message.Events.Machine;
 using Squid.Message.Json;
+using Squid.Message.Models.Events;
 using Squid.Message.Models.Deployments.Machine;
 using Squid.Message.Requests.Machines;
 
@@ -28,16 +31,21 @@ public class MachineService : IMachineService
     private readonly IPollingTrustDistributor _trustDistributor;
     private readonly IMachineRuntimeCapabilitiesCache _runtimeCache;
     private readonly Security.IAtRestSecretProtector _protector;
+    private readonly IKubernetesApiTargetValidator _targetValidator;
+    private readonly IDocumentChangeAnnotator _annotator;
 
     // Protector optional: DI supplies the real one so an updated SSH proxy password is re-encrypted at
-    // rest. Without one (tests), the value is stored as-is (pre-feature behaviour).
-    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null)
+    // rest. Without one (tests), the value is stored as-is (pre-feature behaviour). The target validator and
+    // change annotator are optional the same way: without them an edit is neither checked nor described.
+    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null)
     {
         _mapper = mapper;
         _machineDataProvider = machineDataProvider;
         _trustDistributor = trustDistributor;
         _runtimeCache = runtimeCache;
         _protector = protector;
+        _targetValidator = targetValidator;
+        _annotator = annotator;
     }
 
     public async Task<GetMachinesResponse> GetMachinesAsync(GetMachinesRequest request, CancellationToken cancellationToken)
@@ -112,10 +120,17 @@ public class MachineService : IMachineService
         // field was actually set — lets us skip the endpoint-JSON round-trip
         // entirely on rename-only / role-only updates.
         var hasStyleFieldToApply = EnsureCommandFieldsBelongToMachineStyle(machine.Id, style, command);
+        var before = MachineChanges.Capture(machine);
 
         ApplyCommonFields(machine, command);
 
         if (hasStyleFieldToApply) ApplyEndpointUpdate(machine, style, command);
+
+        var changes = MachineChanges.Describe(before, machine, style);
+
+        await ValidateKubernetesApiEndpointAsync(machine, style, changes, cancellationToken).ConfigureAwait(false);
+
+        _annotator?.Annotate(machine, changes);
 
         await _machineDataProvider.UpdateMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -139,6 +154,19 @@ public class MachineService : IMachineService
         if (await _machineDataProvider.ExistsByNameAsync(command.Name, spaceId, ct).ConfigureAwait(false))
             throw new MachineNameConflictException(command.Name, spaceId);
     }
+
+    // Only an edit that changes the connection or the environments is checked, so a target saved before these checks
+    // existed can still be renamed or disabled, even by a form that sends its unchanged settings back.
+    private async Task ValidateKubernetesApiEndpointAsync(Persistence.Entities.Deployments.Machine machine, CommunicationStyle style, IReadOnlyList<DocumentFieldChange> changes, CancellationToken ct)
+    {
+        if (style != CommunicationStyle.KubernetesApi || _targetValidator == null || !MachineChanges.TouchesConnection(changes)) return;
+
+        var endpoint = Deserialise<KubernetesApiEndpointDto>(machine.Endpoint);
+
+        await _targetValidator.ValidateAsync(endpoint, machine.SpaceId, DeserialiseEnvironmentIds(machine.EnvironmentIds), ct).ConfigureAwait(false);
+    }
+
+    private static List<int> DeserialiseEnvironmentIds(string json) => string.IsNullOrWhiteSpace(json) ? new() : JsonSerializer.Deserialize<List<int>>(json) ?? new();
 
     private static void ApplyCommonFields(Persistence.Entities.Deployments.Machine machine, UpdateMachineCommand c)
     {
@@ -200,6 +228,8 @@ public class MachineService : IMachineService
         Check(c.SkipTlsVerification.HasValue, nameof(c.SkipTlsVerification), CommunicationStyle.KubernetesApi);
         Check(c.ProviderType.HasValue, nameof(c.ProviderType), CommunicationStyle.KubernetesApi);
         Check(c.ProviderConfig != null, nameof(c.ProviderConfig), CommunicationStyle.KubernetesApi);
+        Check(c.Proxy != null, nameof(c.Proxy), CommunicationStyle.KubernetesApi);
+        Check(c.UsePodServiceAccount.HasValue, nameof(c.UsePodServiceAccount), CommunicationStyle.KubernetesApi);
 
         Check(c.ReleaseName != null, nameof(c.ReleaseName), CommunicationStyle.KubernetesAgent);
         Check(c.HelmNamespace != null, nameof(c.HelmNamespace), CommunicationStyle.KubernetesAgent);
@@ -251,7 +281,7 @@ public class MachineService : IMachineService
         };
     }
 
-    private static string MergeKubernetesApi(string json, UpdateMachineCommand c)
+    internal static string MergeKubernetesApi(string json, UpdateMachineCommand c)
     {
         var e = Deserialise<KubernetesApiEndpointDto>(json);
         e.ClusterUrl = c.ClusterUrl ?? e.ClusterUrl;
@@ -259,8 +289,27 @@ public class MachineService : IMachineService
         e.SkipTlsVerification = c.SkipTlsVerification?.ToString() ?? e.SkipTlsVerification;
         e.ProviderType = c.ProviderType ?? e.ProviderType;
         e.ProviderConfig = c.ProviderConfig ?? e.ProviderConfig;
+        e.Proxy = MergeKubernetesApiProxy(e.Proxy, c.Proxy);
+        e.UsePodServiceAccount = c.UsePodServiceAccount ?? e.UsePodServiceAccount;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
         return JsonSerializer.Serialize(e);
+    }
+
+    // Like the other fields, a proxy field left null keeps its value; the password also survives an empty string (an
+    // edit form never has it to send back). An empty host removes the proxy.
+    internal static KubernetesApiEndpointProxyConfig MergeKubernetesApiProxy(KubernetesApiEndpointProxyConfig stored, KubernetesApiEndpointProxyConfig sent)
+    {
+        if (sent == null) return stored;
+
+        var merged = new KubernetesApiEndpointProxyConfig
+        {
+            Host = sent.Host ?? stored?.Host,
+            Port = sent.Port ?? stored?.Port,
+            Username = sent.Username ?? stored?.Username,
+            Password = string.IsNullOrEmpty(sent.Password) ? stored?.Password : sent.Password
+        };
+
+        return string.IsNullOrWhiteSpace(merged.Host) ? null : merged;
     }
 
     private static string MergeKubernetesAgent(string json, UpdateMachineCommand c)

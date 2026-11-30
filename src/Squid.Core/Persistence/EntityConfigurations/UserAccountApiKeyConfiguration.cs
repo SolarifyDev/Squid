@@ -15,7 +15,11 @@ public class UserAccountApiKeyConfiguration : IEntityTypeConfiguration<UserAccou
         builder.Property(x => x.ApiKey).HasMaxLength(128).IsRequired();
         builder.Property(x => x.Description).HasMaxLength(256);
         builder.Property(x => x.CreatedDate).IsRequired();
+        builder.Property(x => x.KeyHash).HasMaxLength(64);
+        builder.Property(x => x.KeyHint).HasMaxLength(16);
+        builder.Property(x => x.Kind).HasConversion<short>().IsRequired();
 
         builder.HasIndex(x => x.ApiKey).IsUnique();
+        builder.HasIndex(x => x.KeyHash).IsUnique().HasFilter("key_hash IS NOT NULL");
     }
 }

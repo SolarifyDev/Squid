@@ -467,8 +467,29 @@ public class KubernetesApiIntentRendererTests
         var rendered = await _renderer.RenderAsync(NewRunScriptIntent(), NewContext(), CancellationToken.None);
 
         rendered.ExecutionMode.ShouldBe(ExecutionMode.DirectScript);
-        rendered.ContextPreparationPolicy.ShouldBe(ContextPreparationPolicy.Apply);
+        rendered.ContextPreparationPolicy.ShouldBe(ContextPreparationPolicy.Skip);
         rendered.PayloadKind.ShouldBe(PayloadKind.None);
+    }
+
+    // The renderer owns the kubectl context for the syntaxes it wraps (Skip = already prepared, so the
+    // execution strategy must not wrap again); a syntax it leaves unwrapped keeps Apply.
+    [Theory]
+    [InlineData(ScriptSyntax.Bash, ContextPreparationPolicy.Skip)]
+    [InlineData(ScriptSyntax.PowerShell, ContextPreparationPolicy.Skip)]
+    [InlineData(ScriptSyntax.Python, ContextPreparationPolicy.Apply)]
+    public async Task RenderAsync_EveryIntent_ContextPolicyMatchesWhetherRendererWrapped(ScriptSyntax syntax, ContextPreparationPolicy expected)
+    {
+        SetupBuilder(returnValue: "wrapped");
+
+        var intents = new ExecutionIntent[] { NewRunScriptIntent(syntax: syntax), NewKubernetesApplyIntent() with { Syntax = syntax }, NewHelmUpgradeIntent(syntax: syntax), NewKustomizeIntent(syntax: syntax) };
+
+        foreach (var intent in intents)
+        {
+            var rendered = await _renderer.RenderAsync(intent, NewContext(), CancellationToken.None);
+
+            rendered.ContextPreparationPolicy.ShouldBe(expected, intent.GetType().Name);
+            (rendered.ScriptBody == "wrapped").ShouldBe(expected == ContextPreparationPolicy.Skip, intent.GetType().Name);
+        }
     }
 
     // ========== RunScriptIntent: native rendering ==========
@@ -971,7 +992,7 @@ public class KubernetesApiIntentRendererTests
         var rendered = await _renderer.RenderAsync(NewKubernetesApplyIntent(), NewContext(), CancellationToken.None);
 
         rendered.ExecutionMode.ShouldBe(ExecutionMode.DirectScript);
-        rendered.ContextPreparationPolicy.ShouldBe(ContextPreparationPolicy.Apply);
+        rendered.ContextPreparationPolicy.ShouldBe(ContextPreparationPolicy.Skip);
         rendered.PayloadKind.ShouldBe(PayloadKind.None);
     }
 

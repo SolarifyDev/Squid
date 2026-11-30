@@ -1,0 +1,248 @@
+### sp Context
+exit=0
+az login --service-principal -u client-id -p client-secret --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file /tmp/kubectl-config-X --overwrite-existing
+kubelogin convert-kubeconfig -l azurecli --kubeconfig /tmp/kubectl-config-X
+kubectl config set-context --current --namespace=default
+kubectl get --raw /api
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+{"kind":"APIVersions"}
+--stderr--
+
+### sp Setup
+exit=0
+az login --service-principal -u client-id -p client-secret --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file <work>/kubectl-config-X --overwrite-existing
+kubelogin convert-kubeconfig -l azurecli --kubeconfig <work>/kubectl-config-X
+kubectl config set-context --current --namespace=default
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+SQUID_AZURE_CONFIG_DIR=<work>/azure-cli-X
+--stderr--
+
+### sp-local Context
+exit=0
+az login --service-principal -u client-id -p client-secret --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file /tmp/kubectl-config-X --overwrite-existing
+kubectl config set-context --current --namespace=default
+kubectl get --raw /api
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+{"kind":"APIVersions"}
+--stderr--
+
+### sp-local Setup
+exit=0
+az login --service-principal -u client-id -p client-secret --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file <work>/kubectl-config-X --overwrite-existing
+kubectl config set-context --current --namespace=default
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+SQUID_AZURE_CONFIG_DIR=<work>/azure-cli-X
+--stderr--
+
+### sp-admin Context
+exit=0
+az login --service-principal -u client-id -p client-secret --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file /tmp/kubectl-config-X --overwrite-existing --admin
+kubectl config set-context --current --namespace=default
+kubectl get --raw /api
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+{"kind":"APIVersions"}
+--stderr--
+
+### sp-admin Setup
+exit=0
+az login --service-principal -u client-id -p client-secret --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file <work>/kubectl-config-X --overwrite-existing --admin
+kubectl config set-context --current --namespace=default
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+SQUID_AZURE_CONFIG_DIR=<work>/azure-cli-X
+--stderr--
+
+### sp-noaz Context
+exit=1
+
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+--stderr--
+ERROR: Cannot connect to Kubernetes target 'prod-eks': the Azure CLI (az) is not installed on the Squid server, and account 'ops' (id 5, AzureServicePrincipal) needs it to sign in to Azure. Install the Azure CLI on the server.
+
+### sp-noaz Setup
+exit=1
+
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+--stderr--
+ERROR: Cannot connect to Kubernetes target 'prod-eks': the Azure CLI (az) is not installed on the Squid server, and account 'ops' (id 5, AzureServicePrincipal) needs it to sign in to Azure. Install the Azure CLI on the server.
+
+### sp-nokubelogin Context
+exit=1
+az login --service-principal -u client-id -p client-secret --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file /tmp/kubectl-config-X --overwrite-existing
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+--stderr--
+ERROR: Cannot connect to Kubernetes target 'prod-eks': AKS cluster 'aks' signs in with Microsoft Entra ID, which needs kubelogin, but kubelogin is not installed on the Squid server. Install kubelogin on the server, or enable 'Use admin credentials' on the target if the cluster allows local accounts.
+
+### sp-nokubelogin Setup
+exit=1
+az login --service-principal -u client-id -p client-secret --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file <work>/kubectl-config-X --overwrite-existing
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureServicePrincipal
+  Credentials: account 'ops' (id 5, AzureServicePrincipal)
+  Namespace:   default
+--stderr--
+ERROR: Cannot connect to Kubernetes target 'prod-eks': AKS cluster 'aks' signs in with Microsoft Entra ID, which needs kubelogin, but kubelogin is not installed on the Squid server. Install kubelogin on the server, or enable 'Use admin credentials' on the target if the cluster allows local accounts.
+
+### oidc Context
+exit=0
+az login --service-principal --federated-token federated-jwt -u client-id --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file /tmp/kubectl-config-X --overwrite-existing
+kubelogin convert-kubeconfig -l azurecli --kubeconfig /tmp/kubectl-config-X
+kubectl config set-context --current --namespace=default
+kubectl get --raw /api
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureOidc
+  Credentials: account 'ops' (id 5, AzureOidc)
+  Namespace:   default
+{"kind":"APIVersions"}
+--stderr--
+
+### oidc Setup
+exit=0
+az login --service-principal --federated-token federated-jwt -u client-id --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file <work>/kubectl-config-X --overwrite-existing
+kubelogin convert-kubeconfig -l azurecli --kubeconfig <work>/kubectl-config-X
+kubectl config set-context --current --namespace=default
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureOidc
+  Credentials: account 'ops' (id 5, AzureOidc)
+  Namespace:   default
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+SQUID_AZURE_CONFIG_DIR=<work>/azure-cli-X
+--stderr--
+
+### oidc-local Context
+exit=0
+az login --service-principal --federated-token federated-jwt -u client-id --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file /tmp/kubectl-config-X --overwrite-existing
+kubectl config set-context --current --namespace=default
+kubectl get --raw /api
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureOidc
+  Credentials: account 'ops' (id 5, AzureOidc)
+  Namespace:   default
+{"kind":"APIVersions"}
+--stderr--
+
+### oidc-local Setup
+exit=0
+az login --service-principal --federated-token federated-jwt -u client-id --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file <work>/kubectl-config-X --overwrite-existing
+kubectl config set-context --current --namespace=default
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureOidc
+  Credentials: account 'ops' (id 5, AzureOidc)
+  Namespace:   default
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+SQUID_AZURE_CONFIG_DIR=<work>/azure-cli-X
+--stderr--
+
+### oidc-admin Context
+exit=0
+az login --service-principal --federated-token federated-jwt -u client-id --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file /tmp/kubectl-config-X --overwrite-existing --admin
+kubectl config set-context --current --namespace=default
+kubectl get --raw /api
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureOidc
+  Credentials: account 'ops' (id 5, AzureOidc)
+  Namespace:   default
+{"kind":"APIVersions"}
+--stderr--
+
+### oidc-admin Setup
+exit=0
+az login --service-principal --federated-token federated-jwt -u client-id --tenant tenant-id
+az account set --subscription sub-id
+az aks get-credentials --resource-group rg --name aks --file <work>/kubectl-config-X --overwrite-existing --admin
+kubectl config set-context --current --namespace=default
+--stdout--
+Connecting to Kubernetes target 'prod-eks'
+  Cluster URL: (provided by the cloud provider)
+  Auth method: AzureOidc
+  Credentials: account 'ops' (id 5, AzureOidc)
+  Namespace:   default
+SQUID_KUBECONFIG=<work>/kubectl-config-X
+SQUID_AZURE_CONFIG_DIR=<work>/azure-cli-X
+--stderr--
+

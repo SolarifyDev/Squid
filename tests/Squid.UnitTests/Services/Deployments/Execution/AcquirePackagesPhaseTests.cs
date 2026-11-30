@@ -102,6 +102,60 @@ public class AcquirePackagesPhaseTests : IDisposable
     private static PackageAcquisitionResult MakeResult(string packageId, string version, int size = 1024)
         => new($"/tmp/{packageId}.{version}.nupkg", packageId, version, size, "abc123hash");
 
+    // === resume ===
+
+    private void AcquireReturnsResults()
+    {
+        _feedProviderMock.Setup(f => f.GetExternalFeedsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([MakeFeed(1)]);
+        _acquisitionMock.Setup(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ExternalFeed _, string id, string version, int _, CancellationToken _) => MakeResult(id, version));
+    }
+
+    [Fact]
+    public async Task Resume_PastACompletedAcquisitionBatch_AcquiresThePackagesAgain_SoLaterStepsGetThem()
+    {
+        AcquireReturnsResults();
+        _ctx.SelectedPackages = MakePackages((1, "Acme.Web", "1.0.0"), (1, "Acme.Api", "2.0.0"));
+        _ctx.Steps = [MakeAcquirePackagesStep()];
+        _ctx.ResumeFromBatchIndex = 0;
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        _ctx.AcquiredPackages.Keys.OrderBy(k => k).ShouldBe(["Acme.Api", "Acme.Web"]);
+        _acquisitionMock.Verify(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), It.IsAny<string>(), It.IsAny<string>(), 1, It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task Resume_PastTwoCompletedAcquisitionBatches_AcquiresOnlyOnce()
+    {
+        AcquireReturnsResults();
+        _ctx.SelectedPackages = MakePackages((1, "Acme.Web", "1.0.0"));
+
+        var second = MakeAcquirePackagesStep();
+        second.Id = 998;
+        second.StepOrder = 2;
+
+        _ctx.Steps = [MakeAcquirePackagesStep(), second];
+        _ctx.ResumeFromBatchIndex = 1;
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        _acquisitionMock.Verify(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), "Acme.Web", "1.0.0", It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Resume_PastABatchWithoutAcquisition_AcquiresNothing()
+    {
+        AcquireReturnsResults();
+        _ctx.SelectedPackages = MakePackages((1, "Acme.Web", "1.0.0"));
+        _ctx.Steps = [new DeploymentStepDto { Id = 5, StepOrder = 1, Name = "Disabled", StepType = "Action", Condition = "Success", StartTrigger = "Start", IsDisabled = true }];
+        _ctx.ResumeFromBatchIndex = 0;
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        _acquisitionMock.Verify(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // === P0: FeedId validation ===
 
     [Fact]

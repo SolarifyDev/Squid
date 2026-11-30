@@ -21,6 +21,9 @@ public sealed record RecordEventRequest
     public int? MachineId { get; init; }
     public int? ServerTaskId { get; init; }
 
+    /// <summary>The audited document's own id (document Created/Modified/Deleted events); paired with the document type in the references.</summary>
+    public int? DocumentId { get; init; }
+
     /// <summary>Structured message arguments; serialized to the jsonb references column by the service.</summary>
     public object? References { get; init; }
 }

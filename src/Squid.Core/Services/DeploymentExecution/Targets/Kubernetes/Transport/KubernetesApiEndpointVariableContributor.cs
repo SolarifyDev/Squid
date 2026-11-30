@@ -40,7 +40,7 @@ public class KubernetesApiEndpointVariableContributor : IEndpointVariableContrib
         if (endpoint == null) return new List<VariableDto>();
 
         var accountData = context.GetAccountData();
-        var accountTypeStr = accountData?.AuthenticationAccountType.ToString() ?? "Token";
+        var accountTypeStr = KubernetesApiAuthentication.ResolveMethod(endpoint, context);
 
         var vars = new List<VariableDto>
         {

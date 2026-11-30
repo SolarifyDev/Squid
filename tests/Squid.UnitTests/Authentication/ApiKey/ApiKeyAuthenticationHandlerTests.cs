@@ -1,130 +1,145 @@
+using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Threading;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using Shouldly;
 using Squid.Api.Authentication.ApiKey;
-using Squid.Core.Services.Account;
-using Squid.Core.Services.Caching;
+using Squid.Core.Services.Account.ApiKeys;
+using Squid.Message.Constants;
+using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
 using Xunit;
 
 namespace Squid.UnitTests.Authentication.ApiKey;
 
 /// <summary>
-/// P1-D.5 (Phase-7): pins the contract that an API-key cache hit MUST
-/// re-check <see cref="UserAccountDto.IsDisabled"/> before authenticating.
-///
-/// <para><b>The bug</b>: pre-fix the handler trusted any cache hit
-/// (1-hour TTL). If a user got disabled out-of-band — direct SQL UPDATE,
-/// non-`UpdateUserStatusAsync` mutation path, password reset that didn't
-/// invalidate, etc. — their stale cached entry kept authenticating new
-/// requests for up to an hour. Fail-open security staleness window.</para>
-///
-/// <para><b>Fix</b>: add an <c>IsDisabled</c> guard at cache-hit time. If
-/// the cached UserAccountDto says <c>IsDisabled = true</c>, the handler
-/// returns <c>NoResult</c> AND invalidates the cache entry so the next
-/// request re-fetches fresh.</para>
+/// The handler only reads the <c>X-API-KEY</c> header, turns the key identity that <see cref="IApiKeyAuthenticationService"/> resolves into a
+/// principal, and says on the challenge why a presented key was rejected. The cache, disabled-owner, expiry and last-used rules live in that
+/// service and are pinned by <c>ApiKeyAuthenticationServiceTests</c>.
 /// </summary>
 public sealed class ApiKeyAuthenticationHandlerTests
 {
+    private static readonly ApiKeyIdentityDto Alice = new() { KeyId = 31, KeyHint = "API-H0G4", User = new UserAccountDto { Id = 7, UserName = "alice" } };
+
     [Fact]
-    public async Task Authenticate_CacheHit_ActiveUser_Succeeds()
+    public async Task Authenticate_ResolvedKey_Succeeds_WithOwnerAndKeyIdClaims()
     {
-        // Sanity: existing happy path still works.
-        var (handler, accountService, cacheManager) = MakeHandler(
-            cachedUser: new UserAccountDto { Id = 7, UserName = "alice", IsDisabled = false });
+        var (handler, _) = MakeHandler(Authenticated(Alice));
 
         await handler.InitializeAsync(NewScheme(), NewHttpContextWithApiKey("real-key"));
         var result = await handler.AuthenticateAsync();
 
         result.Succeeded.ShouldBeTrue();
         result.Principal.Identity.IsAuthenticated.ShouldBeTrue();
+        result.Principal.Identity.AuthenticationType.ShouldBe(AuthenticationSchemeConstants.ApiKeyAuthenticationScheme);
+        result.Principal.FindFirstValue(ClaimTypes.NameIdentifier).ShouldBe("7");
+        result.Principal.FindFirstValue(ClaimTypes.Name).ShouldBe("alice");
+        result.Principal.FindFirstValue(SquidClaimTypes.ApiKeyId).ShouldBe("31");
     }
 
     [Fact]
-    public async Task Authenticate_CacheHit_DisabledUser_ReturnsNoResult()
+    public async Task Authenticate_PassesThePresentedKeyToTheService()
     {
-        // The actual D.5 regression: cached `IsDisabled = true` must NOT
-        // authenticate, regardless of TTL.
-        var (handler, _, _) = MakeHandler(
-            cachedUser: new UserAccountDto { Id = 7, UserName = "alice-disabled", IsDisabled = true });
-
-        await handler.InitializeAsync(NewScheme(), NewHttpContextWithApiKey("real-key"));
-        var result = await handler.AuthenticateAsync();
-
-        result.Succeeded.ShouldBeFalse(
-            customMessage:
-                "P1-D.5 — disabled user must not authenticate even on cache hit. " +
-                "Pre-fix the 1-hour TTL kept disabled accounts authenticated until cache expiry.");
-        result.None.ShouldBeTrue();
-    }
-
-    [Fact]
-    public async Task Authenticate_CacheHit_DisabledUser_InvalidatesCacheEntry()
-    {
-        // Stronger contract: detecting a disabled user on cache-hit must
-        // also INVALIDATE the cache so subsequent requests re-fetch
-        // (and pick up any further changes — e.g. user re-enabled,
-        // user actually deleted) instead of repeatedly hitting the same
-        // stale entry until TTL.
-        var (handler, _, cacheManager) = MakeHandler(
-            cachedUser: new UserAccountDto { Id = 7, UserName = "alice-disabled", IsDisabled = true });
+        var (handler, apiKeys) = MakeHandler(Authenticated(Alice));
 
         await handler.InitializeAsync(NewScheme(), NewHttpContextWithApiKey("real-key"));
         await handler.AuthenticateAsync();
 
-        cacheManager.Verify(
-            c => c.RemoveAsync(
-                It.Is<string>(k => k.Contains("apikey") && k.Contains("real-key")),
-                It.IsAny<ICachingSetting>(),
-                It.IsAny<CancellationToken>()),
-            Times.AtLeastOnce,
-            failMessage: "stale-disabled cache entry must be invalidated so the next request re-fetches.");
+        apiKeys.Verify(s => s.AuthenticateKeyAsync("real-key", It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Fact]
-    public async Task Authenticate_NoApiKey_NoResult()
+    [Theory]
+    [InlineData(ApiKeyAuthenticationOutcome.Expired)]
+    [InlineData(ApiKeyAuthenticationOutcome.Rejected)]
+    public async Task Authenticate_RejectedKey_FailsWithTheOutcome(ApiKeyAuthenticationOutcome outcome)
     {
-        var (handler, _, _) = MakeHandler(cachedUser: null);
+        var (handler, _) = MakeHandler(new ApiKeyAuthenticationResultDto { Outcome = outcome });
 
-        await handler.InitializeAsync(NewScheme(), NewHttpContextWithoutApiKey());
+        await handler.InitializeAsync(NewScheme(), NewHttpContextWithApiKey("real-key"));
+        var result = await handler.AuthenticateAsync();
+
+        result.Succeeded.ShouldBeFalse();
+        result.None.ShouldBeFalse();
+        result.Failure.ShouldBeOfType<ApiKeyRejectedException>().Outcome.ShouldBe(outcome);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task Authenticate_NoApiKey_NoResult(string header)
+    {
+        var (handler, apiKeys) = MakeHandler(Authenticated(Alice));
+
+        await handler.InitializeAsync(NewScheme(), header == null ? new DefaultHttpContext() : NewHttpContextWithApiKey(header));
         var result = await handler.AuthenticateAsync();
 
         result.None.ShouldBeTrue();
+        apiKeys.Verify(s => s.AuthenticateKeyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(ApiKeyAuthenticationOutcome.Expired, "ApiKey error=\"invalid_token\", error_description=\"The API key has expired\"")]
+    [InlineData(ApiKeyAuthenticationOutcome.Rejected, "ApiKey error=\"invalid_token\", error_description=\"The API key is not valid\"")]
+    public async Task Challenge_RejectedKey_SaysWhyInWwwAuthenticate(ApiKeyAuthenticationOutcome outcome, string expectedHeader)
+    {
+        var (handler, _) = MakeHandler(new ApiKeyAuthenticationResultDto { Outcome = outcome });
+        var context = NewHttpContextWithApiKey("real-key");
+
+        await handler.InitializeAsync(NewScheme(), context);
+        await handler.AuthenticateAsync();
+        await handler.ChallengeAsync(new AuthenticationProperties());
+
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
+        context.Response.Headers[HeaderNames.WWWAuthenticate].ToString().ShouldBe(expectedHeader);
+    }
+
+    [Fact]
+    public async Task Challenge_NoApiKey_AddsNoHeader()
+    {
+        var (handler, _) = MakeHandler(Authenticated(Alice));
+        var context = new DefaultHttpContext();
+
+        await handler.InitializeAsync(NewScheme(), context);
+        await handler.ChallengeAsync(new AuthenticationProperties());
+
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
+        context.Response.Headers.ContainsKey(HeaderNames.WWWAuthenticate).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Challenge_ServiceFailure_AddsNoHeader()
+    {
+        // An unexpected failure (cache or database down) must not surface its message to the caller.
+        var (handler, apiKeys) = MakeHandler(Authenticated(Alice));
+        apiKeys.Setup(s => s.AuthenticateKeyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("redis down at 10.0.0.5"));
+        var context = NewHttpContextWithApiKey("real-key");
+
+        await handler.InitializeAsync(NewScheme(), context);
+        await handler.ChallengeAsync(new AuthenticationProperties());
+
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
+        context.Response.Headers.ContainsKey(HeaderNames.WWWAuthenticate).ShouldBeFalse();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static (ApiKeyAuthenticationHandler Handler, Mock<IAccountService> AccountService, Mock<ICacheManager> CacheManager) MakeHandler(UserAccountDto cachedUser)
+    private static ApiKeyAuthenticationResultDto Authenticated(ApiKeyIdentityDto identity) => new() { Outcome = ApiKeyAuthenticationOutcome.Authenticated, Identity = identity };
+
+    private static (ApiKeyAuthenticationHandler Handler, Mock<IApiKeyAuthenticationService> ApiKeys) MakeHandler(ApiKeyAuthenticationResultDto result)
     {
         var optionsMonitor = new Mock<IOptionsMonitor<ApiKeyAuthenticationOptions>>();
         optionsMonitor.Setup(o => o.Get(It.IsAny<string>())).Returns(new ApiKeyAuthenticationOptions());
 
-        var accountService = new Mock<IAccountService>();
-        accountService.Setup(s => s.GetByApiKeyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(cachedUser);
+        var apiKeys = new Mock<IApiKeyAuthenticationService>();
+        apiKeys.Setup(s => s.AuthenticateKeyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
 
-        var cacheManager = new Mock<ICacheManager>();
-        // The handler calls `c.GetOrAddAsync(key, async _ => ..., setting, ct)`
-        // — that's the Func<string, Task<T>> overload in ICacheManager.
-        cacheManager.Setup(c => c.GetOrAddAsync(
-                It.IsAny<string>(),
-                It.IsAny<Func<string, Task<UserAccountDto>>>(),
-                It.IsAny<ICachingSetting>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(cachedUser);
+        var handler = new ApiKeyAuthenticationHandler(optionsMonitor.Object, new NullLoggerFactory(), UrlEncoder.Default, apiKeys.Object);
 
-        var handler = new ApiKeyAuthenticationHandler(
-            optionsMonitor.Object,
-            new NullLoggerFactory(),
-            UrlEncoder.Default,
-            accountService.Object,
-            cacheManager.Object);
-
-        return (handler, accountService, cacheManager);
+        return (handler, apiKeys);
     }
 
     private static AuthenticationScheme NewScheme()
@@ -135,10 +150,5 @@ public sealed class ApiKeyAuthenticationHandlerTests
         var ctx = new DefaultHttpContext();
         ctx.Request.Headers["X-API-KEY"] = apiKey;
         return ctx;
-    }
-
-    private static HttpContext NewHttpContextWithoutApiKey()
-    {
-        return new DefaultHttpContext();
     }
 }

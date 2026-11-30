@@ -93,7 +93,7 @@ public sealed class LinuxLifecycleContext : IDisposable
     /// only (skips apt + yum probes which would slow tests + introduce
     /// host-config sensitivity).
     /// </summary>
-    public string RenderProductionScriptForVersion(string targetVersion)
+    public string RenderProductionScriptForVersion(string targetVersion, int healthcheckRetries = 10)
     {
         // Load production .sh template directly + substitute all placeholders
         // manually. Mirrors what Windows
@@ -145,7 +145,7 @@ public sealed class LinuxLifecycleContext : IDisposable
             // safe-margin balance: well under production's 90s default,
             // generous enough for any reasonable python3 startup variance.
             // J.L.E.7 first Linux runner pass with retries=1 timed out.
-            .Replace("{{HEALTHCHECK_RETRIES}}", "10", StringComparison.Ordinal)
+            .Replace("{{HEALTHCHECK_RETRIES}}", healthcheckRetries.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("{{INSTALL_METHODS}}", installMethodsBlock, StringComparison.Ordinal);
     }
 
@@ -188,7 +188,7 @@ public sealed class LinuxLifecycleContext : IDisposable
     ///         to prove the swap actually landed.</item>
     /// </list>
     /// </summary>
-    public byte[] BuildV2BundleTarGz(string targetVersion, bool failHealthz = false, bool omitSquidTentacleBinary = false)
+    public byte[] BuildV2BundleTarGz(string targetVersion, bool failHealthz = false, bool omitSquidTentacleBinary = false, bool crashOnStart = false)
     {
         var serviceScriptBytes = File.ReadAllBytes(TestServiceScript);
 
@@ -218,6 +218,21 @@ public sealed class LinuxLifecycleContext : IDisposable
 
             script = script.Replace(healthyResponse, unhealthyResponse, StringComparison.Ordinal);
             serviceScriptBytes = Encoding.UTF8.GetBytes(script);
+        }
+
+        // Crash-on-start: the service exits 1 immediately after the `version` / `help` fast-paths (so the
+        // upgrade's post-restart version probe still works), before spawning the healthz responder. With the
+        // production restart policy systemd restarts it until StartLimitBurst refuses further starts - the
+        // exact state that made the rollback's plain `systemctl start` fail. Mirrors Windows' `crashOnStart`.
+        if (crashOnStart)
+        {
+            var script = Encoding.UTF8.GetString(serviceScriptBytes);
+            const string sentinel = "HEALTHZ_PID=\"\"\n";
+
+            if (!script.Contains(sentinel))
+                throw new InvalidOperationException($"Cannot inject crashOnStart mutation: test service script does not contain expected sentinel '{sentinel}'.");
+
+            serviceScriptBytes = Encoding.UTF8.GetBytes(script.Replace(sentinel, "exit 1\n" + sentinel, StringComparison.Ordinal));
         }
 
         // version.txt content is the FULL target version (NOT stripped)

@@ -14,8 +14,7 @@ namespace Squid.Message.Commands.Machine;
 /// <c>MachineEndpointUpdateNotApplicableException</c> (HTTP 400) rather
 /// than silently corrupting the endpoint JSON — a bug that persisted
 /// through 5 rounds of audit on the upgrade module because the update
-/// path had not been systematically scanned. See
-/// <c>docs/tentacle-self-upgrade-design.md</c> §6 R6 audit.</para>
+/// path had not been systematically scanned.</para>
 ///
 /// <para>Common fields apply to every style: Name, IsDisabled, Roles,
 /// EnvironmentIds, MachinePolicyId. Style-specific fields only apply
@@ -52,6 +51,15 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
     public KubernetesApiEndpointProviderType? ProviderType { get; set; }
 
     public string ProviderConfig { get; set; }
+
+    /// <summary>
+    /// The HTTP proxy kubectl reaches the cluster through. Fields left null keep their stored value, and a password
+    /// left null or empty keeps the stored password; an empty <c>Host</c> removes the proxy.
+    /// </summary>
+    public KubernetesApiEndpointProxyConfig Proxy { get; set; }
+
+    /// <summary>Authenticate with the service account of the pod Squid runs in, instead of an account. Null keeps the stored value.</summary>
+    public bool? UsePodServiceAccount { get; set; }
 
     // ── KubernetesAgent endpoint ────────────────────────────────────────
     // (SubscriptionId + Thumbprint are shared with TentaclePolling; Namespace shared above)

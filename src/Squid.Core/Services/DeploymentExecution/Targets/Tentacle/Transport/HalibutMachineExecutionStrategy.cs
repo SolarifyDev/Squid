@@ -48,6 +48,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     private readonly RpcRetryHandler _rpcRetry;
     private readonly IScriptDispatcherSelector _dispatcherSelector;
     private readonly IMachineCapabilitiesRefresher _capabilitiesRefresher;
+    private readonly TimeProvider _time;
     private readonly TimeSpan _defaultScriptTimeout;
 
     public HalibutMachineExecutionStrategy(
@@ -60,13 +61,15 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         IInFlightScriptStore inFlightStore = null,
         RpcRetryHandler rpcRetry = null,
         IScriptDispatcherSelector dispatcherSelector = null,
-        IMachineCapabilitiesRefresher capabilitiesRefresher = null)
+        IMachineCapabilitiesRefresher capabilitiesRefresher = null,
+        TimeProvider time = null)
     {
         _payloadBuilder = payloadBuilder;
         _observer = observer;
         _breakerRegistry = breakerRegistry;
         _inFlightStore = inFlightStore;
         _capabilitiesRefresher = capabilitiesRefresher;
+        _time = time;
         _rpcRetry = rpcRetry ?? new RpcRetryHandler(halibutSetting.RpcRetry);
 
         // Composed without a selector (tests, V1-only wiring): V1 is the only dispatcher, which is also what
@@ -213,7 +216,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         };
 
         var dispatcher = _dispatcherSelector.ForMachine(request.Machine.Id);
-        var context = new ScriptSessionContext(_rpcRetry, spec.Timeout, ct, _observer);
+        var context = new ScriptSessionContext(_rpcRetry, spec.Timeout, ct, _observer, new CancelDowngradeFallback(_dispatcherSelector, _capabilitiesRefresher, HalibutInFlightScriptCanceller.DefaultCancelGrace, _time));
         var session = dispatcher.Open(endpoint, context);
         var start = session.PrepareStart(spec);
 
@@ -326,17 +329,11 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
     /// <summary>A V2 call that failed in a way a V1-only agent would also produce: a transport blip, or the service/method being absent.</summary>
     private static bool IsPossibleProtocolMismatch(IScriptAgentSession session, Exception ex)
-        => session.Version == ScriptProtocolVersion.V2 && (TransientFailureClassifier.IsTransient(ex) || TransientFailureClassifier.IsServiceMissing(ex));
+        => ProtocolDowngrade.IsPossibleMismatch(session.Version, ex);
 
     /// <summary>True only when the agent ANSWERED a capabilities call and no longer lists V2; an unanswered call proves nothing.</summary>
-    private async Task<bool> AgentWithdrewV2Async(DispatchContext dispatch, CancellationToken ct)
-    {
-        if (_capabilitiesRefresher == null) return false;
-
-        var capabilities = await _capabilitiesRefresher.RefreshFromAgentAsync(dispatch.Request.Machine.Id, dispatch.Endpoint, ct).ConfigureAwait(false);
-
-        return capabilities != null && !capabilities.SupportsScriptServiceV2;
-    }
+    private Task<bool> AgentWithdrewV2Async(DispatchContext dispatch, CancellationToken ct)
+        => ProtocolDowngrade.AgentWithdrewV2Async(_capabilitiesRefresher, dispatch.Request.Machine.Id, dispatch.Endpoint, ct);
 
     private DispatchContext SwitchToV1(DispatchContext dispatch)
     {

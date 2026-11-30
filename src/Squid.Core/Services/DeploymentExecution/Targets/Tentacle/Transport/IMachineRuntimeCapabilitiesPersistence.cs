@@ -34,7 +34,8 @@ public interface IMachineRuntimeCapabilitiesPersistence
     /// tracking, no concurrent-write race with concurrent <c>UpdateMachineAsync</c>
     /// calls.
     /// </summary>
-    Task SaveAsync(int machineId, MachineRuntimeCapabilities capabilities, CancellationToken ct);
+    /// <returns>The exact <c>runtime_capabilities_updated_at</c> value written, so the caller can stamp its in-memory copy with the timestamp other pods will compare against; <see cref="MachineRuntimeCapabilitiesPersistence.NotStored"/> when no row was written.</returns>
+    Task<DateTimeOffset> SaveAsync(int machineId, MachineRuntimeCapabilities capabilities, CancellationToken ct);
 
     /// <summary>
     /// Load every machine row with non-NULL <c>runtime_capabilities_json</c> for
@@ -69,6 +70,9 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
 {
     private readonly IRepository _repository;
 
+    /// <summary>The stamp of capabilities that were not written: older than any stored row, so a copy carrying it never outranks what another pod stored.</summary>
+    public static readonly DateTimeOffset NotStored = DateTimeOffset.MinValue;
+
     /// <summary>
     /// Stable JSON serialisation contract — property names are written
     /// camelCase to match the existing API conventions, no enum-as-string
@@ -93,7 +97,7 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
         _dbGate = dbGate ?? new ScopedDbGate();
     }
 
-    public async Task SaveAsync(int machineId, MachineRuntimeCapabilities capabilities, CancellationToken ct)
+    public async Task<DateTimeOffset> SaveAsync(int machineId, MachineRuntimeCapabilities capabilities, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(capabilities);
 
@@ -109,13 +113,20 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
             InstalledRoles = capabilities.InstalledRoles
         }, SerializerOptions);
 
-        var now = DateTimeOffset.UtcNow;
+        return await _dbGate.RunAsync(() => StampAsync(machineId, json, ct), ct).ConfigureAwait(false);
+    }
 
-        await _dbGate.RunAsync(() => _repository.ExecuteUpdateAsync<Machine>(
-            m => m.Id == machineId,
-            s => s.SetProperty(m => m.RuntimeCapabilitiesJson, json)
-                  .SetProperty(m => m.RuntimeCapabilitiesUpdatedAt, (DateTimeOffset?)now),
-            ct), ct).ConfigureAwait(false);
+    // Every writer stamps the row with the DATABASE clock (never a pod's), and never at or before the stamp the row already holds,
+    // so a pod whose clock runs ahead cannot hide a later write from the pod that compares timestamps. RETURNING hands back
+    // exactly the stored value, so the recorder's cache carries the row's own stamp.
+    private const string StampSql = "UPDATE machine SET runtime_capabilities_json = {0}::jsonb, runtime_capabilities_updated_at = GREATEST(now(), COALESCE(runtime_capabilities_updated_at, now()) + interval '1 microsecond') WHERE id = {1} RETURNING runtime_capabilities_updated_at AS \"Value\"";
+
+    private async Task<DateTimeOffset> StampAsync(int machineId, string json, CancellationToken ct)
+    {
+        var stamps = await _repository.Database.SqlQueryRaw<DateTimeOffset>(StampSql, json, machineId).ToListAsync(ct).ConfigureAwait(false);
+
+        // No such machine: nothing was written, so there is no row stamp to carry (same no-op the previous update had).
+        return stamps.Count == 0 ? NotStored : stamps[0];
     }
 
     public async Task<IReadOnlyList<(int MachineId, MachineRuntimeCapabilities Capabilities)>> LoadAllAsync(CancellationToken ct)
@@ -159,11 +170,7 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
         // Drop the JSON but stamp the time: the NEXT health check becomes the source of truth, and a
         // pod holding an older entry sees a newer timestamp with no JSON and evicts it too. Rows that
         // were NULL/NULL before this change keep meaning "never probed".
-        return _dbGate.RunAsync(() => _repository.ExecuteUpdateAsync<Machine>(
-            m => m.Id == machineId,
-            s => s.SetProperty(m => m.RuntimeCapabilitiesJson, (string)null)
-                  .SetProperty(m => m.RuntimeCapabilitiesUpdatedAt, (DateTimeOffset?)DateTimeOffset.UtcNow),
-            ct), ct);
+        return _dbGate.RunAsync(() => StampAsync(machineId, null, ct), ct);
     }
 
     public async Task<PersistedCapabilitiesSnapshot> LoadIfNewerAsync(int machineId, DateTimeOffset? than, CancellationToken ct)

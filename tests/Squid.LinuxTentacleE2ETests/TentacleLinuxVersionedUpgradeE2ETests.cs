@@ -135,6 +135,57 @@ public sealed class TentacleLinuxVersionedUpgradeE2ETests
     }
 
     // ========================================================================
+    // Crash-on-start upgrade under the PRODUCTION restart policy. During the
+    // health window systemd restarts the crashing V2 binary until
+    // StartLimitBurst=3 / 120s refuses further starts (start-limit-hit). The
+    // rollback's `systemctl start` is then refused until `reset-failed` clears
+    // the counter; before the fix `set -e` killed the script here, leaving
+    // last-upgrade.json at ROLLING_BACK and the agent down.
+    // Tier: High - real systemd unit (Restart=on-failure, RestartSec=10,
+    // StartLimit*), real production .sh. ~90s wall clock (60s health window).
+    // ========================================================================
+
+    [Fact]
+    public void Versioned_CrashOnStart_StartLimitHit_RollbackStillRestoresV1()
+    {
+        if (!LinuxLifecycleContext.IsAvailable) return;
+
+        using var ctx = new LinuxLifecycleContext();
+
+        ctx.Fixture.UseProductionRestartPolicy = true;
+        ctx.Fixture.InstallVersionedAndStart(
+            ctx.TestServiceScript,
+            initialVersion: V1,
+            startTimeout: TimeSpan.FromSeconds(15),
+            extraEnvironment: new Dictionary<string, string> { ["SQUID_TEST_SERVICE_HEALTHZ"] = "1" });
+
+        WaitForFileContent(ctx.Fixture.VersionedMarkerPath(V1), V1, TimeSpan.FromSeconds(15)).ShouldBeTrue("v1 must be running before the crash-on-start scenario");
+
+        ctx.Mirror.StagePreBuiltArchive(ctx.BuildV2BundleTarGz(targetVersion: V2, crashOnStart: true));
+        // Production unit: StartLimitBurst=3, RestartSec=10 -> starts at ~0s, ~10s, ~20s, then the 4th (~30s) is refused
+        // with start-limit-hit. 60 retries (~60s window) puts that refusal ~30s BEFORE the rollback start, so the
+        // scenario no longer depends on sub-second timing; the journal assertion below proves it was reached.
+        var (exitCode, output) = ctx.RunUpgradeScript(ctx.RenderProductionScriptForVersion(targetVersion: V2, healthcheckRetries: 60));
+
+        var journal = ctx.Fixture.ReadUnitJournal();
+
+        // systemd logs "Start request repeated too quickly." whenever StartLimitBurst refuses a start; the result string varies by version
+        // (systemd 259 reports 'exit-code', older ones 'start-limit-hit').
+        journal.ShouldContain("Start request repeated too quickly", Case.Insensitive, customMessage: Tail($"the crash-looping v2 must have hit systemd's start limit BEFORE the rollback start, otherwise this test does not exercise reset-failed. Unit journal (tail):\n{TailOf(journal, 4000)}", exitCode, output));
+        exitCode.ShouldBe(4, customMessage: Tail("crash-on-start rollback MUST exit 4 (ROLLED_BACK) even after start-limit-hit; exit 9 or a script killed mid-rollback means the start was refused and not reset", exitCode, output));
+
+        var status = ctx.ReadLastUpgradeStatus();
+        status.ShouldNotBeNull(customMessage: $"last-upgrade.json MUST be written. Path: {ctx.StatusFilePath}");
+        status.Status.ShouldBe("ROLLED_BACK", customMessage: $"status MUST be ROLLED_BACK, not stuck at ROLLING_BACK. Got '{status.Status}'. Detail: {status.Detail}");
+
+        ReadThroughCurrent(ctx, "version.txt").ShouldBe(V1, customMessage: "current MUST be repointed back to V1");
+        WaitForFileContent(ctx.Fixture.VersionedMarkerPath(V1), V1, TimeSpan.FromSeconds(30)).ShouldBeTrue("the V1 service MUST be running again after rollback");
+        ctx.Fixture.IsActive().ShouldBeTrue(customMessage: "service MUST be active on the previous version after rollback (check `systemctl status`: start-limit-hit means reset-failed was not issued)");
+
+        ctx.MarkClean();
+    }
+
+    // ========================================================================
     // Drain-aware restart — a running deployment script keeps the old agent
     // draining (SIGTERM -> wait) longer than the script's former fixed 90s
     // restart cap. The upgrade must wait out the drain (budget sized from the
@@ -305,4 +356,6 @@ public sealed class TentacleLinuxVersionedUpgradeE2ETests
 
     private static string Tail(string prefix, int exitCode, string output) =>
         $"{prefix}. Got exit {exitCode}.\noutput tail (last 2k chars):\n{(output.Length > 2000 ? "..." + output.Substring(output.Length - 2000) : output)}";
+
+    private static string TailOf(string text, int max) => text.Length <= max ? text : text[^max..];
 }

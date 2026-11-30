@@ -1,4 +1,6 @@
+using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Persistence.Entities.PackageStorage;
 using Squid.Core.Services.Events;
 using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
@@ -79,13 +81,29 @@ public class AuditDocumentRegistryTests
         _registry.TryDescribe(null, out _, out _).ShouldBeFalse();
     }
 
+    // One instance of every registered document type, each with its own id.
+    private static readonly object[] EveryDocument =
+    {
+        new Project { Id = 101 }, new Release { Id = 102 }, new Environment { Id = 103 }, new Machine { Id = 104 }, new DeploymentAccount { Id = 105 },
+        new Channel { Id = 106 }, new VariableSet { Id = 107 }, new ProjectGroup { Id = 108 }, new ExternalFeed { Id = 109 }, new Certificate { Id = 110 }, new PackageStore { Id = 111 }
+    };
+
+    [Fact]
+    public void EveryRegisteredDocument_CarriesItsOwnId_SoItsHistoryCanBeListedExactly()
+    {
+        var described = EveryDocument.Select(document => _registry.TryDescribe(document, out var type, out var keys) ? (Type: type, keys.DocumentId, Id: ((Squid.Core.Persistence.Entities.IEntity<int>)document).Id) : default).ToList();
+
+        described.Select(d => d.Type).ShouldBe(AuditDocumentRegistry.RegisteredDocumentTypes, ignoreOrder: true);
+        described.ShouldAllBe(d => d.DocumentId == d.Id);
+    }
+
     [Fact]
     public void RegisteredDocumentTypes_CoverTheUserFacingDocumentSurface()
     {
         AuditDocumentRegistry.RegisteredDocumentTypes.ShouldBe(new[]
         {
             "Project", "Release", "Environment", "Machine", "DeploymentAccount",
-            "Channel", "VariableSet", "ProjectGroup", "ExternalFeed", "Certificate", "ProjectTrigger"
+            "Channel", "VariableSet", "ProjectGroup", "ExternalFeed", "Certificate", "ProjectTrigger", "PackageStore"
         }, ignoreOrder: true);
     }
 }
