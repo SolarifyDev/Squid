@@ -549,19 +549,30 @@ public class DeploymentCompletionHandlerTests
         _serverTaskService.Verify(s => s.TransitionStateAsync(ctx.ServerTaskId, TaskState.Executing, TaskState.Paused, ctx.LeaseOwner, It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Theory]
-    [InlineData(TaskState.Executing, 1)]
-    [InlineData(TaskState.Cancelling, 0)]
-    public async Task OnPaused_HostShutdown_PersistsRedeliveryOnlyWhileExecuting(string state, int expectedWrites)
+    [Fact]
+    public async Task OnPaused_HostShutdown_WhileExecuting_PersistsRedelivery()
     {
         var ctx = new DeploymentTaskContext { ServerTaskId = 1, ResumeOnRedelivery = true };
         _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = state });
+            .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Executing });
 
-        await _sut.OnPausedAsync(ctx, CancellationToken.None);
+        (await _sut.OnPausedAsync(ctx, CancellationToken.None)).ShouldBe(DeploymentOutcome.Paused);
 
-        _serverTaskService.Verify(s => s.PauseForRedeliveryAsync(ctx.ServerTaskId, ctx.LeaseOwner, It.IsAny<CancellationToken>()), Times.Exactly(expectedWrites));
+        _serverTaskService.Verify(s => s.PauseForRedeliveryAsync(ctx.ServerTaskId, ctx.LeaseOwner, It.IsAny<CancellationToken>()), Times.Once);
         _serverTaskService.Verify(s => s.TransitionStateAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OnPaused_HostShutdown_WhileCancelling_CompletesTheCancel()
+    {
+        var ctx = new DeploymentTaskContext { ServerTaskId = 1, ResumeOnRedelivery = true };
+        _serverTaskService.Setup(s => s.GetTaskAsync(ctx.ServerTaskId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ServerTaskSummaryDto { Id = ctx.ServerTaskId, State = TaskState.Cancelling });
+
+        (await _sut.OnPausedAsync(ctx, CancellationToken.None)).ShouldBe(DeploymentOutcome.Cancelled);
+
+        _serverTaskService.Verify(s => s.PauseForRedeliveryAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _serverTaskService.Verify(s => s.TransitionStateAsync(ctx.ServerTaskId, TaskState.Cancelling, TaskState.Cancelled, ctx.LeaseOwner, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
