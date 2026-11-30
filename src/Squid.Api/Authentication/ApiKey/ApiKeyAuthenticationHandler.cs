@@ -1,12 +1,20 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using Squid.Core.Services.Account.ApiKeys;
 using Squid.Message.Constants;
+using Squid.Message.Enums.Account;
+using Squid.Message.Models.Account;
 
 namespace Squid.Api.Authentication.ApiKey;
 
+/// <summary>
+/// Authenticates the <c>X-API-KEY</c> header. A presented key that is rejected fails (rather than yielding no result) so the challenge can say
+/// why; the authorization policy only merges succeeded schemes, so a valid JWT on the same request still authenticates exactly as before.
+/// </summary>
 public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthenticationOptions>
 {
     private readonly IApiKeyAuthenticationService _apiKeys;
@@ -26,22 +34,39 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
         if (string.IsNullOrWhiteSpace(apiKey))
             return AuthenticateResult.NoResult();
 
-        var matchedUser = await _apiKeys.AuthenticateAsync(apiKey, Context.RequestAborted).ConfigureAwait(false);
+        var result = await _apiKeys.AuthenticateKeyAsync(apiKey, Context.RequestAborted).ConfigureAwait(false);
 
-        if (matchedUser == null)
-            return AuthenticateResult.NoResult();
+        if (result.Outcome != ApiKeyAuthenticationOutcome.Authenticated)
+            return AuthenticateResult.Fail(new ApiKeyRejectedException(result.Outcome));
 
-        var identity = new ClaimsIdentity(new[]
-        {
-            new Claim(ClaimTypes.NameIdentifier, matchedUser.Id.ToString()),
-            new Claim(ClaimTypes.Name, string.IsNullOrWhiteSpace(matchedUser.UserName) ? $"apikey_user_{matchedUser.Id}" : matchedUser.UserName)
-        }, AuthenticationSchemeConstants.ApiKeyAuthenticationScheme);
-
-        var claimsPrincipal = new ClaimsPrincipal(identity);
+        var claimsPrincipal = BuildPrincipal(result.Identity);
         var authenticationTicket = new AuthenticationTicket(claimsPrincipal, new AuthenticationProperties { IsPersistent = false }, Scheme.Name);
 
         Request.HttpContext.User = claimsPrincipal;
 
         return AuthenticateResult.Success(authenticationTicket);
+    }
+
+    protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
+    {
+        var result = await HandleAuthenticateOnceSafeAsync().ConfigureAwait(false);
+
+        if (result.Failure is ApiKeyRejectedException rejected) Response.Headers.Append(HeaderNames.WWWAuthenticate, ApiKeyChallenge.HeaderValue(rejected.Outcome));
+
+        await base.HandleChallengeAsync(properties).ConfigureAwait(false);
+    }
+
+    private static ClaimsPrincipal BuildPrincipal(ApiKeyIdentityDto key)
+    {
+        var user = key.User;
+
+        var identity = new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString(CultureInfo.InvariantCulture)),
+            new Claim(ClaimTypes.Name, string.IsNullOrWhiteSpace(user.UserName) ? $"apikey_user_{user.Id}" : user.UserName),
+            new Claim(SquidClaimTypes.ApiKeyId, key.KeyId.ToString(CultureInfo.InvariantCulture))
+        }, AuthenticationSchemeConstants.ApiKeyAuthenticationScheme);
+
+        return new ClaimsPrincipal(identity);
     }
 }

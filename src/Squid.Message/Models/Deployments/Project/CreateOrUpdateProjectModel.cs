@@ -13,7 +13,7 @@ public class CreateOrUpdateProjectModel
     public int LifecycleId { get; set; }
     public bool AutoCreateRelease { get; set; }
     public string Json { get; set; }
-    [ResourceScope(ResourceKind.VariableSet)]
+    [ResourceScopeExempt("library variable sets belong to the space, not to a project or environment")]
     public List<int> IncludedLibraryVariableSetIds { get; set; } = new();
     public bool DiscreteChannelRelease { get; set; }
     [ResourceScope(ResourceKind.Project)]
