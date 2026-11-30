@@ -44,10 +44,11 @@ public sealed class ResourceScopeFilter(IRepository repository) : IResourceScope
         Ensure(targets);
     }
 
-    // A permission evaluated in one space says nothing about another; grants without a space hold everywhere.
+    // A permission evaluated in one space says nothing about another; grants without a space hold everywhere, and a target of no space
+    // (zero or less) is not limited, as before.
     private void EnsureInAuthorizedSpace(int spaceId)
     {
-        if (_frames.Count == 0) return;
+        if (_frames.Count == 0 || spaceId <= 0) return;
 
         var elsewhere = _frames.Peek().Scope.Grants.FirstOrDefault(permission => permission.SpaceId.HasValue && permission.SpaceId != spaceId);
 
