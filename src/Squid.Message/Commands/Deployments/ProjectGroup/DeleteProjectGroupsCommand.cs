@@ -9,6 +9,7 @@ public class DeleteProjectGroupsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
     [ResourceScope(ResourceKind.ProjectGroup)]
+    [FromRouteValue("id")]
     public List<int> Ids { get; set; }
 }
 
@@ -16,7 +17,7 @@ public class DeleteProjectGroupsResponse : SquidResponse<DeleteProjectGroupsResp
 {
 }
 
-public class DeleteProjectGroupsResponseData
+public class DeleteProjectGroupsResponseData : IReportsFailedIds
 {
     public List<int> FailIds { get; set; }
 }

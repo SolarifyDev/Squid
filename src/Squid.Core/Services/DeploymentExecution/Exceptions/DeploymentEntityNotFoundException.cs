@@ -1,6 +1,8 @@
+using Squid.Core.Services.Common.Exceptions;
+
 namespace Squid.Core.Services.DeploymentExecution.Exceptions;
 
-public class DeploymentEntityNotFoundException : InvalidOperationException
+public class DeploymentEntityNotFoundException : InvalidOperationException, IResourceNotFoundException
 {
     public string EntityType { get; }
     public object EntityId { get; }

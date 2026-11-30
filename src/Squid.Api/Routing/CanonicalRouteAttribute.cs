@@ -11,4 +11,10 @@ public sealed class CanonicalRouteAttribute(string httpMethod, string template) 
     public string HttpMethod { get; } = httpMethod;
 
     public string Template { get; } = template;
+
+    /// <summary>
+    /// For a route that creates a resource: the name of the action method in the same controller whose canonical GET reads the created
+    /// resource. A successful create then answers 201 with a <c>Location</c> to that GET (<see cref="CreatedRule"/>).
+    /// </summary>
+    public string CreatedAt { get; init; }
 }
