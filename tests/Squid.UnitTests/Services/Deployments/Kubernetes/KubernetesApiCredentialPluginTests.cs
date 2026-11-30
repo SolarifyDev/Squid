@@ -88,6 +88,7 @@ public class KubernetesApiCredentialPluginTests
         new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey(tokenUri: "https://oauth2.europe-west3.rep.googleapis.com/token"), false, Plugin },
         new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey(), true, null },
         new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.Key("external"), false, null },
+        new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey().Replace("\"service_account\"", "\"external_account\""), false, null },
         new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.Key("foreign-token-uri"), false, null },
         new object[] { "GoogleCloudAccount", KubectlContextGcloudCliPathGoldenTests.Key("universe"), false, null },
         new object[] { "GoogleCloudAccount", """{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}""", false, null },
