@@ -25,6 +25,16 @@ public class KubectlContextPowerShellAksTokenTests
         return context;
     }
 
+    [Fact]
+    public void OnGitHubActions_PowerShellIsOnPath_SoThesePinsNeverSkipSilently()
+    {
+        // The tests in this class return early without pwsh (dev hosts); the ubuntu-latest runner of tests.yml has it.
+        // If a runner image ever drops it, this fails instead of the PowerShell template going untested.
+        if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
+
+        FindPowerShell().ShouldNotBeNull("pwsh is not on PATH on this CI runner, so every KubectlContext.ps1 test would skip; install PowerShell in the workflow");
+    }
+
     public static IEnumerable<object[]> NativeCells() => from account in new[] { "sp", "oidc" } from cloud in new[] { "AzureCloud", "AzureChinaCloud", "AzureUSGovernment" } select new object[] { account, cloud };
 
     [Theory]
