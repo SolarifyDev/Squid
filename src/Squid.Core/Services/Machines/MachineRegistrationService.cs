@@ -99,6 +99,9 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         // Named environments only become ids here: a scoped caller may register a machine only into environments in their scope.
         _scopeGuard?.Ensure(spaceId, environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
 
+        // Named environments only become ids here: a scoped caller may register a machine only into environments in their scope.
+        _scopeGuard?.Ensure(environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
+
         return JsonSerializer.Serialize(environments.Select(e => e.Id).ToList());
     }
 

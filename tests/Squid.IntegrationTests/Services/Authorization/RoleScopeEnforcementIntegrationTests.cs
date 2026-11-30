@@ -14,10 +14,12 @@ using Squid.Message.Commands.Deployments.Channel;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Interruption;
+using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.ProjectGroup;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Enums.Events;
+using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Requests.Deployments.Channel;
 using Squid.Message.Requests.Deployments.Deployment;
 using Squid.Message.Requests.Deployments.Environment;
@@ -121,6 +123,22 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
     public static TheoryData<string> InternalCases => new(Cases.Keys);
 
     public static TheoryData<Caller> AllCallers => new([.. ScopedCallers, Caller.Internal]);
+
+    /// <summary>
+    /// Included library variable sets are ids of the space's library sets, a different table from variable sets: a number that happens
+    /// to equal another project's variable set must not make a project-scoped caller's edit of their own project look out of scope.
+    /// </summary>
+    [Fact]
+    public async Task ProjectScopedCaller_EditingTheirProject_WithALibrarySetWhoseIdMatchesAnotherProjectsVariableSet_Succeeds()
+    {
+        var w = await SeedAsync();
+        var project = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project1));
+        var edit = new UpdateProjectCommand { Id = project.Id, Project = new CreateOrUpdateProjectModel { Name = project.Name, Slug = project.Slug, ProjectGroupId = project.ProjectGroupId, LifecycleId = project.LifecycleId, Json = "{}", SpaceId = 1, IncludedLibraryVariableSetIds = [w.VariableSet2] } };
+
+        var outcome = await Record.ExceptionAsync(() => AsAsync(Caller.Project, m => m.SendAsync<UpdateProjectCommand, UpdateProjectResponse>(edit)));
+
+        outcome.ShouldBeNull($"the project-scoped caller's edit of their own project was refused: {outcome}");
+    }
 
     /// <summary>
     /// The space a permission is evaluated in is the one the message names (body or query), and a caller whose only role is in space 1 is
@@ -247,6 +265,7 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
     public async Task UnrestrictedCaller_ListsAreIdenticalToTheUnfilteredPath()
     {
         var w = await SeedAsync();
+        var before = await VariableSetStateAsync();
 
         foreach (var (name, read) in ListReads(w))
         {
@@ -255,7 +274,11 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
 
             unrestricted.ShouldBe(unfiltered, customMessage: $"{name}: an unscoped role must see exactly what it saw before scopes were enforced");
         }
+
+        (await VariableSetStateAsync()).ShouldBe(before, "the compared reads must write nothing; a read that writes returns its own clock's timestamp, which only matches the stored one by chance");
     }
+
+    private Task<string> VariableSetStateAsync() => Run<SquidDbContext, string>(async db => JsonSerializer.Serialize(new { Sets = await db.Set<VariableSet>().AsNoTracking().OrderBy(v => v.Id).Select(v => new { v.Id, v.OwnerId, v.LastModifiedDate }).ToListAsync(), Libraries = await db.Set<LibraryVariableSet>().CountAsync() }));
 
     private IEnumerable<(string Name, Func<Caller, Task<string>> Read)> ListReads(World w)
     {
@@ -368,6 +391,9 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
             var variableSet1 = await builder.CreateVariableSetAsync(VariableSetOwnerType.Project, project1.Id);
             var variableSet2 = await builder.CreateVariableSetAsync(VariableSetOwnerType.Project, project2.Id);
             var librarySet = await builder.CreateVariableSetAsync(VariableSetOwnerType.LibraryVariableSet, 0);
+
+            // Linked to its library record as a created library set is: an orphan would be repaired (written) by the first list read, so two reads would differ.
+            await builder.UpdateVariableSetOwnerAsync(librarySet, (await builder.CreateLibraryVariableSetAsync(librarySet.Id)).Id);
             var machineS = await builder.CreateMachineAsync(staging.Id, "Machine S");
             var machineP = await builder.CreateMachineAsync(production.Id, "Machine P");
             var interruption2 = await AddAsync(db, new DeploymentInterruption { ServerTaskId = task2P, DeploymentId = deployment2P.Id, InterruptionType = InterruptionType.ManualIntervention, StepName = "Approve", ActionName = "Approve", SpaceId = 1 });

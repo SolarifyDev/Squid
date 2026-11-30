@@ -34,7 +34,7 @@ public class MessageScopeGuardTests
         "GetRecipeRecommendationsRequest", "GetSpaceManagersRequest", "GetSpaceRequest", "GetSpacesRequest", "GetTargetTagsRequest", "GetTeamMembersRequest", "GetTeamRequest",
         "GetTeamRolesRequest", "GetTeamsRequest", "GetTentacleDownloadsRequest", "GetUserRoleRequest", "GetUserRolesRequest", "GetUsersRequest",
         "ListBuiltInPackageVersionsRequest", "ListBuiltInPackagesRequest", "ListOctopusImportSessionsRequest", "ListOctopusServerProjectsRequest",
-        "ListPackageStoreProvidersRequest", "ListPackageStoresRequest", "ListPackageVersionRulesRequest", "PreviewBuiltInRepositoryRetentionRequest",
+        "ListPackageStoreProvidersRequest", "ListPackageStoresRequest", "ListPackageVersionRulesRequest", "ListTargetTagsRequest", "PreviewBuiltInRepositoryRetentionRequest",
         "ProbeOctopusServerCommand", "PushBuiltInPackageCommand", "RegisterKubernetesAgentCommand", "RegisterTentacleListeningCommand", "RegisterTentaclePollingCommand",
         "RemoveRoleFromTeamCommand", "RemoveTeamMemberCommand", "ReplaceCertificateCommand", "RotateBootstrapApiKeyCommand", "SaveMachinePolicyCommand",
         "SearchFeedPackageVersionsRequest", "SearchFeedPackagesRequest", "SelectOctopusImportProjectsCommand", "SendOpenClawChatCommand",

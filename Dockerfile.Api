@@ -14,6 +14,7 @@ COPY NuGet.Config .
 COPY src/Squid.Message/ Squid.Message/
 COPY src/Squid.Core/ Squid.Core/
 COPY src/Squid.Api/ Squid.Api/
+COPY src/Squid.CloudAuth/ Squid.CloudAuth/
 COPY src/Squid.Calamari/ Squid.Calamari/
 
 RUN dotnet publish Squid.Api/Squid.Api.csproj -c Release -o /app

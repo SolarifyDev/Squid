@@ -1,3 +1,5 @@
+using Squid.CloudAuth.Azure;
+using Squid.CloudAuth.Google;
 using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
@@ -18,6 +20,26 @@ public interface IKubernetesApiContextScriptBuilder : IScopedDependency
 
 public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuilder
 {
+    private readonly string _credentialPlugin;
+    private readonly string _azureCloudName;
+    private readonly bool _gcloudConnectionConfigured;
+
+    public KubernetesApiContextScriptBuilder() : this(KubernetesApiCredentialPlugin.FindBundled(), KubernetesApiCredentialPlugin.AzureCloudName(Environment.GetEnvironmentVariable), KubernetesApiCredentialPlugin.GcloudConnectionConfigured(Environment.GetEnvironmentVariable)) { }
+
+    /// <param name="credentialPlugin">The squid-calamari kubectl can run as its credential plugin, or null when the server has none.</param>
+    internal KubernetesApiContextScriptBuilder(string credentialPlugin) : this(credentialPlugin, AzureClouds.Public.Name) { }
+
+    /// <param name="azureCloudName">The Azure cloud (Azure CLI name) AKS targets sign in to.</param>
+    internal KubernetesApiContextScriptBuilder(string credentialPlugin, string azureCloudName) : this(credentialPlugin, azureCloudName, gcloudConnectionConfigured: false) { }
+
+    /// <param name="gcloudConnectionConfigured">The server's environment tunes gcloud's connection, so GKE targets keep gcloud.</param>
+    internal KubernetesApiContextScriptBuilder(string credentialPlugin, string azureCloudName, bool gcloudConnectionConfigured)
+    {
+        _credentialPlugin = credentialPlugin;
+        _azureCloudName = azureCloudName;
+        _gcloudConnectionConfigured = gcloudConnectionConfigured;
+    }
+
     public string WrapWithContext(string userScript, ScriptContext context, string customKubectlPath = null)
     {
         var syntax = context?.Syntax ?? Message.Models.Deployments.Execution.ScriptSyntax.Bash;
@@ -25,7 +47,7 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
         var templateName = isBash ? "KubectlContext.sh" : "KubectlContext.ps1";
         var template = UtilService.GetEmbeddedScriptContent(templateName);
 
-        var populated = PopulateTemplate(template, context, customKubectlPath);
+        var populated = PopulateTemplate(template, context, customKubectlPath, new PluginChoice(_credentialPlugin, _azureCloudName, _gcloudConnectionConfigured));
 
         return populated.Replace("{{UserScript}}", userScript ?? string.Empty, StringComparison.Ordinal);
     }
@@ -34,10 +56,10 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
     {
         var template = UtilService.GetEmbeddedScriptContent("KubectlContextSetup.sh");
 
-        return PopulateTemplate(template, context, customKubectlPath);
+        return PopulateTemplate(template, context, customKubectlPath, new PluginChoice(_credentialPlugin, _azureCloudName, _gcloudConnectionConfigured));
     }
 
-    private static string PopulateTemplate(string template, ScriptContext context, string customKubectlPath)
+    private static string PopulateTemplate(string template, ScriptContext context, string customKubectlPath, PluginChoice plugin)
     {
         var endpoint = EndpointVariableFactory.TryDeserialize<KubernetesApiEndpointDto>(context?.Endpoint?.EndpointJson);
 
@@ -72,6 +94,8 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
 
         var authMethod = KubernetesApiAuthentication.ResolveMethod(endpoint, context?.Endpoint);
         var awsRegion = KubernetesApiAuthentication.ResolveAwsRegion(awsEks?.Region, endpoint?.ClusterUrl);
+        var azureCloud = AzureClouds.Find(plugin.AzureCloudName);
+        var credentialPluginForTarget = KubernetesApiCredentialPlugin.ForAws(authMethod, awsRegion.Region, plugin.Path) ?? KubernetesApiCredentialPlugin.ForAzure(authMethod, plugin.AzureCloudName, azureAks?.UseAdminCredentials == true, plugin.Path) ?? KubernetesApiCredentialPlugin.ForGoogle(authMethod, gcpCreds?.JsonKey, plugin.GcloudConnectionConfigured, plugin.Path);
 
         return template
             .Replace("{{KubectlExe}}", B64(customKubectlPath), StringComparison.Ordinal)
@@ -108,6 +132,7 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
             .Replace("{{AwsEndpointAssumeRoleArn}}", B64(awsEks?.AssumeRoleArn), StringComparison.Ordinal)
             .Replace("{{AwsEndpointAssumeRoleSessionDuration}}", B64(awsEks?.AssumeRoleSessionDuration), StringComparison.Ordinal)
             .Replace("{{AwsEndpointAssumeRoleExternalId}}", B64(awsEks?.AssumeRoleExternalId), StringComparison.Ordinal)
+            .Replace("{{KubeCredentialPlugin}}", B64(credentialPluginForTarget), StringComparison.Ordinal)
             // Azure
             .Replace("{{AzureClientId}}", B64(azureCreds?.ClientId ?? azureOidcCreds?.ClientId), StringComparison.Ordinal)
             .Replace("{{AzureTenantId}}", B64(azureCreds?.TenantId ?? azureOidcCreds?.TenantId), StringComparison.Ordinal)
@@ -116,6 +141,8 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
             .Replace("{{AzureOidcToken}}", B64(azureOidcCreds?.Jwt), StringComparison.Ordinal)
             .Replace("{{AksClusterName}}", B64(azureAks?.ClusterName), StringComparison.Ordinal)
             .Replace("{{AksClusterResourceGroup}}", B64(azureAks?.ResourceGroup), StringComparison.Ordinal)
+            .Replace("{{AzureAuthorityHost}}", B64(azureCloud?.AuthorityHost.AbsoluteUri), StringComparison.Ordinal)
+            .Replace("{{AzureResourceManager}}", B64(azureCloud?.ResourceManager.AbsoluteUri), StringComparison.Ordinal)
             .Replace("{{AksUseAdminCredentials}}", B64(azureAks?.UseAdminCredentials == true ? "True" : ""), StringComparison.Ordinal)
             // GCP
             .Replace("{{GcpJsonKey}}", B64(gcpCreds?.JsonKey), StringComparison.Ordinal)
@@ -124,12 +151,16 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
             .Replace("{{GkeZone}}", B64(gcpGke?.Zone), StringComparison.Ordinal)
             .Replace("{{GkeRegion}}", B64(gcpGke?.Region), StringComparison.Ordinal)
             .Replace("{{GkeUseClusterInternalIp}}", B64(gcpGke?.UseClusterInternalIp ?? KubernetesBooleanValues.False), StringComparison.Ordinal)
+            .Replace("{{GkeContainerApi}}", B64(GoogleEndpoints.ContainerApi), StringComparison.Ordinal)
             // Proxy
             .Replace("{{ProxyHost}}", B64(proxy?.Host), StringComparison.Ordinal)
             .Replace("{{ProxyPort}}", B64(proxy?.Port), StringComparison.Ordinal)
             .Replace("{{ProxyUsername}}", B64(proxy?.Username), StringComparison.Ordinal)
             .Replace("{{ProxyPassword}}", B64(proxy?.Password), StringComparison.Ordinal);
     }
+
+    /// <summary>The server's squid-calamari (or null) and the cloud settings that decide, per target, whether it signs in.</summary>
+    private sealed record PluginChoice(string Path, string AzureCloudName, bool GcloudConnectionConfigured);
 
     private static string ResolveNamespace(ScriptContext context, KubernetesApiEndpointDto endpoint)
     {

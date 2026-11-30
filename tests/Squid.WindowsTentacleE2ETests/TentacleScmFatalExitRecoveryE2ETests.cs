@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Microsoft.Extensions.Hosting;
 using Squid.Tentacle.Instance;
 using Squid.Tentacle.Platform;
@@ -22,28 +23,38 @@ namespace Squid.WindowsTentacleE2ETests;
 /// The fatal is a real startup failure: an unknown <c>Tentacle:Flavor</c> makes the production
 /// <c>TentacleFlavorResolver</c> throw before registration.</para>
 ///
-/// <para><b>Timing</b>: a self-initiated host stop waits out <c>HostOptions.ShutdownTimeout</c> (30s) inside
-/// <c>WindowsServiceLifetime.OnStop</c> before SCM sees STOPPED, then the policy delay (10s) — so one
-/// fatal→restart cycle is ~40s; waits below are bounded accordingly.</para>
+/// <para><b>Timing</b>: a fatal run can take up to <c>HostOptions.ShutdownTimeout</c> (30s) to reach STOPPED, then the policy
+/// delay (10s), so the waits below are bounded by ~40s per cycle. In practice the startup fatal reaches STOPPED in ~0.1s, so a
+/// restarted agent is visible to <c>sc queryex</c> for only a fraction of a polling interval: restarts are therefore counted from
+/// the SCM's own System-log record (event 7031, corrective action taken), never from sampled PIDs.</para>
 /// </summary>
 [Trait("Category", WindowsUpgradeE2ECategories.ScmFatalRecovery)]
 [Collection(WindowsTentacleHostStateCollection.Name)]
 public sealed class TentacleScmFatalExitRecoveryE2ETests
 {
-    // One fatal->restart cycle = the host's graceful-stop wait + the production restart delay; the bound covers every restart the
-    // production policy grants plus a fixed margin for sc.exe latency, so a change to either production value moves the wait with it.
+    // The SCM repeats the LAST `sc failure` action for every failure beyond the configured list, so it keeps restarting a failing
+    // agent with no give-up limit. Two failures past the configured restart entries proves the repeat, not just the list.
+    private const int RequiredRecoveryActions = WindowsServiceHost.DefaultRestartCount + 2;
+
+    // One fatal->restart cycle = the host's graceful-stop wait + the production restart delay; the bound covers every required
+    // cycle plus a fixed margin for sc.exe latency, so a change to either production value moves the wait with it.
     private static readonly TimeSpan RestartCycle = new HostOptions().ShutdownTimeout + TimeSpan.FromMilliseconds(WindowsServiceHost.DefaultRestartDelayMs);
-    private static readonly TimeSpan RestartBound = RestartCycle * WindowsServiceHost.DefaultRestartCount + TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan RestartBound = RestartCycle * RequiredRecoveryActions + TimeSpan.FromSeconds(30);
     private static readonly TimeSpan NoRestartObservation = TimeSpan.FromSeconds(30);
 
+    // "The X service terminated unexpectedly. It has done this N time(s). The following corrective action will be taken…" —
+    // logged by the SCM each time it schedules a failure action. Event IDs are not localized.
+    private const int ScmRecoveryActionEventId = 7031;
+
     [Fact]
-    public void FatalStartupError_ReportsNonZeroExit_AndScmRestartsService()
+    public void FatalStartupError_ReportsNonZeroExit_AndScmKeepsRestartingService()
     {
         if (!WindowsTentacleBinaryFixture.IsAvailable) return;
         if (!WindowsServiceFixture.IsAvailable) return;
 
         using var ctx = new FatalServiceContext();
         var host = new WindowsServiceHost();
+        var installedAtUtc = DateTime.UtcNow.AddSeconds(-5);
 
         // Install may report a start error if the agent dies before SCM sees RUNNING; the service
         // registration is what matters here, asserted via sc query below.
@@ -55,13 +66,16 @@ public sealed class TentacleScmFatalExitRecoveryE2ETests
         RunSc("qfailureflag", ctx.ServiceName).stdout.ShouldContain("TRUE",
             customMessage: $"Failure-actions flag not set on '{ctx.ServiceName}': SCM would ignore a graceful non-zero stop. Check `sc qfailureflag {ctx.ServiceName}`.");
 
-        var observation = ObserveUntilSecondProcess(ctx.ServiceName, RestartBound);
+        var observation = ObserveScmRecovery(ctx.ServiceName, installedAtUtc, RequiredRecoveryActions, RestartBound);
 
-        observation.DistinctPids.Count.ShouldBeGreaterThanOrEqualTo(2,
-            customMessage: $"SCM did not restart '{ctx.ServiceName}' within {RestartBound.TotalSeconds}s after a fatal agent error. " +
-                           $"Install exit: {installExit}. Last sc queryex: {observation.LastScOutput.ReplaceLineEndings(" ")}. Seen PIDs: [{string.Join(", ", observation.DistinctPids)}]; non-zero WIN32_EXIT_CODE while STOPPED seen: {observation.SawNonZeroExitCode}. " +
+        // Every recovery event after the first is logged only after the SCM restarted the service and the restarted agent failed again;
+        // more events than configured restart entries proves the SCM repeats the last action rather than giving up.
+        observation.RecoveryActions.ShouldBeGreaterThanOrEqualTo(RequiredRecoveryActions,
+            customMessage: $"SCM did not keep restarting '{ctx.ServiceName}' within {RestartBound.TotalSeconds}s after a fatal agent error: {observation.RecoveryActions} System-log event(s) {ScmRecoveryActionEventId} (corrective action) seen, need {RequiredRecoveryActions} " +
+                           $"(configured restart entries: {WindowsServiceHost.DefaultRestartCount}; fewer than that means no restart, exactly that means the SCM stopped repeating the last action). " +
+                           $"Install exit: {installExit}. Last sc queryex: {observation.LastScOutput.ReplaceLineEndings(" ")}. Non-zero WIN32_EXIT_CODE while STOPPED seen: {observation.SawNonZeroExitCode}. " +
                            $"If the exit code was never non-zero the agent is not reporting failure to SCM (ServiceBase.ExitCode); " +
-                           $"if it was, check `sc qfailure {ctx.ServiceName}` / `sc qfailureflag {ctx.ServiceName}` and Event Viewer > System.");
+                           $"if it was, check `sc qfailure {ctx.ServiceName}` / `sc qfailureflag {ctx.ServiceName}` and `Get-WinEvent -FilterHashtable @{{LogName='System';Id={ScmRecoveryActionEventId}}}`.");
 
         observation.SawNonZeroExitCode.ShouldBeTrue(
             customMessage: $"Service '{ctx.ServiceName}' restarted but never showed a non-zero WIN32_EXIT_CODE while STOPPED; check `sc query {ctx.ServiceName}`.");
@@ -95,9 +109,7 @@ public sealed class TentacleScmFatalExitRecoveryE2ETests
         ReadWin32ExitCode(ctx.ServiceName).ShouldBe(0,
             customMessage: $"An operator stop must report WIN32_EXIT_CODE 0, otherwise the failure policy would restart the service the operator just stopped. Check `sc query {ctx.ServiceName}`.");
 
-        var restarted = ObserveUntilSecondProcess(ctx.ServiceName, NoRestartObservation, stopAtFirstRunning: true);
-
-        restarted.SawRunning.ShouldBeFalse(
+        WaitForState(ctx.ServiceName, "RUNNING", NoRestartObservation).ShouldBeFalse(
             customMessage: $"'{ctx.ServiceName}' went back to RUNNING after an operator `sc stop` (policy delay is 10s, observed {NoRestartObservation.TotalSeconds}s). " +
                            "An operator stop must not trigger recovery. Check `sc qfailure` / WIN32_EXIT_CODE.");
 
@@ -256,43 +268,65 @@ public sealed class TentacleScmFatalExitRecoveryE2ETests
 
     // ── sc.exe observation ───────────────────────────────────────────────────
 
-    private sealed record Observation(HashSet<int> DistinctPids, bool SawNonZeroExitCode, bool SawRunning, string LastScOutput);
+    private sealed record RecoveryObservation(int RecoveryActions, bool SawNonZeroExitCode, string LastScOutput);
 
-    private static Observation ObserveUntilSecondProcess(string serviceName, TimeSpan bound, bool stopAtFirstRunning = false)
+    private static RecoveryObservation ObserveScmRecovery(string serviceName, DateTime sinceUtc, int required, TimeSpan bound)
     {
-        var pids = new HashSet<int>();
         var sawNonZero = false;
-        var sawRunning = false;
+        var recoveries = 0;
         var lastOutput = string.Empty;
         var deadline = DateTime.UtcNow + bound;
 
         while (DateTime.UtcNow < deadline)
         {
-            var (_, stdout, _) = RunSc("queryex", serviceName);
+            lastOutput = RunSc("queryex", serviceName).stdout;
 
-            lastOutput = stdout;
-            var pid = ParsePid(stdout);
+            if (lastOutput.Contains("STOPPED", StringComparison.Ordinal) && ParseWin32ExitCode(lastOutput) != 0) sawNonZero = true;
 
-            if (pid > 0) pids.Add(pid);
-            if (stdout.Contains("RUNNING", StringComparison.Ordinal)) sawRunning = true;
-            if (stdout.Contains("STOPPED", StringComparison.Ordinal) && ParseWin32ExitCode(stdout) != 0) sawNonZero = true;
+            recoveries = CountScmRecoveryActions(serviceName, sinceUtc);
 
-            if (stopAtFirstRunning ? sawRunning : pids.Count >= 2) break;
+            if (recoveries >= required) break;
 
-            Thread.Sleep(500);
+            Thread.Sleep(1_000);
         }
 
-        return new Observation(pids, sawNonZero, sawRunning, lastOutput);
+        return new RecoveryObservation(recoveries, sawNonZero, lastOutput);
+    }
+
+    // Reads the SCM's durable record instead of sampling: a restarted agent that dies in ~0.1s is still counted.
+    private static int CountScmRecoveryActions(string serviceName, DateTime sinceUtc)
+    {
+        var query = $"*[System[Provider[@Name='Service Control Manager'] and EventID={ScmRecoveryActionEventId} and TimeCreated[@SystemTime>='{sinceUtc:yyyy-MM-ddTHH:mm:ss.fffZ}']]]";
+        var (exit, stdout) = RunWevtutil("qe", "System", $"/q:{query}", "/f:xml", "/e:Events");
+
+        if (exit != 0 || string.IsNullOrWhiteSpace(stdout)) return 0;
+
+        return XDocument.Parse(stdout).Descendants().Where(e => e.Name.LocalName == "Event").Count(e => MentionsService(e, serviceName));
+    }
+
+    // EventData param1 is the service's display name, which embeds the GUID-suffixed service name.
+    private static bool MentionsService(XElement evt, string serviceName) => evt.Descendants().Where(d => d.Name.LocalName == "Data").Any(d => d.Value.Contains(serviceName, StringComparison.OrdinalIgnoreCase));
+
+    private static (int exitCode, string stdout) RunWevtutil(params string[] args)
+    {
+        var psi = new ProcessStartInfo("wevtutil.exe") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+
+        using var process = Process.Start(psi)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        _ = process.StandardError.ReadToEndAsync();
+
+        if (!process.WaitForExit(15_000))
+        {
+            try { process.Kill(entireProcessTree: true); } catch { /* best-effort */ }
+            return (int.MinValue, string.Empty);
+        }
+
+        return (process.ExitCode, stdout.Result);
     }
 
     private static int ReadWin32ExitCode(string serviceName) => ParseWin32ExitCode(RunSc("query", serviceName).stdout);
-
-    private static int ParsePid(string scOutput)
-    {
-        var match = Regex.Match(scOutput, @"PID\s*:\s*(\d+)");
-
-        return match.Success ? int.Parse(match.Groups[1].Value) : 0;
-    }
 
     private static int ParseWin32ExitCode(string scOutput)
     {

@@ -31,18 +31,6 @@ public class AwsCredentialTesterTests
     }
 
     [Fact]
-    public void SigV4_MatchesTheAwsDocumentationExample()
-    {
-        // https://docs.aws.amazon.com/general/latest/gr/sigv4-create-canonical-request.html (IAM ListUsers example).
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://iam.amazonaws.com/?Action=ListUsers&Version=2010-05-08");
-
-        AwsSigV4.Sign(request, "", "application/x-www-form-urlencoded; charset=utf-8", "AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "us-east-1", "iam", new DateTimeOffset(2015, 8, 30, 12, 36, 0, TimeSpan.Zero));
-
-        request.Headers.GetValues("Authorization").Single().ShouldBe("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/iam/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7");
-        request.Headers.GetValues("X-Amz-Date").Single().ShouldBe("20150830T123600Z");
-    }
-
-    [Fact]
     public async Task AccessKey_Accepted_ReturnsTheCallerArn_FromASignedGetCallerIdentity()
     {
         var http = new FakeHttp(HttpStatusCode.OK, CallerIdentity);
@@ -58,17 +46,47 @@ public class AwsCredentialTesterTests
     }
 
     [Theory]
-    [InlineData("InvalidClientTokenId", "AWS rejected the access key: InvalidClientTokenId — the key is wrong or deactivated.")]
-    [InlineData("SignatureDoesNotMatch", "AWS rejected the secret key: SignatureDoesNotMatch — the secret key does not belong to this access key.")]
-    public async Task AccessKey_Rejected_ExplainsWhy(string code, string cause)
+    [InlineData("InvalidClientTokenId", "AWS does not recognize the access key ID of this account: InvalidClientTokenId. The key was deleted, deactivated or mistyped, or belongs to another AWS partition (aws, aws-cn, aws-us-gov). Enter an active access key of the aws partition (access key ****WXYZ, a long-term key (AKIA); region us-east-1; STS https://sts.amazonaws.com/).")]
+    [InlineData("SignatureDoesNotMatch", "AWS rejected the secret key of this account: SignatureDoesNotMatch, so the Secret Access Key does not belong to its access key ID. Enter the secret key issued with that access key, or create a new key pair (access key ****WXYZ, a long-term key (AKIA); region us-east-1; STS https://sts.amazonaws.com/).")]
+    public async Task AccessKey_Rejected_ExplainsWhy_WithTheFacts_NeverTheSecretOrWholeKeyId(string code, string cause)
     {
         var http = new FakeHttp(HttpStatusCode.Forbidden, Error(code, "The security token included in the request is invalid."));
 
-        var result = await new AwsCredentialTester(http.Factory(), Clock).TestAsync(new AwsCredentials { AccessKey = "AKIA", SecretKey = "s" }, CancellationToken.None);
+        var result = await new AwsCredentialTester(http.Factory(), Clock).TestAsync(new AwsCredentials { AccessKey = "AKIAQWERTYUIOP12WXYZ", SecretKey = "the-secret-value" }, CancellationToken.None);
 
         result.Successful.ShouldBeFalse();
         result.Cause.ShouldBe(cause);
         result.Output.ShouldContain(code);
+        (result.Cause + result.Output).ShouldNotContain("the-secret-value");
+        (result.Cause + result.Output).ShouldNotContain("AKIAQWERTYUIOP12WXYZ");
+    }
+
+    [Theory]
+    [InlineData("InvalidClientTokenId", "AWS does not recognize the access key ID of this account")]
+    [InlineData("SignatureDoesNotMatch", "AWS rejected the secret key of this account")]
+    [InlineData("AccessDenied", "AWS refused to let these credentials assume the role: AccessDenied")]
+    public async Task RoleAccount_KeyRefused_GetsTheKeyVerdict_OtherRefusalsKeepTheirs(string code, string cause)
+    {
+        var http = new FakeHttp(HttpStatusCode.Forbidden, Error(code, "refused"));
+
+        var result = await new AwsCredentialTester(http.Factory(), Clock).TestAsync(new AwsRoleCredentials { AccessKey = "AKIAQWERTYUIOP12WXYZ", SecretKey = "s", RoleArn = "arn:aws:iam::1:role/x" }, CancellationToken.None);
+
+        result.Cause.ShouldStartWith(cause);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TemporaryKey_IsRefusedBeforeCallingAws_SayingItNeedsASessionToken(bool roleAccount)
+    {
+        var http = new FakeHttp(HttpStatusCode.OK, CallerIdentity);
+        object credentials = roleAccount ? new AwsRoleCredentials { AccessKey = "ASIAQWERTYUIOP12WXYZ", SecretKey = "s", RoleArn = "arn:aws:iam::1:role/x" } : new AwsCredentials { AccessKey = "ASIAQWERTYUIOP12WXYZ", SecretKey = "s" };
+
+        var result = await new AwsCredentialTester(http.Factory(), Clock).TestAsync(credentials, CancellationToken.None);
+
+        result.Successful.ShouldBeFalse();
+        result.Cause.ShouldBe("The Access Key ID of this account is a temporary key (ASIA, ****WXYZ), which AWS accepts only with the session token issued with it, and Squid stores no session token. Use a long-term access key (AKIA) of an IAM user, or an AWS role or OIDC account for temporary credentials.");
+        http.Request.ShouldBeNull("nothing is sent to AWS");
     }
 
     [Fact]

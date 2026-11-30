@@ -7,6 +7,7 @@ using Squid.Core;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Settings.SelfCert;
+using Squid.IntegrationTests.Helpers;
 using Xunit;
 
 namespace Squid.E2ETests.Infrastructure;
@@ -41,6 +42,8 @@ public class E2EFixtureBase<TTestClass> : IAsyncLifetime
             .CreateLogger();
 
         Log.Logger = logger;
+
+        TestDatabaseNames.SweepLeftoversOnce(configuration["SquidStore:ConnectionString"]!);
 
         _connectionString = CreateIsolatedConnectionString(configuration["SquidStore:ConnectionString"]!);
         new DbUpRunner(_connectionString).Run();
@@ -124,7 +127,7 @@ public class E2EFixtureBase<TTestClass> : IAsyncLifetime
 
     private string CreateIsolatedConnectionString(string baseConnectionString)
     {
-        _databaseName = $"squid_e2e_{typeof(TTestClass).Name.ToLowerInvariant()}";
+        _databaseName = TestDatabaseNames.ForProcess($"squid_e2e_{typeof(TTestClass).Name.ToLowerInvariant()}");
 
         var builder = new NpgsqlConnectionStringBuilder(baseConnectionString)
         {
