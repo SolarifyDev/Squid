@@ -4,10 +4,13 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.Teams;
@@ -15,11 +18,14 @@ using Squid.IntegrationTests.Base;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Runbook;
+using Squid.Message.Commands.Deployments.ServerTask;
 using Squid.Message.Enums;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Requests.Deployments.Process;
 using Squid.Message.Requests.Deployments.Runbook;
+using Squid.Message.Requests.Deployments.ServerTask;
 using SquidProject = Squid.Core.Persistence.Entities.Deployments.Project;
 
 namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
@@ -655,6 +661,195 @@ public class RunbookApiIntegrationTests : TestBase
         });
     }
 
+    [Fact]
+    public async Task RunReads_ReturnPinnedVersionCurrentStatusAndPagedLogs_WithRunbookViewOnly()
+    {
+        var fixture = await SeedProjectAsync();
+        var run = await SeedRunAsync(fixture.Project, TaskState.Failed);
+        await AssignPermissionsAsync(ViewerUserId, fixture.Project, run.EnvironmentId, Permission.RunbookView);
+        await Run<IServerTaskService>(async tasks =>
+        {
+            await tasks.AddLogAsync(run.ServerTaskId, 1, ServerTaskLogCategory.Info, "First log", "Runbook test");
+            await tasks.AddLogAsync(run.ServerTaskId, 2, ServerTaskLogCategory.Error, "Last log", "Runbook test");
+        });
+
+        await Run<IMediator>(async mediator =>
+        {
+            var status = await mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
+                new GetRunbookRunRequest { RunId = run.Id });
+            status.Data.Id.ShouldBe(run.Id);
+            status.Data.TaskId.ShouldBe(run.ServerTaskId);
+            status.Data.SnapshotId.ShouldBe(run.SnapshotId);
+            status.Data.SnapshotVersion.ShouldBe(1);
+            status.Data.EnvironmentId.ShouldBe(run.EnvironmentId);
+            status.Data.State.ShouldBe(TaskState.Failed);
+            status.Data.CompletedTime.ShouldNotBeNull();
+            status.Data.ErrorMessage.ShouldBe("Script failed");
+
+            var page = await mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
+                new GetRunbookRunLogsRequest { RunId = run.Id, Take = 1 });
+            page.Data.Items.Single().MessageText.ShouldBe("First log");
+            page.Data.HasMore.ShouldBeTrue();
+            page.Data.NextAfterSequenceNumber.ShouldBe(1L);
+
+            var next = await mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
+                new GetRunbookRunLogsRequest { RunId = run.Id, AfterSequenceNumber = page.Data.NextAfterSequenceNumber });
+            next.Data.Items.Single().MessageText.ShouldBe("Last log");
+            next.Data.HasMore.ShouldBeFalse();
+
+            await Should.ThrowAsync<DeploymentEntityNotFoundException>(() =>
+                mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
+                    new GetRunbookRunRequest { RunId = int.MaxValue }));
+            await Should.ThrowAsync<DeploymentEntityNotFoundException>(() =>
+                mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
+                    new GetRunbookRunLogsRequest { RunId = int.MaxValue }));
+        }, CurrentUser(ViewerUserId));
+    }
+
+    [Theory]
+    [InlineData("task-view-only")]
+    [InlineData("wrong-project")]
+    [InlineData("wrong-project-group")]
+    [InlineData("wrong-space")]
+    [InlineData("wrong-environment")]
+    public async Task RunReads_EnforceScopeOnDedicatedAndSharedTaskRoutes(string scope)
+    {
+        var fixture = await SeedProjectAsync();
+        var run = await SeedRunAsync(fixture.Project, TaskState.Pending);
+        await AssignPermissionsInScopeAsync(ViewerUserId, null, null, null, [Permission.TaskView]);
+
+        switch (scope)
+        {
+            case "wrong-project":
+                await AssignPermissionsAsync(ViewerUserId, fixture.OtherProject, Permission.RunbookView);
+                break;
+            case "wrong-project-group":
+                await AssignPermissionsInScopeAsync(ViewerUserId, fixture.Project.SpaceId, null, null,
+                    [Permission.RunbookView], fixture.OtherProject.ProjectGroupId);
+                break;
+            case "wrong-space":
+                var otherSpaceId = await Run<SquidDbContext, int>(async db =>
+                {
+                    var space = new Space { Id = fixture.Project.SpaceId + 1, Name = "Another space", Slug = "another-space" };
+                    db.Add(space);
+                    await db.SaveChangesAsync();
+                    return space.Id;
+                });
+                await AssignPermissionsInScopeAsync(ViewerUserId, otherSpaceId, null, null, [Permission.RunbookView]);
+                break;
+            case "wrong-environment":
+                var otherEnvironmentId = await Run<SquidDbContext, int>(async db =>
+                {
+                    var environment = new Squid.Core.Persistence.Entities.Deployments.Environment
+                    {
+                        Name = "Other environment", Slug = "other-environment", SpaceId = fixture.Project.SpaceId
+                    };
+                    db.Add(environment);
+                    await db.SaveChangesAsync();
+                    return environment.Id;
+                });
+                await AssignPermissionsAsync(ViewerUserId, fixture.Project, otherEnvironmentId, Permission.RunbookView);
+                break;
+        }
+
+        await Run<IMediator>(async mediator =>
+        {
+            await Denied(() => mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
+                new GetRunbookRunRequest { RunId = run.Id }));
+            await Denied(() => mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
+                new GetRunbookRunLogsRequest { RunId = run.Id }));
+            await Denied(() => mediator.RequestAsync<GetServerTaskRequest, GetServerTaskResponse>(
+                new GetServerTaskRequest { TaskId = run.ServerTaskId }));
+            await Denied(() => mediator.RequestAsync<GetServerTaskDetailsRequest, GetServerTaskDetailsResponse>(
+                new GetServerTaskDetailsRequest { TaskId = run.ServerTaskId }));
+            await Denied(() => mediator.RequestAsync<GetServerTaskLogsRequest, GetServerTaskLogsResponse>(
+                new GetServerTaskLogsRequest { TaskId = run.ServerTaskId }));
+            await Denied(() => mediator.RequestAsync<GetServerTaskNodeLogsRequest, GetServerTaskNodeLogsResponse>(
+                new GetServerTaskNodeLogsRequest { TaskId = run.ServerTaskId, NodeId = 1 }));
+
+            var list = await mediator.RequestAsync<GetServerTaskListRequest, GetServerTaskListResponse>(
+                new GetServerTaskListRequest { ProjectId = fixture.Project.Id });
+            list.Data.TotalCount.ShouldBe(0);
+            list.Data.Items.ShouldBeEmpty();
+        }, CurrentUser(ViewerUserId));
+
+        static async Task Denied(Func<Task> request)
+        {
+            var denied = await Should.ThrowAsync<PermissionDeniedException>(request);
+            denied.Permission.ShouldBe(Permission.RunbookView);
+        }
+    }
+
+    [Fact]
+    public async Task GenericTaskActions_DoNotMutateOrResumeRunbookAsDeployment()
+    {
+        var fixture = await SeedProjectAsync();
+        var run = await SeedRunAsync(fixture.Project, TaskState.Paused);
+        await AssignPermissionsInScopeAsync(ViewerUserId, null, null, null, [Permission.TaskCreate, Permission.TaskCancel]);
+
+        await Run<IMediator, IServerTaskControlService, ISquidBackgroundJobClient>(async (mediator, control, jobs) =>
+        {
+            await Should.ThrowAsync<RunbookTaskOperationNotSupportedException>(() =>
+                mediator.SendAsync<ResumeServerTaskCommand, ResumeServerTaskResponse>(
+                    new ResumeServerTaskCommand { TaskId = run.ServerTaskId }));
+            await Should.ThrowAsync<RunbookTaskOperationNotSupportedException>(() =>
+                mediator.SendAsync<CancelServerTaskCommand, CancelServerTaskResponse>(
+                    new CancelServerTaskCommand { TaskId = run.ServerTaskId }));
+            await Should.ThrowAsync<RunbookTaskOperationNotSupportedException>(() =>
+                mediator.SendAsync<ForceCancelServerTaskCommand, ForceCancelServerTaskResponse>(
+                    new ForceCancelServerTaskCommand { TaskId = run.ServerTaskId }));
+            await control.TryAutoResumeAsync(run.ServerTaskId);
+            jobs.ShouldBeOfType<MockSquidBackgroundJobClient>().EnqueuedJobs.ShouldBeEmpty();
+        }, CurrentUser(ViewerUserId));
+    }
+
+    private async Task<RunbookRun> SeedRunAsync(SquidProject project, string state)
+    {
+        RunbookRun run = null;
+        await Run<IRepository, IUnitOfWork, SquidDbContext>(async (repository, unitOfWork, db) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var runbook = await builder.CreateRunbookAsync(project.Id, project.SpaceId);
+            var environment = await builder.CreateEnvironmentAsync("Execution environment");
+            var task = await builder.CreateServerTaskAsync(state);
+            task.ProjectId = project.Id;
+            task.SpaceId = project.SpaceId;
+            task.EnvironmentId = environment.Id;
+            task.ServerTaskType = RunbookTaskTypes.Runbook;
+            task.ErrorMessage = state == TaskState.Failed ? "Script failed" : null;
+
+            var pinned = Snapshot(1);
+            var newer = Snapshot(2);
+            db.AddRange(pinned, newer);
+            await db.SaveChangesAsync();
+            runbook.PublishedSnapshotId = newer.Id;
+
+            run = new RunbookRun
+            {
+                RunbookId = runbook.Id,
+                SnapshotId = pinned.Id,
+                Task = task,
+                ProjectId = project.Id,
+                SpaceId = project.SpaceId,
+                EnvironmentId = environment.Id,
+                InitiatedBy = RunnerUserId
+            };
+            db.Add(run);
+            await db.SaveChangesAsync();
+
+            RunbookSnapshot Snapshot(int version) => new()
+            {
+                RunbookId = runbook.Id,
+                Version = version,
+                PublishedAt = DateTimeOffset.UtcNow,
+                PublishedBy = PublisherUserId,
+                SnapshotData = [0],
+                ContentHash = "test"
+            };
+        });
+        return run;
+    }
+
     private async Task<Fixture> SeedProjectAsync()
     {
         Fixture fixture = null;
@@ -684,27 +879,31 @@ public class RunbookApiIntegrationTests : TestBase
         params Permission[] permissions) =>
         await AssignPermissionsAsync(userId, scopeProject, null, permissions);
 
-    private async Task AssignPermissionsAsync(
+    private Task AssignPermissionsAsync(
         int userId,
         SquidProject scopeProject,
         int? scopedEnvironmentId,
-        params Permission[] permissions)
+        params Permission[] permissions) =>
+        AssignPermissionsInScopeAsync(userId, scopeProject.SpaceId, scopeProject.Id, scopedEnvironmentId, permissions);
+
+    private async Task AssignPermissionsInScopeAsync(int userId, int? spaceId, int? projectId, int? environmentId,
+        Permission[] permissions, int? projectGroupId = null)
     {
         await Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>(
             async (teamProvider, roleProvider, scopedRoleProvider) =>
             {
                 var team = new Team
                 {
-                    Name = $"Runbook API Team {userId}",
+                    Name = $"Runbook API Team {userId} ({spaceId?.ToString() ?? "system"})",
                     Description = "Runbook API integration test team",
-                    SpaceId = scopeProject.SpaceId
+                    SpaceId = spaceId ?? 0
                 };
                 await teamProvider.AddAsync(team);
                 await teamProvider.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = userId });
 
                 var role = new UserRole
                 {
-                    Name = $"Runbook API Role {userId}",
+                    Name = $"Runbook API Role {userId} ({spaceId?.ToString() ?? "system"})",
                     IsBuiltIn = false
                 };
                 await roleProvider.AddAsync(role);
@@ -716,12 +915,15 @@ public class RunbookApiIntegrationTests : TestBase
                 {
                     TeamId = team.Id,
                     UserRoleId = role.Id,
-                    SpaceId = scopeProject.SpaceId
+                    SpaceId = spaceId
                 };
                 await scopedRoleProvider.AddAsync(scopedRole);
-                await scopedRoleProvider.SetProjectScopeAsync(scopedRole.Id, [scopeProject.Id]);
-                if (scopedEnvironmentId.HasValue)
-                    await scopedRoleProvider.SetEnvironmentScopeAsync(scopedRole.Id, [scopedEnvironmentId.Value]);
+                if (projectId.HasValue)
+                    await scopedRoleProvider.SetProjectScopeAsync(scopedRole.Id, [projectId.Value]);
+                if (environmentId.HasValue)
+                    await scopedRoleProvider.SetEnvironmentScopeAsync(scopedRole.Id, [environmentId.Value]);
+                if (projectGroupId.HasValue)
+                    await scopedRoleProvider.SetProjectGroupScopeAsync(scopedRole.Id, [projectGroupId.Value]);
             });
     }
 
