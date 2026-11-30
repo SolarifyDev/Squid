@@ -1,0 +1,43 @@
+using System.Reflection;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Squid.Message.Attributes;
+using Squid.Message.Contracts;
+using Squid.Message.Enums;
+
+namespace Squid.Api.OpenApi;
+
+/// <summary>The Mediator message an operation sends, and whether it was bound from the request or derived from the action's 200 response type.</summary>
+public sealed record OperationMessage(Type Type, bool Derived)
+{
+    public const string BoundSource = "bound";
+
+    public const string HandlerSource = "handler";
+
+    public string Source => Derived ? HandlerSource : BoundSource;
+
+    public IReadOnlyList<Permission> RequiredPermissions => Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Select(a => a.Permission).Distinct().ToList();
+
+    /// <summary>The permissions the pipe waives when a user-scoped message is about the caller (<c>[RequiresPermission(..., UnlessSelf = true)]</c> on an <see cref="IUserScoped"/> message).</summary>
+    public IReadOnlyList<Permission> WaivedForSelf => typeof(IUserScoped).IsAssignableFrom(Type) ? RequiredPermissions.Where(IsWaivedForSelf).ToList() : [];
+
+    // A permission declared more than once is waived only when every declaration says so.
+    private bool IsWaivedForSelf(Permission permission) => Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Where(a => a.Permission == permission).All(a => a.UnlessSelf);
+}
+
+/// <summary>
+/// Resolves the message of an operation: the one message the action binds; otherwise, for an action that builds its message itself, the one
+/// message whose handler produces the action's declared 200 response type (<see cref="MediatorMessageCatalog"/>). Null when neither is unambiguous.
+/// </summary>
+public sealed class OperationMessages(MediatorMessageCatalog catalog)
+{
+    public OperationMessage Resolve(ApiDescription description)
+    {
+        var bound = description.BoundMessageTypes();
+
+        if (bound.Count > 0) return bound.Count == 1 ? new OperationMessage(bound[0], false) : null;
+
+        var derived = catalog.MessageProducing(description.OkResponseType());
+
+        return derived == null ? null : new OperationMessage(derived, true);
+    }
+}

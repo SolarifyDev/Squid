@@ -13,6 +13,7 @@ using Squid.Core.Services.Teams;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Channel;
 using Squid.Message.Enums;
+using Squid.Message.Requests.Account;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
 
@@ -65,6 +66,36 @@ public class AuthorizationQueryCostIntegrationTests : TestBase
         commands.Authorization.ShouldBe(BaselineAuthorizationCommands, customMessage: $"{caller} / {request}: teams + roles-with-scopes (one query) + permissions of the one role; anything more is a per-role or per-permission reload");
         commands.Resolver.ShouldBe(expectedResolverCommands, customMessage: $"{caller} / {request}: scope resolution must run only when every granting role is restricted");
         commands.Visibility.ShouldBe(expectedVisibilityCommands, customMessage: $"{caller} / {request}: list visibility reads project placements only for a restricted project dimension");
+    }
+
+    [Theory]
+    [InlineData(false, 0)]   // the caller's own keys: the UnlessSelf permission is waived before any authorization read
+    [InlineData(true, BaselineAuthorizationCommands)]
+    public async Task SelfOrPermission_WaiverAddsNoQuery_AndAnotherUserCostsTheBaseline(bool anotherUser, int expectedAuthorizationCommands)
+    {
+        await SeedAsync();
+        var commands = new CountingCommands();
+        var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
+        var request = new ListUserApiKeysRequest { UserId = anotherUser ? UserIdOf(Caller.WithoutPermission) : null };
+
+        void Register(ContainerBuilder builder)
+        {
+            CountCommands(builder, connectionString, commands);
+            builder.RegisterInstance<ICurrentUser>(new CostCaller(UserIdOf(Caller.Unrestricted))).SingleInstance();
+        }
+
+        try
+        {
+            await Run<IMediator>(mediator => mediator.RequestAsync<ListUserApiKeysRequest, ListUserApiKeysResponse>(request), Register);
+        }
+        catch (Exception)
+        {
+            // Only the commands issued are counted.
+        }
+
+        commands.Authorization.ShouldBe(expectedAuthorizationCommands);
+        commands.Resolver.ShouldBe(0);
+        commands.Visibility.ShouldBe(0);
     }
 
     private async Task SendAsync(Caller caller, Request request, World world, Action<ContainerBuilder> registration)

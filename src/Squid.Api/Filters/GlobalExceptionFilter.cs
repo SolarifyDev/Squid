@@ -2,6 +2,7 @@ using System.Net;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Serilog;
+using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -91,6 +92,11 @@ public class GlobalExceptionFilter : IExceptionFilter
             PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
             InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
             PackageBlobNotFoundException => HttpStatusCode.NotFound,
+            ApiKeyNotFoundException => HttpStatusCode.NotFound,
+            ApiKeyOwnerNotFoundException => HttpStatusCode.NotFound,
+            ApiKeyForAnotherPersonException => HttpStatusCode.Forbidden,
+            ApiKeyForSystemUserException => HttpStatusCode.Forbidden,
+            BootstrapApiKeyNotRevocableException => HttpStatusCode.Conflict,
             TargetTagNotFoundException => HttpStatusCode.NotFound,
             _ => HttpStatusCode.InternalServerError
         };

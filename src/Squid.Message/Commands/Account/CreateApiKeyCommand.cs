@@ -2,7 +2,7 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Commands.Account;
 
-public class CreateApiKeyCommand : ICommand
+public class CreateApiKeyCommand : ICommand, IApiKeyLifetime
 {
     public string Description { get; set; }
 
