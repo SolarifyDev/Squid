@@ -1,3 +1,4 @@
+using Squid.Api.Routing;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Requests.Deployments.Project;
 
@@ -5,6 +6,7 @@ namespace Squid.Api.Controllers;
 
 [ApiController]
 [Route("api/projects")]
+[CanonicalRoutes("2026-12-01")]
 public class ProjectController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -15,6 +17,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpPost("create")]
+    [CanonicalRoute("POST", "", CreatedAt = nameof(GetProjectAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateProjectResponse))]
     public async Task<IActionResult> CreateProjectAsync([FromBody] CreateProjectCommand command)
     {
@@ -24,6 +27,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpPost("update")]
+    [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateProjectResponse))]
     public async Task<IActionResult> UpdateProjectAsync([FromBody] UpdateProjectCommand command)
     {
@@ -33,6 +37,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpPost("delete")]
+    [CanonicalRoute("DELETE", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteProjectsResponse))]
     public async Task<IActionResult> DeleteProjectsAsync([FromBody] DeleteProjectsCommand command)
     {
@@ -42,6 +47,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpGet("list")]
+    [SucceededBy(nameof(ListProjectsAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectsResponse))]
     public async Task<IActionResult> GetProjectsAsync([FromQuery] GetProjectsRequest request)
     {
@@ -50,7 +56,17 @@ public class ProjectController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListProjectsResponse))]
+    public async Task<IActionResult> ListProjectsAsync([FromQuery] ListProjectsRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListProjectsRequest, ListProjectsResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("detail/{id:int}")]
+    [CanonicalRoute("GET", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectResponse))]
     public async Task<IActionResult> GetProjectAsync(int id)
     {
@@ -61,6 +77,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpGet("{id:int}/deployment-settings")]
+    [CanonicalRoute("GET", "{id:int}/deployment-settings")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetDeploymentSettingsResponse))]
     public async Task<IActionResult> GetDeploymentSettingsAsync(int id)
     {
@@ -71,6 +88,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpPost("{id:int}/deployment-settings")]
+    [CanonicalRoute("PUT", "{id:int}/deployment-settings")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SaveDeploymentSettingsResponse))]
     public async Task<IActionResult> SaveDeploymentSettingsAsync(int id, [FromBody] SaveDeploymentSettingsCommand command)
     {
@@ -81,6 +99,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpGet("summaries")]
+    [CanonicalRoute("GET", "/api/v2/project-summaries")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectSummariesResponse))]
     public async Task<IActionResult> GetProjectSummariesAsync([FromQuery] GetProjectSummariesRequest request)
     {
@@ -90,6 +109,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpGet("{projectId:int}/progression")]
+    [CanonicalRoute("GET", "{projectId:int}/progression")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectProgressionResponse))]
     public async Task<IActionResult> GetProjectProgressionAsync([FromRoute] int projectId, [FromQuery] GetProjectProgressionRequest request)
     {

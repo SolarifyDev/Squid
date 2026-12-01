@@ -364,7 +364,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
 
     private static OpenApiSchema TakeSchema(OpenApiDocument document, OpenApiOperation operation, Type message) => operation.Parameters.SingleOrDefault(p => string.Equals(p.Name, nameof(PagedRequest.Take), StringComparison.OrdinalIgnoreCase))?.Schema ?? document.Components.Schemas[OpenApiSchemaIds.For(message)].Properties["take"];
 
-    private static bool HasTyped200(OpenApiOperation operation) => operation.Responses.TryGetValue(StatusCodes.Status200OK.ToString(), out var ok) && ok.Content.Values.Any(m => m.Schema != null);
+    private static bool HasTyped200(OpenApiOperation operation) => new[] { StatusCodes.Status200OK, StatusCodes.Status201Created }.Any(status => operation.Responses.TryGetValue(status.ToString(), out var ok) && ok.Content.Values.Any(m => m.Schema != null));
 
     private static string StringExtension(OpenApiOperation operation, string name) => operation.Extensions.TryGetValue(name, out var value) ? ((OpenApiString)value).Value : null;
 

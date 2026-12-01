@@ -41,7 +41,6 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         "DeploymentController",
         "DeploymentProcessController",
         "DeploymentStepController",
-        "EnvironmentController",
         "EventsController",
         "ExternalFeedController",
         "InterruptionController",
@@ -52,8 +51,6 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         "PackageStoreController",
         "PackageVersionRuleController",
         "PermissionController",
-        "ProjectController",
-        "ProjectGroupController",
         "ReleaseController",
         "ServerConfigurationController",
         "ServerTaskController",
@@ -135,7 +132,7 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     {
         var violations = CanonicalEndpointsOf(controller).Where(e => HttpMethodOf(e) != ExpectedHttpMethod(e)).Select(e => $"{Describe(e)} → expected {ExpectedHttpMethod(e)}").ToList();
 
-        violations.ShouldBeEmpty("GET reads (IRequest), DELETE removes, PUT replaces (Update*), POST creates or runs an action");
+        violations.ShouldBeEmpty("GET reads (IRequest), DELETE removes, PUT replaces (Update*, Save*), POST creates or runs an action");
     }
 
     [Theory]
@@ -219,7 +216,7 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         {
             _ when intent.StartsWith("Get", StringComparison.Ordinal) || intent.StartsWith("List", StringComparison.Ordinal) => HttpMethods.Get,
             _ when intent.StartsWith("Delete", StringComparison.Ordinal) || intent.StartsWith("Remove", StringComparison.Ordinal) => HttpMethods.Delete,
-            _ when intent.StartsWith("Update", StringComparison.Ordinal) || intent.StartsWith("Replace", StringComparison.Ordinal) => HttpMethods.Put,
+            _ when intent.StartsWith("Update", StringComparison.Ordinal) || intent.StartsWith("Replace", StringComparison.Ordinal) || intent.StartsWith("Save", StringComparison.Ordinal) => HttpMethods.Put,
             _ => HttpMethods.Post
         };
     }

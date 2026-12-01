@@ -26,6 +26,7 @@ public static class SwaggerExtensions
             c.OperationFilter<SpaceScopeFilter>();
             c.OperationFilter<PagingOperationFilter>();
             c.OperationFilter<ErrorResponsesFilter>();
+            c.OperationFilter<CreatedResponseFilter>();
             c.SchemaFilter<PagingSchemaFilter>();
             c.SchemaFilter<EnumNamesSchemaFilter>();
         });

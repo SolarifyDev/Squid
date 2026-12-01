@@ -1,3 +1,4 @@
+using Squid.Api.Routing;
 using Squid.Message.Commands.Deployments.ProjectGroup;
 using Squid.Message.Requests.Deployments.ProjectGroup;
 
@@ -5,6 +6,7 @@ namespace Squid.Api.Controllers;
 
 [ApiController]
 [Route("api/project-groups")]
+[CanonicalRoutes("2026-12-01")]
 public class ProjectGroupController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -15,6 +17,7 @@ public class ProjectGroupController : ControllerBase
     }
 
     [HttpPost("create")]
+    [CanonicalRoute("POST", "", CreatedAt = nameof(GetProjectGroupAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateProjectGroupResponse))]
     public async Task<IActionResult> CreateProjectGroupAsync([FromBody] CreateProjectGroupCommand command)
     {
@@ -24,6 +27,7 @@ public class ProjectGroupController : ControllerBase
     }
 
     [HttpPost("update")]
+    [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateProjectGroupResponse))]
     public async Task<IActionResult> UpdateProjectGroupAsync([FromBody] UpdateProjectGroupCommand command)
     {
@@ -33,6 +37,7 @@ public class ProjectGroupController : ControllerBase
     }
 
     [HttpPost("delete")]
+    [CanonicalRoute("DELETE", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteProjectGroupsResponse))]
     public async Task<IActionResult> DeleteProjectGroupsAsync([FromBody] DeleteProjectGroupsCommand command)
     {
@@ -42,10 +47,29 @@ public class ProjectGroupController : ControllerBase
     }
 
     [HttpGet("list")]
+    [SucceededBy(nameof(ListProjectGroupsAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectGroupsResponse))]
     public async Task<IActionResult> GetProjectGroupsAsync([FromQuery] GetProjectGroupsRequest request)
     {
         var response = await _mediator.RequestAsync<GetProjectGroupsRequest, GetProjectGroupsResponse>(request).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListProjectGroupsResponse))]
+    public async Task<IActionResult> ListProjectGroupsAsync([FromQuery] ListProjectGroupsRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListProjectGroupsRequest, ListProjectGroupsResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "{id:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectGroupResponse))]
+    public async Task<IActionResult> GetProjectGroupAsync([FromQuery] GetProjectGroupRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetProjectGroupRequest, GetProjectGroupResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }
