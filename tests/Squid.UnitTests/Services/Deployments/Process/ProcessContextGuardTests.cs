@@ -124,19 +124,20 @@ public class ProcessContextGuardTests
     }
 
     [Fact]
-    public async Task ResolveForWriteAsync_ProjectProcessNotLinkedFromProject_IsRejected()
+    public async Task ResolveForWriteAsync_OlderProjectProcess_UsesItsProjectsScope()
     {
         var project = Project(10, 20, 41);
         var process = Process(40, 10, 20, DeploymentProcessKind.ProjectDeployment, null);
 
         SetupQuery(process, project);
 
-        await Should.ThrowAsync<ProcessContextMismatchException>(() =>
-            _guard.ResolveForWriteAsync(new ProcessContextRequest(40, 20, 10)));
+        var context = await _guard.ResolveForWriteAsync(new ProcessContextRequest(40, 20, 10));
+        context.Kind.ShouldBe(ProcessContextKind.ProjectDeployment);
 
         _authorizationService.Verify(service => service.EnsurePermissionAsync(
-            It.IsAny<PermissionCheckRequest>(),
-            It.IsAny<CancellationToken>()), Times.Never);
+            It.Is<PermissionCheckRequest>(request => request.Permission == Permission.ProcessEdit
+                && request.ProjectId == project.Id && request.ProjectGroupId == project.ProjectGroupId),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -198,6 +199,7 @@ public class ProcessContextGuardTests
         {
             Id = id,
             SpaceId = spaceId,
+            ProjectGroupId = 99,
             DeploymentProcessId = deploymentProcessId,
             Name = $"Project {id}",
             Slug = $"project-{id}"

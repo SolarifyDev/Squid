@@ -25,10 +25,6 @@ public enum Permission
     [PermissionScope(PermissionScope.SpaceOnly)] ProcessView,
     [PermissionScope(PermissionScope.SpaceOnly)] ProcessEdit,
 
-    // Runbook
-    [PermissionScope(PermissionScope.SpaceOnly)] RunbookView,
-    [PermissionScope(PermissionScope.SpaceOnly)] RunbookEdit,
-
     // Variable
     [PermissionScope(PermissionScope.SpaceOnly)] VariableView,
     [PermissionScope(PermissionScope.SpaceOnly)] VariableEdit,
@@ -111,6 +107,9 @@ public enum Permission
     // Approve / take responsibility for a manual intervention on behalf of its responsible teams.
     [PermissionScope(PermissionScope.SpaceOnly)] InterruptionSubmitOverride,
 
+    // Runbook (appended to preserve existing ordinals)
+    [PermissionScope(PermissionScope.SpaceOnly)] RunbookView,
+    [PermissionScope(PermissionScope.SpaceOnly)] RunbookEdit,
     [PermissionScope(PermissionScope.SpaceOnly)] RunbookPublish,
 
     // Runbook execution is intentionally separate from publishing. Operators can

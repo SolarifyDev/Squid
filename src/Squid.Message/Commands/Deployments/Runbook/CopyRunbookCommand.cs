@@ -10,6 +10,7 @@ public class CopyRunbookCommand : ICommand, ISpaceScoped
 {
     public int SourceRunbookId { get; set; }
 
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
 
     public int? SpaceId { get; set; }

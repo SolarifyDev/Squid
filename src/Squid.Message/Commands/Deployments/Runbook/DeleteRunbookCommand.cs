@@ -7,8 +7,10 @@ namespace Squid.Message.Commands.Deployments.Runbook;
 [RequiresPermission(Permission.RunbookEdit)]
 public class DeleteRunbookCommand : ICommand, ISpaceScoped
 {
+    [ResourceScopeExempt("The Runbook must belong to the scoped project and space; the handler verifies ownership.")]
     public int Id { get; set; }
 
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
 
     public int? SpaceId { get; set; }

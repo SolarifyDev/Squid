@@ -18,7 +18,10 @@ public sealed record ProcessContext(
     int ProjectId,
     int SpaceId,
     ProcessContextKind Kind,
-    int? RunbookId);
+    int? RunbookId)
+{
+    public int? ProjectGroupId { get; init; }
+}
 
 public sealed record ProcessContextRequest(
     int ProcessId,
@@ -136,7 +139,8 @@ public class ProcessContextGuard(
                 UserId = userId.Value,
                 Permission = requiredPermission,
                 SpaceId = context.SpaceId,
-                ProjectId = context.ProjectId
+                ProjectId = context.ProjectId,
+                ProjectGroupId = context.ProjectGroupId
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -167,18 +171,6 @@ public class ProcessContextGuard(
                 $"Process {process.Id} does not belong to requested space {request.SpaceId.Value}.");
         }
 
-        if (request.RunbookId.HasValue)
-        {
-            return process.ProcessKind switch
-            {
-                DeploymentProcessKind.Runbook => await ResolveRunbookContextAsync(process, request, cancellationToken).ConfigureAwait(false),
-                DeploymentProcessKind.ProjectDeployment => throw new ProcessContextMismatchException(
-                    $"Process {process.Id} is a project deployment process and cannot be used with Runbook {request.RunbookId.Value}."),
-                _ => throw new ProcessContextMismatchException(
-                    $"Process {process.Id} has unsupported process kind '{process.ProcessKind}'.")
-            };
-        }
-
         var project = await repository.QueryNoTracking<Persistence.Entities.Deployments.Project>(
                 p => p.Id == process.ProjectId)
             .FirstOrDefaultAsync(cancellationToken)
@@ -194,7 +186,7 @@ public class ProcessContextGuard(
         {
             DeploymentProcessKind.ProjectDeployment => ResolveProjectContext(process, project, request),
             DeploymentProcessKind.Runbook => allowRunbook
-                ? await ResolveRunbookContextAsync(process, request, cancellationToken).ConfigureAwait(false)
+                ? await ResolveRunbookContextAsync(process, project, request, cancellationToken).ConfigureAwait(false)
                 : throw new ProcessContextMismatchException(
                     $"Process {process.Id} is a Runbook process and cannot be used in the project deployment context."),
             _ => throw new ProcessContextMismatchException(
@@ -219,12 +211,6 @@ public class ProcessContextGuard(
                 $"Project deployment process {process.Id} must not have an owner.");
         }
 
-        if (project.DeploymentProcessId != process.Id)
-        {
-            throw new ProcessContextMismatchException(
-                $"Process {process.Id} is not the deployment process for project {project.Id}.");
-        }
-
         if (request.ProjectId.HasValue && request.ProjectId.Value != process.ProjectId)
         {
             throw new ProcessContextMismatchException(
@@ -236,11 +222,12 @@ public class ProcessContextGuard(
             process.ProjectId,
             process.SpaceId,
             ProcessContextKind.ProjectDeployment,
-            null);
+            null) { ProjectGroupId = project.ProjectGroupId };
     }
 
     private async Task<ProcessContext> ResolveRunbookContextAsync(
         DeploymentProcess process,
+        Persistence.Entities.Deployments.Project project,
         ProcessContextRequest request,
         CancellationToken cancellationToken)
     {
@@ -286,7 +273,7 @@ public class ProcessContextGuard(
             runbook.ProjectId,
             runbook.SpaceId,
             ProcessContextKind.Runbook,
-            runbook.Id);
+            runbook.Id) { ProjectGroupId = project.ProjectGroupId };
     }
 
     private static Permission ResolvePermission(ProcessContext context, bool write)

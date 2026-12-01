@@ -319,7 +319,7 @@ public class RunbookApiIntegrationTests : TestBase
                     });
                 detail.Data.DeploymentProcess.Id.ShouldBe(processId);
 
-                await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+                var denied = await Should.ThrowAsync<PermissionDeniedException>(() =>
                     mediator.RequestAsync<GetDeploymentProcessRequest, GetDeploymentProcessResponse>(
                         new GetDeploymentProcessRequest
                         {
@@ -327,6 +327,7 @@ public class RunbookApiIntegrationTests : TestBase
                             ProjectId = fixture.Project.Id,
                             SpaceId = fixture.Project.SpaceId
                         }));
+                denied.Permission.ShouldBe(Permission.ProcessView);
             },
             CurrentUser(ViewerUserId));
 

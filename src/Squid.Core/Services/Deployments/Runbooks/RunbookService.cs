@@ -140,8 +140,6 @@ public class RunbookService(
             command.ProjectId,
             spaceId,
             cancellationToken).ConfigureAwait(false);
-        await EnsurePermissionAsync(runbook.ProjectId, runbook.SpaceId, Permission.RunbookEdit, cancellationToken)
-            .ConfigureAwait(false);
 
         var name = RunbookInputNormalizer.NormalizeName(model.Name);
         var description = RunbookInputNormalizer.NormalizeDescription(model.Description);
@@ -181,8 +179,6 @@ public class RunbookService(
             command.ProjectId,
             spaceId,
             cancellationToken).ConfigureAwait(false);
-        await EnsurePermissionAsync(source.ProjectId, source.SpaceId, Permission.RunbookEdit, cancellationToken)
-            .ConfigureAwait(false);
         var name = RunbookInputNormalizer.NormalizeCopyName(source.Name, command.Name);
 
         try
@@ -219,8 +215,6 @@ public class RunbookService(
             command.ProjectId,
             spaceId,
             cancellationToken).ConfigureAwait(false);
-        await EnsurePermissionAsync(project.Id, project.SpaceId, Permission.RunbookEdit, cancellationToken)
-            .ConfigureAwait(false);
         try
         {
             await aggregateDataProvider.DeleteAsync(
@@ -257,15 +251,14 @@ public class RunbookService(
                 "runbook.space_required",
                 nameof(request.SpaceId),
                 "Runbook space is required.");
-        await ResolveProjectAsync(request.ProjectId, spaceId, cancellationToken)
+        var project = await ResolveProjectAsync(request.ProjectId, spaceId, cancellationToken)
             .ConfigureAwait(false);
         var runbook = await GetOwnedRunbookAsync(
             request.Id,
             request.ProjectId,
             spaceId,
             cancellationToken).ConfigureAwait(false);
-        await EnsurePermissionAsync(runbook.ProjectId, runbook.SpaceId, Permission.RunbookView, cancellationToken)
-            .ConfigureAwait(false);
+        await EnsurePermissionAsync(project, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
 
         var dto = ToDto(runbook);
         if (runbook.PublishedSnapshotId is int snapshotId)
@@ -627,7 +620,8 @@ public class RunbookService(
         Persistence.Entities.Deployments.Project project,
         Permission permission,
         CancellationToken cancellationToken) =>
-        await EnsurePermissionAsync(project.Id, project.SpaceId, permission, cancellationToken).ConfigureAwait(false);
+        await EnsurePermissionAsync(project.Id, project.SpaceId, permission, cancellationToken,
+            projectGroupId: project.ProjectGroupId).ConfigureAwait(false);
 
     private async Task EnsurePermissionAsync(
         int projectId,

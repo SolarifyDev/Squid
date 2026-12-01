@@ -1,4 +1,5 @@
 using Squid.Core.Services.Deployments.ActivityLog;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
@@ -92,5 +93,5 @@ public class ServerTaskServiceClaimFenceTests
     private void Reads(string state)
         => _tasks.Setup(t => t.GetServerTaskByIdNoTrackingAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 7, State = state });
 
-    private ServerTaskService Service() => new(_tasks.Object, Mock.Of<IActivityLogDataProvider>(), Mock.Of<IServerTaskLogDataProvider>(), _leases.Object, new Squid.Core.Settings.ServerTask.ServerTaskSetting());
+    private ServerTaskService Service() => new(_tasks.Object, Mock.Of<IActivityLogDataProvider>(), Mock.Of<IServerTaskLogDataProvider>(), _leases.Object, new Squid.Core.Settings.ServerTask.ServerTaskSetting(), Mock.Of<IRunbookTaskAccessGuard>());
 }

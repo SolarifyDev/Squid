@@ -138,9 +138,8 @@ public sealed class RunbookTaskExecutor(
             throw new InvalidOperationException($"Machine '{machine.Name}' does not use Tentacle Listening transport.");
 
         var endpoint = await endpointContextBuilder
-            .BuildAsync(machine.Endpoint, transport.Variables, cancellationToken)
+            .BuildAsync(machine, transport.Variables, cancellationToken)
             .ConfigureAwait(false);
-        endpoint.MachineId = machine.Id;
 
         // A worker that wakes up after recovery must not start any further scripts.
         if (!await runbookRunDataProvider.RefreshExecutionHeartbeatAsync(task.Id, cancellationToken).ConfigureAwait(false))

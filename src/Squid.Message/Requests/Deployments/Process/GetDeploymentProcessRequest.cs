@@ -5,11 +5,13 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Requests.Deployments.Process;
 
-public class GetDeploymentProcessRequest : IRequest, ISpaceScoped
+[RequiresPermission(Permission.ProcessView, InRunbookContext = Permission.RunbookView)]
+public class GetDeploymentProcessRequest : IRequest, IRunbookProcessScoped
 {
     public int? SpaceId { get; set; }
     [ResourceScope(ResourceKind.DeploymentProcess)]
     public int Id { get; set; }
+    [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
     public int? RunbookId { get; set; }
 }

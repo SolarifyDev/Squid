@@ -8,6 +8,7 @@ namespace Squid.Message.Requests.Deployments.Runbook;
 [RequiresPermission(Permission.RunbookView)]
 public class GetRunbooksRequest : IPaginatedRequest, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
 
     public int? SpaceId { get; set; }

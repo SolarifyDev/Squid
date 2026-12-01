@@ -151,8 +151,11 @@ public class InterruptionAuthorizationServiceTests
     public void OverridePermission_KeepsFixedOrdinals()
     {
         // Ordinals of pre-existing permissions must not move: the new value is appended at the end.
-        ((int)Permission.AdministerSystem).ShouldBe(56);
-        ((int)Permission.InterruptionSubmitOverride).ShouldBe(57);
+        ((int)Permission.AdministerSystem).ShouldBe(54);
+        ((int)Permission.InterruptionSubmitOverride).ShouldBe(55);
+        ((int)Permission.RunbookView).ShouldBe(56);
+        ((int)Permission.RunbookEdit).ShouldBe(57);
+        ((int)Permission.RunbookPublish).ShouldBe(58);
         ((int)Permission.RunbookRun).ShouldBe(59);
     }
 

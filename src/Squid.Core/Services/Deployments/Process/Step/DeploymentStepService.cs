@@ -189,10 +189,10 @@ public class DeploymentStepService : IDeploymentStepService
 
     public async Task<DeploymentStepDeletedEvent> DeleteDeploymentStepsAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken)
     {
-        if (command.Ids == null
+        if (command.RunbookId.HasValue && (command.Ids == null
             || command.Ids.Count == 0
             || command.Ids.Any(id => id <= 0)
-            || command.Ids.Distinct().Count() != command.Ids.Count)
+            || command.Ids.Distinct().Count() != command.Ids.Count))
         {
             throw new ProcessContextMismatchException(
                 "Every submitted deployment step ID must be positive and unique.");
@@ -200,18 +200,22 @@ public class DeploymentStepService : IDeploymentStepService
 
         var steps = await _stepDataProvider.GetDeploymentStepsByIdsAsync(command.Ids, cancellationToken).ConfigureAwait(false);
 
-        var resolvedSteps = await ResolveSubmittedStepsAsync(
-            command.Ids,
-            steps,
-            null,
-            command.ProjectId,
-            command.RunbookId,
-            command.SpaceId,
-            write: true,
-            cancellationToken).ConfigureAwait(false);
-
-        steps = resolvedSteps;
         var processIds = steps.Select(s => s.ProcessId).Distinct().ToList();
+
+        if (command.RunbookId.HasValue)
+        {
+            await ResolveSubmittedStepsAsync(
+                command.Ids, steps, null, command.ProjectId, command.RunbookId, command.SpaceId,
+                cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            // Preserve the deployment API's batch delete and FailIds response, but do
+            // not let any part of a mixed batch target a Runbook without its context.
+            foreach (var processId in processIds)
+                await ResolveWriteContextAsync(processId, command.ProjectId, null, command.SpaceId,
+                    cancellationToken).ConfigureAwait(false);
+        }
 
         await _stepDataProvider.DeleteDeploymentStepsAsync(steps, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -237,23 +241,16 @@ public class DeploymentStepService : IDeploymentStepService
             cancellationToken).ConfigureAwait(false);
 
         var existingSteps = await _stepDataProvider.GetDeploymentStepsByProcessIdAsync(command.ProcessId, cancellationToken).ConfigureAwait(false);
-        var distinctOrderStepIds = command.StepOrders.Select(o => o.StepId).Distinct().Count();
-
-        if (distinctOrderStepIds != command.StepOrders.Count)
+        if (command.RunbookId.HasValue)
         {
-            throw new ProcessContextMismatchException(
-                "Every submitted deployment step must be unique.");
-        }
+            if (command.StepOrders.Select(o => o.StepId).Distinct().Count() != command.StepOrders.Count)
+                throw new ProcessContextMismatchException("Every submitted deployment step must be unique.");
 
-        await ResolveSubmittedStepsAsync(
-            command.StepOrders.Select(o => o.StepId).ToList(),
-            existingSteps,
-            command.ProcessId,
-            command.ProjectId,
-            command.RunbookId,
-            command.SpaceId,
-            write: true,
-            cancellationToken).ConfigureAwait(false);
+            await ResolveSubmittedStepsAsync(
+                command.StepOrders.Select(o => o.StepId).ToList(),
+                existingSteps, command.ProcessId, command.ProjectId, command.RunbookId,
+                command.SpaceId, cancellationToken).ConfigureAwait(false);
+        }
 
         var existingStepIds = existingSteps.Select(s => s.Id).ToHashSet();
         var submittedStepIds = command.StepOrders.Select(o => o.StepId).ToHashSet();
@@ -385,14 +382,13 @@ public class DeploymentStepService : IDeploymentStepService
             cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<List<DeploymentStep>> ResolveSubmittedStepsAsync(
+    private async Task ResolveSubmittedStepsAsync(
         IReadOnlyCollection<int> submittedStepIds,
         List<DeploymentStep> persistedSteps,
         int? expectedProcessId,
         int? projectId,
         int? runbookId,
         int? spaceId,
-        bool write,
         CancellationToken cancellationToken)
     {
         var distinctStepIds = submittedStepIds?.Where(id => id > 0).Distinct().ToList()
@@ -422,16 +418,7 @@ public class DeploymentStepService : IDeploymentStepService
         }
 
         var request = new ProcessContextRequest(resolvedProcessId, spaceId, projectId, runbookId);
-        if (write)
-        {
-            await _processContextGuard.ResolveForWriteAsync(request, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            await _processContextGuard.ResolveForReadAsync(request, cancellationToken).ConfigureAwait(false);
-        }
-
-        return distinctPersistedSteps;
+        await _processContextGuard.ResolveForWriteAsync(request, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ValidateSubmittedActionIdsAsync(

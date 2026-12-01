@@ -169,6 +169,9 @@ public class DeploymentProcessService : IDeploymentProcessService
         GetDeploymentProcessRequest request,
         CancellationToken cancellationToken)
     {
+        var process = await _processDataProvider.GetDeploymentProcessByIdAsync(request.Id, cancellationToken).ConfigureAwait(false)
+            ?? throw new DeploymentEntityNotFoundException("DeploymentProcess", request.Id);
+
         if (request.RunbookId.HasValue)
         {
             await _processContextGuard.ResolveForReadAsync(
@@ -191,12 +194,6 @@ public class DeploymentProcessService : IDeploymentProcessService
                 context,
                 write: false,
                 cancellationToken).ConfigureAwait(false);
-        }
-
-        var process = await _processDataProvider.GetDeploymentProcessByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
-        if (process == null)
-        {
-            throw new DeploymentEntityNotFoundException("DeploymentProcess", request.Id);
         }
 
         if (!request.RunbookId.HasValue
