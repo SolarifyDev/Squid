@@ -103,7 +103,8 @@ public class LifeCycleDataProvider(IUnitOfWork unitOfWork, IRepository repositor
         var query = BuildListQuery(spaceId);
 
         var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
-        var items = await query.OrderBy(x => x.Lifecycle.Id).Skip(skip).Take(take).Select(x => new LifecycleDetailDto { Lifecycle = mapper.Map<LifeCycleDto>(x.Lifecycle), Phases = mapper.Map<List<LifecyclePhaseDto>>(x.Phases) }).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var page = query.OrderBy(x => x.Lifecycle.Id).Skip(skip).Take(take);
+        var items = await page.Select(x => new LifecycleDetailDto { Lifecycle = mapper.Map<LifeCycleDto>(x.Lifecycle), Phases = mapper.Map<List<LifecyclePhaseDto>>(x.Phases) }).ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return new PagedResult<LifecycleDetailDto> { Items = items, TotalCount = totalCount };
     }
