@@ -24,6 +24,12 @@ public sealed class ProjectTriggerRunDto
 
     public int Attempts { get; set; }
 
+    public int? EnvironmentId { get; set; }
+
+    public int? MachineId { get; set; }
+
+    public int? BaselineDeploymentId { get; set; }
+
     public int? ReleaseId { get; set; }
 
     public int? DeploymentId { get; set; }

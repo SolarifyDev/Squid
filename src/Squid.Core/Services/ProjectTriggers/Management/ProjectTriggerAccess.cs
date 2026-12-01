@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
@@ -58,7 +59,31 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
         if (resources == null)
             throw new ValidationException("The trigger action requires a resource scope.");
 
+        if (definition.TriggerType == ProjectTriggerTypes.DeploymentTarget && !string.IsNullOrWhiteSpace(project.Json))
+        {
+            using var metadata = JsonDocument.Parse(project.Json);
+
+            if (metadata.RootElement.ValueKind == JsonValueKind.Object
+                && metadata.RootElement.TryGetProperty("tenantedDeploymentMode", out var mode)
+                && mode.ValueKind == JsonValueKind.String && mode.GetString() is { Length: > 0 } value
+                && !string.Equals(value, "Untenanted", StringComparison.OrdinalIgnoreCase))
+                throw new ValidationException("Deployment target auto-deploy requires an untenanted project.");
+        }
+
         await EnsureReferencesAsync(project, resources, ct).ConfigureAwait(false);
+
+        if (resources.AllDestinationEnvironments)
+        {
+            if (definition.TriggerType != ProjectTriggerTypes.DeploymentTarget || definition.ActionType != ProjectTriggerActions.AutoDeploy)
+                throw new ValidationException("This trigger action requires explicit environments.");
+
+            // Check the project-level grants here. The observer checks each matched environment
+            // before exposing a run, and the worker repeats the concrete checks before creation.
+            await EnsureHistoryReadAsync(userId, project, null, ct).ConfigureAwait(false);
+            await EnsurePermissionAsync(userId, project, Permission.DeploymentCreate, null, ct).ConfigureAwait(false);
+            return;
+        }
+
         await EnsureHistoryPermissionsAsync(userId, project, definition, resources, ct).ConfigureAwait(false);
         await EnsureActionPermissionAsync(userId, project, definition.ActionType, resources, ct).ConfigureAwait(false);
     }
@@ -71,9 +96,11 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
             await EnsureHistoryReadAsync(userId, project, source, ct).ConfigureAwait(false);
 
         // AutoDeploy derives its baseline from the destination environment's own successful deployment history.
-        if (definition.ActionType == ProjectTriggerActions.AutoDeploy
-            && resources.DestinationEnvironmentId is int baseline && baseline != resources.SourceEnvironmentId)
-            await EnsureHistoryReadAsync(userId, project, baseline, ct).ConfigureAwait(false);
+        if (definition.ActionType == ProjectTriggerActions.AutoDeploy)
+        {
+            foreach (var baseline in resources.Destinations.Where(id => id != resources.SourceEnvironmentId))
+                await EnsureHistoryReadAsync(userId, project, baseline, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task EnsureActionPermissionAsync(
@@ -92,11 +119,12 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
             case ProjectTriggerActions.AutoDeploy:
             case ProjectTriggerActions.DeployLatestRelease:
             case ProjectTriggerActions.DeployLatestReleaseToEnvironment:
-                if (resources.DestinationEnvironmentId is not int destination)
+                if (resources.Destinations.Count == 0)
                     throw new ValidationException("A destination environment is required for this action.");
 
-                await EnsurePermissionAsync(
-                    userId, project, Permission.DeploymentCreate, destination, ct).ConfigureAwait(false);
+                foreach (var destination in resources.Destinations)
+                    await EnsurePermissionAsync(
+                        userId, project, Permission.DeploymentCreate, destination, ct).ConfigureAwait(false);
                 break;
             default:
                 throw new ValidationException("This trigger action is not available.");
@@ -110,7 +138,7 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
                 .ConfigureAwait(false))
             throw new ValidationException("The selected channel is unavailable in this project.");
 
-        var ids = new[] { scope.SourceEnvironmentId, scope.DestinationEnvironmentId }.OfType<int>().Distinct().ToArray();
+        var ids = scope.Destinations.Concat(new[] { scope.SourceEnvironmentId }.OfType<int>()).Distinct().ToArray();
 
         if (ids.Length == 0) return;
 
@@ -121,7 +149,7 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
             throw new ValidationException("A selected environment is unavailable in this space.");
     }
 
-    private async Task EnsureHistoryReadAsync(int userId, Project project, int environmentId, CancellationToken ct)
+    private async Task EnsureHistoryReadAsync(int userId, Project project, int? environmentId, CancellationToken ct)
     {
         await EnsurePermissionAsync(userId, project, Permission.EnvironmentView, environmentId, ct).ConfigureAwait(false);
         await EnsurePermissionAsync(userId, project, Permission.DeploymentView, environmentId, ct).ConfigureAwait(false);

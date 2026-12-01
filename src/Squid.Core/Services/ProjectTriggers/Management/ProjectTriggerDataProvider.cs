@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -120,25 +121,50 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         var runs = _repository.QueryNoTracking<ProjectTriggerRun>().Where(r => r.TriggerId == triggerId);
         var count = await runs.CountAsync(ct).ConfigureAwait(false);
         var entries = await runs.OrderByDescending(r => r.ObservedAt).ThenByDescending(r => r.Id).Skip(skip).Take(take)
-            .Select(r => new ProjectTriggerRunDto
+            .Select(r => new
             {
-                Id = r.Id,
-                TriggerId = r.TriggerId,
-                Revision = r.Revision,
-                ExecutionUserId = r.ExecutionUserId,
-                TriggerType = r.TriggerType,
-                ActionType = r.ActionType,
-                ObservedAt = r.ObservedAt,
-                CompletedAt = r.CompletedAt,
-                Status = r.Status,
-                Reason = r.Reason,
-                Attempts = r.Attempts,
-                ReleaseId = r.ReleaseId,
-                DeploymentId = r.DeploymentId,
-                TaskId = r.TaskId
+                Model = new ProjectTriggerRunDto
+                {
+                    Id = r.Id,
+                    TriggerId = r.TriggerId,
+                    Revision = r.Revision,
+                    ExecutionUserId = r.ExecutionUserId,
+                    TriggerType = r.TriggerType,
+                    ActionType = r.ActionType,
+                    ObservedAt = r.ObservedAt,
+                    CompletedAt = r.CompletedAt,
+                    Status = r.Status,
+                    Reason = r.Reason,
+                    Attempts = r.Attempts,
+                    ReleaseId = r.ReleaseId,
+                    DeploymentId = r.DeploymentId,
+                    TaskId = r.TaskId
+                },
+                TargetPlanJson = r.TriggerType == ProjectTriggerTypes.DeploymentTarget && r.ActionType == ProjectTriggerActions.AutoDeploy
+                    ? r.ActionPlanJson : null
             }).ToListAsync(ct).ConfigureAwait(false);
 
-        return new ProjectTriggerPage<ProjectTriggerRunDto>(count, entries);
+        foreach (var entry in entries)
+        {
+            if (string.IsNullOrWhiteSpace(entry.TargetPlanJson)) continue;
+
+            try
+            {
+                var plan = JsonSerializer.Deserialize<TriggerActionPlan>(entry.TargetPlanJson);
+
+                if (plan?.SpecificMachineIds is not [> 0]) continue;
+
+                entry.Model.EnvironmentId = plan.EnvironmentId;
+                entry.Model.MachineId = plan.SpecificMachineIds[0];
+                entry.Model.BaselineDeploymentId = plan.BaselineDeploymentId;
+            }
+            catch (JsonException)
+            {
+                // The rest of the history row remains available if its old plan cannot be read.
+            }
+        }
+
+        return new ProjectTriggerPage<ProjectTriggerRunDto>(count, entries.Select(entry => entry.Model).ToList());
     }
 
     public async Task<bool> IsExecutionUserActiveAsync(int userId, CancellationToken ct)

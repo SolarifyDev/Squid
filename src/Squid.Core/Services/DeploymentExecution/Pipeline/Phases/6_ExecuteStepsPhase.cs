@@ -44,6 +44,9 @@ public sealed partial class ExecuteStepsPhase(
     public async Task ExecuteAsync(DeploymentTaskContext ctx, CancellationToken ct)
     {
         _ctx = ctx;
+        var hasLegacyCoverage = ctx.ResumeBatchStates.Values.Any(batch => batch.IsLegacy || batch.StepStates.Values
+            .Any(step => step.CompletedMachineIds.Count > 0 && step.SuccessfulActionMachineIds == null));
+
         foreach (var (batch, state) in ctx.ResumeBatchStates)
             _batchStates[batch] = state;
 
@@ -67,6 +70,14 @@ public sealed partial class ExecuteStepsPhase(
         try
         {
             await ExecuteDeploymentStepsAsync(ct).ConfigureAwait(false);
+
+            if (!hasLegacyCoverage)
+            {
+                var stepStates = _batchStates.Values.SelectMany(batch => batch.StepStates.Values).ToList();
+                ctx.DeployedToMachineIds = stepStates
+                    .Where(step => step.SuccessfulActionMachineIds != null).SelectMany(step => step.SuccessfulActionMachineIds)
+                    .Except(stepStates.SelectMany(step => step.FailedMachineIds)).Order().ToList();
+            }
         }
         catch (Exception ex)
         {
@@ -315,14 +326,14 @@ public sealed partial class ExecuteStepsPhase(
         return _batchStates.GetOrAdd(batchIndex, _ => new Squid.Core.Services.Deployments.Checkpoints.BatchCheckpointState());
     }
 
-    internal void MarkTargetCompleted(int batchIndex, int stepId, int machineId, bool failed)
+    internal void MarkTargetCompleted(int batchIndex, int stepId, int machineId, bool failed, bool actionSucceeded = false)
     {
         var state = GetOrCreateBatchState(batchIndex);
         // AddCompleted / AddFailed serialise on the state's internal lock so parallel
         // writers don't corrupt the underlying HashSet. Keyed by (step, machine): a batch can
         // run several steps against the same machine and each completes independently.
         if (failed) state.AddFailed(stepId, machineId);
-        else state.AddCompleted(stepId, machineId);
+        else state.AddCompleted(stepId, machineId, actionSucceeded);
     }
 
     // A checkpoint written before step-keying holds machine-level entries only; they meant "terminal
@@ -433,6 +444,7 @@ public sealed partial class ExecuteStepsPhase(
         public List<VariableDto> OutputVariables { get; } = new();
         public bool Failed { get; set; }
         public bool Executed { get; set; }
+        public bool ActionSucceeded { get; set; }
 
         public void Absorb(StepExecutionResult other)
         {

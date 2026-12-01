@@ -14,6 +14,7 @@ using Squid.Core.Services.Deployments.Validation;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Machines;
+using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Events.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Deployment;
@@ -86,6 +87,17 @@ public partial class DeploymentService : IDeploymentService
         return PersistDeploymentAsync(command, isTriggerTask: true, cancellationToken);
     }
 
+    public Task<DeploymentCreatedEvent> CreateTargetAutoDeploymentAsync(
+        CreateDeploymentCommand command, SuccessfulTriggerDeployment baseline, CancellationToken cancellationToken = default)
+    {
+        if (!_deploymentDataProvider.HasActiveTransaction)
+            throw new InvalidOperationException("Auto-deployment creation requires the caller's transaction.");
+
+        ArgumentNullException.ThrowIfNull(baseline);
+
+        return PersistDeploymentAsync(command, isTriggerTask: true, cancellationToken, baseline);
+    }
+
     public async Task<DeploymentCreatedEvent> CreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default)
     {
         var created = await PersistDeploymentAsync(command, isTriggerTask: false, cancellationToken).ConfigureAwait(false);
@@ -102,17 +114,25 @@ public partial class DeploymentService : IDeploymentService
         return created;
     }
 
-    private async Task<DeploymentCreatedEvent> PersistDeploymentAsync(CreateDeploymentCommand command, bool isTriggerTask, CancellationToken ct)
+    private async Task<DeploymentCreatedEvent> PersistDeploymentAsync(
+        CreateDeploymentCommand command, bool isTriggerTask, CancellationToken ct, SuccessfulTriggerDeployment baseline = null)
     {
         Log.Information("Creating deployment for release {ReleaseId} to environment {EnvironmentId}", command.ReleaseId, command.EnvironmentId);
 
         var payload = BuildDeploymentRequestPayload(command);
-        await ValidateCreationAsync(payload, ct).ConfigureAwait(false);
+        await ValidateCreationAsync(payload, ct, baseline).ConfigureAwait(false);
         var release = await _releaseDataProvider.GetReleaseByIdAsync(command.ReleaseId, ct).ConfigureAwait(false)
             ?? throw new DeploymentEntityNotFoundException("Release", command.ReleaseId);
         var deployedBy = _currentUser.Id ?? throw new InvalidOperationException("Current user id is required when creating deployment.");
         var task = await CreateServerTaskAsync(payload, release, isTriggerTask, ct).ConfigureAwait(false);
         var deployment = BuildDeployment(payload, release, task.Id, deployedBy);
+
+        if (baseline != null)
+        {
+            deployment.MachineId = payload.SpecificMachineIds[0];
+            deployment.ProcessSnapshotId = baseline.ProcessSnapshotId;
+            deployment.VariableSetSnapshotId = baseline.VariableSetSnapshotId;
+        }
 
         await _deploymentDataProvider.AddDeploymentAsync(deployment, cancellationToken: ct).ConfigureAwait(false);
         Log.Information("Created deployment {DeploymentId} with task {TaskId}", deployment.Id, task.Id);
@@ -120,9 +140,9 @@ public partial class DeploymentService : IDeploymentService
         return new DeploymentCreatedEvent { TaskId = task.Id, Deployment = _mapper.Map<DeploymentDto>(deployment) };
     }
 
-    private async Task ValidateCreationAsync(DeploymentRequestPayload payload, CancellationToken ct)
+    private async Task ValidateCreationAsync(DeploymentRequestPayload payload, CancellationToken ct, SuccessfulTriggerDeployment baseline)
     {
-        var preview = await PreviewInternalAsync(payload, DeploymentValidationStage.Create, ct).ConfigureAwait(false);
+        var preview = await PreviewInternalAsync(payload, DeploymentValidationStage.Create, ct, baseline).ConfigureAwait(false);
 
         if (preview.CanDeploy) return;
 

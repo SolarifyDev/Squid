@@ -8,7 +8,20 @@ public sealed record ProjectTriggerDefinition(
 
 /// <summary>Configuration references that determine which project and environment permissions are required.</summary>
 public sealed record TriggerResourceScope(
-    int? ChannelId = null, int? SourceEnvironmentId = null, int? DestinationEnvironmentId = null);
+    int? ChannelId = null, int? SourceEnvironmentId = null, int? DestinationEnvironmentId = null,
+    IReadOnlyList<int> DestinationEnvironmentIds = null, bool AllDestinationEnvironments = false)
+{
+    internal IReadOnlyList<int> Destinations => DestinationEnvironmentIds
+        ?? (DestinationEnvironmentId is int id ? [id] : []);
+
+    internal bool MatchesDestination(int? environmentId)
+    {
+        if (AllDestinationEnvironments) return environmentId is > 0;
+        if (DestinationEnvironmentIds == null) return DestinationEnvironmentId == environmentId;
+
+        return environmentId is int id && DestinationEnvironmentIds.Contains(id);
+    }
+}
 
 public sealed record TriggerObservation(string SourceKey, string EvidenceJson, DateTimeOffset ObservedAt);
 
@@ -28,6 +41,7 @@ public sealed class TriggerActionPlan
     public int? EnvironmentId { get; set; }
     public int? ReleaseId { get; set; }
     public int? BaselineDeploymentId { get; set; }
+    public long? MachineAvailabilityEventId { get; set; }
     public string Version { get; set; }
     public string PackageReferenceFingerprint { get; set; }
     public List<CreateReleaseSelectedPackageDto> SelectedPackages { get; set; } = new();

@@ -4,9 +4,9 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
-using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Actions;
@@ -97,9 +97,10 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
     {
         await ValidateTargetsAsync(definition, plan, ct).ConfigureAwait(false);
 
-        var releaseId = await RequireExistingReleaseAsync(definition, plan, ct).ConfigureAwait(false);
+        var baseline = await ValidateExistingReleaseAsync(definition, plan, ct).ConfigureAwait(false);
 
-        return await CreateDeploymentAsync(definition, plan, releaseId, ct).ConfigureAwait(false);
+        return await CreateDeploymentAsync(definition, plan, plan.ReleaseId.Value, ct,
+            definition.ActionType == ProjectTriggerActions.AutoDeploy ? baseline : null).ConfigureAwait(false);
     }
 
     private async Task<int> CreateReleaseAsync(
@@ -141,7 +142,7 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
         TriggerPackageReferences.ValidateSnapshot(snapshot, channelId, plan.PackageReferenceFingerprint);
     }
 
-    private async Task<int> RequireExistingReleaseAsync(
+    private async Task<SuccessfulTriggerDeployment> ValidateExistingReleaseAsync(
         ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
     {
         if (plan.ReleaseId is not > 0
@@ -155,16 +156,8 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
         if (!exists)
             throw new TriggerActionRejectedException("The frozen release or its Channel is unavailable in the trigger's Project and Space.");
 
-        await ValidateBaselineAsync(definition, plan, ct).ConfigureAwait(false);
-
-        return plan.ReleaseId.Value;
-    }
-
-    private async Task ValidateBaselineAsync(
-        ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
-    {
         if (definition.ActionType is not
-            (ProjectTriggerActions.AutoDeploy or ProjectTriggerActions.DeployLatestRelease)) return;
+            (ProjectTriggerActions.AutoDeploy or ProjectTriggerActions.DeployLatestRelease)) return null;
 
         var source = plan.SourceEnvironmentId ?? plan.EnvironmentId.Value;
         var baseline = await _history.FindSuccessfulAsync(
@@ -177,6 +170,8 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
 
         if (baseline == null || baseline.ReleaseId != plan.ReleaseId)
             throw new TriggerActionRejectedException("The selected release has no matching successful baseline deployment in the source environment.");
+
+        return baseline;
     }
 
     private async Task ValidateTargetsAsync(
@@ -217,7 +212,10 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
         var ids = plan.SpecificMachineIds?.Distinct().ToArray() ?? [];
         var catchup = definition.ActionType == ProjectTriggerActions.AutoDeploy;
 
-        if ((catchup && ids.Length == 0) || ids.Any(id => id <= 0))
+        if (catchup && ids.Length != 1)
+            throw new TriggerActionRejectedException("Auto-deploy requires exactly one target machine.");
+
+        if (ids.Any(id => id <= 0))
             throw new TriggerActionRejectedException("A machine-scoped deployment requires a nonempty list of valid target machine IDs.");
 
         if (ids.Length == 0) return;
@@ -226,14 +224,15 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
 
         if (machines.Count != ids.Length
             || machines.Any(m => !DeploymentTargetFinder.ParseIds(m.EnvironmentIds).Contains(plan.EnvironmentId.Value)
-                                || (catchup && m.HealthStatus != MachineHealthStatus.Healthy)))
+                                || (catchup && !DeploymentTargetTriggerHandler.IsDeployableHealthStatus(m.HealthStatus))))
             throw new TriggerActionRejectedException("A target machine is unavailable in the destination environment or no longer meets the required health state.");
     }
 
     private async Task<TriggerActionResult> CreateDeploymentAsync(
-        ProjectTriggerDefinition definition, TriggerActionPlan plan, int releaseId, CancellationToken ct)
+        ProjectTriggerDefinition definition, TriggerActionPlan plan, int releaseId, CancellationToken ct,
+        SuccessfulTriggerDeployment targetBaseline = null)
     {
-        var result = await _deployments.CreateDeploymentForTriggerAsync(new CreateDeploymentCommand
+        var command = new CreateDeploymentCommand
         {
             SpaceId = definition.SpaceId,
             ReleaseId = releaseId,
@@ -242,7 +241,10 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
                 .Select(id => id.ToString(CultureInfo.InvariantCulture)).ToList(),
             SkipActionIds = plan.SkipActionIds ?? [],
             UseGuidedFailure = plan.UseGuidedFailure
-        }, ct).ConfigureAwait(false);
+        };
+        var result = targetBaseline == null
+            ? await _deployments.CreateDeploymentForTriggerAsync(command, ct).ConfigureAwait(false)
+            : await _deployments.CreateTargetAutoDeploymentAsync(command, targetBaseline, ct).ConfigureAwait(false);
 
         return new TriggerActionResult(releaseId, result.Deployment.Id, result.TaskId);
     }

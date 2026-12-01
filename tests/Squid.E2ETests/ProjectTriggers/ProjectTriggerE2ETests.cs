@@ -3,21 +3,30 @@ using Autofac;
 using Mediator.Net;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
+using Squid.Core.Jobs.RecurringJobs;
 using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Deployments.Deployments;
+using Squid.Core.Services.Deployments.Project;
+using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Helpers;
+using Squid.Message.Commands.Deployments.Deployment;
+using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
+using Squid.Message.Events.Deployments.Deployment;
 using Squid.Message.Models.ProjectTriggers;
+using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.ProjectTriggers;
 using Xunit;
 
@@ -126,18 +135,151 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
         });
     }
 
+    [Theory]
+    [InlineData(false, MachineHealthStatus.Healthy)]
+    [InlineData(false, MachineHealthStatus.HasWarnings)]
+    [InlineData(true, MachineHealthStatus.Healthy)]
+    public async Task AvailableMachine_ReplaysOnlyItsBaselineActionsAndCoalescesMatchingTriggers(
+        bool targetSelectionLost, MachineHealthStatus targetHealth)
+    {
+        var input = await SeedAsync(targetSteps: true);
+        var releaseId = await CreateReleaseAsync(input, "1.0.0");
+
+        var baseline = await fixture.Run<IDeploymentService, DeploymentCreatedEvent>(deployments =>
+            deployments.CreateDeploymentAsync(new CreateDeploymentCommand
+            {
+                SpaceId = 1, ReleaseId = releaseId, EnvironmentId = input.EnvironmentId,
+                SkipActionIds = [input.SkippedActionId], UseGuidedFailure = true
+            }));
+
+        await fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(baseline.TaskId, CancellationToken.None));
+        var baselineState = await fixture.Run<IServerTaskDataProvider, string>(async tasks =>
+            (await tasks.GetServerTaskByIdNoTrackingAsync(baseline.TaskId)).State);
+        baselineState.ShouldBe(TaskState.Success);
+
+        var newerReleaseId = await CreateReleaseAsync(input, "1.1.0");
+        var failedDeployment = await fixture.Run<IDeploymentService, DeploymentCreatedEvent>(deployments =>
+            deployments.CreateDeploymentAsync(new CreateDeploymentCommand
+            {
+                SpaceId = 1, ReleaseId = newerReleaseId, EnvironmentId = input.EnvironmentId
+            }));
+        await fixture.Run<IServerTaskDataProvider>(async tasks =>
+        {
+            await tasks.TransitionStateAsync(failedDeployment.TaskId, TaskState.Pending, TaskState.Executing);
+            await tasks.TransitionStateAsync(failedDeployment.TaskId, TaskState.Executing, TaskState.Failed);
+        });
+
+        var unauthorizedEnvironment = 0;
+        await fixture.Run<IRepository, IUnitOfWork, SquidDbContext>(async (repository, unitOfWork, db) =>
+        {
+            var data = new TestDataBuilder(repository, unitOfWork);
+            var otherEnvironment = await data.CreateEnvironmentAsync($"Unauthorized {input.ProjectId}");
+            unauthorizedEnvironment = otherEnvironment.Id;
+            var scopedRole = await db.Set<ScopedUserRole>().SingleAsync(role => role.UserRoleId == input.RoleId);
+            db.Add(new ScopedUserRoleEnvironment { ScopedUserRoleId = scopedRole.Id, EnvironmentId = input.EnvironmentId });
+            await db.SaveChangesAsync();
+        });
+
+        var first = await CreateTriggerAsync(input, "Catch up web", new DeploymentTargetTriggerConfiguration
+        {
+            SchemaVersion = 1, Tags = ["WEB"],
+            EventCategories = targetHealth == MachineHealthStatus.HasWarnings
+                ? [DeploymentTargetTriggerConfiguration.MachineFoundWithWarnings] : []
+        });
+        var second = await CreateTriggerAsync(input, "Also catch up web", new DeploymentTargetTriggerConfiguration
+        {
+            SchemaVersion = 1, EnvironmentIds = [input.EnvironmentId], Tags = ["WEB"]
+        });
+        var newMachine = 0;
+
+        await fixture.Run<IRepository, IUnitOfWork, SquidDbContext>(async (repository, unitOfWork, db) =>
+        {
+            var data = new TestDataBuilder(repository, unitOfWork);
+            var machine = await data.CreateMachineAsync(input.EnvironmentId, $"web-02-{input.ProjectId}", "web", TestEndpoint);
+            newMachine = machine.Id;
+            machine.EnvironmentIds = JsonSerializer.Serialize(new[] { input.EnvironmentId, unauthorizedEnvironment });
+            machine.HealthStatus = targetHealth;
+            await db.SaveChangesAsync();
+            machine.Name += "-renamed";
+            await db.SaveChangesAsync();
+        });
+        var initialDeliveries = fixture.Deliveries.Count;
+        fixture.ExecutionCapture.Clear();
+
+        await fixture.Run<DeploymentTargetAvailabilityRecurringJob>(job => job.Execute());
+        await fixture.Run<DeploymentTargetAvailabilityRecurringJob>(job => job.Execute());
+        await ExecuteAsync();
+        await fixture.Run<IProjectTriggerWorker>(worker => worker.DispatchPendingAsync(10));
+
+        var runs = new[] { await HistoryAsync(input, first), await HistoryAsync(input, second) };
+        var dispatched = runs.Single(run => run.Status == ProjectTriggerRunStatuses.Dispatched);
+        dispatched.ReleaseId.ShouldBe(releaseId);
+        dispatched.BaselineDeploymentId.ShouldBe(baseline.Deployment.Id);
+        runs.ShouldAllBe(run => run.EnvironmentId == input.EnvironmentId && run.MachineId == newMachine);
+        runs.Single(run => run.Status == ProjectTriggerRunStatuses.Skipped).Reason.ShouldContain("already in progress");
+
+        var delivery = fixture.Deliveries.Skip(initialDeliveries).Single();
+
+        if (targetSelectionLost)
+        {
+            await fixture.Run<SquidDbContext>(db => db.Set<Deployment>().Where(d => d.Id == dispatched.DeploymentId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(d => d.Json, "{}")));
+
+            var exception = await Should.ThrowAsync<DeploymentTargetException>(() => fixture.Run<IDeploymentTaskExecutor>(delivery));
+
+            exception.Message.ShouldContain("saved machine scope or baseline");
+            fixture.ExecutionCapture.CapturedRequests.ShouldBeEmpty();
+            await fixture.Run<IServerTaskDataProvider>(async tasks =>
+                (await tasks.GetServerTaskByIdNoTrackingAsync(dispatched.TaskId.Value)).State.ShouldBe(TaskState.Failed));
+            return;
+        }
+
+        await fixture.Run<IDeploymentTaskExecutor>(delivery);
+
+        var request = fixture.ExecutionCapture.CapturedRequests.ShouldHaveSingleItem();
+        request.Machine.Id.ShouldBe(newMachine);
+        request.ScriptBody.ShouldContain("trigger-smoke");
+        await fixture.Run<SquidDbContext>(async db =>
+        {
+            var deployment = await db.Set<Deployment>().SingleAsync(d => d.Id == dispatched.DeploymentId);
+            var original = await db.Set<Deployment>().SingleAsync(d => d.Id == baseline.Deployment.Id);
+            deployment.MachineId.ShouldBe(newMachine);
+            deployment.ProcessSnapshotId.ShouldBe(original.ProcessSnapshotId);
+            deployment.VariableSetSnapshotId.ShouldBe(original.VariableSetSnapshotId);
+            JsonSerializer.Deserialize<List<int>>(deployment.DeployedToMachineIds).ShouldBe([newMachine]);
+            (await db.Set<ServerTask>().SingleAsync(t => t.Id == dispatched.TaskId)).State.ShouldBe(TaskState.Success);
+        });
+
+        var progression = await fixture.Run<IProjectService, GetProjectProgressionResponse>(service =>
+            service.GetProjectProgressionAsync(new GetProjectProgressionRequest { ProjectId = input.ProjectId }, CancellationToken.None));
+        var current = progression.Data.Releases.SelectMany(release => release.Deployments[input.EnvironmentId])
+            .Single(deployment => deployment.IsCurrent);
+        current.DeploymentId.ShouldBe(failedDeployment.Deployment.Id);
+    }
+
+    private Task<int> CreateReleaseAsync(TriggerInput input, string version)
+        => fixture.Run<IReleaseService, int>(async releases =>
+            (await releases.CreateReleaseAsync(new CreateReleaseCommand
+            {
+                SpaceId = 1, ProjectId = input.ProjectId, ChannelId = input.ChannelId, Version = version
+            })).Release.Id);
+
     private Task<int> ObserveAsync(int id) => fixture.Run<IProjectTriggerObserver, int>(o => o.ObserveAsync(id,
         new TriggerObservation("fixture", "{}", DateTimeOffset.UtcNow)));
 
     private Task<int> ExecuteAsync() => fixture.Run<IProjectTriggerWorker, int>(w => w.ExecutePendingAsync(10));
 
-    private async Task<int> CreateTriggerAsync(TriggerInput input)
+    private async Task<int> CreateTriggerAsync(
+        TriggerInput input, string name = "Release and deploy", DeploymentTargetTriggerConfiguration targetConfiguration = null)
     {
         var command = new CreateProjectTriggerCommand
         {
-            ProjectId = input.ProjectId, Name = "Release and deploy", TriggerType = ProjectTriggerTypes.Scheduled,
-            ActionType = ProjectTriggerActions.DeployNewRelease, Configuration = JsonSerializer.SerializeToElement(
-                new { schemaVersion = 1, channelId = input.ChannelId, environmentId = input.EnvironmentId })
+            ProjectId = input.ProjectId, Name = name,
+            TriggerType = targetConfiguration != null ? ProjectTriggerTypes.DeploymentTarget : ProjectTriggerTypes.Scheduled,
+            ActionType = targetConfiguration != null ? ProjectTriggerActions.AutoDeploy : ProjectTriggerActions.DeployNewRelease,
+            Configuration = targetConfiguration != null
+                ? JsonSerializer.SerializeToElement(targetConfiguration)
+                : JsonSerializer.SerializeToElement(new { schemaVersion = 1, channelId = input.ChannelId, environmentId = input.EnvironmentId })
         };
         var response = await fixture.Run<IMediator, CreateProjectTriggerResponse>(
             m => m.SendAsync<CreateProjectTriggerCommand, CreateProjectTriggerResponse>(command),
@@ -158,7 +300,7 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
         return history.Data.Items.Single();
     }
 
-    private async Task<TriggerInput> SeedAsync()
+    private async Task<TriggerInput> SeedAsync(bool targetSteps = false)
     {
         var suffix = Guid.NewGuid().ToString("N")[..10];
         await using var scope = fixture.LifetimeScope.BeginLifetimeScope();
@@ -181,14 +323,38 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
         await db.SaveChangesAsync();
         await data.UpdateVariableSetOwnerAsync(variables, project.Id);
         var step = await data.CreateDeploymentStepAsync(process.Id, 1, "Smoke test");
-        await data.CreateStepPropertiesAsync(step.Id, (SpecialVariables.Step.RunOnServer, "true"));
+        await data.CreateStepPropertiesAsync(step.Id, targetSteps
+            ? (SpecialVariables.Step.TargetRoles, "web")
+            : (SpecialVariables.Step.RunOnServer, "true"));
         var action = await data.CreateDeploymentActionAsync(step.Id, 1, "Run smoke test", actionType: "Squid.Script");
         await data.CreateActionPropertiesAsync(action.Id, (SpecialVariables.Action.ScriptBody, "echo trigger-smoke"),
             (SpecialVariables.Action.ScriptSyntax, "Bash"));
+        var skippedActionId = 0;
+
+        if (targetSteps)
+        {
+            var skipped = await data.CreateDeploymentActionAsync(step.Id, 2, "Manually skipped");
+            await data.CreateActionPropertiesAsync(skipped.Id, (SpecialVariables.Action.ScriptBody, "echo skipped-web"),
+                (SpecialVariables.Action.ScriptSyntax, "Bash"));
+            skippedActionId = skipped.Id;
+
+            var databaseStep = await data.CreateDeploymentStepAsync(process.Id, 2, "Database step");
+            await data.CreateStepPropertiesAsync(databaseStep.Id, (SpecialVariables.Step.TargetRoles, "db"));
+            var databaseAction = await data.CreateDeploymentActionAsync(databaseStep.Id, 1, "Run database script");
+            await data.CreateActionPropertiesAsync(databaseAction.Id, (SpecialVariables.Action.ScriptBody, "echo database-step"),
+                (SpecialVariables.Action.ScriptSyntax, "Bash"));
+
+            var web = await data.CreateMachineAsync(environment.Id, $"web-01-{suffix}", "web", TestEndpoint);
+            var database = await data.CreateMachineAsync(environment.Id, $"db-01-{suffix}", "db", TestEndpoint);
+            web.HealthStatus = MachineHealthStatus.Healthy;
+            database.HealthStatus = MachineHealthStatus.Healthy;
+            await db.SaveChangesAsync();
+        }
+
         var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == project.Id && c.IsDefault);
         var (userId, roleId) = await GrantPermissionsAsync(db, suffix);
 
-        return new(project.Id, channel.Id, environment.Id, userId, roleId);
+        return new(project.Id, channel.Id, environment.Id, userId, roleId, skippedActionId);
     }
 
     private static async Task<(int User, int Role)> GrantPermissionsAsync(SquidDbContext db, string name)
@@ -208,7 +374,11 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
         return (user.Id, role.Id);
     }
 
-    private sealed record TriggerInput(int ProjectId, int ChannelId, int EnvironmentId, int UserId, int RoleId);
+    private const string TestEndpoint = """
+        {"CommunicationStyle":"KubernetesApi","ClusterUrl":"https://localhost:6443","Namespace":"default","UsePodServiceAccount":true}
+        """;
+
+    private sealed record TriggerInput(int ProjectId, int ChannelId, int EnvironmentId, int UserId, int RoleId, int SkippedActionId);
 
     private sealed class Actor(int id) : ICurrentUser
     {

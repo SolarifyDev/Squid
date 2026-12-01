@@ -33,11 +33,13 @@ public sealed class SkipActionsValidationRule : IDeploymentValidationRule
         var release = await _releaseDataProvider
             .GetReleaseByIdAsync(context.ReleaseId, cancellationToken).ConfigureAwait(false);
 
-        if (release == null || release.ProjectDeploymentProcessSnapshotId <= 0)
+        var snapshotId = context.ProcessSnapshotId ?? release?.ProjectDeploymentProcessSnapshotId;
+
+        if (release == null || snapshotId is not > 0)
             return;
 
         var processSnapshot = await _deploymentSnapshotService
-            .LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, cancellationToken).ConfigureAwait(false);
+            .LoadProcessSnapshotAsync(snapshotId.Value, cancellationToken).ConfigureAwait(false);
 
         var steps = ProcessSnapshotStepConverter.Convert(processSnapshot);
         var allActions = steps.SelectMany(s => s.Actions).ToList();

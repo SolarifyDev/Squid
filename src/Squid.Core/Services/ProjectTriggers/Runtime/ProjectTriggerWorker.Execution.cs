@@ -6,6 +6,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Planning.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Actions;
+using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -111,8 +112,36 @@ public sealed partial class ProjectTriggerWorker
             await scope.Resolve<IProjectTriggerAccess>()
                 .EnsureActionAsync(run.ExecutionUserId, prepared.Definition, resources, ct).ConfigureAwait(false);
 
+            var isTargetAutoDeploy = run.TriggerType == ProjectTriggerTypes.DeploymentTarget
+                && run.ActionType == ProjectTriggerActions.AutoDeploy;
+
+            if (isTargetAutoDeploy)
+            {
+                var deferral = await scope.Resolve<DeploymentTargetAutoDeploy>()
+                    .PrepareAsync(prepared.Definition, run, prepared.Plan, ct).ConfigureAwait(false);
+
+                if (deferral != null)
+                {
+                    var now = _time.GetUtcNow();
+                    run.Reason = deferral.Reason;
+
+                    if (deferral.Wait)
+                        run.NextAttemptAt = now.AddMinutes(1);
+                    else
+                    {
+                        run.Status = ProjectTriggerRunStatuses.Skipped;
+                        run.CompletedAt = now;
+                    }
+
+                    return;
+                }
+            }
+
             var result = await scope.Resolve<ITriggerBusinessActions>()
                 .ExecuteAsync(prepared.Definition, run.ActionType, prepared.Plan, ct).ConfigureAwait(false);
+
+            if (isTargetAutoDeploy)
+                run.ActionPlanJson = JsonSerializer.Serialize(prepared.Plan);
 
             await dataProvider.SaveBusinessActionAsync(ct).ConfigureAwait(false);
             RecordResult(run, result, _time.GetUtcNow());

@@ -17,6 +17,8 @@ using Squid.Api.Controllers;
 using Squid.Api.Filters;
 using Squid.Api.Routing;
 using Squid.Core.Middlewares.Logging;
+using Squid.Core.Middlewares.SpaceScope;
+using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.ProjectTriggers;
@@ -75,6 +77,38 @@ public class ProjectTriggerApiContractTests
         var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
         response.Code.ShouldBe(HttpStatusCode.InternalServerError);
         response.Msg.ShouldBe(hasInnerException ? "Operation failed. → Provider unavailable." : "Operation failed.");
+    }
+
+    [Theory]
+    [InlineData("missing", HttpStatusCode.NotFound)]
+    [InlineData("stale revision", HttpStatusCode.Conflict)]
+    [InlineData("space membership", HttpStatusCode.Forbidden)]
+    public void CanonicalTriggerErrorsReturnTheExpectedHttpStatusAndResponseCode(string problem, HttpStatusCode expected)
+    {
+        var http = new DefaultHttpContext();
+        var metadata = new EndpointMetadataCollection(new CanonicalRouteMetadata(nameof(ProjectTriggerController)));
+        http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, metadata, nameof(ProjectTriggerController)));
+
+        var actionContext = new ActionContext(http, new RouteData(), new ActionDescriptor());
+        var context = new ExceptionContext(actionContext, [])
+        {
+            Exception = problem switch
+            {
+                "missing" => new ProjectTriggerNotFoundException(),
+                "stale revision" => new ProjectTriggerRevisionConflictException(),
+                "space membership" => new CrossSpaceAccessDeniedException(3, 2),
+                _ => throw new ArgumentOutOfRangeException(nameof(problem))
+            }
+        };
+
+        new GlobalExceptionFilter().OnException(context);
+
+        var result = context.Result.ShouldBeOfType<OkObjectResult>();
+        var resultContext = new ResultExecutingContext(actionContext, [], result, controller: new object());
+        new RouteRoleResultFilter().OnResultExecuting(resultContext);
+
+        result.StatusCode.ShouldBe((int)expected);
+        result.Value.ShouldBeOfType<SquidResponse>().Code.ShouldBe(expected);
     }
 
     [Fact]
