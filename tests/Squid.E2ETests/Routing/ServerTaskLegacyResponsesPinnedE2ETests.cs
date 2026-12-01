@@ -6,9 +6,8 @@ namespace Squid.E2ETests.Routing;
 
 /// <summary>
 /// High fidelity: every legacy route of ServerTaskController over HTTP through the real API host on a fresh, isolated Postgres database,
-/// against the task a real deployment queued — reads, logs, a refused resume, cancel and force-cancel, missing ids, a permission denial, and a space role (task messages are not bound to a
-/// space, so only system-level roles reach them) —
-/// compared with what the unmodified controller on main answered to the same script (captured once and pinned here). Only the deprecation
+/// against the task a real deployment queued — reads, logs, a refused resume, cancel and force-cancel, missing ids, a permission denial, and a space role (task messages are not bound to
+/// a space, so only system-level roles reach them) — compared with what the unmodified controller on main answered to the same script (captured once and pinned here). Only the deprecation
 /// headers a migration adds, the per-request <c>X-Correlation-ID</c> value and write-time timestamps may differ.
 /// </summary>
 [Trait("Category", "E2E")]
@@ -26,8 +25,8 @@ public class ServerTaskLegacyResponsesPinnedE2ETests : IClassFixture<ApiHostE2EF
     [Fact]
     public async Task LegacyRoutes_AnswerExactlyWhatMainAnswered()
     {
-        var administrator = await DeliverySeed.CreateSystemLevelUserAsync(_fixture, BuiltInRoles.SystemAdministrator);
-        var viewer = await DeliverySeed.CreateSystemLevelUserAsync(_fixture, BuiltInRoles.ProjectViewer);
+        var administrator = (await DeliverySeed.CreateCallerAsync(_fixture, BuiltInRoles.SystemAdministrator, null)).Jwt;
+        var viewer = (await DeliverySeed.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, null)).Jwt;
         var spaceOwner = await RoutingTestUsers.CreateWithRoleAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
         var world = await DeliverySeed.CreateAsync(_fixture, "pinned");
 

@@ -14,14 +14,17 @@ using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Enviro
 
 namespace Squid.E2ETests.Routing;
 
+/// <summary>A caller's two credentials: a JWT from a login and an API key of the same user.</summary>
+public sealed record DeliveryCaller(string Jwt, string ApiKey);
+
 /// <summary>A project ready to release and deploy in one space: its default channel, and a lifecycle whose one phase allows the one environment.</summary>
 public sealed record DeliveryWorld(int SpaceId, int ProjectId, int ChannelId, int EnvironmentId);
 
 /// <summary>
 /// Seeds what releases, deployments and tasks hang off, as an operator would get it: the project is created by the real create-project
 /// command (internal caller), so it has its deployment process, variable set and default channel. Names carry <c>name</c> only, so a fresh
-/// fixture database gets the same ids and names on every run. Also creates callers whose role is held at system level (no space), which is
-/// what the task messages — not bound to a space — are authorized against.
+/// fixture database gets the same ids and names on every run. Also creates callers holding a real built-in role in one space or at system
+/// level (no space) — the level the task messages, which are not bound to a space, are authorized against — optionally restricted to projects.
 /// </summary>
 public static class DeliverySeed
 {
@@ -41,15 +44,17 @@ public static class DeliverySeed
         return new DeliveryWorld(spaceId, project.Data.Id, channel.Id, environment.Id);
     }
 
-    /// <summary>A user holding <paramref name="role"/> at system level, optionally restricted to <paramref name="projectScope"/>; returns its JWT.</summary>
-    public static async Task<string> CreateSystemLevelUserAsync<TTestClass>(ApiHostE2EFixture<TTestClass> fixture, BuiltInRoleDefinition role, params int[] projectScope)
+    /// <summary>A user holding <paramref name="role"/> in <paramref name="spaceId"/> (null: at system level), optionally restricted to <paramref name="projectScope"/>.</summary>
+    public static async Task<DeliveryCaller> CreateCallerAsync<TTestClass>(ApiHostE2EFixture<TTestClass> fixture, BuiltInRoleDefinition role, int? spaceId, params int[] projectScope)
     {
         var userName = $"delivery-e2e-{Guid.NewGuid():N}";
+        var apiKey = $"delivery-e2e-key-{Guid.NewGuid():N}";
         var user = await fixture.CreateUserAsync(userName, Password).ConfigureAwait(false);
 
-        await fixture.Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>((teams, roles, scopedRoles) => GrantSystemLevelAsync(teams, roles, scopedRoles, (user.UserAccount.Id, role, projectScope))).ConfigureAwait(false);
+        await fixture.Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>((teams, roles, scopedRoles) => GrantAsync(teams, roles, scopedRoles, new RoleGrant(user.UserAccount.Id, role, spaceId, projectScope))).ConfigureAwait(false);
+        await fixture.AddApiKeyAsync(user.UserAccount.Id, apiKey).ConfigureAwait(false);
 
-        return (await fixture.LoginAsync(userName, Password).ConfigureAwait(false)).AccessToken;
+        return new DeliveryCaller((await fixture.LoginAsync(userName, Password).ConfigureAwait(false)).AccessToken, apiKey);
     }
 
     private static async Task InsertLifecycleAsync(IRepository repository, IUnitOfWork unitOfWork, Lifecycle lifecycle, ProjectGroup group, DeploymentEnvironment environment)
@@ -68,15 +73,17 @@ public static class DeliverySeed
         await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
     }
 
-    private static async Task GrantSystemLevelAsync(ITeamDataProvider teams, IUserRoleDataProvider roles, IScopedUserRoleDataProvider scopedRoles, (int UserId, BuiltInRoleDefinition Role, int[] ProjectScope) grant)
+    private sealed record RoleGrant(int UserId, BuiltInRoleDefinition Role, int? SpaceId, int[] ProjectScope);
+
+    private static async Task GrantAsync(ITeamDataProvider teams, IUserRoleDataProvider roles, IScopedUserRoleDataProvider scopedRoles, RoleGrant grant)
     {
-        var team = new Team { Name = $"delivery-e2e-team-{grant.UserId}", SpaceId = 1 };
+        var team = new Team { Name = $"delivery-e2e-team-{grant.UserId}", SpaceId = grant.SpaceId ?? 1 };
 
         await teams.AddAsync(team).ConfigureAwait(false);
         await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = grant.UserId }).ConfigureAwait(false);
 
         var role = await roles.GetByNameAsync(grant.Role.Name).ConfigureAwait(false) ?? await AddRoleAsync(roles, grant.Role).ConfigureAwait(false);
-        var scopedRole = new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = null };
+        var scopedRole = new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = grant.SpaceId };
 
         await scopedRoles.AddAsync(scopedRole).ConfigureAwait(false);
 

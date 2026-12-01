@@ -1,0 +1,255 @@
+using System.Net;
+using System.Net.Http;
+using Shouldly;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Services.DataSeeding;
+using Squid.E2ETests.Infrastructure;
+using Squid.Message.Requests;
+using Xunit;
+using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
+
+namespace Squid.E2ETests.Routing;
+
+/// <summary>
+/// High fidelity: ReleaseController's canonical routes over HTTP through the real API host (Program host builder + Startup: authentication,
+/// MVC conventions and filters, the Mediator pipeline with space membership, authorization, role scopes and validation) on a TestServer over
+/// a real, isolated Postgres database and Redis, with users holding real built-in roles, by JWT and by API key. Proves the canonical answers
+/// (201 + Location, 400, 403, 404), that they carry the legacy routes' bodies, that the URL's id wins, that the list keeps to the request
+/// space and the caller's project scope, and that only legacy routes advertise their successor.
+/// </summary>
+[Trait("Category", "E2E")]
+public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<ReleaseCanonicalRoutesE2ETests>>, IAsyncLifetime
+{
+    private const string DeprecationSince20261201 = "@1796083200";
+
+    private readonly ApiHostE2EFixture<ReleaseCanonicalRoutesE2ETests> _fixture;
+    private readonly DeliveryApi _api;
+
+    private DeliveryCaller _owner;
+    private DeliveryCaller _viewer;
+    private DeliveryWorld _world;
+
+    public ReleaseCanonicalRoutesE2ETests(ApiHostE2EFixture<ReleaseCanonicalRoutesE2ETests> fixture)
+    {
+        _fixture = fixture;
+        _api = new DeliveryApi(fixture.Client);
+    }
+
+    public async Task InitializeAsync()
+    {
+        _owner = await DeliverySeed.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
+        _viewer = await DeliverySeed.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, 1);
+        _world = await DeliverySeed.CreateAsync(_fixture, $"rel-{Guid.NewGuid():N}");
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task Create_Answers201_WithALocationThatReadsTheRelease_AsTheLegacyReadShowsIt(Credential credential)
+    {
+        var created = await _api.SendAsync(_owner, credential, 1, HttpMethod.Post, "/api/v2/releases", new { version = Version(), projectId = _world.ProjectId, channelId = _world.ChannelId });
+        var id = created.Data!["id"]!.GetValue<int>();
+
+        var location = await _api.SendAsync(_owner, credential, 1, HttpMethod.Get, created.Header("Location"));
+        var legacy = await _api.GetAsync(_owner, $"/api/releases/{id}");
+
+        created.Status.ShouldBe(HttpStatusCode.Created);
+        created.Code.ShouldBe(201);
+        created.Header("Location").ShouldBe($"/api/v2/releases/{id}");
+        location.Status.ShouldBe(HttpStatusCode.OK);
+        location.Raw.ShouldBe(legacy.Raw);
+    }
+
+    [Theory]
+    [InlineData("GET", "{0}/variable-snapshot", "/api/releases/{0}/variable-snapshot")]
+    [InlineData("GET", "{0}/progression", "/api/releases/{0}/progression")]
+    public async Task SubResources_CarryTheLegacyBody(string method, string canonicalSuffix, string legacyPath)
+    {
+        var id = await CreateAsync();
+
+        var canonical = await _api.SendAsync(_owner, Credential.Jwt, 1, new HttpMethod(method), "/api/v2/releases/" + string.Format(canonicalSuffix, id));
+        var legacy = await _api.GetAsync(_owner, string.Format(legacyPath, id));
+
+        canonical.Status.ShouldBe(HttpStatusCode.OK);
+        canonical.Raw.ShouldBe(legacy.Raw);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v2/releases/987654")]
+    [InlineData("GET", "/api/v2/releases/987654/variable-snapshot")]
+    [InlineData("GET", "/api/v2/releases/987654/progression")]
+    [InlineData("PUT", "/api/v2/releases/987654")]
+    [InlineData("PUT", "/api/v2/releases/987654/variable-snapshot")]
+    [InlineData("DELETE", "/api/v2/releases/987654")]
+    public async Task MissingRelease_Answers404(string method, string path)
+    {
+        var body = method == "PUT" && !path.EndsWith("snapshot") ? new { release = new { version = "x" } } : null;
+
+        var response = await _api.SendAsync(_owner, Credential.Jwt, 1, new HttpMethod(method), path, body);
+
+        response.Status.ShouldBe(HttpStatusCode.NotFound);
+        response.Code.ShouldBe(404);
+        response.Body!["msg"]!.GetValue<string>().ShouldBe("Release 987654 not found");
+    }
+
+    [Fact]
+    public async Task Update_TheRouteIdWins_OverTheBodyId()
+    {
+        var target = await CreateAsync();
+        var bystander = await CreateAsync();
+
+        var response = await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Put, $"/api/v2/releases/{target}", new { id = bystander, release = new { version = "renamed", releaseNote = "note" } });
+        var bystanderAfter = await _api.GetAsync(_owner, $"/api/v2/releases/{bystander}");
+
+        response.Status.ShouldBe(HttpStatusCode.OK);
+        response.Data!["id"]!.GetValue<int>().ShouldBe(target);
+        response.Data!["version"]!.GetValue<string>().ShouldBe("renamed");
+        bystanderAfter.Data!["version"]!.GetValue<string>().ShouldNotBe("renamed");
+    }
+
+    [Fact]
+    public async Task VariableSnapshotRefresh_TakesANewSnapshot()
+    {
+        var id = await CreateAsync();
+
+        var refreshed = await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Put, $"/api/v2/releases/{id}/variable-snapshot");
+        var snapshot = await _api.GetAsync(_owner, $"/api/v2/releases/{id}/variable-snapshot");
+
+        refreshed.Status.ShouldBe(HttpStatusCode.OK);
+        refreshed.Code.ShouldBe(200);
+        snapshot.Data!["variableSnapshot"]!["id"]!.GetValue<int>().ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task Delete_RemovesTheRelease_AndAnswers200_WhereLegacyAnswersACastError()
+    {
+        var id = await CreateAsync();
+
+        var deleted = await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Delete, $"/api/v2/releases/{id}?id=1");
+        var after = await _api.GetAsync(_owner, $"/api/v2/releases/{id}");
+
+        deleted.Status.ShouldBe(HttpStatusCode.OK);
+        deleted.Code.ShouldBe(200);
+        after.Status.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("POST", "/api/v2/releases", "ReleaseCreate")]
+    [InlineData("DELETE", "/api/v2/releases/{0}", "ReleaseDelete")]
+    [InlineData("PUT", "/api/v2/releases/{0}/variable-snapshot", "ReleaseEdit")]
+    public async Task PermissionDenied_Answers403(string method, string path, string permission)
+    {
+        var id = await CreateAsync();
+        var body = method == "POST" ? new { version = Version(), projectId = _world.ProjectId, channelId = _world.ChannelId } : null;
+
+        var response = await _api.SendAsync(_viewer, Credential.ApiKey, 1, new HttpMethod(method), string.Format(path, id), body);
+
+        response.Status.ShouldBe(HttpStatusCode.Forbidden);
+        response.Body!["missingPermission"]!.GetValue<string>().ShouldBe(permission);
+    }
+
+    [Fact]
+    public async Task List_PagesTheReleasesTheLegacyListShows()
+    {
+        await CreateAsync();
+        await CreateAsync();
+        await CreateAsync();
+
+        var legacy = await _api.GetAsync(_owner, $"/api/releases/list?projectId={_world.ProjectId}&pageIndex=1&pageSize=50");
+        var canonical = await _api.GetAsync(_owner, $"/api/v2/releases?projectId={_world.ProjectId}&take={PagedRequest.MaxTake}");
+        var page = await _api.GetAsync(_owner, $"/api/v2/releases?projectId={_world.ProjectId}&skip=1&take=1");
+
+        canonical.Data!["items"]!.ToJsonString().ShouldBe(legacy.Data!["releases"]!.ToJsonString());
+        canonical.Data!["totalCount"]!.GetValue<int>().ShouldBe(3);
+        page.Data!["items"]!.AsArray().Single()!["id"]!.GetValue<int>().ShouldBe(legacy.Data!["releases"]![1]!["id"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData("take=0")]
+    [InlineData("take=501")]
+    [InlineData("skip=-1")]
+    public async Task List_InvalidPaging_Answers400(string query)
+    {
+        var response = await _api.GetAsync(_owner, $"/api/v2/releases?projectId={_world.ProjectId}&{query}");
+
+        response.Status.ShouldBe(HttpStatusCode.BadRequest);
+        response.Body!["fieldErrors"]!.AsArray().ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task List_ShowsOnlyTheRequestSpace()
+    {
+        var spaceB = await SpaceIsolation.CreateSpaceAsync(_fixture);
+        var caller = new DeliveryCaller(await RoutingTestUsers.CreateWithRoleAsync(_fixture, BuiltInRoles.SpaceOwner, 1, spaceB), null);
+        var inA = await InsertReleaseAsync(1);
+        var inB = await InsertReleaseAsync(spaceB);
+
+        var listedInA = await ListIdsAsync(caller, 1);
+        var listedInB = await ListIdsAsync(caller, spaceB);
+
+        listedInA.ShouldContain(inA);
+        listedInA.ShouldNotContain(inB);
+        listedInB.ShouldBe([inB]);
+    }
+
+    [Fact]
+    public async Task List_IsRefusedToACallerScopedToOtherProjects_AndServedForItsOwn()
+    {
+        var other = await DeliverySeed.CreateAsync(_fixture, $"rel-other-{Guid.NewGuid():N}");
+        var scoped = await DeliverySeed.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, 1, other.ProjectId);
+
+        var outOfScope = await _api.GetAsync(scoped, $"/api/v2/releases?projectId={_world.ProjectId}");
+        var inScope = await _api.GetAsync(scoped, $"/api/v2/releases?projectId={other.ProjectId}");
+
+        outOfScope.Status.ShouldBe(HttpStatusCode.Forbidden, "naming a project outside the caller's scope is refused, as on the legacy list");
+        inScope.Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/releases/{0}", true, "/api/v2/releases")]
+    [InlineData("GET", "/api/releases/list?projectId={1}", true, "/api/v2/releases")]
+    [InlineData("POST", "/api/releases/update-variables", true, "/api/v2/releases")]
+    [InlineData("GET", "/api/v2/releases/{0}", false, null)]
+    [InlineData("GET", "/api/v2/releases?projectId={1}", false, null)]
+    public async Task OnlyLegacyRoutes_AdvertiseDeprecationAndTheirSuccessor(string method, string path, bool legacy, string successor)
+    {
+        var id = await CreateAsync();
+        var body = method == "POST" ? new { releaseId = id } : null;
+
+        var response = await _api.SendAsync(_owner, Credential.Jwt, 1, new HttpMethod(method), string.Format(path, id, _world.ProjectId), body);
+
+        response.Header("Deprecation").ShouldBe(legacy ? DeprecationSince20261201 : null);
+        response.Header("Link").ShouldBe(legacy ? $"<{successor}>; rel=\"successor-version\"" : null);
+    }
+
+    private static string Version() => $"1.0.{Guid.NewGuid().GetHashCode() & 0x7fffffff}";
+
+    private async Task<int> CreateAsync()
+    {
+        var created = await _api.PostAsync(_owner, "/api/v2/releases", new { version = Version(), projectId = _world.ProjectId, channelId = _world.ChannelId });
+
+        return created.Data!["id"]!.GetValue<int>();
+    }
+
+    private async Task<List<int>> ListIdsAsync(DeliveryCaller caller, int spaceId)
+    {
+        var response = await _api.GetAsync(caller, $"/api/v2/releases?projectId={_world.ProjectId}&take={PagedRequest.MaxTake}", spaceId);
+
+        return response.Data!["items"]!.AsArray().Select(n => n!["id"]!.GetValue<int>()).ToList();
+    }
+
+    private async Task<int> InsertReleaseAsync(int spaceId)
+    {
+        var release = new ReleaseEntity { Version = Version(), ProjectId = _world.ProjectId, ChannelId = _world.ChannelId, SpaceId = spaceId, LastModifiedDate = DateTimeOffset.UtcNow };
+
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            await repository.InsertAsync(release).ConfigureAwait(false);
+            await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+        });
+
+        return release.Id;
+    }
+}
