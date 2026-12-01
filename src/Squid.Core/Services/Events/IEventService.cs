@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Events;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Events;
 
@@ -27,6 +28,9 @@ public interface IEventService : IScopedDependency
     Task RecordAsync(RecordEventRequest request, CancellationToken cancellationToken = default);
 
     Task<GetEventsResponseData> GetEventsAsync(GetEventsRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>One page of the request space's events matching the feed's filters, newest first, narrowed to the caller's scope.</summary>
+    Task<PagedResult<EventDto>> ListEventsAsync(ListEventsRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Prunes audit events (and their snapshots, via FK cascade) for the given server-task

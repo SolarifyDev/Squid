@@ -10,6 +10,7 @@ public class GetReleaseProgressionRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
     [ResourceScope(ResourceKind.Release)]
+    [FromRouteValue("id")]
     public int ReleaseId { get; set; }
 }
 

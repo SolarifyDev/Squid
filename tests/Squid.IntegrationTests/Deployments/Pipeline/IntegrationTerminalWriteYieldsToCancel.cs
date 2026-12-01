@@ -243,6 +243,10 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
         public Task<bool> IsImportedAsync(int serverTaskId, CancellationToken ct = default) => inner.IsImportedAsync(serverTaskId, ct);
 
         public Task<(int TotalCount, List<ServerTaskSummaryDto> Items)> GetTaskListAsync(int projectId, string state = null, int pageIndex = 1, int pageSize = 30, CancellationToken ct = default) => inner.GetTaskListAsync(projectId, state, pageIndex, pageSize, ct);
+
+        public Task<Squid.Message.Response.PagedResult<ServerTaskSummaryDto>> ListTasksAsync(Squid.Message.Requests.Deployments.ServerTask.ListServerTasksRequest request, CancellationToken ct = default) => inner.ListTasksAsync(request, ct);
+
+        public Task<ServerTaskSummaryDto> GetExistingTaskAsync(int taskId, CancellationToken ct = default) => inner.GetExistingTaskAsync(taskId, ct);
     }
 
     /// <summary>Runs after every real phase (the task is claimed and leased), arms the hook, then fails with a non-transient error.</summary>

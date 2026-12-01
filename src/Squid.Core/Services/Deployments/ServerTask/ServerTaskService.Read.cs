@@ -1,4 +1,7 @@
+using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Message.Models.Deployments.ServerTask;
+using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.ServerTask;
 
@@ -10,6 +13,8 @@ public partial class ServerTaskService
         
         return MapTask(task);
     }
+
+    public async Task<ServerTaskSummaryDto> GetExistingTaskAsync(int taskId, CancellationToken ct = default) => await GetTaskAsync(taskId, ct).ConfigureAwait(false) ?? throw new ServerTaskNotFoundException(taskId);
 
     public async Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default)
     {
@@ -85,6 +90,13 @@ public partial class ServerTaskService
             .GetServerTasksByProjectAsync(projectId, state, skip, pageSize, ct).ConfigureAwait(false);
 
         return (totalCount, tasks.Select(MapTask).ToList());
+    }
+
+    public async Task<PagedResult<ServerTaskSummaryDto>> ListTasksAsync(ListServerTasksRequest request, CancellationToken ct = default)
+    {
+        var page = await _serverTaskDataProvider.GetServerTaskPageAsync(request, ct).ConfigureAwait(false);
+
+        return new PagedResult<ServerTaskSummaryDto> { Items = page.Items.Select(MapTask).ToList(), TotalCount = page.TotalCount };
     }
 
     private static ServerTaskLogPageDto BuildLogPage(List<Persistence.Entities.Deployments.ServerTaskLog> logs, int pageSize)

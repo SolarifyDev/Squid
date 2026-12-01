@@ -3,6 +3,8 @@ using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
+using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.ServerTask;
 
@@ -30,6 +32,9 @@ public interface IServerTaskService : IScopedDependency
 
     Task<ServerTaskSummaryDto> GetTaskAsync(int taskId, CancellationToken ct = default);
 
+    /// <summary>The task's summary; throws <see cref="Exceptions.ServerTaskNotFoundException"/> when there is no such task.</summary>
+    Task<ServerTaskSummaryDto> GetExistingTaskAsync(int taskId, CancellationToken ct = default);
+
     Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default);
 
     Task<ServerTaskLogPageDto> GetTaskLogsAsync(int taskId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default);
@@ -41,6 +46,8 @@ public interface IServerTaskService : IScopedDependency
     Task<bool> IsImportedAsync(int serverTaskId, CancellationToken ct = default);
 
     Task<(int TotalCount, List<ServerTaskSummaryDto> Items)> GetTaskListAsync(int projectId, string state = null, int pageIndex = 1, int pageSize = 30, CancellationToken ct = default);
+
+    Task<PagedResult<ServerTaskSummaryDto>> ListTasksAsync(ListServerTasksRequest request, CancellationToken ct = default);
 }
 
 public class ServerTaskLogWriteEntry

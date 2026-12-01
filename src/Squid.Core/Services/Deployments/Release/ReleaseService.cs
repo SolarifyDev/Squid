@@ -14,6 +14,7 @@ using Squid.Message.Events.Deployments.Release;
 using Squid.Message.Models.Deployments.Release;
 using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Requests.Deployments.Release;
+using Squid.Message.Response;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
 namespace Squid.Core.Services.Deployments.Release;
@@ -27,6 +28,8 @@ public interface IReleaseService : IScopedDependency
     Task DeleteReleaseAsync(DeleteReleaseCommand command, CancellationToken cancellationToken = default);
     
     Task<GetReleasesResponse> GetReleasesAsync(GetReleasesRequest request, CancellationToken cancellationToken = default);
+
+    Task<PagedResult<ReleaseDto>> ListReleasesAsync(ListReleasesRequest request, CancellationToken cancellationToken = default);
     
     Task UpdateReleaseVariableAsync(UpdateReleaseVariableCommand command, CancellationToken cancellationToken = default);
 
@@ -182,7 +185,7 @@ public partial class ReleaseService : IReleaseService
         var release = await _releaseDataProvider.GetReleaseByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
 
         if (release == null)
-            throw new Exception($"Release {command.Id} not found");
+            throw new ReleaseNotFoundException(command.Id);
 
         _mapper.Map(command.Release, release);
 
@@ -199,7 +202,7 @@ public partial class ReleaseService : IReleaseService
         var release = await _releaseDataProvider.GetReleaseByIdAsync(command.ReleaseId, cancellationToken).ConfigureAwait(false);
 
         if (release == null)
-            throw new Exception($"Release {command.ReleaseId} not found");
+            throw new ReleaseNotFoundException(command.ReleaseId);
         
         await _releaseDataProvider.DeleteReleaseAsync(release, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
@@ -223,6 +226,17 @@ public partial class ReleaseService : IReleaseService
                 CurrentDeployedReleaseIds = currentDeployedReleaseIds
             }
         };
+    }
+
+    public async Task<PagedResult<ReleaseDto>> ListReleasesAsync(ListReleasesRequest request, CancellationToken cancellationToken = default)
+    {
+        var page = await _releaseDataProvider.GetReleasePageAsync(request, cancellationToken).ConfigureAwait(false);
+
+        var releaseDtos = _mapper.Map<List<ReleaseDto>>(page.Items);
+
+        await EnrichSelectedPackagesAsync(releaseDtos, page.Items, cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<ReleaseDto> { Items = releaseDtos, TotalCount = page.TotalCount };
     }
 
     private async Task EnrichSelectedPackagesAsync(List<ReleaseDto> dtos, List<Persistence.Entities.Deployments.Release> releases, CancellationToken ct)
@@ -253,7 +267,7 @@ public partial class ReleaseService : IReleaseService
         var release = await _releaseDataProvider.GetReleaseByIdAsync(command.ReleaseId, cancellationToken).ConfigureAwait(false);
 
         if (release == null)
-            throw new Exception($"Release {command.ReleaseId} not found");
+            throw new ReleaseNotFoundException(command.ReleaseId);
         
         var variableSetSnapshot = await _deploymentSnapshotService
             .SnapshotVariableSetFromReleaseAsync(release, cancellationToken).ConfigureAwait(false);
@@ -268,7 +282,7 @@ public partial class ReleaseService : IReleaseService
         var release = await _releaseDataProvider.GetReleaseByIdAsync(request.ReleaseId, cancellationToken).ConfigureAwait(false);
 
         if (release == null)
-            throw new Exception($"Release {request.ReleaseId} not found");
+            throw new ReleaseNotFoundException(request.ReleaseId);
 
         var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, cancellationToken).ConfigureAwait(false);
 
