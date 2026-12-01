@@ -60,6 +60,10 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         "POST api/machines/{machineId}/test-connection/draft: bound TestMachineConnectionDraftCommand, derived none",
         "POST api/releases/delete: bound DeleteReleaseCommand, derived none",
         "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none",
+        "POST api/v2/deployment-accounts/connection-tests: bound TestDeploymentAccountCommand, derived none",
+        "POST api/v2/deployment-accounts/{accountId}/connection-tests: bound TestSavedDeploymentAccountCommand, derived none",
+        "POST api/v2/machines/connection-tests/kubernetes-api: bound TestKubernetesApiConnectionCommand, derived none",
+        "POST api/v2/machines/{machineId}/connection-tests/draft: bound TestMachineConnectionDraftCommand, derived none",
     ];
 
     // Actions that bind no message and whose 200 response type no single handler produces (shared TestConnectionResponse) or that send no Mediator message at all.
@@ -69,6 +73,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         "GET api/server-configuration",
         "GET api/setup/status",
         "POST api/machines/{machineId}/test-connection",
+        "POST api/v2/machines/{machineId}/connection-tests",
     ];
 
     private readonly ApiHostE2EFixture<OpenApiDocumentQualityE2ETests> _fixture;
