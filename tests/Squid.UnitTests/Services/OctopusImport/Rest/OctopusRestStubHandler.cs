@@ -31,6 +31,8 @@ internal sealed class OctopusRestStubHandler(Func<HttpRequestMessage, HttpRespon
     /// <summary>How long each request takes; a function so a test can vary it by request (scrambling completion order).</summary>
     public Func<HttpRequestMessage, TimeSpan> Latency { get; set; }
 
+    public Func<HttpRequestMessage, CancellationToken, Task> BeforeResponse { get; set; }
+
     public int MaxInFlight => Volatile.Read(ref _maxInFlight);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -44,6 +46,7 @@ internal sealed class OctopusRestStubHandler(Func<HttpRequestMessage, HttpRespon
         try
         {
             if (Latency?.Invoke(request) is { } latency && latency > TimeSpan.Zero) await Task.Delay(latency, cancellationToken).ConfigureAwait(false);
+            if (BeforeResponse is { } beforeResponse) await beforeResponse(request, cancellationToken).ConfigureAwait(false);
 
             return respond(request);
         }
