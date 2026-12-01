@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Deployments.ExternalFeed;
 public class DeleteExternalFeedsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [FromRouteValue("id")]
     public List<int> Ids { get; set; }
 }
 
@@ -16,7 +17,7 @@ public class DeleteExternalFeedsResponse : SquidResponse<DeleteExternalFeedsResp
 {
 }
 
-public class DeleteExternalFeedsResponseData
+public class DeleteExternalFeedsResponseData : IReportsFailedIds
 {
     public List<int> FailIds { get; set; }
 }
