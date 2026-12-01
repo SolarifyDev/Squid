@@ -26,6 +26,7 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
     public int? SpaceId { get; set; }
 
     [ResourceScope(ResourceKind.Machine)]
+    [FromRouteValue("id")]
     public int MachineId { get; set; }
 
     // ── Common (any style) ──────────────────────────────────────────────
