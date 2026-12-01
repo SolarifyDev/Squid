@@ -1,9 +1,11 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using Squid.Core.Services.DeploymentExecution.Kubernetes;
 using Squid.Message.Models.Deployments.Process;
+using YamlDotNet.RepresentationModel;
 
 namespace Squid.UnitTests.Services.Deployments.Kubernetes;
 
@@ -509,6 +511,170 @@ public class KubernetesContainersActionYamlGeneratorTests
         yaml.ShouldContain("labels:");
         yaml.ShouldContain("\"tier\": \"frontend\"");
         yaml.ShouldContain("matchLabels:");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    public async Task GenerateAsync_NewDeploymentWithoutSelector_KeepsLegacyDefault(string deploymentLabels)
+    {
+        var (step, action) = CreateMinimalDeploymentScenario();
+        if (deploymentLabels != null) AddProperty(action, KubernetesProperties.DeploymentLabels, deploymentLabels);
+
+        var result = await _generator.GenerateAsync(step, action, CancellationToken.None);
+        var deployment = ReadYaml(result["deployment.yaml"]);
+        var spec = (YamlMappingNode)deployment["spec"];
+
+        spec["selector"]["matchLabels"]["app"].ToString().ShouldBe("minimal-deploy");
+        spec["template"]["metadata"]["labels"].ShouldBe(spec["selector"]["matchLabels"]);
+        ((YamlMappingNode)deployment["metadata"]).Children.ContainsKey("labels").ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(null, "metadata-only")]
+    [InlineData("{}", "metadata-only")]
+    [InlineData("""{"component":"configured"}""", "configured")]
+    public async Task GenerateAsync_ExistingDeployment_PreservesOriginalSelectorAndPodLabels(string deploymentLabels, string expectedComponent)
+    {
+        var (step, action) = CreateMinimalDeploymentScenario();
+        AddProperty(action, KubernetesProperties.Namespace, "apps");
+        if (deploymentLabels != null) AddProperty(action, KubernetesProperties.DeploymentLabels, deploymentLabels);
+        AddProperty(action, KubernetesProperties.ServiceName, "minimal-service");
+        AddProperty(action, KubernetesProperties.ServicePorts, """[{"name":"http","port":"80","targetPort":"80"}]""");
+
+        const string originalYaml = """
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: minimal-deploy
+              namespace: apps
+              labels:
+                component: metadata-only
+            spec:
+              selector:
+                matchLabels:
+                  octopusexport: OctopusExport
+              template:
+                metadata:
+                  labels:
+                    octopusexport: OctopusExport
+                    monitoring: ""
+                spec:
+                  containers:
+                    - name: web
+                      image: nginx
+            """;
+        AddProperty(action, "Squid.Action.KubernetesContainers.CustomResourceYaml", originalYaml);
+
+        var result = await _generator.GenerateAsync(step, action, CancellationToken.None);
+        var deployment = ReadYaml(result["deployment.yaml"]);
+        var original = ReadYaml(result["customresource.yaml"]);
+
+        Encoding.UTF8.GetString(result["customresource.yaml"]).ShouldBe(originalYaml);
+        deployment["metadata"]["labels"]["component"].ToString().ShouldBe(expectedComponent);
+        deployment["spec"]["selector"].ShouldBe(original["spec"]["selector"]);
+        deployment["spec"]["template"]["metadata"]["labels"].ShouldBe(original["spec"]["template"]["metadata"]["labels"]);
+        ReadYaml(result["service.yaml"])["spec"]["selector"].ShouldBe(original["spec"]["selector"]["matchLabels"]);
+    }
+
+    [Theory]
+    [InlineData("""{"matchLabels":{"Octopus.Kubernetes.DeploymentName":"minimal-deploy"}}""", """{"Octopus.Kubernetes.DeploymentName":"minimal-deploy","track":"stable"}""", null)]
+    [InlineData("""{"matchLabels":{"identity":""}}""", null, null)]
+    [InlineData("{}", null, "matchLabels")]
+    [InlineData("invalid", null, "DeploymentSelector")]
+    [InlineData(null, "{}", "requires an explicit DeploymentSelector")]
+    [InlineData("""{"matchLabels":{"app":"legacy"}}""", """{"app":"different"}""", "Pod template labels must include")]
+    [InlineData("""{"matchExpressions":[{"key":"app","operator":"Exists"}]}""", null, "requires a Raw YAML step")]
+    public async Task GenerateAsync_ExplicitSelector_IsPreservedOrReportsAnActionableError(string selector, string podLabels, string error)
+    {
+        var (step, action) = CreateMinimalDeploymentScenario();
+        if (selector != null) AddProperty(action, KubernetesProperties.DeploymentSelector, selector);
+        if (podLabels != null) AddProperty(action, KubernetesProperties.PodTemplateLabels, podLabels);
+        AddProperty(action, KubernetesProperties.DeploymentLabels, """{"component":"web"}""");
+
+        if (error != null)
+        {
+            var ex = await Should.ThrowAsync<ResourceGenerationException>(() => _generator.GenerateAsync(step, action, CancellationToken.None));
+            ex.Message.ShouldContain(error);
+            ex.Message.ShouldContain("live spec.selector");
+            return;
+        }
+
+        var result = await _generator.GenerateAsync(step, action, CancellationToken.None);
+        var deployment = ReadYaml(result["deployment.yaml"]);
+
+        deployment["metadata"]["labels"].ShouldBe(ReadYaml(Encoding.UTF8.GetBytes("""{"component":"web"}""")));
+        deployment["spec"]["selector"].ShouldBe(ReadYaml(Encoding.UTF8.GetBytes(selector)));
+        deployment["spec"]["template"]["metadata"]["labels"].ShouldBe(podLabels == null
+            ? deployment["spec"]["selector"]["matchLabels"]
+            : ReadYaml(Encoding.UTF8.GetBytes(podLabels)));
+    }
+
+    [Theory]
+    [InlineData("apps", "minimal-deploy", true)]
+    [InlineData("other", "minimal-deploy", false)]
+    [InlineData("apps", "extra", false)]
+    public async Task GenerateAsync_CustomResource_OnlyUsesSelectorFromSameDeployment(string sourceNamespace, string sourceName, bool isMatch)
+    {
+        var (step, action) = CreateMinimalDeploymentScenario();
+        AddProperty(action, KubernetesProperties.Namespace, "apps");
+        const string unrelated = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: extra\n";
+        var yaml = unrelated + $"""
+            ---
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: {sourceName}
+              namespace: {sourceNamespace}
+            spec:
+              selector:
+                matchLabels:
+                  legacy: original
+              template:
+                metadata:
+                  labels:
+                    legacy: original
+            """;
+        AddProperty(action, "Squid.Action.KubernetesContainers.CustomResourceYaml", yaml);
+
+        var result = await _generator.GenerateAsync(step, action, CancellationToken.None);
+        var deployment = ReadYaml(result["deployment.yaml"]);
+
+        Encoding.UTF8.GetString(result["customresource.yaml"]).ShouldBe(yaml);
+        deployment["spec"]["selector"]["matchLabels"][isMatch ? "legacy" : "app"].ToString().ShouldBe(isMatch ? "original" : "minimal-deploy");
+    }
+
+    private static YamlNode ReadYaml(byte[] bytes)
+    {
+        var yaml = new YamlStream();
+        yaml.Load(new StringReader(Encoding.UTF8.GetString(bytes)));
+        return yaml.Documents[0].RootNode;
+    }
+
+    [Theory]
+    [InlineData("minimal-deploy", "differs from spec.selector")]
+    [InlineData(null, "spec.selector.matchLabels")]
+    public async Task GenerateAsync_MatchingCustomDeploymentWithUnusableSelector_FailsBeforeApply(string sourceLabel, string error)
+    {
+        var (step, action) = CreateMinimalDeploymentScenario();
+        var selector = sourceLabel == null ? "{}" : $"{{matchLabels: {{app: {sourceLabel}}}}}";
+        AddProperty(action, "Squid.Action.KubernetesContainers.CustomResourceYaml", $$"""
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: minimal-deploy
+            spec:
+              selector: {{selector}}
+              template:
+                metadata:
+                  labels:
+                    app: minimal-deploy
+            """);
+        AddProperty(action, KubernetesProperties.DeploymentSelector, """{"matchLabels":{"app":"legacy"}}""");
+
+        var ex = await Should.ThrowAsync<ResourceGenerationException>(() => _generator.GenerateAsync(step, action, CancellationToken.None));
+        ex.Message.ShouldContain(error);
     }
 
     // === ConfigMap edge cases ===

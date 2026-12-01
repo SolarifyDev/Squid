@@ -26,6 +26,7 @@ public static class OctopusImportActionMappingDiagnosticCodes
     public const string DisabledFeaturePropertiesOmitted = "OctopusImport.Action.Kubernetes.DisabledFeaturePropertiesOmitted";
     public const string DeploymentWaitMappedToStatusCheck = "OctopusImport.Action.Kubernetes.DeploymentWaitMappedToStatusCheck";
     public const string CustomResourceUsesOctopusParameters = "OctopusImport.Action.Kubernetes.CustomResourceUsesOctopusParameters";
+    public const string DeploymentSelectorNeedsReview = "OctopusImport.Action.Kubernetes.DeploymentSelectorNeedsReview";
     public const string ScriptOctopusCompatibilityAdded = "OctopusImport.Action.Script.OctopusCompatibilityAdded";
     public const string ScriptOctopusCompatibilityUnavailable = "OctopusImport.Action.Script.OctopusCompatibilityUnavailable";
     public const string ScriptUnmappedOctopusVariable = "OctopusImport.Action.Script.UnmappedOctopusVariable";

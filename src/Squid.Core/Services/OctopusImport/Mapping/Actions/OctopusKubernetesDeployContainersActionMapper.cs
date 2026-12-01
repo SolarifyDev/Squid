@@ -115,12 +115,52 @@ public sealed class OctopusKubernetesDeployContainersActionMapper : IOctopusImpo
         AddNormalizedJsonProperty(action, model.Properties, diagnostics, "Octopus.Action.KubernetesContainers.ConfigMapValues", KubernetesProperties.ConfigMapValues, diagnoseSensitiveConfigMapValues: true);
         AddNormalizedJsonProperty(action, model.Properties, diagnostics, "Octopus.Action.KubernetesContainers.SecretValues", KubernetesProperties.SecretValues);
         AddNormalizedContainers(action, context, model.Properties, diagnostics);
+        AddDeploymentSelectorDiagnostic(action, model.Properties, diagnostics);
         OctopusImportKubernetesActionMapperSupport.AddIngressAnnotations(action, model.Properties, diagnostics);
         OctopusImportKubernetesActionMapperSupport.AddIngressRules(action, model.Properties, diagnostics);
         OctopusImportKubernetesActionMapperSupport.AddIngressTlsCertificates(action, model.Properties, diagnostics);
         OctopusImportKubernetesActionMapperSupport.AddUnsupportedPropertyDiagnostics(action, SupportedPropertiesFor(action), diagnostics);
 
         return new OctopusImportActionMappingResult(model, diagnostics);
+    }
+
+    private static void AddDeploymentSelectorDiagnostic(OctopusDeploymentActionDto action, List<ActionPropertyModel> properties, List<OctopusImportDiagnosticDto> diagnostics)
+    {
+        var mapped = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in properties)
+            mapped[property.PropertyName] = property.PropertyValue;
+        var type = KubernetesPropertyParser.GetProperty(mapped, KubernetesProperties.DeploymentResourceType);
+        var style = KubernetesPropertyParser.GetProperty(mapped, KubernetesProperties.DeploymentStyle);
+
+        if ((!string.IsNullOrWhiteSpace(type) && !string.Equals(type, KubernetesResourceTypeValues.Deployment, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(style, KubernetesDeploymentStrategyValues.BlueGreen, StringComparison.OrdinalIgnoreCase)
+            || !KubernetesPropertyParser.HasNonEmptyJsonValue(mapped, KubernetesProperties.Containers)) return;
+
+        var name = KubernetesPropertyParser.GetProperty(mapped, KubernetesProperties.DeploymentName);
+        if (string.IsNullOrWhiteSpace(name)) name = action.Name;
+
+        var yaml = KubernetesPropertyParser.GetProperty(mapped, SpecialVariables.Action.KubernetesYaml);
+        var namespaceName = KubernetesPropertyParser.GetNamespace(mapped);
+        string reason;
+
+        try
+        {
+            var labels = DeploymentLabelConfiguration.ReadManifest(yaml, name, namespaceName);
+            if (labels != null && !(labels.MatchLabels.TryGetValue("octopusexport", out var value) && value == "OctopusExport")) return;
+
+            reason = labels == null ? "The export does not provide a matching Deployment selector."
+                : "The manifest uses octopusexport: OctopusExport, which may differ from the selector on the live Deployment.";
+        }
+        catch (FormatException ex)
+        {
+            reason = ex.Message;
+        }
+
+        diagnostics.Add(OctopusImportKubernetesActionMapperSupport.Diagnostic(
+            OctopusImportCompatibilitySeverity.Warning,
+            OctopusImportActionMappingDiagnosticCodes.DeploymentSelectorNeedsReview,
+            $"Review the Deployment selector for action '{action.Name}'. {reason} Before updating an existing Deployment, compare its live spec.selector with the generated manifest. Use DeploymentSelector or a single Raw YAML Deployment to preserve the live selector.",
+            action));
     }
 
     // Octopus "Wait for the deployment to succeed" (DeploymentWait=Wait) wins over ResourceStatusCheck:

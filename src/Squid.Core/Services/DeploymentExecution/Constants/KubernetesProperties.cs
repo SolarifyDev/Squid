@@ -34,6 +34,8 @@ internal static class KubernetesProperties
     internal const string MaxUnavailable = "Squid.Action.KubernetesContainers.MaxUnavailable";
     internal const string MaxSurge = "Squid.Action.KubernetesContainers.MaxSurge";
     internal const string DeploymentLabels = "Squid.Action.KubernetesContainers.DeploymentLabels";
+    internal const string DeploymentSelector = "Squid.Action.KubernetesContainers.DeploymentSelector";
+    internal const string PodTemplateLabels = "Squid.Action.KubernetesContainers.PodTemplateLabels";
     internal const string DeploymentAnnotations = "Squid.Action.KubernetesContainers.DeploymentAnnotations";
     internal const string PodAnnotations = "Squid.Action.KubernetesContainers.PodAnnotations";
 

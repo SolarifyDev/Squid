@@ -7,7 +7,8 @@ namespace Squid.Core.Services.DeploymentExecution.Kubernetes;
 
 internal static class PodTemplateYamlBuilder
 {
-    internal static void AppendPodTemplate(StringBuilder sb, Dictionary<string, string> properties, Dictionary<string, string> selectorLabels, string baseIndent)
+    internal static void AppendPodTemplate(StringBuilder sb, Dictionary<string, string> properties, Dictionary<string, string> podLabels,
+        string baseIndent, bool preserveEmptyLabels = false)
     {
         var containerSpecs = KubernetesPropertyParser.ParseContainers(properties);
         var volumes = KubernetesPropertyParser.ParseVolumes(properties);
@@ -24,8 +25,11 @@ internal static class PodTemplateYamlBuilder
         sb.AppendLine($"{templateIndent}metadata:");
         sb.AppendLine($"{metadataIndent}labels:");
 
-        foreach (var kvp in selectorLabels)
-            KubernetesPropertyParser.AppendKeyValueIfNotNullOrWhiteSpace(sb, labelsIndent, kvp.Key, kvp.Value);
+        if (preserveEmptyLabels)
+            DeploymentLabelConfiguration.AppendLabels(sb, labelsIndent, podLabels);
+        else
+            foreach (var kvp in podLabels)
+                KubernetesPropertyParser.AppendKeyValueIfNotNullOrWhiteSpace(sb, labelsIndent, kvp.Key, kvp.Value);
 
         AppendDictionary(sb, $"{metadataIndent}annotations:", labelsIndent, podAnnotations);
 
