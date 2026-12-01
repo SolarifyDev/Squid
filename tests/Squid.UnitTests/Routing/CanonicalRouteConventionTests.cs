@@ -93,13 +93,28 @@ public class CanonicalRouteConventionTests
     }
 
     [Theory]
+    [InlineData("GET", "api/gadgets/list", "GET", "api/v2/widgets")]
+    [InlineData("POST", "api/gadgets/create", "POST", "api/v2/widgets")]
+    public void LegacyRouteOfAnUnmigratedController_CanNameASuccessorInAnotherController(string method, string template, string successorMethod, string successorTemplate)
+    {
+        var routes = Build(true, typeof(GadgetsController), typeof(WidgetsController));
+
+        Metadata<LegacyRouteMetadata>(Single(routes, method, template)).ShouldBe(new LegacyRouteMetadata(successorMethod, successorTemplate, DeprecatedSince), "the date comes from the successor's controller, since this one is not migrated");
+        routes.Where(a => a.ControllerName == "Gadgets").ShouldAllBe(a => Metadata<CanonicalRouteMetadata>(a) == null, "a successor link alone migrates nothing: the controller gets no canonical route");
+        Metadata<LegacyRouteMetadata>(Single(routes, "POST", "api/gadgets/archive")).ShouldBeNull();
+    }
+
+    [Theory]
     [InlineData(typeof(CanonicalWithoutMarkerController), "is not marked [CanonicalRoutes]")]
+    [InlineData(typeof(SameControllerSuccessorWithoutMarkerController), "is not marked [CanonicalRoutes]")]
+    [InlineData(typeof(SuccessorInUnmarkedControllerController), "which is not a [CanonicalRoutes] controller")]
+    [InlineData(typeof(UnknownCrossControllerSuccessorController), "names no action that declares a [CanonicalRoute] (looked in Widgets)")]
     [InlineData(typeof(UnknownSuccessorController), "names no action that declares a [CanonicalRoute]")]
     [InlineData(typeof(UnboundRouteParameterController), "matches no action parameter")]
     [InlineData(typeof(BadDateController), "needs DeprecatedSince as yyyy-MM-dd")]
     public void Misconfiguration_FailsAtStartup(Type controller, string expectedMessage)
     {
-        var exception = Should.Throw<InvalidOperationException>(() => Build(true, controller));
+        var exception = Should.Throw<InvalidOperationException>(() => Build(true, controller, typeof(WidgetsController), typeof(UntouchedController)));
 
         exception.Message.ShouldContain(expectedMessage);
     }
@@ -189,6 +204,49 @@ public class CanonicalRouteConventionTests
 
         [CanonicalRoute("GET", "")]
         public IActionResult ListWidgetsAsync([FromQuery] ListWidgetsRequest request) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/gadgets")]
+    public class GadgetsController : ControllerBase
+    {
+        [HttpGet("list")]
+        [SucceededBy(typeof(WidgetsController), nameof(WidgetsController.ListWidgetsAsync))]
+        public IActionResult GetGadgetsAsync() => Ok();
+
+        [HttpPost("create")]
+        [SucceededBy(typeof(WidgetsController), nameof(WidgetsController.CreateWidgetAsync))]
+        public IActionResult CreateGadgetAsync([FromBody] WidgetCommand command) => Ok();
+
+        [HttpPost("archive")]
+        public IActionResult ArchiveGadgetAsync([FromBody] WidgetCommand command) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/same-controller-successor-without-marker")]
+    public class SameControllerSuccessorWithoutMarkerController : ControllerBase
+    {
+        [HttpGet("list")]
+        [SucceededBy("ListAsync")]
+        public IActionResult GetAsync() => Ok();
+    }
+
+    [ApiController]
+    [Route("api/successor-in-unmarked-controller")]
+    public class SuccessorInUnmarkedControllerController : ControllerBase
+    {
+        [HttpGet("list")]
+        [SucceededBy(typeof(UntouchedController), nameof(UntouchedController.CreateAsync))]
+        public IActionResult GetAsync() => Ok();
+    }
+
+    [ApiController]
+    [Route("api/unknown-cross-controller-successor")]
+    public class UnknownCrossControllerSuccessorController : ControllerBase
+    {
+        [HttpGet("list")]
+        [SucceededBy(typeof(WidgetsController), nameof(WidgetsController.ArchiveWidgetAsync))]
+        public IActionResult GetAsync() => Ok();
     }
 
     [ApiController]

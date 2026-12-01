@@ -6,6 +6,7 @@ using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Message.Attributes;
 using Squid.Message.Constants;
+using Squid.Message.Contracts;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
 
@@ -64,14 +65,24 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
                 "Authorization rejected: user identity not resolved. Either no valid auth token, " +
                 "or the request is in a non-HTTP scope without InternalUser. Fail-closed safety check (P1-D.6).");
 
-        EnsureSpaceContext(attributes, spaceId);
+        var required = RequiredPermissions(attributes, message, _currentUser.Id.Value);
 
-        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, attributes.Select(a => a.Permission).ToList(), ct => _targetResolver.ResolveAsync(message, ct)) { ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct) };
+        if (required.Count == 0) return ResourceScopeFrame.Unrestricted;
+
+        EnsureSpaceContext(required, spaceId);
+
+        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, required.Select(a => a.Permission).ToList(), ct => _targetResolver.ResolveAsync(message, ct)) { ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct) };
 
         var grants = await _authorizationService.AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);
 
         return new ResourceScopeFrame(grants);
     }
+
+    // A message about the caller's own resources needs none of its UnlessSelf permissions, so they are left out of the one authorization request; with nothing left it narrows nothing.
+    private static List<RequiresPermissionAttribute> RequiredPermissions(List<RequiresPermissionAttribute> attributes, object message, int callerId) => attributes.Where(a => !IsWaivedForSelf(a, message, callerId)).ToList();
+
+    /// <summary>"Acts on their own resource, or holds the permission": a permission declared <c>UnlessSelf</c> is waived when the <see cref="IUserScoped"/> message names the caller (or no one, which means the caller). Anything else needs the permission.</summary>
+    public static bool IsWaivedForSelf(RequiresPermissionAttribute attribute, object message, int callerId) => attribute.UnlessSelf && message is IUserScoped scoped && (scoped.UserId ?? callerId) == callerId;
 
     public Task Execute(TContext context, CancellationToken cancellationToken) => Task.CompletedTask;
 
