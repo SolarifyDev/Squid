@@ -8,6 +8,7 @@ using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Authorization;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
+using Squid.Message.Requests.Authorization;
 
 namespace Squid.UnitTests.Services.Authorization;
 
@@ -597,6 +598,31 @@ public class UserRoleServiceTests
         names.ShouldContain("AdministerSystem");
 
         result.All(p => !string.IsNullOrEmpty(p.Scope)).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(5, 4)]
+    [InlineData(0, 500)]
+    public async Task ListPermissions_PagesTheCatalog_InCatalogOrder(int skip, int take)
+    {
+        var catalog = await _sut.GetAllPermissionsAsync();
+
+        var page = _sut.ListPermissions(new ListPermissionsRequest { Skip = skip, Take = take });
+
+        page.TotalCount.ShouldBe(catalog.Count);
+        page.Items.Select(p => (p.Name, p.Scope)).ShouldBe(catalog.Skip(skip).Take(take).Select(p => (p.Name, p.Scope)));
+    }
+
+    [Fact]
+    public async Task ListPermissions_PastTheEnd_IsAnEmptyPageWithTheFullCount()
+    {
+        var catalog = await _sut.GetAllPermissionsAsync();
+
+        var page = _sut.ListPermissions(new ListPermissionsRequest { Skip = catalog.Count, Take = 10 });
+
+        page.Items.ShouldBeEmpty();
+        page.TotalCount.ShouldBe(catalog.Count);
     }
 
     [Fact]

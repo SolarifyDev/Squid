@@ -1,10 +1,14 @@
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
+using Squid.Core.Services.Teams.Exceptions;
 using Squid.Message.Commands.Authorization;
 using Squid.Message.Enums;
 using Squid.Message.Hardening;
 using Squid.Message.Models.Authorization;
+using Squid.Message.Requests;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Authorization;
 
@@ -14,12 +18,16 @@ public interface IUserRoleService : IScopedDependency
     Task<UserRoleDto> UpdateAsync(UpdateUserRoleCommand command, CancellationToken ct = default);
     Task DeleteAsync(int id, CancellationToken ct = default);
     Task<List<UserRoleDto>> GetAllAsync(CancellationToken ct = default);
+    Task<PagedResult<UserRoleDto>> ListAsync(PagedRequest page, CancellationToken ct = default);
     Task<UserRoleDto> GetByIdAsync(int id, CancellationToken ct = default);
     Task<ScopedUserRoleDto> AssignRoleToTeamAsync(AssignRoleToTeamCommand command, CancellationToken ct = default);
     Task RemoveRoleFromTeamAsync(int scopedUserRoleId, CancellationToken ct = default);
     Task<ScopedUserRoleDto> UpdateRoleScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct = default);
     Task<List<ScopedUserRoleDto>> GetTeamRolesAsync(int teamId, CancellationToken ct = default);
+    /// <summary>One page of the roles assigned to an existing team, in id order; throws <see cref="TeamNotFoundException"/> for a team that does not exist.</summary>
+    Task<PagedResult<ScopedUserRoleDto>> ListTeamRoleAssignmentsAsync(int teamId, PagedRequest page, CancellationToken ct = default);
     Task<List<PermissionDto>> GetAllPermissionsAsync();
+    PagedResult<PermissionDto> ListPermissions(PagedRequest page);
     Task<UserPermissionSetDto> GetUserPermissionsAsync(int userId, CancellationToken ct = default);
 }
 
@@ -47,7 +55,7 @@ public class UserRoleService(
         var role = await userRoleDataProvider.GetByIdAsync(command.Id, ct).ConfigureAwait(false);
 
         if (role == null)
-            throw new InvalidOperationException($"User role {command.Id} not found");
+            throw new UserRoleNotFoundException(command.Id);
 
         if (role.IsBuiltIn)
             throw new InvalidOperationException("Cannot modify a built-in role");
@@ -68,7 +76,7 @@ public class UserRoleService(
         var role = await userRoleDataProvider.GetByIdAsync(id, ct).ConfigureAwait(false);
 
         if (role == null)
-            throw new InvalidOperationException($"User role {id} not found");
+            throw new UserRoleNotFoundException(id);
 
         if (role.IsBuiltIn)
             throw new InvalidOperationException("Cannot delete a built-in role");
@@ -90,12 +98,22 @@ public class UserRoleService(
         return dtos;
     }
 
+    public async Task<PagedResult<UserRoleDto>> ListAsync(PagedRequest page, CancellationToken ct = default)
+    {
+        var roles = await userRoleDataProvider.GetPageAsync(page.Skip, page.Take, ct).ConfigureAwait(false);
+        var dtos = new List<UserRoleDto>();
+
+        foreach (var role in roles.Items) dtos.Add(await BuildUserRoleDtoAsync(role, ct).ConfigureAwait(false));
+
+        return new PagedResult<UserRoleDto> { Items = dtos, TotalCount = roles.TotalCount };
+    }
+
     public async Task<UserRoleDto> GetByIdAsync(int id, CancellationToken ct = default)
     {
         var role = await userRoleDataProvider.GetByIdAsync(id, ct).ConfigureAwait(false);
 
         if (role == null)
-            throw new InvalidOperationException($"User role {id} not found");
+            throw new UserRoleNotFoundException(id);
 
         return await BuildUserRoleDtoAsync(role, ct).ConfigureAwait(false);
     }
@@ -240,7 +258,7 @@ public class UserRoleService(
         var scopedRole = scopedRoles.FirstOrDefault(r => r.Id == command.ScopedUserRoleId);
 
         if (scopedRole == null)
-            throw new InvalidOperationException($"Scoped user role {command.ScopedUserRoleId} not found");
+            throw new ScopedUserRoleNotFoundException(command.ScopedUserRoleId);
 
         return await BuildScopedUserRoleDtoAsync(scopedRole, ct).ConfigureAwait(false);
     }
@@ -259,14 +277,38 @@ public class UserRoleService(
         return dtos;
     }
 
+    public async Task<PagedResult<ScopedUserRoleDto>> ListTeamRoleAssignmentsAsync(int teamId, PagedRequest page, CancellationToken ct = default)
+    {
+        await EnsureTeamExistsAsync(teamId, ct).ConfigureAwait(false);
+
+        var assignments = await scopedUserRoleDataProvider.GetPageByTeamIdAsync(teamId, page.Skip, page.Take, ct).ConfigureAwait(false);
+        var dtos = new List<ScopedUserRoleDto>();
+
+        foreach (var assignment in assignments.Items) dtos.Add(await BuildScopedUserRoleDtoAsync(assignment, ct).ConfigureAwait(false));
+
+        return new PagedResult<ScopedUserRoleDto> { Items = dtos, TotalCount = assignments.TotalCount };
+    }
+
+    private async Task EnsureTeamExistsAsync(int teamId, CancellationToken ct)
+    {
+        if (await teamDataProvider.GetByIdAsync(teamId, ct).ConfigureAwait(false) == null)
+            throw new TeamNotFoundException(teamId);
+    }
+
+    public PagedResult<PermissionDto> ListPermissions(PagedRequest page)
+    {
+        var catalog = PermissionCatalog();
+
+        return new PagedResult<PermissionDto> { Items = catalog.Skip(page.Skip).Take(page.Take).ToList(), TotalCount = catalog.Count };
+    }
+
     public Task<List<PermissionDto>> GetAllPermissionsAsync()
     {
-        var permissions = Enum.GetValues<Permission>()
-            .Select(p => new PermissionDto { Name = p.ToString(), Scope = p.GetScope().ToString() })
-            .ToList();
-
-        return Task.FromResult(permissions);
+        return Task.FromResult(PermissionCatalog());
     }
+
+    // Every permission with the scope it applies at, in declaration order: the one catalog both permission lists read.
+    private static List<PermissionDto> PermissionCatalog() => Enum.GetValues<Permission>().Select(p => new PermissionDto { Name = p.ToString(), Scope = p.GetScope().ToString() }).ToList();
 
     public async Task<UserPermissionSetDto> GetUserPermissionsAsync(int userId, CancellationToken ct = default)
     {
