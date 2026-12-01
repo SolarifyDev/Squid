@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Process;
 
@@ -16,6 +17,8 @@ public interface IDeploymentProcessDataProvider : IScopedDependency
     
     Task<(int count, List<DeploymentProcess>)> GetDeploymentProcessPagingAsync(int? spaceId = null, int? projectId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default);
     
+    Task<PagedResult<DeploymentProcess>> GetDeploymentProcessPageAsync(int spaceId, int? projectId, int skip, int take, CancellationToken cancellationToken = default);
+
     Task<int> GetNextVersionAsync(int projectId, CancellationToken cancellationToken = default);
 }
 
@@ -62,15 +65,7 @@ public class DeploymentProcessDataProvider : IDeploymentProcessDataProvider
 
     public async Task<(int count, List<DeploymentProcess>)> GetDeploymentProcessPagingAsync(int? spaceId = null, int? projectId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {
-        var query = _repository.Query<DeploymentProcess>();
-
-        if (spaceId.HasValue)
-            query = query.Where(p => p.SpaceId == spaceId.Value);
-
-        if (projectId.HasValue)
-            query = query.Where(p => p.ProjectId == projectId.Value);
-
-        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
+        var query = await BuildListQueryAsync(spaceId, projectId, cancellationToken).ConfigureAwait(false);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -83,6 +78,30 @@ public class DeploymentProcessDataProvider : IDeploymentProcessDataProvider
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return (count, results);
+    }
+
+    public async Task<PagedResult<DeploymentProcess>> GetDeploymentProcessPageAsync(int spaceId, int? projectId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var query = await BuildListQueryAsync(spaceId, projectId, cancellationToken).ConfigureAwait(false);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await query.OrderByDescending(p => p.Version).ThenByDescending(p => p.LastModifiedDate).ThenByDescending(p => p.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<DeploymentProcess> { Items = items, TotalCount = totalCount };
+    }
+
+    // The space, project and role-scope filters every process list shares; each list adds only its own ordering and paging.
+    private async Task<IQueryable<DeploymentProcess>> BuildListQueryAsync(int? spaceId, int? projectId, CancellationToken cancellationToken)
+    {
+        var query = _repository.Query<DeploymentProcess>();
+
+        if (spaceId.HasValue)
+            query = query.Where(p => p.SpaceId == spaceId.Value);
+
+        if (projectId.HasValue)
+            query = query.Where(p => p.ProjectId == projectId.Value);
+
+        return await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<int> GetNextVersionAsync(int projectId, CancellationToken cancellationToken = default)

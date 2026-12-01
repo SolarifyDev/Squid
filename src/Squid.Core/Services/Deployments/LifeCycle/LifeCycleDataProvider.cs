@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Message.Models.Deployments.LifeCycle;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.LifeCycle;
 
@@ -16,7 +17,11 @@ public interface ILifeCycleDataProvider : IScopedDependency
 
     Task<(int Count, List<LifecycleDetailDto> LifecycleDetails)> GetLifecyclePhasePagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default);
 
+    Task<PagedResult<LifecycleDetailDto>> GetLifecyclePageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default);
+
     Task<Lifecycle> GetLifecycleByIdAsync(int id, CancellationToken cancellationToken);
+
+    Task<Lifecycle> GetLifecycleByIdInSpaceAsync(int id, int spaceId, CancellationToken cancellationToken);
 
     Task<List<Lifecycle>> GetLifecyclesByIdAsync(List<int> ids, CancellationToken cancellationToken);
 
@@ -79,15 +84,7 @@ public class LifeCycleDataProvider(IUnitOfWork unitOfWork, IRepository repositor
 
     public async Task<(int Count, List<LifecycleDetailDto> LifecycleDetails)> GetLifecyclePhasePagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {
-        var lifecycleQuery = repository.Query<Lifecycle>();
-
-        if (spaceId.HasValue)
-            lifecycleQuery = lifecycleQuery.Where(l => l.SpaceId == spaceId.Value);
-
-        var query = from lifecycle in lifecycleQuery
-            join phase in repository.Query<LifecyclePhase>() on lifecycle.Id equals phase.LifecycleId
-            group new { phase, lifecycle } by lifecycle into grouped
-            select new { Lifecycle = grouped.Key, Phases = grouped.Select(x => x.phase) };
+        var query = BuildListQuery(spaceId);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -101,9 +98,45 @@ public class LifeCycleDataProvider(IUnitOfWork unitOfWork, IRepository repositor
         return (count, results);
     }
 
+    public async Task<PagedResult<LifecycleDetailDto>> GetLifecyclePageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var query = BuildListQuery(spaceId);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await query.OrderBy(x => x.Lifecycle.Id).Skip(skip).Take(take).Select(x => new LifecycleDetailDto { Lifecycle = mapper.Map<LifeCycleDto>(x.Lifecycle), Phases = mapper.Map<List<LifecyclePhaseDto>>(x.Phases) }).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<LifecycleDetailDto> { Items = items, TotalCount = totalCount };
+    }
+
+    // The space filter and phase join every lifecycle list shares (a lifecycle without a phase is not listed); each list adds only its own ordering and paging.
+    private IQueryable<LifecycleWithPhases> BuildListQuery(int? spaceId)
+    {
+        var lifecycleQuery = repository.Query<Lifecycle>();
+
+        if (spaceId.HasValue)
+            lifecycleQuery = lifecycleQuery.Where(l => l.SpaceId == spaceId.Value);
+
+        return from lifecycle in lifecycleQuery
+            join phase in repository.Query<LifecyclePhase>() on lifecycle.Id equals phase.LifecycleId
+            group new { phase, lifecycle } by lifecycle into grouped
+            select new LifecycleWithPhases { Lifecycle = grouped.Key, Phases = grouped.Select(x => x.phase) };
+    }
+
+    private sealed class LifecycleWithPhases
+    {
+        public Lifecycle Lifecycle { get; init; }
+
+        public IEnumerable<LifecyclePhase> Phases { get; init; }
+    }
+
     public async Task<Lifecycle> GetLifecycleByIdAsync(int id, CancellationToken cancellationToken)
     {
         return await repository.QueryNoTracking<Lifecycle>(x => x.Id == id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<Lifecycle> GetLifecycleByIdInSpaceAsync(int id, int spaceId, CancellationToken cancellationToken)
+    {
+        return await repository.QueryNoTracking<Lifecycle>(x => x.Id == id && x.SpaceId == spaceId).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<Lifecycle>> GetLifecyclesByIdAsync(List<int> ids, CancellationToken cancellationToken)

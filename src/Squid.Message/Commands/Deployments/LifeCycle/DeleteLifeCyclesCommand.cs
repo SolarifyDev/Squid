@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Deployments.LifeCycle;
 public class DeleteLifeCyclesCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [FromRouteValue("id")]
     public List<int> Ids { get; set; }
 }
 
@@ -16,7 +17,7 @@ public class DeleteLifeCyclesResponse : SquidResponse<DeleteLifeCyclesResponseDa
 {
 }
 
-public class DeleteLifeCyclesResponseData
+public class DeleteLifeCyclesResponseData : IReportsFailedIds
 {
     public List<int> FailIds { get; set; }
 }

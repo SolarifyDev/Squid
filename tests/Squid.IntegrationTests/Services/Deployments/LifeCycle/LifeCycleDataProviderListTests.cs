@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.IntegrationTests.Helpers;
 
@@ -52,5 +53,71 @@ public class LifeCycleDataProviderListTests : TestBase
         await Run<ILifeCycleDataProvider>(provider => provider.GetLifecyclePhasePagingAsync(1, 2, 10), capture.Registration(connectionString));
 
         string.Join("\n---\n", capture.Commands).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(1, 0, 30, new[] { "first", "second" }, 2)]
+    [InlineData(1, 1, 1, new[] { "second" }, 2)]
+    [InlineData(2, 0, 30, new[] { "other" }, 1)]
+    [InlineData(3, 0, 30, new string[0], 0)]
+    public async Task CanonicalPage_IsTheSpacesLifecyclesWithPhases_OrderedById_AndCountedWholly(int spaceId, int skip, int take, string[] expectedNames, int expectedTotal)
+    {
+        await SeedAsync(("first", 1, 2), ("phaseless", 1, 0), ("second", 1, 1), ("other", 2, 1));
+
+        await Run<ILifeCycleDataProvider>(async provider =>
+        {
+            var page = await provider.GetLifecyclePageAsync(spaceId, skip, take).ConfigureAwait(false);
+
+            page.Items.Select(l => l.Lifecycle.Name).ShouldBe(expectedNames);
+            page.TotalCount.ShouldBe(expectedTotal);
+        });
+    }
+
+    [Fact]
+    public async Task CanonicalPage_CarriesEachLifecyclesOwnPhases()
+    {
+        await SeedAsync(("first", 1, 2), ("second", 1, 1));
+
+        await Run<ILifeCycleDataProvider>(async provider =>
+        {
+            var page = await provider.GetLifecyclePageAsync(1, 0, 30).ConfigureAwait(false);
+
+            page.Items.Select(l => l.Phases.Count).ShouldBe([2, 1]);
+            page.Items.SelectMany(l => l.Phases.Select(p => p.LifecycleId == l.Lifecycle.Id)).ShouldAllBe(own => own);
+        });
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task GetByIdInSpace_FindsALifecycleOnlyInItsOwnSpace(int spaceId, bool expectedFound)
+    {
+        var ids = await SeedAsync(("only-in-1", 1, 0));
+
+        await Run<ILifeCycleDataProvider>(async provider => (await provider.GetLifecycleByIdInSpaceAsync(ids["only-in-1"], spaceId, CancellationToken.None).ConfigureAwait(false) != null).ShouldBe(expectedFound));
+    }
+
+    private async Task<Dictionary<string, int>> SeedAsync(params (string Name, int SpaceId, int Phases)[] lifecycles)
+    {
+        var ids = new Dictionary<string, int>();
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            foreach (var (name, spaceId, phases) in lifecycles)
+            {
+                var lifecycle = new Lifecycle { Name = name, Slug = $"{name}-{Guid.NewGuid():N}", SpaceId = spaceId };
+
+                await repository.InsertAsync(lifecycle).ConfigureAwait(false);
+                await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+
+                for (var i = 1; i <= phases; i++) await repository.InsertAsync(new LifecyclePhase { LifecycleId = lifecycle.Id, Name = $"{name}-phase-{i}", SortOrder = i }).ConfigureAwait(false);
+
+                await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+
+                ids[name] = lifecycle.Id;
+            }
+        });
+
+        return ids;
     }
 }

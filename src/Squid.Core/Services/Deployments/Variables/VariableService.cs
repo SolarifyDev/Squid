@@ -5,6 +5,7 @@ using Squid.Message.Commands.Deployments.Variable;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Requests.Deployments.Variable;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Variables;
 
@@ -19,6 +20,11 @@ public interface IVariableService : IScopedDependency
     Task<VariableSetDto> GetVariableSetByIdAsync(int id, CancellationToken cancellationToken);
 
     Task<GetVariableSetsResponse> GetVariableSetsAsync(GetVariableSetsRequest request, CancellationToken cancellationToken);
+
+    Task<ListVariableSetsResponse> ListVariableSetsAsync(ListVariableSetsRequest request, CancellationToken cancellationToken);
+
+    /// <summary>The set with its variables, sensitive values masked as on every read; a set of another space, or none, is not found.</summary>
+    Task<GetVariableSetDetailResponse> GetVariableSetDetailAsync(GetVariableSetDetailRequest request, CancellationToken cancellationToken);
 
     /// <summary>The sensitive variables of the sets by identity and whether each holds a value; values are never read.</summary>
     Task<IReadOnlyList<SensitiveVariableSlot>> GetSensitiveVariableSlotsAsync(IReadOnlyCollection<int> variableSetIds, CancellationToken cancellationToken);
@@ -167,6 +173,25 @@ public class VariableService : IVariableService
         };
     }
 
+    public async Task<ListVariableSetsResponse> ListVariableSetsAsync(ListVariableSetsRequest request, CancellationToken cancellationToken)
+    {
+        var page = await _variableDataProvider.GetVariableSetPageAsync(request.OwnerType, request.OwnerId, request.SpaceId!.Value, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        await EnsureLibraryVariableSetsAsync(page.Items, cancellationToken).ConfigureAwait(false);
+
+        return new ListVariableSetsResponse { Data = new PagedResult<VariableSetDto> { Items = _mapper.Map<List<VariableSetDto>>(page.Items), TotalCount = page.TotalCount } };
+    }
+
+    public async Task<GetVariableSetDetailResponse> GetVariableSetDetailAsync(GetVariableSetDetailRequest request, CancellationToken cancellationToken)
+    {
+        var variableSet = await GetVariableSetByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
+
+        if (variableSet == null || variableSet.SpaceId != request.SpaceId)
+            throw new VariableSetNotFoundException(request.Id);
+
+        return new GetVariableSetDetailResponse { Data = new GetVariableSetResponseData { VariableSet = variableSet } };
+    }
+
     public async Task<IReadOnlyList<SensitiveVariableSlot>> GetSensitiveVariableSlotsAsync(IReadOnlyCollection<int> variableSetIds, CancellationToken cancellationToken)
         => await _variableDataProvider.GetSensitiveVariableSlotsAsync(variableSetIds, cancellationToken).ConfigureAwait(false);
 
@@ -297,7 +322,7 @@ public class VariableService : IVariableService
         var variableSet = await _variableDataProvider.GetVariableSetByIdAsync(id, cancellationToken).ConfigureAwait(false);
 
         if (variableSet == null)
-            throw new Exception($"VariableSet {id} not found");
+            throw new VariableSetNotFoundException(id);
 
         return variableSet;
     }

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Process.Step;
 using Squid.IntegrationTests.Helpers;
 
@@ -37,5 +38,35 @@ public class DeploymentStepDataProviderListTests : TestBase
         await Run<IDeploymentStepDataProvider>(provider => provider.GetDeploymentStepPagingAsync(7, 2, 10), capture.Registration(connectionString));
 
         string.Join("\n---\n", capture.Commands).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(1, 0, 30, new[] { "first", "second", "third" }, 3)]
+    [InlineData(1, 1, 1, new[] { "second" }, 3)]
+    [InlineData(2, 0, 30, new[] { "elsewhere" }, 1)]
+    [InlineData(3, 0, 30, new string[0], 0)]
+    public async Task CanonicalPage_IsTheProcessesSteps_InStepOrder_AndCountedWholly(int processId, int skip, int take, string[] expectedNames, int expectedTotal)
+    {
+        await SeedAsync(("third", 1, 3), ("first", 1, 1), ("second", 1, 2), ("elsewhere", 2, 1));
+
+        await Run<IDeploymentStepDataProvider>(async provider =>
+        {
+            var page = await provider.GetDeploymentStepPageAsync(processId, skip, take).ConfigureAwait(false);
+
+            page.Items.Select(s => s.Name).ShouldBe(expectedNames);
+            page.TotalCount.ShouldBe(expectedTotal);
+        });
+    }
+
+    private async Task SeedAsync(params (string Name, int ProcessId, int StepOrder)[] steps)
+    {
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            foreach (var (name, processId, stepOrder) in steps)
+            {
+                await repository.InsertAsync(new DeploymentStep { Name = name, ProcessId = processId, StepOrder = stepOrder, StepType = "Action", Condition = "Success", StartTrigger = "StartAfterPrevious", PackageRequirement = "LetSquidDecide" }).ConfigureAwait(false);
+                await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+            }
+        });
     }
 }

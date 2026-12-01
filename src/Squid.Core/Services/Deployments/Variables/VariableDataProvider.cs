@@ -4,6 +4,7 @@ using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Security;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Variable;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Variables;
 
@@ -24,6 +25,8 @@ public interface IVariableDataProvider : IScopedDependency
     Task DeleteVariableSetAsync(VariableSet variableSet, bool forceSave = true, CancellationToken cancellationToken = default);
 
     Task<(int count, List<VariableSet>)> GetVariableSetPagingAsync(VariableSetOwnerType? ownerType = null, int? ownerId = null, int? spaceId = null, string keyword = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default);
+
+    Task<PagedResult<VariableSet>> GetVariableSetPageAsync(VariableSetOwnerType? ownerType, int? ownerId, int spaceId, int skip, int take, CancellationToken cancellationToken = default);
 
     Task<VariableSet> GetVariableSetByIdAsync(int id, CancellationToken cancellationToken);
 
@@ -155,6 +158,31 @@ public class VariableDataProvider : IVariableDataProvider
 
     public async Task<(int count, List<VariableSet>)> GetVariableSetPagingAsync(VariableSetOwnerType? ownerType = null, int? ownerId = null, int? spaceId = null, string keyword = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {
+        var query = await BuildListQueryAsync(ownerType, ownerId, spaceId, cancellationToken).ConfigureAwait(false);
+
+        var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+
+        if (pageIndex.HasValue && pageSize.HasValue)
+            query = query.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value);
+
+        var results = await query.ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return (count, results);
+    }
+
+    public async Task<PagedResult<VariableSet>> GetVariableSetPageAsync(VariableSetOwnerType? ownerType, int? ownerId, int spaceId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var query = await BuildListQueryAsync(ownerType, ownerId, spaceId, cancellationToken).ConfigureAwait(false);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await query.OrderBy(vs => vs.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<VariableSet> { Items = items, TotalCount = totalCount };
+    }
+
+    // The owner, space and role-scope filters every variable set list shares; each list adds only its own ordering and paging.
+    private async Task<IQueryable<VariableSet>> BuildListQueryAsync(VariableSetOwnerType? ownerType, int? ownerId, int? spaceId, CancellationToken cancellationToken)
+    {
         var query = _repository.Query<VariableSet>();
 
         if (ownerType.HasValue)
@@ -166,16 +194,7 @@ public class VariableDataProvider : IVariableDataProvider
         if (spaceId.HasValue)
             query = query.Where(vs => vs.SpaceId == spaceId.Value);
 
-        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
-
-        var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
-
-        if (pageIndex.HasValue && pageSize.HasValue)
-            query = query.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value);
-
-        var results = await query.ToListAsync(cancellationToken).ConfigureAwait(false);
-
-        return (count, results);
+        return await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<VariableSet> GetVariableSetByIdAsync(int id, CancellationToken cancellationToken)

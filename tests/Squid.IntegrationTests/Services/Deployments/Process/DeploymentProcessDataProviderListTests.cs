@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Process;
 using Squid.IntegrationTests.Helpers;
@@ -73,5 +74,38 @@ public class DeploymentProcessDataProviderListTests : TestBase
         await Run<IDeploymentProcessDataProvider, IResourceScopeContext>((provider, context) => SqlCapture.InFrameAsync(context, frame, () => provider.GetDeploymentProcessPagingAsync(1, 7, 2, 10)), capture.Registration(connectionString));
 
         string.Join("\n---\n", capture.Commands).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(1, null, 0, 30, false, new[] { 12, 11, 13 }, 3)]
+    [InlineData(1, null, 1, 1, false, new[] { 11 }, 3)]
+    [InlineData(1, 11, 0, 30, false, new[] { 11 }, 1)]
+    [InlineData(2, null, 0, 30, false, new[] { 14 }, 1)]
+    [InlineData(3, null, 0, 30, false, new int[0], 0)]
+    [InlineData(1, null, 0, 30, true, new[] { 11 }, 1)]
+    public async Task CanonicalPage_IsTheSpacesProcesses_FilteredByProjectAndRoleScope_NewestVersionFirst_AndCountedWholly(int spaceId, int? projectId, int skip, int take, bool scopedToProject11, int[] expectedProjects, int expectedTotal)
+    {
+        await SeedAsync((11, 1, 2), (12, 1, 3), (13, 1, 1), (14, 2, 1));
+        var frame = scopedToProject11 ? SqlCapture.Restricted(Permission.ProcessView, new RoleScopeGrant(new HashSet<int> { 11 }, new HashSet<int>(), new HashSet<int>())) : null;
+
+        await Run<IDeploymentProcessDataProvider, IResourceScopeContext>(async (provider, context) =>
+        {
+            var page = await SqlCapture.InFrameAsync(context, frame, () => provider.GetDeploymentProcessPageAsync(spaceId, projectId, skip, take)).ConfigureAwait(false);
+
+            page.Items.Select(p => p.ProjectId).ShouldBe(expectedProjects);
+            page.TotalCount.ShouldBe(expectedTotal);
+        });
+    }
+
+    private async Task SeedAsync(params (int ProjectId, int SpaceId, int Version)[] processes)
+    {
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            foreach (var (projectId, spaceId, version) in processes)
+            {
+                await repository.InsertAsync(new DeploymentProcess { ProjectId = projectId, SpaceId = spaceId, Version = version }).ConfigureAwait(false);
+                await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+            }
+        });
     }
 }
