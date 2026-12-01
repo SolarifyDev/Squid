@@ -1,0 +1,68 @@
+using Squid.Message.Attributes;
+using Squid.Message.Contracts;
+using Squid.Message.Enums;
+using Squid.Message.Models.Connectivity;
+using Squid.Message.Models.Deployments.Machine;
+using Squid.Message.Response;
+
+namespace Squid.Message.Commands.Machine;
+
+/// <summary>
+/// Tests the connection of a brand-new Kubernetes API target that is not saved yet: the same fields as registering one.
+/// Runs the real health check against the cluster and records nothing.
+/// </summary>
+[RequiresPermission(Permission.MachineCreate)]
+public class TestKubernetesApiConnectionCommand : ICommand, ISpaceScoped, IKubernetesApiConnectionSettings
+{
+    public int SpaceId { get; set; }
+    int? ISpaceScoped.SpaceId => SpaceId;
+    [ResourceScope(ResourceKind.Environment)]
+    public List<int> EnvironmentIds { get; set; }
+
+    public string ClusterUrl { get; set; }
+    public string Namespace { get; set; } = "default";
+    public bool SkipTlsVerification { get; set; }
+    public bool UsePodServiceAccount { get; set; }
+    public KubernetesApiEndpointProviderType ProviderType { get; set; }
+    public string ProviderConfig { get; set; }
+    public KubernetesApiEndpointProxyConfig Proxy { get; set; }
+    public List<EndpointResourceReference> ResourceReferences { get; set; }
+}
+
+/// <summary>
+/// Tests unsaved edits of a saved Kubernetes API target: the same connection fields as the new-target draft, applied over
+/// the stored target the way saving the edit would (a proxy password or account the form leaves out comes from the saved
+/// target). Runs the real health check and records nothing. Environments left out are the saved target's.
+/// </summary>
+[RequiresPermission(Permission.MachineEdit)]
+public record TestMachineConnectionDraftCommand : ICommand, ISpaceScoped, IKubernetesApiConnectionSettings
+{
+    public int SpaceId { get; set; }
+    int? ISpaceScoped.SpaceId => SpaceId;
+    [ResourceScope(ResourceKind.Machine)]
+    public int MachineId { get; set; }
+    [ResourceScope(ResourceKind.Environment)]
+    public List<int> EnvironmentIds { get; set; }
+
+    public string ClusterUrl { get; set; }
+    public string Namespace { get; set; } = "default";
+    public bool SkipTlsVerification { get; set; }
+    public bool UsePodServiceAccount { get; set; }
+    public KubernetesApiEndpointProviderType ProviderType { get; set; }
+    public string ProviderConfig { get; set; }
+    public KubernetesApiEndpointProxyConfig Proxy { get; set; }
+    public List<EndpointResourceReference> ResourceReferences { get; set; }
+}
+
+/// <summary>Tests the connection of a saved target: the same check as its manual health check, which it records.</summary>
+[RequiresPermission(Permission.MachineEdit)]
+public class TestMachineConnectionCommand : ICommand, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Machine)]
+    public int MachineId { get; set; }
+}
+
+public class TestConnectionResponse : SquidResponse<ConnectionTestResult>
+{
+}

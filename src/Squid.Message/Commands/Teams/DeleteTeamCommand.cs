@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Teams;
 
 [RequiresPermission(Permission.TeamDelete)]
+[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 public class DeleteTeamCommand : ICommand, ISpaceScoped
 {
     public int Id { get; set; }

@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Message.Models.Deployments.Execution;
 
 namespace Squid.Core.Services.Deployments.Checkpoints;
 
@@ -59,6 +60,31 @@ public interface IInFlightScriptStore : IScopedDependency
     Task<string?> TryGetTicketAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Records the ticket together with the script-service protocol version it is dispatched with, in ONE
+    /// write before the start RPC, so a resume re-attaches in the SAME dialect the script was started with
+    /// (a record can never exist with a ticket but without its version). Abstract on purpose: a default that
+    /// forwarded to the version-less overload would let an implementer that forgot to persist the version
+    /// silently record every V2 dispatch as V1, and a resume would then probe the script in the wrong dialect.
+    /// </summary>
+    Task RecordDispatchedAsync(int serverTaskId, DispatchSlot slot, string scriptTicket, ScriptProtocolVersion protocol, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The protocol version the slot's recorded script was dispatched with. A record written before version
+    /// negotiation existed is <see cref="ScriptProtocolVersion.V1"/>; <see langword="null"/> means the store holds
+    /// no record for the slot (no checkpoint row), which callers treat as V1. Abstract on purpose, like
+    /// <see cref="RecordDispatchedAsync(int, DispatchSlot, string, ScriptProtocolVersion, CancellationToken)"/>: an
+    /// implementer that forgot it would make every resume probe in V1 whatever was recorded.
+    /// </summary>
+    Task<ScriptProtocolVersion?> TryGetProtocolAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Every script recorded as in flight for the task (empty when none or no checkpoint row). Read-only; the default is "none known", i.e. an
+    /// implementer that does not persist tickets has nothing to cancel.
+    /// </summary>
+    Task<IReadOnlyList<InFlightScript>> ListAsync(int serverTaskId, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<InFlightScript>>(Array.Empty<InFlightScript>());
+
+    /// <summary>
     /// Cross-task: is ANY deployment currently holding an in-flight script on <paramref name="machineId"/>?
     /// Scans the (small, retention-bounded) set of checkpoints that still carry in-flight entries — a
     /// checkpoint exists only for an active or paused deployment, and is deleted on success. The tentacle
@@ -68,8 +94,12 @@ public interface IInFlightScriptStore : IScopedDependency
     Task<bool> IsMachineBusyAsync(int machineId, CancellationToken cancellationToken = default);
 }
 
-public sealed class InFlightScriptStore(IRepository repository) : IInFlightScriptStore
+public sealed class InFlightScriptStore(IRepository repository, IScopedDbGate dbGate = null) : IInFlightScriptStore
 {
+    // The per-task stripes below serialise a task's read-modify-write across scopes; this per-scope gate additionally keeps these calls off the
+    // scope's DbContext while any other gated service (interruptions, checkpoints, feeds) is using it. Always taken before a stripe.
+    private readonly IScopedDbGate _dbGate = dbGate ?? new ScopedDbGate();
+
     // Bounded lock stripes — one async gate per stripe, NOT one per task, so the
     // set never grows over the server's lifetime. A task always maps to the same
     // stripe (so its own RMW serialises); distinct tasks colliding on a stripe
@@ -84,10 +114,25 @@ public sealed class InFlightScriptStore(IRepository repository) : IInFlightScrip
     public Task RecordDispatchedAsync(int serverTaskId, DispatchSlot slot, string scriptTicket, CancellationToken cancellationToken = default)
         => MutateAsync(serverTaskId, current => InFlightScriptMap.Add(current, slot, scriptTicket), cancellationToken);
 
+    public Task RecordDispatchedAsync(int serverTaskId, DispatchSlot slot, string scriptTicket, ScriptProtocolVersion protocol, CancellationToken cancellationToken = default)
+        => MutateAsync(serverTaskId, current => InFlightScriptMap.Add(current, slot, scriptTicket, protocol), cancellationToken);
+
     public Task ClearAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default)
         => MutateAsync(serverTaskId, current => InFlightScriptMap.Remove(current, slot), cancellationToken);
 
-    public async Task<string?> TryGetTicketAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default)
+    public Task<string?> TryGetTicketAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default)
+        => ReadAsync(serverTaskId, json => InFlightScriptMap.TryGet(json, slot), cancellationToken);
+
+    public Task<ScriptProtocolVersion?> TryGetProtocolAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default)
+        => ReadAsync<ScriptProtocolVersion?>(serverTaskId, json => InFlightScriptMap.GetProtocol(json, slot), cancellationToken);
+
+    public async Task<IReadOnlyList<InFlightScript>> ListAsync(int serverTaskId, CancellationToken cancellationToken = default)
+        => await ReadAsync(serverTaskId, InFlightScriptMap.List, cancellationToken).ConfigureAwait(false) ?? Array.Empty<InFlightScript>();
+
+    private Task<T> ReadAsync<T>(int serverTaskId, Func<string, T> project, CancellationToken cancellationToken)
+        => _dbGate.RunAsync(() => ReadStripedAsync(serverTaskId, project, cancellationToken), cancellationToken);
+
+    private async Task<T> ReadStripedAsync<T>(int serverTaskId, Func<string, T> project, CancellationToken cancellationToken)
     {
         // The read MUST take the same per-task stripe as the writes. A parallel
         // batch dispatches to several targets at once on one Hangfire worker, and
@@ -104,7 +149,7 @@ public sealed class InFlightScriptStore(IRepository repository) : IInFlightScrip
             var row = await repository.QueryNoTracking<DeploymentExecutionCheckpoint>(c => c.ServerTaskId == serverTaskId)
                 .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
 
-            return row == null ? null : InFlightScriptMap.TryGet(row.InFlightScriptsJson ?? "[]", slot);
+            return row == null ? default : project(row.InFlightScriptsJson ?? "[]");
         }
         finally
         {
@@ -132,7 +177,10 @@ public sealed class InFlightScriptStore(IRepository repository) : IInFlightScrip
         return jsons.Any(json => InFlightScriptMap.ContainsMachine(json, machineId));
     }
 
-    private async Task MutateAsync(int serverTaskId, Func<string, string> mutate, CancellationToken cancellationToken)
+    private Task MutateAsync(int serverTaskId, Func<string, string> mutate, CancellationToken cancellationToken)
+        => _dbGate.RunAsync(() => MutateStripedAsync(serverTaskId, mutate, cancellationToken), cancellationToken);
+
+    private async Task MutateStripedAsync(int serverTaskId, Func<string, string> mutate, CancellationToken cancellationToken)
     {
         var gate = LockFor(serverTaskId);
 

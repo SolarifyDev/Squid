@@ -24,6 +24,12 @@ public class BuiltInRoleSeeder : IDataSeeder
     {
         var existing = await roleProvider.GetByNameAsync(definition.Name).ConfigureAwait(false);
 
+        if (existing is { IsBuiltIn: false })
+        {
+            Log.Warning("A custom role is already named {RoleName}; leaving it untouched and not seeding the built-in role of that name", definition.Name);
+            return;
+        }
+
         if (existing == null)
         {
             try
@@ -180,6 +186,27 @@ public static class BuiltInRoles
         IsReservedForSystem = true
     };
 
+    /// <summary>
+    /// For a service account that publishes builds from CI or an agent: pushes packages, creates projects and releases, edits processes and
+    /// deploys them. Deliberately no Delete, no variable / channel / lifecycle edits, no machine or account changes, no task cancellation.
+    /// </summary>
+    public static readonly BuiltInRoleDefinition AgentPublisher = new()
+    {
+        Name = "Agent Publisher",
+        Description = "For service accounts that publish builds: push packages, create projects and releases, edit processes and deploy them within a space",
+        Permissions = new List<Permission>
+        {
+            Permission.FeedView, Permission.FeedEdit,
+            Permission.ProjectView, Permission.ProjectCreate,
+            Permission.ProcessView, Permission.ProcessEdit,
+            Permission.VariableView,
+            Permission.ReleaseView, Permission.ReleaseCreate, Permission.ReleaseEdit,
+            Permission.DeploymentView, Permission.DeploymentCreate,
+            Permission.EnvironmentView, Permission.MachineView,
+            Permission.LifecycleView, Permission.TaskView,
+        }
+    };
+
     public static readonly List<BuiltInRoleDefinition> All = new()
     {
         SystemAdministrator,
@@ -189,5 +216,6 @@ public static class BuiltInRoles
         ProjectViewer,
         EnvironmentManager,
         SystemServiceAccount,
+        AgentPublisher,
     };
 }

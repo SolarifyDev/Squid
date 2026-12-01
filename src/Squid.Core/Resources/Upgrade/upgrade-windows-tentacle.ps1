@@ -288,6 +288,148 @@ function Invoke-WithRetry {
     }
 }
 
+# -- SCM failure-actions suspension (Phase B swap window) ----------------------
+# With the failure-actions flag on (set at `service install` since 1.9.x), SCM restarts an agent
+# that stops with a non-zero exit code after 10s. During the swap / Invoke-Rollback that would
+# start a failing NEW binary (or the half-restored one) mid-swap and race the junction repoint /
+# Move-Item. So Phase B turns the flag OFF before it stops the service and the `finally` at the
+# bottom puts it back on EVERY exit path: success, rollback and failure. The restart actions
+# themselves (`sc failure`) are never touched here.
+#
+# The `finally` does not run when this process is hard-killed (host reboot, terminated process), which
+# would leave the flag off forever. So before suspending, the ORIGINAL flag value is recorded in a marker
+# file next to the lock; the finally restores that value (an operator who deliberately runs with the flag
+# off keeps it off) and the agent re-applies it at startup when it finds a marker whose owner is gone
+# (ScmRecoveryReassertion). Marker name + JSON keys are a contract with FailureFlagMarker.cs.
+$script:FailureFlagSuspended = $false
+$script:OriginalFailureFlag = 1
+$FAILURE_FLAG_MARKER = Join-Path $STATUS_DIR ('failureflag-suspended-' + $SERVICE_NAME + '.json')
+# Settle window: WindowsServiceHost.DefaultRestartDelayMs (10s) + margin.
+$SCM_RESTART_SETTLE_SECONDS = 15
+
+# 1 / 0 from `sc qfailureflag`, $null when it cannot be read.
+function Get-ScmFailureFlag {
+    try {
+        $out = (& sc.exe qfailureflag $SERVICE_NAME 2>&1 | Out-String)
+
+        if ($LASTEXITCODE -ne 0) { return $null }
+        if ($out -match ':\s*TRUE\b') { return 1 }
+        if ($out -match ':\s*FALSE\b') { return 0 }
+    }
+    catch { }
+
+    return $null
+}
+
+# The original recorded by an earlier, hard-killed run wins: the flag currently reads 0 only because that run
+# suspended it, so it is not the operator's value. Otherwise read it; unreadable defaults to the installed policy (1).
+function Resolve-OriginalFailureFlag {
+    try {
+        if (Test-Path $FAILURE_FLAG_MARKER) {
+            $prior = Get-Content -Path $FAILURE_FLAG_MARKER -Raw -ErrorAction Stop | ConvertFrom-Json
+
+            if ($prior.originalFlag -eq 0 -or $prior.originalFlag -eq 1) { return [int]$prior.originalFlag }
+        }
+    }
+    catch { }
+
+    $current = Get-ScmFailureFlag
+
+    if ($null -eq $current) { return 1 }
+
+    return $current
+}
+
+function Write-FailureFlagMarker {
+    $ownerStartTicks = (Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
+    $json = @{ service = $SERVICE_NAME; originalFlag = $script:OriginalFailureFlag; ownerPid = $PID; ownerStartUtcTicks = $ownerStartTicks } | ConvertTo-Json -Compress
+    $temp = "$FAILURE_FLAG_MARKER.tmp"
+
+    Set-Content -Path $temp -Value $json -Encoding ASCII -Force
+    Move-Item -Path $temp -Destination $FAILURE_FLAG_MARKER -Force
+}
+
+function Remove-FailureFlagMarker {
+    Remove-Item -Path $FAILURE_FLAG_MARKER -Force -ErrorAction SilentlyContinue
+}
+
+function Suspend-FailureActions {
+    if ($null -eq (Get-Service -Name $SERVICE_NAME -ErrorAction SilentlyContinue)) { return }
+
+    try {
+        $script:OriginalFailureFlag = Resolve-OriginalFailureFlag
+        Write-FailureFlagMarker
+        & sc.exe failureflag $SERVICE_NAME 0 2>&1 | Out-Null
+
+        if ($LASTEXITCODE -eq 0) {
+            $script:FailureFlagSuspended = $true
+            Append-UpgradeLog "[upgrade] Suspended SCM failure actions for the swap window (original flag: $($script:OriginalFailureFlag))"
+        }
+        else {
+            Remove-FailureFlagMarker
+            Append-UpgradeLog "::warning:: [upgrade] sc.exe failureflag 0 exit $LASTEXITCODE -- SCM may restart a failing binary during the swap"
+        }
+    }
+    catch {
+        Remove-FailureFlagMarker
+        Append-UpgradeLog "::warning:: [upgrade] Could not suspend failure actions (best-effort): $($_.Exception.Message)"
+    }
+}
+
+# Sets the restart-on-failure flag (default 1: the policy `service install` applies). Soft-fail. The marker is
+# only stale once the flag is back at its final value, so it is removed on success and kept on failure for the
+# agent's startup re-assert.
+function Set-ScmRecoveryPolicy {
+    param([int] $Flag = 1)
+
+    try {
+        & sc.exe failureflag $SERVICE_NAME $Flag 2>&1 | Out-Null
+
+        if ($LASTEXITCODE -ne 0) {
+            Append-UpgradeLog "::warning:: [upgrade] sc.exe failureflag exit $LASTEXITCODE -- a fatal agent error will not auto-restart until you run: sc failureflag $SERVICE_NAME $Flag"
+        }
+        else {
+            Remove-FailureFlagMarker
+            Append-UpgradeLog "[upgrade] Set SCM failure-actions flag for $SERVICE_NAME to $Flag"
+        }
+    }
+    catch {
+        Append-UpgradeLog "::warning:: [upgrade] Could not set recovery policy (best-effort): $($_.Exception.Message)"
+    }
+}
+
+# Rollback / failure exits: put back what was there before the suspend, not a hardcoded 1.
+function Restore-FailureActions {
+    if (-not $script:FailureFlagSuspended) { return }
+
+    $script:FailureFlagSuspended = $false
+    Set-ScmRecoveryPolicy -Flag $script:OriginalFailureFlag
+}
+
+# A service that FAILED (STOPPED with a non-zero WIN32_EXIT_CODE) may have an SCM restart action
+# already scheduled (10s delay) that disabling the flag cannot cancel. Wait for it to fire so the
+# caller sees (and stops) the restarted process instead of swapping binaries under it.
+function Wait-ScmPendingRestartToSettle {
+    try {
+        $query = (& sc.exe query $SERVICE_NAME 2>&1 | Out-String)
+
+        if ($query -notmatch 'STOPPED') { return }
+        if ($query -notmatch 'WIN32_EXIT_CODE\s*:\s*(\d+)' -or [int]$Matches[1] -eq 0) { return }
+
+        Append-UpgradeLog "[upgrade] Service stopped with a failure exit code; waiting up to ${SCM_RESTART_SETTLE_SECONDS}s for a pending SCM restart to settle"
+        $deadline = (Get-Date).AddSeconds($SCM_RESTART_SETTLE_SECONDS)
+
+        while ((Get-Date) -lt $deadline) {
+            $svc = Get-Service -Name $SERVICE_NAME -ErrorAction SilentlyContinue
+            if ($null -ne $svc -and $svc.Status -ne 'Stopped') { return }
+            Start-Sleep -Seconds 1
+        }
+    }
+    catch {
+        Append-UpgradeLog "[upgrade] Pending-restart check skipped (best-effort): $($_.Exception.Message)"
+    }
+}
+
 # -- Event timeline helper -- append one structured event (parity with the -----
 # Linux script's emit_event). One JSON object per line:
 #   {"t":"2026-06-01T02:57:04Z","phase":"A","kind":"start","msg":"..."}
@@ -354,6 +496,10 @@ function Invoke-Rollback {
     )
 
     Append-UpgradeLog "::warning:: [rollback] Initiating rollback: $Reason"
+
+    # Failure actions are suspended for Phase B, but a restart SCM scheduled BEFORE that (or after a
+    # hard crash) can still be pending -- let it land so the stop below sees the real state.
+    Wait-ScmPendingRestartToSettle
 
     # Stop new service first if it managed to come up (degraded but running).
     # Best-effort -- SCM may already have force-killed it.
@@ -751,6 +897,9 @@ try {
     # Entering Phase B -- events emitted from here are tagged phase 'B'.
     $script:CURRENT_PHASE = 'B'
 
+    Suspend-FailureActions
+    Wait-ScmPendingRestartToSettle
+
     $serviceWasRunning = $false
     $svc = Get-Service -Name $SERVICE_NAME -ErrorAction SilentlyContinue
 
@@ -935,6 +1084,18 @@ try {
         Append-UpgradeLog "::warning:: Healthcheck didn't respond within ${totalWaitSeconds}s -- proceeding anyway, server will retry on next health probe (set SQUID_TARGET_WINDOWS_TENTACLE_HEALTHCHECK_FATAL=true to roll back instead)"
     }
 
+    # -- Recovery policy (idempotent, best-effort) ----------------------------
+    # Agents installed before the flag existed have `sc failure` restart actions but SCM ignores
+    # them for a graceful STOPPED with a non-zero exit code (how a fatal agent error is reported),
+    # so a fatal error left the agent stopped forever. Apply the flag HERE -- after the health check, past every
+    # Invoke-Rollback exit -- so a new binary that fails at startup is never restarted by SCM while
+    # Invoke-Rollback swaps the junction. Rollback / failure exits re-apply it from the `finally`.
+    # Soft-fail: the upgrade itself already succeeded.
+    if ($null -ne (Get-Service -Name $SERVICE_NAME -ErrorAction SilentlyContinue)) {
+        Set-ScmRecoveryPolicy
+        $script:FailureFlagSuspended = $false
+    }
+
     Write-UpgradeStatus -Status 'SUCCESS' -InstallMethod $INSTALL_METHOD -Detail "Upgrade to $TARGET_VERSION complete"
     Append-UpgradeLog "[upgrade] Upgrade complete -- version $TARGET_VERSION installed via $INSTALL_METHOD"
 
@@ -976,5 +1137,6 @@ try {
     exit 0
 }
 finally {
+    Restore-FailureActions
     Remove-Item -Path $LOCK_FILE -Force -ErrorAction SilentlyContinue
 }

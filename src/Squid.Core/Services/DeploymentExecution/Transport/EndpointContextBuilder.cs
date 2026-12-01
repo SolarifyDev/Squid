@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-using Serilog;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.Deployments.Certificates;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
 
@@ -12,18 +12,18 @@ namespace Squid.Core.Services.DeploymentExecution.Transport;
 
 public interface IEndpointContextBuilder : IScopedDependency
 {
-    Task<EndpointContext> BuildAsync(string endpointJson, IEndpointVariableContributor variables, CancellationToken ct);
+    Task<EndpointContext> BuildAsync(Machine machine, IEndpointVariableContributor variables, CancellationToken ct);
 }
 
 public class EndpointContextBuilder(
     IDeploymentAccountDataProvider accountDataProvider,
     ICertificateDataProvider certificateDataProvider) : IEndpointContextBuilder
 {
-    public async Task<EndpointContext> BuildAsync(string endpointJson, IEndpointVariableContributor variables, CancellationToken ct)
+    public async Task<EndpointContext> BuildAsync(Machine machine, IEndpointVariableContributor variables, CancellationToken ct)
     {
-        var context = new EndpointContext { EndpointJson = endpointJson };
+        var context = new EndpointContext { EndpointJson = machine.Endpoint, MachineId = machine.Id, TargetName = machine.Name };
 
-        var refs = variables.ParseResourceReferences(endpointJson);
+        var refs = variables.ParseResourceReferences(machine.Endpoint);
 
         await ResolveAccountAsync(context, refs, ct).ConfigureAwait(false);
         await ResolveCertificatesAsync(context, refs, ct).ConfigureAwait(false);
@@ -39,12 +39,9 @@ public class EndpointContextBuilder(
         var account = await accountDataProvider.GetAccountByIdAsync(accountId.Value, ct).ConfigureAwait(false);
 
         if (account == null)
-        {
-            Log.Warning("Authentication account {AccountId} referenced in endpoint not found", accountId.Value);
-            return;
-        }
+            throw new EndpointAccountNotFoundException(context.TargetName, accountId.Value);
 
-        context.SetAccountData(account.AccountType, account.Credentials);
+        context.SetAccountData(account.AccountType, account.Credentials, DescribeAccount(account));
     }
 
     private async Task ResolveCertificatesAsync(EndpointContext context, Variables.EndpointResourceReferences refs, CancellationToken ct)
@@ -54,10 +51,7 @@ public class EndpointContextBuilder(
             var cert = await certificateDataProvider.GetCertificateByIdAsync(certRef.ResourceId, ct).ConfigureAwait(false);
 
             if (cert == null)
-            {
-                Log.Warning("Certificate {CertificateId} ({CertificateType}) referenced in endpoint not found", certRef.ResourceId, certRef.Type);
-                continue;
-            }
+                throw new EndpointCertificateNotFoundException(context.TargetName, certRef.ResourceId, certRef.Type);
 
             context.SetCertificate(certRef.Type, DecodeCertificatePem(cert));
 
@@ -66,9 +60,13 @@ public class EndpointContextBuilder(
         }
     }
 
+    internal static string DescribeAccount(DeploymentAccount account) => $"account '{account.Name}' (id {account.Id}, {account.AccountType})";
+
+    internal static string DescribeClientCertificate(Certificate cert) => $"client certificate '{cert.Name}' (id {cert.Id})";
+
     internal static void EnrichCredentialsWithClientCertificate(EndpointContext ctx, Certificate cert)
     {
-        var accountData = ctx.GetAccountData() ?? new ResolvedAuthenticationAccountData { AuthenticationAccountType = AccountType.ClientCertificate };
+        var accountData = ctx.GetAccountData() ?? new ResolvedAuthenticationAccountData { AuthenticationAccountType = AccountType.ClientCertificate, Source = DescribeClientCertificate(cert) };
         var creds = DeserializeOrCreateCredentials(accountData);
 
         var pemContent = DecodeCertificatePem(cert);
@@ -77,7 +75,7 @@ public class EndpointContextBuilder(
         if (cert.HasPrivateKey)
             creds.ClientCertificateKeyData = DecodePrivateKeyPem(cert);
 
-        ctx.SetAccountData(accountData.AuthenticationAccountType, DeploymentAccountCredentialsConverter.Serialize(creds));
+        ctx.SetAccountData(accountData.AuthenticationAccountType, DeploymentAccountCredentialsConverter.Serialize(creds), accountData.Source);
     }
 
     private static ClientCertificateCredentials DeserializeOrCreateCredentials(ResolvedAuthenticationAccountData accountData)

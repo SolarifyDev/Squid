@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Deployments.Project;
 public class SaveDeploymentSettingsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
     public DeploymentSettingsDto DeploymentSettings { get; set; } = new();
 }

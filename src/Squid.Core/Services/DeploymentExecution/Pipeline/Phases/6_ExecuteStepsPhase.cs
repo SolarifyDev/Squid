@@ -81,15 +81,22 @@ public sealed partial class ExecuteStepsPhase(
         var batches = StepBatcher.BatchSteps(orderedSteps);
         var stepSortOrderByStep = orderedSteps.ToDictionary(step => step, step => step.StepOrder);
 
+        ExpandLegacyBatchStates(batches);
+
         _currentBatchIndex = 0;
 
         await EnsureCheckpointRowAsync(ct).ConfigureAwait(false);
+
+        // A step that suspends the task cancels this token: every sibling step and target stops (leaving its agent script running) instead of
+        // carrying on behind a Paused task that a resume may then pick up. The checkpoint writes keep using the run's own token.
+        using var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _ctx.SuspendToken);
 
         foreach (var batch in batches)
         {
             if (_ctx.ResumeFromBatchIndex.HasValue && _currentBatchIndex <= _ctx.ResumeFromBatchIndex.Value)
             {
                 Log.Information("[Deploy] Skipping batch {BatchIndex} (already completed in previous run)", _currentBatchIndex);
+                await ReacquireSkippedPackagesAsync(batch, stepSortOrderByStep, runCts.Token).ConfigureAwait(false);
                 _currentBatchIndex++;
                 continue;
             }
@@ -97,16 +104,42 @@ public sealed partial class ExecuteStepsPhase(
             using var batchSpan = DeploymentTracing.StartBatch(_currentBatchIndex);
 
             var batchEntries = batch.Select(step => (Step: step, SortOrder: stepSortOrderByStep[step])).ToList();
-            var batchResults = batch.Count == 1
-                ? [await ExecuteStepAcrossTargetsAsync(batchEntries[0].Step, batchEntries[0].SortOrder, ct).ConfigureAwait(false)]
-                : await Task.WhenAll(batchEntries.Select(entry =>
-                    ExecuteStepAcrossTargetsAsync(entry.Step, entry.SortOrder, ct))).ConfigureAwait(false);
+            var batchResults = await ExecuteBatchAsync(batchEntries, runCts.Token).ConfigureAwait(false);
 
             ApplyBatchResults(batchResults);
 
             await PersistCheckpointAsync(_currentBatchIndex, ct).ConfigureAwait(false);
 
             _currentBatchIndex++;
+        }
+    }
+
+    // The acquired packages live only in this run's context, so a resumed run that skips the completed acquisition batch would hand the later steps no package at all.
+    // Skipping that batch acquires the release's packages again; one acquisition covers every package, so later skipped acquisition batches have nothing to add.
+    private async Task ReacquireSkippedPackagesAsync(List<DeploymentStepDto> batch, Dictionary<DeploymentStepDto, int> stepSortOrderByStep, CancellationToken ct)
+    {
+        var acquisition = batch.FirstOrDefault(IsSyntheticStep);
+
+        if (acquisition == null || _ctx.AcquiredPackages.Count > 0) return;
+
+        Log.Information("[Deploy] Acquiring packages again for the resumed run: the batch that acquired them completed in a previous run");
+
+        await AcquirePackagesAsync(stepSortOrderByStep[acquisition], ct).ConfigureAwait(false);
+    }
+
+    // Every step of the batch runs at once. A suspend cancels the siblings, whose own cancellation exceptions must not mask it: the suspension is
+    // what the runner has to see (the task is already Paused), so it wins over whatever the stopped siblings threw.
+    private async Task<StepExecutionResult[]> ExecuteBatchAsync(List<(DeploymentStepDto Step, int SortOrder)> entries, CancellationToken ct)
+    {
+        var running = entries.Select(entry => ExecuteStepAcrossTargetsAsync(entry.Step, entry.SortOrder, ct)).ToList();
+
+        try
+        {
+            return await Task.WhenAll(running).ConfigureAwait(false);
+        }
+        catch (Exception) when (_ctx.Suspended != null)
+        {
+            throw _ctx.Suspended;
         }
     }
 
@@ -267,11 +300,11 @@ public sealed partial class ExecuteStepsPhase(
             operation, CheckpointPersistMaxAttempts, exhaustedGuidance);
     }
 
-    private string SerializeBatchStates()
+    internal string SerializeBatchStates()
     {
         if (_batchStates.Count == 0) return "{}";
 
-        var keyed = _batchStates.ToDictionary(kv => kv.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), kv => kv.Value);
+        var keyed = _batchStates.ToDictionary(kv => kv.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), kv => kv.Value.Snapshot());
         return System.Text.Json.JsonSerializer.Serialize(keyed);
     }
 
@@ -282,13 +315,26 @@ public sealed partial class ExecuteStepsPhase(
         return _batchStates.GetOrAdd(batchIndex, _ => new Squid.Core.Services.Deployments.Checkpoints.BatchCheckpointState());
     }
 
-    internal void MarkTargetCompleted(int batchIndex, int machineId, bool failed)
+    internal void MarkTargetCompleted(int batchIndex, int stepId, int machineId, bool failed)
     {
         var state = GetOrCreateBatchState(batchIndex);
         // AddCompleted / AddFailed serialise on the state's internal lock so parallel
-        // writers don't corrupt the underlying HashSet.
-        if (failed) state.AddFailed(machineId);
-        else state.AddCompleted(machineId);
+        // writers don't corrupt the underlying HashSet. Keyed by (step, machine): a batch can
+        // run several steps against the same machine and each completes independently.
+        if (failed) state.AddFailed(stepId, machineId);
+        else state.AddCompleted(stepId, machineId);
+    }
+
+    // A checkpoint written before step-keying holds machine-level entries only; they meant "terminal
+    // for every step of the batch", so expand them across this batch's steps before anything runs.
+    private void ExpandLegacyBatchStates(List<List<DeploymentStepDto>> batches)
+    {
+        foreach (var (batchIndex, state) in _batchStates)
+        {
+            if (batchIndex < 0 || batchIndex >= batches.Count) continue;
+
+            state.ExpandLegacy(batches[batchIndex].Select(step => step.Id));
+        }
     }
 
     /// <summary>

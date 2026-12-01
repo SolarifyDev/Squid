@@ -7,13 +7,14 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
-public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
+public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePolicyScoped, IKubernetesApiConnectionSettings
 {
     public int? MachinePolicyId { get; set; }
     public string MachineName { get; set; }
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
     public List<string> Roles { get; set; }
+    [ResourceScope(ResourceKind.Environment)]
     public List<int> EnvironmentIds { get; set; }
 
     // Endpoint
@@ -25,6 +26,12 @@ public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePoli
     public KubernetesApiEndpointProviderType ProviderType { get; set; }
     public string ProviderConfig { get; set; }
 
-    // Resources — at least one required
+    // Authenticate with the service account of the pod Squid runs in, instead of an account
+    public bool UsePodServiceAccount { get; set; }
+
+    // Proxy (optional) — the HTTP proxy kubectl reaches the cluster through
+    public KubernetesApiEndpointProxyConfig Proxy { get; set; }
+
+    // Resources — at least one required unless UsePodServiceAccount
     public List<EndpointResourceReference> ResourceReferences { get; set; }
 }

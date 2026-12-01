@@ -1,3 +1,4 @@
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -46,7 +47,7 @@ public class CredentialFlowIntegrationTests
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(account);
 
         // Step 1: Build endpoint context
-        var context = await _builder.BuildAsync(endpointJson, _contributor, CancellationToken.None);
+        var context = await _builder.BuildAsync(Target(endpointJson), _contributor, CancellationToken.None);
 
         context.GetAccountData().ShouldNotBeNull();
         context.GetAccountData().AuthenticationAccountType.ShouldBe(accountType);
@@ -74,27 +75,20 @@ public class CredentialFlowIntegrationTests
     }
 
     [Fact]
-    public async Task CredentialFlow_NoAccount_WrapScriptStillSucceeds()
+    public async Task CredentialFlow_NoAccount_FailsWithNamedTarget_InsteadOfAnonymousToken()
     {
         var endpointJson = MakeEndpointJsonNoAccount();
 
-        var context = await _builder.BuildAsync(endpointJson, _contributor, CancellationToken.None);
+        var context = await _builder.BuildAsync(Target(endpointJson), _contributor, CancellationToken.None);
 
         context.GetAccountData().ShouldBeNull();
+        context.TargetName.ShouldBe("k8s-target");
 
-        var vars = _contributor.ContributeVariables(context);
-        vars.ShouldNotBeEmpty();
+        Should.Throw<KubernetesAuthenticationNotConfiguredException>(() => _contributor.ContributeVariables(context)).TargetName.ShouldBe("k8s-target");
 
-        var scriptContext = new ScriptContext
-        {
-            Endpoint = context,
-            Syntax = Message.Models.Deployments.Execution.ScriptSyntax.Bash
-        };
-        var wrapped = _scriptBuilder.WrapWithContext("echo test", scriptContext);
+        var scriptContext = new ScriptContext { Endpoint = context, Syntax = Message.Models.Deployments.Execution.ScriptSyntax.Bash };
 
-        wrapped.ShouldNotBeNull();
-        wrapped.ShouldContain("echo test");
-        wrapped.ShouldNotContain("{{");
+        Should.Throw<KubernetesAuthenticationNotConfiguredException>(() => _scriptBuilder.WrapWithContext("echo test", scriptContext));
     }
 
     [Fact]
@@ -108,7 +102,7 @@ public class CredentialFlowIntegrationTests
         _accountDataProvider.Setup(a => a.GetAccountByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(account);
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(cert);
 
-        var context = await _builder.BuildAsync(endpointJson, _contributor, CancellationToken.None);
+        var context = await _builder.BuildAsync(Target(endpointJson), _contributor, CancellationToken.None);
 
         context.GetCertificate(EndpointResourceType.ClusterCertificate).ShouldBe(clusterCaPem);
 
@@ -132,7 +126,7 @@ public class CredentialFlowIntegrationTests
 
         _certificateDataProvider.Setup(c => c.GetCertificateByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(cert);
 
-        var context = await _builder.BuildAsync(endpointJson, _contributor, CancellationToken.None);
+        var context = await _builder.BuildAsync(Target(endpointJson), _contributor, CancellationToken.None);
 
         var accountData = context.GetAccountData();
         accountData.ShouldNotBeNull();
@@ -247,4 +241,6 @@ public class CredentialFlowIntegrationTests
             }
         });
     }
+
+    private static Machine Target(string endpointJson) => new() { Id = 1, Name = "k8s-target", Endpoint = endpointJson };
 }

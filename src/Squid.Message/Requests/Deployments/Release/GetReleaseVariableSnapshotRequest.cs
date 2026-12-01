@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Deployments.Release;
 public class GetReleaseVariableSnapshotRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Release)]
     public int ReleaseId { get; set; }
 }
 

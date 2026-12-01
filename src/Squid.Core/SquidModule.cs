@@ -38,6 +38,7 @@ public class SquidModule : Module
         // scopes (Hangfire jobs, startup, scheduled tasks) get InternalUser.
         // See P1-D.6 follow-up note.
         RegisterCurrentUser(builder);
+        RegisterRequestProvenance(builder);
 
         RegisterDataSeeders(builder);
     }
@@ -81,6 +82,12 @@ public class SquidModule : Module
         }).InstancePerLifetimeScope();
     }
 
+    // Registered explicitly, not by marker interface: hosts without IHttpContextAccessor (pipeline E2E containers) must still resolve it, as Server.
+    private void RegisterRequestProvenance(ContainerBuilder builder)
+    {
+        builder.Register<IRequestProvenanceAccessor>(c => new HttpRequestProvenanceAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
+    }
+
     private void RegisterLogging(ContainerBuilder builder)
     {
         builder.RegisterModule(new LoggingModule(_logger));
@@ -122,7 +129,8 @@ public class SquidModule : Module
                 var options = c.Resolve<DbContextOptions<SquidDbContext>>();
                 var currentUser = c.ResolveOptional<ICurrentUser>();
                 var auditDocuments = c.ResolveOptional<IAuditDocumentRegistry>();
-                return new SquidDbContext(options, currentUser, auditDocuments);
+                var provenance = c.ResolveOptional<IRequestProvenanceAccessor>();
+                return new SquidDbContext(options, currentUser, auditDocuments, provenance);
             })
             .AsSelf()
             .As<DbContext>()

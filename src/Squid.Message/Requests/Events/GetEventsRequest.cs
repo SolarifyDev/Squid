@@ -16,11 +16,22 @@ public class GetEventsRequest : IRequest, ISpaceScoped
     public int? SpaceId { get; set; }
 
     // Optional first-class document filters (any combination; all map to indexed columns).
+    [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
+    [ResourceScope(ResourceKind.Release)]
     public int? ReleaseId { get; set; }
+    [ResourceScope(ResourceKind.Deployment)]
     public int? DeploymentId { get; set; }
+    [ResourceScope(ResourceKind.Environment)]
     public int? EnvironmentId { get; set; }
+    [ResourceScope(ResourceKind.Machine)]
     public int? MachineId { get; set; }
+
+    /// <summary>Only document events of this type (DeploymentAccount, Certificate, Machine, ...), as named in the references.</summary>
+    public string DocumentType { get; set; }
+
+    /// <summary>Only document events of the document with this id; events recorded before the id was stored do not match.</summary>
+    public int? DocumentId { get; set; }
 
     /// <summary>Keyset cursor — return events with Id &lt; this (the next, older page). Null = newest page.</summary>
     public long? BeforeId { get; set; }
@@ -57,10 +68,17 @@ public class EventDto
     public int? EnvironmentId { get; set; }
     public int? MachineId { get; set; }
     public int? ServerTaskId { get; set; }
+    public int? DocumentId { get; set; }
     public int? UserId { get; set; }
     public string Username { get; set; } = "system";
     public int EstablishedWith { get; set; }
     public string EstablishedWithName { get; set; } = string.Empty;
     public string? UserAgent { get; set; }
     public DateTimeOffset Occurred { get; set; }
+
+    /// <summary>The API key that authenticated the request the event was recorded in; null when no key did.</summary>
+    public int? ApiKeyId { get; set; }
+
+    /// <summary>The visible prefix of that key, as the key list shows it. Never the key or its hash.</summary>
+    public string? ApiKeyHint { get; set; }
 }

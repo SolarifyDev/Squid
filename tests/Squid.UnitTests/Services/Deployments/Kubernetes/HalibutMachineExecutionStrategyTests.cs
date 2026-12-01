@@ -202,7 +202,7 @@ public class HalibutMachineExecutionStrategyTests
                 It.IsAny<CancellationToken>(),
                 It.IsAny<SensitiveValueMasker>(),
                 It.IsAny<ScriptStatusResponse>(),
-                It.IsAny<global::Halibut.ServiceEndPoint>(), It.IsAny<ScriptOutputSink>()))
+                It.IsAny<global::Halibut.ServiceEndPoint>(), It.IsAny<ScriptOutputSink>(), It.IsAny<RemoteScriptCancelDecision>()))
             .ReturnsAsync(new ScriptExecutionResult { Success = true, ExitCode = 0, LogLines = new List<string>() });
 
         var strategy = new HalibutMachineExecutionStrategy(
@@ -219,13 +219,13 @@ public class HalibutMachineExecutionStrategyTests
         payloadBuilder.Verify(x => x.Build(It.IsAny<ScriptExecutionRequest>(), ScriptSyntax.PowerShell), Times.Once);
         observer.Verify(o => o.ObserveAndCompleteAsync(
             machine,
-            scriptClient.Object,
+            It.Is<IAsyncScriptService>(c => c is RetryingScriptClient),
             It.IsAny<ScriptTicket>(),
             It.Is<TimeSpan>(t => t == TimeSpan.FromMinutes(30)),
             It.IsAny<CancellationToken>(),
             It.IsAny<SensitiveValueMasker>(),
             It.IsAny<ScriptStatusResponse>(),
-            It.IsAny<global::Halibut.ServiceEndPoint>(), It.IsAny<ScriptOutputSink>()), Times.Once);
+            It.IsAny<global::Halibut.ServiceEndPoint>(), It.IsAny<ScriptOutputSink>(), It.IsAny<RemoteScriptCancelDecision>()), Times.Once);
     }
 
     [Fact]
@@ -249,7 +249,7 @@ public class HalibutMachineExecutionStrategyTests
                 It.IsAny<CancellationToken>(),
                 It.IsAny<SensitiveValueMasker>(),
                 It.IsAny<ScriptStatusResponse>(),
-                It.IsAny<global::Halibut.ServiceEndPoint>(), It.IsAny<ScriptOutputSink>()))
+                It.IsAny<global::Halibut.ServiceEndPoint>(), It.IsAny<ScriptOutputSink>(), It.IsAny<RemoteScriptCancelDecision>()))
             .ReturnsAsync(new ScriptExecutionResult { Success = false, ExitCode = 7, LogLines = new List<string> { "x" } });
 
         var strategy = new HalibutMachineExecutionStrategy(
@@ -265,13 +265,13 @@ public class HalibutMachineExecutionStrategyTests
         payloadBuilder.Verify(x => x.Build(It.IsAny<ScriptExecutionRequest>()), Times.Never);
         observer.Verify(o => o.ObserveAndCompleteAsync(
             machine,
-            scriptClient.Object,
+            It.Is<IAsyncScriptService>(c => c is RetryingScriptClient),
             It.IsAny<ScriptTicket>(),
             It.Is<TimeSpan>(t => t == TimeSpan.FromMinutes(30)),
             It.IsAny<CancellationToken>(),
             It.IsAny<SensitiveValueMasker>(),
             It.IsAny<ScriptStatusResponse>(),
-            It.IsAny<global::Halibut.ServiceEndPoint>(), It.IsAny<ScriptOutputSink>()), Times.Once);
+            It.IsAny<global::Halibut.ServiceEndPoint>(), It.IsAny<ScriptOutputSink>(), It.IsAny<RemoteScriptCancelDecision>()), Times.Once);
     }
 
     [Fact]

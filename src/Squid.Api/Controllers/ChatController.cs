@@ -24,6 +24,7 @@ public class ChatController : ControllerBase
     }
 
     [HttpPost("openclaw")]
+    [ProducesResponseType(typeof(SendOpenClawChatResponse), StatusCodes.Status200OK, "application/json", "text/event-stream")]
     public async Task OpenClawChatAsync([FromBody] SendOpenClawChatCommand command, CancellationToken ct)
     {
         try

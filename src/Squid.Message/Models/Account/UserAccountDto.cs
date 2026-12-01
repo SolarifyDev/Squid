@@ -12,5 +12,8 @@ public class UserAccountDto : IBaseModel
 
     public bool IsDisabled { get; set; }
 
+    /// <summary>A service account: it never logs in and is used through API keys only.</summary>
+    public bool IsService { get; set; }
+
     public DateTimeOffset CreatedDate { get; set; }
 }

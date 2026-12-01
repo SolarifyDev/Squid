@@ -231,8 +231,8 @@ public sealed class WindowsServiceHostTests
     public void BuildScFailureArgs_DefaultValues_ProducesPinnedArgv()
     {
         // The canonical default: 3 restart actions, 10s between
-        // restarts, 24h stable-runtime reset window. Mirrors systemd's
-        // Restart=on-failure + RestartSec=10 + StartLimitBurst=3 trio.
+        // restarts, 24h reset window. The SCM repeats the last action, so
+        // this restarts every 10s with no give-up limit.
         //
         // sc failure argv shape: each `key=` and value as TWO argvs, same
         // contract as BuildScCreateArgs.
@@ -245,6 +245,21 @@ public sealed class WindowsServiceHostTests
             "reset=", "86400",
             "actions=", "restart/10000/restart/10000/restart/10000"
         });
+    }
+
+    [Fact]
+    public void BuildScFailureFlagArgs_PinsFailureActionsFlagOn()
+    {
+        // Without `failureflag 1`, SCM only runs the restart actions when the process
+        // CRASHES. A fatal agent error is a graceful STOPPED with a non-zero exit code,
+        // which only triggers recovery when this flag is set.
+        WindowsServiceHost.BuildScFailureFlagArgs("squid-tentacle").ShouldBe(new[] { "failureflag", "squid-tentacle", "1" });
+    }
+
+    [Fact]
+    public void BuildScFailureFlagArgs_BlankName_Throws()
+    {
+        Should.Throw<ArgumentException>(() => WindowsServiceHost.BuildScFailureFlagArgs(" "));
     }
 
     [Fact]
@@ -271,11 +286,9 @@ public sealed class WindowsServiceHostTests
     [InlineData(5, "restart/10000/restart/10000/restart/10000/restart/10000/restart/10000")]
     public void BuildScFailureArgs_RestartCount_BuildsActionsListWithCorrectLength(int restartCount, string expectedActionsTail)
     {
-        // sc failure semantics: each entry in `actions=` consumes ONE failure.
-        // After all entries are exhausted, additional failures are ignored
-        // until `reset=` seconds of stable runtime. So restartCount=3 means
-        // the SCM will try to restart 3 times then give up — matching
-        // systemd's StartLimitBurst=3 + StartLimitAction=none semantics.
+        // sc failure semantics: the Nth failure runs the Nth `actions=` entry,
+        // and once the list is exhausted the SCM repeats the LAST entry. So
+        // restartCount only sets the list length; it never caps restarts.
         var args = WindowsServiceHost.BuildScFailureArgs("svc", restartCount, 10_000, 86_400);
 
         args[4].ShouldBe("actions=");
@@ -392,9 +405,9 @@ public sealed class WindowsServiceHostTests
     [Fact]
     public void DefaultRestartCount_ConstantPinned()
     {
-        // Mirrors systemd's StartLimitBurst=3 (3 restart attempts then give
-        // up). Operators may rely on this literal in monitoring runbooks
-        // ("if you see 3 restart events in a row, escalate"). Pin per Rule 8.
+        // Number of restart entries in `sc failure actions=`. Not a cap: the SCM
+        // repeats the last restart action indefinitely. Changing it would change
+        // the argv every existing install was configured with. Pin per Rule 8.
         WindowsServiceHost.DefaultRestartCount.ShouldBe(3);
     }
 

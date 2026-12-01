@@ -538,6 +538,13 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
   # restart squid-tentacle` doesn't kill us along with the tentacle service.
   # Halibut connection dies here (expected); the next health check reads
   # /var/lib/squid-tentacle/last-upgrade.json for the final outcome.
+  # Declare this script detached from the agent's lifecycle. The tracked process (this PID,
+  # which becomes `sudo` after the exec below) stays alive in the agent cgroup until Phase B
+  # finishes, and Phase B restarts the agent: without this marker the agent's graceful drain
+  # would wait for us while we wait for the restart. The agent skips marked scripts in its
+  # drain (neither waits for nor kills them). Name pinned by LocalScriptService.DrainExemptMarkerFileName.
+  : > "$PWD/.squid-drain-exempt" 2>/dev/null || true
+
   SCOPED_SCRIPT="/tmp/squid-upgrade-scoped-$$-$(date +%s).sh"
   cp "$0" "$SCOPED_SCRIPT"
   chmod +x "$SCOPED_SCRIPT"
@@ -689,32 +696,233 @@ fi
 write_status "SWAPPED" "New binary in place via $INSTALL_METHOD; about to restart service"
 emit_event B swapped "Binary in place via $INSTALL_METHOD; restarting service"
 
+# ── Graceful-stop drop-in (existing-fleet migration) ──────────────────────────
+# KillMode=mixed: `systemctl stop` signals only the agent, so its drain protects running
+# scripts (control-group, the default, SIGINTs every script at once). Wants/After
+# network-online.target: the agent dials out at boot.
+ensure_graceful_stop_dropin() {
+  local dropin_dir="/etc/systemd/system/${SERVICE_NAME}.service.d"
+  local dropin_file="$dropin_dir/squid-graceful-stop.conf"
+  local desired
+  desired=$(printf '[Unit]\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nKillMode=mixed\n')
+
+  if [ "$(sudo cat "$dropin_file" 2>/dev/null || true)" = "$desired" ]; then
+    echo "[upgrade] Graceful-stop drop-in already present: $dropin_file"
+    return 0
+  fi
+
+  if sudo mkdir -p "$dropin_dir" 2>/dev/null \
+     && printf '%s\n' "$desired" | sudo tee "$dropin_file" >/dev/null 2>&1 \
+     && sudo systemctl daemon-reload 2>/dev/null; then
+    echo "[upgrade] Installed graceful-stop drop-in: $dropin_file"
+    emit_event B dropin-installed "Installed KillMode=mixed drop-in $dropin_file"
+  else
+    echo "::warning:: Could not install graceful-stop drop-in $dropin_file (continuing; upgrade unaffected)."
+    emit_event B dropin-skipped "Graceful-stop drop-in not installed"
+  fi
+}
+
+# ── Stop-budget helpers (drain-aware restart / rollback) ─────────────────────
+# The agent drains running deployment scripts on stop (up to ShutdownDrainTimeoutSeconds, 300s) and
+# the unit's TimeoutStopSec (330s) bounds that. Every systemctl wait below is sized from the unit's
+# configured stop timeout instead of a fixed 30/90s, and a unit still `deactivating` is a WAIT, not
+# a failure: moving directories under a live, draining agent is the one thing rollback must not do.
+STOP_BUDGET_FLOOR_SECS=60
+STOP_BUDGET_CEILING_SECS=900
+STOP_BUDGET_MARGIN_SECS=30
+
+# `systemctl show` prints timespans human-formatted ("5min 30s", "1h", "500ms", "infinity").
+# Prints whole seconds (rounded up), "inf" for infinity, nothing when unparseable.
+parse_systemd_timespan_secs() {
+  case "$1" in
+    infinity) echo inf; return 0 ;;
+    "") return 0 ;;
+  esac
+
+  echo "$1" | awk '{
+    total = 0
+    for (i = 1; i <= NF; i++) {
+      n = $i + 0; u = $i; sub(/^[0-9.]+/, "", u)
+      if (u == "us") total += n / 1000000
+      else if (u == "ms") total += n / 1000
+      else if (u == "s" || u == "sec") total += n
+      else if (u == "min") total += n * 60
+      else if (u == "h") total += n * 3600
+      else if (u == "d") total += n * 86400
+      else if (u == "w") total += n * 604800
+      else { print ""; exit }
+    }
+    printf "%d\n", total + 0.999
+  }'
+}
+
+# Seconds to wait for the unit to stop: configured TimeoutStopSec + margin, clamped to [floor, ceiling].
+compute_stop_budget_secs() {
+  local raw secs budget
+  raw=$(systemctl show -p TimeoutStopUSec "$SERVICE_NAME" 2>/dev/null | sed 's/^TimeoutStopUSec=//' || true)
+  secs=$(parse_systemd_timespan_secs "$raw")
+
+  if [ "$secs" = "inf" ]; then echo "$STOP_BUDGET_CEILING_SECS"; return 0; fi
+  if ! [ "${secs:-0}" -gt 0 ] 2>/dev/null; then echo "$STOP_BUDGET_FLOOR_SECS"; return 0; fi
+
+  budget=$((secs + STOP_BUDGET_MARGIN_SECS))
+  if [ "$budget" -lt "$STOP_BUDGET_FLOOR_SECS" ]; then budget="$STOP_BUDGET_FLOOR_SECS"; fi
+  if [ "$budget" -gt "$STOP_BUDGET_CEILING_SECS" ]; then budget="$STOP_BUDGET_CEILING_SECS"; fi
+
+  echo "$budget"
+}
+
+unit_active_state() {
+  systemctl show -p ActiveState "$SERVICE_NAME" 2>/dev/null | sed 's/^ActiveState=//' || true
+}
+
+# 0 once the unit is fully stopped (inactive/failed); 1 if it is still stopping/running after the budget.
+wait_unit_stopped() {
+  local i state
+  for i in $(seq 1 "$STOP_BUDGET_SECS"); do
+    state=$(unit_active_state)
+    case "$state" in
+      inactive|failed|"") return 0 ;;
+    esac
+    sleep 1
+  done
+
+  return 1
+}
+
+# Stop the unit and wait until systemd reports it stopped (a drain in progress is waited out).
+stop_unit_and_wait() {
+  timeout "$STOP_BUDGET_SECS" sudo systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+  wait_unit_stopped
+}
+
+# Rollback must not move directories under a live agent: bail out critically instead.
+# $1 = what state the install is in on this path (it differs per install method), shown to the operator.
+stop_unit_or_fail_rollback() {
+  local install_state="${1:-install state unknown; inspect before retrying}"
+
+  if stop_unit_and_wait; then return 0; fi
+
+  echo "::error:: CRITICAL: $SERVICE_NAME still not stopped after ${STOP_BUDGET_SECS}s (state: $(unit_active_state)); refusing to touch install directories under a live agent."
+  emit_event B rollback-fail "Unit still stopping after ${STOP_BUDGET_SECS}s; install directories left untouched"
+  write_status "ROLLBACK_CRITICAL_FAILED" "Service still stopping after ${STOP_BUDGET_SECS}s; rollback not attempted: $install_state"
+  exit 9
+}
+
+STOP_BUDGET_SECS=$(compute_stop_budget_secs)
+# restart = stop (drain) + start; start keeps a 60s allowance on top.
+RESTART_TIMEOUT_SECS=$((STOP_BUDGET_SECS + 60))
+echo "[upgrade] Unit stop budget ${STOP_BUDGET_SECS}s, restart timeout ${RESTART_TIMEOUT_SECS}s"
+
+# ── Service health predicates (one definition for the forward check AND every rollback) ──
+# Healthy = unit active AND /healthz answers. `is-active` alone is not proof:
+# the unit is Type=simple, so systemd reports `active` as soon as the process
+# is forked — a binary that exits on startup reads as active on the first probe.
+service_healthy() {
+  sudo systemctl is-active --quiet "$SERVICE_NAME" || return 1
+  command -v curl >/dev/null 2>&1 || return 1
+  curl -fsS --max-time 5 "$HEALTHCHECK_URL" >/dev/null 2>&1
+}
+
+# Observation window of the settle check. The production unit is Restart=on-failure with
+# RestartSec=10: a binary that crashes u seconds after start is down (activating/auto-restart) for
+# [u, u+10] and then back under a NEW PID with NRestarts+1. Sampling every second for 15s therefore
+# catches any crash within the first 15s of uptime (the 10s restart gap plus 5s for startup crashes);
+# the previous single 5s look only covered the first 5s of uptime, i.e. not even one restart cycle.
+SETTLE_WINDOW_SECS=15
+
+unit_main_pid() { systemctl show -p MainPID --value "$SERVICE_NAME" 2>/dev/null || true; }
+unit_restart_count() { systemctl show -p NRestarts --value "$SERVICE_NAME" 2>/dev/null || true; }
+
+# Proof that a restored version survives: the unit stays active across the settle window with the same
+# main process and no restarts. Required for EVERY baseline (healthz alone is a single instant: a binary
+# that answers /healthz and crashes seconds later would otherwise read as restored). `systemctl show`
+# is readable without privileges.
+service_stays_active() {
+  local pid restarts i
+  sudo systemctl is-active --quiet "$SERVICE_NAME" || return 1
+  pid=$(unit_main_pid)
+  restarts=$(unit_restart_count)
+  if [ -z "$pid" ] || [ "$pid" = "0" ]; then return 1; fi
+
+  for i in $(seq 1 "$SETTLE_WINDOW_SECS"); do
+    sleep 1
+    sudo systemctl is-active --quiet "$SERVICE_NAME" || return 1
+    [ "$(unit_main_pid)" = "$pid" ] || return 1
+    [ "$(unit_restart_count)" = "$restarts" ] || return 1
+  done
+}
+
+# The version we rolled back to must survive the settle window (same PID, no restarts). When it also
+# answered /healthz before the upgrade, it is additionally held to the forward check. When the baseline
+# never answered (FAIL/unknown), demanding /healthz would escalate a faithful restore of the pre-upgrade
+# state to ROLLBACK_CRITICAL_FAILED, so the settle alone vouches for it.
+restored_service_healthy() {
+  if [ "${BASELINE_HEALTHZ_PRE:-unknown}" = "OK" ]; then
+    service_healthy || return 1
+  fi
+
+  service_stays_active
+}
+
+# Same HEALTHCHECK_RETRIES budget as the forward window: a restored binary that needs longer than a
+# hard-coded 30s must not be reported ROLLBACK_CRITICAL_FAILED when the operator granted a longer window.
+wait_for_restored_service() {
+  local i
+  for i in $(seq 1 "$HEALTHCHECK_RETRIES"); do
+    if restored_service_healthy; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+# Bring the unit back during rollback. A crash-on-start upgrade burns systemd's start limit
+# (StartLimitBurst=3 / 120s) while the health window runs: until `reset-failed` clears the counter
+# every start/restart is refused, even over a perfectly good restored binary. Neither step may abort
+# the script (`set -e`): wait_for_restored_service is the only judge of whether the unit came back.
+# $1 = systemctl verb (start | restart), $2 = timeout seconds.
+rollback_start_unit() {
+  sudo systemctl reset-failed "$SERVICE_NAME" 2>/dev/null || true
+  timeout "$2" sudo systemctl "$1" "$SERVICE_NAME" 2>/dev/null || true
+}
+
+# Forward check: /healthz must answer within HEALTHCHECK_RETRIES AND the unit must then survive the settle
+# window (same PID, no restarts). A new binary that answers /healthz and crashes seconds later would otherwise
+# be recorded SUCCESS while systemd restarts it until the start limit. Worst case: HEALTHCHECK_RETRIES
+# iterations of (is-active + curl --max-time 5 + 1s sleep) plus SETTLE_WINDOW_SECS.
+wait_for_upgraded_service() {
+  local i
+  for i in $(seq 1 "$HEALTHCHECK_RETRIES"); do
+    if service_healthy; then
+      if service_stays_active; then
+        emit_event B healthz-pass "Service active and healthz responded OK after $i second(s), stable for ${SETTLE_WINDOW_SECS}s"
+        return 0
+      fi
+
+      emit_event B healthz-fail "Service answered healthz but did not stay active for ${SETTLE_WINDOW_SECS}s (crashed or restarted) - taking rollback path"
+      return 1
+    fi
+    sleep 1
+  done
+
+  emit_event B healthz-fail "Service did not become healthy within ${HEALTHCHECK_RETRIES}s"
+  return 1
+}
+
 # ── Restart service (safe: we are in our own scope cgroup) ────────────────────
 echo "Restarting service $SERVICE_NAME ..."
 emit_event B restart-start "Running systemctl restart $SERVICE_NAME"
 HEALTH_OK=0
 START_OK=1
-timeout 90 sudo systemctl restart "$SERVICE_NAME" || {
-  echo "::error:: systemctl restart exceeded 90s or returned non-zero — taking rollback path."
-  emit_event B restart-fail "systemctl restart failed or timed out (90s)"
+timeout "$RESTART_TIMEOUT_SECS" sudo systemctl restart "$SERVICE_NAME" || {
+  echo "::error:: systemctl restart exceeded ${RESTART_TIMEOUT_SECS}s or returned non-zero — taking rollback path."
+  emit_event B restart-fail "systemctl restart failed or timed out (${RESTART_TIMEOUT_SECS}s)"
   START_OK=0
 }
 
 # ── Health check loop ────────────────────────────────────────────────────────
 if [ "$START_OK" = "1" ]; then
-  for i in $(seq 1 "$HEALTHCHECK_RETRIES"); do
-    if sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-      if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 5 "$HEALTHCHECK_URL" >/dev/null 2>&1; then
-        HEALTH_OK=1
-        emit_event B healthz-pass "Service active and healthz responded OK after $i second(s)"
-        break
-      fi
-    fi
-    sleep 1
-  done
-  if [ "$HEALTH_OK" != "1" ]; then
-    emit_event B healthz-fail "Service did not become healthy within ${HEALTHCHECK_RETRIES}s"
-  fi
+  if wait_for_upgraded_service; then HEALTH_OK=1; fi
 fi
 
 # ── Post-restart version sanity ──────────────────────────────────────────────
@@ -737,8 +945,18 @@ fi
 
 if [ "$HEALTH_OK" = "1" ]; then
   echo "✓ Upgrade to $TARGET_VERSION successful via $INSTALL_METHOD"
+  # Existing hosts keep the unit file generated at install time (KillMode=control-group,
+  # After=network.target) until reinstall. Apply the graceful-stop settings via an idempotent
+  # drop-in. Deliberately AFTER the restart succeeded: the stop that just happened ran under the
+  # old settings exactly as before, so this upgrade's behaviour is unchanged; the drop-in takes
+  # effect for the next stop. And BEFORE the terminal `success` event: the server reads the last
+  # event as the outcome, so nothing may be emitted after it. Best-effort: a failure here must
+  # never fail an upgrade.
+  ensure_graceful_stop_dropin
+
   emit_event B success "Upgrade to $TARGET_VERSION successful via $INSTALL_METHOD"
   write_status "SUCCESS" "Agent restarted, healthz OK, --version matches target (method=$INSTALL_METHOD)"
+
   if [ "$INSTALL_METHOD" = "tarball" ]; then
     sudo rm -rf "$BAK_DIR"
   fi
@@ -801,7 +1019,7 @@ if [ "$IS_VERSIONED" = "1" ]; then
   emit_event B rollback-start "Versioned rollback: repointing current to previous version"
   write_status "ROLLING_BACK" "Health check failed after restart — repointing current to previous version"
 
-  timeout 30 sudo systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+  stop_unit_or_fail_rollback "install directories not modified, previous version intact"
 
   sudo ln -sfn "$OLD_VER_TARGET" "$INSTALL_DIR/current.tmp"
   if ! sudo mv -T "$INSTALL_DIR/current.tmp" "$INSTALL_DIR/current"; then
@@ -812,16 +1030,10 @@ if [ "$IS_VERSIONED" = "1" ]; then
     exit 9
   fi
 
-  timeout 30 sudo systemctl start "$SERVICE_NAME"
+  rollback_start_unit start 30
 
   ROLLBACK_OK=0
-  for i in $(seq 1 30); do
-    if sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-      ROLLBACK_OK=1
-      break
-    fi
-    sleep 1
-  done
+  if wait_for_restored_service; then ROLLBACK_OK=1; fi
 
   if [ "$ROLLBACK_OK" = "1" ]; then
     echo "Rollback succeeded; agent is healthy on the previous version."
@@ -841,19 +1053,13 @@ if [ "$INSTALL_METHOD" = "tarball" ]; then
   emit_event B rollback-start "Tarball method: restoring previous version from .bak directory"
   write_status "ROLLING_BACK" "Health check failed after restart — restoring previous version from $BAK_DIR"
 
-  timeout 30 sudo systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+  stop_unit_or_fail_rollback "install directory not modified; the new version is still installed and the previous version is preserved in $BAK_DIR"
   sudo rm -rf "$INSTALL_DIR"
   sudo mv "$BAK_DIR" "$INSTALL_DIR"
-  timeout 30 sudo systemctl start "$SERVICE_NAME"
+  rollback_start_unit start 30
 
   ROLLBACK_OK=0
-  for i in $(seq 1 30); do
-    if sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-      ROLLBACK_OK=1
-      break
-    fi
-    sleep 1
-  done
+  if wait_for_restored_service; then ROLLBACK_OK=1; fi
 
   if [ "$ROLLBACK_OK" = "1" ]; then
     echo "Rollback to previous version succeeded; agent is healthy on the old binary."
@@ -886,24 +1092,18 @@ if [ "$INSTALL_METHOD" = "apt" ] && [ -n "${SQUID_UPGRADE_ROLLBACK_SNAPSHOT:-}" 
   emit_event B rollback-start "Auto-rollback via snapshot .deb at $SQUID_UPGRADE_ROLLBACK_SNAPSHOT"
   write_status "ROLLING_BACK" "Health check failed; restoring previous version via dpkg -i snapshot"
 
+  stop_unit_or_fail_rollback "the new package is still installed; the pre-upgrade snapshot .deb was not applied, manual downgrade required"
+
   ROLLBACK_INSTALL_OK=0
   if sudo dpkg -i --force-downgrade "$SQUID_UPGRADE_ROLLBACK_SNAPSHOT" >/dev/null 2>&1; then
     ROLLBACK_INSTALL_OK=1
   fi
 
   if [ "$ROLLBACK_INSTALL_OK" = "1" ]; then
-    timeout 30 sudo systemctl restart "$SERVICE_NAME" 2>/dev/null || true
+    rollback_start_unit restart "$RESTART_TIMEOUT_SECS"
 
     ROLLBACK_OK=0
-    for i in $(seq 1 30); do
-      if sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-        if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 5 "$HEALTHCHECK_URL" >/dev/null 2>&1; then
-          ROLLBACK_OK=1
-          break
-        fi
-      fi
-      sleep 1
-    done
+    if wait_for_restored_service; then ROLLBACK_OK=1; fi
 
     if [ "$ROLLBACK_OK" = "1" ]; then
       emit_event B rollback-ok "Auto-rolled back to ${BASELINE_VERSION:-previous version} via apt snapshot"
@@ -943,19 +1143,13 @@ if [ "$INSTALL_METHOD" = "yum" ] && [ -n "${OLD_VERSION_RPM:-}" ] && [ "$OLD_VER
     emit_event B rollback-start "Auto-rollback via $YUM_BIN_FOR_ROLLBACK downgrade to ${OLD_VERSION_RPM}"
     write_status "ROLLING_BACK" "Health check failed; restoring previous version via $YUM_BIN_FOR_ROLLBACK downgrade"
 
+    stop_unit_or_fail_rollback "the new package is still installed; the downgrade was not applied, manual downgrade required"
+
     if sudo "$YUM_BIN_FOR_ROLLBACK" downgrade -y "squid-tentacle-${OLD_VERSION_RPM}" >/dev/null 2>&1; then
-      timeout 30 sudo systemctl restart "$SERVICE_NAME" 2>/dev/null || true
+      rollback_start_unit restart "$RESTART_TIMEOUT_SECS"
 
       ROLLBACK_OK=0
-      for i in $(seq 1 30); do
-        if sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-          if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 5 "$HEALTHCHECK_URL" >/dev/null 2>&1; then
-            ROLLBACK_OK=1
-            break
-          fi
-        fi
-        sleep 1
-      done
+      if wait_for_restored_service; then ROLLBACK_OK=1; fi
 
       if [ "$ROLLBACK_OK" = "1" ]; then
         emit_event B rollback-ok "Auto-rolled back to ${BASELINE_VERSION:-${OLD_VERSION_RPM}} via $YUM_BIN_FOR_ROLLBACK downgrade"

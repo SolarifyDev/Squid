@@ -3,12 +3,15 @@ using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.ServerTask.Cancel;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.Jobs;
+using Squid.Message.Enums.Deployments;
 
 namespace Squid.Core.Services.DeploymentExecution.Pipeline;
 
-public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhase> phases, IDeploymentLifecycle lifecycle, IDeploymentCompletionHandler completion, ITaskCancellationRegistry registry, IServerTaskDataProvider serverTaskDataProvider, ISquidBackgroundJobClient backgroundJobClient) : IDeploymentTaskExecutor
+public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhase> phases, IDeploymentLifecycle lifecycle, IDeploymentCompletionHandler completion, ITaskCancellationRegistry registry, IServerTaskDataProvider serverTaskDataProvider, ISquidBackgroundJobClient backgroundJobClient, IServerTaskCancelWatcher cancelWatcher = null) : IDeploymentTaskExecutor
 {
     private const int CompletionTimeoutSeconds = 30;
 
@@ -52,6 +55,8 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
 
     internal const bool DefaultDeploymentTimeoutResumable = true;
 
+    internal const string HostShutdownPauseReason = "the server is shutting down; the deployment is paused and will resume when the job is re-delivered (or can be resumed manually)";
+
     internal TimeSpan DeploymentTimeout { get; init; } = ResolveDeploymentTimeout();
     internal bool TimeoutResumable { get; init; } = ResolveTimeoutResumable();
 
@@ -61,7 +66,15 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
 
         var registryCts = registry.Register(serverTaskId);
         using var timeoutCts = new CancellationTokenSource(DeploymentTimeout);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(registryCts.Token, ct, timeoutCts.Token);
+        using var leaseLostCts = new CancellationTokenSource();
+
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(registryCts.Token, ct, timeoutCts.Token, leaseLostCts.Token);
+
+        ctx.ShouldCancelRemoteScript = BuildRemoteScriptCancelDecision(ctx, registryCts, timeoutCts, leaseLostCts, ct);
+
+        IAsyncDisposable cancelWatch = null;
+        IDisposable leaseLostLink = null;
+        var promoted = false;
 
         try
         {
@@ -84,7 +97,17 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
             var ordered = phases.OrderBy(p => p.Order).ToList();
 
             foreach (var phase in ordered)
+            {
                 await phase.ExecuteAsync(ctx, linkedCts.Token);
+
+                promoted = promoted || PromoteOnceClaimed(ctx, registryCts);
+
+                cancelWatch ??= StartCancelWatchOnceClaimed(ctx, registryCts);
+
+                leaseLostLink ??= StopWhenLeaseLost(ctx, leaseLostCts);
+            }
+
+            if (IsLeaseLost(ctx)) return;
 
             await lifecycle.EmitAsync(new PackagesReleasedEvent(new DeploymentEventContext()), linkedCts.Token);
 
@@ -97,22 +120,25 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
             // check ran first and races produced DeploymentFailedEvent while the UI
             // showed "cancel requested". Checkpoint + downstream consumers then latched
             // on the wrong terminal state. We still let timeouts fall through to the
-            // OCE handler below (timeoutCts raises OCE mid-execution, not here).
-            if (registryCts.Token.IsCancellationRequested || ct.IsCancellationRequested)
+            // OCE handler below (timeoutCts raises OCE mid-execution, not here). Only the user's
+            // registry cancel wins here: the external token is the job host shutting down, and once every
+            // phase has completed there is nothing left to resume, so the real outcome (Failed/Success) is
+            // recorded with the completion writes' own timeout token and the job returns normally.
+            //
+            // Each branch writes first and announces what was written (see CompleteAsync): a write that yields to a cancel that landed in the row is
+            // announced as that cancel, never as the outcome the branch set out to write.
+            if (registryCts.Token.IsCancellationRequested)
             {
-                await lifecycle.EmitAsync(new DeploymentCancelledEvent(new DeploymentEventContext()), timeout.Token);
-                await completion.OnCancelledAsync(ctx, timeout.Token);
+                await CompleteAsync(() => completion.OnCancelledAsync(ctx, timeout.Token), DeploymentOutcome.Cancelled, new DeploymentCancelledEvent(new DeploymentEventContext()), timeout.Token);
             }
             else if (ctx.FailureEncountered)
             {
                 var ex = new InvalidOperationException("One or more steps failed during deployment");
-                await lifecycle.EmitAsync(new DeploymentFailedEvent(new DeploymentEventContext { Exception = ex }), timeout.Token);
-                await completion.OnFailureAsync(ctx, ex, timeout.Token);
+                await CompleteAsync(() => completion.OnFailureAsync(ctx, ex, timeout.Token), DeploymentOutcome.Failed, new DeploymentFailedEvent(new DeploymentEventContext { Exception = ex }), timeout.Token);
             }
             else
             {
-                await lifecycle.EmitAsync(new DeploymentSucceededEvent(new DeploymentEventContext()), timeout.Token);
-                await completion.OnSuccessAsync(ctx, timeout.Token);
+                await CompleteAsync(() => completion.OnSuccessAsync(ctx, timeout.Token), DeploymentOutcome.Succeeded, new DeploymentSucceededEvent(new DeploymentEventContext()), timeout.Token);
             }
         }
         catch (DeploymentSuspendedException suspended)
@@ -124,21 +150,68 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
             await SafeCompleteAsync(
                 ctx,
                 () => completion.OnPausedAsync(ctx, CancellationToken.None),
+                DeploymentOutcome.Paused,
                 new DeploymentPausedEvent(new DeploymentEventContext { PauseReason = suspended.OperatorReason }));
+        }
+        catch (OperationCanceledException) when (HasLostLease(ctx))
+        {
+            // The lease was taken from this run (the reaper recovered the task, another run took it over, or this run could not renew for so long that it
+            // must assume so): the lease-lost signal stopped the pipeline. The task belongs to someone else now, so nothing is written — not the state, the
+            // checkpoint or a completion record — and the agent scripts are left running for whoever resumes it (see BuildRemoteScriptCancelDecision).
+            Log.Warning("[Deploy] Task {TaskId} was stopped because this run lost its lease; leaving the task and its agent scripts to the new owner", serverTaskId);
+        }
+        catch (OperationCanceledException) when (IsHostShutdown(registryCts, ct))
+        {
+            // The job host is stopping (Hangfire substitutes its shutdown-linked token for `ct`) and the
+            // user did NOT cancel. The task is still Executing, so the Cancelling → Cancelled write of the
+            // cancel path could never apply: it would throw, SafeCompleteAsync would swallow it, the job
+            // would return normally (Hangfire marks it Succeeded, never re-delivers) and the task would
+            // wedge in Executing holding its environment's concurrency slot. Pause instead — checkpoint and
+            // in-flight script pointers preserved (the observer left the script running, see
+            // BuildRemoteScriptCancelDecision) — then rethrow: Hangfire treats an OperationCanceledException
+            // raised while its shutdown token is cancelled as an interrupted job and re-queues it rather
+            // than failing it, so the restarted server resumes from the checkpoint.
+            if (await IsUserCancelPersistedAsync(serverTaskId).ConfigureAwait(false))
+            {
+                Log.Information("[Deploy] Task {TaskId} was aborted by its job token but the user had cancelled it; completing the cancel", serverTaskId);
+
+                await SafeCompleteAsync(ctx, () => completion.OnCancelledAsync(ctx, CancellationToken.None), DeploymentOutcome.Cancelled, new DeploymentCancelledEvent(new DeploymentEventContext()));
+
+                return;
+            }
+
+            Log.Information("[Deploy] Task {TaskId} interrupted by host shutdown; pausing for resume on job re-delivery", serverTaskId);
+
+            await SafeCompleteAsync(
+                ctx,
+                () => completion.OnPausedAsync(ctx, CancellationToken.None),
+                DeploymentOutcome.Paused,
+                new DeploymentPausedEvent(new DeploymentEventContext { PauseReason = HostShutdownPauseReason }));
+
+            throw;
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !registryCts.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             var ex = new DeploymentTimeoutException(serverTaskId, DeploymentTimeout);
 
-            Func<Task> onTimeout = TimeoutResumable
+            Func<Task<DeploymentOutcome>> onTimeout = TimeoutResumable
                 ? () => completion.OnTimedOutAsync(ctx, ex, CancellationToken.None)
                 : () => completion.OnFailureAsync(ctx, ex, CancellationToken.None);
 
-            await SafeCompleteAsync(ctx, onTimeout, new DeploymentTimedOutEvent(new DeploymentEventContext { Exception = ex }));
+            var expected = TimeoutResumable ? DeploymentOutcome.Paused : DeploymentOutcome.Failed;
+
+            await SafeCompleteAsync(ctx, onTimeout, expected, new DeploymentTimedOutEvent(new DeploymentEventContext { Exception = ex }));
         }
         catch (OperationCanceledException) when (linkedCts.IsCancellationRequested)
         {
-            await SafeCompleteAsync(ctx, () => completion.OnCancelledAsync(ctx, CancellationToken.None), new DeploymentCancelledEvent(new DeploymentEventContext()));
+            await SafeCompleteAsync(ctx, () => completion.OnCancelledAsync(ctx, CancellationToken.None), DeploymentOutcome.Cancelled, new DeploymentCancelledEvent(new DeploymentEventContext()));
+        }
+        catch (ServerTaskOwnedByLiveProcessException ex)
+        {
+            // A duplicate delivery of a task a live process is still running (or is cancelling). Nothing is written — not the state, the checkpoint, a
+            // completion record or the remote script — and SafeCompleteAsync is not involved: the owner keeps running alone. If that owner is in fact dead,
+            // the reaper recovers the task once its lease goes stale and resumes it, so dropping the delivery here loses nothing.
+            Log.Warning("[Deploy] Task {TaskId} is already owned by {Owner}; duplicate delivery suppressed", ex.ServerTaskId, ex.LeaseOwner);
         }
         catch (ConcurrencySlotOccupiedException ex)
         {
@@ -169,39 +242,165 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
             // that races a transient RPC drop must NOT be reclassified as a
             // transient pause — cancel/timeout win, so the exception falls through
             // to their handlers (or the generic failure path).
-            await SafeCompleteAsync(ctx, () => completion.OnTransientPauseAsync(ctx, ex, CancellationToken.None), new DeploymentPausedEvent(new DeploymentEventContext()));
+            await SafeCompleteAsync(ctx, () => completion.OnTransientPauseAsync(ctx, ex, CancellationToken.None), DeploymentOutcome.Paused, new DeploymentPausedEvent(new DeploymentEventContext()));
         }
         catch (Exception ex)
         {
-            await SafeCompleteAsync(ctx, () => completion.OnFailureAsync(ctx, ex, CancellationToken.None), new DeploymentFailedEvent(new DeploymentEventContext { Exception = ex }));
+            // The user's cancel wins over whatever ended the run (e.g. a pause write refused because the row is already Cancelling): resolving a
+            // Cancelling row as Failed would end the user's cancel Failed and leave the agent scripts running.
+            if (await IsUserCancelPersistedAsync(serverTaskId).ConfigureAwait(false))
+            {
+                Log.Information(ex, "[Deploy] Task {TaskId} ended with an error but the user had cancelled it; completing the cancel", serverTaskId);
+
+                await SafeCompleteAsync(ctx, () => completion.OnCancelledAsync(ctx, CancellationToken.None), DeploymentOutcome.Cancelled, new DeploymentCancelledEvent(new DeploymentEventContext()));
+
+                return;
+            }
+
+            await SafeCompleteAsync(ctx, () => completion.OnFailureAsync(ctx, ex, CancellationToken.None), DeploymentOutcome.Failed, new DeploymentFailedEvent(new DeploymentEventContext { Exception = ex }));
             throw;
         }
         finally
         {
-            registry.Unregister(serverTaskId);
+            leaseLostLink?.Dispose();
+
+            if (cancelWatch != null) await cancelWatch.DisposeAsync().ConfigureAwait(false);
+
+            registry.Unregister(serverTaskId, registryCts);
+
+            if (ctx.Lease != null) await ctx.Lease.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    private async Task SafeCompleteAsync(DeploymentTaskContext ctx, Func<Task> completionAction, DeploymentLifecycleEvent lifecycleEvent)
+    /// <summary>How long the shutdown-vs-cancel row read may take; the read is async and off any cancellation callback.</summary>
+    internal static readonly TimeSpan ExternalCancelProbeTimeout = TimeSpan.FromSeconds(5);
+
+    // The external (Hangfire) token fired. It means one of two things: the host is shutting down, or the user cancelled a task running on a pod
+    // that is not the one that served the cancel (Hangfire aborts the deleted job's token there). Only the row can say which: Cancelling is a user
+    // cancel. Read here, in the async catch, never on the cancellation callback thread. Unreadable stays a shutdown (the established behaviour).
+    private async Task<bool> IsUserCancelPersistedAsync(int serverTaskId)
     {
+        try
+        {
+            using var probeCts = new CancellationTokenSource(ExternalCancelProbeTimeout);
+
+            var task = await serverTaskDataProvider.GetServerTaskByIdNoTrackingAsync(serverTaskId, probeCts.Token).ConfigureAwait(false);
+
+            return task != null && string.Equals(task.State, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "[Deploy] Could not read task {TaskId} to tell a user cancel from a host shutdown; treating it as a shutdown", serverTaskId);
+
+            return false;
+        }
+    }
+
+    // This run only becomes the task's registered cancel target once it holds the lease: a duplicate delivery that the claim fences out must
+    // never displace (and so never disable user-cancel or the cancel watcher for) the live run that owns the task. A run promotes itself at most once,
+    // and never after it lost its lease: a takeover run that promoted meanwhile owns the entry, and a later phase of the older run must not take it back.
+    private bool PromoteOnceClaimed(DeploymentTaskContext ctx, CancellationTokenSource registryCts)
+    {
+        if (ctx.Lease == null || ctx.Lease.IsLost) return false;
+
+        registry.Promote(ctx.ServerTaskId, registryCts);
+
+        return true;
+    }
+
+    // Only a pipeline that holds the task's lease (the claim fenced out any live owner) watches for a cross-pod cancel: a duplicate delivery of a
+    // task another pod is running must never be cancelled — and so complete the task — on that pod's behalf. The signal is the same registry cancel
+    // a same-pod cancel uses (this run's own source), so user-cancel precedence, the remote CancelScript and Cancelling → Cancelled are identical for both.
+    // It cancels this run's source, never whatever the registry holds for the task id: a different run of the task may hold it, and the watch is one-shot.
+    private IAsyncDisposable StartCancelWatchOnceClaimed(DeploymentTaskContext ctx, CancellationTokenSource registryCts)
+    {
+        if (cancelWatcher == null || ctx.Lease == null) return null;
+
+        return cancelWatcher.Start(ctx.ServerTaskId, registryCts.Cancel);
+    }
+
+    // The run only watches for losing the lease once it holds one (after the claim); a lease that was already lost by then stops the run at once.
+    private static IDisposable StopWhenLeaseLost(DeploymentTaskContext ctx, CancellationTokenSource leaseLostCts)
+    {
+        if (ctx.Lease == null) return null;
+
+        return ctx.Lease.LostToken.Register(leaseLostCts.Cancel);
+    }
+
+    private static bool HasLostLease(DeploymentTaskContext ctx) => ctx.Lease is { IsLost: true };
+
+    /// <summary>
+    /// Whether an in-flight remote script must be cancelled on the agent when the run is interrupted:
+    /// on every interruption EXCEPT a recognised pause, so any cancellation source not listed here
+    /// (e.g. a required step's fail-fast peer cancellation, whose task then Fails) keeps the legacy
+    /// cancel behaviour instead of silently orphaning the script. A pause — the task keeps its in-flight
+    /// pointer for resume — is: not user-cancelled AND (a resumable deployment timeout fired OR the
+    /// external job token (host shutdown) fired OR a step suspended the task for an interruption), or a
+    /// lost lease (whoever owns the task now decides what happens to its scripts, even if the user also cancelled). Reads the source flags (set before any linked token's
+    /// callbacks run), never a linked token, so the observer cannot see its own cancellation before the
+    /// decision flips; <paramref name="externalCt"/> is a source token, not linked, so it is race-free too.
+    /// </summary>
+    private RemoteScriptCancelDecision BuildRemoteScriptCancelDecision(DeploymentTaskContext ctx, CancellationTokenSource registryCts, CancellationTokenSource timeoutCts, CancellationTokenSource leaseLostCts, CancellationToken externalCt)
+    {
+        bool IsPausing() => leaseLostCts.IsCancellationRequested || (!registryCts.IsCancellationRequested && ((TimeoutResumable && timeoutCts.IsCancellationRequested) || externalCt.IsCancellationRequested || ctx.Suspended != null));
+
+        return () => !IsPausing();
+    }
+
+    /// <summary>
+    /// The external job token fired and the user did not cancel: the job host is shutting down. A user
+    /// cancel always wins when both are signalled (the task is then Cancelling and ends Cancelled).
+    /// </summary>
+    private static bool IsHostShutdown(CancellationTokenSource registryCts, CancellationToken externalCt)
+        => externalCt.IsCancellationRequested && !registryCts.IsCancellationRequested;
+
+    // The reaper already recovered this task (paused it, or completed its cancel): whatever this process was about to record would overwrite that
+    // decision (a Paused task flipped to Failed, its checkpoint deleted), so the outcome is left as the reaper wrote it.
+    private static bool IsLeaseLost(DeploymentTaskContext ctx)
+    {
+        if (ctx.Lease is not { IsLost: true }) return false;
+
+        Log.Warning("[Deploy] Task {TaskId} lost its lease while running (recovered by the reaper or taken over); not recording an outcome, leaving the task state as recovered", ctx.ServerTaskId);
+
+        return true;
+    }
+
+    // Writes the outcome, then announces what was written. The announcement (lifecycle event → audit history, task log, activity node) is the intended one
+    // only when the write landed as intended; otherwise it is the outcome that was actually written (a racing user cancel ends Cancelled and is announced
+    // Cancelled), and nothing at all when this run recorded nothing (the task belongs to another run, which announces its own outcome).
+    private async Task CompleteAsync(Func<Task<DeploymentOutcome>> write, DeploymentOutcome intended, DeploymentLifecycleEvent announcement, CancellationToken ct)
+    {
+        var outcome = await write().ConfigureAwait(false);
+
+        var actual = outcome == intended ? announcement : AnnouncementOf(outcome);
+
+        if (actual != null) await lifecycle.EmitAsync(actual, ct).ConfigureAwait(false);
+    }
+
+    private static DeploymentLifecycleEvent AnnouncementOf(DeploymentOutcome outcome) => outcome switch
+    {
+        DeploymentOutcome.Succeeded => new DeploymentSucceededEvent(new DeploymentEventContext()),
+        DeploymentOutcome.Failed => new DeploymentFailedEvent(new DeploymentEventContext()),
+        DeploymentOutcome.Cancelled => new DeploymentCancelledEvent(new DeploymentEventContext()),
+        DeploymentOutcome.Paused => new DeploymentPausedEvent(new DeploymentEventContext()),
+        _ => null
+    };
+
+    // The catch paths' form of CompleteAsync: a failed write or announcement is logged, never thrown, so it cannot replace the outcome the catch decided on.
+    // A failed write announces nothing — there is no persisted outcome to announce.
+    private async Task SafeCompleteAsync(DeploymentTaskContext ctx, Func<Task<DeploymentOutcome>> write, DeploymentOutcome intended, DeploymentLifecycleEvent announcement)
+    {
+        if (IsLeaseLost(ctx)) return;
+
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(CompletionTimeoutSeconds));
 
         try
         {
-            await lifecycle.EmitAsync(lifecycleEvent, timeout.Token);
+            await CompleteAsync(write, intended, announcement, timeout.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            Log.Warning(ex, "[Deploy] Failed to emit lifecycle event for task {TaskId}", ctx.ServerTaskId);
-        }
-
-        try
-        {
-            await completionAction();
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "[Deploy] Failed to complete task {TaskId} state transition", ctx.ServerTaskId);
+            Log.Error(ex, "[Deploy] Failed to complete task {TaskId} state transition or announce it", ctx.ServerTaskId);
         }
     }
 

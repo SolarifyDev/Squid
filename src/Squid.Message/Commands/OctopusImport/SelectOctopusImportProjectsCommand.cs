@@ -7,6 +7,7 @@ namespace Squid.Message.Commands.OctopusImport;
 
 /// <summary>Chooses the Octopus projects a session reads and imports; only those and the shared resources they use are imported.</summary>
 [RequiresPermission(Permission.ProjectCreate)]
+[SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes")]
 public class SelectOctopusImportProjectsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

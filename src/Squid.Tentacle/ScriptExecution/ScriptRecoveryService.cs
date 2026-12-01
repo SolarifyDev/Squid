@@ -88,12 +88,9 @@ public class ScriptRecoveryService
                         TargetNamespace = string.IsNullOrEmpty(targetNamespace) ? null : targetNamespace
                     };
 
-                    InjectFailure(ticketId, service,
-                        "Pending script could not be recovered: agent restarted while script was queued. Variables and files are no longer available.");
+                    InjectFailureUnlessReattached(ticketId, service);
 
                     podOps.DeleteSecret(secret.Metadata.Name, settings.TentacleNamespace);
-
-                    Log.Information("Injected terminal failure for pending script {TicketId} from Secret", ticketId);
                 }
                 catch (Exception ex)
                 {
@@ -105,6 +102,20 @@ public class ScriptRecoveryService
         {
             Log.Warning(ex, "Failed to list pending script Secrets for recovery");
         }
+    }
+
+    // A Secret can outlive its queued ticket (the agent stopped before deleting it): a ticket whose pod RecoverScripts re-attached is running, not lost.
+    private static void InjectFailureUnlessReattached(string ticketId, ScriptPodService service)
+    {
+        if (service.ActiveScripts.ContainsKey(ticketId))
+        {
+            Log.Information("Pending script Secret for {TicketId} is stale: its pod was re-attached, keeping it running", ticketId);
+            return;
+        }
+
+        InjectFailure(ticketId, service, "Pending script could not be recovered: agent restarted while script was queued. Variables and files are no longer available.");
+
+        Log.Information("Injected terminal failure for pending script {TicketId} from Secret", ticketId);
     }
 
     private static void RecoverScript(ScriptStateFile state, string workDir, ScriptPodService service, KubernetesPodManager podManager, ScriptIsolationMutex mutex)
@@ -120,15 +131,39 @@ public class ScriptRecoveryService
 
         if (phase is "Succeeded" or "Failed")
         {
-            Log.Information("Recovered script {TicketId}: pod {PodName} already completed ({Phase})", state.TicketId, state.PodName, phase);
-            InjectFailure(state.TicketId, service, $"Pod completed during agent restart (phase: {phase})");
+            RecoverCompletedScript(state, workDir, service, podManager, mutex);
             return;
         }
 
         Log.Information("Recovered script {TicketId}: pod {PodName} still running ({Phase}), rebuilding context", state.TicketId, state.PodName, phase);
 
+        RestoreScriptContext(state, workDir, service, mutex);
+    }
+
+    // The pod finished while the agent was down. Re-adopt it like a running pod so the normal
+    // GetStatus/CompleteScript path derives the exit code (GetScriptContainerTermination), drains
+    // the logs, deletes the pod and cleans the workspace — one code path, no second parser.
+    private static void RecoverCompletedScript(ScriptStateFile state, string workDir, ScriptPodService service, KubernetesPodManager podManager, ScriptIsolationMutex mutex)
+    {
+        var termination = podManager.GetScriptContainerTermination(state.PodName);
+
+        if (termination == null)
+        {
+            Log.Warning("Recovered script {TicketId}: pod {PodName} completed but container 'script' has no readable terminated state", state.TicketId, state.PodName);
+            InjectFailure(state.TicketId, service, "Pod completed during agent restart but the exit code of container 'script' could not be read; the script result is unknown");
+            return;
+        }
+
+        Log.Information("Recovered script {TicketId}: pod {PodName} already completed (exit code {ExitCode}), restoring real result", state.TicketId, state.PodName, termination.ExitCode);
+
+        RestoreScriptContext(state, workDir, service, mutex);
+    }
+
+    private static void RestoreScriptContext(ScriptStateFile state, string workDir, ScriptPodService service, ScriptIsolationMutex mutex)
+    {
         var ctx = new ScriptPodContext(state.TicketId, state.PodName, workDir, state.EosMarkerToken);
         ctx.LastLogTimestamp = state.LastLogTimestamp;
+        ctx.SensitiveValues = SensitiveVariableDecryptor.ExtractSensitiveValues(workDir);
 
         var mutexHandle = TryReacquireMutex(state, mutex);
 
@@ -153,6 +188,6 @@ public class ScriptRecoveryService
 
     private static void InjectFailure(string ticketId, ScriptPodService service, string message)
     {
-        service.InjectTerminalResult(ticketId, ScriptExitCodes.UnknownResult, new List<ProcessOutput> { new(ProcessOutputSource.StdErr, message) });
+        service.InjectLostResult(ticketId, new List<ProcessOutput> { new(ProcessOutputSource.StdErr, message) });
     }
 }

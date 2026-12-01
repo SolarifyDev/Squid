@@ -93,7 +93,7 @@ public sealed class LinuxLifecycleContext : IDisposable
     /// only (skips apt + yum probes which would slow tests + introduce
     /// host-config sensitivity).
     /// </summary>
-    public string RenderProductionScriptForVersion(string targetVersion)
+    public string RenderProductionScriptForVersion(string targetVersion, int healthcheckRetries = 10)
     {
         // Load production .sh template directly + substitute all placeholders
         // manually. Mirrors what Windows
@@ -145,7 +145,7 @@ public sealed class LinuxLifecycleContext : IDisposable
             // safe-margin balance: well under production's 90s default,
             // generous enough for any reasonable python3 startup variance.
             // J.L.E.7 first Linux runner pass with retries=1 timed out.
-            .Replace("{{HEALTHCHECK_RETRIES}}", "10", StringComparison.Ordinal)
+            .Replace("{{HEALTHCHECK_RETRIES}}", healthcheckRetries.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("{{INSTALL_METHODS}}", installMethodsBlock, StringComparison.Ordinal);
     }
 
@@ -188,7 +188,7 @@ public sealed class LinuxLifecycleContext : IDisposable
     ///         to prove the swap actually landed.</item>
     /// </list>
     /// </summary>
-    public byte[] BuildV2BundleTarGz(string targetVersion, bool failHealthz = false, bool omitSquidTentacleBinary = false)
+    public byte[] BuildV2BundleTarGz(string targetVersion, bool failHealthz = false, bool omitSquidTentacleBinary = false, bool crashOnStart = false)
     {
         var serviceScriptBytes = File.ReadAllBytes(TestServiceScript);
 
@@ -218,6 +218,21 @@ public sealed class LinuxLifecycleContext : IDisposable
 
             script = script.Replace(healthyResponse, unhealthyResponse, StringComparison.Ordinal);
             serviceScriptBytes = Encoding.UTF8.GetBytes(script);
+        }
+
+        // Crash-on-start: the service exits 1 immediately after the `version` / `help` fast-paths (so the
+        // upgrade's post-restart version probe still works), before spawning the healthz responder. With the
+        // production restart policy systemd restarts it until StartLimitBurst refuses further starts - the
+        // exact state that made the rollback's plain `systemctl start` fail. Mirrors Windows' `crashOnStart`.
+        if (crashOnStart)
+        {
+            var script = Encoding.UTF8.GetString(serviceScriptBytes);
+            const string sentinel = "HEALTHZ_PID=\"\"\n";
+
+            if (!script.Contains(sentinel))
+                throw new InvalidOperationException($"Cannot inject crashOnStart mutation: test service script does not contain expected sentinel '{sentinel}'.");
+
+            serviceScriptBytes = Encoding.UTF8.GetBytes(script.Replace(sentinel, "exit 1\n" + sentinel, StringComparison.Ordinal));
         }
 
         // version.txt content is the FULL target version (NOT stripped)
@@ -459,18 +474,29 @@ public sealed class LinuxLifecycleContext : IDisposable
         return new FlockHolder(proc);
     }
 
+    /// <summary>Restored service that exits the moment systemd starts it.</summary>
+    public const string CrashOnStartScript = "#!/bin/bash\nexit 1\n";
+
+    /// <summary>
+    /// Restored service that starts, stays up for about a second, then dies.
+    /// systemd reports a Type=simple unit <c>active</c> for that whole second, so
+    /// only a health check that outlasts it (healthz, or a settle window) can tell
+    /// it from a healthy restore.
+    /// </summary>
+    public const string CrashAfterOneSecondScript = "#!/bin/bash\nsleep 1\nexit 1\n";
+
     /// <summary>
     /// Spawns a background watchdog Task that polls for the .bak directory
     /// (created by Phase B's `sudo mv $INSTALL_DIR $BAK_DIR`) and, on
-    /// detection, corrupts its embedded service script so any subsequent
-    /// rollback attempt's `systemctl start` fires the broken script and
-    /// exits 1 immediately.
+    /// detection, replaces its service script with <paramref name="brokenScript"/>
+    /// so the rollback's `systemctl start` restores a service that cannot stay
+    /// healthy.
     ///
     /// <para>Used by E1.uRollbackCritical-Linux to drive the worst-case
-    /// path: Phase B fails (failHealthz=true v2 triggers the rollback
-    /// chain) AND the rollback's restore-from-.bak ALSO fails (because
-    /// .bak's v1 is now corrupted) → ROLLBACK_OK=0 → exit 9 +
-    /// ROLLBACK_CRITICAL_FAILED status.</para>
+    /// path: Phase B fails (v2 never answers healthz, triggering the rollback
+    /// chain) AND the restore-from-.bak ALSO fails (because .bak's v1 is now
+    /// broken) → the restored service never passes the health predicate →
+    /// exit 9 + ROLLBACK_CRITICAL_FAILED status.</para>
     ///
     /// <para>Why a watchdog (not pre-corruption): the .bak directory is
     /// created at runtime by Phase B's mv. Pre-corrupting INSTALL_DIR's
@@ -481,19 +507,29 @@ public sealed class LinuxLifecycleContext : IDisposable
     /// <para>Why ownership works: <c>sudo mv</c> preserves file ownership.
     /// The test process owns INSTALL_DIR (under /tmp). After mv, .bak
     /// is still owned by the test process — we can write to it without
-    /// sudo. Setting mode 0755 keeps the script executable so systemd
-    /// CAN run it (and observe the immediate exit-1).</para>
+    /// sudo.</para>
     ///
     /// <para>Returns a Task that completes when corruption is applied OR
     /// the deadline expires. Caller awaits it after the .sh returns to
     /// confirm the watchdog actually fired (vs the .sh somehow finishing
     /// before .bak was even created — which would invalidate the test).</para>
     /// </summary>
-    public Task<bool> StartBakCorruptionWatchdog(TimeSpan deadline)
+    public Task<bool> StartBakCorruptionWatchdog(TimeSpan deadline, string brokenScript = CrashOnStartScript)
     {
         var bakDir = Fixture.InstallDir + ".bak";
         var bakScriptPath = Path.Combine(bakDir, "squid-linux-test-service.sh");
 
+        return StartCorruptionWatchdog(() => Directory.Exists(bakDir) && File.Exists(bakScriptPath), bakScriptPath, brokenScript, deadline);
+    }
+
+    /// <summary>
+    /// Polls <paramref name="trigger"/> and, once it holds, overwrites
+    /// <paramref name="scriptPath"/> with <paramref name="brokenScript"/> (mode 0755
+    /// so systemd can still exec it). Completes true when the corruption was
+    /// applied, false when the deadline passed first.
+    /// </summary>
+    public static Task<bool> StartCorruptionWatchdog(Func<bool> trigger, string scriptPath, string brokenScript, TimeSpan deadline)
+    {
         return Task.Run(() =>
         {
             var stopAt = DateTime.UtcNow + deadline;
@@ -501,14 +537,10 @@ public sealed class LinuxLifecycleContext : IDisposable
             {
                 try
                 {
-                    if (Directory.Exists(bakDir) && File.Exists(bakScriptPath))
+                    if (trigger())
                     {
-                        // Replace the v1 script with a deliberately broken
-                        // one. systemctl start will exec bash on this →
-                        // bash exits 1 → systemd marks unit failed → rollback
-                        // wait loop never sees is-active, ROLLBACK_OK=0.
-                        File.WriteAllText(bakScriptPath, "#!/bin/bash\nexit 1\n");
-                        File.SetUnixFileMode(bakScriptPath,
+                        File.WriteAllText(scriptPath, brokenScript);
+                        File.SetUnixFileMode(scriptPath,
                             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
                             UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
                             UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
@@ -517,7 +549,7 @@ public sealed class LinuxLifecycleContext : IDisposable
                 }
                 catch
                 {
-                    // .bak might be in flux during Phase B's mv — retry.
+                    // The target might be in flux during Phase B's mv / repoint — retry.
                 }
                 Thread.Sleep(50);
             }

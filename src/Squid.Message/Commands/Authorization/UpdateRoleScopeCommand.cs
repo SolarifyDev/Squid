@@ -7,12 +7,16 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Authorization;
 
 [RequiresPermission(Permission.TeamEdit)]
+[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 public class UpdateRoleScopeCommand : ICommand, ISpaceScoped
 {
     public int TeamId { get; set; }
     public int ScopedUserRoleId { get; set; }
+    [ResourceScopeExempt("the scope being assigned to the role, not a resource the message acts on")]
     public List<int> ProjectIds { get; set; } = new();
+    [ResourceScopeExempt("the scope being assigned to the role, not a resource the message acts on")]
     public List<int> EnvironmentIds { get; set; } = new();
+    [ResourceScopeExempt("the scope being assigned to the role, not a resource the message acts on")]
     public List<int> ProjectGroupIds { get; set; } = new();
 
     // P0-D.2: Populated by SpaceIdInjectionSpecification from the X-Space-Id header so

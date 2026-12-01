@@ -25,6 +25,9 @@ public sealed class ManualHealthCheckResult
     /// tooltip without further processing.</summary>
     public string Detail { get; init; } = string.Empty;
 
+    /// <summary>The plain-language reason a failed probe failed, when the transport's health check knows it; null otherwise.</summary>
+    public string Cause { get; init; }
+
     /// <summary>Structured error category for failed probes. <c>null</c> on
     /// success. Stable wire values: <c>"machine_disabled"</c> /
     /// <c>"no_health_checker"</c> / <c>"agent_unreachable"</c> /
@@ -39,7 +42,7 @@ public sealed class ManualHealthCheckResult
     /// <summary>Agent's reported OS string after the probe — could be the
     /// canonical <c>"Windows"</c> / <c>"Linux"</c> or the legacy long form
     /// <c>"Microsoft Windows NT 10.0.19045.0"</c>. Both are accepted by
-    /// <see cref="Squid.Core.Services.DeploymentExecution.Validation.WindowsOsStringHelper"/>.</summary>
+    /// <c>WindowsOsStringHelper</c>.</summary>
     public string Os { get; init; } = string.Empty;
 
     /// <summary>UTC timestamp of when the probe completed (regardless of
@@ -66,4 +69,9 @@ public static class ManualHealthCheckErrorCodes
     /// <c>MayBeOfflineAndCanBeSkipped</c> — the offline state is expected and reported as
     /// tolerated, so the FE can render a benign "offline (expected)" rather than a hard error.</summary>
     public const string OfflineTolerated = "offline_tolerated";
+
+    /// <summary>Another health check for the same machine (a sweep on any replica or an earlier
+    /// manual run) still held the per-machine probe lock after the wait — a machine is never
+    /// probed concurrently, so this run did not probe it.</summary>
+    public const string ProbeInProgress = "probe_in_progress";
 }

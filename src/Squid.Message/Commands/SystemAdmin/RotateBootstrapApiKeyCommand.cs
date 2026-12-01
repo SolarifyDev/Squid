@@ -19,6 +19,7 @@ namespace Squid.Message.Commands.SystemAdmin;
 /// rotation flow.</para>
 /// </summary>
 [RequiresPermission(Permission.AdministerSystem)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class RotateBootstrapApiKeyCommand : ICommand
 {
     /// <summary>

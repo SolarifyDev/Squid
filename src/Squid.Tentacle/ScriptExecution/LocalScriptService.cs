@@ -5,20 +5,23 @@ using System.Linq;
 using System.Text;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Contracts.Tentacle.V2;
 using Serilog;
 using Squid.Tentacle.Abstractions;
 using Squid.Tentacle.Observability;
 using Squid.Tentacle.Platform;
 using Squid.Tentacle.ScriptExecution.Logging;
 using Squid.Tentacle.ScriptExecution.State;
+using Squid.Tentacle.ScriptExecution.V2;
 using Squid.Tentacle.Security.Admission;
 
 namespace Squid.Tentacle.ScriptExecution;
 
-public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGracefulShutdownAware, IRunningScriptReporter
+public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITentacleScriptBackend, IGracefulShutdownAware, IRunningScriptReporter
 {
+    // In the direction a ticket moves (in flight -> tracked): a script being started is running too, its workspace is being written.
     public bool IsRunningScript(string ticketId)
-        => !string.IsNullOrEmpty(ticketId) && _scripts.ContainsKey(ticketId);
+        => !string.IsNullOrEmpty(ticketId) && (_startsInFlight.ContainsKey(ticketId) || _scripts.ContainsKey(ticketId));
 
 
     private readonly ConcurrentDictionary<string, RunningScript> _scripts = new();
@@ -34,10 +37,38 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
     /// <see cref="CompleteScript"/> calls <see cref="ScriptCancellationRegistry.Cleanup"/>.
     /// </summary>
     private readonly ScriptCancellationRegistry _cancellationRegistry = new();
+    private readonly ScriptTombstoneStore _tombstones;
+    private readonly TicketLockStripes _ticketLocks = new();
+    // Tickets being started right now (V1 or V2 Start), from the claim under the ticket lock until the script is tracked or the launch failed.
+    private readonly ConcurrentDictionary<string, byte> _startsInFlight = new();
+    // Cancels that met a ticket being started: its starter carries them out once the script is tracked, so a Cancel is never lost.
+    private readonly ConcurrentDictionary<string, CancelOrigin> _cancelRequests = new();
+
+    // Which protocol's cancel the starter carries out: V1 releases the ticket, V2 keeps its Canceled result for the V2 Complete.
+    private enum CancelOrigin { V1, V2 }
 
     /// <summary>Test-only — observe the per-ticket CTS registry's live entry count.
     /// Used to verify Cleanup is called on every exit path of LocalScriptService.</summary>
     internal int CancellationRegistryCountForTests => _cancellationRegistry.CountForTests;
+
+    /// <summary>Test-only — runs after a status poll has read the log file and before it decides the script's state.</summary>
+    internal Action? StatusLogsReadHookForTests { get; set; }
+
+    /// <summary>Test-only — runs inside V2 CompleteScript between reading the start-in-flight flag and looking the script up.</summary>
+    internal Action? CompleteStateLookupHookForTests { get; set; }
+
+    /// <summary>Test-only — runs right after the pre-lock output drain and before the ticket lock is taken (the window in which a still-running script can exit).</summary>
+    internal Action? AfterPreLockDrainHookForTests { get; set; }
+
+    /// <summary>Test-only — runs in a start once it holds its isolation mutex, before its workspace is created.</summary>
+    internal Action? StartUnderwayHookForTests { get; set; }
+
+    /// <summary>Test-only — runs in a start after its files are written, before its process is started.</summary>
+    internal Action? AfterFilesWrittenHookForTests { get; set; }
+
+    /// <summary>Test-only — runs in a Cancel that saw the ticket being started, before it records its cancel request.</summary>
+    internal Action? BeforeCancelRequestRecordedHookForTests { get; set; }
+
     private readonly IScriptStateStoreFactory _stateStoreFactory;
     private readonly IAdmissionPolicySource? _admissionPolicySource;
     private volatile bool _draining;
@@ -96,12 +127,27 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
     // target version format.
     private static readonly string AgentVersion = Core.AssemblyVersion.Canonical;
 
+    /// <summary>
+    /// How long after a script's process exits we keep waiting for its stdout/stderr to reach EOF before we stop
+    /// reading. A script that leaves a background child holding the pipe open would otherwise block every waiter
+    /// until that child exits.
+    /// </summary>
+    internal static readonly TimeSpan DefaultOutputDrainTimeout = TimeSpan.FromSeconds(10);
+
+    internal TimeSpan OutputDrainTimeout { get; init; } = DefaultOutputDrainTimeout;
+
     public LocalScriptService() : this(new ScriptStateStoreFactory()) { }
 
     public LocalScriptService(IScriptStateStoreFactory stateStoreFactory, IAdmissionPolicySource? admissionPolicySource = null)
+        : this(stateStoreFactory, admissionPolicySource, ScriptTombstoneStore.ForTempRoot())
+    {
+    }
+
+    internal LocalScriptService(IScriptStateStoreFactory stateStoreFactory, IAdmissionPolicySource? admissionPolicySource, ScriptTombstoneStore tombstones)
     {
         _stateStoreFactory = stateStoreFactory ?? throw new ArgumentNullException(nameof(stateStoreFactory));
         _admissionPolicySource = admissionPolicySource;
+        _tombstones = tombstones;
     }
 
     public ScriptStatusResponse StartScript(StartScriptCommand command)
@@ -118,8 +164,6 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
         if (command.ScriptTicket == null)
             throw new ArgumentException("StartScriptCommand.ScriptTicket is required for idempotent execution", nameof(command));
 
-        var ticketId = command.ScriptTicket.TaskId;
-
         // Admission policy is the agent-side last-line-of-defence. It runs before
         // any idempotency lookup so even a redelivered StartScript is re-evaluated
         // against the current policy (the rules may have tightened since the
@@ -127,108 +171,213 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
         if (TryEvaluateAdmission(command, out var denial))
             return denial!;
 
-        if (TryReturnInMemoryStatus(command.ScriptTicket, out var inMemoryResponse))
-            return inMemoryResponse!;
+        var ticket = command.ScriptTicket;
 
-        var workDir = ResolveWorkDir(ticketId);
+        return StartOnce(command, () => PeekKnownV1(ticket), () => InFlightStatusV1(ticket, 0), () => LaunchClaimed(command));
+    }
 
-        if (TryReturnPersistedStatus(command.ScriptTicket, workDir, out var persistedResponse))
-            return persistedResponse!;
+    /// <summary>
+    /// The one start path for V1 and V2. Under the ticket lock a ticket whose start is in flight answers from that start, a known ticket answers
+    /// from what is known, and a new ticket is claimed (in flight) — so two Starts of one ticket, whichever protocol each used, run it once, and a
+    /// V1 Cancel or Complete, which decide under the same lock, find it in flight or not, never in between. The launch itself (mutex wait, file
+    /// writes, process start) runs outside the lock, see <see cref="LaunchClaimed"/>.
+    /// </summary>
+    private T StartOnce<T>(StartScriptCommand command, Func<T?> peekKnown, Func<T> inFlight, Func<T> launchClaimed) where T : class
+    {
+        var ticketId = command.ScriptTicket.TaskId;
 
+        DrainOutputOutsideTicketLock(command.ScriptTicket);
+
+        lock (_ticketLocks.For(ticketId))
+        {
+            // In flight first: a start ends its claim only after it tracked its script, so a ticket not in flight here is tracked or was never launched.
+            if (_startsInFlight.ContainsKey(ticketId)) return inFlight();
+
+            var known = peekKnown();
+
+            if (known != null) return known;
+
+            _startsInFlight[ticketId] = 0;
+        }
+
+        return launchClaimed();
+    }
+
+    // Under the ticket lock, after the pre-lock drain: the tracked script, else a start a previous agent run persisted.
+    private ScriptStatusResponse? PeekKnownV1(ScriptTicket ticket)
+    {
+        if (_scripts.TryGetValue(ticket.TaskId, out var existing)) return BuildStatus(ticket, existing, drain: false);
+
+        return TryReturnPersistedStatus(ticket, ResolveWorkDir(ticket.TaskId), out var persisted) ? persisted : null;
+    }
+
+    // A start still in flight has no output yet: Running with nothing new, as its persisted Starting state answers. Never Complete + UnknownResult,
+    // which a V1 server reads as "unknown ticket" and answers by dispatching the script again.
+    private static ScriptStatusResponse InFlightStatusV1(ScriptTicket ticket, long lastLogSequence) => new(ticket, ProcessState.Running, 0, new List<ProcessOutput>(), lastLogSequence);
+
+    /// <summary>
+    /// The one launch path (V1 and V2 Start). On entry the ticket is in flight; the claim ends once its script is tracked (or the launch failed),
+    /// and only then does the starter take a cancel handed to it (see <see cref="EndStartClaim"/>) and carry it out on the tracked script.
+    /// </summary>
+    private ScriptStatusResponse LaunchClaimed(StartScriptCommand command)
+    {
+        RunningScript running;
+        CancelOrigin? handedCancel;
+
+        try
+        {
+            running = LaunchTracked(command);
+        }
+        finally
+        {
+            handedCancel = EndStartClaim(command.ScriptTicket.TaskId);
+        }
+
+        if (handedCancel is { } origin) return CancelHandedToStarter(command.ScriptTicket, origin);
+
+        WaitForEarlyCompletion(running, command.DurationToWaitForScriptToFinish);
+
+        return BuildStatus(command.ScriptTicket, running);
+    }
+
+    // Claim first, request second: a Cancel records its request before it re-reads the claim, so either it still sees the ticket in flight and
+    // this take finds the request, or it sees the claim gone and takes the request back itself. Whoever removes the request owns the cancel.
+    // A failed launch takes (and drops) the request too: there is nothing to cancel.
+    private CancelOrigin? EndStartClaim(string ticketId)
+    {
+        _startsInFlight.TryRemove(ticketId, out _);
+
+        return _cancelRequests.TryRemove(ticketId, out var origin) ? origin : null;
+    }
+
+    private ScriptStatusResponse CancelHandedToStarter(ScriptTicket ticket, CancelOrigin origin)
+    {
+        Log.Information("Cancel requested while ticket {TicketId} was starting, cancelling its script", ticket.TaskId);
+
+        if (origin == CancelOrigin.V2)
+        {
+            CancelOutsideStartV2(ticket, 0);
+            return CompletedResponse(ticket, ScriptExitCodes.Canceled);
+        }
+
+        // A later Cancel or Complete may have taken the script meanwhile: it is then theirs to finish.
+        return _scripts.TryRemove(ticket.TaskId, out var running) ? CancelRunning(ticket, 0, running) : CompletedResponse(ticket, ScriptExitCodes.Canceled);
+    }
+
+    /// <summary>
+    /// A ticket being started has nothing this Cancel may take yet: record the request for the starter. True when the starter took the cancel
+    /// over; false when no start is in flight (the caller cancels whatever is tracked itself).
+    /// </summary>
+    private bool TryHandCancelToStarter(ScriptTicket ticket, CancelOrigin origin)
+    {
+        var ticketId = ticket.TaskId;
+
+        if (!_startsInFlight.ContainsKey(ticketId)) return false;
+
+        // The starter may be waiting for the isolation mutex or writing files: the soft-cancel token cuts that short.
+        _cancellationRegistry.Cancel(ticket);
+
+        BeforeCancelRequestRecordedHookForTests?.Invoke();
+
+        _cancelRequests[ticketId] = origin;
+
+        if (_startsInFlight.ContainsKey(ticketId)) return true;
+
+        // The claim ended meanwhile, so the script is tracked (or never launched): take the request back unless the starter already took it.
+        _cancelRequests.TryRemove(ticketId, out _);
+
+        return false;
+    }
+
+    // Outside the ticket lock: the mutex wait, the workspace and the process start. Returns the script once it is tracked.
+    private RunningScript LaunchTracked(StartScriptCommand command)
+    {
         DiskSpaceChecker.EnsureDiskHasEnoughFreeSpace(Path.GetTempPath());
         CleanupOrphanedWorkspacesIfDue();
 
-        //  (audit ARCH.9 F1.1) — pure-sync mutex acquire.
-        //  this was AcquireAsync(...).GetAwaiter.GetResult:
-        // sync-over-async pattern that burned a Halibut RPC thread on a
-        // Task.Delay-based async polling loop (allocation churn, threadpool
-        // pressure under contention). The new TryAcquireBlocking uses
-        // synchronous Thread.Sleep / WaitHandle.WaitOne polling — same
-        // observable behaviour, no Task allocation, no async state machine.
-        //
-        // The CancellationToken plumbed in is the per-ticket soft-cancel
-        // token from the registry — a CancelScript RPC arriving mid-acquire
-        // short-circuits the polling loop instead of waiting for the full
-        // configured timeout.
+        //  (audit ARCH.9 F1.1) — pure-sync mutex acquire (no sync-over-async). The token is the
+        // per-ticket soft-cancel token from the registry: a CancelScript RPC arriving mid-acquire
+        // short-circuits the polling loop instead of waiting for the full configured timeout.
         var softCancelToken = _cancellationRegistry.GetOrCreate(command.ScriptTicket);
         var isolationHandle = _isolationMutex.TryAcquireBlocking(command, softCancelToken);
 
         if (isolationHandle == null)
             throw new InvalidOperationException("Failed to acquire script isolation mutex within the configured timeout");
 
-        // P0-T.5 (2026-04-24 audit): ownership of isolationHandle stays with the local
-        // until RunningScript is constructed. Every step between acquire and that
-        // construction can throw (Directory.CreateDirectory, state-store save, file
-        // writes, process start). Pre-fix, any such exception leaked the handle and
-        // the mutex stayed held forever — subsequent FullIsolation scripts with the
-        // same mutex name blocked until their configured timeout fired. The T.7 fix
-        // made this more reachable because WriteAdditionalFiles now rethrows.
-        //
-        // The try / catch transfers disposal responsibility in one place: if we get
-        // past RunningScript construction, ownership is RunningScript's (it disposes
-        // the handle on Complete / Cancel / error). We null out the local so the
-        // catch block doesn't double-dispose.
+        StartUnderwayHookForTests?.Invoke();
+
+        return StartTrackedProcess(command, isolationHandle, softCancelToken);
+    }
+
+    private RunningScript StartTrackedProcess(StartScriptCommand command, IDisposable? isolationHandle, CancellationToken softCancelToken)
+    {
+        var ticketId = command.ScriptTicket.TaskId;
+        var workDir = ResolveWorkDir(ticketId);
+
+        // P0-T.5 (2026-04-24 audit): ownership of isolationHandle stays with the local until RunningScript is constructed — every
+        // step before that can throw, and a leaked handle would hold the mutex forever. Past the construction RunningScript owns
+        // it (disposed on Complete / Cancel / error), so the local is nulled and the catch block doesn't double-dispose.
         try
         {
-            Directory.CreateDirectory(workDir);
-            SetDirectoryPermissions(workDir);
+            var stateStore = PrepareWorkspace(workDir, command, softCancelToken);
 
-            var stateStore = _stateStoreFactory.Create(workDir);
-            stateStore.Save(new ScriptState
-            {
-                TicketId = ticketId,
-                Progress = ScriptProgress.Starting,
-                CreatedAt = DateTimeOffset.UtcNow
-            });
-
-            var syntax = command.ScriptSyntax;
-            WriteScriptFile(workDir, command.ScriptBody, syntax);
-            // : thread the per-ticket soft-cancel token so a
-            // CancelScript RPC arriving mid-write actually aborts.
-            WriteAdditionalFiles(workDir, command.Files, softCancelToken);
+            AfterFilesWrittenHookForTests?.Invoke();
 
             var process = StartProcess(workDir, command);
             var logWriter = new SequencedLogWriter(Path.Combine(workDir, "output.log"));
-            var traceId = ResolveParentTraceId(command);
-            var running = new RunningScript(process, workDir, isolationHandle, stateStore, logWriter, command, traceId);
+            var running = new RunningScript(process, workDir, isolationHandle!, stateStore, logWriter, command, ResolveParentTraceId(command)) { OutputDrainTimeout = OutputDrainTimeout };
 
-            // Ownership transferred — RunningScript.Dispose now owns the mutex handle.
             isolationHandle = null;
 
             BeginReadOutput(process, running);
             _scripts[ticketId] = running;
 
-            stateStore.Save(new ScriptState
-            {
-                TicketId = ticketId,
-                Progress = ScriptProgress.Running,
-                ProcessId = process.Id,
-                // OS-reported start time captured alongside the PID so orphan-state
-                // detection (TryBuildStatusFromPersistedLogs) can distinguish
-                // "same process still running" from "PID got recycled to an
-                // unrelated process". Without this, a long-running tentacle
-                // eventually hits PID wrap and reports a recycled PID's live
-                // status as the original script's — reintroducing the
-                // observer-hang bug's latent sequel.
-                ProcessStartedAt = TryGetProcessStartTime(process),
-                CreatedAt = DateTimeOffset.UtcNow,
-                StartedAt = DateTimeOffset.UtcNow
-            });
+            SaveRunningState(stateStore, ticketId, process);
 
-            Log.Information("Started script {TicketId} in {WorkDir} (syntax: {Syntax})", ticketId, workDir, syntax);
+            // MUST come after the Running save above: a script that exits immediately would otherwise have
+            // its Complete record overwritten by the stale Running snapshot.
+            HookNaturalExitPersistence(process, running);
 
-            WaitForEarlyCompletion(running, command.DurationToWaitForScriptToFinish);
+            Log.Information("Started script {TicketId} in {WorkDir} (syntax: {Syntax})", ticketId, workDir, command.ScriptSyntax);
 
-            return BuildStatus(command.ScriptTicket, running);
+            return running;
         }
         catch
         {
-            // Dispose releases the mutex; LockRelease.Dispose is idempotent so re-entry
-            // during exception unwinding is safe. Null after the successful RunningScript
-            // transfer means this is a no-op on the happy path.
             isolationHandle?.Dispose();
             throw;
         }
+    }
+
+    private IScriptStateStore PrepareWorkspace(string workDir, StartScriptCommand command, CancellationToken softCancelToken)
+    {
+        Directory.CreateDirectory(workDir);
+        SetDirectoryPermissions(workDir);
+
+        var stateStore = _stateStoreFactory.Create(workDir);
+        stateStore.Save(new ScriptState { TicketId = command.ScriptTicket.TaskId, Progress = ScriptProgress.Starting, CreatedAt = DateTimeOffset.UtcNow });
+
+        WriteScriptFile(workDir, command.ScriptBody, command.ScriptSyntax);
+
+        // : thread the per-ticket soft-cancel token so a CancelScript RPC arriving mid-write actually aborts.
+        WriteAdditionalFiles(workDir, command.Files, softCancelToken);
+
+        return stateStore;
+    }
+
+    private static void SaveRunningState(IScriptStateStore stateStore, string ticketId, Process process)
+    {
+        stateStore.Save(new ScriptState
+        {
+            TicketId = ticketId,
+            Progress = ScriptProgress.Running,
+            ProcessId = process.Id,
+            // OS-reported start time captured alongside the PID so orphan-state detection (TryBuildStatusFromPersistedLogs)
+            // can tell "same process still running" from "PID got recycled to an unrelated process".
+            ProcessStartedAt = TryGetProcessStartTime(process),
+            CreatedAt = DateTimeOffset.UtcNow,
+            StartedAt = DateTimeOffset.UtcNow
+        });
     }
 
     private static string? ResolveParentTraceId(StartScriptCommand command)
@@ -279,14 +428,6 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
                 new(ProcessOutputSource.StdErr, $"Admission denied by rule '{ruleId}': {reason}")
             },
             0);
-    }
-
-    private bool TryReturnInMemoryStatus(ScriptTicket ticket, out ScriptStatusResponse? response)
-    {
-        response = null;
-        if (!_scripts.TryGetValue(ticket.TaskId, out var existing)) return false;
-        response = BuildStatus(ticket, existing);
-        return true;
     }
 
     private bool TryReturnPersistedStatus(ScriptTicket ticket, string workDir, out ScriptStatusResponse? response)
@@ -365,8 +506,12 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
         catch { /* Best-effort early return — polling will catch final state */ }
     }
 
-    private static ScriptStatusResponse BuildStatus(ScriptTicket ticket, RunningScript running, long afterSequence = -1)
+    private ScriptStatusResponse BuildStatus(ScriptTicket ticket, RunningScript running, long afterSequence = -1, bool drain = true)
     {
+        // Exit is read ONCE, before draining. Reading it after the log file let a process that exited in between be
+        // reported Complete with logs read while it was still running, i.e. without its final lines.
+        var exited = running.Process.HasExited;
+
         // Drain AsyncStreamReader callbacks on the FIRST poll that observes
         // HasExited=true. Without this, GetStatus can return state=Complete
         // with stdout lines still in flight on the threadpool — the line is
@@ -382,57 +527,83 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
         // additional times after seeing Complete; this fix removes the race
         // at its source so single-poll callers also get the full output.
         //
-        // Idempotent: WaitForExit() on an already-drained process is a no-op,
-        // but we gate via Interlocked.Exchange to avoid taking the lock-equivalent
-        // path on every subsequent poll.
-        DrainAsyncReadersOnce(running);
+        // Idempotent and bounded — see AwaitOutputDrained.
+        if (drain) AwaitOutputDrained(running);
+
+        // Without a drain (under a ticket lock), "exited" is only trustworthy once the output is complete; otherwise the final lines could be missing from a Complete.
+        if (!drain && !running.OutputDrained) exited = false;
 
         // Cursor MUST be derived from the same disk read as `logs` — see
         // ReadLogsAndCursor's XML for the race that the previous two-source
         // code (ReadLogs + LogWriter.NextSequence) opened.
         var (logs, nextSequence) = ReadLogsAndCursor(running, afterSequence);
-        var state = running.Process.HasExited ? ProcessState.Complete : ProcessState.Running;
-        var exitCode = running.Process.HasExited ? running.Process.ExitCode : 0;
+
+        StatusLogsReadHookForTests?.Invoke();
+
+        var state = exited ? ProcessState.Complete : ProcessState.Running;
+        var exitCode = exited ? running.Process.ExitCode : 0;
 
         return new ScriptStatusResponse(ticket, state, exitCode, logs, nextSequence);
     }
 
     /// <summary>
-    /// Drains <see cref="Process.OutputDataReceived"/> / <see cref="Process.ErrorDataReceived"/>
-    /// callbacks via the parameterless <see cref="Process.WaitForExit()"/> overload,
-    /// AT MOST ONCE per <paramref name="running"/> instance. No-op when the process
-    /// hasn't exited yet (the readers are still actively delivering lines).
+    /// Waits (bounded) for the script's stdout/stderr readers to reach EOF once its process has exited, so the final
+    /// output lines are on disk before the result is read or recorded. No-op while the process is still running.
     ///
-    /// <para>The .NET docs say: "Following a call to <see cref="Process.BeginOutputReadLine"/>,
-    /// only calling <see cref="Process.WaitForExit()"/> (no args) ensures async output is
-    /// flushed before returning." The timeout overload, and the implicit `HasExited` poll,
-    /// do NOT wait for the AsyncStreamReader to drain.</para>
+    /// <para>Deliberately NOT the parameterless <see cref="Process.WaitForExit()"/>: that waits until EVERY holder of the
+    /// pipe closes it, so a script that leaves a background child (<c>nohup app &amp;</c>) blocks the caller until that child
+    /// exits. EOF is tracked from the readers' own end-of-stream callbacks instead; if it has not arrived
+    /// <see cref="RunningScript.OutputDrainTimeout"/> after the exit was first observed, reading stops, what was captured is
+    /// kept and a truncation line is appended. The wait is anchored at the first observed exit, so concurrent and later
+    /// callers share one deadline and never add up.</para>
     ///
-    /// <para>Race we're closing: process writes "last line" → process exits → threadpool
-    /// hasn't yet scheduled the <c>OutputDataReceived</c> callback for "last line" → test
-    /// polls <see cref="GetStatus"/> → sees <c>HasExited=true</c> → reads log file from disk
-    /// → "last line" not there yet → returns Complete with truncated logs.</para>
+    /// <para>Never call this while holding a ticket lock: it can block for up to the drain timeout.</para>
     /// </summary>
-    private static void DrainAsyncReadersOnce(RunningScript running)
+    private static void AwaitOutputDrained(RunningScript running)
     {
-        if (!running.Process.HasExited) return;
-        if (Interlocked.Exchange(ref running.DrainedAsyncReaders, 1) != 0) return;
+        if (running.OutputDrained || IsProcessRunning(running)) return;
 
-        try
+        running.NoteExitObserved();
+
+        lock (running.DrainGate)
         {
-            running.Process.WaitForExit();
-        }
-        catch
-        {
-            // Drain is best-effort — if Process was disposed mid-drain (e.g.
-            // CompleteScript ran concurrently), the readers are gone anyway.
+            if (running.OutputDrained) return;
+
+            if (!running.OutputEof.Task.Wait(running.RemainingDrainBudget()))
+                StopReadingOutput(running);
+
+            running.OutputDrained = true;
         }
     }
 
+    private static void StopReadingOutput(RunningScript running)
+    {
+        Log.Warning("Script output pipe still open {Seconds}s after exit (a background process kept it); stopping output capture for {WorkDir}", running.OutputDrainTimeout.TotalSeconds, running.WorkDir);
+
+        try
+        {
+            running.Process.CancelOutputRead();
+            running.Process.CancelErrorRead();
+        }
+        catch (InvalidOperationException)
+        {
+            // Readers were never started or the process object is already released: nothing left to stop.
+        }
+
+        running.LogWriter?.Append(ProcessOutputSource.StdErr, OutputTruncatedMessage);
+    }
+
+    internal const string OutputTruncatedMessage = "[squid] output truncated: a background process kept the output pipe open after the script exited";
+
     public ScriptStatusResponse GetStatus(ScriptStatusRequest request)
     {
+        // Flag first: a start ends its claim only after it tracked its script, so reading in this order cannot miss a start that finishes while we look.
+        var startInFlight = _startsInFlight.ContainsKey(request.Ticket.TaskId);
+
         if (_scripts.TryGetValue(request.Ticket.TaskId, out var running))
             return BuildStatus(request.Ticket, running, request.LastLogSequence - 1);
+
+        if (startInFlight) return InFlightStatusV1(request.Ticket, request.LastLogSequence);
 
         var workDir = ResolveWorkDir(request.Ticket.TaskId);
 
@@ -594,80 +765,106 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
         if (command.Ticket == null)
             throw new ArgumentException("CompleteScriptCommand.Ticket is required", nameof(command));
 
-        if (!_scripts.TryRemove(command.Ticket.TaskId, out var running))
+        var running = TakeForCompleteV1(command, out var notRunning);
+
+        return running == null ? notRunning! : CompleteRunning(command.Ticket, command.LastLogSequence, running);
+    }
+
+    /// <summary>
+    /// Under the ticket lock, serialized with Start's claim: the tracked script is taken; a ticket whose start is in flight keeps its Starting
+    /// state and soft-cancel token (the starter still needs both) and gets the unchanged V1 answer for nothing to release; any other ticket is
+    /// released from disk.
+    /// </summary>
+    private RunningScript? TakeForCompleteV1(CompleteScriptCommand command, out ScriptStatusResponse? notRunning)
+    {
+        notRunning = null;
+
+        lock (_ticketLocks.For(command.Ticket.TaskId))
         {
-            var workDir = ResolveWorkDir(command.Ticket.TaskId);
-            DeletePersistedStateIfAny(workDir);
-            //  audit follow-up (#1): CompleteScript early-return
-            // path was missing _cancellationRegistry.Cleanup. The leak
-            // path: StartScript registers with the registry BEFORE
-            // _scripts.TryAdd; if a failure between those steps leaves
-            // the registry populated but _scripts empty, a subsequent
-            // CompleteScript hits this branch — pre-fix the registry
-            // entry leaked. Now matches the CancelScript pattern
-            // (Cleanup on every exit path). Test verifies the call site
-            // is executed; full leak-path repro requires mid-Start
-            // failure injection that's not in scope for this phase.
-            _cancellationRegistry.Cleanup(command.Ticket);
-            return CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult);
+            var startInFlight = _startsInFlight.ContainsKey(command.Ticket.TaskId);
+
+            if (_scripts.TryRemove(command.Ticket.TaskId, out var running)) return running;
+
+            notRunning = startInFlight ? CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult) : ReleaseNotRunningV1(command);
+
+            return null;
         }
+    }
 
+    private ScriptStatusResponse ReleaseNotRunningV1(CompleteScriptCommand command)
+    {
+        var workDir = ResolveWorkDir(command.Ticket.TaskId);
+        var recovered = RecoverPersistedCompletion(command, workDir);
+        DeletePersistedStateIfAny(workDir);
+        //  audit follow-up (#1): CompleteScript early-return
+        // path was missing _cancellationRegistry.Cleanup. The leak
+        // path: StartScript registers with the registry BEFORE
+        // _scripts.TryAdd; if a failure between those steps leaves
+        // the registry populated but _scripts empty, a subsequent
+        // CompleteScript hits this branch — pre-fix the registry
+        // entry leaked. Now matches the CancelScript pattern
+        // (Cleanup on every exit path). Test verifies the call site
+        // is executed; full leak-path repro requires mid-Start
+        // failure injection that's not in scope for this phase.
+        _cancellationRegistry.Cleanup(command.Ticket);
+        return recovered ?? CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult);
+    }
+
+    private ScriptStatusResponse CompleteRunning(ScriptTicket ticket, long lastLogSequence, RunningScript running, int? forcedExitCode = null, Func<int, bool>? onFinalExitCode = null, TimeSpan? exitWait = null)
+    {
         if (!running.Process.HasExited)
-            running.Process.WaitForExit(TimeSpan.FromSeconds(30));
+            running.Process.WaitForExit(exitWait ?? TimeSpan.FromSeconds(30));
 
-        // ALWAYS drain async stream readers before reading logs — even if
-        // the process exited before this method was called.
-        //
-        // Per .NET docs: WaitForExit() with no parameters waits for the
-        // process to exit AND for the async output / error stream readers
-        // to be flushed. The bool overload above (WaitForExit(timeout))
-        // does NOT wait for async readers. WaitForExit(timeout) on an
-        // already-exited process is a no-op AND skips the flush; without
-        // calling WaitForExit() afterwards, .NET's AsyncStreamReader can
-        // still be mid-callback, holding output that hasn't reached the
-        // LogWriter yet.
-        //
-        // Concrete failure mode this eliminates (PR #273 round 1-3 chased
-        // it via 1s/2s sleep workarounds):
-        //   1. Script writes a single line + exits within 50ms
-        //   2. CompleteScript called; HasExited=true → WaitForExit(timeout)
-        //      branch SKIPPED entirely
-        //   3. ReadLogs reads disk; AsyncStreamReader callback hasn't
-        //      fired yet → log file is empty
-        //   4. Test sees ExitCode=0 + AllText=""
-        //   5. Worse: the late callback fires AFTER LogWriter.Dispose()
-        //      and gets silently dropped by SequencedLogWriter.Append's
-        //      _disposed guard (see that method's "Late-OutputDataReceived
-        //      race" comment)
-        //
-        // Fast: WaitForExit() on an already-exited process only waits for
-        // async readers to finish their final callbacks. For tiny output
-        // (single line) this is sub-millisecond.
-        running.Process.WaitForExit();
+        // ALWAYS drain the output readers before reading logs, even if the process exited before this call: the
+        // timed WaitForExit above does not wait for them, and a late callback would hit a disposed LogWriter.
+        // Bounded — see AwaitOutputDrained.
+        AwaitOutputDrained(running);
 
-        var logs = ReadLogs(running, command.LastLogSequence - 1);
-        var exitCode = running.Process.HasExited ? running.Process.ExitCode : ScriptExitCodes.Timeout;
+        var logs = ReadLogs(running, lastLogSequence - 1);
+        var exitCode = forcedExitCode ?? (running.Process.HasExited ? running.Process.ExitCode : ScriptExitCodes.Timeout);
 
-        PersistCompleteState(running, exitCode);
+        FinalizeState(running, exitCode);
 
         // Write the execution manifest BEFORE workspace cleanup so the audit
         // artifact is guaranteed to hit disk even if cleanup aborts. The manifest
         // is useful to operators doing post-mortems even after the workspace
         // itself is gone — it gets copied out to a durable archive externally.
-        WriteExecutionManifest(running, command.Ticket.TaskId, exitCode);
+        WriteExecutionManifest(running, ticket.TaskId, exitCode);
+
+        // The hook returns false when the result could not be recorded elsewhere (tombstone write failed): the state file
+        // in the workspace is then the only record, so the workspace must stay.
+        var releaseWorkspace = onFinalExitCode?.Invoke(exitCode) ?? true;
 
         running.LogWriter?.Dispose();
         running.IsolationHandle?.Dispose();
-        CleanupWorkDir(running.WorkDir);
+
+        if (releaseWorkspace)
+            CleanupWorkDir(running.WorkDir);
+        else
+            StateOnlyWorkspace.Scrub(running.WorkDir);
+
         running.Process.Dispose();
 
         // : release the per-ticket soft-cancel CTS now the
         // script has reached a terminal state. Without this, the registry
         // accumulates one CTS per script ever run — small leak but
         // unbounded over agent lifetime.
-        _cancellationRegistry.Cleanup(command.Ticket);
+        _cancellationRegistry.Cleanup(ticket);
 
-        return new ScriptStatusResponse(command.Ticket, ProcessState.Complete, exitCode, logs, running.LogSequence);
+        return new ScriptStatusResponse(ticket, ProcessState.Complete, exitCode, logs, running.LogSequence);
+    }
+
+    /// <summary>
+    /// After an agent restart the in-memory entry is gone but the state file may record a real
+    /// completion (see <see cref="PersistNaturalExit"/>). Returns that result with the on-disk logs
+    /// so CompleteScript does not downgrade a recorded outcome to UnknownResult; null otherwise.
+    /// </summary>
+    private ScriptStatusResponse? RecoverPersistedCompletion(CompleteScriptCommand command, string workDir)
+    {
+        if (!TryBuildStatusFromPersistedLogs(command.Ticket, workDir, command.LastLogSequence, out var persisted)) return null;
+        if (persisted!.State != ProcessState.Complete || persisted.ExitCode == ScriptExitCodes.UnknownResult) return null;
+
+        return persisted;
     }
 
     private static void WriteExecutionManifest(RunningScript running, string ticketId, int exitCode)
@@ -711,13 +908,36 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
         // GetOrCreate.
         _cancellationRegistry.Cancel(command.Ticket);
 
-        if (!_scripts.TryRemove(command.Ticket.TaskId, out var running))
+        var running = ClaimForCancelV1(command.Ticket);
+
+        return running == null ? CompletedResponse(command.Ticket, ScriptExitCodes.Canceled) : CancelRunning(command.Ticket, command.LastLogSequence, running);
+    }
+
+    /// <summary>
+    /// Under the ticket lock, serialized with Start's claim: a start in flight takes the cancel over (null), a tracked script is taken, and only a
+    /// ticket that is neither has its persisted state and soft-cancel token released (null) — never the state a start in flight is about to use.
+    /// </summary>
+    private RunningScript? ClaimForCancelV1(ScriptTicket ticket)
+    {
+        lock (_ticketLocks.For(ticket.TaskId))
         {
-            var workDir = ResolveWorkDir(command.Ticket.TaskId);
-            DeletePersistedStateIfAny(workDir);
-            _cancellationRegistry.Cleanup(command.Ticket);
-            return CompletedResponse(command.Ticket, ScriptExitCodes.Canceled);
+            if (TryHandCancelToStarter(ticket, CancelOrigin.V1)) return null;
+
+            if (_scripts.TryRemove(ticket.TaskId, out var running)) return running;
+
+            DeletePersistedStateIfAny(ResolveWorkDir(ticket.TaskId));
+            _cancellationRegistry.Cleanup(ticket);
+
+            return null;
         }
+    }
+
+    private ScriptStatusResponse CancelRunning(ScriptTicket ticket, long lastLogSequence, RunningScript running)
+    {
+        // Cancel wins over a racing natural exit: the server asked for it and is told Canceled, so
+        // the recorded result must say Canceled too. Flag BEFORE Kill so the exit callback (which
+        // would otherwise record the kill signal's exit code) stands down.
+        MarkCancelRequested(running);
 
         try
         {
@@ -726,32 +946,26 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
         }
         catch (Exception ex)
         {
-            Log.Warning(ex, "Failed to kill process for ticket {TicketId}", command.Ticket.TaskId);
+            Log.Warning(ex, "Failed to kill process for ticket {TicketId}", ticket.TaskId);
         }
 
-        // Drain async stream readers (same rationale as CompleteScript).
-        // Even after Kill the OS may still have a partial line buffered;
-        // WaitForExit() (no-arg) ensures the AsyncStreamReader callbacks
-        // have fired before we read logs + dispose the writer. Bounded by
-        // a brief timed wait on HasExited because Kill is best-effort —
-        // some kernel races leave the process zombie momentarily.
+        // Drain the output readers (same rationale as CompleteScript). Kill is best-effort, so first give the
+        // process a brief moment to go away.
         try
         {
             if (!running.Process.HasExited)
                 running.Process.WaitForExit(TimeSpan.FromSeconds(5));
 
-            // Same WaitForExit() flush as CompleteScript — see that method's
-            // doc-comment for the AsyncStreamReader race rationale.
-            running.Process.WaitForExit();
+            AwaitOutputDrained(running);
         }
         catch (Exception ex)
         {
-            Log.Debug(ex, "Failed to wait for process exit on cancel for ticket {TicketId}", command.Ticket.TaskId);
+            Log.Debug(ex, "Failed to wait for process exit on cancel for ticket {TicketId}", ticket.TaskId);
         }
 
-        var logs = ReadLogs(running, command.LastLogSequence - 1);
+        var logs = ReadLogs(running, lastLogSequence - 1);
 
-        PersistCompleteState(running, ScriptExitCodes.Canceled);
+        FinalizeState(running, ScriptExitCodes.Canceled);
 
         running.LogWriter?.Dispose();
         running.IsolationHandle?.Dispose();
@@ -760,9 +974,9 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
 
         // : dispose the per-ticket CTS now the script has been
         // cancelled. Idempotent — safe even if Cancel was a no-op above.
-        _cancellationRegistry.Cleanup(command.Ticket);
+        _cancellationRegistry.Cleanup(ticket);
 
-        return new ScriptStatusResponse(command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, logs, running.LogSequence);
+        return new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, logs, running.LogSequence);
     }
 
     private static void PersistCompleteState(RunningScript running, int exitCode)
@@ -827,40 +1041,88 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
             nextLogSequence: 0);
     }
 
+    /// <summary>
+    /// A script that creates this file in its working directory declares itself detached from the
+    /// agent's lifecycle (the upgrade script hands off to a systemd scope and then restarts the agent):
+    /// the drain neither waits for it nor kills it. Renaming breaks the shipped upgrade script, so the
+    /// literal is pinned by a test.
+    /// </summary>
+    public const string DrainExemptMarkerFileName = ".squid-drain-exempt";
+
     public async Task WaitForDrainAsync(TimeSpan timeout)
     {
         _draining = true;
         Log.Information("LocalScriptService drain started. {Count} script(s) active", _scripts.Count);
 
+        await WaitForScriptProcessesToExitAsync(timeout).ConfigureAwait(false);
+
+        PersistExitedScripts();
+        KillRemainingScripts();
+
+        Log.Information("LocalScriptService drain complete");
+    }
+
+    // Polling is cancelled before the drain, so no CompleteScript/CancelScript RPC can arrive to
+    // empty _scripts; the drain therefore waits on the PROCESSES, not on the registry.
+    private async Task WaitForScriptProcessesToExitAsync(TimeSpan timeout)
+    {
         using var cts = new CancellationTokenSource(timeout);
 
         try
         {
-            while (!_scripts.IsEmpty && !cts.Token.IsCancellationRequested)
+            while (_scripts.Values.Any(HoldsDrain))
                 await Task.Delay(TimeSpan.FromMilliseconds(250), cts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            // Timeout — force-kill remaining
+            // Timeout — remaining scripts are force-killed by the caller
         }
+    }
 
+    // Synchronously writes the real exit code of every script that exited, so it is on disk before
+    // the agent process ends (the async Exited callback may not have run yet). Idempotent.
+    private void PersistExitedScripts()
+    {
+        foreach (var running in _scripts.Values.Where(r => !IsProcessRunning(r)))
+            PersistNaturalExit(running);
+    }
+
+    private void KillRemainingScripts()
+    {
         foreach (var (ticketId, running) in _scripts)
         {
             try
             {
-                if (!running.Process.HasExited)
-                {
-                    Log.Warning("Drain timeout — killing script {TicketId}", ticketId);
-                    running.Process.Kill(entireProcessTree: true);
-                }
+                if (!HoldsDrain(running)) continue;
+
+                Log.Warning("Drain timeout — killing script {TicketId}", ticketId);
+
+                // The kill signal's exit code is not a result: suppress natural-exit persistence so the
+                // state stays Running and a restarted agent reports UnknownResult (resumable), as before.
+                MarkCancelRequested(running);
+                running.Process.Kill(entireProcessTree: true);
             }
             catch (Exception ex)
             {
                 Log.Warning(ex, "Failed to kill script {TicketId} during drain", ticketId);
             }
         }
+    }
 
-        Log.Information("LocalScriptService drain complete");
+    private static bool HoldsDrain(RunningScript running) => IsProcessRunning(running) && !IsDrainExempt(running);
+
+    private static bool IsDrainExempt(RunningScript running) => File.Exists(Path.Combine(running.WorkDir, DrainExemptMarkerFileName));
+
+    private static bool IsProcessRunning(RunningScript running)
+    {
+        try
+        {
+            return !running.Process.HasExited;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     // ========================================================================
@@ -1520,6 +1782,7 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
     {
         process.OutputDataReceived += (_, e) =>
         {
+            if (e.Data == null) running.NoteStreamEof();
             if (e.Data == null || running.LogWriter == null) return;
             var parsed = PodLogLineParser.Parse(e.Data);
             running.LogWriter.Append(parsed.Source, parsed.Text);
@@ -1527,12 +1790,103 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
 
         process.ErrorDataReceived += (_, e) =>
         {
+            if (e.Data == null) running.NoteStreamEof();
             if (e.Data == null || running.LogWriter == null) return;
             running.LogWriter.Append(ProcessOutputSource.StdErr, e.Data);
         };
 
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
+    }
+
+    /// <summary>
+    /// Records the script's real exit code on disk the moment the agent observes the process
+    /// exit, instead of only when the server later calls CompleteScript. Without this an agent
+    /// restart between "script exited" and "server completes it" leaves the state file saying
+    /// Running with a dead PID, which the orphan path reports as UnknownResult for a script
+    /// that actually succeeded.
+    ///
+    /// <para>Runs on the runtime's existing process-exit callback (no thread per script). The
+    /// post-subscribe <c>HasExited</c> check covers a process that exited before the handler was
+    /// attached; <see cref="PersistNaturalExit"/> is idempotent so double delivery is harmless.</para>
+    /// </summary>
+    private static void HookNaturalExitPersistence(Process process, RunningScript running)
+    {
+        process.Exited += (_, _) => ScheduleNaturalExitPersistence(running);
+        process.EnableRaisingEvents = true;
+
+        if (process.HasExited)
+            ThreadPool.QueueUserWorkItem(_ => ScheduleNaturalExitPersistence(running));
+    }
+
+    // Runs on the process-exit callback: it must neither block nor hold the Process lock, so a script whose output
+    // pipe is still open is persisted from a timer continuation once EOF arrives or the drain budget runs out.
+    private static void ScheduleNaturalExitPersistence(RunningScript running)
+    {
+        running.NoteExitObserved();
+
+        if (running.OutputEof.Task.IsCompleted)
+        {
+            PersistNaturalExit(running);
+            return;
+        }
+
+        Task.WhenAny(running.OutputEof.Task, Task.Delay(running.RemainingDrainBudget()))
+            .ContinueWith(_ => PersistNaturalExit(running), TaskScheduler.Default);
+    }
+
+    private static void PersistNaturalExit(RunningScript running)
+    {
+        try
+        {
+            // The persisted Complete state must never be visible before the final log lines are on disk
+            // (SequencedLogWriter flushes every Append), so drain first. Bounded — see AwaitOutputDrained.
+            AwaitOutputDrained(running);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Skipped exit persistence for {WorkDir}: process already released", running.WorkDir);
+            return;
+        }
+
+        ReleaseIsolationAfterExit(running);
+
+        lock (running.TerminalGate)
+        {
+            // Exit can be delivered twice (the Exited event and the post-subscribe HasExited check): persist once, or a second
+            // delivery re-creates a state the server has already consumed through another instance.
+            if (running.Finalized || running.CancelRequested || running.NaturalExitPersisted) return;
+
+            PersistCompleteState(running, running.Process.ExitCode);
+
+            running.NaturalExitPersisted = true;
+        }
+    }
+
+    /// <summary>Test-only: delivers the process-exit notification for a tracked script again, as the runtime may.</summary>
+    internal void RedeliverNaturalExitForTests(string ticketId) => PersistNaturalExit(_scripts[ticketId]);
+
+    /// <summary>
+    /// Isolation protects the RUNNING process, not the bookkeeping that follows. Holding the lock until the server's
+    /// CompleteScript arrives would wedge every later script on the same mutex whenever that call is lost for good
+    /// (the server proceeds on the exit code it already saw via GetStatus). The handle is idempotent, so the later
+    /// Complete/Cancel release is a no-op.
+    /// </summary>
+    private static void ReleaseIsolationAfterExit(RunningScript running) => running.IsolationHandle?.Dispose();
+
+    private static void MarkCancelRequested(RunningScript running)
+    {
+        lock (running.TerminalGate)
+            running.CancelRequested = true;
+    }
+
+    private static void FinalizeState(RunningScript running, int exitCode)
+    {
+        lock (running.TerminalGate)
+        {
+            running.Finalized = true;
+            PersistCompleteState(running, exitCode);
+        }
     }
 
     /// <summary>
@@ -1665,12 +2019,61 @@ public class LocalScriptService : IScriptService, ITentacleScriptBackend, IGrace
         public DateTimeOffset StartedAt { get; }
         public string? TraceId { get; }
 
-        /// <summary>
-        /// 0 = `WaitForExit()` (no-arg drain) not yet called; 1 = called. Toggled
-        /// via <see cref="Interlocked.Exchange"/> so concurrent GetStatus polls don't
-        /// double-call. See <c>DrainAsyncReadersOnce</c> for the race this closes.
-        /// </summary>
-        public int DrainedAsyncReaders;
+        /// <summary>Completes when both stdout and stderr readers have reported end-of-stream.</summary>
+        public readonly TaskCompletionSource OutputEof = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>How long after the exit is first observed we wait for <see cref="OutputEof"/> before giving up on the pipe.</summary>
+        public TimeSpan OutputDrainTimeout { get; init; } = DefaultOutputDrainTimeout;
+
+        /// <summary>Serialises the single bounded drain (see <c>AwaitOutputDrained</c>); a per-script lock, never shared across tickets.</summary>
+        public readonly object DrainGate = new();
+
+        /// <summary>Set once the drain finished (EOF reached or output capture stopped).</summary>
+        public volatile bool OutputDrained;
+
+        private int _openStreams = 2;
+        private long _exitObservedAt;
+
+        public void NoteStreamEof()
+        {
+            if (Interlocked.Decrement(ref _openStreams) == 0)
+                OutputEof.TrySetResult();
+        }
+
+        /// <summary>Anchors the drain deadline at the first moment the exit was observed (idempotent).</summary>
+        public void NoteExitObserved() => Interlocked.CompareExchange(ref _exitObservedAt, Stopwatch.GetTimestamp(), 0);
+
+        public TimeSpan RemainingDrainBudget()
+        {
+            var anchor = Interlocked.Read(ref _exitObservedAt);
+
+            if (anchor == 0) return OutputDrainTimeout;
+
+            var remaining = OutputDrainTimeout - Stopwatch.GetElapsedTime(anchor);
+
+            return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+        }
+
+        /// <summary>Guards the terminal-state flags below and serialises every state-file completion write.</summary>
+        public readonly object TerminalGate = new();
+
+        /// <summary>Set (under <see cref="TerminalGate"/>) when CancelScript starts; suppresses the natural-exit write.</summary>
+        public bool CancelRequested;
+
+        /// <summary>Set (under <see cref="TerminalGate"/>) once CompleteScript/CancelScript recorded the final result.</summary>
+        public bool Finalized;
+        public bool NaturalExitPersisted;
+
+        /// <summary>Set by V2 CancelScript so later status/complete calls report Canceled instead of the kill signal's exit code.</summary>
+        public volatile bool V2Canceled;
+
+        /// <summary>Set (before the kill) when a V2 cancel is being carried out; the outcome is recorded once the cancel finishes.</summary>
+        public volatile bool V2CancelIssued;
+
+        public int? V2CancelExitCode => V2Canceled ? ScriptExitCodes.Canceled : null;
+
+        /// <summary>A cancel was issued or recorded, so a racing Complete must report Canceled rather than the kill signal's exit code.</summary>
+        public bool V2CancelWins => V2CancelIssued || V2Canceled;
 
         public long LogSequence => LogWriter?.NextSequence ?? 0;
 

@@ -6,9 +6,11 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Certificates;
+using Squid.Core.Services.Events;
 using Squid.Message.Commands.Deployments.Certificate;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Certificate;
+using Squid.Message.Models.Events;
 using Squid.Message.Requests.Deployments.Certificate;
 
 namespace Squid.UnitTests.Services.Deployments.Certificates;
@@ -540,6 +542,25 @@ public class CertificateServiceTests
     }
 
     [Fact]
+    public async Task UpdateCertificateAsync_DescribesTheChangedFields_AndNeverTheSecrets()
+    {
+        var annotator = new Mock<IDocumentChangeAnnotator>();
+        var service = new CertificateService(_mapper, _dataProvider.Object, annotator.Object);
+        var entity = CreateExistingCertificateEntity();
+
+        _dataProvider.Setup(p => p.GetCertificateByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(entity);
+
+        await service.UpdateCertificateAsync(new UpdateCertificateCommand { Id = 1, Name = "Renamed", Notes = entity.Notes, EnvironmentIds = new List<int> { 7 } }, CancellationToken.None);
+
+        var invocation = annotator.Invocations.ShouldHaveSingleItem();
+        invocation.Arguments[0].ShouldBeSameAs(entity);
+
+        var changes = ((IReadOnlyList<DocumentFieldChange>)invocation.Arguments[1]).ToList();
+        changes.Select(c => c.Field).ShouldBe(new[] { "Name", "EnvironmentIds" }, ignoreOrder: true);
+        changes.ShouldContain(c => c.Field == "EnvironmentIds" && c.NewValue == "[7]");
+    }
+
+    [Fact]
     public async Task UpdateCertificateAsync_PreservesX509Metadata()
     {
         var entity = CreateExistingCertificateEntity();
@@ -695,6 +716,22 @@ public class CertificateServiceTests
     }
 
     // === DeleteCertificatesAsync ===
+
+    [Fact]
+    public async Task DeleteCertificatesAsync_CertificateStillUsed_IsRefused_AndNothingIsDeleted()
+    {
+        var finder = new Mock<Squid.Core.Services.Deployments.Usage.IResourceUsageFinder>();
+        var service = new CertificateService(_mapper, _dataProvider.Object, usageFinder: finder.Object);
+        var usage = new Squid.Message.Models.Deployments.Usage.ResourceUsage { ResourceId = 4, UsedByKind = "variable", UsedById = 8, UsedByName = "Tls" };
+
+        _dataProvider.Setup(p => p.GetCertificatesByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<Certificate> { new() { Id = 4 } });
+        finder.Setup(f => f.FindCertificateUsagesAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.Single() == 4), It.IsAny<CancellationToken>())).ReturnsAsync(new List<Squid.Message.Models.Deployments.Usage.ResourceUsage> { usage });
+
+        var ex = await Should.ThrowAsync<Squid.Core.Services.Deployments.Certificates.Exceptions.CertificateInUseException>(() => service.DeleteCertificatesAsync(new DeleteCertificatesCommand { Ids = new List<int> { 4 } }, CancellationToken.None));
+
+        ex.Usages.ShouldHaveSingleItem().ShouldBe(usage);
+        _dataProvider.Verify(p => p.DeleteCertificatesAsync(It.IsAny<List<Certificate>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 
     [Fact]
     public async Task DeleteCertificatesAsync_AllFound_NoFailIds()

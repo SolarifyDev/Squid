@@ -49,6 +49,160 @@ public sealed class WindowsUpgradeScriptResourceTests
         return reader.ReadToEnd();
     }
 
+    // -- recovery policy: existing fleet must get the bounded restart-on-fatal policy ------
+    // Ordering matters: with the flag on, SCM restarts a new binary that fails at startup
+    // (10s delay) -- racing Invoke-Rollback's junction swap / Start-Service. Phase B therefore
+    // SUSPENDS the flag before stopping the service and restores it on every exit path.
+
+    [Fact]
+    public void RecoveryPolicy_IsPresent_AndPureAscii()
+    {
+        var script = LoadResource();
+
+        script.ShouldContain("function Set-ScmRecoveryPolicy");
+        script.ShouldContain("param([int] $Flag = 1)");
+        script.ShouldContain("& sc.exe failureflag $SERVICE_NAME $Flag");
+        script.All(c => c < 128).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Upgrade_NeverRewritesTheScmRestartActions_OnlyTheFlag()
+    {
+        // Rewriting `sc failure` with a terminal `none` action stopped SCM restarting graceful non-zero
+        // stops at all on a real Windows host (observed in CI), so the upgrade only toggles the flag.
+        LoadResource().ShouldNotContain("sc.exe failure ");
+    }
+
+    [Fact]
+    public void RecoveryPolicy_IsAppliedAfterHealthCheckAndEveryRollbackCallSite_BeforeSuccessStatus()
+    {
+        var script = LoadResource();
+
+        var apply = script.LastIndexOf("        Set-ScmRecoveryPolicy\n", System.StringComparison.Ordinal);
+        var lastRollbackCall = script.LastIndexOf("Invoke-Rollback -Reason", System.StringComparison.Ordinal);
+        var healthLoopEnd = script.IndexOf("if (-not $healthOk)", System.StringComparison.Ordinal);
+        var success = script.LastIndexOf("Write-UpgradeStatus -Status 'SUCCESS'", System.StringComparison.Ordinal);
+
+        apply.ShouldBeGreaterThan(lastRollbackCall);
+        apply.ShouldBeGreaterThan(healthLoopEnd);
+        apply.ShouldBeLessThan(success);
+    }
+
+    [Fact]
+    public void PhaseB_SuspendsFailureActions_BeforeStoppingTheService_AndSettlesAPendingRestart()
+    {
+        var script = LoadResource();
+        var phaseB = script.IndexOf("$script:CURRENT_PHASE = 'B'", System.StringComparison.Ordinal);
+        var suspend = script.IndexOf("\n    Suspend-FailureActions\n", System.StringComparison.Ordinal);
+        var settle = script.IndexOf("\n    Wait-ScmPendingRestartToSettle\n", suspend, System.StringComparison.Ordinal);
+        var stop = script.IndexOf("Stop-Service -Name $SERVICE_NAME -Force\n", phaseB, System.StringComparison.Ordinal);
+
+        suspend.ShouldBeGreaterThan(phaseB);
+        settle.ShouldBeGreaterThan(suspend);
+        stop.ShouldBeGreaterThan(settle);
+    }
+
+    [Fact]
+    public void FailureActions_AreRestoredFromTheFinallyBlock_SoEveryExitPathRestoresThem()
+    {
+        var script = LoadResource();
+        var finallyBlock = script.Substring(script.LastIndexOf("finally {", System.StringComparison.Ordinal));
+
+        finallyBlock.ShouldContain("Restore-FailureActions");
+        finallyBlock.IndexOf("Restore-FailureActions", System.StringComparison.Ordinal)
+            .ShouldBeLessThan(finallyBlock.IndexOf("Remove-Item -Path $LOCK_FILE", System.StringComparison.Ordinal));
+        script.ShouldContain("$script:FailureFlagSuspended = $true", customMessage: "restore must only act when the suspend succeeded");
+    }
+
+    // -- hard-kill safety: the suspended flag must be recoverable without the finally block ----
+
+    [Fact]
+    public void Suspend_RecordsTheOriginalFlagInAMarker_BeforeTurningTheFlagOff()
+    {
+        var script = LoadResource();
+        var suspend = script.Substring(script.IndexOf("function Suspend-FailureActions", System.StringComparison.Ordinal));
+
+        var resolve = suspend.IndexOf("Resolve-OriginalFailureFlag", System.StringComparison.Ordinal);
+        var marker = suspend.IndexOf("Write-FailureFlagMarker", System.StringComparison.Ordinal);
+        var off = suspend.IndexOf("& sc.exe failureflag $SERVICE_NAME 0", System.StringComparison.Ordinal);
+
+        resolve.ShouldBeGreaterThan(-1);
+        marker.ShouldBeGreaterThan(resolve);
+        off.ShouldBeGreaterThan(marker, "a kill between the flag going off and the marker existing would be unrecoverable");
+    }
+
+    [Fact]
+    public void Restore_PutsBackTheOriginalValue_NotAHardcodedOne()
+    {
+        var script = LoadResource();
+        var restore = script.Substring(script.IndexOf("function Restore-FailureActions", System.StringComparison.Ordinal), 300);
+
+        restore.ShouldContain("Set-ScmRecoveryPolicy -Flag $script:OriginalFailureFlag");
+    }
+
+    [Fact]
+    public void Resolve_PrefersAnEarlierKilledRunsRecordedOriginal_OverTheCurrentSuspendedReading()
+    {
+        var script = LoadResource();
+        var resolve = script.Substring(script.IndexOf("function Resolve-OriginalFailureFlag", System.StringComparison.Ordinal), 800);
+
+        resolve.IndexOf("Get-Content -Path $FAILURE_FLAG_MARKER", System.StringComparison.Ordinal)
+            .ShouldBeLessThan(resolve.IndexOf("Get-ScmFailureFlag", System.StringComparison.Ordinal),
+                "the live flag reads 0 only because the killed run suspended it - reading it first would record the wrong original");
+    }
+
+    [Fact]
+    public void FailureFlagMarker_ContractWithTheAgent_IsPinned()
+    {
+        // Producer (this script) and consumer (FailureFlagMarker / ScmRecoveryReassertion in the agent) are separate
+        // codebases joined only by this file: drift here silently disables the startup self-heal.
+        var script = LoadResource();
+
+        script.ShouldContain($"'{Squid.Tentacle.ServiceHost.FailureFlagMarker.FilePrefix}'");
+        script.ShouldContain($"{Squid.Tentacle.ServiceHost.FailureFlagMarker.FileExtension}')");
+        script.ShouldContain("$STATUS_DIR  = Join-Path $env:ProgramData 'Squid\\Tentacle\\upgrade'");
+        Squid.Tentacle.ServiceHost.FailureFlagMarker.UpgradeSubDirectory.ShouldBe("upgrade");
+
+        foreach (var key in new[] { "service", nameof(Squid.Tentacle.ServiceHost.FailureFlagMarker.OriginalFlag), nameof(Squid.Tentacle.ServiceHost.FailureFlagMarker.OwnerPid), nameof(Squid.Tentacle.ServiceHost.FailureFlagMarker.OwnerStartUtcTicks) })
+            script.ShouldContain($"{char.ToLowerInvariant(key[0])}{key.Substring(1)} = ", customMessage: $"marker JSON key '{key}' missing from Write-FailureFlagMarker");
+    }
+
+    [Fact]
+    public void Marker_IsClearedOnlyOnceTheFlagIsBackAtItsFinalValue()
+    {
+        var script = LoadResource();
+        var setPolicy = script.Substring(script.IndexOf("function Set-ScmRecoveryPolicy", System.StringComparison.Ordinal), 900);
+
+        setPolicy.IndexOf("Remove-FailureFlagMarker", System.StringComparison.Ordinal)
+            .ShouldBeGreaterThan(setPolicy.IndexOf("$LASTEXITCODE -ne 0", System.StringComparison.Ordinal), "removed only in the success branch; a failed sc call must leave it for the agent's startup re-assert");
+    }
+
+    [Fact]
+    public void Rollback_LetsAPendingScmRestartSettle_BeforeItStopsTheService()
+    {
+        var script = LoadResource();
+        var body = script.Substring(script.IndexOf("function Invoke-Rollback", System.StringComparison.Ordinal));
+
+        var settle = body.IndexOf("Wait-ScmPendingRestartToSettle", System.StringComparison.Ordinal);
+        var stop = body.IndexOf("Stop-Service", System.StringComparison.Ordinal);
+
+        settle.ShouldBeGreaterThan(-1);
+        settle.ShouldBeLessThan(stop);
+    }
+
+    [Fact]
+    public void Rollback_StopsServiceBeforeSwappingBinaries()
+    {
+        var script = LoadResource();
+        var body = script.Substring(script.IndexOf("function Invoke-Rollback", System.StringComparison.Ordinal));
+
+        var stop = body.IndexOf("Stop-Service", System.StringComparison.Ordinal);
+
+        stop.ShouldBeGreaterThan(-1);
+        stop.ShouldBeLessThan(body.IndexOf("New-Item -ItemType Junction", System.StringComparison.Ordinal));
+        stop.ShouldBeLessThan(body.IndexOf("Move-Item -Path $bakDir", System.StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Resource_IsEmbeddedInSquidCoreAssembly()
     {

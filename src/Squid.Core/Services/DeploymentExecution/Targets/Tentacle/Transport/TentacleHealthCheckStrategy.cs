@@ -35,17 +35,15 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
     internal const string UpgradeLogMetadataKey = "upgradeLog";
 
     private readonly IHalibutClientFactory _halibutClientFactory;
-    private readonly IMachineRuntimeCapabilitiesCache _capabilitiesCache;
-    private readonly IMachineRuntimeCapabilitiesPersistence _capabilitiesPersistence;
+    private readonly IMachineCapabilitiesRecorder _capabilitiesRecorder;
     private readonly IUpgradeDispatchLockReconciler _upgradeLockReconciler;
     private readonly IUpgradeEventTimelineStore _upgradeEventStore;
     private readonly IUpgradeTracePersister _upgradeTracePersister;
 
-    public TentacleHealthCheckStrategy(IHalibutClientFactory halibutClientFactory, IMachineRuntimeCapabilitiesCache capabilitiesCache = null, IMachineRuntimeCapabilitiesPersistence capabilitiesPersistence = null, IUpgradeDispatchLockReconciler upgradeLockReconciler = null, IUpgradeEventTimelineStore upgradeEventStore = null, IUpgradeTracePersister upgradeTracePersister = null)
+    public TentacleHealthCheckStrategy(IHalibutClientFactory halibutClientFactory, IMachineCapabilitiesRecorder capabilitiesRecorder = null, IUpgradeDispatchLockReconciler upgradeLockReconciler = null, IUpgradeEventTimelineStore upgradeEventStore = null, IUpgradeTracePersister upgradeTracePersister = null)
     {
         _halibutClientFactory = halibutClientFactory;
-        _capabilitiesCache = capabilitiesCache;
-        _capabilitiesPersistence = capabilitiesPersistence;
+        _capabilitiesRecorder = capabilitiesRecorder;
         _upgradeLockReconciler = upgradeLockReconciler;
         _upgradeEventStore = upgradeEventStore;
         _upgradeTracePersister = upgradeTracePersister;
@@ -71,13 +69,14 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
         try
         {
             var capsClient = _halibutClientFactory.CreateCapabilitiesClient(endpoint);
-            var response = await capsClient.GetCapabilitiesAsync(new CapabilitiesRequest()).ConfigureAwait(false);
+            // The Halibut async contract carries no CancellationToken, so WaitAsync is what makes the probe honour ct
+            // (the abandoned RPC is bounded by Halibut's own queue timeout).
+            var response = await capsClient.GetCapabilitiesAsync(new CapabilitiesRequest()).WaitAsync(ct).ConfigureAwait(false);
 
             if (response == null)
                 return new HealthCheckResult(false, "Tentacle returned null capabilities response");
 
-            CacheCapabilitiesFor(machine, response);
-            await PersistCapabilitiesForAsync(machine, response, ct).ConfigureAwait(false);
+            await RecordCapabilitiesAsync(machine, response, ct).ConfigureAwait(false);
 
             await ProcessUpgradeStatusAsync(machine, response, ct).ConfigureAwait(false);
 
@@ -92,76 +91,27 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
 
             return new HealthCheckResult(true, $"Tentacle connected — version {response.AgentVersion}{osInfo}{shellInfo}, services: {string.Join(", ", response.SupportedServices)}");
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             return new HealthCheckResult(false, $"Tentacle connectivity failed: {ex.Message}");
         }
     }
 
-    private void CacheCapabilitiesFor(Machine machine, CapabilitiesResponse response)
-    {
-        if (_capabilitiesCache == null || machine == null) return;
-
-        // P0-E.3: also cache the SupportedServices list so the execution strategy
-        // can pick the V1/V2 protocol without another capabilities RPC per script.
-        _capabilitiesCache.Store(machine.Id, response.Metadata, response.AgentVersion, response.SupportedServices);
-    }
-
     /// <summary>
-    /// H2 — write-through to the DB-backed persistence so the next server pod
-    /// restart hydrates the cache from this snapshot instead of starting cold.
-    /// Best-effort: a failed DB write logs a warning but does NOT fail the
-    /// health check (the in-memory cache is still updated and the next
-    /// successful health-check probe will retry the persistence write).
+    /// Hands the response to the one capabilities write path, which persists it, stamps the cache with the stamp the
+    /// database gave the row (so a pod's clock can never outrank another pod's invalidation) and also caches the
+    /// SupportedServices list the execution strategy uses to pick the V1/V2 protocol. A failed DB write is logged and
+    /// swallowed by the recorder: it never fails the health check, the next probe retries it.
     /// </summary>
-    private async Task PersistCapabilitiesForAsync(Machine machine, CapabilitiesResponse response, CancellationToken ct)
+    private async Task RecordCapabilitiesAsync(Machine machine, CapabilitiesResponse response, CancellationToken ct)
     {
-        if (_capabilitiesPersistence == null || machine == null) return;
+        if (_capabilitiesRecorder == null || machine == null) return;
 
-        var capabilities = BuildCapabilitiesFromResponse(response);
-
-        try
-        {
-            await _capabilitiesPersistence.SaveAsync(machine.Id, capabilities, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            // Don't fail the health check on a DB hiccup — in-memory cache
-            // already has the fresh data so this run completes normally; the
-            // NEXT successful health check will retry the persistence write.
-            Log.Warning(ex,
-                "Failed to persist runtime capabilities for machine {MachineId} to DB. " +
-                "In-memory cache is up to date; next health check will retry the DB write.",
-                machine.Id);
-        }
-    }
-
-    /// <summary>
-    /// Project the agent's <see cref="CapabilitiesResponse"/> into the
-    /// canonical <see cref="MachineRuntimeCapabilities"/> shape the
-    /// persistence layer serialises. Keep this method in lockstep with
-    /// <see cref="InMemoryMachineRuntimeCapabilitiesCache.Store"/>'s field
-    /// reads — both consume the same agent-side <c>metadata</c> dictionary.
-    /// </summary>
-    private static MachineRuntimeCapabilities BuildCapabilitiesFromResponse(CapabilitiesResponse response)
-    {
-        return new MachineRuntimeCapabilities
-        {
-            Os = ReadMetadata(response, "os") ?? string.Empty,
-            OsVersion = ReadMetadata(response, "osVersion") ?? string.Empty,
-            DefaultShell = ReadMetadata(response, "defaultShell") ?? string.Empty,
-            InstalledShells = ReadMetadata(response, "installedShells") ?? string.Empty,
-            Architecture = ReadMetadata(response, "architecture") ?? string.Empty,
-            AgentVersion = response.AgentVersion ?? string.Empty,
-            // CapabilitiesResponse.SupportedServices is a List<string>; cast to
-            // IReadOnlyList<string> for the canonical capabilities shape.
-            SupportedServices = (IReadOnlyList<string>)response.SupportedServices ?? Array.Empty<string>(),
-            // H7 — read the agent's detected roles for the H2 persistence layer.
-            // Empty for pre-H7 agents (the metadata key is absent) — null-coalesced
-            // here, then absent role slots in MachineCapabilitySet.From → handler's
-            // role requirement falls to optimistic-allow.
-            InstalledRoles = ReadMetadata(response, "installedRoles") ?? string.Empty
-        };
+        await _capabilitiesRecorder.RecordAsync(machine.Id, response, ct).ConfigureAwait(false);
     }
 
     /// <summary>

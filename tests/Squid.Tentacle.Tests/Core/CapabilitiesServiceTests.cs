@@ -17,6 +17,32 @@ public class CapabilitiesServiceTests
         response.SupportedServices.ShouldContain("ICapabilitiesService/v1");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GetCapabilities_AdvertisesScriptServiceV2_OnlyWhenTheAgentServesIt(bool serves)
+    {
+        var response = new CapabilitiesService(metadata: null, advertiseScriptServiceV2: serves).GetCapabilities(new CapabilitiesRequest());
+
+        response.SupportedServices.Contains(ScriptServiceCapabilities.V2).ShouldBe(serves);
+        response.SupportedServices.ShouldContain("IScriptService/v1", "V1 stays advertised either way so old servers keep working");
+    }
+
+    [Fact]
+    public void GetCapabilities_DefaultConstructor_DoesNotAdvertiseScriptServiceV2_UntilABackendThatServesItSaysSo()
+    {
+        var services = new CapabilitiesService().GetCapabilities(new CapabilitiesRequest()).SupportedServices;
+
+        services.ShouldNotContain(ScriptServiceCapabilities.V2, "advertising V2 for a backend that does not implement it makes the server dispatch V2 calls that fail");
+        services.ShouldContain("IScriptService/v1");
+    }
+
+    [Fact]
+    public void GetCapabilities_MetadataOnlyConstructor_DoesNotAdvertiseScriptServiceV2()
+    {
+        new CapabilitiesService(new Dictionary<string, string>()).GetCapabilities(new CapabilitiesRequest()).SupportedServices.ShouldNotContain(ScriptServiceCapabilities.V2);
+    }
+
     [Fact]
     public void GetCapabilities_ReturnsAgentVersion()
     {

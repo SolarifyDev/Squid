@@ -46,11 +46,12 @@ public sealed class WindowsServiceHost : IServiceHost
     /// via PATH.</summary>
     public const string ScExeFileName = "sc.exe";
 
-    /// <summary>default number of restart-on-failure attempts.
-    /// Mirrors <see cref="SystemdServiceHost"/>'s <c>StartLimitBurst=3</c>:
-    /// after 3 consecutive failures within the reset window the SCM stops
-    /// trying (Windows leaves the service in stopped state — there is no
-    /// "reboot host on failure" default). Pinned per Rule 8.</summary>
+    /// <summary>default number of <c>restart</c> entries written to <c>sc failure actions=</c>.
+    /// This is NOT a cap: when a service fails more times than there are entries, the SCM repeats
+    /// the LAST action (<c>SERVICE_FAILURE_ACTIONS</c> remarks), so a Windows agent that keeps failing
+    /// is restarted every <see cref="DefaultRestartDelayMs"/> indefinitely. Unlike
+    /// <see cref="SystemdServiceHost"/>'s <c>StartLimitBurst=3</c>, Windows never gives up, so an
+    /// agent comes back on its own once the cause clears. Pinned per Rule 8.</summary>
     public const int DefaultRestartCount = 3;
 
     /// <summary>default delay between restart attempts, in
@@ -59,14 +60,11 @@ public sealed class WindowsServiceHost : IServiceHost
     /// SAME restart cadence on either platform. Pinned per Rule 8.</summary>
     public const int DefaultRestartDelayMs = 10_000;
 
-    /// <summary>default seconds of stable runtime after which
-    /// the SCM resets the failure counter. 86_400 s = 24h. Windows's
-    /// <c>sc failure</c> only supports "reset after stable runtime" (NOT
-    /// systemd's rolling-window <c>StartLimitIntervalSec</c>); 24h is the
-    /// common Windows convention — short enough for the policy to recover
-    /// after a transient bad day, long enough that a flaky service can't
-    /// silently chew through a fresh 3-attempt budget every 2 minutes.
-    /// Pinned per Rule 8.</summary>
+    /// <summary>default seconds without a failure after which the SCM resets
+    /// its failure counter. 86_400 s = 24h, the common Windows convention. Every
+    /// configured action is <c>restart</c>, so the counter only changes the
+    /// "It has done this N time(s)" number in System-log event 7031, not whether
+    /// the SCM restarts. Pinned per Rule 8.</summary>
     public const int DefaultResetSeconds = 86_400;
 
     public string DisplayName => "Windows Service Manager";
@@ -107,8 +105,9 @@ public sealed class WindowsServiceHost : IServiceHost
         Console.WriteLine($"Created Windows service '{request.ServiceName}'.");
 
         // apply restart-on-failure policy BEFORE first start so
-        // the SCM has the policy active from boot 1. Mirrors systemd's
-        // "Restart=on-failure / RestartSec=10 / StartLimitBurst=3" trio.
+        // the SCM has the policy active from boot 1. Same 10s cadence as systemd's
+        // "Restart=on-failure / RestartSec=10", but with no give-up limit: the SCM
+        // repeats the last restart action for every further failure.
         //
         // Soft-fail rationale: the service is already created. If `sc failure`
         // somehow fails (e.g. stripped Windows Server Core variant where the
@@ -125,6 +124,19 @@ public sealed class WindowsServiceHost : IServiceHost
             Console.Error.WriteLine($"Warning: failed to configure restart-on-failure policy for '{request.ServiceName}' (sc.exe failure exit {failureExit}).");
             Console.Error.WriteLine("  Service was created and will start, but it WILL NOT auto-restart on crash until you run:");
             Console.Error.WriteLine($"  sc failure {request.ServiceName} reset= {DefaultResetSeconds} actions= restart/{DefaultRestartDelayMs}/restart/{DefaultRestartDelayMs}/restart/{DefaultRestartDelayMs}");
+        }
+
+        // `sc failure` actions only fire when the process CRASHES unless the failure-actions
+        // flag is also set. A fatal agent error is caught and reported as a clean
+        // SERVICE_STOPPED carrying a non-zero exit code (see TentacleScmHostedService); SCM
+        // treats that as a failure ONLY with this flag. Same soft-fail rationale as above.
+        var failureFlagExit = Sc(BuildScFailureFlagArgs(request.ServiceName));
+
+        if (failureFlagExit != 0)
+        {
+            Console.Error.WriteLine($"Warning: failed to enable restart-on-non-crash-failure for '{request.ServiceName}' (sc.exe failureflag exit {failureFlagExit}).");
+            Console.Error.WriteLine("  A fatal agent error will NOT trigger an automatic restart until you run:");
+            Console.Error.WriteLine($"  sc failureflag {request.ServiceName} 1");
         }
 
         // sc create doesn't auto-start; mirror systemd's "create + enable + start"
@@ -261,9 +273,8 @@ public sealed class WindowsServiceHost : IServiceHost
 
     /// <summary>
     /// builds the argv for <c>sc.exe failure</c> with default
-    /// restart policy. Mirrors <see cref="SystemdServiceHost"/>'s
-    /// <c>Restart=on-failure</c> + <c>RestartSec=10</c> + <c>StartLimitBurst=3</c>
-    /// trio, using the defaults pinned by Rule 8.
+    /// restart policy: restart 10s after every failure, indefinitely (see
+    /// <see cref="DefaultRestartCount"/>), using the defaults pinned by Rule 8.
     /// </summary>
     internal static string[] BuildScFailureArgs(string serviceName)
         => BuildScFailureArgs(serviceName, DefaultRestartCount, DefaultRestartDelayMs, DefaultResetSeconds);
@@ -274,9 +285,9 @@ public sealed class WindowsServiceHost : IServiceHost
     /// </summary>
     /// <remarks>
     /// <para><b>sc failure argv shape</b>: <c>failure &lt;name&gt; reset= &lt;seconds&gt; actions= restart/&lt;ms&gt;/restart/&lt;ms&gt;/...</c>.
-    /// Each <c>actions=</c> entry consumes ONE failure; after the list is
-    /// exhausted, additional failures are ignored until <c>reset=</c> seconds
-    /// of stable runtime have elapsed. Same mandatory single space after
+    /// The Nth failure runs the Nth <c>actions=</c> entry; once the list is
+    /// exhausted the SCM repeats the LAST entry for every further failure until
+    /// <c>reset=</c> seconds pass without one. Same mandatory single space after
     /// <c>=</c> as <c>sc create</c> — drop it and sc.exe parses the option
     /// as a positional arg → confusing usage error at runtime.</para>
     ///
@@ -314,6 +325,25 @@ public sealed class WindowsServiceHost : IServiceHost
             "actions=", actionsValue
         };
     }
+
+    /// <summary>
+    /// Builds the argv for <c>sc.exe failureflag &lt;name&gt; 1</c> — sets
+    /// <c>SERVICE_FAILURE_ACTIONS_FLAG</c> so the <c>sc failure</c> actions also run when the
+    /// service stops itself with a non-zero exit code (not only when the process crashes).
+    /// Without it a fatal-but-graceful agent exit leaves the service stopped forever.
+    /// </summary>
+    internal static string[] BuildScFailureFlagArgs(string serviceName, bool enabled = true)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
+
+        return new[] { "failureflag", serviceName, enabled ? "1" : "0" };
+    }
+
+    /// <summary>
+    /// Sets the failure-actions flag. Shared by <see cref="Install"/> (always on) and
+    /// <see cref="ScmRecoveryReassertion"/>, which puts back the value an interrupted upgrade had suspended.
+    /// </summary>
+    internal static int SetFailureFlag(string serviceName, bool enabled) => Sc(BuildScFailureFlagArgs(serviceName, enabled));
 
     internal static string[] BuildScDeleteArgs(string serviceName)
         => new[] { "delete", serviceName };
@@ -357,19 +387,50 @@ public sealed class WindowsServiceHost : IServiceHost
                 return 1;
             }
 
-            var stdout = process.StandardOutput.ReadToEnd();
-            var stderr = process.StandardError.ReadToEnd();
-            process.WaitForExit(TimeSpan.FromSeconds(30));
-
-            if (!string.IsNullOrWhiteSpace(stdout)) Console.Write(stdout);
-            if (!string.IsNullOrWhiteSpace(stderr)) Console.Error.Write(stderr);
-
-            return process.ExitCode;
+            return WaitBounded(process, ScTimeout);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Failed to run sc.exe {string.Join(' ', args)}: {ex.Message}");
             return 1;
+        }
+    }
+
+    internal static readonly TimeSpan ScTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Waits for an already-started process with redirected output under a hard bound. Output is drained concurrently
+    /// (a full pipe would stall the child) and the wait never depends on the child closing its streams: on timeout the
+    /// process tree is killed and 1 is returned.
+    /// </summary>
+    internal static int WaitBounded(Process process, TimeSpan timeout)
+    {
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+
+        if (!process.WaitForExit(timeout))
+        {
+            TryKill(process);
+            Console.Error.WriteLine($"{ScExeFileName} did not exit within {timeout.TotalSeconds:0.#}s; killed it.");
+            return 1;
+        }
+
+        Task.WaitAll(new Task[] { stdoutTask, stderrTask }, TimeSpan.FromSeconds(5));
+
+        if (stdoutTask.IsCompletedSuccessfully && !string.IsNullOrWhiteSpace(stdoutTask.Result)) Console.Write(stdoutTask.Result);
+        if (stderrTask.IsCompletedSuccessfully && !string.IsNullOrWhiteSpace(stderrTask.Result)) Console.Error.Write(stderrTask.Result);
+
+        return process.ExitCode;
+    }
+
+    private static void TryKill(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
         }
     }
 }

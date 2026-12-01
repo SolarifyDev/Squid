@@ -5,6 +5,8 @@ using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Settings.Halibut;
 using Squid.Message.Constants;
+using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Models.Deployments.Execution;
 
 namespace Squid.Core.Services.DeploymentExecution.Infrastructure;
 
@@ -42,7 +44,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
     // NOTE: Halibut RPC proxy calls (GetStatusAsync, CompleteScriptAsync, CancelScriptAsync)
     // do not accept CancellationToken — cancellation is only checked between polling intervals.
     // This is a known Halibut 8.x limitation.
-    public async Task<ScriptExecutionResult> ObserveAndCompleteAsync(
+    public Task<ScriptExecutionResult> ObserveAndCompleteAsync(
         Machine machine,
         IAsyncScriptService scriptClient,
         ScriptTicket ticket,
@@ -52,6 +54,36 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         ScriptStatusResponse initialStartResponse = null,
         ServiceEndPoint? endpoint = null,
         ScriptOutputSink outputSink = null)
+        => ObserveAndCompleteAsync(machine, scriptClient, ticket, scriptTimeout, ct, masker, initialStartResponse, endpoint, outputSink, shouldCancelRemoteScript: null);
+
+    public Task<ScriptExecutionResult> ObserveAndCompleteAsync(
+        Machine machine,
+        IAsyncScriptService scriptClient,
+        ScriptTicket ticket,
+        TimeSpan scriptTimeout,
+        CancellationToken ct,
+        SensitiveValueMasker masker,
+        ScriptStatusResponse initialStartResponse,
+        ServiceEndPoint? endpoint,
+        ScriptOutputSink outputSink,
+        RemoteScriptCancelDecision shouldCancelRemoteScript)
+    {
+        var initial = initialStartResponse == null ? null : V1ScriptAgentClient.ToNeutral(initialStartResponse);
+
+        return ObserveAgentScriptAsync(machine, V1ScriptAgentClient.Wrap(scriptClient), ticket, scriptTimeout, ct, masker, initial, endpoint, outputSink, shouldCancelRemoteScript);
+    }
+
+    public async Task<ScriptExecutionResult> ObserveAgentScriptAsync(
+        Machine machine,
+        IScriptAgentClient scriptClient,
+        ScriptTicket ticket,
+        TimeSpan scriptTimeout,
+        CancellationToken ct,
+        SensitiveValueMasker masker,
+        AgentScriptStatus initialStartResponse,
+        ServiceEndPoint? endpoint,
+        ScriptOutputSink outputSink,
+        RemoteScriptCancelDecision shouldCancelRemoteScript)
     {
         var streamed = outputSink != null;
         var startTime = DateTime.UtcNow;
@@ -59,7 +91,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         var maxPollInterval = TimeSpan.FromMilliseconds(_observerSettings.MaxPollIntervalMs);
         var backoffFactor = _observerSettings.PollBackoffFactor;
         var statusResponse = initialStartResponse
-            ?? new ScriptStatusResponse(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), 0);
+            ?? new AgentScriptStatus(ticket, AgentScriptState.Pending, 0, new List<ProcessOutput>(), 0);
         var allLogs = new List<ProcessOutput>();
         var streamFailed = false;
 
@@ -119,98 +151,164 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         // full scriptTimeout (which can be 30min+) waiting for GetStatusAsync to
         // eventually time out at the Halibut layer. Only started when a probe and
         // endpoint are both available — null-safe for tests and pre-wiring callers.
-        using var livenessCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var livenessTask = StartLivenessProbeLoop(machine, endpoint, livenessCts);
+        CancellationTokenSource livenessCts = null;
+        Task livenessTask = null;
+        CancellationTokenSource stopRetryingCts = null;
 
-        while (statusResponse.State != ProcessState.Complete)
+        // The probe stream stops once the script is seen finished (a healthy agent's idle time is not probed) and starts again if the agent
+        // then answers "not yet complete": observation goes on, and so must the detection of an agent that has gone away.
+        void StartLiveness()
         {
-            if (DateTime.UtcNow - startTime > scriptTimeout)
-            {
-                Log.Warning("[Deploy] Script execution timeout ({TimeoutMinutes}m) on agent {MachineName}, cancelling",
-                    scriptTimeout.TotalMinutes, machine.Name);
-                await TryCancelScriptAsync(scriptClient, ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
+            stopRetryingCts?.Dispose();
+            livenessCts?.Dispose();
 
-                var collectedLogLines = allLogs
-                    .OrderBy(l => l.Occurred)
-                    .Where(l => !string.IsNullOrEmpty(l.Text))
-                    .Select(l => masker?.Mask(l.Text) ?? l.Text)
-                    .ToList();
+            livenessCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            livenessTask = StartLivenessProbeLoop(machine, endpoint, livenessCts);
+            stopRetryingCts = BindStopRetryingOnLivenessFault(scriptClient, livenessTask);
+        }
 
-                var timeoutLine = $"Script execution exceeded {scriptTimeout.TotalMinutes}-minute timeout";
-                collectedLogLines.Add(timeoutLine);
-                await StreamLinesAsync(new[] { new ScriptOutputLine(timeoutLine, IsStdErr: true) }).ConfigureAwait(false);
+        StartLiveness();
 
-                return new ScriptExecutionResult
-                {
-                    Success = false,
-                    ExitCode = ScriptExitCodes.Timeout,
-                    LogLines = collectedLogLines,
-                    OutputStreamed = streamed && !streamFailed
-                };
-            }
-
+        // Cancellation while waiting between polls: cancel-or-leave the remote script, then propagate.
+        async Task DelayBeforeNextPollAsync()
+        {
             try
             {
-                ct.ThrowIfCancellationRequested();
-
-                // If the background liveness loop raised AgentUnreachableException
-                // it will have faulted; surface that here as a transient failure
-                // rather than waiting the full scriptTimeout.
-                if (livenessTask.IsFaulted)
-                {
-                    var unreachable = livenessTask.Exception?.Flatten().InnerExceptions
-                        .OfType<AgentUnreachableException>().FirstOrDefault();
-                    if (unreachable != null)
-                    {
-                        Log.Warning("[Deploy] Agent {MachineName} unreachable after {Failures} consecutive probe failures — aborting wait",
-                            machine.Name, unreachable.ConsecutiveFailures);
-                        await TryCancelScriptAsync(scriptClient, ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
-                        throw unreachable;
-                    }
-                }
+                await Task.Delay(pollInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                await TryCancelScriptAsync(scriptClient, ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
+                await CancelUnlessPausingAsync(scriptClient, ticket, statusResponse.NextLogSequence, shouldCancelRemoteScript, interruptionIsFinal: true).ConfigureAwait(false);
                 throw;
             }
 
-            statusResponse = await scriptClient.GetStatusAsync(
-                new ScriptStatusRequest(ticket, statusResponse.NextLogSequence)).ConfigureAwait(false);
-
-            allLogs.AddRange(statusResponse.Logs);
-            await TruncateAndStreamMarkerAsync().ConfigureAwait(false);
-            LogOutput(statusResponse.Logs, machine.Name, masker);
-            await StreamBatchAsync(statusResponse.Logs).ConfigureAwait(false);
-
-            if (statusResponse.State != ProcessState.Complete)
-            {
-                try
-                {
-                    await Task.Delay(pollInterval, ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    await TryCancelScriptAsync(scriptClient, ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
-                    throw;
-                }
-
-                pollInterval = TimeSpan.FromMilliseconds(Math.Min(pollInterval.TotalMilliseconds * backoffFactor, maxPollInterval.TotalMilliseconds));
-            }
+            pollInterval = TimeSpan.FromMilliseconds(Math.Min(pollInterval.TotalMilliseconds * backoffFactor, maxPollInterval.TotalMilliseconds));
         }
 
-        // Script finished normally — stop the liveness probe loop.
-        livenessCts.Cancel();
-        try { await livenessTask.ConfigureAwait(false); }
-        catch { /* probe loop swallows its own exceptions into the task result */ }
+        async Task AddAndStreamLogsAsync(List<ProcessOutput> logs)
+        {
+            allLogs.AddRange(logs);
+            await TruncateAndStreamMarkerAsync().ConfigureAwait(false);
+            LogOutput(logs, machine.Name, masker);
+            await StreamBatchAsync(logs).ConfigureAwait(false);
+        }
 
-        var completeResponse = await scriptClient.CompleteScriptAsync(
-            new CompleteScriptCommand(ticket, statusResponse.NextLogSequence)).ConfigureAwait(false);
+        async Task<ScriptExecutionResult> BuildLostResultAsync(AgentScriptState lostState)
+        {
+            livenessCts.Cancel();
 
-        allLogs.AddRange(completeResponse.Logs);
-        await TruncateAndStreamMarkerAsync().ConfigureAwait(false);
-        LogOutput(completeResponse.Logs, machine.Name, masker);
-        await StreamBatchAsync(completeResponse.Logs).ConfigureAwait(false);
+            var lines = allLogs
+                .OrderBy(l => l.Occurred)
+                .Where(l => !string.IsNullOrEmpty(l.Text))
+                .Select(l => masker?.Mask(l.Text) ?? l.Text)
+                .ToList();
+
+            var lost = LostScriptResult.Build(lostState, machine.Name, ticket, lines);
+            await StreamLinesAsync(new[] { new ScriptOutputLine(lost.StderrLines[0], IsStdErr: true) }).ConfigureAwait(false);
+
+            lost.OutputStreamed = streamed && !streamFailed;
+
+            return lost;
+        }
+
+        AgentScriptCompletion completion;
+
+        try
+        {
+            while (true)
+            {
+                while (!statusResponse.IsTerminal)
+                {
+                    if (DateTime.UtcNow - startTime > scriptTimeout)
+                    {
+                        Log.Warning("[Deploy] Script execution timeout ({TimeoutMinutes}m) on agent {MachineName}, cancelling",
+                            scriptTimeout.TotalMinutes, machine.Name);
+                        await TryCancelScriptAsync(scriptClient, ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
+
+                        var collectedLogLines = allLogs
+                            .OrderBy(l => l.Occurred)
+                            .Where(l => !string.IsNullOrEmpty(l.Text))
+                            .Select(l => masker?.Mask(l.Text) ?? l.Text)
+                            .ToList();
+
+                        var timeoutLine = $"Script execution exceeded {scriptTimeout.TotalMinutes}-minute timeout";
+                        collectedLogLines.Add(timeoutLine);
+                        await StreamLinesAsync(new[] { new ScriptOutputLine(timeoutLine, IsStdErr: true) }).ConfigureAwait(false);
+
+                        return new ScriptExecutionResult
+                        {
+                            Success = false,
+                            ExitCode = ScriptExitCodes.Timeout,
+                            LogLines = collectedLogLines,
+                            OutputStreamed = streamed && !streamFailed
+                        };
+                    }
+
+                    try
+                    {
+                        ct.ThrowIfCancellationRequested();
+
+                        // If the background liveness loop raised AgentUnreachableException
+                        // it will have faulted; surface that here as a transient failure
+                        // rather than waiting the full scriptTimeout.
+                        if (livenessTask.IsFaulted)
+                        {
+                            var unreachable = FindUnreachable(livenessTask);
+                            if (unreachable != null)
+                            {
+                                Log.Warning("[Deploy] Agent {MachineName} unreachable after {Failures} consecutive probe failures — aborting wait",
+                                    machine.Name, unreachable.ConsecutiveFailures);
+                                await CancelUnlessPausingAsync(scriptClient, ticket, statusResponse.NextLogSequence, shouldCancelRemoteScript, interruptionIsFinal: false).ConfigureAwait(false);
+                                throw unreachable;
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        await CancelUnlessPausingAsync(scriptClient, ticket, statusResponse.NextLogSequence, shouldCancelRemoteScript, interruptionIsFinal: true).ConfigureAwait(false);
+                        throw;
+                    }
+
+                    statusResponse = await GetStatusOrInterruptAsync(machine, scriptClient, ticket, statusResponse.NextLogSequence, shouldCancelRemoteScript, livenessTask, ct).ConfigureAwait(false);
+
+                    await AddAndStreamLogsAsync(statusResponse.Logs).ConfigureAwait(false);
+
+                    if (!statusResponse.IsTerminal)
+                        await DelayBeforeNextPollAsync().ConfigureAwait(false);
+                }
+
+                // The agent says it never had the script, or lost its outcome (V2 only): it may have run, so it is
+                // never re-run here — the action fails with an explicit message instead.
+                if (statusResponse.State != AgentScriptState.Completed)
+                    return await BuildLostResultAsync(statusResponse.State).ConfigureAwait(false);
+
+                // Script finished normally — stop the liveness probe loop.
+                livenessCts.Cancel();
+                try { await livenessTask.ConfigureAwait(false); }
+                catch { /* probe loop swallows its own exceptions into the task result */ }
+
+                completion = await scriptClient.CompleteAsync(ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
+
+                await AddAndStreamLogsAsync(completion.Final?.Logs ?? new List<ProcessOutput>()).ConfigureAwait(false);
+
+                if (completion.Outcome != AgentCompleteOutcome.NotYetComplete) break;
+
+                // The agent reported Completed and then "not yet complete" (V2 only): keep observing rather than trust either answer.
+                statusResponse = completion.Final is { IsTerminal: false } stillGoing ? stillGoing : statusResponse with { State = AgentScriptState.Running };
+                StartLiveness();
+                await DelayBeforeNextPollAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            livenessCts?.Cancel();
+            livenessCts?.Dispose();
+            stopRetryingCts?.Dispose();
+        }
+
+        // Complete answered "already completed" / "unknown" after a lost response: the exit code GetStatus
+        // already observed is the real outcome; only the agent-side release is unconfirmed.
+        var exitCode = completion.Outcome == AgentCompleteOutcome.Completed ? completion.Final.ExitCode : statusResponse.ExitCode;
 
         var orderedLogs = allLogs
             .OrderBy(l => l.Occurred)
@@ -224,11 +322,11 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
             .Select(l => masker?.Mask(l.Text) ?? l.Text)
             .ToList();
 
-        var success = completeResponse.ExitCode == 0;
+        var success = exitCode == 0;
 
         if (!success)
             Log.Error("[Deploy] Script failed on agent {MachineName} with exit code {ExitCode}",
-                machine.Name, completeResponse.ExitCode);
+                machine.Name, exitCode);
         else
             Log.Information("[Deploy] Script completed successfully on agent {MachineName}", machine.Name);
 
@@ -237,9 +335,57 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
             Success = success,
             LogLines = logLines,
             StderrLines = stderrLines,
-            ExitCode = completeResponse.ExitCode,
+            ExitCode = exitCode,
             OutputStreamed = streamed && !streamFailed
         };
+    }
+
+    private static AgentUnreachableException FindUnreachable(Task livenessTask)
+        => livenessTask.Exception?.Flatten().InnerExceptions.OfType<AgentUnreachableException>().FirstOrDefault();
+
+    /// <summary>
+    /// A retrying client keeps re-asking a dead agent for up to its budget; once the liveness probe has
+    /// declared the agent unreachable that is pointless, so the retries are told to stop. Returns the
+    /// registration to dispose; null for a plain client (no retries, nothing to stop).
+    /// </summary>
+    private static CancellationTokenSource BindStopRetryingOnLivenessFault(IScriptAgentClient scriptClient, Task livenessTask)
+    {
+        if (scriptClient is not IStopRetryingAware aware) return null;
+
+        var stopRetryingCts = new CancellationTokenSource();
+        aware.BindStopRetrying(stopRetryingCts.Token);
+        _ = livenessTask.ContinueWith(_ => { try { stopRetryingCts.Cancel(); } catch (ObjectDisposedException) { } }, TaskContinuationOptions.OnlyOnFaulted);
+
+        return stopRetryingCts;
+    }
+
+    /// <summary>
+    /// GetStatus with the interruption handling the polling loop applies elsewhere: a cancellation that
+    /// fires while a (retrying) call is backing off cancels-or-leaves the remote script exactly like a
+    /// cancellation during the poll delay; a transient failure that coincides with the liveness probe
+    /// giving up surfaces as <see cref="AgentUnreachableException"/> — the same pause signal the loop
+    /// raises — but only for a retrying client, so plain clients keep surfacing their own exception.
+    /// </summary>
+    private static async Task<AgentScriptStatus> GetStatusOrInterruptAsync(Machine machine, IScriptAgentClient scriptClient, ScriptTicket ticket, long nextLogSequence, RemoteScriptCancelDecision shouldCancelRemoteScript, Task livenessTask, CancellationToken ct)
+    {
+        try
+        {
+            return await scriptClient.GetStatusAsync(ticket, nextLogSequence).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await CancelUnlessPausingAsync(scriptClient, ticket, nextLogSequence, shouldCancelRemoteScript, interruptionIsFinal: true).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception) when (scriptClient is IStopRetryingAware && livenessTask.IsFaulted && FindUnreachable(livenessTask) != null)
+        {
+            var unreachable = FindUnreachable(livenessTask);
+
+            Log.Warning("[Deploy] Agent {MachineName} unreachable after {Failures} consecutive probe failures — aborting wait", machine.Name, unreachable.ConsecutiveFailures);
+            await CancelUnlessPausingAsync(scriptClient, ticket, nextLogSequence, shouldCancelRemoteScript, interruptionIsFinal: false).ConfigureAwait(false);
+
+            throw unreachable;
+        }
     }
 
     private Task StartLivenessProbeLoop(Machine machine, ServiceEndPoint? endpoint, CancellationTokenSource linkedCts)
@@ -333,13 +479,31 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         return marker;
     }
 
+    /// <summary>
+    /// Cancel the remote script on an interruption — unless the caller said the interruption is only a
+    /// pause. Without a decision (upgrade strategies, legacy callers) every interruption cancels, as
+    /// before. With one: a cancellation-token interruption cancels only when the decision says the
+    /// outcome is final; an unreachable agent (<paramref name="interruptionIsFinal"/> false) never
+    /// cancels, because the deployment pauses and the script must survive for the resume to re-attach —
+    /// and for a polling agent a queued CancelScript would be delivered on reconnect and kill it.
+    /// </summary>
+    private static Task CancelUnlessPausingAsync(IScriptAgentClient scriptClient, ScriptTicket ticket, long lastLogSequence, RemoteScriptCancelDecision shouldCancelRemoteScript, bool interruptionIsFinal)
+    {
+        if (shouldCancelRemoteScript != null && !(interruptionIsFinal && shouldCancelRemoteScript()))
+        {
+            Log.Information("[Deploy] Leaving script with ticket {Ticket} running on the agent: the task is pausing, a resume will re-attach", ticket.TaskId);
+            return Task.CompletedTask;
+        }
+
+        return TryCancelScriptAsync(scriptClient, ticket, lastLogSequence);
+    }
+
     private static async Task TryCancelScriptAsync(
-        IAsyncScriptService scriptClient, ScriptTicket ticket, long lastLogSequence)
+        IScriptAgentClient scriptClient, ScriptTicket ticket, long lastLogSequence)
     {
         try
         {
-            await scriptClient.CancelScriptAsync(
-                new CancelScriptCommand(ticket, lastLogSequence)).ConfigureAwait(false);
+            await scriptClient.CancelAsync(ticket, lastLogSequence).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

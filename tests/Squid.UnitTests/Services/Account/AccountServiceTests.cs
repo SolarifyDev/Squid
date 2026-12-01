@@ -6,11 +6,17 @@ using Microsoft.AspNetCore.Identity;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
+using Squid.Core.Services.Account.ApiKeys;
+using Squid.Core.Services.Machines;
+using Squid.Message.Constants;
+using Squid.Message.Enums.Account;
+using Squid.Message.Models.Account;
 using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Account;
 using Squid.Message.Requests.Account;
+using Squid.UnitTests.Services.Account.ApiKeys;
 
 namespace Squid.UnitTests.Services.Account;
 
@@ -180,15 +186,17 @@ public class AccountServiceTests
 
         var keys = new List<UserAccountApiKey>
         {
-            new() { Id = 1, UserAccountId = 2, ApiKey = "key-abc-123", IsDisabled = false },
-            new() { Id = 2, UserAccountId = 2, ApiKey = "key-def-456", IsDisabled = false },
+            new() { Id = 1, UserAccountId = 2, ApiKey = "key-abc-123", KeyHash = ApiKeyMaterial.Hash("key-abc-123"), IsDisabled = false },
+            new() { Id = 2, UserAccountId = 2, ApiKey = "key-def-456", KeyHash = ApiKeyMaterial.Hash("key-def-456"), IsDisabled = false },
         };
         _repository.Setup(r => r.Query<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>()))
             .Returns(keys.AsQueryable().BuildMock());
 
         await _sut.UpdateUserStatusAsync(userId: 2, isDisabled: true, currentUserId: 1);
 
-        _cacheManager.Verify(c => c.RemoveAsync("auth:apikey:user:key-abc-123", It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
+        _cacheManager.Verify(c => c.RemoveAsync(ApiKeyCacheKeys.ForRawKey("key-abc-123"), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
+        _cacheManager.Verify(c => c.RemoveAsync(ApiKeyCacheKeys.ForRawKey("key-def-456"), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
+        _cacheManager.Verify(c => c.RemoveAsync("auth:apikey:user:key-abc-123", It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once, failMessage: "replicas on the previous release cache under the raw key; their entry must go too");
         _cacheManager.Verify(c => c.RemoveAsync("auth:apikey:user:key-def-456", It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -275,7 +283,7 @@ public class AccountServiceTests
     [Fact]
     public async Task DeleteApiKey_DisablesAndClearsCache()
     {
-        var apiKey = new UserAccountApiKey { Id = 5, UserAccountId = 1, ApiKey = "raw-key-value", IsDisabled = false };
+        var apiKey = new UserAccountApiKey { Id = 5, UserAccountId = 1, ApiKey = "raw-key-value", KeyHash = ApiKeyMaterial.Hash("raw-key-value"), IsDisabled = false };
         _repository.Setup(r => r.FirstOrDefaultAsync<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(apiKey);
 
@@ -283,7 +291,22 @@ public class AccountServiceTests
 
         apiKey.IsDisabled.ShouldBeTrue();
         _repository.Verify(r => r.UpdateAsync(It.Is<UserAccountApiKey>(k => k.Id == 5 && k.IsDisabled), It.IsAny<CancellationToken>()), Times.Once);
-        _cacheManager.Verify(c => c.RemoveAsync("auth:apikey:user:raw-key-value", It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
+        _cacheManager.Verify(c => c.RemoveAsync(ApiKeyCacheKeys.ForRawKey("raw-key-value"), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
+        _cacheManager.Verify(c => c.RemoveAsync("auth:apikey:user:raw-key-value", It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once, failMessage: "a replica on the previous release must not keep serving a deleted key from its cache");
+    }
+
+    [Fact]
+    public async Task DeleteApiKey_HashedUserKey_EvictsOnlyTheHashKey()
+    {
+        var raw = ApiKeyMaterial.Generate();
+        var hash = ApiKeyMaterial.Hash(raw);
+        var apiKey = new UserAccountApiKey { Id = 6, UserAccountId = 1, ApiKey = ApiKeyMaterial.StoredValue(raw, hash, ApiKeyKind.User), KeyHash = hash };
+        _repository.Setup(r => r.FirstOrDefaultAsync<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(apiKey);
+
+        await _sut.DeleteApiKeyAsync(apiKeyId: 6, currentUserId: 1);
+
+        _cacheManager.Verify(c => c.RemoveAsync(ApiKeyCacheKeys.For(hash), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
+        _cacheManager.Verify(c => c.RemoveAsync(It.IsAny<string>(), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -296,6 +319,24 @@ public class AccountServiceTests
             () => _sut.DeleteApiKeyAsync(apiKeyId: 999, currentUserId: 1));
 
         ex.Message.ShouldContain("not found");
+    }
+
+    [Theory]
+    [InlineData(1, ApiKeyKind.User, true)]        // the caller's own key
+    [InlineData(2, ApiKeyKind.User, false)]       // another user's key: answered as if it did not exist
+    [InlineData(1, ApiKeyKind.Bootstrap, false)]  // a bootstrap key, even the caller's: only its rotate endpoint replaces it
+    public async Task DeleteApiKey_RevokesOnlyTheCallersOwnNonBootstrapKey_OtherwiseAnswersLikeAMissingId(int ownerId, ApiKeyKind kind, bool expectedRevoked)
+    {
+        var key = new UserAccountApiKey { Id = 5, UserAccountId = ownerId, Kind = kind, ApiKey = "raw-key-value", KeyHash = ApiKeyMaterial.Hash("raw-key-value") };
+        _repository.Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync((Expression<Func<UserAccountApiKey, bool>> p, CancellationToken _) => new[] { key }.AsQueryable().FirstOrDefault(p));
+
+        var missing = await Should.ThrowAsync<InvalidOperationException>(() => _sut.DeleteApiKeyAsync(apiKeyId: 6, currentUserId: 1));
+        var outcome = await Record.ExceptionAsync(() => _sut.DeleteApiKeyAsync(apiKeyId: 5, currentUserId: 1));
+
+        key.IsDisabled.ShouldBe(expectedRevoked);
+
+        if (expectedRevoked) outcome.ShouldBeNull();
+        else outcome.Message.ShouldBe(missing.Message.Replace("6", "5"), "a key that is not the caller's must be indistinguishable from an id that does not exist");
     }
 
     [Fact]
@@ -313,6 +354,99 @@ public class AccountServiceTests
         result.Count.ShouldBe(1);
         result[0].MaskedKey.ShouldBe("abcd****mnop");
         result[0].Description.ShouldBe("Test key");
+    }
+
+    [Fact]
+    public async Task CreateApiKey_UserKey_StoresHashAndHint_NeverTheRawValue()
+    {
+        UserAccountApiKey inserted = null;
+        _repository.Setup(r => r.InsertAsync(It.IsAny<UserAccountApiKey>(), It.IsAny<CancellationToken>())).Callback<UserAccountApiKey, CancellationToken>((k, _) => inserted = k);
+
+        var result = await _sut.CreateApiKeyAsync(userId: 1, description: "CI pipeline");
+
+        result.ApiKey.ShouldMatch("^API-[A-Z0-9]{32}$");
+        inserted.Kind.ShouldBe(ApiKeyKind.User);
+        inserted.KeyHash.ShouldBe(ApiKeyMaterial.Hash(result.ApiKey));
+        inserted.KeyHint.ShouldBe(result.ApiKey.Substring(0, 8));
+        inserted.ApiKey.ShouldNotContain(result.ApiKey);
+        inserted.ExpiresAt.ShouldBeNull(customMessage: "a key created without an expiry must never expire, as before");
+    }
+
+    [Fact]
+    public async Task CreateApiKey_BootstrapKey_KeepsTheRawValueReadable()
+    {
+        UserAccountApiKey inserted = null;
+        _repository.Setup(r => r.InsertAsync(It.IsAny<UserAccountApiKey>(), It.IsAny<CancellationToken>())).Callback<UserAccountApiKey, CancellationToken>((k, _) => inserted = k);
+
+        var result = await _sut.CreateApiKeyAsync(CurrentUsers.InternalUser.Id, MachineScriptService.TentacleBootstrapKeyDescription);
+
+        inserted.Kind.ShouldBe(ApiKeyKind.Bootstrap);
+        inserted.ApiKey.ShouldBe(result.ApiKey, customMessage: "install scripts embed the bootstrap key, and older replicas still look it up by plaintext");
+        inserted.KeyHash.ShouldBe(ApiKeyMaterial.Hash(result.ApiKey));
+    }
+
+    [Fact]
+    public async Task CreateApiKey_WithExpiresInDays_StoresTheExpiry()
+    {
+        UserAccountApiKey inserted = null;
+        _repository.Setup(r => r.InsertAsync(It.IsAny<UserAccountApiKey>(), It.IsAny<CancellationToken>())).Callback<UserAccountApiKey, CancellationToken>((k, _) => inserted = k);
+
+        var before = DateTimeOffset.UtcNow;
+        await _sut.CreateApiKeyAsync(1, new CreateApiKeyCommand { Description = "short-lived", ExpiresInDays = 30 });
+
+        inserted.ExpiresAt.ShouldNotBeNull();
+        inserted.ExpiresAt.Value.ShouldBeInRange(before.AddDays(30), DateTimeOffset.UtcNow.AddDays(30));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(-60, true)]
+    [InlineData(3600, false)]
+    public async Task GetByApiKey_FindsByHash_AndHonoursExpiry(int? expiresInSeconds, bool expectNull)
+    {
+        var raw = SampleApiKeys.Current;
+        var rows = new List<UserAccountApiKey> { new() { Id = 3, UserAccountId = 1, ApiKey = "placeholder", KeyHash = ApiKeyMaterial.Hash(raw), ExpiresAt = expiresInSeconds.HasValue ? DateTimeOffset.UtcNow.AddSeconds(expiresInSeconds.Value) : null } };
+        _repository.Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync((Expression<Func<UserAccountApiKey, bool>> p, CancellationToken _) => rows.AsQueryable().FirstOrDefault(p));
+        SetupFindUser(new UserAccount { Id = 1, UserName = "alice" });
+
+        var user = await _sut.GetByApiKeyAsync(raw);
+
+        (user == null).ShouldBe(expectNull);
+    }
+
+    [Fact]
+    public async Task DisableApiKeysByDescription_EvictsTheDisabledKeysFromTheCache()
+    {
+        var rotated = new UserAccountApiKey { Id = 9, UserAccountId = CurrentUsers.InternalUser.Id, ApiKey = "bootstrap-raw", KeyHash = ApiKeyMaterial.Hash("bootstrap-raw"), Description = MachineScriptService.TentacleBootstrapKeyDescription };
+        _repository.Setup(r => r.ToListAsync(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<UserAccountApiKey> { rotated });
+        _repository.Setup(r => r.Query<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>())).Returns(new List<UserAccountApiKey>().AsQueryable().BuildMock());
+
+        var count = await _sut.DisableApiKeysByDescriptionAsync(CurrentUsers.InternalUser.Id, MachineScriptService.TentacleBootstrapKeyDescription);
+
+        count.ShouldBe(1);
+        rotated.IsDisabled.ShouldBeTrue();
+        _cacheManager.Verify(c => c.RemoveAsync(ApiKeyCacheKeys.ForRawKey("bootstrap-raw"), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once, failMessage: "a rotated key's cached identity must go, or it keeps authenticating until the cache entry ages out");
+        _cacheManager.Verify(c => c.RemoveAsync("auth:apikey:user:bootstrap-raw", It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once, failMessage: "a leaked bootstrap key must stop working on replicas still on the previous release as well");
+    }
+
+    [Fact]
+    public async Task GetApiKeys_HashedKey_ShowsHintExpiryAndLastUse()
+    {
+        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var lastUsedAt = DateTimeOffset.UtcNow.AddHours(-2);
+        var keys = new List<UserAccountApiKey>
+        {
+            new() { Id = 2, UserAccountId = 1, ApiKey = ApiKeyMaterial.StoredValue(SampleApiKeys.Current, ApiKeyMaterial.Hash(SampleApiKeys.Current), ApiKeyKind.User), KeyHint = SampleApiKeys.CurrentHint, Description = "ci", ExpiresAt = expiresAt, LastUsedAt = lastUsedAt, CreatedDate = DateTimeOffset.UtcNow },
+        };
+        _repository.Setup(r => r.Query<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>())).Returns(keys.AsQueryable().BuildMock());
+
+        var result = await _sut.GetApiKeysAsync(userId: 1);
+
+        result[0].MaskedKey.ShouldBe($"{SampleApiKeys.CurrentHint}****");
+        result[0].Hint.ShouldBe(SampleApiKeys.CurrentHint);
+        result[0].ExpiresAt.ShouldBe(expiresAt);
+        result[0].LastUsedAt.ShouldBe(lastUsedAt);
+        result[0].IsExpired.ShouldBeTrue();
     }
 
     #endregion
@@ -335,6 +469,57 @@ public class AccountServiceTests
         var result = await _sut.LoginAsync(new LoginRequest { UserName = user.UserName, Password = "Test@123456" });
 
         result.MustChangePassword.ShouldBe(mustChange);
+    }
+
+    #endregion
+
+    #region Service accounts
+
+    [Theory]
+    [InlineData(false, "wrong-password")]   // a person with a wrong password: the reference failure
+    [InlineData(true, "Test@123456")]       // a service account, even with the password its hash would accept
+    [InlineData(true, "")]                  // a service account with the empty password its stored hash holds
+    [InlineData(true, "anything")]
+    public async Task Login_ServiceAccount_FailsExactlyLikeAWrongPassword(bool isService, string password)
+    {
+        var user = CreateUserWithPassword("Test@123456");
+        user.IsService = isService;
+        SetupFindUser(user);
+
+        var ex = await Should.ThrowAsync<UnauthorizedAccessException>(() => _sut.LoginAsync(new LoginRequest { UserName = user.UserName, Password = password }));
+
+        ex.Message.ShouldBe("Invalid username or password", "a service account must not be told apart from a wrong password");
+        _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Test@123456")]
+    public async Task CreateUser_ServiceAccount_NeedsNoPassword_AndStoresNoUsableOne(string password)
+    {
+        UserAccount inserted = null;
+        _repository.Setup(r => r.AnyAsync<UserAccount>(It.IsAny<Expression<Func<UserAccount, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _repository.Setup(r => r.InsertAsync(It.IsAny<UserAccount>(), It.IsAny<CancellationToken>())).Callback<UserAccount, CancellationToken>((u, _) => inserted = u);
+        _teamDataProvider.Setup(p => p.GetAllBySpaceAsync(0, It.IsAny<CancellationToken>())).ReturnsAsync(new List<Team>());
+
+        var result = await _sut.CreateUserAsync(new CreateUserCommand { UserName = "publisher", Password = password, IsService = true });
+
+        result.UserAccount.IsService.ShouldBeTrue();
+        inserted.IsService.ShouldBeTrue();
+        inserted.PasswordHash.ShouldBeEmpty("a service account has no usable password, whatever the request carried");
+        _passwordHasher.VerifyHashedPassword(inserted, inserted.PasswordHash, password ?? string.Empty).ShouldBe(PasswordVerificationResult.Failed);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("12345")]
+    public async Task CreateUser_Person_StillNeedsAnAcceptablePassword(string password)
+    {
+        _repository.Setup(r => r.AnyAsync<UserAccount>(It.IsAny<Expression<Func<UserAccount, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        await Should.ThrowAsync<ArgumentException>(() => _sut.CreateUserAsync(new CreateUserCommand { UserName = "alice", Password = password }));
     }
 
     #endregion

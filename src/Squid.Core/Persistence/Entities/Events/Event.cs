@@ -45,6 +45,9 @@ public class Event : IEntity<long>
     public int? MachineId { get; set; }
     public int? ServerTaskId { get; set; }
 
+    /// <summary>The audited document's own id on document events; its type is the references' DocumentType.</summary>
+    public int? DocumentId { get; set; }
+
     // ── Provenance ──
     public int? UserId { get; set; }
 
@@ -54,6 +57,9 @@ public class Event : IEntity<long>
     public EventIdentityEstablishedWith EstablishedWith { get; set; }
 
     public string? UserAgent { get; set; }
+
+    /// <summary>The API key that authenticated the request, when one did. No foreign key: the audit row outlives the key.</summary>
+    public int? ApiKeyId { get; set; }
 
     public DateTimeOffset Occurred { get; set; }
 }

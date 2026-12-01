@@ -1,12 +1,17 @@
 using System.Text.Json;
 using Squid.Core.Halibut;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Core.Services.Events;
 using Squid.Core.Services.Machines.Exceptions;
+using Squid.Core.Services.Machines.Validation;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Enums;
 using Squid.Message.Events.Machine;
 using Squid.Message.Json;
+using Squid.Message.Models.Events;
 using Squid.Message.Models.Deployments.Machine;
 using Squid.Message.Requests.Machines;
 
@@ -28,16 +33,23 @@ public class MachineService : IMachineService
     private readonly IPollingTrustDistributor _trustDistributor;
     private readonly IMachineRuntimeCapabilitiesCache _runtimeCache;
     private readonly Security.IAtRestSecretProtector _protector;
+    private readonly IKubernetesApiTargetValidator _targetValidator;
+    private readonly IDocumentChangeAnnotator _annotator;
+    private readonly IResourceScopeFilter _scopeFilter;
 
     // Protector optional: DI supplies the real one so an updated SSH proxy password is re-encrypted at
-    // rest. Without one (tests), the value is stored as-is (pre-feature behaviour).
-    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null)
+    // rest. Without one (tests), the value is stored as-is (pre-feature behaviour). The target validator and
+    // change annotator are optional the same way: without them an edit is neither checked nor described.
+    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null)
     {
+        _scopeFilter = scopeFilter;
         _mapper = mapper;
         _machineDataProvider = machineDataProvider;
         _trustDistributor = trustDistributor;
         _runtimeCache = runtimeCache;
         _protector = protector;
+        _targetValidator = targetValidator;
+        _annotator = annotator;
     }
 
     public async Task<GetMachinesResponse> GetMachinesAsync(GetMachinesRequest request, CancellationToken cancellationToken)
@@ -53,11 +65,7 @@ public class MachineService : IMachineService
         // truly system-level callers (AdministerSystem flow / health-
         // check sweep) — those go through GetMachinesAllSpacesPagingAsync
         // directly, NOT through this endpoint.
-        var (count, data) = request.SpaceId.HasValue
-            ? await _machineDataProvider.GetMachinesInSpacePagingAsync(
-                request.SpaceId.Value, request.PageIndex, request.PageSize, cancellationToken).ConfigureAwait(false)
-            : await _machineDataProvider.GetMachinesAllSpacesPagingAsync(
-                request.PageIndex, request.PageSize, cancellationToken).ConfigureAwait(false);
+        var (count, data) = await LoadVisibleMachinePageAsync(request, cancellationToken).ConfigureAwait(false);
 
         var machines = _mapper.Map<List<MachineDto>>(data);
 
@@ -72,6 +80,27 @@ public class MachineService : IMachineService
             }
         };
     }
+
+    // A machine's environments are a stored list the database cannot match against a role's scope, so a scoped caller's page is cut
+    // in memory from every machine of the request; anyone else pages in the database as before.
+    private async Task<(int Count, List<Machine> Machines)> LoadVisibleMachinePageAsync(GetMachinesRequest request, CancellationToken ct)
+    {
+        if (_scopeFilter == null || !await _scopeFilter.RestrictsAsync<Machine>(ct).ConfigureAwait(false)) return await LoadMachinePageAsync(request.SpaceId, request.PageIndex, request.PageSize, ct).ConfigureAwait(false);
+
+        var (_, all) = await LoadMachinePageAsync(request.SpaceId, null, null, ct).ConfigureAwait(false);
+        var visible = await _scopeFilter.FilterAsync(all, ct).ConfigureAwait(false);
+
+        return (visible.Count, PageInMemory(visible, request.PageIndex, request.PageSize));
+    }
+
+    private async Task<(int Count, List<Machine> Machines)> LoadMachinePageAsync(int? spaceId, int? pageIndex, int? pageSize, CancellationToken ct)
+    {
+        return spaceId.HasValue
+            ? await _machineDataProvider.GetMachinesInSpacePagingAsync(spaceId.Value, pageIndex, pageSize, ct).ConfigureAwait(false)
+            : await _machineDataProvider.GetMachinesAllSpacesPagingAsync(pageIndex, pageSize, ct).ConfigureAwait(false);
+    }
+
+    private static List<Machine> PageInMemory(List<Machine> machines, int? pageIndex, int? pageSize) => pageIndex.HasValue && pageSize.HasValue ? machines.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value).ToList() : machines;
 
     /// <summary>
     /// Post-map enrichment: AutoMapper profiles are stateless, but the
@@ -112,10 +141,17 @@ public class MachineService : IMachineService
         // field was actually set — lets us skip the endpoint-JSON round-trip
         // entirely on rename-only / role-only updates.
         var hasStyleFieldToApply = EnsureCommandFieldsBelongToMachineStyle(machine.Id, style, command);
+        var before = MachineChanges.Capture(machine);
 
         ApplyCommonFields(machine, command);
 
         if (hasStyleFieldToApply) ApplyEndpointUpdate(machine, style, command);
+
+        var changes = MachineChanges.Describe(before, machine, style);
+
+        await ValidateKubernetesApiEndpointAsync(machine, style, changes, cancellationToken).ConfigureAwait(false);
+
+        _annotator?.Annotate(machine, changes);
 
         await _machineDataProvider.UpdateMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -139,6 +175,19 @@ public class MachineService : IMachineService
         if (await _machineDataProvider.ExistsByNameAsync(command.Name, spaceId, ct).ConfigureAwait(false))
             throw new MachineNameConflictException(command.Name, spaceId);
     }
+
+    // Only an edit that changes the connection or the environments is checked, so a target saved before these checks
+    // existed can still be renamed or disabled, even by a form that sends its unchanged settings back.
+    private async Task ValidateKubernetesApiEndpointAsync(Persistence.Entities.Deployments.Machine machine, CommunicationStyle style, IReadOnlyList<DocumentFieldChange> changes, CancellationToken ct)
+    {
+        if (style != CommunicationStyle.KubernetesApi || _targetValidator == null || !MachineChanges.TouchesConnection(changes)) return;
+
+        var endpoint = Deserialise<KubernetesApiEndpointDto>(machine.Endpoint);
+
+        await _targetValidator.ValidateAsync(endpoint, machine.SpaceId, DeserialiseEnvironmentIds(machine.EnvironmentIds), ct).ConfigureAwait(false);
+    }
+
+    private static List<int> DeserialiseEnvironmentIds(string json) => string.IsNullOrWhiteSpace(json) ? new() : JsonSerializer.Deserialize<List<int>>(json) ?? new();
 
     private static void ApplyCommonFields(Persistence.Entities.Deployments.Machine machine, UpdateMachineCommand c)
     {
@@ -200,6 +249,8 @@ public class MachineService : IMachineService
         Check(c.SkipTlsVerification.HasValue, nameof(c.SkipTlsVerification), CommunicationStyle.KubernetesApi);
         Check(c.ProviderType.HasValue, nameof(c.ProviderType), CommunicationStyle.KubernetesApi);
         Check(c.ProviderConfig != null, nameof(c.ProviderConfig), CommunicationStyle.KubernetesApi);
+        Check(c.Proxy != null, nameof(c.Proxy), CommunicationStyle.KubernetesApi);
+        Check(c.UsePodServiceAccount.HasValue, nameof(c.UsePodServiceAccount), CommunicationStyle.KubernetesApi);
 
         Check(c.ReleaseName != null, nameof(c.ReleaseName), CommunicationStyle.KubernetesAgent);
         Check(c.HelmNamespace != null, nameof(c.HelmNamespace), CommunicationStyle.KubernetesAgent);
@@ -251,7 +302,7 @@ public class MachineService : IMachineService
         };
     }
 
-    private static string MergeKubernetesApi(string json, UpdateMachineCommand c)
+    internal static string MergeKubernetesApi(string json, UpdateMachineCommand c)
     {
         var e = Deserialise<KubernetesApiEndpointDto>(json);
         e.ClusterUrl = c.ClusterUrl ?? e.ClusterUrl;
@@ -259,8 +310,27 @@ public class MachineService : IMachineService
         e.SkipTlsVerification = c.SkipTlsVerification?.ToString() ?? e.SkipTlsVerification;
         e.ProviderType = c.ProviderType ?? e.ProviderType;
         e.ProviderConfig = c.ProviderConfig ?? e.ProviderConfig;
+        e.Proxy = MergeKubernetesApiProxy(e.Proxy, c.Proxy);
+        e.UsePodServiceAccount = c.UsePodServiceAccount ?? e.UsePodServiceAccount;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
         return JsonSerializer.Serialize(e);
+    }
+
+    // Like the other fields, a proxy field left null keeps its value; the password also survives an empty string (an
+    // edit form never has it to send back). An empty host removes the proxy.
+    internal static KubernetesApiEndpointProxyConfig MergeKubernetesApiProxy(KubernetesApiEndpointProxyConfig stored, KubernetesApiEndpointProxyConfig sent)
+    {
+        if (sent == null) return stored;
+
+        var merged = new KubernetesApiEndpointProxyConfig
+        {
+            Host = sent.Host ?? stored?.Host,
+            Port = sent.Port ?? stored?.Port,
+            Username = sent.Username ?? stored?.Username,
+            Password = string.IsNullOrEmpty(sent.Password) ? stored?.Password : sent.Password
+        };
+
+        return string.IsNullOrWhiteSpace(merged.Host) ? null : merged;
     }
 
     private static string MergeKubernetesAgent(string json, UpdateMachineCommand c)

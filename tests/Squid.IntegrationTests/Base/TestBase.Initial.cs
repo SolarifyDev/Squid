@@ -11,6 +11,7 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Settings.SelfCert;
 using Squid.Core.Settings.System;
+using Squid.IntegrationTests.Helpers;
 
 namespace Squid.IntegrationTests.Base;
 
@@ -25,6 +26,11 @@ public partial class TestBase
         ClearDatabaseRecords();
     }
 
+    // Lets a test class that runs beside log-capturing fixtures keep its sink on the process-wide Log.Logger this base replaces.
+    protected virtual void ConfigureLogger(LoggerConfiguration configuration)
+    {
+    }
+
     private void RegisterBaseContainer(ContainerBuilder containerBuilder)
     {
         var configuration = new ConfigurationBuilder()
@@ -32,12 +38,15 @@ public partial class TestBase
             .AddJsonFile("appsettings.json", false, true)
             .Build();
 
-        var logger = new LoggerConfiguration()
+        var loggerConfiguration = new LoggerConfiguration()
             .MinimumLevel.Information()
             .Enrich.WithProperty("ApplicationContext", "Squid")
             .Enrich.FromLogContext()
-            .WriteTo.Console()
-            .CreateLogger();
+            .WriteTo.Console();
+
+        ConfigureLogger(loggerConfiguration);
+
+        var logger = loggerConfiguration.CreateLogger();
 
         Log.Logger = logger;
 
@@ -57,7 +66,8 @@ public partial class TestBase
         containerBuilder.RegisterInstance(dbOptions);
 
         containerBuilder.Register(c => new SquidDbContext(
-                c.Resolve<DbContextOptions<SquidDbContext>>(), new InternalUser(), c.Resolve<IAuditDocumentRegistry>()))
+                c.Resolve<DbContextOptions<SquidDbContext>>(), new InternalUser(),
+                c.Resolve<IAuditDocumentRegistry>(), c.Resolve<IRequestProvenanceAccessor>()))
             .AsSelf()
             .As<DbContext>()
             .AsImplementedInterfaces()
@@ -81,6 +91,9 @@ public partial class TestBase
             .Build();
 
         var isolatedConnectionString = GetIsolatedConnectionString(configuration);
+
+        TestDatabaseLifetime.SweepLeftoversOnce(isolatedConnectionString);
+        TestDatabaseLifetime.Claim(isolatedConnectionString, _databaseName);
 
         new DbUpRunner(isolatedConnectionString).Run();
         ShouldRunDbUpDatabases[_databaseName] = true;

@@ -14,11 +14,16 @@ namespace Squid.Core.Persistence;
 /// <para>Changes are captured before the real save and the audit rows are written in a
 /// second save afterwards (so server-generated ids on inserts are populated). The audit
 /// write is best-effort: a failure is logged and swallowed so it can never roll back or
-/// fail the originating document change. Provenance comes from the same ICurrentUser the
-/// context already uses, so a portal/API edit is attributed to the editing user.</para>
+/// fail the originating document change. The actor comes from the same ICurrentUser the
+/// context already uses and the provenance from the same accessor EventService reads, so a
+/// portal/API edit is attributed to the editing user and the credential and client it used.</para>
 /// </summary>
-public partial class SquidDbContext
+public partial class SquidDbContext : IDocumentChangeAnnotator
 {
+    private readonly Dictionary<object, IReadOnlyList<DocumentFieldChange>> _documentChanges = new(ReferenceEqualityComparer.Instance);
+
+    public void Annotate(object document, IReadOnlyList<DocumentFieldChange> changes) => _documentChanges[document] = changes;
+
     private List<(object Entity, EventCategory Category)> CaptureDocumentAudits()
     {
         var captures = new List<(object, EventCategory)>();
@@ -61,19 +66,22 @@ public partial class SquidDbContext
     private List<Event> BuildAuditEvents(List<(object Entity, EventCategory Category)> captures)
     {
         var events = new List<Event>(captures.Count);
+        var provenance = _provenance?.Current ?? RequestProvenance.Server;
 
         foreach (var (entity, category) in captures)
         {
             // Re-describe AFTER the save so insert-generated ids are populated on the entity.
             if (!_auditDocuments.TryDescribe(entity, out var documentType, out var keys)) continue;
 
-            events.Add(EventFactory.Build(BuildRequest(category, documentType, keys), _currentUser));
+            events.Add(EventFactory.Build(BuildRequest(category, documentType, keys, TakeChanges(entity)), _currentUser, provenance));
         }
 
         return events;
     }
 
-    private static RecordEventRequest BuildRequest(EventCategory category, string documentType, AuditDocumentKeys keys) => new()
+    private IReadOnlyList<DocumentFieldChange> TakeChanges(object entity) => _documentChanges.Remove(entity, out var changes) ? changes : null;
+
+    private static RecordEventRequest BuildRequest(EventCategory category, string documentType, AuditDocumentKeys keys, IReadOnlyList<DocumentFieldChange> changes) => new()
     {
         Category = category,
         SpaceId = keys.SpaceId,
@@ -81,12 +89,14 @@ public partial class SquidDbContext
         ReleaseId = keys.ReleaseId,
         EnvironmentId = keys.EnvironmentId,
         MachineId = keys.MachineId,
+        DocumentId = keys.DocumentId,
         References = new DocumentEventReferences
         {
             DocumentType = documentType,
             DocumentId = keys.DocumentId,
-            ProjectId = keys.ProjectId,
-            Name = keys.Name
+            ProjectId = documentType == "Runbook" ? keys.ProjectId : null,
+            Name = keys.Name,
+            Changes = changes
         }
     };
 
