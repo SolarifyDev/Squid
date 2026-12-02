@@ -2,13 +2,16 @@ using Microsoft.AspNetCore.Identity;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account.ApiKeys;
+using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Account;
 using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
+using Squid.Message.Requests;
 using Squid.Message.Requests.Account;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Account;
 
@@ -17,6 +20,8 @@ public interface IAccountService : IScopedDependency
     Task<CreateUserResponseData> CreateUserAsync(CreateUserCommand command, CancellationToken cancellationToken = default);
     Task<LoginResponseData> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default);
     Task<List<UserAccountDto>> GetAllAsync(CancellationToken cancellationToken = default);
+    /// <summary>One page of the users <see cref="GetAllAsync"/> lists, in id order.</summary>
+    Task<PagedResult<UserAccountDto>> ListAsync(PagedRequest page, CancellationToken cancellationToken = default);
     Task<UserAccountDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default);
     Task<UserAccountDto?> GetByApiKeyAsync(string apiKey, CancellationToken cancellationToken = default);
     Task ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default);
@@ -159,10 +164,23 @@ public class AccountService : IAccountService
 
     public async Task<List<UserAccountDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        var users = await _repository.Query<UserAccount>(x => !x.IsSystem).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var users = await ListableUsers().ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return users.Select(ToDto).ToList();
     }
+
+    public async Task<PagedResult<UserAccountDto>> ListAsync(PagedRequest page, CancellationToken cancellationToken = default)
+    {
+        var users = ListableUsers();
+
+        var totalCount = await users.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await users.OrderBy(u => u.Id).Skip(page.Skip).Take(page.Take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<UserAccountDto> { Items = items.Select(ToDto).ToList(), TotalCount = totalCount };
+    }
+
+    // The users every user list shows: everyone but the system accounts.
+    private IQueryable<UserAccount> ListableUsers() => _repository.Query<UserAccount>(x => !x.IsSystem);
 
     public async Task<UserAccountDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default)
     {
@@ -192,7 +210,7 @@ public class AccountService : IAccountService
         var user = await _repository.FirstOrDefaultAsync<UserAccount>(x => x.Id == userId, ct).ConfigureAwait(false);
 
         if (user == null)
-            throw new InvalidOperationException($"User {userId} not found");
+            throw new UserNotFoundException(userId);
 
         if (isSelf)
         {
@@ -218,7 +236,7 @@ public class AccountService : IAccountService
         var user = await _repository.FirstOrDefaultAsync<UserAccount>(x => x.Id == userId, ct).ConfigureAwait(false);
 
         if (user == null)
-            throw new InvalidOperationException($"User {userId} not found");
+            throw new UserNotFoundException(userId);
 
         if (user.IsSystem)
             throw new InvalidOperationException("Cannot disable a system user");
