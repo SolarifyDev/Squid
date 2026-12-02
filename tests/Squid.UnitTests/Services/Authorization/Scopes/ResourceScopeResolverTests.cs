@@ -29,6 +29,7 @@ public class ResourceScopeResolverTests
         Seed(new Channel { Id = 41, ProjectId = 1 });
         Seed(new DeploymentProcess { Id = 51, ProjectId = 1 });
         Seed(new DeploymentStep { Id = 61, ProcessId = 51 });
+        Seed(new DeploymentAction { Id = 66, StepId = 61 });
         Seed(new Deployment { Id = 71, ProjectId = 1, EnvironmentId = 100 }, new Deployment { Id = 72, ProjectId = 2, EnvironmentId = 200 });
         Seed(new ServerTask { Id = 81, ProjectId = 1, EnvironmentId = 100 }, new ServerTask { Id = 82, ProjectId = 0, EnvironmentId = 0 });
         Seed(new VariableSet { Id = 91, OwnerType = VariableSetOwnerType.Project, OwnerId = 1 }, new VariableSet { Id = 92, OwnerType = VariableSetOwnerType.LibraryVariableSet, OwnerId = 5 }, new VariableSet { Id = 93, OwnerType = VariableSetOwnerType.Environment, OwnerId = 200 });
@@ -88,6 +89,7 @@ public class ResourceScopeResolverTests
         { ResourceKind.Channel, [41], [new(1, 10)] },
         { ResourceKind.DeploymentProcess, [51], [new(1, 10)] },
         { ResourceKind.DeploymentStep, [61, 999], [new(1, 10)] },
+        { ResourceKind.DeploymentAction, [66, 999], [new(1, 10)] },
         { ResourceKind.Deployment, [71, 72], [new(1, 10, 100), new(2, 20, 200)] },
         { ResourceKind.ServerTask, [81, 82], [new(1, 10, 100)] },
         { ResourceKind.VariableSet, [91, 92, 93], [new(1, 10), new(EnvironmentId: 200)] },

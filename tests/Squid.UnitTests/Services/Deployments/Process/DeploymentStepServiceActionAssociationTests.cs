@@ -188,7 +188,7 @@ public class DeploymentStepServiceActionAssociationTests
         actionChannelProvider.Setup(p => p.GetActionChannelsByActionIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionChannel>());
 
-        var service = new DeploymentStepService(mapper, stepProvider.Object, stepPropertyProvider.Object, actionProvider.Object, actionPropertyProvider.Object, actionEnvProvider.Object, actionExEnvProvider.Object, actionChannelProvider.Object, actionMachineRoleProvider.Object);
+        var service = new DeploymentStepService(mapper, stepProvider.Object, stepPropertyProvider.Object, actionProvider.Object, actionPropertyProvider.Object, actionEnvProvider.Object, actionExEnvProvider.Object, actionChannelProvider.Object, actionMachineRoleProvider.Object, Mock.Of<IDeploymentStepSpaceReferences>());
         var mocks = new MockProviders(stepProvider, stepPropertyProvider, actionProvider, actionPropertyProvider, actionEnvProvider, actionExEnvProvider, actionChannelProvider, actionMachineRoleProvider);
 
         return (service, mocks);

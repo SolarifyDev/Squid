@@ -42,7 +42,7 @@ public class MachineRegistrationServiceTests
         };
 
         _service = new MachineRegistrationService(
-            _machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting);
+            _machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, new SpaceResourcesFake().Validator);
     }
 
     [Theory]
@@ -88,7 +88,7 @@ public class MachineRegistrationServiceTests
         _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((Machine)null);
         Machine saved = null;
         _machineDataProvider.Setup(x => x.AddMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Callback<Machine, bool, CancellationToken>((m, _, _) => saved = m).Returns(Task.CompletedTask);
-        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, scopeGuard: guard);
+        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, new SpaceResourcesFake().Validator, scopeGuard: guard);
 
         await service.RegisterKubernetesAgentAsync(CreateCommand(environments: "Test,Prd", spaceId: 0), CancellationToken.None);
 
@@ -108,7 +108,7 @@ public class MachineRegistrationServiceTests
         var guard = new ResourceScopeFilter(Mock.Of<Squid.Core.Persistence.Db.IRepository>());
         guard.Enter(new object(), new ResourceScopeFrame([new PermissionGrants(Permission.MachineCreate, [RoleScopeGrant.Unrestricted]) { SpaceId = 1 }]));
         _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync("sub-123", It.IsAny<CancellationToken>())).ReturnsAsync(new Machine { Id = 42, SpaceId = existingSpaceId, Endpoint = "{}" });
-        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, scopeGuard: guard);
+        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, new SpaceResourcesFake().Validator, scopeGuard: guard);
 
         var ex = await Record.ExceptionAsync(() => service.RegisterKubernetesAgentAsync(CreateCommand(subscriptionId: "sub-123", environments: "", spaceId: 0), CancellationToken.None));
 
@@ -122,7 +122,7 @@ public class MachineRegistrationServiceTests
         var guard = new Mock<IResourceScopeGuard>();
         guard.Setup(g => g.Ensure(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new PermissionDeniedException(Permission.MachineCreate, "out of scope"));
         _environmentDataProvider.Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([new DeploymentEnvironment { Id = 1, Name = "Test" }, new DeploymentEnvironment { Id = 2, Name = "Prd" }]);
-        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, scopeGuard: guard.Object);
+        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, new SpaceResourcesFake().Validator, scopeGuard: guard.Object);
 
         await Should.ThrowAsync<PermissionDeniedException>(() => service.RegisterKubernetesAgentAsync(CreateCommand(environments: "Test,Prd"), CancellationToken.None));
 
@@ -183,7 +183,7 @@ public class MachineRegistrationServiceTests
         var guard = new Mock<IResourceScopeGuard>();
         guard.Setup(g => g.Ensure(7, It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new ResourceInUngrantedSpaceException(7, 1));
         _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync("sub-123", It.IsAny<CancellationToken>())).ReturnsAsync(new Machine { Id = 42, SpaceId = 7, Endpoint = "{}" });
-        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, scopeGuard: guard.Object);
+        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, new SpaceResourcesFake().Validator, scopeGuard: guard.Object);
 
         await Should.ThrowAsync<ResourceInUngrantedSpaceException>(() => service.RegisterKubernetesAgentAsync(CreateCommand(subscriptionId: "sub-123", environments: ""), CancellationToken.None));
 
@@ -720,7 +720,7 @@ public class MachineRegistrationServiceTests
         // in production); the default-ctor _service has no protector so it never exercises this branch.
         var protector = RealProtector();
         var service = new MachineRegistrationService(
-            _machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, protector);
+            _machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, new SpaceResourcesFake().Validator, protector);
 
         Machine captured = null;
         _machineDataProvider

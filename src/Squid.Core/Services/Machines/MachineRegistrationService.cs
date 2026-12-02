@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Machines.Exceptions;
+using Squid.Core.Services.Spaces;
 using Squid.Core.Settings.SelfCert;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Models.Authorization;
@@ -33,6 +34,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
     private readonly IEnvironmentDataProvider _environmentDataProvider;
     private readonly IPollingTrustDistributor _trustDistributor;
     private readonly SelfCertSetting _selfCertSetting;
+    private readonly ISpaceReferenceValidator _spaceReferences;
     private readonly Security.IAtRestSecretProtector _protector;
     private readonly Validation.IKubernetesApiTargetValidator _targetValidator;
     private readonly IResourceScopeGuard _scopeGuard;
@@ -45,6 +47,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         IEnvironmentDataProvider environmentDataProvider,
         IPollingTrustDistributor trustDistributor,
         SelfCertSetting selfCertSetting,
+        ISpaceReferenceValidator spaceReferences,
         Security.IAtRestSecretProtector protector = null,
         Validation.IKubernetesApiTargetValidator targetValidator = null,
         IResourceScopeGuard scopeGuard = null)
@@ -55,6 +58,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         _environmentDataProvider = environmentDataProvider;
         _trustDistributor = trustDistributor;
         _selfCertSetting = selfCertSetting;
+        _spaceReferences = spaceReferences;
         _protector = protector;
         _targetValidator = targetValidator;
     }
@@ -80,6 +84,13 @@ public partial class MachineRegistrationService : IMachineRegistrationService
             Slug = $"machine-{Guid.NewGuid():N}",
             MachinePolicyId = machinePolicyId
         };
+    }
+
+    // Registration is called by scripts in the field: an id that matches nothing is stored as it always was, one of another space is refused.
+    private async Task EnsureReferencesNotInOtherSpaceAsync(Machine machine, CancellationToken ct)
+    {
+        foreach (var (kind, ids) in MachineReferences.Of(machine))
+            await _spaceReferences.EnsureNoneInOtherSpaceAsync(machine.SpaceId, kind, ids, [], ct).ConfigureAwait(false);
     }
 
     // Re-registering updates the agent's existing machine, so the caller must be acting in that machine's space.
