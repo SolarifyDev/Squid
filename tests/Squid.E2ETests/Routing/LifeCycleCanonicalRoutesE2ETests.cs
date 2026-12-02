@@ -14,8 +14,8 @@ namespace Squid.E2ETests.Routing;
 /// High fidelity: LifeCycleController's canonical and legacy routes over HTTP through the real API host (JWT and API-key authentication, MVC
 /// conventions and filters, the Mediator pipeline with space membership, authorization and validation) on a TestServer over a real, isolated
 /// Postgres database, with callers holding real built-in roles through teams. Lifecycles are space-level resources, so a project-scoped caller
-/// sees all of them. The create answers its lifecycle two objects deep (<c>{ lifecyclePhase: { lifecycle: { id } } }</c>), deeper than the
-/// created rule reads a Location from, so it answers 200 with the lifecycle rather than 201. No lifecycle outcome is a conflict.
+/// sees all of them. The create answers its lifecycle nested (<c>{ lifecyclePhase: { lifecycle: { id } } }</c>), so the Location is read
+/// from that nested id. No lifecycle outcome is a conflict.
 /// </summary>
 [Trait("Category", "E2E")]
 public class LifeCycleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<LifeCycleCanonicalRoutesE2ETests>>, IAsyncLifetime
@@ -44,17 +44,19 @@ public class LifeCycleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
     [Theory]
     [InlineData(Credential.Jwt)]
     [InlineData(Credential.ApiKey)]
-    public async Task Create_AnswersTheLifecycle_WhichItsCanonicalReadReturns(Credential credential)
+    public async Task Create_Answers201_WithALocationReadFromTheNestedLifecycle(Credential credential)
     {
         var created = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Post, Base, Lifecycle("created"));
         var id = created.Data!["lifecyclePhase"]!["lifecycle"]!["id"]!.GetValue<int>();
 
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
+        created.Status.ShouldBe(HttpStatusCode.Created, created.Raw);
+        created.Code.ShouldBe(201);
+        created.Header("Location").ShouldBe($"{Base}/{id}");
 
-        var read = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Get, $"{Base}/{id}");
+        var read = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Get, created.Header("Location"));
 
         read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
-        read.Data!.ToJsonString().ShouldBe(created.Data!["lifecyclePhase"]!.ToJsonString());
+        ServerTimestamps.AtStoredPrecision(read.Data!).ShouldBe(ServerTimestamps.AtStoredPrecision(created.Data!["lifecyclePhase"]!));
     }
 
     [Theory]

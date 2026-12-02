@@ -61,7 +61,7 @@ public class DeploymentStepCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
         var read = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Get, created.Header("Location"));
 
         read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
-        read.Data!.ToJsonString().ShouldBe(created.Data!.ToJsonString());
+        ServerTimestamps.AtStoredPrecision(read.Data!).ShouldBe(ServerTimestamps.AtStoredPrecision(created.Data!));
     }
 
     [Theory]

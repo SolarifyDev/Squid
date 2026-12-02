@@ -17,7 +17,7 @@ public class LifeCycleController : ControllerBase
     }
     
     [HttpPost("create")]
-    [CanonicalRoute("POST", "")]
+    [CanonicalRoute("POST", "", CreatedAt = nameof(GetLifecycleDetailAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateLifeCycleResponse))]
     public async Task<IActionResult> CreateLifeCycleAsync([FromBody] CreateLifeCycleCommand command)
     {
