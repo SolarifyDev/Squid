@@ -64,7 +64,7 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
             throw new SpaceNotFoundException(id);
 
         if (space.IsDefault)
-            throw new InvalidOperationException("Cannot delete the default space");
+            throw new DefaultSpaceDeletionException();
 
         await CleanupSpaceManagersAsync(space, ct).ConfigureAwait(false);
         await spaceDataProvider.DeleteAsync(space, ct: ct).ConfigureAwait(false);

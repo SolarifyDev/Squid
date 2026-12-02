@@ -11,8 +11,8 @@ namespace Squid.E2ETests.Routing;
 /// High fidelity: UserRoleController's canonical routes (<c>api/v2/user-roles</c>) and the legacy routes they succeed, over HTTP through the
 /// real API host (JWT and API-key authentication, MVC conventions and filters, the Mediator pipeline with authorization and validation) on a
 /// TestServer over a real, isolated Postgres database, with an administrator holding the built-in System Administrator role and a person
-/// holding none. User roles are system-wide, so there is no space isolation or role-scoped list to prove; a conflict is not an outcome the
-/// role routes have (a built-in role refuses changes with the envelope's 500, exactly as on the legacy routes).
+/// holding none. User roles are system-wide, so there is no space isolation or role-scoped list to prove. A built-in role refuses changes: 409 on
+/// the canonical routes, the envelope's 500 with the same message on the legacy routes.
 /// </summary>
 [Trait("Category", "E2E")]
 public class UserRoleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<UserRoleCanonicalRoutesE2ETests>>, IAsyncLifetime
@@ -108,11 +108,16 @@ public class UserRoleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<U
     [Theory]
     [InlineData("PUT")]
     [InlineData("DELETE")]
-    public async Task BuiltInRole_RefusesChanges_WithTheLegacyEnvelope(string method)
+    public async Task BuiltInRole_RefusesChanges_CanonicalAnswers409_WhereLegacyAnswers200WithCode500(string method)
     {
         var canonical = await _admin.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(method), $"{Base}/1", method == "PUT" ? Role("built-in") : null);
+        var legacy = await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, method == "PUT" ? "/api/userroles/update" : "/api/userroles/delete", new { id = 1, name = "built-in", permissions = Array.Empty<string>() });
 
-        canonical.Status.ShouldBe(HttpStatusCode.InternalServerError);
+        canonical.Status.ShouldBe(HttpStatusCode.Conflict);
+        canonical.Code.ShouldBe(409);
+        legacy.Status.ShouldBe(HttpStatusCode.OK);
+        legacy.Code.ShouldBe(500);
+        legacy.Body!["msg"]!.ToJsonString().ShouldBe(canonical.Body!["msg"]!.ToJsonString());
         canonical.Body!["msg"]!.GetValue<string>().ShouldBe(method == "PUT" ? "Cannot modify a built-in role" : "Cannot delete a built-in role");
     }
 

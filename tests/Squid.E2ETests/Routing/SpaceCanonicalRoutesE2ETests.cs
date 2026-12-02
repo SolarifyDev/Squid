@@ -14,7 +14,7 @@ namespace Squid.E2ETests.Routing;
 /// they succeed, over HTTP through the real API host (JWT and API-key authentication, MVC conventions and filters, the Mediator pipeline with
 /// authorization and validation) on a TestServer over a real, isolated Postgres database, with an administrator holding the built-in System
 /// Administrator role and a person holding none. Spaces, permissions and bootstrap keys live outside every space and role scope, so there is no
-/// space isolation or scoped list to prove; refusals such as deleting the default space keep the legacy envelope's 500.
+/// space isolation or scoped list to prove; deleting the default space answers 409 (the legacy route keeps its envelope's 500).
 /// </summary>
 [Trait("Category", "E2E")]
 public class SpaceCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<SpaceCanonicalRoutesE2ETests>>, IAsyncLifetime
@@ -90,11 +90,15 @@ public class SpaceCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Spac
     }
 
     [Fact]
-    public async Task DefaultSpace_RefusesDeletion_WithTheLegacyEnvelope()
+    public async Task DefaultSpace_RefusesDeletion_CanonicalAnswers409_WhereLegacyAnswers200WithCode500()
     {
         var canonical = await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Delete, $"{Base}/1");
+        var legacy = await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/spaces/delete", new { id = 1 });
 
-        canonical.Status.ShouldBe(HttpStatusCode.InternalServerError);
+        canonical.Status.ShouldBe(HttpStatusCode.Conflict);
+        legacy.Status.ShouldBe(HttpStatusCode.OK);
+        legacy.Code.ShouldBe(500);
+        legacy.Body!["msg"]!.GetValue<string>().ShouldBe("Cannot delete the default space");
         canonical.Body!["msg"]!.GetValue<string>().ShouldBe("Cannot delete the default space");
     }
 

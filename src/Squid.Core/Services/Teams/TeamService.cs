@@ -45,7 +45,7 @@ public class TeamService(IMapper mapper, ITeamDataProvider teamDataProvider, IRe
             throw new TeamNotFoundException(command.Id);
 
         if (team.IsBuiltIn)
-            throw new InvalidOperationException("Cannot modify a built-in team");
+            throw new BuiltInTeamChangeException(BuiltInTeamChangeException.Modify);
 
         mapper.Map(command, team);
 
@@ -62,7 +62,7 @@ public class TeamService(IMapper mapper, ITeamDataProvider teamDataProvider, IRe
             throw new TeamNotFoundException(id);
 
         if (team.IsBuiltIn)
-            throw new InvalidOperationException("Cannot delete a built-in team");
+            throw new BuiltInTeamChangeException(BuiltInTeamChangeException.Delete);
 
         await CascadeDeleteTeamDependenciesAsync(id, ct).ConfigureAwait(false);
         await teamDataProvider.DeleteAsync(team, ct: ct).ConfigureAwait(false);
@@ -116,7 +116,7 @@ public class TeamService(IMapper mapper, ITeamDataProvider teamDataProvider, IRe
             throw new TeamNotFoundException(teamId);
 
         if (team.IsBuiltIn && team.Name == "Everyone")
-            throw new InvalidOperationException("Cannot manually add members to the Everyone team");
+            throw new EveryoneTeamMembershipException(EveryoneTeamMembershipException.Add);
 
         await teamDataProvider.AddMemberAsync(new TeamMember { TeamId = teamId, UserId = userId }, ct: ct).ConfigureAwait(false);
     }
@@ -129,7 +129,7 @@ public class TeamService(IMapper mapper, ITeamDataProvider teamDataProvider, IRe
             throw new TeamNotFoundException(teamId);
 
         if (team.IsBuiltIn && team.Name == "Everyone")
-            throw new InvalidOperationException("Cannot manually remove members from the Everyone team");
+            throw new EveryoneTeamMembershipException(EveryoneTeamMembershipException.Remove);
 
         await teamDataProvider.RemoveMemberAsync(new TeamMember { TeamId = teamId, UserId = userId }, ct: ct).ConfigureAwait(false);
     }

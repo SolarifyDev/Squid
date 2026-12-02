@@ -60,7 +60,7 @@ public class UserRoleService(
             throw new UserRoleNotFoundException(command.Id);
 
         if (role.IsBuiltIn)
-            throw new InvalidOperationException("Cannot modify a built-in role");
+            throw new BuiltInUserRoleChangeException(BuiltInUserRoleChangeException.Modify);
 
         ValidatePermissionNames(command.Permissions);
 
@@ -81,7 +81,7 @@ public class UserRoleService(
             throw new UserRoleNotFoundException(id);
 
         if (role.IsBuiltIn)
-            throw new InvalidOperationException("Cannot delete a built-in role");
+            throw new BuiltInUserRoleChangeException(BuiltInUserRoleChangeException.Delete);
 
         await userRoleDataProvider.DeleteAsync(role, ct: ct).ConfigureAwait(false);
     }

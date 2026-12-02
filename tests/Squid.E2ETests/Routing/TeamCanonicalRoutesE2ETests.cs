@@ -14,7 +14,7 @@ namespace Squid.E2ETests.Routing;
 /// space membership, authorization and validation) on a TestServer over a real, isolated Postgres database, with an administrator holding the
 /// built-in System Administrator role and a person holding no role. The team list is the one narrowed by space: as on the legacy list, the
 /// space is named in the query string and TeamView is checked at system level. Teams, members and role assignments are not role-scope
-/// resources, so no scoped list applies. Role assignments are managed with their team even when they grant in another space.
+/// resources, so no scoped list applies; built-in teams refuse changes with 409. Role assignments are managed with their team even when they grant in another space.
 /// </summary>
 [Trait("Category", "E2E")]
 public class TeamCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<TeamCanonicalRoutesE2ETests>>, IAsyncLifetime
@@ -164,6 +164,21 @@ public class TeamCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<TeamC
         answer.Status.ShouldBe(HttpStatusCode.NotFound, answer.Raw);
         answer.Body!["msg"]!.GetValue<string>().ShouldBe($"Scoped user role {assignmentId} not found");
         (await _admin.SendAsync(_fixture.Client, credential, HttpMethod.Get, $"{Base}/{owner}/role-assignments")).Raw.ShouldBe(before, "a URL naming one team must never change another team's assignment");
+    }
+
+    [Theory]
+    [InlineData("PUT", "/api/v2/teams/2", "Cannot modify a built-in team")]
+    [InlineData("DELETE", "/api/v2/teams/2", "Cannot delete a built-in team")]
+    [InlineData("POST", "/api/v2/teams/2/members", "Cannot manually add members to the Everyone team")]
+    [InlineData("DELETE", "/api/v2/teams/2/members/1", "Cannot manually remove members from the Everyone team")]
+    public async Task BuiltInTeams_RefuseChanges_CanonicalAnswers409(string method, string path, string message)
+    {
+        var everyone = (await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, "/api/v2/teams/2")).Data!["name"]!.GetValue<string>();
+        var answer = await _admin.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(method), path, method is "PUT" or "POST" ? new { name = "renamed", userId = _personId } : null);
+
+        everyone.ShouldBe("Everyone");
+        answer.Status.ShouldBe(HttpStatusCode.Conflict, answer.Raw);
+        answer.Body!["msg"]!.GetValue<string>().ShouldBe(message);
     }
 
     [Fact]
