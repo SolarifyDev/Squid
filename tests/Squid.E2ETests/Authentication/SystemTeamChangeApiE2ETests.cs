@@ -27,11 +27,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
 {
     public enum Caller { SpaceOwner, SystemTeamEditor, Administrator }
 
-    public enum Change { AddMember, RemoveMember, AssignRole, RemoveAssignment, ScopeAssignment, Rename, Delete }
-
     private sealed record SystemTeam(int TeamId, int AssignmentId, int MemberId);
-
-    private sealed record Attempt(HttpMethod Method, string Path, object Body);
 
     private readonly ApiHostE2EFixture<SystemTeamChangeApiE2ETests> _fixture;
 
@@ -59,7 +55,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
 
     [Theory]
     [MemberData(nameof(EveryChange))]
-    public async Task SpaceOwner_CannotChangeASystemTeam_OnLegacyOrCanonicalRoutes(Change change, bool canonical, Credential credential)
+    public async Task SpaceOwner_CannotChangeASystemTeam_OnLegacyOrCanonicalRoutes(TeamChange change, bool canonical, Credential credential)
     {
         var team = await SeedSystemTeamAsync();
         var attempt = AttemptOn(team.TeamId, team, change, canonical);
@@ -72,11 +68,11 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
 
     // The legacy routes take the assignment from the body, so naming the caller's own team does not make another team's assignment theirs.
     [Theory]
-    [InlineData(Change.RemoveAssignment, Credential.Jwt)]
-    [InlineData(Change.RemoveAssignment, Credential.ApiKey)]
-    [InlineData(Change.ScopeAssignment, Credential.Jwt)]
-    [InlineData(Change.ScopeAssignment, Credential.ApiKey)]
-    public async Task SpaceOwner_CannotChangeASystemTeamsAssignment_ThroughItsOwnTeamsLegacyRoute(Change change, Credential credential)
+    [InlineData(TeamChange.RemoveAssignment, Credential.Jwt)]
+    [InlineData(TeamChange.RemoveAssignment, Credential.ApiKey)]
+    [InlineData(TeamChange.ScopeAssignment, Credential.Jwt)]
+    [InlineData(TeamChange.ScopeAssignment, Credential.ApiKey)]
+    public async Task SpaceOwner_CannotChangeASystemTeamsAssignment_ThroughItsOwnTeamsLegacyRoute(TeamChange change, Credential credential)
     {
         var team = await SeedSystemTeamAsync();
 
@@ -88,7 +84,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
 
     [Theory]
     [MemberData(nameof(EveryChangeBySystemLevelCaller))]
-    public async Task SystemLevelCaller_ChangesASystemTeam_AsBefore(Caller caller, Change change, bool canonical, Credential credential)
+    public async Task SystemLevelCaller_ChangesASystemTeam_AsBefore(Caller caller, TeamChange change, bool canonical, Credential credential)
     {
         var team = await SeedSystemTeamAsync();
 
@@ -100,7 +96,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
 
     [Theory]
     [MemberData(nameof(EveryChange))]
-    public async Task SpaceOwner_KeepsChangingItsOwnSpacesTeam(Change change, bool canonical, Credential credential)
+    public async Task SpaceOwner_KeepsChangingItsOwnSpacesTeam(TeamChange change, bool canonical, Credential credential)
     {
         var team = await SeedTeamAsync(spaceId: 1);
 
@@ -118,7 +114,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
     public async Task SpaceOwner_CannotCreateATeamOfNoSpace(bool canonical, Credential credential)
     {
         var name = $"system-created-{Guid.NewGuid():N}";
-        var attempt = canonical ? new Attempt(HttpMethod.Post, "/api/v2/teams", new { name, spaceId = 0 }) : new Attempt(HttpMethod.Post, "/api/teams/create", new { name, spaceId = 0 });
+        var attempt = canonical ? new TeamChangeAttempt(HttpMethod.Post, "/api/v2/teams", new { name, spaceId = 0 }) : new TeamChangeAttempt(HttpMethod.Post, "/api/teams/create", new { name, spaceId = 0 });
 
         var answer = await SendAsync(Caller.SpaceOwner, credential, attempt);
 
@@ -126,11 +122,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
         (await _fixture.Run<ITeamDataProvider, List<Team>>(teams => teams.GetAllBySpaceAsync(0))).ShouldNotContain(t => t.Name == name);
     }
 
-    public static IEnumerable<object[]> EveryChange() =>
-        from change in Enum.GetValues<Change>()
-        from canonical in new[] { false, true }
-        from credential in Enum.GetValues<Credential>()
-        select new object[] { change, canonical, credential };
+    public static IEnumerable<object[]> EveryChange() => TeamChangeAttempts.EveryChange();
 
     public static IEnumerable<object[]> EveryChangeBySystemLevelCaller() =>
         from caller in new[] { Caller.SystemTeamEditor, Caller.Administrator }
@@ -139,33 +131,9 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
 
     // ── Requests ─────────────────────────────────────────────────────────────────────────────────
 
-    private Attempt AttemptOn(int routeTeamId, SystemTeam team, Change change, bool canonical) => canonical ? CanonicalAttempt(routeTeamId, team, change) : LegacyAttempt(routeTeamId, team, change);
+    private TeamChangeAttempt AttemptOn(int routeTeamId, SystemTeam team, TeamChange change, bool canonical) => TeamChangeAttempts.For(routeTeamId, new TeamChangeSubject(team.AssignmentId, team.MemberId, _spaceOwnerId, _projectViewerRoleId), change, canonical);
 
-    private Attempt LegacyAttempt(int routeTeamId, SystemTeam team, Change change) => change switch
-    {
-        Change.AddMember => new Attempt(HttpMethod.Post, $"/api/teams/{routeTeamId}/members/add", new { userId = _spaceOwnerId }),
-        Change.RemoveMember => new Attempt(HttpMethod.Post, $"/api/teams/{routeTeamId}/members/remove", new { userId = team.MemberId }),
-        Change.AssignRole => new Attempt(HttpMethod.Post, $"/api/teams/{routeTeamId}/roles/assign", new { userRoleId = _projectViewerRoleId }),
-        Change.RemoveAssignment => new Attempt(HttpMethod.Post, $"/api/teams/{routeTeamId}/roles/remove", new { scopedUserRoleId = team.AssignmentId }),
-        Change.ScopeAssignment => new Attempt(HttpMethod.Post, $"/api/teams/{routeTeamId}/roles/{team.AssignmentId}/scope", Scope()),
-        Change.Rename => new Attempt(HttpMethod.Post, "/api/teams/update", new { id = routeTeamId, name = $"renamed-{Guid.NewGuid():N}" }),
-        _ => new Attempt(HttpMethod.Post, "/api/teams/delete", new { id = routeTeamId })
-    };
-
-    private Attempt CanonicalAttempt(int routeTeamId, SystemTeam team, Change change) => change switch
-    {
-        Change.AddMember => new Attempt(HttpMethod.Post, $"/api/v2/teams/{routeTeamId}/members", new { userId = _spaceOwnerId }),
-        Change.RemoveMember => new Attempt(HttpMethod.Delete, $"/api/v2/teams/{routeTeamId}/members/{team.MemberId}", null),
-        Change.AssignRole => new Attempt(HttpMethod.Post, $"/api/v2/teams/{routeTeamId}/role-assignments", new { userRoleId = _projectViewerRoleId }),
-        Change.RemoveAssignment => new Attempt(HttpMethod.Delete, $"/api/v2/teams/{routeTeamId}/role-assignments/{team.AssignmentId}", null),
-        Change.ScopeAssignment => new Attempt(HttpMethod.Put, $"/api/v2/teams/{routeTeamId}/role-assignments/{team.AssignmentId}/scope", Scope()),
-        Change.Rename => new Attempt(HttpMethod.Put, $"/api/v2/teams/{routeTeamId}", new { name = $"renamed-{Guid.NewGuid():N}" }),
-        _ => new Attempt(HttpMethod.Delete, $"/api/v2/teams/{routeTeamId}", null)
-    };
-
-    private static object Scope() => new { projectIds = new[] { 7 }, environmentIds = Array.Empty<int>(), projectGroupIds = Array.Empty<int>() };
-
-    private Task<RoutingAnswer> SendAsync(Caller caller, Credential credential, Attempt attempt) => _callers[caller].SendAsync(_fixture.Client, credential, attempt.Method, attempt.Path, attempt.Body);
+    private Task<RoutingAnswer> SendAsync(Caller caller, Credential credential, TeamChangeAttempt attempt) => attempt.SendAsync(_callers[caller], _fixture.Client, credential, spaceId: 1);
 
     private static void ShouldBeDenied(RoutingAnswer answer, bool canonical, string what)
     {

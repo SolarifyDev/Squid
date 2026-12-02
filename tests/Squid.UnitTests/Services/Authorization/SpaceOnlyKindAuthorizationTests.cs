@@ -45,8 +45,9 @@ public class SpaceOnlyKindAuthorizationTests
         Seed(new Certificate { Id = 2, SpaceId = 2 });
         Seed(new ExternalFeed { Id = 2, SpaceId = 2 });
         Seed(new TargetTag { Id = 2, SpaceId = 2 });
-        Seed(new Team { Id = 2, SpaceId = 2 }, new Team { Id = 9, SpaceId = 0 });
-        Seed(new ScopedUserRole { Id = 2, TeamId = 2, SpaceId = 2 }, new ScopedUserRole { Id = 9, TeamId = 9, SpaceId = null });
+        Seed(new Team { Id = 2, SpaceId = 2 }, new Team { Id = 9, SpaceId = 0 }, new Team { Id = 21, SpaceId = 0 }, new Team { Id = 22, SpaceId = 0 });
+        Seed(new ScopedUserRole { Id = 2, TeamId = 2, SpaceId = 2 }, new ScopedUserRole { Id = 9, TeamId = 9, SpaceId = null }, new ScopedUserRole { Id = 21, TeamId = 21, SpaceId = 1 }, new ScopedUserRole { Id = 22, TeamId = 22, SpaceId = 2 });
+        Seed(new Space { Id = 1, OwnerTeamId = 21 }, new Space { Id = 2, OwnerTeamId = 22 });
         Seed(new LibraryVariableSet { Id = 2, SpaceId = 2 });
 
         _teams.Setup(t => t.GetTeamIdsByUserIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync([5]);
@@ -72,6 +73,10 @@ public class SpaceOnlyKindAuthorizationTests
         {
             data.Add(kind, Caller.SpaceOne, 9, Outcome.Denied);
             data.Add(kind, Caller.Administrator, 9, Outcome.Authorized);
+            data.Add(kind, Caller.SpaceOne, 21, Outcome.Authorized);
+            data.Add(kind, Caller.SpaceOne, 22, Outcome.NotFound);
+            data.Add(kind, Caller.SpaceTwo, 22, Outcome.Denied);
+            data.Add(kind, Caller.BothSpaces, 22, Outcome.Authorized);
         }
 
         return data;
@@ -80,7 +85,8 @@ public class SpaceOnlyKindAuthorizationTests
     /// <summary>
     /// Space-2 resource: refused as missing for the space-1 caller, denied (as for any id) for a caller holding nothing in the named space,
     /// allowed for a caller holding the permission in both and for an administrator. A missing id is left to the handler, as before. A
-    /// resource shared by every space (a system team, an assignment of one) is changed only with the permission at system level.
+    /// resource shared by every space (a system team, an assignment of one) is changed only with the permission at system level. A space's
+    /// owners team of no space (21 owns space 1, 22 owns space 2), and its assignments, belong to the space it owns.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]

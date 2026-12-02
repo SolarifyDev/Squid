@@ -39,34 +39,43 @@ public class ResourceScopeResolverTests
         Seed(new Certificate { Id = 141, SpaceId = 2 });
         Seed(new ExternalFeed { Id = 151, SpaceId = 2 });
         Seed(new TargetTag { Id = 171, SpaceId = 2 });
-        Seed(new Team { Id = 181, SpaceId = 2 }, new Team { Id = 182, SpaceId = 0 });
-        Seed(new ScopedUserRole { Id = 191, TeamId = 182, SpaceId = 2 }, new ScopedUserRole { Id = 192, TeamId = 181, SpaceId = null }, new ScopedUserRole { Id = 193, TeamId = 182, SpaceId = null });
+        Seed(new Team { Id = 181, SpaceId = 2 }, new Team { Id = 182, SpaceId = 0 }, new Team { Id = 183, SpaceId = 0 }, new Team { Id = 184, SpaceId = 0 }, new Team { Id = 185, SpaceId = 0 });
+        Seed(new ScopedUserRole { Id = 191, TeamId = 182, SpaceId = 2 }, new ScopedUserRole { Id = 192, TeamId = 181, SpaceId = null }, new ScopedUserRole { Id = 193, TeamId = 182, SpaceId = null }, new ScopedUserRole { Id = 194, TeamId = 183, SpaceId = 2 }, new ScopedUserRole { Id = 195, TeamId = 184, SpaceId = null });
+        Seed(new Space { Id = 2, OwnerTeamId = 183 }, new Space { Id = 3, OwnerTeamId = 184 }, new Space { Id = 4, OwnerTeamId = 185 }, new Space { Id = 5, OwnerTeamId = 185 }, new Space { Id = 6 });
         Seed(new LibraryVariableSet { Id = 201, SpaceId = 2 });
     }
 
-    // Kinds that only belong to a space: each found resource carries its space (none when shared by every space) and no placement.
-    public static TheoryData<ResourceKind, int, int?> SpaceOnly => new()
+    // Kinds that only belong to a space: each found resource carries its space (none when shared by every space) and no placement. A team of
+    // no space is placed in the one space it owns while it holds no system-level role (183, and its assignment 194); a system team (182, owner
+    // of nothing), an owners team holding a system-level role (184) and a team owning two spaces (185) are shared by every space. The
+    // placement of a team of no space is never fixed.
+    public static TheoryData<ResourceKind, int, int?, bool> SpaceOnly => new()
     {
-        { ResourceKind.Lifecycle, 121, 2 },
-        { ResourceKind.DeploymentAccount, 131, 2 },
-        { ResourceKind.Certificate, 141, 2 },
-        { ResourceKind.ExternalFeed, 151, 2 },
-        { ResourceKind.TargetTag, 171, 2 },
-        { ResourceKind.Team, 181, 2 },
-        { ResourceKind.Team, 182, null },
-        { ResourceKind.ScopedUserRole, 191, null },
-        { ResourceKind.ScopedUserRole, 192, 2 },
-        { ResourceKind.ScopedUserRole, 193, null },
-        { ResourceKind.LibraryVariableSet, 201, 2 }
+        { ResourceKind.Lifecycle, 121, 2, true },
+        { ResourceKind.DeploymentAccount, 131, 2, true },
+        { ResourceKind.Certificate, 141, 2, true },
+        { ResourceKind.ExternalFeed, 151, 2, true },
+        { ResourceKind.TargetTag, 171, 2, true },
+        { ResourceKind.Team, 181, 2, true },
+        { ResourceKind.Team, 182, null, false },
+        { ResourceKind.Team, 183, 2, false },
+        { ResourceKind.Team, 184, null, false },
+        { ResourceKind.Team, 185, null, false },
+        { ResourceKind.ScopedUserRole, 191, null, false },
+        { ResourceKind.ScopedUserRole, 192, 2, true },
+        { ResourceKind.ScopedUserRole, 193, null, false },
+        { ResourceKind.ScopedUserRole, 194, 2, false },
+        { ResourceKind.ScopedUserRole, 195, null, false },
+        { ResourceKind.LibraryVariableSet, 201, 2, true }
     };
 
     [Theory]
     [MemberData(nameof(SpaceOnly))]
-    public async Task SpaceOnlyKind_LocatesItsSpace_WithNoPlacement(ResourceKind kind, int id, int? expectedSpace)
+    public async Task SpaceOnlyKind_LocatesItsSpace_WithNoPlacement(ResourceKind kind, int id, int? expectedSpace, bool expectedFixed)
     {
         var located = (await Registry().Get(kind).LocateAsync([id, 999], CancellationToken.None)).Single();
 
-        located.ShouldBe(new LocatedResource(kind, id, expectedSpace, located.Targets));
+        located.ShouldBe(new LocatedResource(kind, id, expectedSpace, located.Targets) { SpaceIsFixed = expectedFixed });
         located.Targets.ShouldBeEmpty();
     }
 

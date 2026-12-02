@@ -107,6 +107,32 @@ public class ResourceSpaceCacheTests
         cached.IncludesSystem.ShouldBe(expected);
     }
 
+    // A space derived from data that can change (an owners team's) is read again for every message, so a change is seen at once.
+    [Fact]
+    public async Task AResourceWhoseSpaceIsNotFixed_IsNeverRemembered_AndIsReadForEveryMessage()
+    {
+        var spaceOfFive = (int?)3;
+        _projects.Setup(r => r.LocateAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => [new LocatedResource(ResourceKind.Project, 5, spaceOfFive, []) { SpaceIsFixed = false }]);
+
+        var before = await Resolver().ResolveSpacesAsync(new ProjectMessage { Ids = [5] }, CancellationToken.None);
+        spaceOfFive = null;
+        var after = await Resolver().ResolveSpacesAsync(new ProjectMessage { Ids = [5] }, CancellationToken.None);
+
+        before.SpaceIds.ShouldBe([3]);
+        after.SpaceIds.ShouldBeEmpty();
+        _cache.TryGet(ResourceKind.Project, 5, out _).ShouldBeFalse();
+        LocateCalls().ShouldBe(2);
+    }
+
+    [Fact]
+    public void Remember_SkipsResourcesWhoseSpaceIsNotFixed()
+    {
+        _cache.Remember([new LocatedResource(ResourceKind.Team, 1, 2, []) { SpaceIsFixed = false }, new LocatedResource(ResourceKind.Team, 2, 2, [])]);
+
+        _cache.TryGet(ResourceKind.Team, 1, out _).ShouldBeFalse();
+        _cache.TryGet(ResourceKind.Team, 2, out _).ShouldBeTrue();
+    }
+
     [Fact]
     public async Task ASystemResourceAndAResourceOfASpace_ReportBoth()
     {
