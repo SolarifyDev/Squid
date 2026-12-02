@@ -3,6 +3,8 @@ using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
+using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.ServerTask;
 
@@ -41,6 +43,8 @@ public interface IServerTaskService : IScopedDependency
     Task<bool> IsImportedAsync(int serverTaskId, CancellationToken ct = default);
 
     Task<(int TotalCount, List<ServerTaskSummaryDto> Items)> GetTaskListAsync(int projectId, string state = null, int pageIndex = 1, int pageSize = 30, CancellationToken ct = default);
+
+    Task<PagedResult<ServerTaskSummaryDto>> ListTasksAsync(ListServerTasksRequest request, CancellationToken ct = default);
 }
 
 public class ServerTaskLogWriteEntry
