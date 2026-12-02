@@ -1,3 +1,4 @@
+using Squid.Api.Routing;
 using Squid.Message.Commands.Deployments.ServerTask;
 using Squid.Message.Requests.Deployments.ServerTask;
 
@@ -5,6 +6,7 @@ namespace Squid.Api.Controllers;
 
 [ApiController]
 [Route("api/tasks")]
+[CanonicalRoutes("2026-12-01")]
 public class ServerTaskController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -15,6 +17,7 @@ public class ServerTaskController : ControllerBase
     }
 
     [HttpGet]
+    [SucceededBy(nameof(ListTasksAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskListResponse))]
     public async Task<IActionResult> GetTaskListAsync([FromQuery] GetServerTaskListRequest request)
     {
@@ -23,7 +26,17 @@ public class ServerTaskController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListServerTasksResponse))]
+    public async Task<IActionResult> ListTasksAsync([FromQuery] ListServerTasksRequest request)
+    {
+        var response = await _mediator.RequestAsync<ListServerTasksRequest, ListServerTasksResponse>(request).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("{taskId:int}")]
+    [CanonicalRoute("GET", "{taskId:int}", NotFoundWhenNull = true)]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskResponse))]
     public async Task<IActionResult> GetTaskAsync(int taskId)
     {
@@ -34,6 +47,7 @@ public class ServerTaskController : ControllerBase
     }
 
     [HttpGet("{taskId:int}/details")]
+    [CanonicalRoute("GET", "{taskId:int}/details")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskDetailsResponse))]
     public async Task<IActionResult> GetTaskDetailsAsync(int taskId, [FromQuery] bool? verbose = null, [FromQuery] int? tail = null)
     {
@@ -51,6 +65,7 @@ public class ServerTaskController : ControllerBase
     }
 
     [HttpGet("{taskId:int}/logs")]
+    [CanonicalRoute("GET", "{taskId:int}/logs")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskLogsResponse))]
     public async Task<IActionResult> GetTaskLogsAsync(int taskId, [FromQuery] long? afterSequenceNumber = null, [FromQuery] int? take = null)
     {
@@ -67,6 +82,7 @@ public class ServerTaskController : ControllerBase
     }
 
     [HttpGet("{taskId:int}/nodes/{nodeId:long}/logs")]
+    [CanonicalRoute("GET", "{taskId:int}/nodes/{nodeId:long}/logs")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskNodeLogsResponse))]
     public async Task<IActionResult> GetTaskNodeLogsAsync(int taskId, long nodeId, [FromQuery] long? afterSequenceNumber = null, [FromQuery] int? take = null)
     {
@@ -85,6 +101,7 @@ public class ServerTaskController : ControllerBase
     }
 
     [HttpPost("{taskId:int}/cancel")]
+    [CanonicalRoute("POST", "{taskId:int}/cancellation")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CancelServerTaskResponse))]
     public async Task<IActionResult> CancelTaskAsync(int taskId)
     {
@@ -95,6 +112,7 @@ public class ServerTaskController : ControllerBase
     }
 
     [HttpPost("{taskId:int}/force-cancel")]
+    [CanonicalRoute("POST", "{taskId:int}/forced-cancellation")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ForceCancelServerTaskResponse))]
     public async Task<IActionResult> ForceCancelTaskAsync(int taskId)
     {
@@ -105,6 +123,7 @@ public class ServerTaskController : ControllerBase
     }
 
     [HttpPost("{taskId:int}/resume")]
+    [CanonicalRoute("POST", "{taskId:int}/resumption")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ResumeServerTaskResponse))]
     public async Task<IActionResult> ResumeTaskAsync(int taskId)
     {
