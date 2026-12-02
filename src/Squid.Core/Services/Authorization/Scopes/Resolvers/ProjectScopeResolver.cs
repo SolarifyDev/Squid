@@ -5,16 +5,16 @@ using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization.Scopes.Resolvers;
 
-public sealed class ProjectScopeResolver(IRepository repository) : IResourceScopeResolver
+public sealed class ProjectScopeResolver(IRepository repository) : LocatingResourceScopeResolver
 {
-    public ResourceKind Kind => ResourceKind.Project;
+    public override ResourceKind Kind => ResourceKind.Project;
 
-    public async Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
+    public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var idList = ids.ToList();
 
-        var rows = await repository.QueryNoTracking<Project>(p => idList.Contains(p.Id)).Select(p => new { p.Id, p.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
+        var rows = await repository.QueryNoTracking<Project>(p => idList.Contains(p.Id)).Select(p => new { p.Id, p.SpaceId, p.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
-        return rows.Select(r => ScopePlacement.Of(r.Id, r.ProjectGroupId)).ToList();
+        return rows.Select(r => ScopePlacement.Locate(Kind, r.Id, r.SpaceId, ScopePlacement.Of(r.Id, r.ProjectGroupId))).ToList();
     }
 }

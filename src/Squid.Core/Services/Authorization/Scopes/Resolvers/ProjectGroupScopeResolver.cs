@@ -5,16 +5,16 @@ using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization.Scopes.Resolvers;
 
-public sealed class ProjectGroupScopeResolver(IRepository repository) : IResourceScopeResolver
+public sealed class ProjectGroupScopeResolver(IRepository repository) : LocatingResourceScopeResolver
 {
-    public ResourceKind Kind => ResourceKind.ProjectGroup;
+    public override ResourceKind Kind => ResourceKind.ProjectGroup;
 
-    public async Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
+    public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var idList = ids.ToList();
 
-        var found = await repository.QueryNoTracking<ProjectGroup>(g => idList.Contains(g.Id)).Select(g => g.Id).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
+        var rows = await repository.QueryNoTracking<ProjectGroup>(g => idList.Contains(g.Id)).Select(g => new { g.Id, g.SpaceId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
-        return found.Select(ScopePlacement.OfGroup).ToList();
+        return rows.Select(r => ScopePlacement.Locate(Kind, r.Id, r.SpaceId, ScopePlacement.OfGroup(r.Id))).ToList();
     }
 }

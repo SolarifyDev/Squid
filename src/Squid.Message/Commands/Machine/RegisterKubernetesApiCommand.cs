@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Machine;
 [RequiresPermission(Permission.MachineCreate)]
 public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePolicyScoped, IKubernetesApiConnectionSettings
 {
+    [ResourceScopeExempt("machine policies have been listed to, and assigned from, every space; narrowing them needs a data migration decision")]
     public int? MachinePolicyId { get; set; }
     public string MachineName { get; set; }
     public int SpaceId { get; set; }

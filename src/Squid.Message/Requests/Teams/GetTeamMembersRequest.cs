@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Teams;
 [SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 public class GetTeamMembersRequest : IRequest
 {
+    [ResourceScopeExempt("the request names no space, so only system-level roles grant it; a team is read here the way every team is listed")]
     public int TeamId { get; set; }
 }
 
