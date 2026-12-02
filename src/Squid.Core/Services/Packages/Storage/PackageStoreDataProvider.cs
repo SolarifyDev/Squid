@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.PackageStorage;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Security;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Packages.Storage;
 
@@ -22,8 +23,26 @@ public class PackageStoreDataProvider(IUnitOfWork unitOfWork, IRepository reposi
 
     public async Task<List<PackageStore>> GetAllAsync(CancellationToken ct)
     {
-        var stores = await repository.QueryNoTracking<PackageStore>().OrderBy(s => s.Name).ToListAsync(ct).ConfigureAwait(false);
+        var stores = await OrderedByName().ToListAsync(ct).ConfigureAwait(false);
 
+        return await DecryptSecretsAsync(stores).ConfigureAwait(false);
+    }
+
+    public async Task<PagedResult<PackageStore>> GetPageAsync(int skip, int take, CancellationToken ct)
+    {
+        var query = OrderedByName();
+
+        var totalCount = await query.CountAsync(ct).ConfigureAwait(false);
+        var stores = await query.ThenBy(s => s.Id).Skip(skip).Take(take).ToListAsync(ct).ConfigureAwait(false);
+
+        return new PagedResult<PackageStore> { Items = await DecryptSecretsAsync(stores).ConfigureAwait(false), TotalCount = totalCount };
+    }
+
+    // The order every store list shares; a page adds the id as a tie-breaker.
+    private IOrderedQueryable<PackageStore> OrderedByName() => repository.QueryNoTracking<PackageStore>().OrderBy(s => s.Name);
+
+    private async Task<List<PackageStore>> DecryptSecretsAsync(List<PackageStore> stores)
+    {
         foreach (var store in stores)
             await DecryptSecretAsync(store).ConfigureAwait(false);
 

@@ -25,6 +25,8 @@ public class MessageScopeGuardTests
     private static readonly string[] PinnedSpaceLevelMessages =
     [
         "AutoMachineHealthCheckCommand",
+        "BuiltInPackageListRequest",
+        "BuiltInPackageVersionListRequest",
         "ConfirmOctopusImportCommand",
         "ConnectOctopusImportCommand",
         "CreateCertificateCommand",
@@ -48,6 +50,7 @@ public class MessageScopeGuardTests
         "DeleteUserApiKeyCommand",
         "DeleteUserRoleCommand",
         "EnforceRetentionPolicyCommand",
+        "ExternalFeedListRequest",
         "ExtractOctopusImportCommand",
         "FetchOctopusImportHistoryCommand",
         "GenerateKubernetesAgentInstallScriptCommand",
@@ -59,6 +62,7 @@ public class MessageScopeGuardTests
         "GetConnectionStatusRequest",
         "GetDeploymentAccountsRequest",
         "GetEnvironmentsRequest",
+        "GetExternalFeedRequest",
         "GetExternalFeedsRequest",
         "GetLatestKubernetesAgentVersionRequest",
         "GetLifecycleRequest",
@@ -97,6 +101,8 @@ public class MessageScopeGuardTests
         "ListProjectsRequest",
         "ListTargetTagsRequest",
         "ListUserApiKeysRequest",
+        "PackageStoreListRequest",
+        "PackageStoreProviderListRequest",
         "PreviewBuiltInRepositoryRetentionRequest",
         "ProbeOctopusServerCommand",
         "PushBuiltInPackageCommand",
