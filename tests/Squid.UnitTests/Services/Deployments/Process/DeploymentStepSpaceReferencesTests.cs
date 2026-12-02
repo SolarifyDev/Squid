@@ -1,0 +1,89 @@
+using System.Linq;
+using System.Linq.Expressions;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.Process.Step;
+using Squid.Core.Services.Spaces;
+using Squid.Message.Enums;
+using Squid.Message.Models.Deployments.Process;
+
+namespace Squid.UnitTests.Services.Deployments.Process;
+
+/// <summary>
+/// A step's run-in and skip-in environments are checked as one kind and its channels as another, in the space of the step's process: a new
+/// step keeps nothing, a write to an existing step keeps what every action of that step already stores.
+/// </summary>
+public class DeploymentStepSpaceReferencesTests
+{
+    private const int Space = 3;
+    private const int ProcessId = 50;
+    private const int StepId = 60;
+
+    private readonly Mock<IRepository> _repository = new();
+    private readonly Mock<ISpaceReferenceValidator> _validator = new();
+    private readonly DeploymentStepSpaceReferences _sut;
+
+    public DeploymentStepSpaceReferencesTests()
+    {
+        _sut = new DeploymentStepSpaceReferences(_repository.Object, _validator.Object);
+
+        Seed(new DeploymentProcess { Id = ProcessId, SpaceId = Space });
+        Seed(new DeploymentStep { Id = StepId, ProcessId = ProcessId });
+        Seed(new DeploymentAction { Id = 1, StepId = StepId }, new DeploymentAction { Id = 2, StepId = StepId }, new DeploymentAction { Id = 3, StepId = 99 });
+        Seed(new ActionEnvironment { ActionId = 1, EnvironmentId = 8 }, new ActionEnvironment { ActionId = 3, EnvironmentId = 70 });
+        Seed(new ActionExcludedEnvironment { ActionId = 2, EnvironmentId = 9 });
+        Seed(new ActionChannel { ActionId = 2, ChannelId = 21 }, new ActionChannel { ActionId = 3, ChannelId = 71 });
+    }
+
+    private static CreateOrUpdateDeploymentActionModel Action(int[] environments, int[] excluded, int[] channels) => new() { Environments = environments?.ToList(), ExcludedEnvironments = excluded?.ToList(), Channels = channels?.ToList() };
+
+    private static CreateOrUpdateDeploymentActionModel[] Actions() => [Action([5], [6], [20]), Action([8], null, [21])];
+
+    [Fact]
+    public async Task ANewStep_IsCheckedInItsProcessSpace_WithNothingStored()
+    {
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, Actions(), CancellationToken.None);
+
+        VerifyChecked(ResourceKind.Environment, [5, 6, 8], []);
+        VerifyChecked(ResourceKind.Channel, [20, 21], []);
+        _validator.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task AnExistingStep_IsCheckedInItsProcessSpace_KeepingWhatItsActionsStore()
+    {
+        await _sut.EnsureInStepSpaceAsync(StepId, Actions(), CancellationToken.None);
+
+        VerifyChecked(ResourceKind.Environment, [5, 6, 8], [8, 9]);
+        VerifyChecked(ResourceKind.Channel, [20, 21], [21]);
+        _validator.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(404, 0)]
+    [InlineData(ProcessId, Space)]
+    public async Task AProcessThatDoesNotExist_IsOfNoSpace(int processId, int expectedSpace)
+    {
+        await _sut.EnsureInProcessSpaceAsync(processId, [Action([5], [], [])], CancellationToken.None);
+
+        _validator.Verify(v => v.EnsureInSpaceAsync(expectedSpace, ResourceKind.Environment, It.IsAny<IEnumerable<int>>(), It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ActionsWithoutConditions_LookNothingUp()
+    {
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, [Action([], null, []), null], CancellationToken.None);
+        await _sut.EnsureInStepSpaceAsync(StepId, null, CancellationToken.None);
+
+        _validator.VerifyNoOtherCalls();
+        _repository.VerifyNoOtherCalls();
+    }
+
+    private void VerifyChecked(ResourceKind kind, int[] ids, int[] stored) => _validator.Verify(v => v.EnsureInSpaceAsync(Space, kind, It.Is<IEnumerable<int>>(actual => actual.OrderBy(i => i).SequenceEqual(ids)), It.Is<IEnumerable<int>>(actual => actual.OrderBy(i => i).SequenceEqual(stored)), It.IsAny<CancellationToken>()), Times.Once);
+
+    private void Seed<T>(params T[] rows) where T : class, IEntity
+    {
+        _repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<T, bool>>>())).Returns((Expression<Func<T, bool>> predicate) => (predicate == null ? rows.AsQueryable() : rows.AsQueryable().Where(predicate)).BuildMock());
+    }
+}
