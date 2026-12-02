@@ -5,6 +5,7 @@ using System.Text.Json;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.Usage;
+using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.Deployments.Certificate;
 using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.Certificate;
@@ -32,10 +33,12 @@ public interface ICertificateService : IScopedDependency
     Task<GetCertificateResponse> GetCertificateAsync(GetCertificateRequest request, CancellationToken cancellationToken);
 }
 
-public class CertificateService(IMapper mapper, ICertificateDataProvider certificateDataProvider, IDocumentChangeAnnotator annotator = null, IResourceUsageFinder usageFinder = null) : ICertificateService
+public class CertificateService(IMapper mapper, ICertificateDataProvider certificateDataProvider, ISpaceReferenceValidator spaceReferences, IDocumentChangeAnnotator annotator = null, IResourceUsageFinder usageFinder = null) : ICertificateService
 {
     public async Task<CertificateCreatedEvent> CreateCertificateAsync(CreateCertificateCommand command, CancellationToken cancellationToken)
     {
+        await spaceReferences.EnsureInSpaceAsync(command.SpaceId, ResourceKind.Environment, command.EnvironmentIds, [], cancellationToken).ConfigureAwait(false);
+
         var entity = string.IsNullOrEmpty(command.CertificateData)
             ? GenerateSelfSignedEntity(command)
             : ImportCertificateEntity(command);
@@ -113,6 +116,8 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
 
         var before = (entity.Name, entity.Notes, entity.EnvironmentIds);
 
+        await spaceReferences.EnsureInSpaceAsync(entity.SpaceId, ResourceKind.Environment, command.EnvironmentIds, StoredEnvironmentIds(entity), cancellationToken).ConfigureAwait(false);
+
         entity.Name = command.Name;
         entity.Notes = command.Notes;
         entity.EnvironmentIds = command.EnvironmentIds != null ? JsonSerializer.Serialize(command.EnvironmentIds) : null;
@@ -126,6 +131,8 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
             Data = mapper.Map<CertificateDto>(entity)
         };
     }
+
+    private List<int> StoredEnvironmentIds(Persistence.Entities.Deployments.Certificate entity) => mapper.Map<CertificateDto>(entity).EnvironmentIds;
 
     // An update edits only the descriptive fields; the certificate and its password change through Replace.
     private static List<DocumentFieldChange> DescribeChanges((string Name, string Notes, string EnvironmentIds) before, Persistence.Entities.Deployments.Certificate after) => new[]

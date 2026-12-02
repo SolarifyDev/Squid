@@ -7,6 +7,8 @@ using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Certificates;
 using Squid.Core.Services.Events;
+using Squid.Core.Services.Spaces;
+using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Message.Commands.Deployments.Certificate;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Certificate;
@@ -18,6 +20,7 @@ namespace Squid.UnitTests.Services.Deployments.Certificates;
 public class CertificateServiceTests
 {
     private readonly Mock<ICertificateDataProvider> _dataProvider = new();
+    private readonly Mock<ISpaceReferenceValidator> _spaceReferences = new();
     private readonly IMapper _mapper;
     private readonly CertificateService _service;
 
@@ -25,7 +28,7 @@ public class CertificateServiceTests
     {
         var config = new MapperConfiguration(cfg => cfg.AddProfile<CertificateMapping>());
         _mapper = config.CreateMapper();
-        _service = new CertificateService(_mapper, _dataProvider.Object);
+        _service = new CertificateService(_mapper, _dataProvider.Object, _spaceReferences.Object);
     }
 
     // === Test Certificate Generators ===
@@ -515,6 +518,52 @@ public class CertificateServiceTests
             () => _service.CreateCertificateAsync(command, CancellationToken.None));
     }
 
+    // === Same-space environment references ===
+
+    [Fact]
+    public async Task CreateCertificateAsync_ChecksEveryEnvironmentInTheCommandSpace()
+    {
+        var (pfxBytes, password, _) = GenerateSelfSignedPfx();
+        var command = MakeCreateCommand(pfxBytes, password);
+        command.SpaceId = 3;
+        command.EnvironmentIds = [5, 6];
+
+        await _service.CreateCertificateAsync(command, CancellationToken.None);
+
+        _spaceReferences.Verify(v => v.EnsureInSpaceAsync(3, ResourceKind.Environment, command.EnvironmentIds, It.Is<IEnumerable<int>>(stored => !stored.Any()), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdateCertificateAsync_ChecksAgainstTheStoredSpace_KeepingTheStoredEnvironments()
+    {
+        var entity = CreateExistingCertificateEntity();
+        entity.SpaceId = 3;
+        entity.EnvironmentIds = "[8,9]";
+        _dataProvider.Setup(p => p.GetCertificateByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(entity);
+        var command = new UpdateCertificateCommand { Id = 1, SpaceId = 99, Name = "n", EnvironmentIds = [8, 10] };
+
+        await _service.UpdateCertificateAsync(command, CancellationToken.None);
+
+        _spaceReferences.Verify(v => v.EnsureInSpaceAsync(3, ResourceKind.Environment, command.EnvironmentIds, It.Is<IEnumerable<int>>(stored => stored.SequenceEqual(new[] { 8, 9 })), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefusedEnvironments_WriteNothing(bool isCreate)
+    {
+        var (pfxBytes, password, _) = GenerateSelfSignedPfx();
+        _dataProvider.Setup(p => p.GetCertificateByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(CreateExistingCertificateEntity());
+        _spaceReferences.Setup(v => v.EnsureInSpaceAsync(It.IsAny<int>(), It.IsAny<ResourceKind>(), It.IsAny<IEnumerable<int>>(), It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new ReferencesOutsideSpaceException(1, ResourceKind.Environment, [20]));
+
+        Func<Task> write = isCreate ? () => _service.CreateCertificateAsync(MakeCreateCommand(pfxBytes, password), CancellationToken.None) : () => _service.UpdateCertificateAsync(new UpdateCertificateCommand { Id = 1, Name = "n", EnvironmentIds = [20] }, CancellationToken.None);
+
+        await Should.ThrowAsync<ReferencesOutsideSpaceException>(write);
+
+        _dataProvider.Verify(p => p.AddCertificateAsync(It.IsAny<Certificate>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        _dataProvider.Verify(p => p.UpdateCertificateAsync(It.IsAny<Certificate>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // === UpdateCertificateAsync ===
 
     [Fact]
@@ -545,7 +594,7 @@ public class CertificateServiceTests
     public async Task UpdateCertificateAsync_DescribesTheChangedFields_AndNeverTheSecrets()
     {
         var annotator = new Mock<IDocumentChangeAnnotator>();
-        var service = new CertificateService(_mapper, _dataProvider.Object, annotator.Object);
+        var service = new CertificateService(_mapper, _dataProvider.Object, _spaceReferences.Object, annotator.Object);
         var entity = CreateExistingCertificateEntity();
 
         _dataProvider.Setup(p => p.GetCertificateByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(entity);
@@ -721,7 +770,7 @@ public class CertificateServiceTests
     public async Task DeleteCertificatesAsync_CertificateStillUsed_IsRefused_AndNothingIsDeleted()
     {
         var finder = new Mock<Squid.Core.Services.Deployments.Usage.IResourceUsageFinder>();
-        var service = new CertificateService(_mapper, _dataProvider.Object, usageFinder: finder.Object);
+        var service = new CertificateService(_mapper, _dataProvider.Object, _spaceReferences.Object, usageFinder: finder.Object);
         var usage = new Squid.Message.Models.Deployments.Usage.ResourceUsage { ResourceId = 4, UsedByKind = "variable", UsedById = 8, UsedByName = "Tls" };
 
         _dataProvider.Setup(p => p.GetCertificatesByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<Certificate> { new() { Id = 4 } });
