@@ -17,15 +17,14 @@ namespace Squid.E2ETests.Routing.Feeds;
 /// records every request, so the canonical twins of the routes that call upstream are shown to send exactly the requests the legacy routes send.
 /// </summary>
 [Trait("Category", "E2E")]
-public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<ExternalFeedCanonicalRoutesE2ETests>>, IAsyncLifetime, IDisposable
+public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<ExternalFeedCanonicalRoutesE2ETests>>, IAsyncLifetime
 {
     private const string Base = "/api/v2/external-feeds";
     private const int BuiltInFeedId = 1;
     private const int Missing = 987654;
 
     private readonly ApiHostE2EFixture<ExternalFeedCanonicalRoutesE2ETests> _fixture;
-    private readonly RecordingFeedServer _upstream = new();
-
+    private RecordingFeedServer _upstream;
     private RoutingCaller _owner;
     private RoutingCaller _viewer;
 
@@ -38,11 +37,10 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     {
         _owner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
         _viewer = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, [], 1);
+        _upstream = await RecordingFeedServer.StartAsync();
     }
 
-    public Task DisposeAsync() => Task.CompletedTask;
-
-    public void Dispose() => _upstream.Dispose();
+    public Task DisposeAsync() => _upstream?.DisposeAsync().AsTask() ?? Task.CompletedTask;
 
     [Theory]
     [InlineData(Credential.Jwt)]

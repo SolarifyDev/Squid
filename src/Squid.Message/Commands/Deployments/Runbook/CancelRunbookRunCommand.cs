@@ -8,7 +8,7 @@ namespace Squid.Message.Commands.Deployments.Runbook;
 [RequiresPermission(Permission.RunbookRun)]
 public sealed class CancelRunbookRunCommand : ICommand, ISpaceScoped
 {
-    [ResourceScopeExempt("The handler authorizes the persisted Runbook run and its task.")]
+    [ResourceScope(ResourceKind.RunbookRun)]
     public int RunId { get; set; }
     public int? SpaceId { get; set; }
 }
