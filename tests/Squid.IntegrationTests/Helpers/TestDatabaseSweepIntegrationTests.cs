@@ -17,7 +17,7 @@ public sealed class TestDatabaseSweepIntegrationTests : IDisposable
 
     public TestDatabaseSweepIntegrationTests()
     {
-        var configuration = new ConfigurationBuilder().SetBasePath(Directory.GetCurrentDirectory()).AddJsonFile("appsettings.json", false, true).Build();
+        var configuration = new ConfigurationBuilder().SetBasePath(Directory.GetCurrentDirectory()).AddJsonFile("appsettings.json", false, false).Build();
 
         _connectionString = new SquidConnectionString(configuration).Value;
     }
