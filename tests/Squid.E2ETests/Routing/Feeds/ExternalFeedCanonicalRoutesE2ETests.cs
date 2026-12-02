@@ -59,7 +59,7 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
         var read = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Get, created.Header("Location"));
 
         read.Status.ShouldBe(HttpStatusCode.OK);
-        read.Data!.ToJsonString().ShouldBe(created.Data!["externalFeed"]!.ToJsonString());
+        ServerTimestamps.AtStoredPrecision(read.Data!).ShouldBe(ServerTimestamps.AtStoredPrecision(created.Data!["externalFeed"]!));
         read.Data!["passwordHasValue"]!.GetValue<bool>().ShouldBeTrue();
         read.Raw.ShouldNotContain("s3cret");
     }

@@ -57,7 +57,7 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
         var read = await _administrator.SendAsync(_fixture.Client, credential, HttpMethod.Get, created.Header("Location"));
 
         read.Status.ShouldBe(HttpStatusCode.OK);
-        read.Data!.ToJsonString().ShouldBe(created.Data!.ToJsonString());
+        ServerTimestamps.AtStoredPrecision(read.Data!).ShouldBe(ServerTimestamps.AtStoredPrecision(created.Data!));
     }
 
     [Theory]
