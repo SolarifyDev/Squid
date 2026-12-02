@@ -29,7 +29,7 @@ public interface IReleaseService : IScopedDependency
     
     Task<GetReleasesResponse> GetReleasesAsync(GetReleasesRequest request, CancellationToken cancellationToken = default);
 
-    Task<PagedResult<ReleaseDto>> ListReleasesAsync(ListReleasesRequest request, CancellationToken cancellationToken = default);
+    Task<PagedResult<ReleaseListItemDto>> ListReleasesAsync(ListReleasesRequest request, CancellationToken cancellationToken = default);
     
     Task UpdateReleaseVariableAsync(UpdateReleaseVariableCommand command, CancellationToken cancellationToken = default);
 
@@ -228,15 +228,23 @@ public partial class ReleaseService : IReleaseService
         };
     }
 
-    public async Task<PagedResult<ReleaseDto>> ListReleasesAsync(ListReleasesRequest request, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<ReleaseListItemDto>> ListReleasesAsync(ListReleasesRequest request, CancellationToken cancellationToken = default)
     {
         var page = await _releaseDataProvider.GetReleasePageAsync(request, cancellationToken).ConfigureAwait(false);
+        var currentDeployedReleaseIds = await GetCurrentDeployedReleaseIdsAsync(request.ProjectId, cancellationToken).ConfigureAwait(false);
 
-        var releaseDtos = _mapper.Map<List<ReleaseDto>>(page.Items);
+        var items = _mapper.Map<List<ReleaseListItemDto>>(page.Items);
 
-        await EnrichSelectedPackagesAsync(releaseDtos, page.Items, cancellationToken).ConfigureAwait(false);
+        await EnrichSelectedPackagesAsync(items.Cast<ReleaseDto>().ToList(), page.Items, cancellationToken).ConfigureAwait(false);
 
-        return new PagedResult<ReleaseDto> { Items = releaseDtos, TotalCount = page.TotalCount };
+        MarkCurrentlyDeployed(items, currentDeployedReleaseIds);
+
+        return new PagedResult<ReleaseListItemDto> { Items = items, TotalCount = page.TotalCount };
+    }
+
+    private static void MarkCurrentlyDeployed(List<ReleaseListItemDto> items, List<int> currentDeployedReleaseIds)
+    {
+        foreach (var item in items) item.IsCurrentlyDeployed = currentDeployedReleaseIds.Contains(item.Id);
     }
 
     private async Task EnrichSelectedPackagesAsync(List<ReleaseDto> dtos, List<Persistence.Entities.Deployments.Release> releases, CancellationToken ct)

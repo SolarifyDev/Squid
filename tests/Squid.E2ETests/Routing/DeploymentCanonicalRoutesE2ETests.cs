@@ -81,16 +81,27 @@ public class DeploymentCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Preview_ReadsByGet_WithTheLegacyBody(bool releaseExists)
+    public async Task Preview_ReadsByGetWithFlatQueryNames_WithTheLegacyBody(bool releaseExists)
     {
         var releaseId = releaseExists ? _releaseId : 987654;
 
-        var canonical = await _api.GetAsync(_owner, $"/api/v2/deployments/preview?deploymentRequestPayload.releaseId={releaseId}&deploymentRequestPayload.environmentId={_world.EnvironmentId}");
+        var canonical = await _api.GetAsync(_owner, $"/api/v2/deployments/preview?releaseId={releaseId}&environmentId={_world.EnvironmentId}");
         var legacy = await _api.PostAsync(_owner, "/api/deployments/preview", new { deploymentRequestPayload = new { releaseId, environmentId = _world.EnvironmentId } });
 
         canonical.Status.ShouldBe(HttpStatusCode.OK);
         canonical.Raw.ShouldBe(legacy.Raw);
         canonical.Body!["canDeploy"]!.GetValue<bool>().ShouldBe(releaseExists);
+    }
+
+    [Fact]
+    public async Task Preview_BindsListsFromRepeatedQueryKeys()
+    {
+        var canonical = await _api.GetAsync(_owner, $"/api/v2/deployments/preview?releaseId={_releaseId}&environmentId={_world.EnvironmentId}&specificMachineIds=987654&specificMachineIds=987655&excludedMachineIds=987656&skipActionIds=987657");
+        var legacy = await _api.PostAsync(_owner, "/api/deployments/preview", new { deploymentRequestPayload = new { releaseId = _releaseId, environmentId = _world.EnvironmentId, specificMachineIds = new[] { 987654, 987655 }, excludedMachineIds = new[] { 987656 }, skipActionIds = new[] { 987657 } } });
+        var withoutLists = await _api.GetAsync(_owner, $"/api/v2/deployments/preview?releaseId={_releaseId}&environmentId={_world.EnvironmentId}");
+
+        canonical.Raw.ShouldBe(legacy.Raw);
+        canonical.Raw.ShouldNotBe(withoutLists.Raw, "the machine and action ids must reach the preview, or the comparison proves nothing");
     }
 
     [Theory]

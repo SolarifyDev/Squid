@@ -18,6 +18,6 @@ public class ListReleasesRequest : PagedRequest, IRequest, ISpaceScoped
     public int? ChannelId { get; set; }
 }
 
-public class ListReleasesResponse : SquidResponse<PagedResult<ReleaseDto>>
+public class ListReleasesResponse : SquidResponse<PagedResult<ReleaseListItemDto>>
 {
 }

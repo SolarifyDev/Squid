@@ -37,11 +37,20 @@ public class DeploymentController : ControllerBase
     }
 
     [HttpPost("preview")]
-    [CanonicalRoute("GET", "preview")]
+    [SucceededBy(nameof(GetPreviewAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PreviewDeploymentResponse))]
     public async Task<IActionResult> PreviewDeploymentAsync([FromBody] PreviewDeploymentRequest request)
     {
         var response = await _mediator.RequestAsync<PreviewDeploymentRequest, PreviewDeploymentResponse>(request).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "preview")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetDeploymentPreviewResponse))]
+    public async Task<IActionResult> GetPreviewAsync([FromQuery] GetDeploymentPreviewRequest request)
+    {
+        var response = await _mediator.RequestAsync<GetDeploymentPreviewRequest, GetDeploymentPreviewResponse>(request).ConfigureAwait(false);
 
         return Ok(response);
     }

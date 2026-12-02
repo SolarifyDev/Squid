@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using Shouldly;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
 using Squid.E2ETests.Infrastructure;
 using Squid.Message.Requests;
@@ -161,9 +162,26 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
         var canonical = await _api.GetAsync(_owner, $"/api/v2/releases?projectId={_world.ProjectId}&take={PagedRequest.MaxTake}");
         var page = await _api.GetAsync(_owner, $"/api/v2/releases?projectId={_world.ProjectId}&skip=1&take=1");
 
-        canonical.Data!["items"]!.ToJsonString().ShouldBe(legacy.Data!["releases"]!.ToJsonString());
+        WithoutDeployedMarker(canonical.Data!["items"]!).ShouldBe(legacy.Data!["releases"]!.ToJsonString());
         canonical.Data!["totalCount"]!.GetValue<int>().ShouldBe(3);
         page.Data!["items"]!.AsArray().Single()!["id"]!.GetValue<int>().ShouldBe(legacy.Data!["releases"]![1]!["id"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task List_MarksTheReleasesTheLegacyListReportsAsCurrentlyDeployed()
+    {
+        var deployed = await CreateAsync();
+        var notDeployed = await CreateAsync();
+
+        await CompleteSuccessfulDeploymentAsync(deployed);
+
+        var legacy = await _api.GetAsync(_owner, $"/api/releases/list?projectId={_world.ProjectId}");
+        var canonical = await _api.GetAsync(_owner, $"/api/v2/releases?projectId={_world.ProjectId}");
+        var marked = canonical.Data!["items"]!.AsArray().Where(n => n!["isCurrentlyDeployed"]!.GetValue<bool>()).Select(n => n!["id"]!.GetValue<int>()).ToList();
+
+        legacy.Data!["currentDeployedReleaseIds"]!.AsArray().Select(n => n!.GetValue<int>()).ShouldBe([deployed]);
+        marked.ShouldBe([deployed]);
+        marked.ShouldNotContain(notDeployed);
     }
 
     [Theory]
@@ -231,6 +249,27 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
         var created = await _api.PostAsync(_owner, "/api/v2/releases", new { version = Version(), projectId = _world.ProjectId, channelId = _world.ChannelId });
 
         return created.Data!["id"]!.GetValue<int>();
+    }
+
+    private static string WithoutDeployedMarker(System.Text.Json.Nodes.JsonNode items)
+    {
+        var clone = items.DeepClone().AsArray();
+
+        foreach (var item in clone) item!.AsObject().Remove("isCurrentlyDeployed");
+
+        return clone.ToJsonString();
+    }
+
+    private async Task CompleteSuccessfulDeploymentAsync(int releaseId)
+    {
+        var deployment = await _api.PostAsync(_owner, "/api/v2/deployments", new { releaseId, environmentId = _world.EnvironmentId });
+        var completion = new DeploymentCompletion { DeploymentId = deployment.Data!["deployment"]!["id"]!.GetValue<int>(), State = "Success", CompletedTime = DateTimeOffset.UtcNow, SpaceId = 1 };
+
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            await repository.InsertAsync(completion).ConfigureAwait(false);
+            await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+        });
     }
 
     private async Task<List<int>> ListIdsAsync(DeliveryCaller caller, int spaceId)
