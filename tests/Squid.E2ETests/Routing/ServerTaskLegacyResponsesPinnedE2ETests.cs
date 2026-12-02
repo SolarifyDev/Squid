@@ -6,8 +6,8 @@ namespace Squid.E2ETests.Routing;
 
 /// <summary>
 /// High fidelity: every legacy route of ServerTaskController over HTTP through the real API host on a fresh, isolated Postgres database,
-/// against the task a real deployment queued — reads, logs, a refused resume, cancel and force-cancel, missing ids, a permission denial, and a space role (task messages are not bound to
-/// a space, so only system-level roles reach them) — compared with what the unmodified controller on main answered to the same script (captured once and pinned here). Only the deprecation
+/// against the task a real deployment queued — reads, logs, a refused resume, cancel and force-cancel, missing ids, a permission denial, and a space role (authorized in the space of the
+/// task it names, so a Space Owner reads the tasks of its own space) — compared with what the unmodified controller on main answered to the same script (captured once and pinned here). Only the deprecation
 /// headers a migration adds, the per-request <c>X-Correlation-ID</c> value and write-time timestamps may differ.
 /// </summary>
 [Trait("Category", "E2E")]
@@ -69,7 +69,7 @@ public class ServerTaskLegacyResponsesPinnedE2ETests : IClassFixture<ApiHostE2EF
 
     private static IEnumerable<LegacyPin> SpaceOwnerScript()
     {
-        yield return new LegacyPin("GET", "/api/tasks/1", null, Ok + """ {"msg":"Permission denied: TaskView. No roles match the requested space context Missing permission 'TaskView'. Built-in roles that grant it: System Administrator, Space Owner, Project Deployer, Project Contributor, Project Viewer, Environment Manager, Agent Publisher. Assign one of these roles to the API key user, or add 'TaskView' to their existing role.","code":403,"missingPermission":"TaskView","suggestedRoles":["System Administrator","Space Owner","Project Deployer","Project Contributor","Project Viewer","Environment Manager","Agent Publisher"],"errorKind":null,"fieldErrors":null}""");
-        yield return new LegacyPin("GET", "/api/tasks/1/logs", null, Ok + """ {"msg":"Permission denied: TaskView. No roles match the requested space context Missing permission 'TaskView'. Built-in roles that grant it: System Administrator, Space Owner, Project Deployer, Project Contributor, Project Viewer, Environment Manager, Agent Publisher. Assign one of these roles to the API key user, or add 'TaskView' to their existing role.","code":403,"missingPermission":"TaskView","suggestedRoles":["System Administrator","Space Owner","Project Deployer","Project Contributor","Project Viewer","Environment Manager","Agent Publisher"],"errorKind":null,"fieldErrors":null}""");
+        yield return new LegacyPin("GET", "/api/tasks/1", null, Ok + """ {"data":{"id":1,"name":"Deploy","description":"Deploy pinned-project release 1.0.0 to pinned-environment","state":"Cancelled","queueTime":"<timestamp>","startTime":null,"completedTime":"<timestamp>","lastModifiedDate":"<timestamp>","errorMessage":null,"hasWarningsOrErrors":false,"hasPendingInterruptions":false,"spaceId":1,"projectId":1,"environmentId":1,"durationSeconds":0,"isCompleted":true,"isImported":false},"msg":"Success","code":200,"missingPermission":null,"suggestedRoles":null,"errorKind":null,"fieldErrors":null}""");
+        yield return new LegacyPin("GET", "/api/tasks/1/logs", null, Ok + """ {"data":{"items":[],"nextAfterSequenceNumber":null,"lastSequenceNumber":null,"hasMore":false},"msg":"Success","code":200,"missingPermission":null,"suggestedRoles":null,"errorKind":null,"fieldErrors":null}""");
     }
 }

@@ -127,7 +127,7 @@ public class ServerTaskCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture
     }
 
     [Fact]
-    public async Task ASpaceRole_IsRefused_AsOnTheLegacyRoutes()
+    public async Task ASpaceRole_ReadsTheTasksOfItsSpace_AsOnTheLegacyRoutes()
     {
         var spaceOwner = await DeliverySeed.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
         var taskId = await DeployAsync(_releaseId);
@@ -135,7 +135,7 @@ public class ServerTaskCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture
         var canonical = await _api.GetAsync(spaceOwner, $"/api/v2/tasks/{taskId}/logs");
         var legacy = await _api.GetAsync(spaceOwner, $"/api/tasks/{taskId}/logs");
 
-        canonical.Status.ShouldBe(HttpStatusCode.Forbidden);
+        canonical.Status.ShouldBe(HttpStatusCode.OK);
         canonical.Raw.ShouldBe(legacy.Raw);
     }
 
