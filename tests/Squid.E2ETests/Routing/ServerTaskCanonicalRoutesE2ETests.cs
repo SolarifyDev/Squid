@@ -13,8 +13,8 @@ namespace Squid.E2ETests.Routing;
 /// <summary>
 /// High fidelity: ServerTaskController's canonical routes over HTTP through the real API host (authentication, MVC conventions and filters,
 /// the Mediator pipeline with authorization, role scopes and validation) on a TestServer over a real, isolated Postgres database and Redis,
-/// against tasks real deployments queued (the job server is removed, so they stay Pending), by JWT and by API key. Task messages are not
-/// bound to a space, so callers hold system-level roles and every route is called with and without <c>X-Space-Id</c>. Proves the canonical
+/// against tasks real deployments queued (the job server is removed, so they stay Pending), by JWT and by API key. Task messages are
+/// authorized in the space of the task they name, so every route is called with and without <c>X-Space-Id</c>. Proves the canonical
 /// routes carry the legacy bodies, cost the polled reads exactly the SQL commands the legacy routes cost (counted from EF's diagnostic
 /// events), answer real statuses (403, 404 also for a missing task on the single read, 400, 409 for an invalid state transition), keep the route id, and narrow to project scope.
 /// </summary>
