@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Security;
 using Squid.Message.Models.Deployments.ExternalFeed;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.ExternalFeeds;
 
@@ -14,6 +15,9 @@ public interface IExternalFeedDataProvider : IScopedDependency
     Task DeleteExternalFeedsAsync(List<Persistence.Entities.Deployments.ExternalFeed> externalFeeds, bool forceSave = true, CancellationToken cancellationToken = default);
 
     Task<(int count, List<Persistence.Entities.Deployments.ExternalFeed>)> GetExternalFeedPagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default);
+
+    /// <summary>One page of the space's feeds ordered by id, with how many there are whatever the page.</summary>
+    Task<PagedResult<Persistence.Entities.Deployments.ExternalFeed>> GetExternalFeedPageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default);
 
     Task<List<Persistence.Entities.Deployments.ExternalFeed>> GetExternalFeedsByIdsAsync(List<int> ids, CancellationToken cancellationToken);
 
@@ -79,10 +83,7 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
 
     public async Task<(int count, List<Persistence.Entities.Deployments.ExternalFeed>)> GetExternalFeedPagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {
-        var query = repository.QueryNoTracking<Persistence.Entities.Deployments.ExternalFeed>();
-
-        if (spaceId.HasValue)
-            query = query.Where(f => f.SpaceId == spaceId.Value);
+        var query = BuildListQuery(spaceId);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -92,6 +93,27 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
         var feeds = await query.ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return (count, await DecryptPasswordsAsync(feeds).ConfigureAwait(false));
+    }
+
+    public async Task<PagedResult<Persistence.Entities.Deployments.ExternalFeed>> GetExternalFeedPageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var query = BuildListQuery(spaceId);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var feeds = await query.OrderBy(f => f.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<Persistence.Entities.Deployments.ExternalFeed> { Items = await DecryptPasswordsAsync(feeds).ConfigureAwait(false), TotalCount = totalCount };
+    }
+
+    // The space filter every feed list shares; each list adds only its own ordering and paging.
+    private IQueryable<Persistence.Entities.Deployments.ExternalFeed> BuildListQuery(int? spaceId)
+    {
+        var query = repository.QueryNoTracking<Persistence.Entities.Deployments.ExternalFeed>();
+
+        if (spaceId.HasValue)
+            query = query.Where(f => f.SpaceId == spaceId.Value);
+
+        return query;
     }
 
     public async Task<List<Persistence.Entities.Deployments.ExternalFeed>> GetExternalFeedsByIdsAsync(List<int> ids, CancellationToken cancellationToken)

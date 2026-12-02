@@ -5,11 +5,11 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Certificate;
 
 [RequiresPermission(Permission.AccountDelete)]
-[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
 public class DeleteCertificatesCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
     [FromRouteValue("id")]
+    [ResourceScope(ResourceKind.Certificate)]
     public List<int> Ids { get; set; }
 }
 

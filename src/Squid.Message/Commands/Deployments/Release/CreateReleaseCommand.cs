@@ -58,5 +58,6 @@ public class CreateReleaseSelectedPackageDto
 
     public string PackageReferenceName { get; set; }
 
+    [ResourceScope(ResourceKind.ExternalFeed)]
     public int FeedId { get; set; }
 }

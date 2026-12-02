@@ -14,8 +14,10 @@ public class ProjectMapping : Profile
         CreateMap<ProjectDto, Project>()
             .ForMember(dest => dest.IncludedLibraryVariableSetIds, opt => opt.MapFrom(src => SerializeIds(src.IncludedLibraryVariableSetIds)));
 
+        // A new project takes the model's space; a stored one stays in the space it was created in, whatever space an update names.
         CreateMap<CreateOrUpdateProjectModel, Project>()
             .ForMember(dest => dest.Id, opt => opt.Ignore())
+            .ForMember(dest => dest.SpaceId, opt => opt.Condition((_, dest) => dest.SpaceId == 0))
             .ForMember(dest => dest.VariableSetId, opt => opt.Ignore())
             .ForMember(dest => dest.DeploymentProcessId, opt => opt.Ignore())
             .ForMember(dest => dest.CreatedDate, opt => opt.Ignore())

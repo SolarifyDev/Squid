@@ -22,11 +22,11 @@ public class TestDeploymentAccountCommand : ICommand, ISpaceScoped
 /// form can test its changes; secrets the edit leaves out are taken from the saved account.
 /// </summary>
 [RequiresPermission(Permission.AccountEdit)]
-[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
 public class TestSavedDeploymentAccountCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
+    [ResourceScope(ResourceKind.DeploymentAccount)]
     public int AccountId { get; set; }
     public AccountType AccountType { get; set; }
     public JsonElement? Credentials { get; set; }
@@ -36,11 +36,11 @@ public class TestSavedDeploymentAccountCommand : ICommand, ISpaceScoped
 /// <summary>Runs the connection check of every target that logs in with the account (each one recorded like its manual health check).</summary>
 [RequiresPermission(Permission.AccountView)]
 [RequiresPermission(Permission.MachineEdit)]
-[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
 public class TestDeploymentAccountTargetsCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
+    [ResourceScope(ResourceKind.DeploymentAccount)]
     public int AccountId { get; set; }
 }
 

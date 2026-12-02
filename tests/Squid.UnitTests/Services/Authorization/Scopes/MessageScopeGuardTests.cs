@@ -6,24 +6,27 @@ using Squid.Message.Attributes;
 namespace Squid.UnitTests.Services.Authorization.Scopes;
 
 /// <summary>
-/// Guards the declarations the authorization pipeline relies on: a permissioned message that does not say which resources it acts on would
-/// be checked at space level only, which silently widens every scoped role. Adding a permissioned message therefore fails here until it
-/// either names its resources with [ResourceScope] or is deliberately declared [SpaceLevelResource] (and added to the pinned list below).
+/// Guards the declarations the authorization pipeline relies on. Every id of a resource that belongs to a space is declared with
+/// [ResourceScope], whether its kind also sits in projects and environments (a project, a release) or only in a space (an account, a feed, a
+/// lifecycle, a team; machine policies excepted, see their exemption): the pipeline evaluates the permission in that resource's space, so an
+/// undeclared id would let a caller reach another space. [SpaceLevelResource] therefore means the message carries no such id at all (it creates, lists, or acts on the space or on global
+/// things). Adding a permissioned message fails here until it does one or the other (and a space-level one is added to the pinned list below).
 /// </summary>
 public class MessageScopeGuardTests
 {
     private static readonly string[] ResourceIdSuffixes =
     [
         "ProjectId", "ProjectIds", "ProjectGroupId", "ProjectGroupIds", "EnvironmentId", "EnvironmentIds", "ReleaseId", "ReleaseIds", "DeploymentId", "DeploymentIds",
-        "ProcessId", "StepId", "ChannelId", "TaskId", "VariableSetId", "VariableSetIds", "MachineId", "MachineIds", "InterruptionId"
+        "ProcessId", "StepId", "ChannelId", "TaskId", "VariableSetId", "VariableSetIds", "MachineId", "MachineIds", "InterruptionId",
+        "LifecycleId", "AccountId", "CertificateId", "FeedId", "MachinePolicyId", "TeamId", "ScopedUserRoleId", "LibraryVariableSetId", "LibraryVariableSetIds"
     ];
 
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] PinnedSpaceLevelMessages =
     [
-        "AddTeamMemberCommand",
-        "AssignRoleToTeamCommand",
         "AutoMachineHealthCheckCommand",
+        "BuiltInPackageListRequest",
+        "BuiltInPackageVersionListRequest",
         "ConfirmOctopusImportCommand",
         "ConnectOctopusImportCommand",
         "CreateCertificateCommand",
@@ -41,19 +44,14 @@ public class MessageScopeGuardTests
         "CreateUserCommand",
         "CreateUserRoleCommand",
         "DeleteBuiltInPackageVersionCommand",
-        "DeleteCertificatesCommand",
-        "DeleteDeploymentAccountsCommand",
-        "DeleteExternalFeedsCommand",
-        "DeleteLifeCyclesCommand",
         "DeleteMachinePolicyCommand",
         "DeletePackageStoreCommand",
         "DeleteSpaceCommand",
         "DeleteTargetTagCommand",
-        "DeleteTargetTagsCommand",
-        "DeleteTeamCommand",
         "DeleteUserApiKeyCommand",
         "DeleteUserRoleCommand",
         "EnforceRetentionPolicyCommand",
+        "ExternalFeedListRequest",
         "ExtractOctopusImportCommand",
         "FetchOctopusImportHistoryCommand",
         "GenerateKubernetesAgentInstallScriptCommand",
@@ -67,6 +65,7 @@ public class MessageScopeGuardTests
         "GetDeploymentAccountRequest",
         "GetDeploymentAccountsRequest",
         "GetEnvironmentsRequest",
+        "GetExternalFeedRequest",
         "GetExternalFeedsRequest",
         "GetLatestKubernetesAgentVersionRequest",
         "GetLifecycleRequest",
@@ -76,9 +75,7 @@ public class MessageScopeGuardTests
         "GetOctopusImportPreviewRequest",
         "GetOctopusImportProjectsRequest",
         "GetOctopusImportStatusRequest",
-        "GetPackageNotesRequest",
         "GetPackageStoreRequest",
-        "GetPackageVersionRuleRequest",
         "GetProjectGroupsRequest",
         "GetProjectSummariesRequest",
         "GetProjectsRequest",
@@ -107,44 +104,30 @@ public class MessageScopeGuardTests
         "ListOctopusServerProjectsRequest",
         "ListPackageStoreProvidersRequest",
         "ListPackageStoresRequest",
-        "ListPackageVersionRulesRequest",
         "ListProjectGroupsRequest",
         "ListProjectsRequest",
         "ListTargetTagsRequest",
         "ListUserApiKeysRequest",
+        "PackageStoreListRequest",
+        "PackageStoreProviderListRequest",
         "PreviewBuiltInRepositoryRetentionRequest",
         "ProbeOctopusServerCommand",
         "PushBuiltInPackageCommand",
         "RegisterKubernetesAgentCommand",
         "RegisterTentacleListeningCommand",
         "RegisterTentaclePollingCommand",
-        "RemoveRoleFromTeamCommand",
-        "RemoveTeamMemberCommand",
-        "ReplaceCertificateCommand",
         "RotateBootstrapApiKeyCommand",
         "SaveMachinePolicyCommand",
-        "SearchFeedPackageVersionsRequest",
-        "SearchFeedPackagesRequest",
         "SelectOctopusImportProjectsCommand",
         "SendOpenClawChatCommand",
         "SetBuiltInRepositoryRetentionCommand",
         "SetDefaultPackageStoreCommand",
-        "SetPackageVersionRuleCommand",
         "TestDeploymentAccountCommand",
-        "TestDeploymentAccountTargetsCommand",
-        "TestExternalFeedCommand",
         "TestPackageStoreCommand",
         "TestPackageStoreSettingsCommand",
-        "TestSavedDeploymentAccountCommand",
-        "UpdateCertificateCommand",
-        "UpdateDeploymentAccountCommand",
-        "UpdateExternalFeedCommand",
-        "UpdateLifeCycleCommand",
         "UpdateMachinePolicyCommand",
         "UpdatePackageStoreCommand",
-        "UpdateRoleScopeCommand",
         "UpdateSpaceCommand",
-        "UpdateTeamCommand",
         "UpdateUserRoleCommand",
         "UpdateUserStatusCommand",
         "UploadOctopusImportCommand",

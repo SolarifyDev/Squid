@@ -1,11 +1,15 @@
 using Squid.Message.Commands.PackageStorage;
 using Squid.Message.Models.PackageStorage;
+using Squid.Message.Requests;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Packages.Storage;
 
 public interface IPackageStoreService : IScopedDependency
 {
     Task<List<PackageStoreDto>> ListAsync(CancellationToken ct);
+
+    Task<PagedResult<PackageStoreDto>> ListPageAsync(PagedRequest page, CancellationToken ct);
 
     Task<PackageStoreDto> GetAsync(int id, CancellationToken ct);
 
@@ -24,4 +28,6 @@ public interface IPackageStoreService : IScopedDependency
     Task<PackageBlobStoreTestResult> TestSettingsAsync(TestPackageStoreSettingsCommand command, CancellationToken ct);
 
     List<PackageStoreProviderDescriptor> DescribeProviders();
+
+    PagedResult<PackageStoreProviderDescriptor> DescribeProviderPage(PagedRequest page);
 }
