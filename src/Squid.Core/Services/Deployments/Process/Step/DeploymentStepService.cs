@@ -52,6 +52,7 @@ public class DeploymentStepService : IDeploymentStepService
     private readonly IActionExcludedEnvironmentDataProvider _actionExcludedEnvironmentDataProvider;
     private readonly IActionChannelDataProvider _actionChannelDataProvider;
     private readonly IActionMachineRoleDataProvider _actionMachineRoleDataProvider;
+    private readonly IDeploymentStepSpaceReferences _spaceReferences;
 
     public DeploymentStepService(
         IMapper mapper,
@@ -62,7 +63,8 @@ public class DeploymentStepService : IDeploymentStepService
         IActionEnvironmentDataProvider actionEnvironmentDataProvider,
         IActionExcludedEnvironmentDataProvider actionExcludedEnvironmentDataProvider,
         IActionChannelDataProvider actionChannelDataProvider,
-        IActionMachineRoleDataProvider actionMachineRoleDataProvider)
+        IActionMachineRoleDataProvider actionMachineRoleDataProvider,
+        IDeploymentStepSpaceReferences spaceReferences)
     {
         _mapper = mapper;
         _stepDataProvider = stepDataProvider;
@@ -73,10 +75,13 @@ public class DeploymentStepService : IDeploymentStepService
         _actionExcludedEnvironmentDataProvider = actionExcludedEnvironmentDataProvider;
         _actionChannelDataProvider = actionChannelDataProvider;
         _actionMachineRoleDataProvider = actionMachineRoleDataProvider;
+        _spaceReferences = spaceReferences;
     }
 
     public async Task<DeploymentStepCreatedEvent> CreateDeploymentStepAsync(CreateDeploymentStepCommand command, CancellationToken cancellationToken)
     {
+        await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
+
         var stepOrder = await ResolveNextStepOrderAsync(command.ProcessId, cancellationToken).ConfigureAwait(false);
 
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
@@ -84,6 +89,8 @@ public class DeploymentStepService : IDeploymentStepService
 
     public async Task<DeploymentStepCreatedEvent> InsertDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
     {
+        await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
+
         await _stepDataProvider.OpenStepOrderGapAsync(command.ProcessId, stepOrder, cancellationToken).ConfigureAwait(false);
 
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
@@ -91,6 +98,8 @@ public class DeploymentStepService : IDeploymentStepService
 
     public async Task<int> InsertActionAsync(int stepId, CreateOrUpdateDeploymentActionModel action, int actionOrder, CancellationToken cancellationToken)
     {
+        await _spaceReferences.EnsureInStepSpaceAsync(stepId, [action], cancellationToken).ConfigureAwait(false);
+
         await _actionDataProvider.OpenActionOrderGapAsync(stepId, actionOrder, cancellationToken).ConfigureAwait(false);
 
         return await CreateActionAsync(stepId, action, actionOrder, cancellationToken).ConfigureAwait(false);
@@ -129,6 +138,8 @@ public class DeploymentStepService : IDeploymentStepService
         var step = await _stepDataProvider.GetDeploymentStepByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
         
         if (step == null || !BelongsToProcess(step.ProcessId, command.ProcessId)) throw new DeploymentEntityNotFoundException("DeploymentStep", command.Id);
+
+        await _spaceReferences.EnsureInStepSpaceAsync(step.Id, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
 
         _mapper.Map(command.Step, step);
 

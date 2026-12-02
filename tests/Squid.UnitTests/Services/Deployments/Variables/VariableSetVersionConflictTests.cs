@@ -29,7 +29,7 @@ public class VariableSetVersionConflictTests
         var dataProvider = new Mock<IVariableDataProvider>();
         dataProvider.Setup(p => p.GetVariableSetByIdAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync(new VariableSet { Id = SetId, OwnerType = VariableSetOwnerType.Project, Version = StoredVersion });
         MaskedSensitiveValuesTests.RunLockedActions(dataProvider);
-        var service = new VariableService(Mapper(), dataProvider.Object, new Mock<IVariableScopeDataProvider>().Object, new Mock<ILibraryVariableSetDataProvider>().Object, new VariableSecretCollaborators(new SensitiveVariableHandler()));
+        var service = new VariableService(Mapper(), dataProvider.Object, new Mock<IVariableScopeDataProvider>().Object, new Mock<ILibraryVariableSetDataProvider>().Object, new VariableSecretCollaborators(new SensitiveVariableHandler()), Mock.Of<IVariableScopeSpaceReferences>());
         var command = new UpdateVariableSetCommand { Id = SetId, Name = "Project variables", OwnerType = VariableSetOwnerType.Project, Version = postedVersion, Variables = [new VariableModel { Name = "Plain", Type = VariableType.String, Value = "x" }] };
 
         if (refused)
