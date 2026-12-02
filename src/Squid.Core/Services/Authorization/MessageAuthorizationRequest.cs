@@ -7,4 +7,11 @@ namespace Squid.Core.Services.Authorization;
 /// One message's authorization: the caller, the space, every permission the message requires, and how to find the resources it acts on.
 /// The targets are resolved only when some granting role is restricted, so unrestricted callers never pay for the lookup.
 /// </summary>
-public sealed record MessageAuthorizationRequest(int UserId, int? SpaceId, IReadOnlyList<Permission> Permissions, Func<CancellationToken, Task<IReadOnlyList<ResourceScopeTarget>>> ResolveTargets);
+public sealed record MessageAuthorizationRequest(int UserId, int? SpaceId, IReadOnlyList<Permission> Permissions, Func<CancellationToken, Task<IReadOnlyList<ResourceScopeTarget>>> ResolveTargets)
+{
+    /// <summary>
+    /// The spaces the message's resources belong to, which decide where its permissions are evaluated. Null only for a request that acts on
+    /// no resource of its own; then the permissions are evaluated in <see cref="SpaceId"/> alone.
+    /// </summary>
+    public Func<CancellationToken, Task<IReadOnlyCollection<int>>> ResolveSpaces { get; init; }
+}

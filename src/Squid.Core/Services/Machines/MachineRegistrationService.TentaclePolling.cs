@@ -10,7 +10,7 @@ public partial class MachineRegistrationService
 {
     public async Task<RegisterMachineResponseData> RegisterTentaclePollingAsync(RegisterTentaclePollingCommand command, CancellationToken cancellationToken = default)
     {
-        var resolvedEnvironmentIds = await ResolveEnvironmentIdsAsync(command.Environments, cancellationToken).ConfigureAwait(false);
+        var resolvedEnvironmentIds = await ResolveEnvironmentIdsAsync(command.Environments, command.SpaceId, cancellationToken).ConfigureAwait(false);
 
         var existing = await _dataProvider.GetMachineBySubscriptionIdAsync(command.SubscriptionId, cancellationToken).ConfigureAwait(false);
 
@@ -23,7 +23,7 @@ public partial class MachineRegistrationService
             var agentVersion = command.AgentVersion ?? EndpointJsonHelper.GetField(existing.Endpoint, "AgentVersion");
 
             existing.Roles = serializedRoles ?? existing.Roles;
-            existing.EnvironmentIds = resolvedEnvironmentIds ?? existing.EnvironmentIds;
+            existing.EnvironmentIds = ReRegisteredEnvironmentIds(existing, command.Environments, resolvedEnvironmentIds);
             existing.Endpoint = BuildTentaclePollingEndpointJson(command, agentVersion);
 
             await _dataProvider.UpdateMachineAsync(existing, cancellationToken: cancellationToken).ConfigureAwait(false);

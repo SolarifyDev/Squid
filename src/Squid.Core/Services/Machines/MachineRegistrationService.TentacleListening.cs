@@ -10,7 +10,7 @@ public partial class MachineRegistrationService
 {
     public async Task<RegisterMachineResponseData> RegisterTentacleListeningAsync(RegisterTentacleListeningCommand command, CancellationToken cancellationToken = default)
     {
-        var resolvedEnvironmentIds = await ResolveEnvironmentIdsAsync(command.Environments, cancellationToken).ConfigureAwait(false);
+        var resolvedEnvironmentIds = await ResolveEnvironmentIdsAsync(command.Environments, command.SpaceId, cancellationToken).ConfigureAwait(false);
 
         var existing = await _dataProvider.GetMachineByEndpointUriAsync(command.Uri, cancellationToken).ConfigureAwait(false);
 
@@ -23,7 +23,7 @@ public partial class MachineRegistrationService
             existing.Endpoint = BuildTentacleListeningEndpointJson(command);
 
             if (serializedRoles != null) existing.Roles = serializedRoles;
-            if (resolvedEnvironmentIds != null) existing.EnvironmentIds = resolvedEnvironmentIds;
+            existing.EnvironmentIds = ReRegisteredEnvironmentIds(existing, command.Environments, resolvedEnvironmentIds);
 
             await _dataProvider.UpdateMachineAsync(existing, cancellationToken: cancellationToken).ConfigureAwait(false);
 
