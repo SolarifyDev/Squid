@@ -8,6 +8,9 @@ public sealed class ScopedUserRoleScopeResolver(IRepository repository) : SpaceO
 {
     public override ResourceKind Kind => ResourceKind.ScopedUserRole;
 
+    // An assignment of a system team is part of that team.
+    public override bool IsSystemWhenSpaceless => true;
+
     // A role assignment belongs to its team's space, not to the space it grants in: teams are given roles in any space (the team settings
     // page offers every space), so an assignment granting in another space than its team's is legitimate data its team's managers manage.
     protected override async Task<List<(int Id, int? SpaceId)>> ReadSpacesAsync(List<int> ids, CancellationToken ct)

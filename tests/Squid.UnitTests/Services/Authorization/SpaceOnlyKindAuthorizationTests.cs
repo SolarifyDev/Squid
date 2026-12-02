@@ -69,15 +69,18 @@ public class SpaceOnlyKindAuthorizationTests
         }
 
         foreach (var kind in new[] { ResourceKind.Team, ResourceKind.ScopedUserRole })
-            data.Add(kind, Caller.SpaceOne, 9, Outcome.Authorized);
+        {
+            data.Add(kind, Caller.SpaceOne, 9, Outcome.Denied);
+            data.Add(kind, Caller.Administrator, 9, Outcome.Authorized);
+        }
 
         return data;
     }
 
     /// <summary>
     /// Space-2 resource: refused as missing for the space-1 caller, denied (as for any id) for a caller holding nothing in the named space,
-    /// allowed for a caller holding the permission in both and for an administrator. A missing id and a resource shared by every space are
-    /// left to the handler, as before.
+    /// allowed for a caller holding the permission in both and for an administrator. A missing id is left to the handler, as before. A
+    /// resource shared by every space (a system team, an assignment of one) is changed only with the permission at system level.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]

@@ -112,6 +112,15 @@ public class ResourceScopeResolverTests
         kinds.ShouldBe(Enum.GetValues<ResourceKind>(), ignoreOrder: true, customMessage: "each ResourceKind needs exactly one IResourceScopeResolver");
     }
 
+    // A team of no space is a system team and an assignment of one is part of it; every other kind of no space is merely unbound.
+    [Fact]
+    public void OnlyTeamsAndTheirAssignments_AreSystemResourcesWhenSpaceless()
+    {
+        var registry = Registry();
+
+        Enum.GetValues<ResourceKind>().Where(kind => registry.Get(kind).IsSystemWhenSpaceless).ShouldBe([ResourceKind.Team, ResourceKind.ScopedUserRole], ignoreOrder: true);
+    }
+
     [Fact]
     public void Registry_UnknownKind_Throws()
     {
