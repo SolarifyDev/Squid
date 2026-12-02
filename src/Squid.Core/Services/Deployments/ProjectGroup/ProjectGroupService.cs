@@ -4,6 +4,7 @@ using Squid.Message.Commands.Deployments.ProjectGroup;
 using Squid.Message.Events.Deployments.ProjectGroup;
 using Squid.Message.Models.Deployments.ProjectGroup;
 using Squid.Message.Requests.Deployments.ProjectGroup;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.ProjectGroup;
 
@@ -16,6 +17,10 @@ public interface IProjectGroupService : IScopedDependency
     Task<ProjectGroupDeletedEvent> DeleteProjectGroupsAsync(DeleteProjectGroupsCommand command, CancellationToken cancellationToken);
 
     Task<GetProjectGroupsResponse> GetProjectGroupsAsync(GetProjectGroupsRequest request, CancellationToken cancellationToken);
+
+    Task<ListProjectGroupsResponse> ListProjectGroupsAsync(ListProjectGroupsRequest request, CancellationToken cancellationToken);
+
+    Task<GetProjectGroupResponse> GetProjectGroupAsync(GetProjectGroupRequest request, CancellationToken cancellationToken);
 }
 
 public class ProjectGroupService : IProjectGroupService
@@ -108,5 +113,19 @@ public class ProjectGroupService : IProjectGroupService
                 Count = count, ProjectGroups = _mapper.Map<List<ProjectGroupDto>>(data)
             }
         };
+    }
+
+    public async Task<ListProjectGroupsResponse> ListProjectGroupsAsync(ListProjectGroupsRequest request, CancellationToken cancellationToken)
+    {
+        var page = await _projectGroupDataProvider.GetProjectGroupPageAsync(request.SpaceId!.Value, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        return new ListProjectGroupsResponse { Data = new PagedResult<ProjectGroupDto> { Items = _mapper.Map<List<ProjectGroupDto>>(page.Items), TotalCount = page.TotalCount } };
+    }
+
+    public async Task<GetProjectGroupResponse> GetProjectGroupAsync(GetProjectGroupRequest request, CancellationToken cancellationToken)
+    {
+        var projectGroup = await _projectGroupDataProvider.GetByIdInSpaceAsync(request.Id, request.SpaceId!.Value, cancellationToken).ConfigureAwait(false) ?? throw new DeploymentEntityNotFoundException("ProjectGroup", request.Id);
+
+        return new GetProjectGroupResponse { Data = _mapper.Map<ProjectGroupDto>(projectGroup) };
     }
 }

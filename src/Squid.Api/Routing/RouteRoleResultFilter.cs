@@ -37,7 +37,7 @@ public sealed class RouteRoleResultFilter : IAlwaysRunResultFilter
 
     private static void RefineEnvelope(SquidResponse envelope, CanonicalRouteMetadata canonical)
     {
-        NotFoundRule.Apply(envelope);
+        NotFoundRule.Apply(envelope, canonical);
 
         if (canonical.CreatedAtTemplate != null) CreatedRule.Apply(envelope);
     }
