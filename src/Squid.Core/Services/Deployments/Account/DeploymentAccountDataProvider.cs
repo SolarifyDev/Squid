@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Security;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Account;
 
@@ -14,6 +15,7 @@ public interface IDeploymentAccountDataProvider : IScopedDependency
     Task<List<DeploymentAccount>> GetAccountsByIdsAsync(List<int> ids, CancellationToken cancellationToken = default);
     Task<List<DeploymentAccount>> GetAccountsBySpaceIdAsync(int spaceId, CancellationToken cancellationToken = default);
     Task<(int count, List<DeploymentAccount>)> GetAccountPagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default);
+    Task<PagedResult<DeploymentAccount>> GetAccountPageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -98,10 +100,7 @@ public class DeploymentAccountDataProvider(IRepository repository, IUnitOfWork u
 
     public async Task<(int count, List<DeploymentAccount>)> GetAccountPagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {
-        var query = repository.QueryNoTracking<DeploymentAccount>();
-
-        if (spaceId.HasValue)
-            query = query.Where(a => a.SpaceId == spaceId.Value);
+        var query = BuildListQuery(spaceId);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -111,6 +110,27 @@ public class DeploymentAccountDataProvider(IRepository repository, IUnitOfWork u
         var accounts = await query.ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return (count, await DecryptCredentialsAsync(accounts).ConfigureAwait(false));
+    }
+
+    public async Task<PagedResult<DeploymentAccount>> GetAccountPageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var query = BuildListQuery(spaceId);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var accounts = await query.OrderBy(a => a.Name).ThenBy(a => a.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<DeploymentAccount> { Items = await DecryptCredentialsAsync(accounts).ConfigureAwait(false), TotalCount = totalCount };
+    }
+
+    // The space filter every account list shares; each list adds only its own ordering and paging.
+    private IQueryable<DeploymentAccount> BuildListQuery(int? spaceId)
+    {
+        var query = repository.QueryNoTracking<DeploymentAccount>();
+
+        if (spaceId.HasValue)
+            query = query.Where(a => a.SpaceId == spaceId.Value);
+
+        return query;
     }
 
     // Protect is idempotent (null/empty/already-encrypted passes through), so a re-save never double-wraps.

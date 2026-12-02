@@ -14,7 +14,7 @@ public class MachineTestConnectionControllerTests
     {
         TestMachineConnectionDraftCommand sent = null;
         var mediator = new Mock<IMediator>();
-        mediator.Setup(m => m.SendAsync<TestMachineConnectionDraftCommand, TestConnectionResponse>(It.IsAny<TestMachineConnectionDraftCommand>(), It.IsAny<CancellationToken>())).Callback<TestMachineConnectionDraftCommand, CancellationToken>((c, _) => sent = c).ReturnsAsync(new TestConnectionResponse());
+        mediator.Setup(m => m.SendAsync<TestMachineConnectionDraftCommand, TestMachineConnectionDraftResponse>(It.IsAny<TestMachineConnectionDraftCommand>(), It.IsAny<CancellationToken>())).Callback<TestMachineConnectionDraftCommand, CancellationToken>((c, _) => sent = c).ReturnsAsync(new TestMachineConnectionDraftResponse());
 
         await new MachineController(mediator.Object).TestMachineConnectionDraftAsync(42, new TestMachineConnectionDraftCommand { MachineId = 7, ClusterUrl = "https://kube.example" }, CancellationToken.None);
 

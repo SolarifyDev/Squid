@@ -13,13 +13,19 @@ using Squid.Message.Events.Machine;
 using Squid.Message.Json;
 using Squid.Message.Models.Events;
 using Squid.Message.Models.Deployments.Machine;
+using Squid.Message.Requests;
 using Squid.Message.Requests.Machines;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Machines;
 
 public interface IMachineService : IScopedDependency
 {
     Task<GetMachinesResponse> GetMachinesAsync(GetMachinesRequest request, CancellationToken cancellationToken);
+
+    Task<ListMachinesResponse> ListMachinesAsync(ListMachinesRequest request, CancellationToken cancellationToken);
+
+    Task<GetMachineResponse> GetMachineAsync(GetMachineRequest request, CancellationToken cancellationToken);
 
     Task<UpdateMachineResponse> UpdateMachineAsync(UpdateMachineCommand command, CancellationToken cancellationToken);
 
@@ -98,6 +104,42 @@ public class MachineService : IMachineService
         return spaceId.HasValue
             ? await _machineDataProvider.GetMachinesInSpacePagingAsync(spaceId.Value, pageIndex, pageSize, ct).ConfigureAwait(false)
             : await _machineDataProvider.GetMachinesAllSpacesPagingAsync(pageIndex, pageSize, ct).ConfigureAwait(false);
+    }
+
+    public async Task<ListMachinesResponse> ListMachinesAsync(ListMachinesRequest request, CancellationToken cancellationToken)
+    {
+        var page = await LoadVisibleMachinesPageAsync(request.SpaceId!.Value, request, cancellationToken).ConfigureAwait(false);
+
+        var machines = _mapper.Map<List<MachineDto>>(page.Items);
+
+        EnrichWithRuntimeCache(machines);
+
+        return new ListMachinesResponse { Data = new PagedResult<MachineDto> { Items = machines, TotalCount = page.TotalCount } };
+    }
+
+    // Same visibility as the legacy list: a scoped caller's page is cut in memory from the space's machines its scope lets it see.
+    private async Task<PagedResult<Machine>> LoadVisibleMachinesPageAsync(int spaceId, PagedRequest page, CancellationToken ct)
+    {
+        if (_scopeFilter == null || !await _scopeFilter.RestrictsAsync<Machine>(ct).ConfigureAwait(false)) return await _machineDataProvider.GetMachinesInSpacePageAsync(spaceId, page.Skip, page.Take, ct).ConfigureAwait(false);
+
+        var all = await _machineDataProvider.GetMachinesInSpaceInListOrderAsync(spaceId, ct).ConfigureAwait(false);
+        var visible = await _scopeFilter.FilterAsync(all, ct).ConfigureAwait(false);
+
+        return new PagedResult<Machine> { Items = visible.Skip(page.Skip).Take(page.Take).ToList(), TotalCount = visible.Count };
+    }
+
+    public async Task<GetMachineResponse> GetMachineAsync(GetMachineRequest request, CancellationToken cancellationToken)
+    {
+        var machine = await _machineDataProvider.GetMachinesByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
+
+        if (machine == null || machine.SpaceId != request.SpaceId)
+            throw new MachineNotFoundException(request.Id);
+
+        var dto = _mapper.Map<MachineDto>(machine);
+
+        EnrichWithRuntimeCache(dto);
+
+        return new GetMachineResponse { Data = dto };
     }
 
     private static List<Machine> PageInMemory(List<Machine> machines, int? pageIndex, int? pageSize) => pageIndex.HasValue && pageSize.HasValue ? machines.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value).ToList() : machines;

@@ -9,6 +9,7 @@ using Squid.Message.Json;
 using Squid.Message.Models.Deployments.Account;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Deployments.Account;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Account;
 
@@ -18,6 +19,8 @@ public interface IDeploymentAccountService : IScopedDependency
     Task<UpdateDeploymentAccountResponseData> UpdateAsync(UpdateDeploymentAccountCommand command, CancellationToken cancellationToken);
     Task<DeleteDeploymentAccountsResponseData> DeleteAsync(DeleteDeploymentAccountsCommand command, CancellationToken cancellationToken);
     Task<GetDeploymentAccountsResponse> GetAccountsAsync(GetDeploymentAccountsRequest request, CancellationToken cancellationToken);
+    Task<ListDeploymentAccountsResponse> ListAccountsAsync(ListDeploymentAccountsRequest request, CancellationToken cancellationToken);
+    Task<GetDeploymentAccountResponse> GetAccountAsync(GetDeploymentAccountRequest request, CancellationToken cancellationToken);
 }
 
 public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvider, IDocumentChangeAnnotator annotator = null, IResourceUsageFinder usageFinder = null) : IDeploymentAccountService
@@ -69,7 +72,7 @@ public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvide
     {
         var accounts = await dataProvider.GetAccountsByIdsAsync(new List<int> { accountId }, cancellationToken).ConfigureAwait(false);
 
-        return accounts.FirstOrDefault() ?? throw new Exception("DeploymentAccount not found");
+        return accounts.FirstOrDefault() ?? throw new UpdatedDeploymentAccountNotFoundException(accountId);
     }
 
     // An edit changes only what it sends: no name, no type (None) or no environment list keeps the stored one.
@@ -157,6 +160,26 @@ public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvide
             }
         };
     }
+
+    public async Task<ListDeploymentAccountsResponse> ListAccountsAsync(ListDeploymentAccountsRequest request, CancellationToken cancellationToken)
+    {
+        var page = await dataProvider.GetAccountPageAsync(request.SpaceId!.Value, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        return new ListDeploymentAccountsResponse { Data = new PagedResult<DeploymentAccountDto> { Items = page.Items.Select(MapStoredToDto).ToList(), TotalCount = page.TotalCount } };
+    }
+
+    public async Task<GetDeploymentAccountResponse> GetAccountAsync(GetDeploymentAccountRequest request, CancellationToken cancellationToken)
+    {
+        var account = await dataProvider.GetAccountByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
+
+        if (account == null || account.SpaceId != request.SpaceId)
+            throw new DeploymentAccountNotFoundException(request.Id);
+
+        return new GetDeploymentAccountResponse { Data = MapStoredToDto(account) };
+    }
+
+    // The provider returns decrypted entities, so the stored credentials are plaintext here; the DTO carries only their summary.
+    private static DeploymentAccountDto MapStoredToDto(DeploymentAccount entity) => MapToDto(entity, DeploymentAccountCredentialsConverter.Deserialize(entity.AccountType, entity.Credentials));
 
     private static DeploymentAccountDto MapToDto(DeploymentAccount entity, object creds)
     {
