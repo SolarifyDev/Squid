@@ -102,7 +102,7 @@ public class GlobalExceptionFilter : IExceptionFilter
             _ => HttpStatusCode.InternalServerError
         };
 
-        statusCode = NotFoundRule.ForException(context.HttpContext, context.Exception, statusCode);
+        statusCode = ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, statusCode));
 
         Log.Error(context.Exception, "Unhandled exception on {Method} {Path}", context.HttpContext.Request.Method, context.HttpContext.Request.Path);
 

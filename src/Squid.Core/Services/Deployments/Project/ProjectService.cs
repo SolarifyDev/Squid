@@ -15,6 +15,7 @@ using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.Project;
 using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Requests.Deployments.Project;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Project;
 
@@ -27,6 +28,8 @@ public interface IProjectService : IScopedDependency
     Task<ProjectDeletedEvent> DeleteProjectsAsync(DeleteProjectsCommand command, CancellationToken cancellationToken);
 
     Task<GetProjectsResponse> GetProjectsAsync(GetProjectsRequest request, CancellationToken cancellationToken);
+
+    Task<ListProjectsResponse> ListProjectsAsync(ListProjectsRequest request, CancellationToken cancellationToken);
 
     Task<GetProjectResponse> GetProjectByIdAsync(int id, CancellationToken cancellationToken);
 
@@ -157,6 +160,13 @@ public partial class ProjectService : IProjectService
                 Projects = _mapper.Map<List<ProjectDto>>(data)
             }
         };
+    }
+
+    public async Task<ListProjectsResponse> ListProjectsAsync(ListProjectsRequest request, CancellationToken cancellationToken)
+    {
+        var page = await _projectDataProvider.GetProjectPageAsync(request.SpaceId!.Value, request.Keyword, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        return new ListProjectsResponse { Data = new PagedResult<ProjectDto> { Items = _mapper.Map<List<ProjectDto>>(page.Items), TotalCount = page.TotalCount } };
     }
 
     public async Task<GetProjectResponse> GetProjectByIdAsync(int id, CancellationToken cancellationToken)
