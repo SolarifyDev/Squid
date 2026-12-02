@@ -66,4 +66,67 @@ public class ProjectGroupDataProviderListTests : TestBase
 
         string.Join("\n---\n", capture.Commands).ShouldBe(expected);
     }
+
+    [Theory]
+    [InlineData(1, 0, 30, false, new[] { "alpha", "beta", "gamma" }, 3)]
+    [InlineData(1, 1, 1, false, new[] { "beta" }, 3)]
+    [InlineData(2, 0, 30, false, new[] { "delta" }, 1)]
+    [InlineData(3, 0, 30, false, new string[0], 0)]
+    [InlineData(1, 0, 30, true, new[] { "beta" }, 1)]
+    public async Task CanonicalPage_IsTheSpacesGroups_FilteredByRoleScope_OrderedByNameThenId_AndCountedWholly(int spaceId, int skip, int take, bool scopedToBeta, string[] expectedNames, int expectedTotal)
+    {
+        var ids = await SeedAsync(("beta", 1), ("alpha", 1), ("gamma", 1), ("delta", 2));
+        var frame = scopedToBeta ? SqlCapture.Restricted(Permission.ProjectView, new RoleScopeGrant(new HashSet<int>(), new HashSet<int> { ids["beta"] }, new HashSet<int>())) : null;
+
+        await Run<IProjectGroupDataProvider, IResourceScopeContext>(async (provider, context) =>
+        {
+            var page = await SqlCapture.InFrameAsync(context, frame, () => provider.GetProjectGroupPageAsync(spaceId, skip, take)).ConfigureAwait(false);
+
+            page.Items.Select(g => g.Name).ShouldBe(expectedNames);
+            page.TotalCount.ShouldBe(expectedTotal);
+        });
+    }
+
+    [Fact]
+    public async Task CanonicalPage_BreaksNameTiesById()
+    {
+        await SeedAsync(("same", 1), ("same", 1));
+
+        await Run<IProjectGroupDataProvider>(async provider =>
+        {
+            var ids = (await provider.GetProjectGroupPageAsync(1, 0, 30).ConfigureAwait(false)).Items.Select(g => g.Id).ToList();
+
+            ids.ShouldBe(ids.OrderBy(id => id).ToList());
+        });
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task GetByIdInSpace_FindsAGroupOnlyInItsOwnSpace(int spaceId, bool expectedFound)
+    {
+        var ids = await SeedAsync(("only-in-1", 1));
+
+        await Run<IProjectGroupDataProvider>(async provider => (await provider.GetByIdInSpaceAsync(ids["only-in-1"], spaceId).ConfigureAwait(false) != null).ShouldBe(expectedFound));
+    }
+
+    private async Task<Dictionary<string, int>> SeedAsync(params (string Name, int SpaceId)[] groups)
+    {
+        var ids = new Dictionary<string, int>();
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            foreach (var (name, spaceId) in groups)
+            {
+                var group = new global::Squid.Core.Persistence.Entities.Deployments.ProjectGroup { Name = name, Slug = $"{name}-{Guid.NewGuid():N}", Description = string.Empty, SpaceId = spaceId };
+
+                await repository.InsertAsync(group).ConfigureAwait(false);
+                await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+
+                ids[name] = group.Id;
+            }
+        });
+
+        return ids;
+    }
 }

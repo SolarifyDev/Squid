@@ -7,8 +7,6 @@ using System.Text.Json.Nodes;
 
 namespace Squid.E2ETests.Routing;
 
-public enum Credential { Jwt, ApiKey }
-
 /// <summary>What one HTTP call answered: status, raw body, parsed body and headers.</summary>
 public sealed record DeliveryResponse(HttpStatusCode Status, string Raw, JsonNode Body, HttpResponseHeaders Headers)
 {

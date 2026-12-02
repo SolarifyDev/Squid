@@ -65,9 +65,11 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
 
         copy.Selectors.Clear();
 
-        for (var i = 0; i < routes.Count; i++) copy.Selectors.Add(BuildCanonicalSelector(template, routes[i], canonicalBase, new CanonicalRouteMetadata(OperationId(action, i), CreatedAtTemplate(controller, action, routes[i], canonicalBase))));
+        for (var i = 0; i < routes.Count; i++) copy.Selectors.Add(BuildCanonicalSelector(template, routes[i], canonicalBase, new CanonicalRouteMetadata(OperationId(action, i), CreatedAtTemplate(controller, action, routes[i], canonicalBase), NotFoundWhenNull(controller, action, routes[i]))));
 
         if (copy.Selectors.All(IsBodyless)) BindBodyFromQuery(copy);
+
+        AllowEmptyBody(copy);
 
         EnsureRouteParametersBind(controller, copy);
 
@@ -86,6 +88,16 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
         selector.EndpointMetadata.Add(metadata);
 
         return selector;
+    }
+
+    // ── Not found when null ──────────────────────────────────────────────────
+
+    private static bool NotFoundWhenNull(ControllerModel controller, ActionModel action, CanonicalRouteAttribute route)
+    {
+        if (route.NotFoundWhenNull && !string.Equals(route.HttpMethod, HttpMethods.Get, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"NotFoundWhenNull on {controller.ControllerName}.{action.ActionName} belongs on a GET route, not {route.HttpMethod}");
+
+        return route.NotFoundWhenNull;
     }
 
     // ── Created ──────────────────────────────────────────────────────────────
@@ -116,7 +128,7 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
         var unresolved = RoutePatternFactory.Parse(template).Parameters.FirstOrDefault(p => CreatedRule.PathTo(dataType, p.Name) == null);
 
         if (unresolved != null)
-            throw new InvalidOperationException($"CreatedAt on {controller.ControllerName}.{action.ActionName}: route parameter '{unresolved.Name}' of {template} is neither a property of {dataType.Name} nor of the one object it wraps");
+            throw new InvalidOperationException($"CreatedAt on {controller.ControllerName}.{action.ActionName}: route parameter '{unresolved.Name}' of {template} is neither a property of {dataType.Name} nor of exactly one object it wraps (up to {CreatedRule.MaxWrapDepth} deep)");
     }
 
     private static Type Typed200Response(ActionModel action) => action.Attributes.OfType<ProducesResponseTypeAttribute>().FirstOrDefault(p => p.StatusCode == StatusCodes.Status200OK)?.Type;
@@ -131,6 +143,12 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
     private static void BindBodyFromQuery(ActionModel action)
     {
         foreach (var parameter in action.Parameters.Where(p => p.BindingInfo?.BindingSource == BindingSource.Body)) parameter.BindingInfo.BindingSource = BindingSource.Query;
+    }
+
+    // A canonical request may carry all its inputs in the route; the merge filter then creates the body message empty.
+    private static void AllowEmptyBody(ActionModel action)
+    {
+        foreach (var parameter in action.Parameters.Where(p => p.BindingInfo?.BindingSource == BindingSource.Body)) parameter.BindingInfo.EmptyBodyBehavior = EmptyBodyBehavior.Allow;
     }
 
     private static void EnsureRouteParametersBind(ControllerModel controller, ActionModel action)

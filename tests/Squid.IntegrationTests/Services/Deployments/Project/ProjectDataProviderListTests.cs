@@ -66,4 +66,66 @@ public class ProjectDataProviderListTests : TestBase
 
         string.Join("\n---\n", capture.Commands).ShouldBe(expected);
     }
+
+    [Theory]
+    [InlineData(1, null, 0, 30, false, new[] { "alpha", "beta", "gamma" }, 3)]
+    [InlineData(1, null, 1, 1, false, new[] { "beta" }, 3)]
+    [InlineData(1, "ta", 0, 30, false, new[] { "beta" }, 1)]
+    [InlineData(2, null, 0, 30, false, new[] { "delta" }, 1)]
+    [InlineData(3, null, 0, 30, false, new string[0], 0)]
+    [InlineData(1, null, 0, 30, true, new[] { "beta" }, 1)]
+    public async Task CanonicalPage_IsTheSpacesProjects_FilteredByKeywordAndRoleScope_OrderedByNameThenId_AndCountedWholly(int spaceId, string keyword, int skip, int take, bool scopedToBeta, string[] expectedNames, int expectedTotal)
+    {
+        var ids = await SeedAsync(("beta", 1), ("alpha", 1), ("gamma", 1), ("delta", 2));
+        var frame = scopedToBeta ? SqlCapture.Restricted(Permission.ProjectView, new RoleScopeGrant(new HashSet<int> { ids["beta"] }, new HashSet<int>(), new HashSet<int>())) : null;
+
+        await Run<IProjectDataProvider, IResourceScopeContext>(async (provider, context) =>
+        {
+            var page = await SqlCapture.InFrameAsync(context, frame, () => provider.GetProjectPageAsync(spaceId, keyword, skip, take)).ConfigureAwait(false);
+
+            page.Items.Select(p => p.Name).ShouldBe(expectedNames);
+            page.TotalCount.ShouldBe(expectedTotal);
+        });
+    }
+
+    [Fact]
+    public async Task CanonicalPage_BreaksNameTiesById()
+    {
+        await SeedAsync(("same", 1), ("same", 1));
+
+        await Run<IProjectDataProvider>(async provider =>
+        {
+            var ids = (await provider.GetProjectPageAsync(1, null, 0, 30).ConfigureAwait(false)).Items.Select(p => p.Id).ToList();
+
+            ids.ShouldBe(ids.OrderBy(id => id).ToList());
+        });
+    }
+
+    private async Task<Dictionary<string, int>> SeedAsync(params (string Name, int SpaceId)[] projects)
+    {
+        var ids = new Dictionary<string, int>();
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            foreach (var (name, spaceId) in projects)
+            {
+                var suffix = Guid.NewGuid().ToString("N")[..8];
+                var group = new global::Squid.Core.Persistence.Entities.Deployments.ProjectGroup { Name = $"group-{suffix}", Slug = $"group-{suffix}", Description = string.Empty, SpaceId = spaceId };
+                var lifecycle = new global::Squid.Core.Persistence.Entities.Deployments.Lifecycle { Name = $"lifecycle-{suffix}", Slug = $"lifecycle-{suffix}", SpaceId = spaceId };
+
+                await repository.InsertAsync(group).ConfigureAwait(false);
+                await repository.InsertAsync(lifecycle).ConfigureAwait(false);
+                await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+
+                var project = new global::Squid.Core.Persistence.Entities.Deployments.Project { Name = name, Slug = $"{name}-{suffix}", ProjectGroupId = group.Id, LifecycleId = lifecycle.Id, Json = string.Empty, IncludedLibraryVariableSetIds = "[]", SpaceId = spaceId, LastModifiedDate = DateTimeOffset.UtcNow };
+
+                await repository.InsertAsync(project).ConfigureAwait(false);
+                await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+
+                ids[name] = project.Id;
+            }
+        });
+
+        return ids;
+    }
 }
