@@ -7,10 +7,10 @@ namespace Squid.Message.Requests.Teams;
 
 /// <summary>One page of a team's members, in user id order; a team that does not exist is not found.</summary>
 [RequiresPermission(Permission.TeamView)]
-[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 public class ListTeamMembersRequest : PagedRequest, IRequest
 {
     [FromRouteValue("id")]
+    [ResourceScope(ResourceKind.Team)]
     public int TeamId { get; set; }
 }
 
