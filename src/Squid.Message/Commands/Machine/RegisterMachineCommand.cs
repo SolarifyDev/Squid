@@ -21,7 +21,7 @@ public class RegisterKubernetesAgentCommand : ICommand, ISpaceScoped, IMachinePo
     public string ReleaseName { get; set; }
     public string HelmNamespace { get; set; }
     public string ChartRef { get; set; }
-    [ResourceScopeExempt("machine policies have been listed to, and assigned from, every space; narrowing them needs a data migration decision")]
+    [ResourceScopeExempt("the registration service refuses a policy of another space than the machine's; with none named the machine gets its space's default policy")]
     public int? MachinePolicyId { get; set; }
 }
 

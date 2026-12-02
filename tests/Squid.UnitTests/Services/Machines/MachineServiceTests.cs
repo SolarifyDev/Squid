@@ -9,7 +9,11 @@ using Squid.Core.Services.Machines;
 using Squid.Core.Services.Security;
 using Squid.Core.Settings.Security;
 using Squid.Core.Services.Machines.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Spaces;
+using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Machine;
 using Squid.Message.Requests.Machines;
@@ -137,6 +141,39 @@ public class MachineServiceTests
 
         response.Data.MachinePolicyId.ShouldBe(42);
         _machineDataProvider.Verify(p => p.UpdateMachineAsync(It.Is<Machine>(m => m.MachinePolicyId == 42), true, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // A machine of space 1 may use only a policy of space 1: policy 5 is of space 1, policy 6 of space 2, policy 987654 matches nothing.
+    [Theory]
+    [InlineData(5, null, false)]       // own space
+    [InlineData(6, null, true)]        // another space
+    [InlineData(987654, null, true)]   // matches nothing
+    [InlineData(6, 6, false)]          // the policy the machine already holds keeps saving
+    [InlineData(null, 6, false)]       // the policy is not touched
+    public async Task UpdateMachine_Policy_MustBeOfTheMachinesOwnSpace(int? policyId, int? storedPolicyId, bool refused)
+    {
+        var machine = new Machine { Id = 1, Name = "test", SpaceId = 1, MachinePolicyId = storedPolicyId };
+        var service = ServiceWithPolicies((5, 1), (6, 2));
+
+        _machineDataProvider.Setup(p => p.GetMachinesByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(machine);
+
+        var update = () => service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = 1, MachinePolicyId = policyId }, CancellationToken.None);
+
+        if (refused) (await Should.ThrowAsync<ReferencesOutsideSpaceException>(update)).Kind.ShouldBe(ResourceKind.MachinePolicy);
+        else await Should.NotThrowAsync(update);
+
+        _machineDataProvider.Verify(p => p.UpdateMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), refused ? Times.Never() : Times.Once());
+    }
+
+    private MachineService ServiceWithPolicies(params (int Id, int SpaceId)[] policies)
+    {
+        var resolver = new Mock<IResourceScopeResolver>();
+        var registry = new Mock<IResourceScopeResolverRegistry>();
+
+        resolver.Setup(r => r.LocateAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync((IReadOnlyCollection<int> ids, CancellationToken _) => policies.Where(p => ids.Contains(p.Id)).Select(p => new LocatedResource(ResourceKind.MachinePolicy, p.Id, p.SpaceId, [])).ToList());
+        registry.Setup(r => r.Get(ResourceKind.MachinePolicy)).Returns(resolver.Object);
+
+        return new MachineService(_mapper.Object, _machineDataProvider.Object, _trustDistributor.Object, _runtimeCache, spaceReferences: new SpaceReferenceValidator(registry.Object));
     }
 
     [Fact]
