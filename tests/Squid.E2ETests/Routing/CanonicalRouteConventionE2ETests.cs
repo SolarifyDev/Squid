@@ -29,12 +29,40 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 {
     private const string LegacyRouteTableFile = "Routing/legacy-route-table.txt";
 
+    // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] NotYetCanonical =
     [
-        "AccountController", "BuiltInPackageController", "CertificateController", "ChannelController", "ChatController", "DeploymentAccountController", "DeploymentController", "DeploymentProcessController",
-        "DeploymentStepController", "EnvironmentController", "EventsController", "ExternalFeedController", "InterruptionController", "LifeCycleController", "MachineController", "MachinePolicyController",
-        "OctopusImportController", "PackageStoreController", "PackageVersionRuleController", "PermissionController", "ProjectController", "ProjectGroupController", "ReleaseController", "ServerConfigurationController",
-        "ServerTaskController", "SetupStatusController", "SpaceController", "SystemController", "TeamController", "UserRoleController", "VariableSetController"
+        "AccountController",
+        "BuiltInPackageController",
+        "CertificateController",
+        "ChannelController",
+        "ChatController",
+        "DeploymentAccountController",
+        "DeploymentController",
+        "DeploymentProcessController",
+        "DeploymentStepController",
+        "EnvironmentController",
+        "EventsController",
+        "ExternalFeedController",
+        "InterruptionController",
+        "LifeCycleController",
+        "MachineController",
+        "MachinePolicyController",
+        "OctopusImportController",
+        "PackageStoreController",
+        "PackageVersionRuleController",
+        "PermissionController",
+        "ProjectController",
+        "ProjectGroupController",
+        "ReleaseController",
+        "ServerConfigurationController",
+        "ServerTaskController",
+        "SetupStatusController",
+        "SpaceController",
+        "SystemController",
+        "TeamController",
+        "UserRoleController",
+        "VariableSetController",
     ];
 
     private static readonly HashSet<string> RpcSegments = new(StringComparer.OrdinalIgnoreCase) { "create", "update", "delete", "list", "detail", "save", "set", "get", "add", "remove" };
@@ -74,6 +102,12 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         var unmigrated = ControllerTypeNames().Where(c => !EndpointsOf(c).Any(IsCanonical)).ToArray();
 
         unmigrated.ShouldBe(NotYetCanonical.OrderBy(n => n, StringComparer.Ordinal).ToArray(), customMessage: "after migrating a controller, delete its name from NotYetCanonical so the conventions below hold it");
+    }
+
+    [Fact]
+    public void NotYetCanonical_IsSortedWithoutDuplicates()
+    {
+        NotYetCanonical.ShouldBe(NotYetCanonical.Distinct().OrderBy(n => n, StringComparer.Ordinal).ToArray(), customMessage: "one entry per line, sorted ordinally, so parallel migrations merge cleanly");
     }
 
     [Fact]
