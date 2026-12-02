@@ -32,6 +32,7 @@ public class GlobalExceptionFilter : IExceptionFilter
             ValidationException => HttpStatusCode.BadRequest,
             UnauthorizedAccessException => HttpStatusCode.Unauthorized,
             PermissionDeniedException => HttpStatusCode.Forbidden,
+            ResourceNotFoundException => HttpStatusCode.NotFound,
             MachineNotFoundException => HttpStatusCode.NotFound,
             PackageVersionFeedNotFoundException => HttpStatusCode.NotFound,
             PackageVersionTemplateException => HttpStatusCode.BadRequest,
