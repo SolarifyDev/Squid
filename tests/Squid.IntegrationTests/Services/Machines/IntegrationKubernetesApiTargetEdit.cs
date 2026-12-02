@@ -193,11 +193,27 @@ public class IntegrationKubernetesApiTargetEdit : TestBase
     [Fact]
     public async Task Register_AccountLimitedToOtherEnvironments_IsRefusedOnTheEnvironments()
     {
-        var accountId = await CreateAccountAsync(AccountType.Token, """{"token":"t"}""", new List<int> { 1 });
+        var allowed = await CreateEnvironmentAsync();
+        var other = await CreateEnvironmentAsync();
+        var accountId = await CreateAccountAsync(AccountType.Token, """{"token":"t"}""", new List<int> { allowed });
 
-        var ex = await Should.ThrowAsync<ValidationException>(() => RegisterAsync(new RegisterKubernetesApiCommand { SpaceId = SpaceId, MachineName = "scoped", ClusterUrl = "https://kube.example", EnvironmentIds = new() { 1, 2 }, ResourceReferences = AccountRef(accountId) }));
+        var ex = await Should.ThrowAsync<ValidationException>(() => RegisterAsync(new RegisterKubernetesApiCommand { SpaceId = SpaceId, MachineName = "scoped", ClusterUrl = "https://kube.example", EnvironmentIds = new() { allowed, other }, ResourceReferences = AccountRef(accountId) }));
 
-        ex.Errors.ShouldContain(e => e.PropertyName == "EnvironmentIds" && e.ErrorMessage.Contains("2"));
+        ex.Errors.ShouldContain(e => e.PropertyName == "EnvironmentIds" && e.ErrorMessage.Contains($"environment(s) {other}."));
+    }
+
+    // An account may only be limited to environments of its own space.
+    private async Task<int> CreateEnvironmentAsync()
+    {
+        var environment = new Squid.Core.Persistence.Entities.Deployments.Environment { Name = $"env-{Guid.NewGuid():N}", Slug = $"env-{Guid.NewGuid():N}", SpaceId = SpaceId };
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            await repository.InsertAsync(environment);
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        return environment.Id;
     }
 
     [Fact]
