@@ -42,7 +42,7 @@ public sealed class ManualHealthCheckResult
     /// <summary>Agent's reported OS string after the probe — could be the
     /// canonical <c>"Windows"</c> / <c>"Linux"</c> or the legacy long form
     /// <c>"Microsoft Windows NT 10.0.19045.0"</c>. Both are accepted by
-    /// <see cref="Squid.Core.Services.DeploymentExecution.Validation.WindowsOsStringHelper"/>.</summary>
+    /// <c>WindowsOsStringHelper</c>.</summary>
     public string Os { get; init; } = string.Empty;
 
     /// <summary>UTC timestamp of when the probe completed (regardless of

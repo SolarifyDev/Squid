@@ -18,6 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- AWS SigV4 + STS, shared with the server so both sign the same way (kube-credential / kube-diagnose). -->
+    <ProjectReference Include="..\Squid.CloudAuth\Squid.CloudAuth.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
     <!--
     G1.2 — Microsoft.Web.Xdt: XML Document Transform engine, Microsoft's

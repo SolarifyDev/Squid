@@ -17,6 +17,7 @@ try {
     $gkeKeyFile = $null
     $gcloudConfigDir = $null
     $awsWebIdentityFile = $null
+    $script:kubeCredentialFile = $null
     $credFile = $null
 
     $TARGET_NAME = B64D "{{TargetName}}"
@@ -85,6 +86,8 @@ try {
     function Require-AwsStaticKeys {
         $accessKey = B64D "{{AccessKey}}"
         Require-Input $accessKey "the Access Key ID of $AUTH_IDENTITY is empty. Edit the AWS account and enter the access key ID."
+        # A temporary key is valid only with its session token, which an AWS account does not store (AwsKeyVerdicts).
+        if ($accessKey -clike "ASIA*") { $AWS_KEY_SUFFIX = $accessKey.Substring($accessKey.Length - 4); Fail-Connect "the Access Key ID of $AUTH_IDENTITY is a temporary key (ASIA, ****$AWS_KEY_SUFFIX), which AWS accepts only with the session token issued with it, and Squid stores no session token. Use a long-term access key (AKIA) of an IAM user, or an AWS role or OIDC account for temporary credentials." }
         $script:credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-aws-$([Guid]::NewGuid().ToString('N'))")
         [System.IO.File]::WriteAllText($script:credFile, (B64D "{{SecretKey}}"))
         $secretKey = [System.IO.File]::ReadAllText($script:credFile).Trim()
@@ -101,6 +104,10 @@ try {
         if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
             Fail-Connect "the Azure CLI (az) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Azure. Install the Azure CLI on the server."
         }
+        Require-AzureInputs
+    }
+
+    function Require-AzureInputs {
         $script:AZURE_CLIENT_ID = B64D "{{AzureClientId}}"
         $script:AZURE_TENANT_ID = B64D "{{AzureTenantId}}"
         $script:AZURE_SUBSCRIPTION_ID = B64D "{{AzureSubscriptionId}}"
@@ -132,31 +139,145 @@ try {
         }
     }
 
-    # Endpoint-level role assumption (applies after any AWS auth method)
-    function Invoke-EndpointRoleAssumption {
-        $awsEpRoleArn = B64D "{{AwsEndpointAssumeRoleArn}}"
-        if ($awsEpRoleArn -eq "") { return }
-        $awsEpSessionDuration = B64D "{{AwsEndpointAssumeRoleSessionDuration}}"
-        $awsEpExternalId = B64D "{{AwsEndpointAssumeRoleExternalId}}"
-        $assumeArgs = @("sts", "assume-role", "--role-arn", $awsEpRoleArn, "--role-session-name", "squid-deploy")
-        if ($awsEpSessionDuration -ne "") { $assumeArgs += @("--duration-seconds", $awsEpSessionDuration) }
-        if ($awsEpExternalId -ne "") { $assumeArgs += @("--external-id", $awsEpExternalId) }
-        Write-Host "Assuming endpoint-level AWS role: $awsEpRoleArn"
+    # AKS without the Azure CLI or kubelogin, the same as KubectlContext.sh: squid-calamari signs the account in to
+    # Microsoft Entra ID, fetches the cluster's kubeconfig from Azure Resource Manager and switches its Entra ID user to
+    # `squid-calamari kube-credential`. The secret reaches the owner-only credential file as the base64 Squid rendered.
+    # Returns $false (keep the Azure CLI, as before) without squid-calamari or for a cluster with local accounts.
+    function Get-AksCredentialsNatively([string]$Login, [string]$SecretName, [string]$SecretBase64) {
+        if (-not $kubeCredentialPlugin) { return $false }
+        Require-AzureInputs
+        if ([string]::IsNullOrEmpty($SecretBase64) -and $Login -eq "spn") { Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret." }
+        if ([string]::IsNullOrEmpty($SecretBase64)) { Fail-Connect "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token." }
+        $script:kubeCredentialFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "kube-cred-$([Guid]::NewGuid().ToString('N'))")
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "")
+        if (-not $IsWindows) { & chmod 600 $script:kubeCredentialFile }
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "$SecretName=$SecretBase64`n")
+        # Decoded into variables first: an empty placeholder inside a nested "...$(B64D "")..." would not parse.
+        $azureAuthorityHost = B64D "{{AzureAuthorityHost}}"
+        $azureResourceManager = B64D "{{AzureResourceManager}}"
+        $clusterArgs = @("kube-cluster", "--provider=azure-aks", "--authority-host=$azureAuthorityHost", "--tenant-id=$AZURE_TENANT_ID", "--client-id=$AZURE_CLIENT_ID", "--login=$Login", "--resource-manager=$azureResourceManager", "--subscription-id=$AZURE_SUBSCRIPTION_ID", "--resource-group=$AKS_RESOURCE_GROUP", "--cluster-name=$AKS_CLUSTER_NAME", "--kubeconfig=$kubeconfigPath", "--exec-command=$kubeCredentialPlugin")
+        $env:SQUID_KUBE_CREDENTIAL_FILE = $script:kubeCredentialFile
+        try { $signIn = & $kubeCredentialPlugin @clusterArgs; $clusterExit = $LASTEXITCODE } finally { Remove-Item Env:SQUID_KUBE_CREDENTIAL_FILE -ErrorAction SilentlyContinue }
+        if ($clusterExit -ne 0) { exit 1 }
+        if ("$signIn".Trim() -ne "microsoft-entra-id") {
+            Write-Host "  AKS cluster '$AKS_CLUSTER_NAME' signs in with local accounts: using the Azure CLI"
+            Remove-Item $script:kubeCredentialFile -Force -ErrorAction SilentlyContinue
+            $script:kubeCredentialFile = $null
+            return $false
+        }
+        Write-Host "  AKS token:   signed by Squid ($kubeCredentialPlugin kube-credential)"
+        return $true
+    }
+
+    # GKE without gcloud or gke-gcloud-auth-plugin, the same as KubectlContext.sh: squid-calamari signs the service account
+    # key in, describes the cluster through the Kubernetes Engine API and writes the kubeconfig with a user that runs
+    # `squid-calamari kube-credential`. The key reaches the owner-only credential file as the base64 Squid rendered.
+    # Returns $false (keep gcloud, as before) without squid-calamari or for a cluster reachable only through its DNS endpoint.
+    function Get-GkeCredentialsNatively {
+        if (-not $kubeCredentialPlugin) { return $false }
+        $script:kubeCredentialFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "kube-cred-$([Guid]::NewGuid().ToString('N'))")
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "")
+        if (-not $IsWindows) { & chmod 600 $script:kubeCredentialFile }
+        $gcpJsonKeyBase64 = "{{GcpJsonKey}}"
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "GOOGLE_SERVICE_ACCOUNT_KEY=$gcpJsonKeyBase64`n")
+        # Decoded into variables first: an empty placeholder inside a nested "...$(B64D "")..." would not parse.
+        $gkeContainerApi = B64D "{{GkeContainerApi}}"
+        $gkeLocation = if ($gkeRegion -ne "") { $gkeRegion } else { $gkeZone }
+        $clusterArgs = @("kube-cluster", "--provider=gcp-gke", "--container-api=$gkeContainerApi", "--project=$gkeProject", "--location=$gkeLocation", "--cluster-name=$gkeCluster")
+        $gkeInternal = B64D "{{GkeUseClusterInternalIp}}"
+        if ($gkeInternal -eq "True") { $clusterArgs += "--internal-ip" }
+        $clusterArgs += @("--kubeconfig=$kubeconfigPath", "--exec-command=$kubeCredentialPlugin")
+        $env:SQUID_KUBE_CREDENTIAL_FILE = $script:kubeCredentialFile
+        try { $signIn = & $kubeCredentialPlugin @clusterArgs; $clusterExit = $LASTEXITCODE } finally { Remove-Item Env:SQUID_KUBE_CREDENTIAL_FILE -ErrorAction SilentlyContinue }
+        if ($clusterExit -ne 0) { exit 1 }
+        if ("$signIn".Trim() -ne "google-oauth") {
+            Write-Host "  GKE cluster '$gkeCluster' is reachable only through its DNS endpoint: using gcloud"
+            Remove-Item $script:kubeCredentialFile -Force -ErrorAction SilentlyContinue
+            $script:kubeCredentialFile = $null
+            return $false
+        }
+        Write-Host "  GKE token:   signed by Squid ($kubeCredentialPlugin kube-credential)"
+        return $true
+    }
+
+    # EKS tokens: when the server ships squid-calamari and it can sign for this account and region, kubectl runs it
+    # as the credential plugin (it signs the token itself, no AWS CLI needed); otherwise `aws eks get-token`, as before.
+    $kubeCredentialPlugin = B64D "{{KubeCredentialPlugin}}"
+    $script:awsRoleChain = @()
+    $script:awsRoleSecretVars = @()
+
+    # Assume an IAM role with the current credentials. squid-calamari assumes it every time it signs a token, so the
+    # token never outlives the role session; the AWS CLI path assumes it once here and exports the session credentials.
+    function Invoke-AwsRoleAssumption([string]$RoleArn, [string]$Duration, [string]$ExternalId, [string]$Failure) {
+        if ($kubeCredentialPlugin) {
+            $script:awsRoleChain += "--assume-role-arn=$RoleArn"
+            if ($Duration -ne "") { $script:awsRoleChain += "--assume-role-duration-seconds=$Duration" }
+            # The external id is a secret: the argument names the variable that carries it.
+            if ($ExternalId -ne "") {
+                $externalIdVar = "SQUID_AWS_EXTERNAL_ID_$($script:awsRoleSecretVars.Count + 1)"
+                Set-Item -Path "Env:$externalIdVar" -Value $ExternalId
+                $script:awsRoleSecretVars += $externalIdVar
+                $script:awsRoleChain += "--assume-role-external-id-env=$externalIdVar"
+            }
+            return
+        }
+        $assumeArgs = @("sts", "assume-role", "--role-arn", $RoleArn, "--role-session-name", "squid-deploy")
+        if ($Duration -ne "") { $assumeArgs += @("--duration-seconds", $Duration) }
+        if ($ExternalId -ne "") { $assumeArgs += @("--external-id", $ExternalId) }
         $assumedJson = & aws @assumeArgs
-        if ($LASTEXITCODE -ne 0) { throw "aws sts assume-role failed for endpoint role" }
+        if ($LASTEXITCODE -ne 0) { throw $Failure }
         $assumed = $assumedJson | ConvertFrom-Json
         $env:AWS_ACCESS_KEY_ID = $assumed.Credentials.AccessKeyId
         $env:AWS_SECRET_ACCESS_KEY = $assumed.Credentials.SecretAccessKey
         $env:AWS_SESSION_TOKEN = $assumed.Credentials.SessionToken
     }
 
-    # The kubeconfig carries the credentials the `aws eks get-token` plugin needs (--exec-env), the
-    # same as KubectlContext.sh, so kubectl authenticates identically in every process that uses it.
+    # Endpoint-level role assumption (applies after any AWS auth method)
+    function Invoke-EndpointRoleAssumption {
+        $awsEpRoleArn = B64D "{{AwsEndpointAssumeRoleArn}}"
+        if ($awsEpRoleArn -eq "") { return }
+        $awsEpSessionDuration = B64D "{{AwsEndpointAssumeRoleSessionDuration}}"
+        $awsEpExternalId = B64D "{{AwsEndpointAssumeRoleExternalId}}"
+        Write-Host "Assuming endpoint-level AWS role: $awsEpRoleArn"
+        Invoke-AwsRoleAssumption $awsEpRoleArn $awsEpSessionDuration $awsEpExternalId "aws sts assume-role failed for endpoint role"
+    }
+
+    # squid-calamari reads its secrets from a file only its owner can read, which the kubeconfig names
+    # (SQUID_KUBE_CREDENTIAL_FILE), the same as KubectlContext.sh: no secret in any argument or in the kubeconfig.
+    function Write-KubeCredentialFile {
+        $script:kubeCredentialFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "kube-cred-$([Guid]::NewGuid().ToString('N'))")
+        [System.IO.File]::WriteAllText($script:kubeCredentialFile, "")
+        if (-not $IsWindows) { & chmod 600 $script:kubeCredentialFile }
+        $names = @("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
+        # The same credentials the AWS CLI path hands `aws eks get-token`: the web identity pair only for an OIDC account.
+        if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $names += @("AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN") }
+        $names += $script:awsRoleSecretVars
+        $lines = foreach ($name in $names) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value) { "$name=$([Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($value)))" }
+        }
+        [System.IO.File]::WriteAllLines($script:kubeCredentialFile, [string[]]@($lines))
+        return $script:kubeCredentialFile
+    }
+
+    # The kubeconfig carries what the token plugin needs (--exec-env), the same as KubectlContext.sh, so
+    # kubectl authenticates identically in every process that uses it. Extra arguments are for `aws eks get-token`.
     function Set-AwsExecCredentials([string[]]$ExtraArgs = @()) {
         Invoke-EndpointRoleAssumption
-        $execArgs = @("config", "set-credentials", $userName, "--exec-api-version=client.authentication.k8s.io/v1beta1", "--exec-command=aws", "--exec-arg=eks", "--exec-arg=get-token", "--exec-arg=--cluster-name", "--exec-arg=$AWS_CLUSTER_NAME", "--exec-arg=--region", "--exec-arg=$AWS_REGION") + $ExtraArgs
-        if ($env:AWS_ACCESS_KEY_ID) { $execArgs += @("--exec-env=AWS_ACCESS_KEY_ID=$($env:AWS_ACCESS_KEY_ID)", "--exec-env=AWS_SECRET_ACCESS_KEY=$($env:AWS_SECRET_ACCESS_KEY)", "--exec-env=AWS_SESSION_TOKEN=$($env:AWS_SESSION_TOKEN)") }
-        if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $execArgs += @("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)", "--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)") }
+        if ($kubeCredentialPlugin) {
+            $awsPluginArgs = @("--provider=aws-eks", "--cluster-name=$AWS_CLUSTER_NAME", "--region=$AWS_REGION") + $script:awsRoleChain
+            $execCommand = @("--exec-command=$kubeCredentialPlugin", "--exec-arg=kube-credential") + @($awsPluginArgs | ForEach-Object { "--exec-arg=$_" })
+            Write-Host "  EKS token:   signed by Squid ($kubeCredentialPlugin kube-credential)"
+        } else {
+            $execCommand = @("--exec-command=aws", "--exec-arg=eks", "--exec-arg=get-token", "--exec-arg=--cluster-name", "--exec-arg=$AWS_CLUSTER_NAME", "--exec-arg=--region", "--exec-arg=$AWS_REGION") + $ExtraArgs
+        }
+        $execArgs = @("config", "set-credentials", $userName, "--exec-api-version=client.authentication.k8s.io/v1beta1") + $execCommand
+        if ($kubeCredentialPlugin) {
+            $execArgs += "--exec-env=SQUID_KUBE_CREDENTIAL_FILE=$(Write-KubeCredentialFile)"
+        } else {
+            if ($env:AWS_ACCESS_KEY_ID) { $execArgs += @("--exec-env=AWS_ACCESS_KEY_ID=$($env:AWS_ACCESS_KEY_ID)", "--exec-env=AWS_SECRET_ACCESS_KEY=$($env:AWS_SECRET_ACCESS_KEY)", "--exec-env=AWS_SESSION_TOKEN=$($env:AWS_SESSION_TOKEN)") }
+            if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $execArgs += @("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)", "--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)") }
+        }
         & $kubectlExe @execArgs
         if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
     }
@@ -205,15 +326,7 @@ try {
             $awsSessionDuration = B64D "{{AwsAssumeRoleSessionDuration}}"
             $awsExternalId = B64D "{{AwsAssumeRoleExternalId}}"
             Require-AwsStaticKeys
-            $assumeArgs = @("sts", "assume-role", "--role-arn", $awsRoleArn, "--role-session-name", "squid-deploy")
-            if ($awsSessionDuration -ne "") { $assumeArgs += @("--duration-seconds", $awsSessionDuration) }
-            if ($awsExternalId -ne "") { $assumeArgs += @("--external-id", $awsExternalId) }
-            $assumedJson = & aws @assumeArgs
-            if ($LASTEXITCODE -ne 0) { throw "aws sts assume-role failed" }
-            $assumed = $assumedJson | ConvertFrom-Json
-            $env:AWS_ACCESS_KEY_ID = $assumed.Credentials.AccessKeyId
-            $env:AWS_SECRET_ACCESS_KEY = $assumed.Credentials.SecretAccessKey
-            $env:AWS_SESSION_TOKEN = $assumed.Credentials.SessionToken
+            Invoke-AwsRoleAssumption $awsRoleArn $awsSessionDuration $awsExternalId "aws sts assume-role failed"
             Set-AwsExecCredentials
         }
         "AmazonWebServicesOidcAccount" {
@@ -235,30 +348,36 @@ try {
             Set-AwsExecCredentials
         }
         "AzureServicePrincipal" {
-            Require-AzureLogin
-            $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
-            $env:AZURE_CONFIG_DIR = $azureConfigDir
-            $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-azure-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($credFile, (B64D "{{AzureKey}}"))
-            $azureKey = [System.IO.File]::ReadAllText($credFile).Trim()
-            if ([string]::IsNullOrEmpty($azureKey)) {
-                Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
+            $aksSignedInNatively = Get-AksCredentialsNatively "spn" "AZURE_CLIENT_SECRET" "{{AzureKey}}"
+            if (-not $aksSignedInNatively) {
+                Require-AzureLogin
+                $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
+                [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
+                $env:AZURE_CONFIG_DIR = $azureConfigDir
+                $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-azure-$([Guid]::NewGuid().ToString('N'))")
+                [System.IO.File]::WriteAllText($credFile, (B64D "{{AzureKey}}"))
+                $azureKey = [System.IO.File]::ReadAllText($credFile).Trim()
+                if ([string]::IsNullOrEmpty($azureKey)) {
+                    Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
+                }
+                & az login --service-principal -u $AZURE_CLIENT_ID -p "$azureKey" --tenant $AZURE_TENANT_ID
+                if ($LASTEXITCODE -ne 0) { throw "az login failed" }
+                Get-AksCredentials
             }
-            & az login --service-principal -u $AZURE_CLIENT_ID -p "$azureKey" --tenant $AZURE_TENANT_ID
-            if ($LASTEXITCODE -ne 0) { throw "az login failed" }
-            Get-AksCredentials
         }
         "AzureOidc" {
-            Require-AzureLogin
-            $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
-            $env:AZURE_CONFIG_DIR = $azureConfigDir
-            $azureOidcToken = B64D "{{AzureOidcToken}}"
-            Require-Input $azureOidcToken "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
-            & az login --service-principal --federated-token $azureOidcToken -u $AZURE_CLIENT_ID --tenant $AZURE_TENANT_ID
-            if ($LASTEXITCODE -ne 0) { throw "az login (OIDC) failed" }
-            Get-AksCredentials
+            $aksSignedInNatively = Get-AksCredentialsNatively "workloadidentity" "AZURE_FEDERATED_TOKEN" "{{AzureOidcToken}}"
+            if (-not $aksSignedInNatively) {
+                Require-AzureLogin
+                $azureConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "azure-cli-$([Guid]::NewGuid().ToString('N'))")
+                [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
+                $env:AZURE_CONFIG_DIR = $azureConfigDir
+                $azureOidcToken = B64D "{{AzureOidcToken}}"
+                Require-Input $azureOidcToken "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
+                & az login --service-principal --federated-token $azureOidcToken -u $AZURE_CLIENT_ID --tenant $AZURE_TENANT_ID
+                if ($LASTEXITCODE -ne 0) { throw "az login (OIDC) failed" }
+                Get-AksCredentials
+            }
         }
         "GoogleCloudAccount" {
             $gkeCluster = B64D "{{GkeClusterName}}"
@@ -268,33 +387,36 @@ try {
             Require-Input $gkeCluster "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
             Require-Input $gkeProject "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
             Require-Input "$gkeZone$gkeRegion" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
-            if (-not (Get-Command gcloud -ErrorAction SilentlyContinue)) {
-                Fail-Connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
+            $gkeSignedInNatively = Get-GkeCredentialsNatively
+            if (-not $gkeSignedInNatively) {
+                if (-not (Get-Command gcloud -ErrorAction SilentlyContinue)) {
+                    Fail-Connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
+                }
+                if (-not (Get-Command gke-gcloud-auth-plugin -ErrorAction SilentlyContinue)) {
+                    Fail-Connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
+                }
+                $gcpJsonKey = B64D "{{GcpJsonKey}}"
+                if ([string]::IsNullOrEmpty($gcpJsonKey)) {
+                    Fail-Connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
+                }
+                $gkeKeyFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcp-key-$([Guid]::NewGuid().ToString('N')).json")
+                [System.IO.File]::WriteAllText($gkeKeyFile, $gcpJsonKey)
+                # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
+                $gcloudConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcloud-$([Guid]::NewGuid().ToString('N'))")
+                [System.IO.Directory]::CreateDirectory($gcloudConfigDir) | Out-Null
+                $env:CLOUDSDK_CONFIG = $gcloudConfigDir
+                & gcloud auth activate-service-account --key-file="$gkeKeyFile"
+                if ($LASTEXITCODE -ne 0) { throw "gcloud auth failed" }
+                Remove-Item $gkeKeyFile -Force -ErrorAction SilentlyContinue
+                $gkeArgs = @("container", "clusters", "get-credentials", $gkeCluster, "--project=$gkeProject")
+                if ($gkeZone -ne "") { $gkeArgs += "--zone=$gkeZone" }
+                if ($gkeRegion -ne "") { $gkeArgs += "--region=$gkeRegion" }
+                $gkeInternal = B64D "{{GkeUseClusterInternalIp}}"
+                if ($gkeInternal -eq "True") { $gkeArgs += "--internal-ip" }
+                $env:KUBECONFIG = $kubeconfigPath
+                & gcloud @gkeArgs
+                if ($LASTEXITCODE -ne 0) { throw "gcloud get-credentials failed" }
             }
-            if (-not (Get-Command gke-gcloud-auth-plugin -ErrorAction SilentlyContinue)) {
-                Fail-Connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
-            }
-            $gcpJsonKey = B64D "{{GcpJsonKey}}"
-            if ([string]::IsNullOrEmpty($gcpJsonKey)) {
-                Fail-Connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
-            }
-            $gkeKeyFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcp-key-$([Guid]::NewGuid().ToString('N')).json")
-            [System.IO.File]::WriteAllText($gkeKeyFile, $gcpJsonKey)
-            # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
-            $gcloudConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcloud-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.Directory]::CreateDirectory($gcloudConfigDir) | Out-Null
-            $env:CLOUDSDK_CONFIG = $gcloudConfigDir
-            & gcloud auth activate-service-account --key-file="$gkeKeyFile"
-            if ($LASTEXITCODE -ne 0) { throw "gcloud auth failed" }
-            Remove-Item $gkeKeyFile -Force -ErrorAction SilentlyContinue
-            $gkeArgs = @("container", "clusters", "get-credentials", $gkeCluster, "--project=$gkeProject")
-            if ($gkeZone -ne "") { $gkeArgs += "--zone=$gkeZone" }
-            if ($gkeRegion -ne "") { $gkeArgs += "--region=$gkeRegion" }
-            $gkeInternal = B64D "{{GkeUseClusterInternalIp}}"
-            if ($gkeInternal -eq "True") { $gkeArgs += "--internal-ip" }
-            $env:KUBECONFIG = $kubeconfigPath
-            & gcloud @gkeArgs
-            if ($LASTEXITCODE -ne 0) { throw "gcloud get-credentials failed" }
         }
         "PodServiceAccount" {
             $POD_SA_DIR = B64D "{{PodServiceAccountDirectory}}"
@@ -362,7 +484,7 @@ try {
 }
 finally {
     # Cleanup temp files (kubeconfig + certificates)
-    foreach ($tempFile in @($kubeconfigPath, $certPath, $clientCertPath, $clientKeyPath, $gkeKeyFile, $awsWebIdentityFile, $credFile)) {
+    foreach ($tempFile in @($kubeconfigPath, $certPath, $clientCertPath, $clientKeyPath, $gkeKeyFile, $awsWebIdentityFile, $credFile, $script:kubeCredentialFile)) {
         if ($tempFile -and (Test-Path $tempFile -ErrorAction SilentlyContinue)) {
             Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
         }

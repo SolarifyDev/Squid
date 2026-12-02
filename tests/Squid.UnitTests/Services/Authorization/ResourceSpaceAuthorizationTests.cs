@@ -127,6 +127,31 @@ public class ResourceSpaceAuthorizationTests
         _targets.Verify(t => t.ResolveSpacesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>
+    /// A message whose SpaceId is an int names space 0 when the request carries none (agent registration without a header or body value). It
+    /// is evaluated as before: a system-level role holds the permission there and everywhere, so it is allowed whatever space its resources
+    /// are in or whether they exist; a role bound to a space never applies to space 0, so it is refused, exactly as before.
+    /// </summary>
+    [Theory]
+    [InlineData(null, true, Outcome.Authorized)]
+    [InlineData(null, false, Outcome.Authorized)]
+    [InlineData(ResourceSpace, true, Outcome.Denied)]
+    [InlineData(ResourceSpace, false, Outcome.Denied)]
+    public async Task MessageNamingSpaceZero_IsEvaluatedAsBefore(int? roleSpace, bool resourceExists, Outcome expected)
+    {
+        ArrangeCallerInRoleSpace(roleSpace);
+        ArrangeResourceSpaces(resourceExists ? [ResourceSpace] : []);
+
+        (await OutcomeAsync(new TaskMessage { SpaceId = 0, TaskId = 9 })).ShouldBe(expected);
+    }
+
+    private void ArrangeCallerInRoleSpace(int? roleSpace)
+    {
+        _currentUser.Setup(u => u.IsInternal).Returns(false);
+        _currentUser.Setup(u => u.Id).Returns(1);
+        _scopedRoles.Setup(s => s.GetByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([Role(50, roleSpace)]);
+    }
+
     [Fact]
     public async Task CallerHoldingThePermissionNowhere_IsRefusedWithoutLookingAtTheResource()
     {

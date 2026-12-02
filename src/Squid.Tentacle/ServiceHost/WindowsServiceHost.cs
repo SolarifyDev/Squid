@@ -46,11 +46,12 @@ public sealed class WindowsServiceHost : IServiceHost
     /// via PATH.</summary>
     public const string ScExeFileName = "sc.exe";
 
-    /// <summary>default number of restart-on-failure attempts.
-    /// Mirrors <see cref="SystemdServiceHost"/>'s <c>StartLimitBurst=3</c>:
-    /// after 3 consecutive failures within the reset window the SCM stops
-    /// trying (Windows leaves the service in stopped state — there is no
-    /// "reboot host on failure" default). Pinned per Rule 8.</summary>
+    /// <summary>default number of <c>restart</c> entries written to <c>sc failure actions=</c>.
+    /// This is NOT a cap: when a service fails more times than there are entries, the SCM repeats
+    /// the LAST action (<c>SERVICE_FAILURE_ACTIONS</c> remarks), so a Windows agent that keeps failing
+    /// is restarted every <see cref="DefaultRestartDelayMs"/> indefinitely. Unlike
+    /// <see cref="SystemdServiceHost"/>'s <c>StartLimitBurst=3</c>, Windows never gives up, so an
+    /// agent comes back on its own once the cause clears. Pinned per Rule 8.</summary>
     public const int DefaultRestartCount = 3;
 
     /// <summary>default delay between restart attempts, in
@@ -59,14 +60,11 @@ public sealed class WindowsServiceHost : IServiceHost
     /// SAME restart cadence on either platform. Pinned per Rule 8.</summary>
     public const int DefaultRestartDelayMs = 10_000;
 
-    /// <summary>default seconds of stable runtime after which
-    /// the SCM resets the failure counter. 86_400 s = 24h. Windows's
-    /// <c>sc failure</c> only supports "reset after stable runtime" (NOT
-    /// systemd's rolling-window <c>StartLimitIntervalSec</c>); 24h is the
-    /// common Windows convention — short enough for the policy to recover
-    /// after a transient bad day, long enough that a flaky service can't
-    /// silently chew through a fresh 3-attempt budget every 2 minutes.
-    /// Pinned per Rule 8.</summary>
+    /// <summary>default seconds without a failure after which the SCM resets
+    /// its failure counter. 86_400 s = 24h, the common Windows convention. Every
+    /// configured action is <c>restart</c>, so the counter only changes the
+    /// "It has done this N time(s)" number in System-log event 7031, not whether
+    /// the SCM restarts. Pinned per Rule 8.</summary>
     public const int DefaultResetSeconds = 86_400;
 
     public string DisplayName => "Windows Service Manager";
@@ -107,8 +105,9 @@ public sealed class WindowsServiceHost : IServiceHost
         Console.WriteLine($"Created Windows service '{request.ServiceName}'.");
 
         // apply restart-on-failure policy BEFORE first start so
-        // the SCM has the policy active from boot 1. Mirrors systemd's
-        // "Restart=on-failure / RestartSec=10 / StartLimitBurst=3" trio.
+        // the SCM has the policy active from boot 1. Same 10s cadence as systemd's
+        // "Restart=on-failure / RestartSec=10", but with no give-up limit: the SCM
+        // repeats the last restart action for every further failure.
         //
         // Soft-fail rationale: the service is already created. If `sc failure`
         // somehow fails (e.g. stripped Windows Server Core variant where the
@@ -274,9 +273,8 @@ public sealed class WindowsServiceHost : IServiceHost
 
     /// <summary>
     /// builds the argv for <c>sc.exe failure</c> with default
-    /// restart policy. Mirrors <see cref="SystemdServiceHost"/>'s
-    /// <c>Restart=on-failure</c> + <c>RestartSec=10</c> + <c>StartLimitBurst=3</c>
-    /// trio, using the defaults pinned by Rule 8.
+    /// restart policy: restart 10s after every failure, indefinitely (see
+    /// <see cref="DefaultRestartCount"/>), using the defaults pinned by Rule 8.
     /// </summary>
     internal static string[] BuildScFailureArgs(string serviceName)
         => BuildScFailureArgs(serviceName, DefaultRestartCount, DefaultRestartDelayMs, DefaultResetSeconds);
@@ -287,9 +285,9 @@ public sealed class WindowsServiceHost : IServiceHost
     /// </summary>
     /// <remarks>
     /// <para><b>sc failure argv shape</b>: <c>failure &lt;name&gt; reset= &lt;seconds&gt; actions= restart/&lt;ms&gt;/restart/&lt;ms&gt;/...</c>.
-    /// Each <c>actions=</c> entry consumes ONE failure; after the list is
-    /// exhausted, additional failures are ignored until <c>reset=</c> seconds
-    /// of stable runtime have elapsed. Same mandatory single space after
+    /// The Nth failure runs the Nth <c>actions=</c> entry; once the list is
+    /// exhausted the SCM repeats the LAST entry for every further failure until
+    /// <c>reset=</c> seconds pass without one. Same mandatory single space after
     /// <c>=</c> as <c>sc create</c> — drop it and sc.exe parses the option
     /// as a positional arg → confusing usage error at runtime.</para>
     ///

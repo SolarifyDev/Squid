@@ -14,8 +14,9 @@ namespace Squid.Core.Persistence;
 /// <para>Changes are captured before the real save and the audit rows are written in a
 /// second save afterwards (so server-generated ids on inserts are populated). The audit
 /// write is best-effort: a failure is logged and swallowed so it can never roll back or
-/// fail the originating document change. Provenance comes from the same ICurrentUser the
-/// context already uses, so a portal/API edit is attributed to the editing user.</para>
+/// fail the originating document change. The actor comes from the same ICurrentUser the
+/// context already uses and the provenance from the same accessor EventService reads, so a
+/// portal/API edit is attributed to the editing user and the credential and client it used.</para>
 /// </summary>
 public partial class SquidDbContext : IDocumentChangeAnnotator
 {
@@ -65,13 +66,14 @@ public partial class SquidDbContext : IDocumentChangeAnnotator
     private List<Event> BuildAuditEvents(List<(object Entity, EventCategory Category)> captures)
     {
         var events = new List<Event>(captures.Count);
+        var provenance = _provenance?.Current ?? RequestProvenance.Server;
 
         foreach (var (entity, category) in captures)
         {
             // Re-describe AFTER the save so insert-generated ids are populated on the entity.
             if (!_auditDocuments.TryDescribe(entity, out var documentType, out var keys)) continue;
 
-            events.Add(EventFactory.Build(BuildRequest(category, documentType, keys, TakeChanges(entity)), _currentUser));
+            events.Add(EventFactory.Build(BuildRequest(category, documentType, keys, TakeChanges(entity)), _currentUser, provenance));
         }
 
         return events;

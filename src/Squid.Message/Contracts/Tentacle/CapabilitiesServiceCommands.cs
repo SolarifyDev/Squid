@@ -11,7 +11,7 @@ namespace Squid.Message.Contracts.Tentacle;
 /// <see cref="ICapabilitiesService.GetCapabilities"/> triggers cache-key
 /// generation BEFORE the RPC). Pre-fix: every production health check
 /// silently failed with "Tentacle connectivity failed: ...cache key..."
-/// because <see cref="Squid.Core.Services.DeploymentExecution.Targets.Tentacle.Transport"/>
+/// because <c>Squid.Core.Services.DeploymentExecution.Targets.Tentacle.Transport</c>
 /// catches everything as connectivity loss.
 ///
 /// <para><b>Wire-shape preservation</b>: <c>[Newtonsoft.Json.JsonObject]</c>

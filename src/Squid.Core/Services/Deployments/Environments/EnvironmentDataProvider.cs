@@ -71,8 +71,9 @@ public class EnvironmentDataProvider(IUnitOfWork unitOfWork, IRepository reposit
         return await repository.GetByIdAsync<DeploymentEnvironment>(environmentId, cancellationToken).ConfigureAwait(false);
     }
 
+    // A space of zero or less is none named (an agent registering without a space): names then match in every space, as they always have.
     public async Task<List<DeploymentEnvironment>> GetEnvironmentsByNamesAsync(List<string> names, int spaceId, CancellationToken cancellationToken)
     {
-        return await repository.Query<DeploymentEnvironment>(x => x.SpaceId == spaceId && names.Contains(x.Name)).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return await repository.Query<DeploymentEnvironment>(x => (spaceId <= 0 || x.SpaceId == spaceId) && names.Contains(x.Name)).ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 }

@@ -23,7 +23,7 @@ public class ServerConfigurationController : ControllerBase
     }
 
     [HttpGet]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ServerConfigurationResponse))]
     public IActionResult Get()
     {
         var serverUrl = _serverUrlSetting.ExternalUrl;

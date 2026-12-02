@@ -2,6 +2,8 @@ using Correlate.AspNetCore;
 using Correlate.DependencyInjection;
 using Squid.Api.Filters;
 using Squid.Api.Controllers;
+using Squid.Api.OpenApi;
+using Squid.Api.Routing;
 using Squid.Core.Constants;
 using Squid.Core.Services.OctopusImport.Octopus;
 
@@ -35,6 +37,7 @@ public class Startup
         services.AddMvc(options =>
         {
             options.Filters.Add<GlobalExceptionFilter>();
+            options.AddCanonicalRoutes();
         });
     }
 
@@ -42,7 +45,7 @@ public class Startup
     {
         if (env.IsDevelopment())
         {
-            app.UseSwagger();
+            app.UseSwagger(c => c.PreSerializeFilters.Add((document, _) => DevelopmentSwaggerUi.KeepBearerPrompt(document)));
             app.UseSwaggerUI(c => { c.SwaggerEndpoint("/swagger/v1/swagger.json", "Squid.Api.xml"); });
         }
 
@@ -56,6 +59,7 @@ public class Startup
         app.UseEndpoints(endpoints =>
         {
             endpoints.MapControllers();
+            endpoints.MapOpenApiDocuments();
             endpoints.MapBundledSpaFallback(env);
         });
         app.UseSquidHangfire(Configuration);

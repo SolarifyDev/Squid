@@ -138,8 +138,8 @@ public partial class ProjectService
         return await _scopeFilter.FilterAsync(InRequestedSpace(environments, e => e.SpaceId, request.SpaceId), ct).ConfigureAwait(false);
     }
 
-    // Rows asked for by id are kept only when they belong to the space the dashboard is read in, like the rows it lists by itself.
-    private static List<T> InRequestedSpace<T>(IEnumerable<T> rows, Func<T, int> spaceOf, int? spaceId) => rows.Where(row => spaceId == null || spaceOf(row) == spaceId).ToList();
+    // Rows asked for by id are kept only when they belong to the space the dashboard is read in; a request naming no space (none or 0) keeps them all, as before.
+    private static List<T> InRequestedSpace<T>(IEnumerable<T> rows, Func<T, int> spaceOf, int? spaceId) => rows.Where(row => spaceId is null or <= 0 || spaceOf(row) == spaceId).ToList();
 
     private async Task<List<ProjectDashboardItemDto>> LoadDashboardItemsAsync(List<Persistence.Entities.Deployments.Project> projects, CancellationToken ct)
     {

@@ -12,6 +12,7 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Settings.SelfCert;
 using Squid.Core.Settings.System;
+using Squid.IntegrationTests.Helpers;
 
 namespace Squid.IntegrationTests.Base;
 
@@ -66,7 +67,7 @@ public partial class TestBase
             {
                 var dbContextBuilder = new DbContextOptionsBuilder<SquidDbContext>();
                 dbContextBuilder.UseNpgsql(isolatedConnectionString).UseSnakeCaseNamingConvention();
-                return new SquidDbContext(dbContextBuilder.Options, new InternalUser(), c.Resolve<IAuditDocumentRegistry>());
+                return new SquidDbContext(dbContextBuilder.Options, new InternalUser(), c.Resolve<IAuditDocumentRegistry>(), c.Resolve<IRequestProvenanceAccessor>());
             })
             .AsSelf()
             .As<DbContext>()
@@ -91,6 +92,9 @@ public partial class TestBase
             .Build();
 
         var isolatedConnectionString = GetIsolatedConnectionString(configuration);
+
+        TestDatabaseLifetime.SweepLeftoversOnce(isolatedConnectionString);
+        TestDatabaseLifetime.Claim(isolatedConnectionString, _databaseName);
 
         new DbUpRunner(isolatedConnectionString).Run();
         ShouldRunDbUpDatabases[_databaseName] = true;
