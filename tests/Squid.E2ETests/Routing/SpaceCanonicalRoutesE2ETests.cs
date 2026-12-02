@@ -55,7 +55,7 @@ public class SpaceCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Spac
 
         read.Status.ShouldBe(HttpStatusCode.OK);
         read.Raw.ShouldBe((await _admin.SendAsync(_fixture.Client, credential, HttpMethod.Get, $"/api/spaces/{id}")).Raw);
-        read.Data!.ToJsonString().ShouldBe(canonical.Data!.ToJsonString());
+        ServerTimestamps.AtStoredPrecision(read.Data!).ShouldBe(ServerTimestamps.AtStoredPrecision(canonical.Data!));
     }
 
     [Theory]

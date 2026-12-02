@@ -56,7 +56,7 @@ public class UserRoleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<U
         var readLegacy = await _admin.SendAsync(_fixture.Client, credential, HttpMethod.Get, $"/api/userroles/{id}");
 
         read.Status.ShouldBe(HttpStatusCode.OK);
-        read.Data!.ToJsonString().ShouldBe(canonical.Data!.ToJsonString());
+        ServerTimestamps.AtStoredPrecision(read.Data!).ShouldBe(ServerTimestamps.AtStoredPrecision(canonical.Data!));
         read.Raw.ShouldBe(readLegacy.Raw);
     }
 
