@@ -5,19 +5,20 @@ using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization.Scopes.Resolvers;
 
-public sealed class DeploymentStepScopeResolver(IRepository repository) : IResourceScopeResolver
+public sealed class DeploymentStepScopeResolver(IRepository repository) : LocatingResourceScopeResolver
 {
-    public ResourceKind Kind => ResourceKind.DeploymentStep;
+    public override ResourceKind Kind => ResourceKind.DeploymentStep;
 
-    public async Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
+    // A step has no space of its own: it lives in its process's.
+    public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var idList = ids.ToList();
 
         var rows = await (from step in repository.QueryNoTracking<DeploymentStep>(s => idList.Contains(s.Id))
             join process in repository.QueryNoTracking<DeploymentProcess>() on step.ProcessId equals process.Id
             join project in repository.QueryNoTracking<Project>() on process.ProjectId equals project.Id
-            select new { project.Id, project.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
+            select new { step.Id, process.SpaceId, ProjectId = project.Id, project.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
-        return rows.Select(r => ScopePlacement.Of(r.Id, r.ProjectGroupId)).Distinct().ToList();
+        return rows.Select(r => ScopePlacement.Locate(Kind, r.Id, r.SpaceId, ScopePlacement.Of(r.ProjectId, r.ProjectGroupId))).ToList();
     }
 }

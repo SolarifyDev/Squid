@@ -5,10 +5,10 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.TargetTag;
 
 [RequiresPermission(Permission.MachineEdit)]
-[SpaceLevelResource("machine policies and target tags are shared by machines across the space")]
 public class DeleteTargetTagsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.TargetTag)]
     public List<int> Ids { get; set; }
 }
 

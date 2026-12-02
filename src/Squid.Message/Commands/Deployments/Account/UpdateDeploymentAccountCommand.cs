@@ -7,9 +7,9 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Account;
 
 [RequiresPermission(Permission.AccountEdit)]
-[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
 public class UpdateDeploymentAccountCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.DeploymentAccount)]
     public int Id { get; set; }
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;

@@ -6,10 +6,10 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Certificate;
 
 [RequiresPermission(Permission.AccountEdit)]
-[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
 public class ReplaceCertificateCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Certificate)]
     public int Id { get; set; }
     public string CertificateData { get; set; }
     public string Password { get; set; }
