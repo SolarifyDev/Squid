@@ -1,0 +1,101 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace Squid.E2ETests.Routing.Feeds;
+
+/// <summary>
+/// A package feed on a loopback port that records every request it receives (method, path and query, Authorization header). It answers a Helm
+/// <c>index.yaml</c> listing one chart, and 404 to anything else (so a NuGet client falls back from its V3 service index to the V2 search URL).
+/// </summary>
+public sealed class RecordingFeedServer : IDisposable
+{
+    public const string Chart = "acme-web";
+
+    private const string IndexYaml = $"""
+        apiVersion: v1
+        entries:
+          {Chart}:
+            - version: 1.2.0
+              description: the second release
+              created: "2026-01-02T00:00:00Z"
+            - version: 1.1.0
+              description: the first release
+              created: "2026-01-01T00:00:00Z"
+        """;
+
+    private readonly HttpListener _listener = new();
+    private readonly ConcurrentQueue<string> _requests = new();
+
+    public RecordingFeedServer()
+    {
+        BaseUri = $"http://127.0.0.1:{FreePort()}/";
+
+        _listener.Prefixes.Add(BaseUri);
+        _listener.Start();
+        _ = Task.Run(ServeAsync);
+    }
+
+    public string BaseUri { get; }
+
+    /// <summary>The requests received since the last call, in arrival order, and forgets them.</summary>
+    public List<string> TakeRequests()
+    {
+        var taken = new List<string>();
+
+        while (_requests.TryDequeue(out var request)) taken.Add(request);
+
+        return taken;
+    }
+
+    public void Dispose()
+    {
+        _listener.Stop();
+        _listener.Close();
+    }
+
+    private async Task ServeAsync()
+    {
+        while (_listener.IsListening)
+        {
+            HttpListenerContext context;
+
+            try
+            {
+                context = await _listener.GetContextAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException)
+            {
+                return;
+            }
+
+            Answer(context);
+        }
+    }
+
+    private void Answer(HttpListenerContext context)
+    {
+        _requests.Enqueue($"{context.Request.HttpMethod} {context.Request.RawUrl} auth={context.Request.Headers["Authorization"]}");
+
+        var found = context.Request.Url!.AbsolutePath.EndsWith("/index.yaml", StringComparison.Ordinal);
+        var body = Encoding.UTF8.GetBytes(found ? IndexYaml : "not found");
+
+        context.Response.StatusCode = found ? 200 : 404;
+        context.Response.OutputStream.Write(body);
+        context.Response.Close();
+    }
+
+    private static int FreePort()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+
+        probe.Start();
+
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+
+        probe.Stop();
+
+        return port;
+    }
+}
