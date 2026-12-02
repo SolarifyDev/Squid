@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Authorization;
 
 [RequiresPermission(Permission.TeamEdit)]
+[MessageSummary("Assign a user role to a team, optionally limited to projects and environments.")]
+[ChangeRisk(ChangeRisk.High)]
 public class AssignRoleToTeamCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Team)]

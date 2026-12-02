@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ProjectGroup;
 
 [RequiresPermission(Permission.ProjectDelete)]
+[MessageSummary("Delete project groups from the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteProjectGroupsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

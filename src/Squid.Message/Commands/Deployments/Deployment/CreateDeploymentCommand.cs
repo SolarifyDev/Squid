@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Deployment;
 
 [RequiresPermission(Permission.DeploymentCreate)]
+[MessageSummary("Deploy a release to an environment.")]
+[ChangeRisk(ChangeRisk.High)]
 public class CreateDeploymentCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

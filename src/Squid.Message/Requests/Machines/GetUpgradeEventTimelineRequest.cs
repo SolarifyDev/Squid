@@ -30,6 +30,7 @@ namespace Squid.Message.Requests.Machines;
 /// </para>
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
+[MessageSummary("Get the event timeline of a machine's latest agent upgrade.")]
 public class GetUpgradeEventTimelineRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

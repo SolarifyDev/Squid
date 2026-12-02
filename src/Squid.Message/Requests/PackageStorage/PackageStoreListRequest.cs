@@ -8,6 +8,7 @@ namespace Squid.Message.Requests.PackageStorage;
 /// <summary>One page of the package stores, ordered by name. Secret values are never returned, only whether each is stored.</summary>
 [RequiresPermission(Permission.AdministerSystem)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("List the package stores.")]
 public class PackageStoreListRequest : PagedRequest, IRequest
 {
 }

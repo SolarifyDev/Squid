@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Account;
 
 [RequiresPermission(Permission.AccountDelete)]
+[MessageSummary("Delete deployment accounts from the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteDeploymentAccountsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

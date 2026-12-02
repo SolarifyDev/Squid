@@ -1,7 +1,11 @@
 using Squid.Message.Response;
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
 
 namespace Squid.Message.Commands.Account;
 
+[MessageSummary("Create an API key for the signed-in user.")]
+[ChangeRisk(ChangeRisk.High)]
 public class CreateApiKeyCommand : ICommand, IApiKeyLifetime
 {
     public string Description { get; set; }

@@ -5,6 +5,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Process;
 
 [RequiresPermission(Permission.ProcessView)]
+[MessageSummary("List the packages a project's deployment process uses.")]
 public class GetPackageReferencesRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

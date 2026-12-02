@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedEdit)]
+[MessageSummary("Update a package feed.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateExternalFeedCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.ExternalFeed)]

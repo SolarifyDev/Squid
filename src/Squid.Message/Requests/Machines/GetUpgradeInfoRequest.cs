@@ -16,6 +16,7 @@ namespace Squid.Message.Requests.Machines;
 /// minutes with in-flight dedupe, so 50 rows collapse to 1 HTTP round-trip).</para>
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
+[MessageSummary("Check whether a machine's agent can be upgraded.")]
 public class GetUpgradeInfoRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

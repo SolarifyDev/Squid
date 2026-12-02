@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.Machine;
 
 /// <summary>Replaces machine policy <see cref="Id"/> with <see cref="MachinePolicy"/>; an id in it is ignored, so the URL names the policy edited.</summary>
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Replace a machine policy.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateMachinePolicyCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.MachinePolicy)]

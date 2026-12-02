@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Process.Step;
 
 [RequiresPermission(Permission.ProcessEdit)]
+[MessageSummary("Update a step of a deployment process.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateDeploymentStepCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

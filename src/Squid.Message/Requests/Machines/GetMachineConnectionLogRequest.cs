@@ -25,6 +25,7 @@ namespace Squid.Message.Requests.Machines;
 /// URI.</para>
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
+[MessageSummary("Get a machine's connection log.")]
 public class GetMachineConnectionLogRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

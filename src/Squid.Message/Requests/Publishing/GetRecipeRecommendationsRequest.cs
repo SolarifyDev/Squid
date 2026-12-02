@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Publishing;
 
 [RequiresPermission(Permission.FeedView)]
 [SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("Suggest deployment recipes for a package version.")]
 public class GetRecipeRecommendationsRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Spaces;
 
 [RequiresPermission(Permission.SpaceView)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Get the managers of a space.")]
 public class GetSpaceManagersRequest : IRequest
 {
     public int SpaceId { get; set; }

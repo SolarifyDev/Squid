@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedEdit)]
+[MessageSummary("Delete package feeds from the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteExternalFeedsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

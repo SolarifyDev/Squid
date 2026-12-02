@@ -13,6 +13,7 @@ using Microsoft.OpenApi.Models;
 using Shouldly;
 using Squid.Api.OpenApi;
 using Squid.Api.Routing;
+using Squid.Core.Services.Messaging;
 using Squid.E2ETests.Infrastructure;
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
@@ -231,6 +232,25 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     }
 
     [Fact]
+    public async Task Operations_CarryTheirMessagesSummary_AndCommandsTheirRiskTier()
+    {
+        var document = await ReadAsync(OpenApiDocuments.Full);
+
+        foreach (var endpoint in _fixture.ControllerEndpoints())
+        {
+            var operation = OperationOf(document, endpoint);
+            var message = MessageOf(endpoint);
+            var risk = message == null ? null : MessageMetadata.RiskOf(message);
+
+            operation.Summary.ShouldBe(message == null ? null : MessageMetadata.SummaryOf(message), KeyOf(endpoint));
+            StringExtension(operation, MessageFilter.RiskExtension).ShouldBe(risk?.ToString(), KeyOf(endpoint));
+
+            if (message != null) operation.Summary.ShouldNotBeNullOrWhiteSpace(KeyOf(endpoint));
+            if (message != null) (risk != null).ShouldBe(typeof(ICommand).IsAssignableFrom(message), KeyOf(endpoint));
+        }
+    }
+
+    [Fact]
     public async Task PagedOperations_AreMarked_AndTheirTakeCarriesTheDefaultAndMaximum()
     {
         var document = await ReadAsync(OpenApiDocuments.Full);
@@ -286,9 +306,11 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     // Budget = fixed overhead + operations × allowance, so migrating routes never needs an edit here while bloat per operation still fails.
     // Measured when introduced: v1 461,661 bytes / 200 operations (2,288 per operation beyond the overhead), v2 29,859 bytes / 11 operations
     // (2,351). The allowances leave about 14% (v1) and 28% (v2, few operations yet) headroom; doubling every operation's size overshoots both.
+    // Message summaries and x-squid-risk add about 66 bytes per operation: v1 2,188 → 2,254, v2 2,974 → 3,041 (184 operations), past the
+    // v2 allowance of 3,000; v2 is raised to 3,300 (about 8% headroom), v1 keeps 2,600.
     [Theory]
     [InlineData(OpenApiDocuments.Full, 2_600)]
-    [InlineData(OpenApiDocuments.Canonical, 3_000)]
+    [InlineData(OpenApiDocuments.Canonical, 3_300)]
     public async Task Document_StaysWithinItsSizeBudget(string documentName, int allowancePerOperation)
     {
         var json = await OpenApiHttp.ReadDocumentJsonAsync(_fixture, documentName);
@@ -352,7 +374,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         var operations = Operations(document).Select(o => o.Operation).ToList();
         var schemas = document.Components.Schemas.Values.Concat(operations.SelectMany(o => o.Parameters).Select(p => p.Schema)).Where(s => s != null).SelectMany(SchemaTree);
 
-        return operations.SelectMany(o => new[] { o.Summary, o.Description }.Concat(o.Parameters.Select(p => p.Description)).Concat(o.RequestBody == null ? [] : [o.RequestBody.Description])).Concat(schemas.Select(s => s.Description));
+        return operations.SelectMany(o => new[] { o.Description }.Concat(o.Parameters.Select(p => p.Description)).Concat(o.RequestBody == null ? [] : [o.RequestBody.Description])).Concat(schemas.Select(s => s.Description));
     }
 
     private static IEnumerable<OpenApiSchema> SchemaTree(OpenApiSchema schema) => new[] { schema }.Concat(schema.Properties.Values.Where(p => p.Reference == null).SelectMany(SchemaTree));

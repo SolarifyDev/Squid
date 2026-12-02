@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Project;
 
 [RequiresPermission(Permission.ProjectView)]
+[MessageSummary("Get a project's recent releases and their deployments per environment.")]
 public class GetProjectProgressionRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

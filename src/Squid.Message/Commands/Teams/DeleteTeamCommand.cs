@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Teams;
 
 [RequiresPermission(Permission.TeamDelete)]
+[MessageSummary("Delete a team.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteTeamCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Team)]

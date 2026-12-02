@@ -1,4 +1,6 @@
 using Squid.Message.Response;
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
 
 namespace Squid.Message.Commands.Machine;
 
@@ -8,6 +10,8 @@ namespace Squid.Message.Commands.Machine;
 /// via a controller — runs cross-space under the internal service identity, so it
 /// carries no permission attribute or space scope.
 /// </summary>
+[MessageSummary("Delete unavailable machines as their machine policies require.")]
+[ChangeRisk(ChangeRisk.High)]
 public class EnforceMachineCleanupCommand : ICommand
 {
 }

@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Create or update a machine policy.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class SaveMachinePolicyCommand : ICommand, ISpaceScoped
 {
     public MachinePolicyDto MachinePolicy { get; set; }

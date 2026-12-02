@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Authorization;
 
 [RequiresPermission(Permission.TeamEdit)]
+[MessageSummary("Remove a user role from a team.")]
+[ChangeRisk(ChangeRisk.High)]
 public class RemoveRoleFromTeamCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Team)]

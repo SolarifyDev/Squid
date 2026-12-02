@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.Deployments.LifeCycle;
 
 [RequiresPermission(Permission.LifecycleCreate)]
 [SpaceLevelResource("lifecycles are shared by projects across the space")]
+[MessageSummary("Create a lifecycle in the current space.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class CreateLifeCycleCommand : ICommand, ISpaceScoped
 {
     public CreateOrUpdateLifeCycleModel LifecyclePhase { get; set; }

@@ -11,6 +11,7 @@ namespace Squid.Message.Requests.Teams;
 /// </summary>
 [RequiresPermission(Permission.TeamView)]
 [SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
+[MessageSummary("List the teams of a space.")]
 public class ListTeamsRequest : PagedRequest, IRequest
 {
     public int SpaceId { get; set; }

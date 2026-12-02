@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Certificate;
 
 [RequiresPermission(Permission.AccountEdit)]
+[MessageSummary("Replace the data of a certificate with a new certificate.")]
+[ChangeRisk(ChangeRisk.High)]
 public class ReplaceCertificateCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

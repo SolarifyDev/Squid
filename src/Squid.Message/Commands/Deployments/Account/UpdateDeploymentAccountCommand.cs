@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Account;
 
 [RequiresPermission(Permission.AccountEdit)]
+[MessageSummary("Update a deployment account and its credentials.")]
+[ChangeRisk(ChangeRisk.High)]
 public class UpdateDeploymentAccountCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.DeploymentAccount)]

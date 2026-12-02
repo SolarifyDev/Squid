@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.PackageStorage;
 
 [RequiresPermission(Permission.AdministerSystem)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Create a package store for built-in feed packages.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class CreatePackageStoreCommand : ICommand
 {
     public string Name { get; set; }
@@ -27,6 +29,8 @@ public class CreatePackageStoreResponse : SquidResponse<PackageStoreDto>
 /// <summary>The kind of a store never changes: its saved settings only mean something to that kind.</summary>
 [RequiresPermission(Permission.AdministerSystem)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Update a package store's settings.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdatePackageStoreCommand : ICommand
 {
     public int Id { get; set; }
@@ -46,6 +50,8 @@ public class UpdatePackageStoreResponse : SquidResponse<PackageStoreDto>
 /// <summary>The default store cannot be deleted: make another store the default first.</summary>
 [RequiresPermission(Permission.AdministerSystem)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Delete a package store that is not the default.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeletePackageStoreCommand : ICommand
 {
     public int Id { get; set; }
@@ -57,6 +63,8 @@ public class DeletePackageStoreResponse : SquidResponse
 
 [RequiresPermission(Permission.AdministerSystem)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Make a package store the default for new packages.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class SetDefaultPackageStoreCommand : ICommand
 {
     public int Id { get; set; }
@@ -69,6 +77,8 @@ public class SetDefaultPackageStoreResponse : SquidResponse<PackageStoreDto>
 /// <summary>Writes, reads back and removes a probe file in the store, and records the outcome on it.</summary>
 [RequiresPermission(Permission.AdministerSystem)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Test that a saved package store can be written and read.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class TestPackageStoreCommand : ICommand
 {
     public int Id { get; set; }
@@ -84,6 +94,8 @@ public class TestPackageStoreResponse : SquidResponse<PackageBlobStoreTestResult
 /// </summary>
 [RequiresPermission(Permission.AdministerSystem)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Test unsaved package store settings.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class TestPackageStoreSettingsCommand : ICommand
 {
     public string Kind { get; set; }

@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Release;
 
 [RequiresPermission(Permission.ReleaseView)]
+[MessageSummary("List the releases of a project.")]
 public class GetReleasesRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

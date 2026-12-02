@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Process;
 
 [RequiresPermission(Permission.ProcessEdit)]
+[MessageSummary("Delete a deployment process.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteDeploymentProcessCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

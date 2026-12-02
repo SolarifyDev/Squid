@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Squid.Core.Services.Messaging;
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
@@ -14,6 +15,10 @@ public sealed record OperationMessage(Type Type, bool Derived)
     public const string HandlerSource = "handler";
 
     public string Source => Derived ? HandlerSource : BoundSource;
+
+    public string Summary => MessageMetadata.SummaryOf(Type);
+
+    public ChangeRisk? Risk => MessageMetadata.RiskOf(Type);
 
     public IReadOnlyList<Permission> RequiredPermissions => Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Select(a => a.Permission).Distinct().ToList();
 

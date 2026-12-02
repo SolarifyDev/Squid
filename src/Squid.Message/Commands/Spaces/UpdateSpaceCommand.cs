@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.Spaces;
 
 [RequiresPermission(Permission.SpaceEdit)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Update a space and its managers.")]
+[ChangeRisk(ChangeRisk.High)]
 public class UpdateSpaceCommand : ICommand
 {
     public int Id { get; set; }

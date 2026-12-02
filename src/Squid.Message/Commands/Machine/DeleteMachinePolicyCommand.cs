@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineDelete)]
+[MessageSummary("Delete a machine policy.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteMachinePolicyCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

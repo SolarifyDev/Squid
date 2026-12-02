@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Variable;
 
 [RequiresPermission(Permission.VariableEdit)]
+[MessageSummary("Create a variable set for a project or a library.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class CreateVariableSetCommand : ICommand, ISpaceScoped
 {
     public string Name { get; set; }

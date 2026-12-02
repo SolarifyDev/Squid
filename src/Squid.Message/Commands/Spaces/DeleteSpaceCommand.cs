@@ -6,6 +6,8 @@ namespace Squid.Message.Commands.Spaces;
 
 [RequiresPermission(Permission.SpaceDelete)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Delete a space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteSpaceCommand : ICommand
 {
     public int Id { get; set; }

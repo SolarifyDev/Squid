@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.OctopusImport;
 
 [RequiresPermission(Permission.ProjectCreate)]
 [SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes")]
+[MessageSummary("Import a validated Octopus import session into the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class ConfirmOctopusImportCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

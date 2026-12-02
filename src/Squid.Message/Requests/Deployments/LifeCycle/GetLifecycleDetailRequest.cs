@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Deployments.LifeCycle;
 
 /// <summary>One lifecycle of the request space with its phases; a lifecycle of another space, or none, is not found.</summary>
 [RequiresPermission(Permission.LifecycleView)]
+[MessageSummary("Get a lifecycle of the current space with its phases.")]
 public class GetLifecycleDetailRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Interruption;
 
 [RequiresPermission(Permission.InterruptionView)]
+[MessageSummary("List the pending interruptions of a task.")]
 public class GetPendingInterruptionsRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

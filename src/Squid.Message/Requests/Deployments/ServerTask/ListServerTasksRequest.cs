@@ -10,6 +10,7 @@ namespace Squid.Message.Requests.Deployments.ServerTask;
 /// task message it is not bound to a space: <see cref="ProjectId"/> 0 lists the tasks that belong to no project (health checks, upgrades).
 /// </summary>
 [RequiresPermission(Permission.TaskView)]
+[MessageSummary("List the tasks of a project.")]
 public class ListServerTasksRequest : PagedRequest, IRequest
 {
     [ResourceScope(ResourceKind.Project)]

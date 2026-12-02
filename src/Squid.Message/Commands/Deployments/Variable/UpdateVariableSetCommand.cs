@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Variable;
 
 [RequiresPermission(Permission.VariableEdit)]
+[MessageSummary("Update a variable set and its variables.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateVariableSetCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.VariableSet)]

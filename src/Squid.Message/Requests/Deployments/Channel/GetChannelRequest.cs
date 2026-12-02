@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Deployments.Channel;
 
 /// <summary>One channel of the request space; a channel of another space, or none, is not found.</summary>
 [RequiresPermission(Permission.ChannelView)]
+[MessageSummary("Get a channel of the current space.")]
 public class GetChannelRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

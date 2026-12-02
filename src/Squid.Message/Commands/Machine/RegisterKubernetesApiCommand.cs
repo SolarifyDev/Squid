@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
+[MessageSummary("Register a Kubernetes API target.")]
+[ChangeRisk(ChangeRisk.High)]
 public class RegisterKubernetesApiCommand : ICommand, ISpaceScoped, IMachinePolicyScoped, IKubernetesApiConnectionSettings
 {
     [ResourceScopeExempt("the registration service refuses a policy of another space than the machine's; with none named the machine gets its space's default policy")]

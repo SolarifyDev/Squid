@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Machines;
 
 [RequiresPermission(Permission.MachineView)]
+[MessageSummary("Get a machine policy.")]
 public class GetMachinePolicyRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

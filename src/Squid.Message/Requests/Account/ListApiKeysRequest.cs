@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Account;
 /// <summary>One page of every key in the system that is not revoked, newest first, optionally filtered.</summary>
 [SpaceLevelResource("API keys belong to a user account, which lives outside every space; no project, environment or project group scope applies")]
 [RequiresPermission(Permission.UserView)]
+[MessageSummary("List every API key that is not revoked.")]
 public class ListApiKeysRequest : PagedRequest, IRequest
 {
     public const int DefaultExpiringWithinDays = 14;

@@ -20,6 +20,8 @@ namespace Squid.Message.Commands.SystemAdmin;
 /// </summary>
 [RequiresPermission(Permission.AdministerSystem)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Disable the shared bootstrap API key so the next install script gets a new one.")]
+[ChangeRisk(ChangeRisk.High)]
 public class RotateBootstrapApiKeyCommand : ICommand
 {
     /// <summary>

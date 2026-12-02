@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Channel;
 
 [RequiresPermission(Permission.ChannelCreate)]
+[MessageSummary("Create a channel in a project.")]
+[ChangeRisk(ChangeRisk.Low)]
 public class CreateChannelCommand : ICommand, ISpaceScoped
 {
     public CreateOrUpdateChannelModel Channel { get; set; }
