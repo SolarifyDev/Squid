@@ -65,7 +65,6 @@ public class MessageScopeGuardTests
         "GetExternalFeedRequest",
         "GetExternalFeedsRequest",
         "GetLatestKubernetesAgentVersionRequest",
-        "GetLifecycleDetailRequest",
         "GetLifecycleRequest",
         "GetMachinePoliciesRequest",
         "GetMachinePolicyRequest",
