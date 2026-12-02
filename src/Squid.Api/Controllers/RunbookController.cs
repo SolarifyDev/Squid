@@ -119,6 +119,18 @@ public class RunbookController : ControllerBase
             : Accepted(response);
     }
 
+    [HttpGet("runs/list/{id:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunsResponse))]
+    public async Task<IActionResult> ListRunsAsync(
+        int id, [FromQuery] GetRunbookRunsRequest request, CancellationToken cancellationToken)
+    {
+        request.Id = id;
+        var response = await _mediator.RequestAsync<GetRunbookRunsRequest, GetRunbookRunsResponse>(
+            request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("runs/{runId:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunResponse))]
     public async Task<IActionResult> GetRunStatusAsync(int runId, CancellationToken cancellationToken)

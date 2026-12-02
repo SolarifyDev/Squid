@@ -3,6 +3,9 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Message.Models.Deployments.Runbook;
+using Squid.Message.Requests.Deployments.Runbook;
+using EnvironmentEntity = Squid.Core.Persistence.Entities.Deployments.Environment;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.Core.Services.Deployments.Runbooks;
@@ -25,6 +28,9 @@ public interface IRunbookRunDataProvider : IScopedDependency
     Task<RunbookRun> GetByServerTaskIdAsync(
         int serverTaskId,
         CancellationToken cancellationToken = default);
+
+    Task<GetRunbookRunsResponseData> GetHistoryAsync(
+        Runbook runbook, HashSet<int> allowedEnvironmentIds, int pageIndex, int pageSize, CancellationToken ct);
 
     /// <summary>
     /// Claims a queued Runbook task exactly once. A zero-row update means another
@@ -64,6 +70,54 @@ public sealed class RunbookRunDataProvider(
         repository.QueryNoTracking<RunbookRun>(run => run.ServerTaskId == serverTaskId)
             .Include(run => run.Task)
             .SingleOrDefaultAsync(cancellationToken);
+
+    public async Task<GetRunbookRunsResponseData> GetHistoryAsync(
+        Runbook runbook, HashSet<int> allowedEnvironmentIds, int pageIndex, int pageSize, CancellationToken ct)
+    {
+        var query = HistoryQuery(runbook);
+        if (allowedEnvironmentIds != null)
+            query = query.Where(run => allowedEnvironmentIds.Contains(run.EnvironmentId));
+
+        var count = await query.CountAsync(ct).ConfigureAwait(false);
+        var offset = (long)(pageIndex - 1) * pageSize;
+        if (offset >= count)
+            return new GetRunbookRunsResponseData { Count = count };
+
+        var runs = from run in query.OrderByDescending(run => run.CreatedDate).ThenByDescending(run => run.Id)
+                       .Skip((int)offset).Take(pageSize)
+                   join snapshot in repository.QueryNoTracking<RunbookSnapshot>() on run.SnapshotId equals snapshot.Id
+                   join environment in repository.QueryNoTracking<EnvironmentEntity>(env => env.SpaceId == runbook.SpaceId)
+                       on run.EnvironmentId equals environment.Id into environments
+                   from environment in environments.DefaultIfEmpty()
+                   orderby run.CreatedDate descending, run.Id descending
+                   select new RunbookRunStatusDto
+                   {
+                       Id = run.Id,
+                       RunbookId = run.RunbookId,
+                       SnapshotId = run.SnapshotId,
+                       SnapshotVersion = snapshot.Version,
+                       TaskId = run.ServerTaskId,
+                       ProjectId = run.ProjectId,
+                       SpaceId = run.SpaceId,
+                       EnvironmentId = run.EnvironmentId,
+                       EnvironmentName = environment.Name,
+                       InitiatedBy = run.InitiatedBy,
+                       CreatedDate = run.CreatedDate,
+                       State = run.Task.State,
+                       StartTime = run.Task.StartTime,
+                       CompletedTime = run.Task.CompletedTime,
+                       ErrorMessage = run.Task.ErrorMessage
+                   };
+
+        return new GetRunbookRunsResponseData { Count = count, Runs = await runs.ToListAsync(ct).ConfigureAwait(false) };
+    }
+
+    private IQueryable<RunbookRun> HistoryQuery(Runbook runbook) =>
+        repository.QueryNoTracking<RunbookRun>(run =>
+            run.RunbookId == runbook.Id && run.ProjectId == runbook.ProjectId && run.SpaceId == runbook.SpaceId
+            && run.Task.ServerTaskType == RunbookTaskTypes.Runbook
+            && run.Task.ProjectId == run.ProjectId && run.Task.SpaceId == run.SpaceId
+            && run.Task.EnvironmentId == run.EnvironmentId);
 
     public async Task<bool> TryClaimAsync(int serverTaskId, CancellationToken cancellationToken = default)
     {

@@ -97,7 +97,7 @@ public class GlobalExceptionFilterTests
         var context = Execute(exception);
 
         AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
-        var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
+        var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunbookValidationResponse>();
         response.ValidationCode.ShouldBe("runbook.name_conflict");
         response.ValidationField.ShouldBe("name");
     }
@@ -213,7 +213,7 @@ public class GlobalExceptionFilterTests
     [Fact]
     public void ValidationFields_SerializedAlongsideErrorKind()
     {
-        var json = System.Text.Json.JsonSerializer.Serialize(new SquidResponse
+        var json = System.Text.Json.JsonSerializer.Serialize(new RunbookValidationResponse
         {
             ValidationCode = "runbook.name_conflict",
             ValidationField = "name",
@@ -254,7 +254,7 @@ public class GlobalExceptionFilterTests
         context.ExceptionHandled.ShouldBeTrue();
         var result = context.Result.ShouldBeOfType<OkObjectResult>();
         result.StatusCode.ShouldBe(StatusCodes.Status200OK);
-        var response = result.Value.ShouldBeOfType<SquidResponse>();
+        var response = result.Value.ShouldBeAssignableTo<SquidResponse>();
         response.Code.ShouldBe(expectedCode);
         response.Msg.ShouldBe(expectedMessage);
     }

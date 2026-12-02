@@ -26,6 +26,10 @@ public static class ApiDescriptionExtensions
     /// <summary>The Mediator messages the action binds from the request (body, query or route); empty when the action builds its message itself.</summary>
     public static IReadOnlyList<Type> BoundMessageTypes(this ApiDescription description) => description.ActionDescriptor.Parameters.Select(p => p.ParameterType).Where(t => typeof(IMessage).IsAssignableFrom(t)).Distinct().ToList();
 
-    /// <summary>The type the action declares for its 200 response; null when it declares none or an empty body.</summary>
-    public static Type OkResponseType(this ApiDescription description) => description.SupportedResponseTypes.FirstOrDefault(r => r.StatusCode == StatusCodes.Status200OK)?.Type is { } type && type != typeof(void) ? type : null;
+    /// <summary>The type of the first declared success response that carries a body, in status code order.</summary>
+    public static Type SuccessResponseType(this ApiDescription description) => description.SupportedResponseTypes
+        .Where(r => r.StatusCode is >= 200 and < 300 && r.Type != null && r.Type != typeof(void))
+        .OrderBy(r => r.StatusCode)
+        .Select(r => r.Type)
+        .FirstOrDefault();
 }

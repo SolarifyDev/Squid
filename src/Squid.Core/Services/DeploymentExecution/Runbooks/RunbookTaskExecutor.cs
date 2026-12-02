@@ -1,7 +1,6 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Transport;
-using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
@@ -74,14 +73,14 @@ public sealed class RunbookTaskExecutor(
             var sequence = 0L;
             foreach (var pair in actions)
             {
-                var targets = machines
-                    .Where(machine => IsEligibleTarget(machine, run, pair.Step, pair.Action))
+                var targets = RunbookTargetEligibility
+                    .FindTargets(machines, run.SpaceId, run.EnvironmentId, pair.Step, pair.Action)
                     .OrderBy(machine => machine.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(machine => machine.Id)
                     .ToList();
 
                 if (targets.Count == 0)
-                    throw new InvalidOperationException($"No eligible Tentacle Listening target was found for action '{pair.Action.Name}'.");
+                    throw new InvalidOperationException($"No eligible Tentacle target was found for action '{pair.Action.Name}'.");
 
                 foreach (var machine in targets)
                 {
@@ -134,8 +133,8 @@ public sealed class RunbookTaskExecutor(
     {
         var style = CommunicationStyleParser.Parse(machine.Endpoint);
         var transport = transportRegistry.Resolve(style);
-        if (transport == null || style != CommunicationStyle.TentacleListening)
-            throw new InvalidOperationException($"Machine '{machine.Name}' does not use Tentacle Listening transport.");
+        if (transport == null)
+            throw new InvalidOperationException($"The '{style}' transport for machine '{machine.Name}' is unavailable.");
 
         var endpoint = await endpointContextBuilder
             .BuildAsync(machine, transport.Variables, cancellationToken)
@@ -181,33 +180,5 @@ public sealed class RunbookTaskExecutor(
 
         await serverTaskService.AddLogsAsync(taskId, entries, cancellationToken).ConfigureAwait(false);
         return sequence;
-    }
-
-    private static bool IsEligibleTarget(
-        Machine machine,
-        RunbookRun run,
-        DeploymentStepSnapshotDataDto step,
-        DeploymentActionSnapshotDataDto action)
-    {
-        if (machine.IsDisabled || machine.SpaceId != run.SpaceId)
-            return false;
-        if (CommunicationStyleParser.Parse(machine.Endpoint) != CommunicationStyle.TentacleListening
-            || EndpointJsonHelper.ParseTentacleListeningEndpoint(machine.Endpoint) == null)
-            return false;
-
-        var environments = DeploymentTargetFinder.ParseIds(machine.EnvironmentIds);
-        if (!environments.Contains(run.EnvironmentId))
-            return false;
-        if (action.ExcludedEnvironments.Contains(run.EnvironmentId)
-            || (action.Environments.Count > 0 && !action.Environments.Contains(run.EnvironmentId)))
-            return false;
-
-        var stepRoles = DeploymentTargetFinder.ParseCsvRoles(
-            step.Properties.GetValueOrDefault(SpecialVariables.Step.TargetRoles));
-        var actionRoles = action.MachineRoles.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var machineRoles = DeploymentTargetFinder.ParseRoles(machine.Roles);
-
-        return (stepRoles.Count == 0 || machineRoles.Overlaps(stepRoles))
-            && (actionRoles.Count == 0 || machineRoles.Overlaps(actionRoles));
     }
 }
