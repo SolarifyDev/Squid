@@ -1,10 +1,9 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
-using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
-using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.Environments;
@@ -15,6 +14,7 @@ using Squid.Core.Services.Machines;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Deployments.Environment;
 using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Models.Deployments.Snapshots;
@@ -51,6 +51,8 @@ public interface IRunbookService : IScopedDependency
     Task<GetRunbooksResponseData> GetRunbooksAsync(
         GetRunbooksRequest request,
         CancellationToken cancellationToken = default);
+
+    Task<GetRunbookRunsResponseData> GetRunsAsync(GetRunbookRunsRequest request, CancellationToken cancellationToken = default);
 
     Task<GetRunbookEligibleEnvironmentsResponseData> GetEligibleEnvironmentsAsync(
         GetRunbookEligibleEnvironmentsRequest request,
@@ -297,6 +299,36 @@ public class RunbookService(
         };
     }
 
+    public async Task<GetRunbookRunsResponseData> GetRunsAsync(
+        GetRunbookRunsRequest request, CancellationToken cancellationToken = default)
+    {
+        var spaceId = request.SpaceId
+            ?? throw new RunbookValidationException(
+                "runbook.space_required", nameof(request.SpaceId), "Runbook space is required.");
+        var project = await ResolveProjectAsync(request.ProjectId, spaceId, cancellationToken).ConfigureAwait(false);
+        await EnsurePermissionAsync(project, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
+        var runbook = await GetOwnedRunbookAsync(request.Id, project.Id, spaceId, cancellationToken).ConfigureAwait(false);
+
+        HashSet<int> allowedEnvironments = null;
+        if (!currentUser.IsInternal)
+        {
+            var grants = await authorizationService.GetScopeGrantsAsync(new ResourceScopeRequest
+            {
+                UserId = currentUser.Id.Value,
+                Permission = Permission.RunbookView,
+                SpaceId = spaceId
+            }, cancellationToken).ConfigureAwait(false);
+            var projectScope = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
+            var projectGrants = grants.Where(grant => ResourceScopeRules.Allows(grant, projectScope)).ToList();
+            if (projectGrants.All(ResourceScopeRules.IsEnvironmentRestricted))
+                allowedEnvironments = projectGrants.SelectMany(grant => grant.EnvironmentIds).ToHashSet();
+        }
+
+        var (pageIndex, pageSize) = RunbookInputNormalizer.NormalizePaging(request.PageIndex, request.PageSize);
+        return await runbookRunDataProvider.GetHistoryAsync(runbook, allowedEnvironments, pageIndex, pageSize, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task<GetRunbookEligibleEnvironmentsResponseData> GetEligibleEnvironmentsAsync(
         GetRunbookEligibleEnvironmentsRequest request,
         CancellationToken cancellationToken = default)
@@ -516,46 +548,9 @@ public class RunbookService(
                 .Select(action => (Step: step, Action: action)))
             .ToList();
 
-        return actions.Count > 0 && actions.All(pair =>
-            IsActionInEnvironment(pair.Action, environment.Id)
-            && HasEligibleTarget(pair.Step, pair.Action, environment, machines));
-    }
-
-    private static bool IsActionInEnvironment(
-        DeploymentActionSnapshotDataDto action,
-        int environmentId)
-    {
-        if (action.ExcludedEnvironments.Contains(environmentId))
-            return false;
-
-        return action.Environments.Count == 0 || action.Environments.Contains(environmentId);
-    }
-
-    private static bool HasEligibleTarget(
-        DeploymentStepSnapshotDataDto step,
-        DeploymentActionSnapshotDataDto action,
-        Persistence.Entities.Deployments.Environment environment,
-        List<Persistence.Entities.Deployments.Machine> machines)
-    {
-        var requiredRoles = action.MachineRoles.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var stepRoles = DeploymentTargetFinder.ParseCsvRoles(
-            step.Properties.GetValueOrDefault(SpecialVariables.Step.TargetRoles)
-            ?? step.Properties.GetValueOrDefault("TargetRoles"));
-
-        return machines.Any(machine =>
-            machine.SpaceId == environment.SpaceId
-            && !machine.IsDisabled
-            && DeploymentTargetFinder.ParseIds(machine.EnvironmentIds).Contains(environment.Id)
-            && CommunicationStyleParser.Parse(machine.Endpoint) == CommunicationStyle.TentacleListening
-            && EndpointJsonHelper.ParseTentacleListeningEndpoint(machine.Endpoint) != null
-            && MatchesRoles(machine, stepRoles, requiredRoles));
-    }
-
-    private static bool MatchesRoles(Machine machine, HashSet<string> stepRoles, HashSet<string> actionRoles)
-    {
-        var machineRoles = DeploymentTargetFinder.ParseRoles(machine.Roles);
-        return (stepRoles.Count == 0 || machineRoles.Overlaps(stepRoles))
-            && (actionRoles.Count == 0 || machineRoles.Overlaps(actionRoles));
+        return actions.Count > 0 && actions.All(pair => RunbookTargetEligibility
+            .FindTargets(machines, environment.SpaceId, environment.Id, pair.Step, pair.Action)
+            .Any());
     }
 
     private static EnvironmentDto ToEnvironmentDto(Persistence.Entities.Deployments.Environment environment) =>

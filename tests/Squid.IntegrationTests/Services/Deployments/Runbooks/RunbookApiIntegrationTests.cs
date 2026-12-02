@@ -9,6 +9,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Identity;
@@ -401,6 +402,7 @@ public class RunbookApiIntegrationTests : TestBase
 
         var eligibleEnvironmentId = 0;
         var scopedOutEnvironmentId = 0;
+        var incompletePollingEnvironmentId = 0;
         await Run<SquidDbContext>(async db =>
         {
             var eligibleEnvironment = new Squid.Core.Persistence.Entities.Deployments.Environment
@@ -424,11 +426,19 @@ public class RunbookApiIntegrationTests : TestBase
                 Slug = "runbook-foreign-space",
                 SortOrder = 3
             };
+            var incompletePollingEnvironment = new Squid.Core.Persistence.Entities.Deployments.Environment
+            {
+                SpaceId = fixture.Project.SpaceId,
+                Name = "Runbook incomplete polling",
+                Slug = "runbook-incomplete-polling",
+                SortOrder = 4
+            };
             db.Set<Squid.Core.Persistence.Entities.Deployments.Environment>().AddRange(
-                eligibleEnvironment, scopedOutEnvironment, foreignEnvironment);
+                eligibleEnvironment, scopedOutEnvironment, foreignEnvironment, incompletePollingEnvironment);
             await db.SaveChangesAsync();
             eligibleEnvironmentId = eligibleEnvironment.Id;
             scopedOutEnvironmentId = scopedOutEnvironment.Id;
+            incompletePollingEnvironmentId = incompletePollingEnvironment.Id;
 
             db.Set<Machine>().AddRange(
                 MachineForEnvironment("eligible", fixture.Project.SpaceId, eligibleEnvironment.Id,
@@ -440,7 +450,9 @@ public class RunbookApiIntegrationTests : TestBase
                 MachineForEnvironment("foreign-space", fixture.Project.SpaceId + 1, eligibleEnvironment.Id,
                     "{\"CommunicationStyle\":\"TentacleListening\",\"Uri\":\"https://127.0.0.1:10936/\",\"Thumbprint\":\"1122\"}"),
                 MachineForEnvironment("unsupported-transport", fixture.Project.SpaceId, eligibleEnvironment.Id,
-                    "{\"CommunicationStyle\":\"TentaclePolling\",\"SubscriptionId\":\"polling\",\"Thumbprint\":\"3344\"}"));
+                    "{\"CommunicationStyle\":\"KubernetesApi\"}"),
+                MachineForEnvironment("incomplete-polling", fixture.Project.SpaceId, incompletePollingEnvironment.Id,
+                    "{\"CommunicationStyle\":\"TentaclePolling\",\"Thumbprint\":\"3344\"}"));
 
             var step = new DeploymentStep
             {
@@ -465,11 +477,9 @@ public class RunbookApiIntegrationTests : TestBase
             };
             db.Set<DeploymentAction>().Add(action);
             await db.SaveChangesAsync();
-            db.Set<ActionEnvironment>().Add(new ActionEnvironment
-            {
-                ActionId = action.Id,
-                EnvironmentId = eligibleEnvironment.Id
-            });
+            db.Set<ActionEnvironment>().AddRange(
+                new ActionEnvironment { ActionId = action.Id, EnvironmentId = eligibleEnvironment.Id },
+                new ActionEnvironment { ActionId = action.Id, EnvironmentId = incompletePollingEnvironment.Id });
             db.Set<DeploymentActionProperty>().AddRange(
                 new DeploymentActionProperty
                 {
@@ -512,6 +522,17 @@ public class RunbookApiIntegrationTests : TestBase
             CurrentUser(RunnerUserId));
         eligible.Data.Environments.Select(environment => environment.Id)
             .ShouldBe([eligibleEnvironmentId]);
+
+        var ineligible = await Should.ThrowAsync<RunbookValidationException>(() =>
+            Run<IRunbookService, RunbookRunDto>(service =>
+                service.RunAsync(new RunRunbookCommand
+                {
+                    Id = runbook.Id,
+                    ProjectId = fixture.Project.Id,
+                    SpaceId = fixture.Project.SpaceId,
+                    EnvironmentId = incompletePollingEnvironmentId
+                }), CurrentUser(RunnerUserId)));
+        ineligible.Code.ShouldBe("runbook.environment_ineligible");
 
         await AssignPermissionsAsync(EnvironmentRestrictedRunnerUserId, fixture.Project, scopedOutEnvironmentId,
             Permission.RunbookRun);
@@ -779,6 +800,67 @@ public class RunbookApiIntegrationTests : TestBase
             var denied = await Should.ThrowAsync<PermissionDeniedException>(request);
             denied.Permission.ShouldBe(Permission.RunbookView);
         }
+    }
+
+    [Fact]
+    public async Task RunHistory_UsesRunbookOwnershipAndFiltersBeforePaging()
+    {
+        var fixture = await SeedProjectAsync();
+        var original = await SeedRunAsync(fixture.Project, TaskState.Success);
+        var otherRunbook = await Run<IRunbookService, RunbookDto>(service => service.CreateRunbookAsync(new CreateRunbookCommand
+        {
+            Runbook = new CreateRunbookModel
+            {
+                ProjectId = fixture.Project.Id, SpaceId = fixture.Project.SpaceId, Name = "Other runbook"
+            }
+        }));
+        RunbookRun newer = null;
+        await Run<IRepository, IUnitOfWork, SquidDbContext>(async (repository, unitOfWork, db) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var environment = await builder.CreateEnvironmentAsync("Restricted history environment");
+            var task = await builder.CreateServerTaskAsync(TaskState.Failed);
+            task.ServerTaskType = RunbookTaskTypes.Runbook;
+            task.ProjectId = original.ProjectId;
+            task.SpaceId = original.SpaceId;
+            task.EnvironmentId = environment.Id;
+            newer = new RunbookRun
+            {
+                RunbookId = original.RunbookId,
+                SnapshotId = original.SnapshotId,
+                ProjectId = original.ProjectId,
+                SpaceId = original.SpaceId,
+                EnvironmentId = environment.Id,
+                InitiatedBy = RunnerUserId,
+                CreatedDate = original.CreatedDate.AddMinutes(1),
+                Task = task
+            };
+            db.Add(newer);
+            await db.SaveChangesAsync();
+        });
+
+        await AssignPermissionsAsync(ViewerUserId, fixture.Project, original.EnvironmentId, Permission.RunbookView);
+        await AssignPermissionsAsync(RunnerUserId, fixture.Project, Permission.RunbookView);
+
+        GetRunbookRunsRequest Page(int runbookId, int pageIndex) => new()
+        {
+            Id = runbookId, ProjectId = original.ProjectId, SpaceId = original.SpaceId, PageIndex = pageIndex, PageSize = 1
+        };
+        Task<GetRunbookRunsResponse> Read(int userId, GetRunbookRunsRequest request) =>
+            Run<IMediator, GetRunbookRunsResponse>(mediator =>
+                mediator.RequestAsync<GetRunbookRunsRequest, GetRunbookRunsResponse>(request), CurrentUser(userId));
+
+        var restricted = (await Read(ViewerUserId, Page(original.RunbookId, 1))).Data;
+        restricted.Count.ShouldBe(1);
+        restricted.Runs.Single().Id.ShouldBe(original.Id);
+        restricted.Runs.Single().EnvironmentName.ShouldBe("Execution environment");
+        restricted.Runs.Single().SnapshotVersion.ShouldBe(1);
+
+        var first = (await Read(RunnerUserId, Page(original.RunbookId, 1))).Data;
+        first.Count.ShouldBe(2);
+        first.Runs.Single().Id.ShouldBe(newer.Id);
+        (await Read(RunnerUserId, Page(original.RunbookId, 2))).Data.Runs.Single().Id.ShouldBe(original.Id);
+        (await Read(RunnerUserId, Page(otherRunbook.Id, 1))).Data.Count.ShouldBe(0);
     }
 
     [Fact]
