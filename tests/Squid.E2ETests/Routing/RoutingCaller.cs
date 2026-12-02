@@ -33,20 +33,23 @@ public sealed record RoutingAnswer(HttpStatusCode Status, string Raw, JsonNode B
 /// <summary>A user that calls the hosted API with its JWT or its API key, in a space sent as <c>X-Space-Id</c>.</summary>
 public sealed record RoutingCaller(string Jwt, string ApiKey)
 {
-    public async Task<RoutingAnswer> SendAsync(HttpClient client, Credential credential, HttpMethod method, string path, object body = null, int? spaceId = 1)
+    public Task<RoutingAnswer> SendAsync(HttpClient client, Credential credential, HttpMethod method, string path, object body = null, int? spaceId = 1) => SendContentAsync(client, credential, method, path, ToJson(body), spaceId);
+
+    /// <summary>Sends <paramref name="content"/> as it is, e.g. a package file pushed as the raw body.</summary>
+    public async Task<RoutingAnswer> SendContentAsync(HttpClient client, Credential credential, HttpMethod method, string path, HttpContent content, int? spaceId = 1)
     {
-        using var request = new HttpRequestMessage(method, path);
+        using var request = new HttpRequestMessage(method, path) { Content = content };
 
         if (credential == Credential.Jwt) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Jwt);
         else request.Headers.Add("X-API-KEY", ApiKey);
 
         if (spaceId != null) request.Headers.Add("X-Space-Id", spaceId.ToString());
 
-        if (body != null) request.Content = new StringContent(body as string ?? JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
-
         using var response = await client.SendAsync(request).ConfigureAwait(false);
         var raw = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
 
         return new RoutingAnswer(response.StatusCode, raw, string.IsNullOrEmpty(raw) ? null : JsonNode.Parse(raw), response.Headers);
     }
+
+    private static HttpContent ToJson(object body) => body == null ? null : new StringContent(body as string ?? JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 }

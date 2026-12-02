@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.PackageStorage;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Packages.Storage;
 
@@ -9,6 +10,9 @@ namespace Squid.Core.Services.Packages.Storage;
 public interface IPackageStoreDataProvider : IScopedDependency
 {
     Task<List<PackageStore>> GetAllAsync(CancellationToken ct);
+
+    /// <summary>One page of the stores ordered by name (then id), with how many there are whatever the page.</summary>
+    Task<PagedResult<PackageStore>> GetPageAsync(int skip, int take, CancellationToken ct);
 
     Task<PackageStore> GetByIdAsync(int id, CancellationToken ct);
 
