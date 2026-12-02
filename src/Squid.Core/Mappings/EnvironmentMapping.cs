@@ -13,6 +13,8 @@ public class EnvironmentMapping : Profile
 
         CreateMap<CreateEnvironmentCommand, Environment>();
 
-        CreateMap<UpdateEnvironmentCommand, Environment>();
+        // An environment stays in the space it was created in, whatever space the update names.
+        CreateMap<UpdateEnvironmentCommand, Environment>()
+            .ForMember(dest => dest.SpaceId, opt => opt.Ignore());
     }
 }

@@ -5,7 +5,6 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedView)]
-[SpaceLevelResource("feeds and packages are space-level infrastructure")]
 public class GetPackageNotesRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
@@ -14,6 +13,7 @@ public class GetPackageNotesRequest : IRequest, ISpaceScoped
 
 public record PackageNotesQuery
 {
+    [ResourceScope(ResourceKind.ExternalFeed)]
     public int FeedId { get; init; }
     public string PackageId { get; init; }
     public string Version { get; init; }

@@ -83,7 +83,6 @@ public class VariableService : IVariableService
         variableSet.Description = command.Description;
         variableSet.OwnerId = command.OwnerId;
         variableSet.OwnerType = command.OwnerType;
-        variableSet.SpaceId = command.SpaceId;
         variableSet.Version++;
 
         await KeepStoredValuesOfMaskedSecretsAsync(variableSet.Id, command.Variables, cancellationToken).ConfigureAwait(false);

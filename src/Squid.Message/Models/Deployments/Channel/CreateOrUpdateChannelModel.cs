@@ -9,6 +9,7 @@ public class CreateOrUpdateChannelModel
     public string Description { get; set; }
     [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
+    [ResourceScope(ResourceKind.Lifecycle)]
     public int? LifecycleId { get; set; }
     public int SpaceId { get; set; }
     public string Slug { get; set; }

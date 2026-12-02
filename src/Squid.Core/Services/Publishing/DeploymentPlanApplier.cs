@@ -62,7 +62,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     {
         if (_ctx.Project == null) return;
 
-        scopeGuard.Ensure([new ResourceScopeTarget(_ctx.Project.Id, _ctx.Project.ProjectGroupId, _ctx.Application.EnvironmentId)]);
+        scopeGuard.Ensure(_ctx.Project.SpaceId, [new ResourceScopeTarget(_ctx.Project.Id, _ctx.Project.ProjectGroupId, _ctx.Application.EnvironmentId)]);
     }
 
     private async Task EnsureProjectAsync(CancellationToken ct)

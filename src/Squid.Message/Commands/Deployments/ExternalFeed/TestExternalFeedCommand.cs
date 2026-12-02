@@ -5,10 +5,10 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedView)]
-[SpaceLevelResource("feeds and packages are space-level infrastructure")]
 public class TestExternalFeedCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.ExternalFeed)]
     public int Id { get; set; }
 }
 

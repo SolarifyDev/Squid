@@ -23,6 +23,7 @@ public class ExternalFeedMapping : Profile
         CreateMap<UpdateExternalFeedCommand, ExternalFeed>()
             .ForMember(x => x.PackageAcquisitionLocationOptions, x => x.MapFrom(y => string.Join(',', y.PackageAcquisitionLocationOptions ?? new List<string>())))
             .ForMember(x => x.Password, x => x.MapFrom(y => y.PasswordNewValue))
+            .ForMember(x => x.SpaceId, x => x.Ignore())
             .ForMember(x => x.Properties, x => x.MapFrom(y => ExternalFeedProperties.Serialize(y.Properties)));
     }
 }

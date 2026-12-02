@@ -13,4 +13,7 @@ public interface IResourceScopeResolver : IScopedDependency
     ResourceKind Kind { get; }
 
     Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct);
+
+    /// <summary>Every resource found, each with its own space and placements, read in the same single query; missing ids are left out.</summary>
+    Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct);
 }

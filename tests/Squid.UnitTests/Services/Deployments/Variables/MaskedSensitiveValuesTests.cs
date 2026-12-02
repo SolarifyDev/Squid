@@ -136,7 +136,8 @@ public class MaskedSensitiveValuesTests
         var settlement = new Mock<IVariableSetSavedHook>();
         var service = new VariableService(MapperFor(), dataProvider.Object, scopes.Object, new Mock<ILibraryVariableSetDataProvider>().Object, new VariableSecretCollaborators(new SensitiveVariableHandler(), savedHooks: [settlement.Object]));
         var command = Command(Secret("Db.Password", "k1", "3"));
-        command.SpaceId = 5;
+        command.SpaceId = 9;
+        dataProvider.Setup(p => p.GetVariableSetByIdAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync(new VariableSet { Id = SetId, OwnerType = VariableSetOwnerType.Project, SpaceId = 5 });
 
         await service.UpdateVariableSetAsync(command, CancellationToken.None);
 
