@@ -103,7 +103,6 @@ public class MessageScopeGuardTests
         "ListUserApiKeysRequest",
         "PackageStoreListRequest",
         "PackageStoreProviderListRequest",
-        "PackageVersionRuleListRequest",
         "PreviewBuiltInRepositoryRetentionRequest",
         "ProbeOctopusServerCommand",
         "PushBuiltInPackageCommand",
