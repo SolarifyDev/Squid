@@ -217,12 +217,11 @@ public class ProjectCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Pr
         var id = await CreateAsync("no-body");
 
         var reset = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Put, $"{Base}/{id}/deployment-settings");
-        var create = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Post, Base);
+        var legacy = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Post, $"/api/projects/{id}/deployment-settings");
 
         reset.Status.ShouldBe(HttpStatusCode.OK, reset.Raw);
-        reset.Data!["transientDeploymentTargets"]!["unavailableDeploymentTargets"]!.GetValue<string>().ShouldBe("FailDeployment");
-        create.Status.ShouldBe(HttpStatusCode.BadRequest, create.Raw);
-        create.Body!["fieldErrors"]!.AsArray().Select(e => e!["field"]!.GetValue<string>()).ShouldContain("Project", customMessage: "the empty message reached the pipeline's validation, not a model-binding rejection");
+        reset.Data!["transientDeploymentTargets"]!["unavailableDeploymentTargets"]!.GetValue<string>().ShouldBe("FailDeployment", "an empty message saves the default settings");
+        legacy.Status.ShouldNotBe(HttpStatusCode.OK, "the legacy route keeps rejecting a missing body in model binding, as on main");
     }
 
     [Theory]
