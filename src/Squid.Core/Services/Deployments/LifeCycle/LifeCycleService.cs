@@ -1,5 +1,7 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.LifeCycle.Exceptions;
+using Squid.Core.Services.Spaces;
+using Squid.Message.Enums;
 using Squid.Message.Commands.Deployments.LifeCycle;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Events.Deployments.LifeCycle;
@@ -29,13 +31,15 @@ public interface ILifeCycleService : IScopedDependency
     Task<int> InsertPhaseAsync(int lifecycleId, LifecyclePhaseModel phase, int sortOrder, CancellationToken cancellationToken);
 }
 
-public class LifeCycleService(IMapper mapper, ILifeCycleDataProvider lifeCycleDataProvider)
+public class LifeCycleService(IMapper mapper, ILifeCycleDataProvider lifeCycleDataProvider, ISpaceReferenceValidator spaceReferences)
     : ILifeCycleService
 {
     public async Task<LifeCycleCreateEvent> CreateLifeCycleAsync(CreateLifeCycleCommand command, CancellationToken cancellationToken)
     {
         var lifecycle = mapper.Map<Lifecycle>(command.LifecyclePhase.Lifecycle);
         var phases = mapper.Map<List<LifecyclePhase>>(command.LifecyclePhase.Phases);
+
+        await EnsureEnvironmentsInSpaceAsync(lifecycle.SpaceId, command.LifecyclePhase.Phases, [], cancellationToken).ConfigureAwait(false);
 
         await lifeCycleDataProvider.AddLifecycleAsync(lifecycle, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -57,11 +61,14 @@ public class LifeCycleService(IMapper mapper, ILifeCycleDataProvider lifeCycleDa
     {
         var lifecycle = await lifeCycleDataProvider.GetLifecycleByIdAsync(command.Id, cancellationToken).ConfigureAwait(false) ?? throw LifecycleNotFoundException.OnUpdate(command.Id);
 
+        var existingPhases = await lifeCycleDataProvider.GetPhasesByLifecycleIdAsync(lifecycle.Id, cancellationToken).ConfigureAwait(false);
+        var storedEnvironmentIds = await StoredEnvironmentIdsAsync(existingPhases, cancellationToken).ConfigureAwait(false);
+
+        await EnsureEnvironmentsInSpaceAsync(lifecycle.SpaceId, command.LifecyclePhase.Phases, storedEnvironmentIds, cancellationToken).ConfigureAwait(false);
+
         mapper.Map(command.LifecyclePhase.Lifecycle, lifecycle);
 
         await lifeCycleDataProvider.UpdateLifecycleAsync(lifecycle, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        var existingPhases = await lifeCycleDataProvider.GetPhasesByLifecycleIdAsync(lifecycle.Id, cancellationToken).ConfigureAwait(false);
 
         foreach (var phase in existingPhases)
         {
@@ -87,6 +94,8 @@ public class LifeCycleService(IMapper mapper, ILifeCycleDataProvider lifeCycleDa
 
     public async Task<int> InsertPhaseAsync(int lifecycleId, LifecyclePhaseModel phase, int sortOrder, CancellationToken cancellationToken)
     {
+        await EnsurePhaseEnvironmentsInSpaceAsync(lifecycleId, phase, cancellationToken).ConfigureAwait(false);
+
         var entity = mapper.Map<LifecyclePhase>(phase);
 
         entity.LifecycleId = lifecycleId;
@@ -98,6 +107,29 @@ public class LifeCycleService(IMapper mapper, ILifeCycleDataProvider lifeCycleDa
 
         return entity.Id;
     }
+
+    private async Task EnsurePhaseEnvironmentsInSpaceAsync(int lifecycleId, LifecyclePhaseModel phase, CancellationToken cancellationToken)
+    {
+        var lifecycle = await lifeCycleDataProvider.GetLifecycleByIdAsync(lifecycleId, cancellationToken).ConfigureAwait(false) ?? throw new LifecycleNotFoundException(lifecycleId);
+        var existingPhases = await lifeCycleDataProvider.GetPhasesByLifecycleIdAsync(lifecycleId, cancellationToken).ConfigureAwait(false);
+        var storedEnvironmentIds = await StoredEnvironmentIdsAsync(existingPhases, cancellationToken).ConfigureAwait(false);
+
+        await EnsureEnvironmentsInSpaceAsync(lifecycle.SpaceId, [phase], storedEnvironmentIds, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The environments the lifecycle's phases already target: a write keeps them as they are and is checked only for the ones it adds.
+    private async Task<List<int>> StoredEnvironmentIdsAsync(List<LifecyclePhase> phases, CancellationToken cancellationToken)
+    {
+        if (phases.Count == 0) return [];
+
+        var phaseEnvironments = await lifeCycleDataProvider.GetPhaseEnvironmentsByPhaseIdsAsync(phases.Select(p => p.Id).ToList(), cancellationToken).ConfigureAwait(false);
+
+        return phaseEnvironments.Select(pe => pe.EnvironmentId).ToList();
+    }
+
+    private Task EnsureEnvironmentsInSpaceAsync(int spaceId, List<LifecyclePhaseModel> phaseModels, List<int> storedEnvironmentIds, CancellationToken cancellationToken) => spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Environment, TargetEnvironmentIds(phaseModels), storedEnvironmentIds, cancellationToken);
+
+    private static IEnumerable<int> TargetEnvironmentIds(List<LifecyclePhaseModel> phaseModels) => (phaseModels ?? []).SelectMany(p => (p.AutomaticDeploymentTargetIds ?? []).Concat(p.OptionalDeploymentTargetIds ?? []));
 
     public async Task<LifeCycleDeletedEvent> DeleteLifeCyclesAsync(DeleteLifeCyclesCommand command, CancellationToken cancellationToken)
     {

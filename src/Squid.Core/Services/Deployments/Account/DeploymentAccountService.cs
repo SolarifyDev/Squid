@@ -4,6 +4,7 @@ using Squid.Message.Commands.Deployments.Account;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Usage;
+using Squid.Core.Services.Spaces;
 using Squid.Message.Enums;
 using Squid.Message.Json;
 using Squid.Message.Models.Deployments.Account;
@@ -23,11 +24,13 @@ public interface IDeploymentAccountService : IScopedDependency
     Task<GetDeploymentAccountResponse> GetAccountAsync(GetDeploymentAccountRequest request, CancellationToken cancellationToken);
 }
 
-public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvider, IDocumentChangeAnnotator annotator = null, IResourceUsageFinder usageFinder = null) : IDeploymentAccountService
+public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvider, ISpaceReferenceValidator spaceReferences, IDocumentChangeAnnotator annotator = null, IResourceUsageFinder usageFinder = null) : IDeploymentAccountService
 {
     public async Task<CreateDeploymentAccountResponseData> CreateAsync(CreateDeploymentAccountCommand command, CancellationToken cancellationToken)
     {
         var credentials = DeploymentAccountCredentialsConverter.Deserialize(command.AccountType, command.Credentials);
+
+        await spaceReferences.EnsureInSpaceAsync(command.SpaceId, ResourceKind.Environment, command.EnvironmentIds, [], cancellationToken).ConfigureAwait(false);
 
         var entity = new DeploymentAccount
         {
@@ -53,6 +56,8 @@ public class DeploymentAccountService(IDeploymentAccountDataProvider dataProvide
     {
         var entity = await LoadAccountAsync(command.Id, cancellationToken).ConfigureAwait(false);
         var before = AccountState.Of(entity);
+
+        await spaceReferences.EnsureInSpaceAsync(entity.SpaceId, ResourceKind.Environment, command.EnvironmentIds, DeserializeEnvironmentIds(entity.EnvironmentIds), cancellationToken).ConfigureAwait(false);
 
         var after = ApplyEdit(before, command);
 

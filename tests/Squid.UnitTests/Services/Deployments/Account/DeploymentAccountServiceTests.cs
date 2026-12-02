@@ -3,6 +3,8 @@ using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.Events;
+using Squid.Core.Services.Spaces;
+using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Message.Commands.Deployments.Account;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
@@ -14,11 +16,12 @@ public class DeploymentAccountServiceTests
 {
     private readonly Mock<IDeploymentAccountDataProvider> _dataProvider = new();
     private readonly Mock<IDocumentChangeAnnotator> _annotator = new();
+    private readonly Mock<ISpaceReferenceValidator> _spaceReferences = new();
     private readonly DeploymentAccountService _sut;
 
     public DeploymentAccountServiceTests()
     {
-        _sut = new DeploymentAccountService(_dataProvider.Object, _annotator.Object);
+        _sut = new DeploymentAccountService(_dataProvider.Object, _spaceReferences.Object, _annotator.Object);
     }
 
     private DeploymentAccount GivenStored(AccountType type, object credentials, string name = "Acc", string environmentIds = null)
@@ -35,6 +38,50 @@ public class DeploymentAccountServiceTests
         var invocation = _annotator.Invocations.ShouldHaveSingleItem();
 
         return (IReadOnlyList<DocumentFieldChange>)invocation.Arguments[1];
+    }
+
+    // ========================================================================
+    // Same-space environment references
+    // ========================================================================
+
+    [Fact]
+    public async Task Create_ChecksEveryEnvironmentInTheCommandSpace()
+    {
+        var command = new CreateDeploymentAccountCommand { SpaceId = 3, Name = "A", AccountType = AccountType.Token, EnvironmentIds = [5, 6] };
+
+        await _sut.CreateAsync(command, CancellationToken.None);
+
+        _spaceReferences.Verify(v => v.EnsureInSpaceAsync(3, ResourceKind.Environment, command.EnvironmentIds, It.Is<IEnumerable<int>>(stored => !stored.Any()), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(new[] { 8, 10 })]
+    [InlineData(null)]   // no list keeps the stored one: nothing is added
+    public async Task Update_ChecksAgainstTheStoredSpace_KeepingTheStoredEnvironments(int[] environmentIds)
+    {
+        var stored = GivenStored(AccountType.Token, new TokenCredentials { Token = "t" }, environmentIds: "[8,9]");
+        stored.SpaceId = 3;
+        var command = new UpdateDeploymentAccountCommand { Id = 1, SpaceId = 99, EnvironmentIds = environmentIds?.ToList() };
+
+        await _sut.UpdateAsync(command, CancellationToken.None);
+
+        _spaceReferences.Verify(v => v.EnsureInSpaceAsync(3, ResourceKind.Environment, command.EnvironmentIds, It.Is<IEnumerable<int>>(ids => ids.SequenceEqual(new[] { 8, 9 })), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefusedEnvironments_WriteNothing(bool isCreate)
+    {
+        GivenStored(AccountType.Token, new TokenCredentials { Token = "t" });
+        _spaceReferences.Setup(v => v.EnsureInSpaceAsync(It.IsAny<int>(), It.IsAny<ResourceKind>(), It.IsAny<IEnumerable<int>>(), It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new ReferencesOutsideSpaceException(1, ResourceKind.Environment, [20]));
+
+        Func<Task> write = isCreate ? () => _sut.CreateAsync(new CreateDeploymentAccountCommand { SpaceId = 1, Name = "A", AccountType = AccountType.Token, EnvironmentIds = [20] }, CancellationToken.None) : () => _sut.UpdateAsync(new UpdateDeploymentAccountCommand { Id = 1, SpaceId = 1, EnvironmentIds = [20] }, CancellationToken.None);
+
+        await Should.ThrowAsync<ReferencesOutsideSpaceException>(write);
+
+        _dataProvider.Verify(p => p.AddAccountAsync(It.IsAny<DeploymentAccount>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        _dataProvider.Verify(p => p.UpdateAccountAsync(It.IsAny<DeploymentAccount>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ========================================================================
@@ -362,7 +409,7 @@ public class DeploymentAccountServiceTests
     public async Task Delete_AccountStillUsed_IsRefused_AndNothingIsDeleted()
     {
         var finder = new Mock<Squid.Core.Services.Deployments.Usage.IResourceUsageFinder>();
-        var sut = new DeploymentAccountService(_dataProvider.Object, usageFinder: finder.Object);
+        var sut = new DeploymentAccountService(_dataProvider.Object, _spaceReferences.Object, usageFinder: finder.Object);
         var usage = new Squid.Message.Models.Deployments.Usage.ResourceUsage { ResourceId = 1, UsedByKind = "deployment target", UsedById = 9, UsedByName = "k8s" };
 
         _dataProvider.Setup(p => p.GetAccountsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<DeploymentAccount> { new() { Id = 1, Name = "a" }, new() { Id = 2, Name = "b" } });
@@ -378,7 +425,7 @@ public class DeploymentAccountServiceTests
     public async Task Delete_AccountNotUsed_IsDeleted()
     {
         var finder = new Mock<Squid.Core.Services.Deployments.Usage.IResourceUsageFinder>();
-        var sut = new DeploymentAccountService(_dataProvider.Object, usageFinder: finder.Object);
+        var sut = new DeploymentAccountService(_dataProvider.Object, _spaceReferences.Object, usageFinder: finder.Object);
 
         _dataProvider.Setup(p => p.GetAccountsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<DeploymentAccount> { new() { Id = 1 } });
         finder.Setup(f => f.FindAccountUsagesAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<Squid.Message.Models.Deployments.Usage.ResourceUsage>());
