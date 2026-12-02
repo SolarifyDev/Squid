@@ -107,10 +107,21 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         // Named environments only become ids here: a scoped caller may register a machine only into environments in their scope.
         _scopeGuard?.Ensure(spaceId, environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
 
-        // Named environments only become ids here: a scoped caller may register a machine only into environments in their scope.
-        _scopeGuard?.Ensure(environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
-
         return JsonSerializer.Serialize(environments.Select(e => e.Id).ToList());
+    }
+
+    // Agents register again on every start. When a named environment is not found (renamed, deleted, or in another space than the one the agent
+    // names), keep what the machine has rather than silently leaving it in fewer environments, where deployments stop finding it.
+    private static string ReRegisteredEnvironmentIds(Machine existing, string environmentNames, string resolvedEnvironmentIds)
+    {
+        var requested = (environmentNames ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var found = JsonSerializer.Deserialize<List<int>>(resolvedEnvironmentIds).Count;
+
+        if (found >= requested) return resolvedEnvironmentIds;
+
+        Log.Warning("Machine {MachineName} re-registered naming environments {EnvironmentNames}, {Found} of {Requested} found in its space; keeping its environments {EnvironmentIds}", existing.Name, environmentNames, found, requested, existing.EnvironmentIds);
+
+        return existing.EnvironmentIds;
     }
 
     private static string SerializeRolesFromCsv(string csvRoles)
