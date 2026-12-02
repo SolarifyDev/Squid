@@ -37,8 +37,8 @@ public class BuiltInPackageLegacyResponsesPinnedE2ETests : IClassFixture<ApiHost
         await PackageFiles.UseSeededStoreAtAsync(_fixture, StoreRoot);
 
         var environmentId = await PackageFiles.SeedPublishTargetAsync(_fixture, "web");
-        var owner = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
-        var viewer = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.ProjectViewer, 1);
+        var owner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
+        var viewer = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, [], 1);
 
         await PackagePins.AssertAsync(_fixture.Client, owner.Jwt, 1, OwnerScript(environmentId));
         await PackagePins.AssertAsync(_fixture.Client, viewer.Jwt, 1, ViewerScript());

@@ -26,8 +26,8 @@ public class ExternalFeedLegacyResponsesPinnedE2ETests : IClassFixture<ApiHostE2
     [Fact]
     public async Task LegacyRoutes_AnswerExactlyWhatMainAnswered()
     {
-        var owner = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
-        var viewer = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.ProjectViewer, 1);
+        var owner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
+        var viewer = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, [], 1);
 
         await LegacyResponsePins.AssertAsync(_fixture.Client, owner.Jwt, 1, OwnerScript());
         await LegacyResponsePins.AssertAsync(_fixture.Client, viewer.Jwt, 1, ViewerScript());

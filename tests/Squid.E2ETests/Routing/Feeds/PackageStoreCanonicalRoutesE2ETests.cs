@@ -22,8 +22,8 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     private readonly ApiHostE2EFixture<PackageStoreCanonicalRoutesE2ETests> _fixture;
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-e2e-canonical-stores-{Guid.NewGuid():N}");
 
-    private PackageCaller _administrator;
-    private PackageCaller _spaceOwner;
+    private RoutingCaller _administrator;
+    private RoutingCaller _spaceOwner;
 
     public PackageStoreCanonicalRoutesE2ETests(ApiHostE2EFixture<PackageStoreCanonicalRoutesE2ETests> fixture)
     {
@@ -33,7 +33,7 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     public async Task InitializeAsync()
     {
         _administrator = await PackageCallers.AdministratorAsync(_fixture);
-        _spaceOwner = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
+        _spaceOwner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -44,9 +44,9 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task Create_Answers201_WithALocationThatReadsTheStore(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task Create_Answers201_WithALocationThatReadsTheStore(Credential credential)
     {
         var created = await _administrator.SendAsync(_fixture.Client, credential, HttpMethod.Post, Base, Store("created"));
         var id = created.Data!["id"]!.GetValue<int>();
@@ -61,26 +61,26 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt, "GET", "")]
-    [InlineData(PackageCredential.ApiKey, "GET", "")]
-    [InlineData(PackageCredential.Jwt, "PUT", "")]
-    [InlineData(PackageCredential.ApiKey, "PUT", "")]
-    [InlineData(PackageCredential.Jwt, "DELETE", "")]
-    [InlineData(PackageCredential.ApiKey, "DELETE", "")]
-    [InlineData(PackageCredential.Jwt, "POST", "/default")]
-    [InlineData(PackageCredential.Jwt, "POST", "/connection-tests")]
-    public async Task MissingStore_IsNotFound(PackageCredential credential, string method, string suffix)
+    [InlineData(Credential.Jwt, "GET", "")]
+    [InlineData(Credential.ApiKey, "GET", "")]
+    [InlineData(Credential.Jwt, "PUT", "")]
+    [InlineData(Credential.ApiKey, "PUT", "")]
+    [InlineData(Credential.Jwt, "DELETE", "")]
+    [InlineData(Credential.ApiKey, "DELETE", "")]
+    [InlineData(Credential.Jwt, "POST", "/default")]
+    [InlineData(Credential.Jwt, "POST", "/connection-tests")]
+    public async Task MissingStore_IsNotFound(Credential credential, string method, string suffix)
     {
-        var answer = await _administrator.SendAsync(_fixture.Client, credential, new HttpMethod(method), $"{Base}/{Missing}{suffix}", method is "PUT" or "POST" ? new { name = "missing" } : null);
+        var answer = await _administrator.SendAsync(_fixture.Client, credential, new HttpMethod(method), $"{Base}/{Missing}{suffix}", method == "PUT" ? new { name = "missing" } : null);
 
         answer.Status.ShouldBe(HttpStatusCode.NotFound, answer.Raw);
         answer.Code.ShouldBe(404);
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task UpdateDefaultAndDelete_TheRouteIdWins_OverBodyAndQueryIds(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task UpdateDefaultAndDelete_TheRouteIdWins_OverBodyAndQueryIds(Credential credential)
     {
         var target = await CreateAsync("target");
         var bystander = await CreateAsync("bystander");
@@ -95,7 +95,9 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
         defaulted.Data!["id"]!.GetValue<int>().ShouldBe(target);
         defaulted.Data!["isDefault"]!.GetValue<bool>().ShouldBeTrue();
 
-        await _administrator.SendAsync(_fixture.Client, credential, HttpMethod.Post, $"{Base}/{PackageFiles.SeededStoreId}/default", "{}");
+        var restored = await _administrator.SendAsync(_fixture.Client, credential, HttpMethod.Post, $"{Base}/{PackageFiles.SeededStoreId}/default");
+
+        restored.Status.ShouldBe(HttpStatusCode.OK, $"a POST whose input is all in the route needs no body: {restored.Raw}");
 
         var deleted = await _administrator.SendAsync(_fixture.Client, credential, HttpMethod.Delete, $"{Base}/{target}?id={bystander}");
 
@@ -108,10 +110,10 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     public async Task DeletingTheDefaultStore_AndReusingAName_AreConflicts()
     {
         var store = await CreateAsync("taken");
-        var name = (await _administrator.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Get, $"{Base}/{store}")).Data!["name"]!.GetValue<string>();
+        var name = (await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{store}")).Data!["name"]!.GetValue<string>();
 
-        var deleteDefault = await _administrator.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Delete, $"{Base}/{PackageFiles.SeededStoreId}");
-        var duplicate = await _administrator.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, Base, new { name, kind = "FileSystem", properties = new { Root = _root } });
+        var deleteDefault = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Delete, $"{Base}/{PackageFiles.SeededStoreId}");
+        var duplicate = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, new { name, kind = "FileSystem", properties = new { Root = _root } });
 
         deleteDefault.Status.ShouldBe(HttpStatusCode.Conflict, deleteDefault.Raw);
         duplicate.Status.ShouldBe(HttpStatusCode.Conflict, duplicate.Raw);
@@ -120,15 +122,15 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     [Fact]
     public async Task UnknownKind_IsABadRequest()
     {
-        var answer = await _administrator.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, Base, new { name = "unknown", kind = "Nope" });
+        var answer = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, new { name = "unknown", kind = "Nope" });
 
         answer.Status.ShouldBe(HttpStatusCode.BadRequest, answer.Raw);
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task ListsAndProviders_PageWhatTheLegacyListsShow(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task ListsAndProviders_PageWhatTheLegacyListsShow(Credential credential)
     {
         await CreateAsync("listed");
 
@@ -151,10 +153,10 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
         var store = await CreateAsync("tested");
         var settings = new { kind = "FileSystem", properties = new { Root = Path.Combine(_root, "unsaved") } };
 
-        var legacySaved = await _administrator.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, "/api/package-stores/test", new { id = store });
-        var saved = await _administrator.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, $"{Base}/{store}/connection-tests", "{}");
-        var legacyUnsaved = await _administrator.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, "/api/package-stores/test-settings", settings);
-        var unsaved = await _administrator.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, $"{Base}/connection-tests", settings);
+        var legacySaved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/package-stores/test", new { id = store });
+        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/{store}/connection-tests");
+        var legacyUnsaved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/package-stores/test-settings", settings);
+        var unsaved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/connection-tests", settings);
 
         saved.Status.ShouldBe(HttpStatusCode.OK, saved.Raw);
         saved.Raw.ShouldBe(legacySaved.Raw);
@@ -163,9 +165,9 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task WithoutAdministerSystem_LegacyAnswersHttp200_CanonicalAnswers403_WithTheSameEnvelope(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task WithoutAdministerSystem_LegacyAnswersHttp200_CanonicalAnswers403_WithTheSameEnvelope(Credential credential)
     {
         var legacy = await _spaceOwner.SendAsync(_fixture.Client, credential, HttpMethod.Get, "/api/package-stores/list");
         var canonical = await _spaceOwner.SendAsync(_fixture.Client, credential, HttpMethod.Get, Base);
@@ -188,7 +190,7 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     [InlineData("POST", "/api/package-stores/test-settings", "/api/v2/package-stores/connection-tests")]
     public async Task EveryLegacyRoute_AdvertisesDeprecationAndItsSuccessor(string method, string path, string successor)
     {
-        var answer = await _spaceOwner.SendAsync(_fixture.Client, PackageCredential.Jwt, new HttpMethod(method), path, method == "POST" ? "{}" : null);
+        var answer = await _spaceOwner.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(method), path, method == "POST" ? "{}" : null);
 
         answer.Status.ShouldBe(HttpStatusCode.OK);
         answer.Header("Deprecation").ShouldBe("@1796169600");
@@ -197,5 +199,5 @@ public class PackageStoreCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
 
     private object Store(string name) => new { name = $"{name}-{Guid.NewGuid():N}"[..30], kind = "FileSystem", properties = new { Root = Path.Combine(_root, name) } };
 
-    private async Task<int> CreateAsync(string name) => (await _administrator.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, Base, Store(name))).Data!["id"]!.GetValue<int>();
+    private async Task<int> CreateAsync(string name) => (await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, Store(name))).Data!["id"]!.GetValue<int>();
 }

@@ -1,6 +1,8 @@
+using Squid.Core.Services.Common.Exceptions;
+
 namespace Squid.Core.Services.Packages.BuiltIn.Exceptions;
 
-public sealed class PackageVersionAlreadyExistsException : InvalidOperationException
+public sealed class PackageVersionAlreadyExistsException : InvalidOperationException, IResourceConflictException
 {
     public PackageVersionAlreadyExistsException(string packageId, string version) : base($"Version {version} of package '{packageId}' already exists in the built-in feed; push it again with replace=true to overwrite it, or choose another version")
     {

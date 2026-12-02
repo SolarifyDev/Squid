@@ -24,8 +24,8 @@ public class PackageVersionRuleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2
 
     private readonly ApiHostE2EFixture<PackageVersionRuleCanonicalRoutesE2ETests> _fixture;
 
-    private PackageCaller _owner;
-    private PackageCaller _viewer;
+    private RoutingCaller _owner;
+    private RoutingCaller _viewer;
 
     public PackageVersionRuleCanonicalRoutesE2ETests(ApiHostE2EFixture<PackageVersionRuleCanonicalRoutesE2ETests> fixture)
     {
@@ -34,16 +34,16 @@ public class PackageVersionRuleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2
 
     public async Task InitializeAsync()
     {
-        _owner = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
-        _viewer = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.ProjectViewer, 1);
+        _owner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
+        _viewer = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, [], 1);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task SetThenRead_ThePackageIdInThePathRoundTrips_AndTheRouteFeedWins(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task SetThenRead_ThePackageIdInThePathRoundTrips_AndTheRouteFeedWins(Credential credential)
     {
         var packageId = $"Acme.Web-{Guid.NewGuid():N}";
 
@@ -61,9 +61,9 @@ public class PackageVersionRuleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task List_PagesTheSameRulesTheLegacyListShows(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task List_PagesTheSameRulesTheLegacyListShows(Credential credential)
     {
         foreach (var name in new[] { "Zeta.App", "Alpha.App", "Mid.App" }) await SetAsync(name);
 
@@ -83,7 +83,7 @@ public class PackageVersionRuleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2
     [InlineData("POST", "")]
     public async Task MissingFeed_IsNotFound(string method, string suffix)
     {
-        var answer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, new HttpMethod(method), $"/api/v2/external-feeds/{Missing}/package-version-rules{suffix}", method == "POST" ? new { packageId = "Acme.Web", versionTemplate = "1.0.{counter}" } : null);
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(method), $"/api/v2/external-feeds/{Missing}/package-version-rules{suffix}", method == "POST" ? new { packageId = "Acme.Web", versionTemplate = "1.0.{counter}" } : null);
 
         answer.Status.ShouldBe(HttpStatusCode.NotFound, answer.Raw);
         answer.Code.ShouldBe(404);
@@ -101,7 +101,7 @@ public class PackageVersionRuleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2
             await unitOfWork.SaveChangesAsync();
         });
 
-        var answer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Get, $"/api/v2/external-feeds/{foreign.Id}/package-version-rules");
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"/api/v2/external-feeds/{foreign.Id}/package-version-rules");
 
         answer.Status.ShouldBe(HttpStatusCode.NotFound, answer.Raw);
     }
@@ -109,15 +109,15 @@ public class PackageVersionRuleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2
     [Fact]
     public async Task InvalidTemplate_IsABadRequest()
     {
-        var answer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, Rules, new { packageId = "Acme.Api", versionTemplate = "1.{nope}" });
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Rules, new { packageId = "Acme.Api", versionTemplate = "1.{nope}" });
 
         answer.Status.ShouldBe(HttpStatusCode.BadRequest, answer.Raw);
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task PermissionDenied_LegacyAnswersHttp200_CanonicalAnswers403_WithTheSameEnvelope(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task PermissionDenied_LegacyAnswersHttp200_CanonicalAnswers403_WithTheSameEnvelope(Credential credential)
     {
         var legacy = await _viewer.SendAsync(_fixture.Client, credential, HttpMethod.Post, "/api/package-version-rules/set", new { feedId = BuiltInFeedId, packageId = "Acme.Web", versionTemplate = "9.0.{counter}" });
         var canonical = await _viewer.SendAsync(_fixture.Client, credential, HttpMethod.Post, Rules, new { packageId = "Acme.Web", versionTemplate = "9.0.{counter}" });
@@ -133,12 +133,12 @@ public class PackageVersionRuleCanonicalRoutesE2ETests : IClassFixture<ApiHostE2
     [InlineData("POST", "/api/package-version-rules/set")]
     public async Task EveryLegacyRoute_AdvertisesDeprecationAndItsSuccessor(string method, string path)
     {
-        var answer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, new HttpMethod(method), path, method == "POST" ? "{}" : null);
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(method), path, method == "POST" ? "{}" : null);
 
         answer.Status.ShouldBe(HttpStatusCode.OK);
         answer.Header("Deprecation").ShouldBe("@1796169600");
         answer.Header("Link").ShouldBe("</api/v2/external-feeds>; rel=\"successor-version\"");
     }
 
-    private Task<PackageAnswer> SetAsync(string packageId) => _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, Rules, new { packageId, versionTemplate = "1.0.{counter}" });
+    private Task<RoutingAnswer> SetAsync(string packageId) => _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Rules, new { packageId, versionTemplate = "1.0.{counter}" });
 }

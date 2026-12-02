@@ -26,8 +26,8 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     private readonly ApiHostE2EFixture<ExternalFeedCanonicalRoutesE2ETests> _fixture;
     private readonly RecordingFeedServer _upstream = new();
 
-    private PackageCaller _owner;
-    private PackageCaller _viewer;
+    private RoutingCaller _owner;
+    private RoutingCaller _viewer;
 
     public ExternalFeedCanonicalRoutesE2ETests(ApiHostE2EFixture<ExternalFeedCanonicalRoutesE2ETests> fixture)
     {
@@ -36,8 +36,8 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
 
     public async Task InitializeAsync()
     {
-        _owner = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
-        _viewer = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.ProjectViewer, 1);
+        _owner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
+        _viewer = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, [], 1);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -45,9 +45,9 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     public void Dispose() => _upstream.Dispose();
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task Create_Answers201_WithALocationThatReadsTheFeed_AndNeverThePassword(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task Create_Answers201_WithALocationThatReadsTheFeed_AndNeverThePassword(Credential credential)
     {
         var created = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Post, Base, Feed("created", password: "s3cret"));
         var id = created.Data!["externalFeed"]!["id"]!.GetValue<int>();
@@ -65,13 +65,13 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt, "GET")]
-    [InlineData(PackageCredential.ApiKey, "GET")]
-    [InlineData(PackageCredential.Jwt, "PUT")]
-    [InlineData(PackageCredential.ApiKey, "PUT")]
-    [InlineData(PackageCredential.Jwt, "DELETE")]
-    [InlineData(PackageCredential.ApiKey, "DELETE")]
-    public async Task MissingFeed_IsNotFound(PackageCredential credential, string method)
+    [InlineData(Credential.Jwt, "GET")]
+    [InlineData(Credential.ApiKey, "GET")]
+    [InlineData(Credential.Jwt, "PUT")]
+    [InlineData(Credential.ApiKey, "PUT")]
+    [InlineData(Credential.Jwt, "DELETE")]
+    [InlineData(Credential.ApiKey, "DELETE")]
+    public async Task MissingFeed_IsNotFound(Credential credential, string method)
     {
         var answer = await _owner.SendAsync(_fixture.Client, credential, new HttpMethod(method), $"{Base}/{Missing}", method == "PUT" ? Feed("missing") : null);
 
@@ -85,15 +85,15 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
         var spaceB = await SpaceIsolation.CreateSpaceAsync(_fixture);
         var foreign = await CreateInSpaceAsync(spaceB);
 
-        var answer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Get, $"{Base}/{foreign}");
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{foreign}");
 
         answer.Status.ShouldBe(HttpStatusCode.NotFound, answer.Raw);
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task UpdateAndDelete_TheRouteIdWins_AndABlankPasswordKeepsTheStoredOne(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task UpdateAndDelete_TheRouteIdWins_AndABlankPasswordKeepsTheStoredOne(Credential credential)
     {
         var target = await CreateAsync("target", password: "kept");
         var bystander = await CreateAsync("bystander");
@@ -115,15 +115,15 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     [Fact]
     public async Task DeletingTheBuiltInFeed_IsAConflict()
     {
-        var answer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Delete, $"{Base}/{BuiltInFeedId}");
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Delete, $"{Base}/{BuiltInFeedId}");
 
         answer.Status.ShouldBe(HttpStatusCode.Conflict, answer.Raw);
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task List_PagesTheSameFeedsTheLegacyListShows(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task List_PagesTheSameFeedsTheLegacyListShows(Credential credential)
     {
         await CreateAsync("listed");
 
@@ -140,7 +140,7 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     [Fact]
     public async Task List_WithoutASpace_IsRefused_NeverWidenedToEverySpace()
     {
-        var answer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Get, Base, spaceId: null);
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Base, spaceId: null);
 
         answer.Status.ShouldBe(HttpStatusCode.Forbidden, answer.Raw);
     }
@@ -149,15 +149,15 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     public async Task CanonicalList_ShowsOnlyTheRequestSpace()
     {
         var spaceB = await SpaceIsolation.CreateSpaceAsync(_fixture);
-        var caller = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.SpaceOwner, 1, spaceB);
+        var caller = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1, spaceB);
 
         (await SpaceIsolation.ViolationsAsync(_fixture.Client, caller.Jwt, new SpaceScopedList(Base, CreateInSpaceAsync), (1, spaceB))).ShouldBeEmpty();
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task PermissionDenied_LegacyAnswersHttp200_CanonicalAnswers403_WithTheSameEnvelope(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task PermissionDenied_LegacyAnswersHttp200_CanonicalAnswers403_WithTheSameEnvelope(Credential credential)
     {
         var body = Feed("denied");
 
@@ -193,7 +193,7 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     {
         var helm = await CreateAsync("credentials", password: "upstream-secret");
 
-        await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Get, $"{Base}/{helm}/packages?query=acme");
+        await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{helm}/packages?query=acme");
 
         _upstream.TakeRequests().ShouldAllBe(r => r.EndsWith($"auth=Basic {Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("reader:upstream-secret"))}"));
     }
@@ -209,7 +209,7 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     [InlineData("POST", "/api/external-feeds/package-notes", "/api/v2/external-feeds/package-notes")]
     public async Task EveryLegacyRoute_AdvertisesDeprecationAndItsSuccessor(string method, string path, string successor)
     {
-        var answer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, new HttpMethod(method), path, method == "POST" ? "{}" : null);
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(method), path, method == "POST" ? "{}" : null);
 
         answer.Status.ShouldBe(HttpStatusCode.OK);
         answer.Header("Deprecation").ShouldBe("@1796169600");
@@ -218,7 +218,7 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
 
     private IEnumerable<(Call Legacy, Call Canonical)> UpstreamCallPairs(int helm, int nuget)
     {
-        yield return (new Call("POST", "/api/external-feeds/test", new { id = helm }), new Call("POST", $"{Base}/{helm}/connection-tests", "{}"));
+        yield return (new Call("POST", "/api/external-feeds/test", new { id = helm }), new Call("POST", $"{Base}/{helm}/connection-tests", null));
         yield return (new Call("GET", $"/api/external-feeds/search-packages?feedId={helm}&query=acme&take=5", null), new Call("GET", $"{Base}/{helm}/packages?query=acme&take=5", null));
         yield return (new Call("GET", $"/api/external-feeds/search-packages?feedId={nuget}&query=acme%20web&take=7", null), new Call("GET", $"{Base}/{nuget}/packages?query=acme%20web&take=7", null));
         yield return (new Call("GET", $"/api/external-feeds/package-versions?feedId={helm}&packageId={RecordingFeedServer.Chart}&take=1&includePreRelease=true", null), new Call("GET", $"{Base}/{helm}/packages/{RecordingFeedServer.Chart}/versions?take=1&includePreRelease=true", null));
@@ -226,11 +226,11 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
         yield return (new Call("POST", "/api/external-feeds/package-notes", new { packages = new[] { new { feedId = helm, packageId = RecordingFeedServer.Chart, version = "1.2.0" } } }), new Call("GET", $"{Base}/package-notes?packages[0].feedId={helm}&packages[0].packageId={RecordingFeedServer.Chart}&packages[0].version=1.2.0", null));
     }
 
-    private Task<PackageAnswer> SendAsync(Call call) => _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, new HttpMethod(call.Method), call.Path, call.Body);
+    private Task<RoutingAnswer> SendAsync(Call call) => _owner.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(call.Method), call.Path, call.Body);
 
     private object Feed(string name, string feedType = "Helm", string password = null) => new { spaceId = 1, feedType, feedUri = _upstream.BaseUri + name, username = "reader", password, name = $"{name}-{Guid.NewGuid():N}", slug = $"{name}-{Guid.NewGuid():N}" };
 
-    private async Task<int> CreateAsync(string name, string feedType = "Helm", string password = null) => (await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, Base, Feed(name, feedType, password))).Data!["externalFeed"]!["id"]!.GetValue<int>();
+    private async Task<int> CreateAsync(string name, string feedType = "Helm", string password = null) => (await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, Feed(name, feedType, password))).Data!["externalFeed"]!["id"]!.GetValue<int>();
 
     private async Task<int> CreateInSpaceAsync(int spaceId)
     {

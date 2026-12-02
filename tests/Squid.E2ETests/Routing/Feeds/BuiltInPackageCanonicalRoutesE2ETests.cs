@@ -33,8 +33,8 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     private readonly ApiHostE2EFixture<BuiltInPackageCanonicalRoutesE2ETests> _fixture;
     private readonly StoreRoot _store;
 
-    private PackageCaller _owner;
-    private PackageCaller _viewer;
+    private RoutingCaller _owner;
+    private RoutingCaller _viewer;
 
     public BuiltInPackageCanonicalRoutesE2ETests(ApiHostE2EFixture<BuiltInPackageCanonicalRoutesE2ETests> fixture, StoreRoot store)
     {
@@ -47,16 +47,16 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
         if (!_store.Configured) await PackageFiles.UseSeededStoreAtAsync(_fixture, _store.Path);
 
         _store.Configured = true;
-        _owner = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
-        _viewer = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.ProjectViewer, 1);
+        _owner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
+        _viewer = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, [], 1);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Theory]
-    [InlineData(PackageCredential.Jwt, "Acme.Web")]
-    [InlineData(PackageCredential.ApiKey, "Acme.Web-Api")]
-    public async Task Push_StoresTheVersionUnderThePathPackageId_AndThePathReadsItBack(PackageCredential credential, string packageId)
+    [InlineData(Credential.Jwt, "Acme.Web")]
+    [InlineData(Credential.ApiKey, "Acme.Web-Api")]
+    public async Task Push_StoresTheVersionUnderThePathPackageId_AndThePathReadsItBack(Credential credential, string packageId)
     {
         var pushed = await PushAsync(credential, $"{Base}/{packageId}/versions?fileName=upload.zip&packageId=Spoofed&version={EncodedVersion}", PackageFiles.Zip(packageId));
 
@@ -80,7 +80,7 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     {
         var file = LargeZip(KestrelDefaultLimit + 1_000_000);
 
-        var pushed = await PushAsync(PackageCredential.Jwt, $"{Base}/Acme.Large/versions?fileName=Acme.Large.1.0.0.zip&version=1.0.0", file);
+        var pushed = await PushAsync(Credential.Jwt, $"{Base}/Acme.Large/versions?fileName=Acme.Large.1.0.0.zip&version=1.0.0", file);
 
         pushed.Status.ShouldBe(HttpStatusCode.OK, pushed.Raw);
         pushed.Data!["package"]!["sizeBytes"]!.GetValue<long>().ShouldBe(file.Length);
@@ -100,13 +100,13 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task Lists_PageWhatTheLegacyListsShow(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task Lists_PageWhatTheLegacyListsShow(Credential credential)
     {
         var packageId = $"Acme.Listed.{credential}";
 
-        foreach (var version in new[] { "1.0.0", "2.0.0-rc.1", "1.10.0" }) await PushAsync(PackageCredential.Jwt, $"{Base}/{packageId}/versions?fileName=x.zip&version={version}", PackageFiles.Zip(packageId + version));
+        foreach (var version in new[] { "1.0.0", "2.0.0-rc.1", "1.10.0" }) await PushAsync(Credential.Jwt, $"{Base}/{packageId}/versions?fileName=x.zip&version={version}", PackageFiles.Zip(packageId + version));
 
         var legacyPackages = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Get, "/api/builtin-feed/packages?take=500");
         var packages = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Get, $"{Base}?take=500");
@@ -128,7 +128,7 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     [InlineData("GET", "/Missing.Package/versions")]
     public async Task MissingPackageOrVersion_IsNotFound(string method, string path)
     {
-        var answer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, new HttpMethod(method), Base + path);
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(method), Base + path);
 
         answer.Status.ShouldBe(HttpStatusCode.NotFound, answer.Raw);
         answer.Code.ShouldBe(404);
@@ -139,25 +139,25 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     {
         var environmentId = await PackageFiles.SeedPublishTargetAsync(_fixture, "web");
 
-        await PushAsync(PackageCredential.Jwt, $"{Base}/Acme.Site/versions?fileName=x.zip&version=3.0.0", PackageFiles.Zip("site"));
+        await PushAsync(Credential.Jwt, $"{Base}/Acme.Site/versions?fileName=x.zip&version=3.0.0", PackageFiles.Zip("site"));
 
-        var published = await _owner.SendAsync(_fixture.Client, PackageCredential.ApiKey, HttpMethod.Post, $"{Base}/Acme.Site/versions/3.0.0/publications", new { packageId = "Spoofed", version = "9.9.9", environmentId, targetRoles = new[] { "web" }, inputs = new { hostPort = "8088" } });
-        var deleted = await _owner.SendAsync(_fixture.Client, PackageCredential.ApiKey, HttpMethod.Delete, $"{Base}/Acme.Site/versions/3.0.0");
+        var published = await _owner.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, $"{Base}/Acme.Site/versions/3.0.0/publications", new { packageId = "Spoofed", version = "9.9.9", environmentId, targetRoles = new[] { "web" }, inputs = new { hostPort = "8088" } });
+        var deleted = await _owner.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Delete, $"{Base}/Acme.Site/versions/3.0.0");
 
         published.Status.ShouldBe(HttpStatusCode.OK, published.Raw);
         published.Data!["deploymentId"]!.GetValue<int>().ShouldBeGreaterThan(0);
         published.Data!["taskId"]!.GetValue<int>().ShouldBeGreaterThan(0);
         published.Data!["releaseId"]!.GetValue<int>().ShouldBeGreaterThan(0);
         deleted.Status.ShouldBe(HttpStatusCode.Conflict, deleted.Raw);
-        (await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Get, $"{Base}/Acme.Site/versions/3.0.0")).Status.ShouldBe(HttpStatusCode.OK);
+        (await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/Acme.Site/versions/3.0.0")).Status.ShouldBe(HttpStatusCode.OK);
     }
 
     [Fact]
     public async Task EphemeralVersion_IsPushedAndDeletedThroughThePath()
     {
-        var pushed = await PushAsync(PackageCredential.Jwt, $"{Base}/Acme.Ephemeral/versions?fileName=x.zip&version=1.0.0&deleteAfterDeploy=true", PackageFiles.Zip("ephemeral"));
-        var deleted = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Delete, $"{Base}/Acme.Ephemeral/versions/1.0.0");
-        var again = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Delete, $"{Base}/Acme.Ephemeral/versions/1.0.0");
+        var pushed = await PushAsync(Credential.Jwt, $"{Base}/Acme.Ephemeral/versions?fileName=x.zip&version=1.0.0&deleteAfterDeploy=true", PackageFiles.Zip("ephemeral"));
+        var deleted = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Delete, $"{Base}/Acme.Ephemeral/versions/1.0.0");
+        var again = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Delete, $"{Base}/Acme.Ephemeral/versions/1.0.0");
 
         pushed.Data!["package"]!["deleteAfterDeploy"]!.GetValue<bool>().ShouldBeTrue();
         deleted.Status.ShouldBe(HttpStatusCode.OK, deleted.Raw);
@@ -168,8 +168,8 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     [Fact]
     public async Task RetentionAndSummary_AnswerWhatTheLegacyRoutesAnswer()
     {
-        var set = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, $"{Base}/retention-policy", new { keepForever = false, days = 45 });
-        var invalid = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, $"{Base}/retention-policy", new { keepForever = false });
+        var set = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/retention-policy", new { keepForever = false, days = 45 });
+        var invalid = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/retention-policy", new { keepForever = false });
 
         set.Status.ShouldBe(HttpStatusCode.OK, set.Raw);
         set.Data!["days"]!.GetValue<int>().ShouldBe(45);
@@ -177,8 +177,8 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
 
         foreach (var (legacy, canonical) in new[] { ("/api/builtin-feed/retention", "/retention-policy"), ("/api/builtin-feed/retention/preview?days=1", "/retention-policy/preview?days=1"), ("/api/builtin-feed/summary", "/summary") })
         {
-            var legacyAnswer = await _owner.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Get, legacy);
-            var canonicalAnswer = await _owner.SendAsync(_fixture.Client, PackageCredential.ApiKey, HttpMethod.Get, Base + canonical);
+            var legacyAnswer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, legacy);
+            var canonicalAnswer = await _owner.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Get, Base + canonical);
 
             canonicalAnswer.Status.ShouldBe(HttpStatusCode.OK, canonicalAnswer.Raw);
             canonicalAnswer.Raw.ShouldBe(legacyAnswer.Raw, canonical);
@@ -186,9 +186,9 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     }
 
     [Theory]
-    [InlineData(PackageCredential.Jwt)]
-    [InlineData(PackageCredential.ApiKey)]
-    public async Task PermissionDenied_LegacyAnswersHttp200_CanonicalAnswers403_WithTheSameEnvelope(PackageCredential credential)
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task PermissionDenied_LegacyAnswersHttp200_CanonicalAnswers403_WithTheSameEnvelope(Credential credential)
     {
         var legacy = await _viewer.SendContentAsync(_fixture.Client, credential, HttpMethod.Post, "/api/builtin-feed/packages/push?fileName=Acme.Denied.1.0.0.zip", new ByteArrayContent(PackageFiles.Zip("denied")));
         var canonical = await _viewer.SendContentAsync(_fixture.Client, credential, HttpMethod.Post, $"{Base}/Acme.Denied/versions?fileName=x.zip&version=1.0.0", new ByteArrayContent(PackageFiles.Zip("denied")));
@@ -202,11 +202,11 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     public async Task CanonicalList_ShowsOnlyTheRequestSpacesPackages()
     {
         var spaceB = await SpaceIsolation.CreateSpaceAsync(_fixture);
-        var caller = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.SpaceOwner, 1, spaceB);
+        var caller = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1, spaceB);
 
         await _fixture.Run<IBuiltInFeedProvisioner>(p => p.EnsureAsync(spaceB, CancellationToken.None));
-        await caller.SendContentAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, $"{Base}/Iso.SpaceA/versions?fileName=x.zip&version=1.0.0", new ByteArrayContent(PackageFiles.Zip("a")), 1);
-        await caller.SendContentAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Post, $"{Base}/Iso.SpaceB/versions?fileName=x.zip&version=1.0.0", new ByteArrayContent(PackageFiles.Zip("b")), spaceB);
+        await caller.SendContentAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/Iso.SpaceA/versions?fileName=x.zip&version=1.0.0", new ByteArrayContent(PackageFiles.Zip("a")), 1);
+        await caller.SendContentAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/Iso.SpaceB/versions?fileName=x.zip&version=1.0.0", new ByteArrayContent(PackageFiles.Zip("b")), spaceB);
 
         var inA = await PackageIdsAsync(caller, 1);
         var inB = await PackageIdsAsync(caller, spaceB);
@@ -214,7 +214,7 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
         inA.ShouldContain("Iso.SpaceA");
         inA.ShouldNotContain("Iso.SpaceB");
         inB.ShouldBe(["Iso.SpaceB"]);
-        (await caller.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Get, $"{Base}/Iso.SpaceA/versions/1.0.0", spaceId: spaceB)).Status.ShouldBe(HttpStatusCode.NotFound);
+        (await caller.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/Iso.SpaceA/versions/1.0.0", spaceId: spaceB)).Status.ShouldBe(HttpStatusCode.NotFound);
     }
 
     [Theory]
@@ -231,18 +231,18 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     [InlineData("GET", "/api/builtin-feed/summary", "/api/v2/packages/summary")]
     public async Task EveryLegacyRoute_AdvertisesDeprecationAndItsSuccessor(string method, string path, string successor)
     {
-        var answer = await _viewer.SendAsync(_fixture.Client, PackageCredential.Jwt, new HttpMethod(method), path, method == "POST" ? "{}" : null);
+        var answer = await _viewer.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(method), path, method == "POST" ? "{}" : null);
 
         answer.Status.ShouldBe(HttpStatusCode.OK);
         answer.Header("Deprecation").ShouldBe("@1796169600");
         answer.Header("Link").ShouldBe($"<{successor}>; rel=\"successor-version\"");
     }
 
-    private Task<PackageAnswer> PushAsync(PackageCredential credential, string path, byte[] file) => _owner.SendContentAsync(_fixture.Client, credential, HttpMethod.Post, path, new ByteArrayContent(file));
+    private Task<RoutingAnswer> PushAsync(Credential credential, string path, byte[] file) => _owner.SendContentAsync(_fixture.Client, credential, HttpMethod.Post, path, new ByteArrayContent(file));
 
-    private async Task<List<string>> PackageIdsAsync(PackageCaller caller, int spaceId)
+    private async Task<List<string>> PackageIdsAsync(RoutingCaller caller, int spaceId)
     {
-        var answer = await caller.SendAsync(_fixture.Client, PackageCredential.Jwt, HttpMethod.Get, $"{Base}?take=500", spaceId: spaceId);
+        var answer = await caller.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}?take=500", spaceId: spaceId);
 
         return answer.Data!["items"]!.AsArray().Select(p => p!["packageId"]!.GetValue<string>()).ToList();
     }

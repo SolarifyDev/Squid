@@ -38,7 +38,7 @@ public class PackageStoreLegacyResponsesPinnedE2ETests : IClassFixture<ApiHostE2
         if (Directory.Exists(SecondRoot)) Directory.Delete(SecondRoot, recursive: true);
 
         var administrator = await PackageCallers.AdministratorAsync(_fixture);
-        var spaceOwner = await PackageCallers.InSpacesAsync(_fixture, BuiltInRoles.SpaceOwner, 1);
+        var spaceOwner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
 
         await LegacyResponsePins.AssertAsync(_fixture.Client, administrator.Jwt, 1, AdministratorScript());
         await LegacyResponsePins.AssertAsync(_fixture.Client, spaceOwner.Jwt, 1, SpaceOwnerScript());
