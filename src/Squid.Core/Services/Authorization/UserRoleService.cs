@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.Core.Services.Teams.Exceptions;
@@ -33,10 +34,11 @@ public interface IUserRoleService : IScopedDependency
     Task<UserPermissionSetDto> GetUserPermissionsAsync(int userId, CancellationToken ct = default);
 }
 
-public class UserRoleService(
+public partial class UserRoleService(
     IUserRoleDataProvider userRoleDataProvider,
     IScopedUserRoleDataProvider scopedUserRoleDataProvider,
     ITeamDataProvider teamDataProvider,
+    IResourceScopeResolverRegistry resourceScopeResolvers,
     IAuthorizationService authorizationService,
     ICurrentUser currentUser) : IUserRoleService
 {
@@ -124,6 +126,7 @@ public class UserRoleService(
     {
         await ValidateRoleScopeAsync(command.UserRoleId, command.SpaceId, ct).ConfigureAwait(false);
         await EnsureCallerCanAssignRoleAsync(command.UserRoleId, ct).ConfigureAwait(false);
+        await EnsureAssignmentInTeamSpaceAsync(command.TeamId, command.SpaceId, ct).ConfigureAwait(false);
 
         var scopedRole = new ScopedUserRole { TeamId = command.TeamId, UserRoleId = command.UserRoleId, SpaceId = command.SpaceId };
 
@@ -260,6 +263,8 @@ public class UserRoleService(
     public async Task<ScopedUserRoleDto> UpdateRoleScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct = default)
     {
         var scopedRole = await LoadTeamAssignmentAsync(command.TeamId, command.ScopedUserRoleId, ct).ConfigureAwait(false);
+
+        await EnsureScopeInAssignmentSpaceAsync(scopedRole, command, ct).ConfigureAwait(false);
 
         await scopedUserRoleDataProvider.SetProjectScopeAsync(command.ScopedUserRoleId, command.ProjectIds, ct).ConfigureAwait(false);
         await scopedUserRoleDataProvider.SetEnvironmentScopeAsync(command.ScopedUserRoleId, command.EnvironmentIds, ct).ConfigureAwait(false);
