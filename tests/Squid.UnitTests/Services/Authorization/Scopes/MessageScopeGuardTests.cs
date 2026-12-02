@@ -50,6 +50,7 @@ public class MessageScopeGuardTests
         "DeleteTargetTagCommand",
         "DeleteTargetTagsCommand",
         "DeleteTeamCommand",
+        "DeleteTeamRoleAssignmentCommand",
         "DeleteUserApiKeyCommand",
         "DeleteUserRoleCommand",
         "EnforceRetentionPolicyCommand",

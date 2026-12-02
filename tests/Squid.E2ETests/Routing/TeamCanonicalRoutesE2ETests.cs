@@ -146,6 +146,26 @@ public class TeamCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<TeamC
         (await _admin.SendAsync(_fixture.Client, credential, HttpMethod.Get, $"{Base}/{team}/role-assignments")).Data!["totalCount"]!.GetValue<int>().ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(Credential.Jwt, "DELETE")]
+    [InlineData(Credential.ApiKey, "DELETE")]
+    [InlineData(Credential.Jwt, "PUT")]
+    [InlineData(Credential.ApiKey, "PUT")]
+    public async Task AnotherTeamsAssignment_CanonicalAnswers404_AndTheAssignmentIsUntouched(Credential credential, string method)
+    {
+        var owner = await CreateTeamAsync("owner");
+        var other = await CreateTeamAsync("other");
+        var assignmentId = (await _admin.SendAsync(_fixture.Client, credential, HttpMethod.Post, $"{Base}/{owner}/role-assignments", new { userRoleId = await RoleIdAsync(BuiltInRoles.ProjectViewer.Name) })).Data!["id"]!.GetValue<int>();
+        var before = (await _admin.SendAsync(_fixture.Client, credential, HttpMethod.Get, $"{Base}/{owner}/role-assignments")).Raw;
+        var path = $"{Base}/{other}/role-assignments/{assignmentId}" + (method == "PUT" ? "/scope" : string.Empty);
+
+        var answer = await _admin.SendAsync(_fixture.Client, credential, new HttpMethod(method), path, method == "PUT" ? new { projectIds = new[] { 7 } } : null);
+
+        answer.Status.ShouldBe(HttpStatusCode.NotFound, answer.Raw);
+        answer.Body!["msg"]!.GetValue<string>().ShouldBe($"Scoped user role {assignmentId} not found");
+        (await _admin.SendAsync(_fixture.Client, credential, HttpMethod.Get, $"{Base}/{owner}/role-assignments")).Raw.ShouldBe(before, "a URL naming one team must never change another team's assignment");
+    }
+
     [Fact]
     public async Task ScopeOfAMissingAssignment_CanonicalAnswers404()
     {

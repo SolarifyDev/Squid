@@ -22,6 +22,8 @@ public interface IUserRoleService : IScopedDependency
     Task<UserRoleDto> GetByIdAsync(int id, CancellationToken ct = default);
     Task<ScopedUserRoleDto> AssignRoleToTeamAsync(AssignRoleToTeamCommand command, CancellationToken ct = default);
     Task RemoveRoleFromTeamAsync(int scopedUserRoleId, CancellationToken ct = default);
+    /// <summary>Removes an assignment of team <paramref name="teamId"/>; throws <see cref="ScopedUserRoleNotFoundException"/>, removing nothing, for an assignment of another team or none.</summary>
+    Task RemoveTeamRoleAssignmentAsync(int teamId, int scopedUserRoleId, CancellationToken ct = default);
     Task<ScopedUserRoleDto> UpdateRoleScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct = default);
     Task<List<ScopedUserRoleDto>> GetTeamRolesAsync(int teamId, CancellationToken ct = default);
     /// <summary>One page of the roles assigned to an existing team, in id order; throws <see cref="TeamNotFoundException"/> for a team that does not exist.</summary>
@@ -248,19 +250,30 @@ public class UserRoleService(
         await scopedUserRoleDataProvider.DeleteAsync(scopedUserRoleId, ct).ConfigureAwait(false);
     }
 
+    public async Task RemoveTeamRoleAssignmentAsync(int teamId, int scopedUserRoleId, CancellationToken ct = default)
+    {
+        await LoadTeamAssignmentAsync(teamId, scopedUserRoleId, ct).ConfigureAwait(false);
+
+        await scopedUserRoleDataProvider.DeleteAsync(scopedUserRoleId, ct).ConfigureAwait(false);
+    }
+
     public async Task<ScopedUserRoleDto> UpdateRoleScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct = default)
     {
+        var scopedRole = await LoadTeamAssignmentAsync(command.TeamId, command.ScopedUserRoleId, ct).ConfigureAwait(false);
+
         await scopedUserRoleDataProvider.SetProjectScopeAsync(command.ScopedUserRoleId, command.ProjectIds, ct).ConfigureAwait(false);
         await scopedUserRoleDataProvider.SetEnvironmentScopeAsync(command.ScopedUserRoleId, command.EnvironmentIds, ct).ConfigureAwait(false);
         await scopedUserRoleDataProvider.SetProjectGroupScopeAsync(command.ScopedUserRoleId, command.ProjectGroupIds, ct).ConfigureAwait(false);
 
-        var scopedRoles = await scopedUserRoleDataProvider.GetByTeamIdsAsync(new List<int> { command.TeamId }, ct).ConfigureAwait(false);
-        var scopedRole = scopedRoles.FirstOrDefault(r => r.Id == command.ScopedUserRoleId);
-
-        if (scopedRole == null)
-            throw new ScopedUserRoleNotFoundException(command.ScopedUserRoleId);
-
         return await BuildScopedUserRoleDtoAsync(scopedRole, ct).ConfigureAwait(false);
+    }
+
+    // The ownership rule of every change to one assignment: it must be an assignment of the named team, checked before anything is written.
+    private async Task<ScopedUserRole> LoadTeamAssignmentAsync(int teamId, int scopedUserRoleId, CancellationToken ct)
+    {
+        var scopedRoles = await scopedUserRoleDataProvider.GetByTeamIdsAsync(new List<int> { teamId }, ct).ConfigureAwait(false);
+
+        return scopedRoles.FirstOrDefault(r => r.Id == scopedUserRoleId) ?? throw new ScopedUserRoleNotFoundException(scopedUserRoleId);
     }
 
     public async Task<List<ScopedUserRoleDto>> GetTeamRolesAsync(int teamId, CancellationToken ct = default)

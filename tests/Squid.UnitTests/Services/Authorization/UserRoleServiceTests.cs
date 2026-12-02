@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Authorization;
@@ -692,4 +693,34 @@ public class UserRoleServiceTests
 
         ex.Message.ShouldContain("999");
     }
+
+    [Fact]
+    public async Task UpdateRoleScope_OfAnotherTeamsAssignment_Throws_BeforeWritingAnyScope()
+    {
+        var command = new UpdateRoleScopeCommand { TeamId = 10, ScopedUserRoleId = 200, ProjectIds = new List<int> { 1 }, EnvironmentIds = new List<int>(), ProjectGroupIds = new List<int>() };
+
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole> { new() { Id = 100, TeamId = 10, UserRoleId = 50 } });
+
+        (await Should.ThrowAsync<ScopedUserRoleNotFoundException>(() => _sut.UpdateRoleScopeAsync(command))).Message.ShouldBe("Scoped user role 200 not found");
+
+        _scopedUserRoleDataProvider.Verify(x => x.SetProjectScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _scopedUserRoleDataProvider.Verify(x => x.SetEnvironmentScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _scopedUserRoleDataProvider.Verify(x => x.SetProjectGroupScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(100, true)]
+    [InlineData(200, false)]
+    public async Task RemoveTeamRoleAssignment_RemovesOnlyAnAssignmentOfTheNamedTeam(int scopedUserRoleId, bool ownedByTeam)
+    {
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole> { new() { Id = 100, TeamId = 10, UserRoleId = 50 } });
+
+        var remove = () => _sut.RemoveTeamRoleAssignmentAsync(10, scopedUserRoleId);
+
+        if (ownedByTeam) await remove();
+        else (await Should.ThrowAsync<ScopedUserRoleNotFoundException>(remove)).ScopedUserRoleId.ShouldBe(scopedUserRoleId);
+
+        _scopedUserRoleDataProvider.Verify(x => x.DeleteAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), ownedByTeam ? Times.Once() : Times.Never());
+    }
 }
+

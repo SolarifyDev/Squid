@@ -10,7 +10,6 @@ namespace Squid.Message.Commands.Authorization;
 public class RemoveRoleFromTeamCommand : ICommand, ISpaceScoped
 {
     public int TeamId { get; set; }
-    [FromRouteValue("scopedRoleId")]
     public int ScopedUserRoleId { get; set; }
 
     // P0-D.2: injected by SpaceIdInjectionSpecification from the X-Space-Id header.

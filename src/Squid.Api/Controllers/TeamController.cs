@@ -125,7 +125,7 @@ public class TeamController : ControllerBase
     }
 
     [HttpPost("{id:int}/roles/remove")]
-    [CanonicalRoute("DELETE", "{id:int}/role-assignments/{scopedRoleId:int}")]
+    [SucceededBy(nameof(DeleteRoleAssignmentAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RemoveRoleFromTeamResponse))]
     public async Task<IActionResult> RemoveRoleAsync(int id, [FromBody] RemoveRoleFromTeamCommand command)
     {
@@ -173,6 +173,16 @@ public class TeamController : ControllerBase
     public async Task<IActionResult> ListRoleAssignmentsAsync([FromQuery] ListTeamRoleAssignmentsRequest request, CancellationToken cancellationToken)
     {
         var response = await _mediator.RequestAsync<ListTeamRoleAssignmentsRequest, ListTeamRoleAssignmentsResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    // Only an assignment of the team the URL names is removed; the legacy route removes any assignment by id.
+    [CanonicalRoute("DELETE", "{id:int}/role-assignments/{scopedRoleId:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteTeamRoleAssignmentResponse))]
+    public async Task<IActionResult> DeleteRoleAssignmentAsync([FromQuery] DeleteTeamRoleAssignmentCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<DeleteTeamRoleAssignmentCommand, DeleteTeamRoleAssignmentResponse>(command, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }
