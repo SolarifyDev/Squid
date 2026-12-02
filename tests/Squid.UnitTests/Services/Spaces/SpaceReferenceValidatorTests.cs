@@ -97,6 +97,48 @@ public class SpaceReferenceValidatorTests
         _resolver.Invocations.ShouldBeEmpty();
     }
 
+    // ── Ids that exist in another space only (registration by agents and scripts in the field) ──
+
+    private Task EnsureNoneInOtherSpaceAsync(int spaceId, int[] ids, int[] stored = null) => _sut.EnsureNoneInOtherSpaceAsync(spaceId, ResourceKind.Environment, ids, stored ?? [], CancellationToken.None);
+
+    [Theory]
+    [InlineData(new[] { 10 }, null)]               // in the space
+    [InlineData(new[] { 30 }, null)]               // a resource of no space
+    [InlineData(new[] { 99 }, null)]               // missing: stored as it always was
+    [InlineData(new[] { 10, 99, 30 }, null)]       // all of them together
+    [InlineData(new[] { 10, 20 }, new[] { 20 })]   // a stored id of another space is kept untouched
+    [InlineData(new int[0], null)]
+    public async Task NoneInOtherSpace_AcceptsEverythingButAnotherSpace(int[] ids, int[] stored)
+    {
+        GivenResources((10, Space), (20, OtherSpace), (30, null));
+
+        await Should.NotThrowAsync(() => EnsureNoneInOtherSpaceAsync(Space, ids, stored));
+    }
+
+    [Theory]
+    [InlineData(new[] { 20 }, null, new[] { 20 })]
+    [InlineData(new[] { 21, 99, 10, 20, 20 }, null, new[] { 20, 21 })]   // only the ids of another space, once each, in order
+    [InlineData(new[] { 20, 21 }, new[] { 20 }, new[] { 21 })]
+    public async Task NoneInOtherSpace_RefusesIdsOfAnotherSpace_TheSameWay(int[] ids, int[] stored, int[] expected)
+    {
+        GivenResources((10, Space), (20, OtherSpace), (21, 777));
+
+        var refused = await Should.ThrowAsync<ReferencesOutsideSpaceException>(() => EnsureNoneInOtherSpaceAsync(Space, ids, stored));
+
+        refused.Ids.ShouldBe(expected);
+        refused.Message.ShouldBe($"Environment {string.Join(", ", expected)} not found in space {Space}");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task NoneInOtherSpace_RecordOfNoSpace_IsNotChecked(int spaceId)
+    {
+        await EnsureNoneInOtherSpaceAsync(spaceId, [20]);
+
+        _resolver.Invocations.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task OnlyTheNewlyAddedIds_AreLookedUp_InOneQuery()
     {

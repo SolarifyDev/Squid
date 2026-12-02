@@ -7,6 +7,7 @@ using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.Machines.Validation;
+using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Enums;
 using Squid.Message.Events.Machine;
@@ -42,17 +43,19 @@ public class MachineService : IMachineService
     private readonly IKubernetesApiTargetValidator _targetValidator;
     private readonly IDocumentChangeAnnotator _annotator;
     private readonly IResourceScopeFilter _scopeFilter;
+    private readonly ISpaceReferenceValidator _spaceReferences;
 
     // Protector optional: DI supplies the real one so an updated SSH proxy password is re-encrypted at
     // rest. Without one (tests), the value is stored as-is (pre-feature behaviour). The target validator and
     // change annotator are optional the same way: without them an edit is neither checked nor described.
-    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null)
+    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, ISpaceReferenceValidator spaceReferences, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null)
     {
         _scopeFilter = scopeFilter;
         _mapper = mapper;
         _machineDataProvider = machineDataProvider;
         _trustDistributor = trustDistributor;
         _runtimeCache = runtimeCache;
+        _spaceReferences = spaceReferences;
         _protector = protector;
         _targetValidator = targetValidator;
         _annotator = annotator;
@@ -184,6 +187,7 @@ public class MachineService : IMachineService
         // entirely on rename-only / role-only updates.
         var hasStyleFieldToApply = EnsureCommandFieldsBelongToMachineStyle(machine.Id, style, command);
         var before = MachineChanges.Capture(machine);
+        var storedReferences = MachineReferences.Of(machine);
 
         ApplyCommonFields(machine, command);
 
@@ -192,6 +196,7 @@ public class MachineService : IMachineService
         var changes = MachineChanges.Describe(before, machine, style);
 
         await ValidateKubernetesApiEndpointAsync(machine, style, changes, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesInSpaceAsync(machine, storedReferences, cancellationToken).ConfigureAwait(false);
 
         _annotator?.Annotate(machine, changes);
 
@@ -227,6 +232,13 @@ public class MachineService : IMachineService
         var endpoint = Deserialise<KubernetesApiEndpointDto>(machine.Endpoint);
 
         await _targetValidator.ValidateAsync(endpoint, machine.SpaceId, DeserialiseEnvironmentIds(machine.EnvironmentIds), ct).ConfigureAwait(false);
+    }
+
+    // Every environment, account and certificate the edit adds must be of the machine's stored space; what it already stores keeps saving.
+    private async Task EnsureReferencesInSpaceAsync(Persistence.Entities.Deployments.Machine machine, IReadOnlyDictionary<ResourceKind, List<int>> stored, CancellationToken ct)
+    {
+        foreach (var (kind, ids) in MachineReferences.Of(machine))
+            await _spaceReferences.EnsureInSpaceAsync(machine.SpaceId, kind, ids, stored[kind], ct).ConfigureAwait(false);
     }
 
     private static List<int> DeserialiseEnvironmentIds(string json) => string.IsNullOrWhiteSpace(json) ? new() : JsonSerializer.Deserialize<List<int>>(json) ?? new();

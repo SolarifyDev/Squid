@@ -19,6 +19,7 @@ public partial class MachineRegistrationService
         var machine = BuildKubernetesApiMachine(command, JsonSerializer.Serialize(endpoint));
 
         await EnsureUniqueNameAsync(machine.Name, command.SpaceId, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesNotInOtherSpaceAsync(machine, cancellationToken).ConfigureAwait(false);
         await AssignDefaultPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
         await _dataProvider.AddMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 
