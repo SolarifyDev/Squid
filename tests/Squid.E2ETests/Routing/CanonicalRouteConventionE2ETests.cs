@@ -34,7 +34,6 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     [
         "AccountController",
         "ChatController",
-        "ServerConfigurationController",
         "SetupStatusController",
     ];
 
