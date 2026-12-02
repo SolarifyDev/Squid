@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Message.Response;
 using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
 namespace Squid.Core.Services.Deployments.Environments;
@@ -14,9 +15,13 @@ public interface IEnvironmentDataProvider : IScopedDependency
 
     Task<(int Count, List<DeploymentEnvironment>)> GetEnvironmentPagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default);
 
+    Task<PagedResult<DeploymentEnvironment>> GetEnvironmentPageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default);
+
     Task<List<DeploymentEnvironment>> GetEnvironmentsByIdsAsync(List<int> ids, CancellationToken cancellationToken);
 
     Task<DeploymentEnvironment> GetEnvironmentByIdAsync(int environmentId, CancellationToken cancellationToken = default);
+
+    Task<DeploymentEnvironment> GetEnvironmentByIdInSpaceAsync(int environmentId, int spaceId, CancellationToken cancellationToken = default);
 
     Task<List<DeploymentEnvironment>> GetEnvironmentsByNamesAsync(List<string> names, int spaceId, CancellationToken cancellationToken);
 }
@@ -46,12 +51,7 @@ public class EnvironmentDataProvider(IUnitOfWork unitOfWork, IRepository reposit
 
     public async Task<(int Count, List<DeploymentEnvironment>)> GetEnvironmentPagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {
-        var query = repository.Query<DeploymentEnvironment>();
-
-        if (spaceId.HasValue)
-            query = query.Where(e => e.SpaceId == spaceId.Value);
-
-        query = await scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
+        var query = await BuildListQueryAsync(spaceId, cancellationToken).ConfigureAwait(false);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -59,6 +59,27 @@ public class EnvironmentDataProvider(IUnitOfWork unitOfWork, IRepository reposit
             query = query.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value);
 
         return (count, await query.ToListAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    public async Task<PagedResult<DeploymentEnvironment>> GetEnvironmentPageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var query = await BuildListQueryAsync(spaceId, cancellationToken).ConfigureAwait(false);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await query.OrderBy(e => e.SortOrder).ThenBy(e => e.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<DeploymentEnvironment> { Items = items, TotalCount = totalCount };
+    }
+
+    // The space and role-scope filters every environment list shares; each list adds only its own ordering and paging.
+    private async Task<IQueryable<DeploymentEnvironment>> BuildListQueryAsync(int? spaceId, CancellationToken cancellationToken)
+    {
+        var query = repository.Query<DeploymentEnvironment>();
+
+        if (spaceId.HasValue)
+            query = query.Where(e => e.SpaceId == spaceId.Value);
+
+        return await scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<DeploymentEnvironment>> GetEnvironmentsByIdsAsync(List<int> ids, CancellationToken cancellationToken)
@@ -69,6 +90,11 @@ public class EnvironmentDataProvider(IUnitOfWork unitOfWork, IRepository reposit
     public async Task<DeploymentEnvironment> GetEnvironmentByIdAsync(int environmentId, CancellationToken cancellationToken = default)
     {
         return await repository.GetByIdAsync<DeploymentEnvironment>(environmentId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<DeploymentEnvironment> GetEnvironmentByIdInSpaceAsync(int environmentId, int spaceId, CancellationToken cancellationToken = default)
+    {
+        return await repository.Query<DeploymentEnvironment>(e => e.Id == environmentId && e.SpaceId == spaceId).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
     }
 
     // A space of zero or less is none named (an agent registering without a space): names then match in every space, as they always have.

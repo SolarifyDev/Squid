@@ -2,6 +2,7 @@ using System.Net;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Serilog;
+using Squid.Api.Routing;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
@@ -101,6 +102,8 @@ public class GlobalExceptionFilter : IExceptionFilter
             TargetTagNotFoundException => HttpStatusCode.NotFound,
             _ => HttpStatusCode.InternalServerError
         };
+
+        statusCode = ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, statusCode));
 
         Log.Error(context.Exception, "Unhandled exception on {Method} {Path}", context.HttpContext.Request.Method, context.HttpContext.Request.Path);
 
