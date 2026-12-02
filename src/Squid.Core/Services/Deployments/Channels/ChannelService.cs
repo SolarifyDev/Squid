@@ -1,6 +1,8 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Channels.Exceptions;
+using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.Deployments.Channel;
+using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.Channel;
 using Squid.Message.Models.Deployments.Channel;
 using Squid.Message.Requests.Deployments.Channel;
@@ -27,16 +29,18 @@ public class ChannelService : IChannelService
 {
     private readonly IMapper _mapper;
     private readonly IChannelDataProvider _channelDataProvider;
+    private readonly ISpaceReferenceValidator _spaceReferences;
 
-    public ChannelService(IMapper mapper, IChannelDataProvider channelDataProvider)
+    public ChannelService(IMapper mapper, IChannelDataProvider channelDataProvider, ISpaceReferenceValidator spaceReferences)
     {
         _mapper = mapper;
         _channelDataProvider = channelDataProvider;
+        _spaceReferences = spaceReferences;
     }
     
     public async Task<ChannelCreatedEvent> CreateChannelAsync(CreateChannelCommand command, CancellationToken cancellationToken)
     {
-        var channel = _mapper.Map<Channel>(command.Channel);
+        var channel = await MapNewChannelAsync(command.Channel, cancellationToken).ConfigureAwait(false);
         
         await _channelDataProvider.AddChannelAsync(channel, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -48,7 +52,7 @@ public class ChannelService : IChannelService
 
     public async Task<ChannelUpdatedEvent> UpdateChannelAsync(UpdateChannelCommand command, CancellationToken cancellationToken)
     {
-        var channel = command.Id is { } id ? await MapOntoStoredChannelAsync(id, command.Channel, cancellationToken).ConfigureAwait(false) : _mapper.Map<Channel>(command.Channel);
+        var channel = command.Id is { } id ? await MapOntoStoredChannelAsync(id, command.Channel, cancellationToken).ConfigureAwait(false) : await MapNewChannelAsync(command.Channel, cancellationToken).ConfigureAwait(false);
 
         await _channelDataProvider.UpdateChannelAsync(channel, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -105,6 +109,27 @@ public class ChannelService : IChannelService
     {
         var channel = await _channelDataProvider.GetChannelByIdAsync(channelId, cancellationToken).ConfigureAwait(false) ?? throw new ChannelNotFoundException(channelId);
 
+        await EnsureReferencesInSpaceAsync(channel.SpaceId, model, channel, cancellationToken).ConfigureAwait(false);
+
         return _mapper.Map(model, channel);
     }
+
+    private async Task<Channel> MapNewChannelAsync(CreateOrUpdateChannelModel model, CancellationToken cancellationToken)
+    {
+        await EnsureReferencesInSpaceAsync(model?.SpaceId ?? 0, model, null, cancellationToken).ConfigureAwait(false);
+
+        return _mapper.Map<Channel>(model);
+    }
+
+    // A channel may reference only the project and lifecycle of its own space; what the stored channel already references keeps saving.
+    private async Task EnsureReferencesInSpaceAsync(int spaceId, CreateOrUpdateChannelModel model, Channel stored, CancellationToken cancellationToken)
+    {
+        if (model == null) return;
+
+        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Project, Referenced(model.ProjectId), Referenced(stored?.ProjectId), cancellationToken).ConfigureAwait(false);
+        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Lifecycle, Referenced(model.LifecycleId), Referenced(stored?.LifecycleId), cancellationToken).ConfigureAwait(false);
+    }
+
+    // An id of zero or less is the absence of a reference (no lifecycle inherits the project's), not a reference to check.
+    private static int[] Referenced(int? id) => id > 0 ? [id.Value] : [];
 }

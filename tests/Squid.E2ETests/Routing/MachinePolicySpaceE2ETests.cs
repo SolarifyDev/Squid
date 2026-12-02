@@ -185,15 +185,17 @@ public class MachinePolicySpaceE2ETests : IClassFixture<ApiHostE2EFixture<Machin
     {
         var administrator = await DeliverySeed.CreateCallerAsync(_fixture, BuiltInRoles.SystemAdministrator, null);
         var caller = new RoutingCaller(administrator.Jwt, administrator.ApiKey);
-        var slug = $"policy-space-{Guid.NewGuid():N}"[..24];
+        var slug = $"ps-{Guid.NewGuid():N}"[..16];
 
         var created = await caller.SendAsync(_fixture.Client, credential, HttpMethod.Post, "/api/v2/spaces", new { name = slug, slug }, spaceId: null);
+
+        created.Status.ShouldBe(HttpStatusCode.Created, created.Raw);
+
         var spaceId = created.Data!["id"]!.GetValue<int>();
         var name = $"policy-space-ssh-{Guid.NewGuid():N}";
 
         var registered = await caller.SendAsync(_fixture.Client, credential, HttpMethod.Post, "/api/machines/register/ssh", new { machineName = name, spaceId, host = "10.0.0.2" }, spaceId: null);
 
-        created.Status.ShouldBe(HttpStatusCode.Created, created.Raw);
         registered.Code.ShouldBe(200, registered.Raw);
         (await DefaultPoliciesOfAsync(spaceId)).ShouldHaveSingleItem().Name.ShouldBe(DefaultMachinePolicyProvisioner.DefaultPolicyName);
         (await MachineNamedAsync(name)).MachinePolicyId.ShouldBe(await DefaultPolicyOfAsync(spaceId));

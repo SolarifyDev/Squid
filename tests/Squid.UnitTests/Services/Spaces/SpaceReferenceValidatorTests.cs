@@ -97,39 +97,33 @@ public class SpaceReferenceValidatorTests
         _resolver.Invocations.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task OnlyTheNewlyAddedIds_AreLookedUp_InOneQuery()
-    {
-        GivenResources((10, Space), (11, Space));
+    // ── Ids that exist in another space only (registration by agents and scripts in the field) ──
 
-        await EnsureAsync(Space, [10, 11, 11, 20], [20]);
-
-        _resolver.Verify(r => r.LocateAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.OrderBy(i => i).SequenceEqual(new[] { 10, 11 })), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    private Task EnsureNoneOfAnotherSpaceAsync(int spaceId, int[] ids) => _sut.EnsureNoneOfAnotherSpaceAsync(spaceId, ResourceKind.Environment, ids, CancellationToken.None);
+    private Task EnsureNoneInOtherSpaceAsync(int spaceId, int[] ids, int[] stored = null) => _sut.EnsureNoneInOtherSpaceAsync(spaceId, ResourceKind.Environment, ids, stored ?? [], CancellationToken.None);
 
     [Theory]
-    [InlineData(new[] { 10 })]          // own space
-    [InlineData(new[] { 99 })]          // matches nothing: the caller keeps it, as its contract says
-    [InlineData(new[] { 30 })]          // a resource of no space is shared by every space
-    [InlineData(new[] { 10, 99, 30 })]
-    [InlineData(new int[0])]
-    public async Task NoneOfAnotherSpace_AcceptsOwnMissingAndSpacelessIds(int[] ids)
+    [InlineData(new[] { 10 }, null)]               // in the space
+    [InlineData(new[] { 30 }, null)]               // a resource of no space
+    [InlineData(new[] { 99 }, null)]               // missing: stored as it always was
+    [InlineData(new[] { 10, 99, 30 }, null)]       // all of them together
+    [InlineData(new[] { 10, 20 }, new[] { 20 })]   // a stored id of another space is kept untouched
+    [InlineData(new int[0], null)]
+    public async Task NoneInOtherSpace_AcceptsEverythingButAnotherSpace(int[] ids, int[] stored)
     {
         GivenResources((10, Space), (20, OtherSpace), (30, null));
 
-        await Should.NotThrowAsync(() => EnsureNoneOfAnotherSpaceAsync(Space, ids));
+        await Should.NotThrowAsync(() => EnsureNoneInOtherSpaceAsync(Space, ids, stored));
     }
 
     [Theory]
-    [InlineData(new[] { 20 }, new[] { 20 })]
-    [InlineData(new[] { 21, 10, 99, 20, 21 }, new[] { 20, 21 })]
-    public async Task NoneOfAnotherSpace_RefusesOnlyTheIdsOfAnotherSpace(int[] ids, int[] expected)
+    [InlineData(new[] { 20 }, null, new[] { 20 })]
+    [InlineData(new[] { 21, 99, 10, 20, 20 }, null, new[] { 20, 21 })]   // only the ids of another space, once each, in order
+    [InlineData(new[] { 20, 21 }, new[] { 20 }, new[] { 21 })]
+    public async Task NoneInOtherSpace_RefusesIdsOfAnotherSpace_TheSameWay(int[] ids, int[] stored, int[] expected)
     {
-        GivenResources((10, Space), (20, OtherSpace), (21, OtherSpace));
+        GivenResources((10, Space), (20, OtherSpace), (21, 777));
 
-        var refused = await Should.ThrowAsync<ReferencesOutsideSpaceException>(() => EnsureNoneOfAnotherSpaceAsync(Space, ids));
+        var refused = await Should.ThrowAsync<ReferencesOutsideSpaceException>(() => EnsureNoneInOtherSpaceAsync(Space, ids, stored));
 
         refused.Ids.ShouldBe(expected);
         refused.Message.ShouldBe($"Environment {string.Join(", ", expected)} not found in space {Space}");
@@ -138,18 +132,20 @@ public class SpaceReferenceValidatorTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public async Task NoneOfAnotherSpace_RecordOfNoSpace_IsNotChecked(int spaceId)
+    public async Task NoneInOtherSpace_RecordOfNoSpace_IsNotChecked(int spaceId)
     {
-        await EnsureNoneOfAnotherSpaceAsync(spaceId, [20]);
+        await EnsureNoneInOtherSpaceAsync(spaceId, [20]);
 
         _resolver.Invocations.ShouldBeEmpty();
     }
 
     [Fact]
-    public async Task NoneOfAnotherSpace_NullList_LooksNothingUp()
+    public async Task OnlyTheNewlyAddedIds_AreLookedUp_InOneQuery()
     {
-        await _sut.EnsureNoneOfAnotherSpaceAsync(Space, ResourceKind.Environment, null, CancellationToken.None);
+        GivenResources((10, Space), (11, Space));
 
-        _resolver.Invocations.ShouldBeEmpty();
+        await EnsureAsync(Space, [10, 11, 11, 20], [20]);
+
+        _resolver.Verify(r => r.LocateAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.OrderBy(i => i).SequenceEqual(new[] { 10, 11 })), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

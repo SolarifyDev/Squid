@@ -143,6 +143,7 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
     public async Task ProjectScopedCaller_EditingTheirProject_WithALibrarySetWhoseIdMatchesAnotherProjectsVariableSet_Succeeds()
     {
         var w = await SeedAsync();
+        await AddLibrarySetsUpToAsync(w.VariableSet2);
         var project = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project1));
         var edit = new UpdateProjectCommand { Id = project.Id, Project = new CreateOrUpdateProjectModel { Name = project.Name, Slug = project.Slug, ProjectGroupId = project.ProjectGroupId, LifecycleId = project.LifecycleId, Json = "{}", SpaceId = 1, IncludedLibraryVariableSetIds = [w.VariableSet2] } };
 
@@ -494,6 +495,18 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
 
         return task.Id;
     }
+
+    // A project may only include library sets of its own space, so the space is given library sets until one carries the wanted number.
+    private Task AddLibrarySetsUpToAsync(int id) => Run<SquidDbContext>(async db =>
+    {
+        while (!await db.Set<LibraryVariableSet>().AnyAsync(l => l.Id == id))
+        {
+            if (await db.Set<LibraryVariableSet>().AnyAsync(l => l.Id > id))
+                throw new InvalidOperationException($"Library set ids already passed {id}");
+
+            await AddAsync(db, new LibraryVariableSet { Name = $"library-{Guid.NewGuid():N}", ContentType = "Variables", Json = string.Empty, SpaceId = 1, Version = 1 });
+        }
+    });
 
     private static async Task<T> AddAsync<T>(SquidDbContext db, T entity) where T : class
     {

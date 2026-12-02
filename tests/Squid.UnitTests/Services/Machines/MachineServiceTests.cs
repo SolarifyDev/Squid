@@ -36,7 +36,7 @@ public class MachineServiceTests
         _mapper.Setup(m => m.Map<List<MachineDto>>(It.IsAny<List<Machine>>()))
             .Returns<List<Machine>>(list => list.Select(m => new MachineDto { Id = m.Id, Name = m.Name }).ToList());
 
-        _service = new MachineService(_mapper.Object, _machineDataProvider.Object, _trustDistributor.Object, _runtimeCache);
+        _service = new MachineService(_mapper.Object, _machineDataProvider.Object, _trustDistributor.Object, _runtimeCache, new SpaceResourcesFake().Validator);
     }
 
     // ========================================================================
@@ -598,7 +598,7 @@ public class MachineServiceTests
     }
 
     private MachineService NewServiceWithProtector(IAtRestSecretProtector protector) =>
-        new(_mapper.Object, _machineDataProvider.Object, _trustDistributor.Object, _runtimeCache, protector);
+        new(_mapper.Object, _machineDataProvider.Object, _trustDistributor.Object, _runtimeCache, new SpaceResourcesFake().Validator, protector);
 
     private static IAtRestSecretProtector RealProtector()
     {

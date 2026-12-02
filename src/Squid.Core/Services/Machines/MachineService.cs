@@ -48,14 +48,14 @@ public class MachineService : IMachineService
     // Protector optional: DI supplies the real one so an updated SSH proxy password is re-encrypted at
     // rest. Without one (tests), the value is stored as-is (pre-feature behaviour). The target validator and
     // change annotator are optional the same way: without them an edit is neither checked nor described.
-    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null, ISpaceReferenceValidator spaceReferences = null)
+    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, ISpaceReferenceValidator spaceReferences, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null)
     {
         _scopeFilter = scopeFilter;
-        _spaceReferences = spaceReferences;
         _mapper = mapper;
         _machineDataProvider = machineDataProvider;
         _trustDistributor = trustDistributor;
         _runtimeCache = runtimeCache;
+        _spaceReferences = spaceReferences;
         _protector = protector;
         _targetValidator = targetValidator;
         _annotator = annotator;
@@ -176,7 +176,6 @@ public class MachineService : IMachineService
         if (machine == null) throw new MachineNotFoundException(command.MachineId);
 
         await EnsureNameAvailableIfChangedAsync(machine, command, cancellationToken).ConfigureAwait(false);
-        await EnsurePolicyInMachineSpaceAsync(machine, command, cancellationToken).ConfigureAwait(false);
 
         // Parse style once — cheap but not free (JsonDocument.Parse on the
         // endpoint JSON); reused by both the validator and the dispatcher.
@@ -188,6 +187,7 @@ public class MachineService : IMachineService
         // entirely on rename-only / role-only updates.
         var hasStyleFieldToApply = EnsureCommandFieldsBelongToMachineStyle(machine.Id, style, command);
         var before = MachineChanges.Capture(machine);
+        var storedReferences = MachineReferences.Of(machine);
 
         ApplyCommonFields(machine, command);
 
@@ -196,6 +196,7 @@ public class MachineService : IMachineService
         var changes = MachineChanges.Describe(before, machine, style);
 
         await ValidateKubernetesApiEndpointAsync(machine, style, changes, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesInSpaceAsync(machine, storedReferences, cancellationToken).ConfigureAwait(false);
 
         _annotator?.Annotate(machine, changes);
 
@@ -222,16 +223,6 @@ public class MachineService : IMachineService
             throw new MachineNameConflictException(command.Name, spaceId);
     }
 
-    // A machine may use only a policy of its own space; the policy it already holds keeps saving.
-    private async Task EnsurePolicyInMachineSpaceAsync(Persistence.Entities.Deployments.Machine machine, UpdateMachineCommand command, CancellationToken ct)
-    {
-        if (command.MachinePolicyId is not { } policyId || _spaceReferences == null) return;
-
-        int[] stored = machine.MachinePolicyId is { } storedId ? [storedId] : [];
-
-        await _spaceReferences.EnsureInSpaceAsync(machine.SpaceId, ResourceKind.MachinePolicy, [policyId], stored, ct).ConfigureAwait(false);
-    }
-
     // Only an edit that changes the connection or the environments is checked, so a target saved before these checks
     // existed can still be renamed or disabled, even by a form that sends its unchanged settings back.
     private async Task ValidateKubernetesApiEndpointAsync(Persistence.Entities.Deployments.Machine machine, CommunicationStyle style, IReadOnlyList<DocumentFieldChange> changes, CancellationToken ct)
@@ -241,6 +232,13 @@ public class MachineService : IMachineService
         var endpoint = Deserialise<KubernetesApiEndpointDto>(machine.Endpoint);
 
         await _targetValidator.ValidateAsync(endpoint, machine.SpaceId, DeserialiseEnvironmentIds(machine.EnvironmentIds), ct).ConfigureAwait(false);
+    }
+
+    // Every environment, account and certificate the edit adds must be of the machine's stored space; what it already stores keeps saving.
+    private async Task EnsureReferencesInSpaceAsync(Persistence.Entities.Deployments.Machine machine, IReadOnlyDictionary<ResourceKind, List<int>> stored, CancellationToken ct)
+    {
+        foreach (var (kind, ids) in MachineReferences.Of(machine))
+            await _spaceReferences.EnsureInSpaceAsync(machine.SpaceId, kind, ids, stored[kind], ct).ConfigureAwait(false);
     }
 
     private static List<int> DeserialiseEnvironmentIds(string json) => string.IsNullOrWhiteSpace(json) ? new() : JsonSerializer.Deserialize<List<int>>(json) ?? new();
