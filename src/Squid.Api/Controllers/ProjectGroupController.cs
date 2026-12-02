@@ -65,7 +65,7 @@ public class ProjectGroupController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("GET", "{id:int}")]
+    [CanonicalRoute("GET", "{id:int}", NotFoundWhenNull = true)]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectGroupResponse))]
     public async Task<IActionResult> GetProjectGroupAsync([FromQuery] GetProjectGroupRequest request, CancellationToken cancellationToken)
     {

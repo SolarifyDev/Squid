@@ -65,7 +65,7 @@ public class EnvironmentController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("GET", "{id:int}")]
+    [CanonicalRoute("GET", "{id:int}", NotFoundWhenNull = true)]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetEnvironmentResponse))]
     public async Task<IActionResult> GetEnvironmentAsync([FromQuery] GetEnvironmentRequest request, CancellationToken cancellationToken)
     {

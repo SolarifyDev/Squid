@@ -7,6 +7,9 @@ using Microsoft.AspNetCore.Routing;
 using Squid.Api.Routing;
 using Squid.Core.Services.Deployments.Environments.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.OctopusImport.Exceptions;
+using Squid.Core.Services.Packages.Storage.Exceptions;
+using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Contracts;
 using Squid.Message.Response;
 
@@ -17,9 +20,9 @@ public class CanonicalResponseRulesTests
 {
     private const string ProjectTemplate = "api/v2/projects/{id:int}";
 
-    public enum Route { Legacy, Canonical, CanonicalCreate }
+    public enum Route { Legacy, Canonical, CanonicalCreate, CanonicalNotFoundWhenNull }
 
-    public enum Outcome { Success, SuccessWithoutCode, FailedIds, NoFailedIds, Forbidden, Conflict, ServerError }
+    public enum Outcome { Success, SuccessWithoutCode, FailedIds, NoFailedIds, NullData, Forbidden, Conflict, ServerError }
 
     public sealed class Created
     {
@@ -52,6 +55,11 @@ public class CanonicalResponseRulesTests
     [InlineData(Route.CanonicalCreate, Outcome.Forbidden, 403, HttpStatusCode.Forbidden, false)]    // a failed create is no 201 and has no Location
     [InlineData(Route.CanonicalCreate, Outcome.Conflict, 409, HttpStatusCode.Conflict, false)]
     [InlineData(Route.CanonicalCreate, Outcome.ServerError, 500, HttpStatusCode.InternalServerError, false)]
+    [InlineData(Route.Legacy, Outcome.NullData, 200, HttpStatusCode.OK, false)]                     // legacy keeps answering an empty success
+    [InlineData(Route.Canonical, Outcome.NullData, 200, HttpStatusCode.OK, false)]                  // undeclared: no data may mean "not ready yet"
+    [InlineData(Route.CanonicalNotFoundWhenNull, Outcome.NullData, 404, HttpStatusCode.NotFound, false)]
+    [InlineData(Route.CanonicalNotFoundWhenNull, Outcome.Success, 200, HttpStatusCode.OK, false)]
+    [InlineData(Route.CanonicalNotFoundWhenNull, Outcome.Forbidden, 403, HttpStatusCode.Forbidden, false)]   // a failure keeps its own status
     public void ResultFilter_AppliesTheCanonicalRules_OnlyOnCanonicalRoutes(Route route, Outcome outcome, int expectedStatus, HttpStatusCode expectedEnvelopeCode, bool expectLocation)
     {
         var envelope = Envelope(outcome);
@@ -70,15 +78,27 @@ public class CanonicalResponseRulesTests
     [InlineData(true, typeof(InvalidOperationException), HttpStatusCode.InternalServerError)]     // an unmarked exception keeps its mapping
     [InlineData(false, typeof(DeploymentEntityNotFoundException), HttpStatusCode.InternalServerError)]   // legacy keeps the table's mapping
     [InlineData(false, typeof(EnvironmentNotFoundException), HttpStatusCode.InternalServerError)]
-    public void NotFoundException_Is404_OnlyOnACanonicalRoute(bool canonical, Type exceptionType, HttpStatusCode expected)
+    [InlineData(true, typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict)]
+    [InlineData(true, typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.Conflict)]
+    [InlineData(false, typeof(PackageStoreNameConflictException), HttpStatusCode.InternalServerError)]   // legacy keeps the table's mapping (here the stand-in 500)
+    [InlineData(false, typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.InternalServerError)]
+    public void MarkedException_IsItsCanonicalStatus_OnlyOnACanonicalRoute(bool canonical, Type exceptionType, HttpStatusCode expected)
     {
         var httpContext = new DefaultHttpContext();
-        var exception = exceptionType == typeof(DeploymentEntityNotFoundException) ? new DeploymentEntityNotFoundException("Project", 1) : exceptionType == typeof(EnvironmentNotFoundException) ? new EnvironmentNotFoundException(1) : new InvalidOperationException("x");
 
         httpContext.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(canonical ? [new CanonicalRouteMetadata("X_Y")] : []), "test"));
 
-        NotFoundRule.ForException(httpContext, exception, HttpStatusCode.InternalServerError).ShouldBe(expected);
+        ConflictRule.ForException(httpContext, ExceptionOf(exceptionType), NotFoundRule.ForException(httpContext, ExceptionOf(exceptionType), HttpStatusCode.InternalServerError)).ShouldBe(expected);
     }
+
+    private static Exception ExceptionOf(Type type) => type.Name switch
+    {
+        nameof(DeploymentEntityNotFoundException) => new DeploymentEntityNotFoundException("Project", 1),
+        nameof(EnvironmentNotFoundException) => new EnvironmentNotFoundException(1),
+        nameof(PackageStoreNameConflictException) => new PackageStoreNameConflictException("x"),
+        nameof(OctopusImportSessionStateTransitionException) => new OctopusImportSessionStateTransitionException(OctopusImportSessionState.Uploaded, OctopusImportSessionState.Uploaded),
+        _ => new InvalidOperationException("x")
+    };
 
     [Theory]
     [InlineData(typeof(Created), "/api/v2/projects/42")]   // the id is a property of the data
@@ -106,6 +126,7 @@ public class CanonicalResponseRulesTests
         Outcome.SuccessWithoutCode => new SquidResponse<Created> { Data = new Created { Id = 42 } },
         Outcome.FailedIds => new SquidResponse<Bulk> { Code = HttpStatusCode.OK, Data = new Bulk { FailIds = [7] } },
         Outcome.NoFailedIds => new SquidResponse<Bulk> { Code = HttpStatusCode.OK, Data = new Bulk { FailIds = [] } },
+        Outcome.NullData => new SquidResponse<Created> { Code = HttpStatusCode.OK, Data = null },
         Outcome.Forbidden => new SquidResponse { Code = HttpStatusCode.Forbidden },
         Outcome.Conflict => new SquidResponse { Code = HttpStatusCode.Conflict },
         _ => new SquidResponse { Code = HttpStatusCode.InternalServerError }
@@ -118,6 +139,7 @@ public class CanonicalResponseRulesTests
         {
             Route.Legacy => [],
             Route.Canonical => [new CanonicalRouteMetadata("Projects_Delete")],
+            Route.CanonicalNotFoundWhenNull => [new CanonicalRouteMetadata("Projects_Get", NotFoundWhenNull: true)],
             _ => [new CanonicalRouteMetadata("Projects_Create", ProjectTemplate)]
         };
 

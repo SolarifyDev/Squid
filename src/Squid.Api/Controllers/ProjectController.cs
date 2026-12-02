@@ -66,7 +66,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpGet("detail/{id:int}")]
-    [CanonicalRoute("GET", "{id:int}")]
+    [CanonicalRoute("GET", "{id:int}", NotFoundWhenNull = true)]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectResponse))]
     public async Task<IActionResult> GetProjectAsync(int id)
     {

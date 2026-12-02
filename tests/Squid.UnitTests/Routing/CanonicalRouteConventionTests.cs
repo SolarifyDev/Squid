@@ -116,6 +116,7 @@ public class CanonicalRouteConventionTests
     [InlineData(typeof(CreatedAtUnknownController), "names no action of CreatedAtUnknown with a canonical GET route")]
     [InlineData(typeof(CreatedAtUnresolvedController), "route parameter 'id' of api/v2/unresolved/{id:int} is neither a property of ThingWithoutId nor of the one object it wraps")]
     [InlineData(typeof(CreatedAtUntypedController), "needs a typed 200 response")]
+    [InlineData(typeof(NotFoundWhenNullOnDeleteController), "NotFoundWhenNull on NotFoundWhenNullOnDelete.Delete belongs on a GET route, not DELETE")]
     public void Misconfiguration_FailsAtStartup(Type controller, string expectedMessage)
     {
         var exception = Should.Throw<InvalidOperationException>(() => Build(true, controller, typeof(WidgetsController), typeof(UntouchedController)));
@@ -132,6 +133,14 @@ public class CanonicalRouteConventionTests
         var action = Single(Build(true, typeof(ThingsController)), method, template);
 
         Metadata<CanonicalRouteMetadata>(action)?.CreatedAtTemplate.ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("GET", "api/v2/things/{id:int}", true)]   // declared on the resource GET
+    [InlineData("POST", "api/v2/things", false)]
+    public void NotFoundWhenNull_IsCarriedOnlyByTheRouteThatDeclaresIt(string method, string template, bool expected)
+    {
+        Metadata<CanonicalRouteMetadata>(Single(Build(true, typeof(ThingsController)), method, template)).NotFoundWhenNull.ShouldBe(expected);
     }
 
     private static T Metadata<T>(ControllerActionDescriptor action) where T : class => action.EndpointMetadata.OfType<T>().SingleOrDefault();
@@ -334,8 +343,17 @@ public class CanonicalRouteConventionTests
         [ProducesResponseType(200, Type = typeof(ThingResponse))]
         public IActionResult CreateThingAsync([FromBody] WidgetCommand command) => Ok();
 
-        [CanonicalRoute("GET", "{id:int}")]
+        [CanonicalRoute("GET", "{id:int}", NotFoundWhenNull = true)]
         public IActionResult GetThingAsync([FromQuery] GetThingRequest request) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/not-found-when-null-on-delete")]
+    [CanonicalRoutes("2026-11-29")]
+    public class NotFoundWhenNullOnDeleteController : ControllerBase
+    {
+        [CanonicalRoute("DELETE", "{id:int}", NotFoundWhenNull = true)]
+        public IActionResult DeleteAsync([FromQuery] GetThingRequest request) => Ok();
     }
 
     [ApiController]

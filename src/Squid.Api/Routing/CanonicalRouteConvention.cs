@@ -65,7 +65,7 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
 
         copy.Selectors.Clear();
 
-        for (var i = 0; i < routes.Count; i++) copy.Selectors.Add(BuildCanonicalSelector(template, routes[i], canonicalBase, new CanonicalRouteMetadata(OperationId(action, i), CreatedAtTemplate(controller, action, routes[i], canonicalBase))));
+        for (var i = 0; i < routes.Count; i++) copy.Selectors.Add(BuildCanonicalSelector(template, routes[i], canonicalBase, new CanonicalRouteMetadata(OperationId(action, i), CreatedAtTemplate(controller, action, routes[i], canonicalBase), NotFoundWhenNull(controller, action, routes[i]))));
 
         if (copy.Selectors.All(IsBodyless)) BindBodyFromQuery(copy);
 
@@ -86,6 +86,16 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
         selector.EndpointMetadata.Add(metadata);
 
         return selector;
+    }
+
+    // ── Not found when null ──────────────────────────────────────────────────
+
+    private static bool NotFoundWhenNull(ControllerModel controller, ActionModel action, CanonicalRouteAttribute route)
+    {
+        if (route.NotFoundWhenNull && !string.Equals(route.HttpMethod, HttpMethods.Get, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"NotFoundWhenNull on {controller.ControllerName}.{action.ActionName} belongs on a GET route, not {route.HttpMethod}");
+
+        return route.NotFoundWhenNull;
     }
 
     // ── Created ──────────────────────────────────────────────────────────────
