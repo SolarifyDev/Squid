@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Deployments.Variable;
 /// none, is not found.
 /// </summary>
 [RequiresPermission(Permission.VariableView)]
+[MessageSummary("Get a variable set of the current space with its variables.")]
 public class GetVariableSetDetailRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

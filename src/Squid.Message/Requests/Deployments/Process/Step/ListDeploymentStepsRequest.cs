@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Deployments.Process.Step;
 
 /// <summary>One page of a deployment process's steps, in step order.</summary>
 [RequiresPermission(Permission.ProcessView)]
+[MessageSummary("List the steps of a deployment process.")]
 public class ListDeploymentStepsRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

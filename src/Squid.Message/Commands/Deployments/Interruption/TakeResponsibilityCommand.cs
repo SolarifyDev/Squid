@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Interruption;
 
 [RequiresPermission(Permission.InterruptionSubmit)]
+[MessageSummary("Take responsibility for a pending interruption.")]
+[ChangeRisk(ChangeRisk.High)]
 public class TakeResponsibilityCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -8,6 +8,7 @@ namespace Squid.Message.Requests.BuiltInPackages;
 /// <summary>One page of the packages of the request space's built-in feed, ordered by package id.</summary>
 [RequiresPermission(Permission.FeedView)]
 [SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("List the packages in the built-in feed of the current space.")]
 public class BuiltInPackageListRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

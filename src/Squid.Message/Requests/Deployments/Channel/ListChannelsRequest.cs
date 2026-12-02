@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Deployments.Channel;
 
 /// <summary>One page of the request space's channels, optionally of one project and those whose name contains <see cref="Keyword"/>, narrowed to the caller's scope.</summary>
 [RequiresPermission(Permission.ChannelView)]
+[MessageSummary("List the channels of the current space.")]
 public class ListChannelsRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

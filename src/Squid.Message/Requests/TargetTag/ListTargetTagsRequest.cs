@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.TargetTag;
 
 [RequiresPermission(Permission.MachineView)]
 [SpaceLevelResource("machine policies and target tags are shared by machines across the space")]
+[MessageSummary("List the target tags of the current space.")]
 public class ListTargetTagsRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

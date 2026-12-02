@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Machines;
 
 /// <summary>One machine of the request space; a machine of another space, or none, is not found.</summary>
 [RequiresPermission(Permission.MachineView)]
+[MessageSummary("Get a machine of the current space.")]
 public class GetMachineRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

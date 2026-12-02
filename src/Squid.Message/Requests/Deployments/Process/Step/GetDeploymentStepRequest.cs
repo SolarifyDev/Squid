@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Process.Step;
 
 [RequiresPermission(Permission.ProcessView)]
+[MessageSummary("Get a step of a deployment process.")]
 public class GetDeploymentStepRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

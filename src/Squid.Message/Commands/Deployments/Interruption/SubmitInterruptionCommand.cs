@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Interruption;
 
 [RequiresPermission(Permission.InterruptionSubmit)]
+[MessageSummary("Submit a response to a guided failure or manual intervention.")]
+[ChangeRisk(ChangeRisk.High)]
 public class SubmitInterruptionCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

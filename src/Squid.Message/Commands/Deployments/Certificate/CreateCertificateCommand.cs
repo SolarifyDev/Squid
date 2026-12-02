@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.Deployments.Certificate;
 
 [RequiresPermission(Permission.AccountCreate)]
 [SpaceLevelResource("accounts and certificates are space-level infrastructure")]
+[MessageSummary("Upload a certificate to the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class CreateCertificateCommand : ICommand, ISpaceScoped
 {
     public string Name { get; set; }

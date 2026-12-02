@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Machines;
 
 [RequiresPermission(Permission.MachineView)]
 [SpaceLevelResource("machine policies and target tags are shared by machines across the space")]
+[MessageSummary("Get a machine policy.")]
 public class GetMachinePolicyRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

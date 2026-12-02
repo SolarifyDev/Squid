@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.Authorization;
 
 /// <summary>Removes role assignment <see cref="ScopedUserRoleId"/> of team <see cref="TeamId"/>; an assignment of another team, or none, is not found and nothing is removed.</summary>
 [RequiresPermission(Permission.TeamEdit)]
+[MessageSummary("Remove a role assignment from a team.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteTeamRoleAssignmentCommand : ICommand, ISpaceScoped
 {
     [FromRouteValue("id")]

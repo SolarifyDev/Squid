@@ -8,6 +8,8 @@ namespace Squid.Message.Commands.Deployments.Account;
 
 [RequiresPermission(Permission.AccountCreate)]
 [SpaceLevelResource("accounts and certificates are space-level infrastructure")]
+[MessageSummary("Create a deployment account with its credentials in the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class CreateDeploymentAccountCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }

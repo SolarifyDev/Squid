@@ -6,6 +6,8 @@ namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
 [SpaceLevelResource("generates an install script; the agent's environments are checked when it registers")]
+[MessageSummary("Generate an install script for a Kubernetes agent target.")]
+[ChangeRisk(ChangeRisk.High)]
 public class GenerateKubernetesAgentInstallScriptCommand : ICommand, ISpaceScoped
 {
     public string AgentName { get; set; }

@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.Deployments.ProjectGroup;
 
 [RequiresPermission(Permission.ProjectCreate)]
 [SpaceLevelResource("creates a new project group, which no project group scope can name yet")]
+[MessageSummary("Create a project group in the current space.")]
+[ChangeRisk(ChangeRisk.Low)]
 public class CreateProjectGroupCommand : ICommand, ISpaceScoped
 {
     public CreateOrUpdateProjectGroupModel ProjectGroup { get; set; }

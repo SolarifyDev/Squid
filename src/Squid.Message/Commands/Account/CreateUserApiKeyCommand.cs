@@ -10,6 +10,8 @@ namespace Squid.Message.Commands.Account;
 /// <summary>Creates a key for the caller, or, with <see cref="Permission.UserEdit"/>, for a service account. Never for another person.</summary>
 [SpaceLevelResource("API keys belong to a user account, which lives outside every space; no project, environment or project group scope applies")]
 [RequiresPermission(Permission.UserEdit, UnlessSelf = true)]
+[MessageSummary("Create an API key for yourself or for a service account.")]
+[ChangeRisk(ChangeRisk.High)]
 public class CreateUserApiKeyCommand : ICommand, IUserScoped, IApiKeyLifetime
 {
     /// <summary>The owner of the new key, taken from the route; null means the caller. Never read from the body.</summary>

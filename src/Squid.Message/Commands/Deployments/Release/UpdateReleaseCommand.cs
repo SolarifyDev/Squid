@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Release;
 
 [RequiresPermission(Permission.ReleaseEdit)]
+[MessageSummary("Update a release.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateReleaseCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

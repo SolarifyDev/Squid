@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ServerTask;
 
 [RequiresPermission(Permission.TaskCreate)]
+[MessageSummary("Resume a paused task.")]
+[ChangeRisk(ChangeRisk.High)]
 public class ResumeServerTaskCommand : ICommand
 {
     [ResourceScope(ResourceKind.ServerTask)]

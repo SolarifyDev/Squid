@@ -21,6 +21,8 @@ namespace Squid.Message.Commands.Machine;
 /// when the machine is of the matching style.</para>
 /// </summary>
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Update a machine's details and connection settings.")]
+[ChangeRisk(ChangeRisk.High)]
 public class UpdateMachineCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

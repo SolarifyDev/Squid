@@ -8,6 +8,8 @@ namespace Squid.Message.Commands.Deployments.Environment;
 
 [RequiresPermission(Permission.EnvironmentCreate)]
 [SpaceLevelResource("creates a new environment, which no environment scope can name yet")]
+[MessageSummary("Create an environment in the current space.")]
+[ChangeRisk(ChangeRisk.Low)]
 public class CreateEnvironmentCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }

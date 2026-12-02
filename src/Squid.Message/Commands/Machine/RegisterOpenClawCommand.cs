@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
+[MessageSummary("Register an OpenClaw target.")]
+[ChangeRisk(ChangeRisk.High)]
 public class RegisterOpenClawCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
 {
     [ResourceScopeExempt("machine policies have been listed to, and assigned from, every space; narrowing them needs a data migration decision")]

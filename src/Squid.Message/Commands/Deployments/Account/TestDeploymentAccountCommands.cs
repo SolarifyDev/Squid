@@ -9,6 +9,8 @@ namespace Squid.Message.Commands.Deployments.Account;
 /// <summary>Tests credentials that are not saved yet: the same fields as creating an account.</summary>
 [RequiresPermission(Permission.AccountCreate)]
 [SpaceLevelResource("accounts and certificates are space-level infrastructure")]
+[MessageSummary("Test unsaved deployment account credentials.")]
+[ChangeRisk(ChangeRisk.High)]
 public class TestDeploymentAccountCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }
@@ -22,6 +24,8 @@ public class TestDeploymentAccountCommand : ICommand, ISpaceScoped
 /// form can test its changes; secrets the edit leaves out are taken from the saved account.
 /// </summary>
 [RequiresPermission(Permission.AccountEdit)]
+[MessageSummary("Test a saved deployment account, optionally with unsaved edits.")]
+[ChangeRisk(ChangeRisk.High)]
 public class TestSavedDeploymentAccountCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }
@@ -36,6 +40,8 @@ public class TestSavedDeploymentAccountCommand : ICommand, ISpaceScoped
 /// <summary>Runs the connection check of every target that logs in with the account (each one recorded like its manual health check).</summary>
 [RequiresPermission(Permission.AccountView)]
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Run a connection check on every target that uses a deployment account.")]
+[ChangeRisk(ChangeRisk.High)]
 public class TestDeploymentAccountTargetsCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }

@@ -8,6 +8,8 @@ namespace Squid.Message.Commands.OctopusImport;
 /// <summary>Creates an import session whose only source is an Octopus server's REST API.</summary>
 [RequiresPermission(Permission.ProjectCreate)]
 [SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes")]
+[MessageSummary("Start an Octopus import session that reads from an Octopus server's API.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class ConnectOctopusImportCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

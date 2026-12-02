@@ -1,7 +1,11 @@
 using Squid.Message.Response;
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
 
 namespace Squid.Message.Commands.Account;
 
+[MessageSummary("Change a user's password.")]
+[ChangeRisk(ChangeRisk.High)]
 public class ChangePasswordCommand : ICommand
 {
     public int UserId { get; set; }
