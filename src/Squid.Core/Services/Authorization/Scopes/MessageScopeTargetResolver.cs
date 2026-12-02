@@ -18,14 +18,20 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
         return ResourceScopeTargets.Combine(perProperty);
     }
 
-    public async Task<IReadOnlyCollection<int>> ResolveSpacesAsync(object message, CancellationToken ct)
+    public async Task<ResourceSpaces> ResolveSpacesAsync(object message, CancellationToken ct)
     {
         var spaces = new HashSet<int>();
+        var includesSystem = false;
 
         foreach (var declaration in MessageScopeDeclarations.For(message.GetType()))
-            spaces.UnionWith(await SpacesOfAsync(declaration, message, ct).ConfigureAwait(false));
+        {
+            var found = await SpacesOfAsync(declaration, message, ct).ConfigureAwait(false);
 
-        return spaces;
+            spaces.UnionWith(BoundSpaces(found));
+            includesSystem |= IsSystem(declaration, found);
+        }
+
+        return new ResourceSpaces(spaces, includesSystem);
     }
 
     private async Task<IReadOnlyList<IReadOnlyList<ResourceScopeTarget>>> ResolveEachAsync(IReadOnlyList<ResourceScopeDeclaration> declarations, object message, CancellationToken ct)
@@ -50,17 +56,20 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
     // A kind that only belongs to a space has no placement a role's scope could restrict, so there is nothing to read for it.
     private bool IsSpaceOnly(ResourceScopeDeclaration declaration) => registry.Get(declaration.Kind) is SpaceOnlyResourceScopeResolver;
 
-    private async Task<IEnumerable<int>> SpacesOfAsync(ResourceScopeDeclaration declaration, object message, CancellationToken ct)
+    // The space of every resource of the declaration that exists, null for one of no space; ids that match nothing are left out.
+    private async Task<IReadOnlyList<int?>> SpacesOfAsync(ResourceScopeDeclaration declaration, object message, CancellationToken ct)
     {
         var ids = MessageScopeDeclarations.ReadIds(declaration, message).ToList();
         var cached = ids.Select(id => (Known: spaceCache.TryGet(declaration.Kind, id, out var spaceId), SpaceId: spaceId)).ToList();
 
-        if (cached.All(entry => entry.Known)) return BoundSpaces(cached.Select(entry => entry.SpaceId));
+        if (cached.All(entry => entry.Known)) return cached.Select(entry => entry.SpaceId).ToList();
 
         var located = await LocateAsync(declaration, message, ct).ConfigureAwait(false);
 
-        return BoundSpaces(located.Select(resource => resource.SpaceId));
+        return located.Select(resource => resource.SpaceId).ToList();
     }
+
+    private bool IsSystem(ResourceScopeDeclaration declaration, IReadOnlyList<int?> found) => found.Any(spaceId => spaceId == null) && registry.Get(declaration.Kind).IsSystemWhenSpaceless;
 
     private async Task<IReadOnlyList<LocatedResource>> LocateAsync(ResourceScopeDeclaration declaration, object message, CancellationToken ct)
     {

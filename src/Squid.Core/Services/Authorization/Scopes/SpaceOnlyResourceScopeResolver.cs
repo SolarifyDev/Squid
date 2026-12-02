@@ -13,8 +13,11 @@ public abstract class SpaceOnlyResourceScopeResolver : LocatingResourceScopeReso
     {
         var owners = await ReadSpacesAsync(ids.ToList(), ct).ConfigureAwait(false);
 
-        return owners.Select(owner => ScopePlacement.Locate(Kind, owner.Id, owner.SpaceId)).ToList();
+        return owners.Select(owner => ScopePlacement.Locate(Kind, owner.Id, owner.SpaceId) with { SpaceIsFixed = owner.SpaceIsFixed }).ToList();
     }
 
-    protected abstract Task<List<(int Id, int? SpaceId)>> ReadSpacesAsync(List<int> ids, CancellationToken ct);
+    protected abstract Task<List<SpaceOwner>> ReadSpacesAsync(List<int> ids, CancellationToken ct);
+
+    /// <summary>The space one resource belongs to, and whether it can change after the resource was created (see <see cref="LocatedResource.SpaceIsFixed"/>).</summary>
+    protected sealed record SpaceOwner(int Id, int? SpaceId, bool SpaceIsFixed = true);
 }

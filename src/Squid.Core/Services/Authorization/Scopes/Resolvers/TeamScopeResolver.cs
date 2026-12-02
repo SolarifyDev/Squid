@@ -8,11 +8,20 @@ public sealed class TeamScopeResolver(IRepository repository) : SpaceOnlyResourc
 {
     public override ResourceKind Kind => ResourceKind.Team;
 
-    // A team of space 0 (the built-in teams, each space's owners team) is shared by every space.
-    protected override async Task<List<(int Id, int? SpaceId)>> ReadSpacesAsync(List<int> ids, CancellationToken ct)
-    {
-        var rows = await repository.QueryNoTracking<Team>(t => ids.Contains(t.Id)).Select(t => new { t.Id, t.SpaceId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
+    public override bool IsSystemWhenSpaceless => true;
 
-        return rows.Select(r => (r.Id, (int?)r.SpaceId)).ToList();
+    // A team of space 0 is a system team, shared by every space, unless it is one space's owners team (see TeamPlacement).
+    protected override async Task<List<SpaceOwner>> ReadSpacesAsync(List<int> ids, CancellationToken ct)
+    {
+        var rows = await TeamPlacement.Of(repository, repository.QueryNoTracking<Team>(t => ids.Contains(t.Id))).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
+
+        return rows.Select(r => Owner(r.TeamId, r)).ToList();
+    }
+
+    private static SpaceOwner Owner(int id, TeamPlacement.Facts facts)
+    {
+        var (spaceId, spaceIsFixed) = TeamPlacement.Place(facts);
+
+        return new SpaceOwner(id, spaceId, spaceIsFixed);
     }
 }

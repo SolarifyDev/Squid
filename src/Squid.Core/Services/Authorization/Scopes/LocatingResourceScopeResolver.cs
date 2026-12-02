@@ -8,6 +8,8 @@ public abstract class LocatingResourceScopeResolver : IResourceScopeResolver
 {
     public abstract ResourceKind Kind { get; }
 
+    public virtual bool IsSystemWhenSpaceless => false;
+
     public abstract Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct);
 
     public async Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct)

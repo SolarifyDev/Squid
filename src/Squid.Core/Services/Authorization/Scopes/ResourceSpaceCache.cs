@@ -16,7 +16,7 @@ public sealed class ResourceSpaceCache(ResourceSpaceCacheSetting setting) : IRes
 
     public void Remember(IEnumerable<LocatedResource> resources)
     {
-        foreach (var resource in resources)
+        foreach (var resource in resources.Where(resource => resource.SpaceIsFixed))
         {
             StartOverWhenFull();
 
