@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.Certificate;
 public class DeleteCertificatesCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [FromRouteValue("id")]
     [ResourceScope(ResourceKind.Certificate)]
     public List<int> Ids { get; set; }
 }
@@ -16,7 +17,7 @@ public class DeleteCertificatesResponse : SquidResponse<DeleteCertificatesRespon
 {
 }
 
-public class DeleteCertificatesResponseData
+public class DeleteCertificatesResponseData : IReportsFailedIds
 {
     public List<int> FailIds { get; set; }
 }

@@ -1,3 +1,4 @@
+using Squid.Api.Routing;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Requests.Machines;
 using Microsoft.AspNetCore.Authorization;
@@ -7,6 +8,7 @@ namespace Squid.Api.Controllers;
 [Authorize]
 [ApiController]
 [Route("api/machines")]
+[CanonicalRoutes("2026-12-01")]
 public class MachineController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -98,6 +100,7 @@ public class MachineController : ControllerBase
     }
     
     [HttpPost("update")]
+    [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateMachineResponse))]
     public async Task<IActionResult> UpdateMachineAsync([FromBody] UpdateMachineCommand command, CancellationToken ct)
     {
@@ -107,6 +110,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpGet("list")]
+    [SucceededBy(nameof(ListMachinesAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMachinesResponse))]
     public async Task<IActionResult> GetMachinesAsync([FromQuery] GetMachinesRequest request, CancellationToken ct)
     {
@@ -115,7 +119,26 @@ public class MachineController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListMachinesResponse))]
+    public async Task<IActionResult> ListMachinesAsync([FromQuery] ListMachinesRequest request, CancellationToken ct)
+    {
+        var response = await _mediator.RequestAsync<ListMachinesRequest, ListMachinesResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "{id:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMachineResponse))]
+    public async Task<IActionResult> GetMachineAsync([FromQuery] GetMachineRequest request, CancellationToken ct)
+    {
+        var response = await _mediator.RequestAsync<GetMachineRequest, GetMachineResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpPost("delete")]
+    [CanonicalRoute("DELETE", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteMachinesResponse))]
     public async Task<IActionResult> DeleteMachinesAsync([FromBody] DeleteMachinesCommand command, CancellationToken ct)
     {
@@ -153,35 +176,39 @@ public class MachineController : ControllerBase
 
     /// <summary>Tests a brand-new, unsaved Kubernetes API target (the register payload): runs the real health check, records nothing.</summary>
     [HttpPost("test-connection/kubernetes-api")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    [CanonicalRoute("POST", "connection-tests/kubernetes-api")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestKubernetesApiConnectionResponse))]
     public async Task<IActionResult> TestKubernetesApiConnectionAsync([FromBody] TestKubernetesApiConnectionCommand command, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestKubernetesApiConnectionCommand, TestConnectionResponse>(command, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestKubernetesApiConnectionCommand, TestKubernetesApiConnectionResponse>(command, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
 
     /// <summary>Tests unsaved edits of a saved Kubernetes API target (applied over it as saving would): runs the real health check, records nothing.</summary>
     [HttpPost("{machineId:int}/test-connection/draft")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    [CanonicalRoute("POST", "{machineId:int}/connection-tests/draft")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestMachineConnectionDraftResponse))]
     public async Task<IActionResult> TestMachineConnectionDraftAsync([FromRoute] int machineId, [FromBody] TestMachineConnectionDraftCommand command, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestMachineConnectionDraftCommand, TestConnectionResponse>(command with { MachineId = machineId }, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestMachineConnectionDraftCommand, TestMachineConnectionDraftResponse>(command with { MachineId = machineId }, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
 
     /// <summary>Tests a saved target: its manual health check (recorded), with a plain-language cause.</summary>
     [HttpPost("{machineId:int}/test-connection")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    [CanonicalRoute("POST", "{machineId:int}/connection-tests")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestMachineConnectionResponse))]
     public async Task<IActionResult> TestMachineConnectionAsync([FromRoute] int machineId, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestMachineConnectionCommand, TestConnectionResponse>(new TestMachineConnectionCommand { MachineId = machineId }, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestMachineConnectionCommand, TestMachineConnectionResponse>(new TestMachineConnectionCommand { MachineId = machineId }, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
 
     [HttpPost("{machineId:int}/health-check")]
+    [CanonicalRoute("POST", "{machineId:int}/health-checks")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RunMachineHealthCheckResponse))]
     public async Task<IActionResult> RunHealthCheckAsync(int machineId, CancellationToken ct)
     {
@@ -203,6 +230,7 @@ public class MachineController : ControllerBase
     /// no dispatch.
     /// </summary>
     [HttpGet("{machineId:int}/upgrade-info")]
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-info")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetUpgradeInfoResponse))]
     public async Task<IActionResult> GetUpgradeInfoAsync(int machineId, CancellationToken ct)
     {
@@ -226,6 +254,7 @@ public class MachineController : ControllerBase
     /// recently (cache cold; refills on next health check).</para>
     /// </summary>
     [HttpGet("{machineId:int}/upgrade-events")]
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-events")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetUpgradeEventTimelineResponse))]
     public async Task<IActionResult> GetUpgradeEventTimelineAsync(int machineId, CancellationToken ct)
     {
@@ -245,6 +274,7 @@ public class MachineController : ControllerBase
     /// operators can SSH for the on-disk original.
     /// </summary>
     [HttpGet("{machineId:int}/upgrade-log")]
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-log")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetUpgradeLogResponse))]
     public async Task<IActionResult> GetUpgradeLogAsync(int machineId, CancellationToken ct)
     {
@@ -264,6 +294,7 @@ public class MachineController : ControllerBase
     /// probe. In-memory recent-events buffer (not persisted across restarts).
     /// </summary>
     [HttpGet("{machineId:int}/connection-log")]
+    [CanonicalRoute("GET", "{machineId:int}/connection-log")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMachineConnectionLogResponse))]
     public async Task<IActionResult> GetConnectionLogAsync([FromRoute] int machineId, [FromQuery] GetMachineConnectionLogRequest request, CancellationToken ct)
     {
@@ -290,6 +321,7 @@ public class MachineController : ControllerBase
     /// cold; refills on next health check).</para>
     /// </summary>
     [HttpGet("{machineId:int}/upgrade-status")]
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-status")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetUpgradeStatusResponse))]
     public async Task<IActionResult> GetUpgradeStatusAsync(int machineId, CancellationToken ct)
     {
@@ -301,6 +333,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpPost("{machineId:int}/upgrade")]
+    [CanonicalRoute("POST", "{machineId:int}/upgrades")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpgradeMachineResponse))]
     public async Task<IActionResult> UpgradeMachineAsync(int machineId, [FromBody] UpgradeMachineCommand body, CancellationToken ct)
     {

@@ -52,22 +52,13 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     private static readonly string[] NotYetCanonical =
     [
         "AccountController",
-        "CertificateController",
         "ChannelController",
         "ChatController",
-        "DeploymentAccountController",
-        "DeploymentController",
         "DeploymentProcessController",
         "DeploymentStepController",
-        "EventsController",
-        "InterruptionController",
         "LifeCycleController",
-        "MachineController",
-        "MachinePolicyController",
-        "ReleaseController",
         "RunbookController",
         "ServerConfigurationController",
-        "ServerTaskController",
         "SetupStatusController",
         "VariableSetController",
     ];

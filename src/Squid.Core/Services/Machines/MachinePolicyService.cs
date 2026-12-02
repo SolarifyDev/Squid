@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Machines.Exceptions;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Machine;
 using Squid.Message.Requests.Machines;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Machines;
 
@@ -12,9 +14,15 @@ public interface IMachinePolicyService : IScopedDependency
 {
     Task<GetMachinePoliciesResponse> GetAllAsync(CancellationToken cancellationToken = default);
 
+    Task<ListMachinePoliciesResponse> ListAsync(ListMachinePoliciesRequest request, CancellationToken cancellationToken = default);
+
     Task<GetMachinePolicyResponse> GetByIdAsync(GetMachinePolicyRequest request, CancellationToken cancellationToken = default);
 
     Task<SaveMachinePolicyResponse> SaveAsync(SaveMachinePolicyCommand command, CancellationToken cancellationToken = default);
+
+    Task<CreateMachinePolicyResponse> CreateAsync(CreateMachinePolicyCommand command, CancellationToken cancellationToken = default);
+
+    Task<UpdateMachinePolicyResponse> UpdateAsync(UpdateMachinePolicyCommand command, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(DeleteMachinePolicyCommand command, CancellationToken cancellationToken = default);
 }
@@ -40,12 +48,16 @@ public class MachinePolicyService(IMachinePolicyDataProvider dataProvider, IMach
         };
     }
 
+    public async Task<ListMachinePoliciesResponse> ListAsync(ListMachinePoliciesRequest request, CancellationToken cancellationToken = default)
+    {
+        var page = await dataProvider.GetPageAsync(request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        return new ListMachinePoliciesResponse { Data = new PagedResult<MachinePolicyDto> { Items = page.Items.Select(ToDto).ToList(), TotalCount = page.TotalCount } };
+    }
+
     public async Task<GetMachinePolicyResponse> GetByIdAsync(GetMachinePolicyRequest request, CancellationToken cancellationToken = default)
     {
-        var policy = await dataProvider.GetByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
-
-        if (policy == null)
-            throw new InvalidOperationException($"MachinePolicy {request.Id} not found");
+        var policy = await LoadAsync(request.Id, cancellationToken).ConfigureAwait(false);
 
         return new GetMachinePolicyResponse { Data = ToDto(policy) };
     }
@@ -54,33 +66,46 @@ public class MachinePolicyService(IMachinePolicyDataProvider dataProvider, IMach
     {
         var dto = command.MachinePolicy;
 
-        if (dto.Id > 0)
-        {
-            var existing = await dataProvider.GetByIdAsync(dto.Id, cancellationToken).ConfigureAwait(false);
+        var saved = dto.Id > 0 ? await UpdateExistingAsync(dto.Id, dto, cancellationToken).ConfigureAwait(false) : await AddNewAsync(dto, cancellationToken).ConfigureAwait(false);
 
-            if (existing == null)
-                throw new InvalidOperationException($"MachinePolicy {dto.Id} not found");
+        return new SaveMachinePolicyResponse { Data = saved };
+    }
 
-            ApplyDto(existing, dto);
-            await dataProvider.UpdateAsync(existing, cancellationToken).ConfigureAwait(false);
+    public async Task<CreateMachinePolicyResponse> CreateAsync(CreateMachinePolicyCommand command, CancellationToken cancellationToken = default)
+    {
+        return new CreateMachinePolicyResponse { Data = await AddNewAsync(command.MachinePolicy, cancellationToken).ConfigureAwait(false) };
+    }
 
-            return new SaveMachinePolicyResponse { Data = ToDto(existing) };
-        }
+    public async Task<UpdateMachinePolicyResponse> UpdateAsync(UpdateMachinePolicyCommand command, CancellationToken cancellationToken = default)
+    {
+        return new UpdateMachinePolicyResponse { Data = await UpdateExistingAsync(command.Id, command.MachinePolicy, cancellationToken).ConfigureAwait(false) };
+    }
 
+    private async Task<MachinePolicyDto> AddNewAsync(MachinePolicyDto dto, CancellationToken cancellationToken)
+    {
         var entity = new MachinePolicy();
 
         ApplyDto(entity, dto);
         await dataProvider.AddAsync(entity, cancellationToken).ConfigureAwait(false);
 
-        return new SaveMachinePolicyResponse { Data = ToDto(entity) };
+        return ToDto(entity);
     }
+
+    private async Task<MachinePolicyDto> UpdateExistingAsync(int id, MachinePolicyDto dto, CancellationToken cancellationToken)
+    {
+        var existing = await LoadAsync(id, cancellationToken).ConfigureAwait(false);
+
+        ApplyDto(existing, dto);
+        await dataProvider.UpdateAsync(existing, cancellationToken).ConfigureAwait(false);
+
+        return ToDto(existing);
+    }
+
+    private async Task<MachinePolicy> LoadAsync(int id, CancellationToken cancellationToken) => await dataProvider.GetByIdAsync(id, cancellationToken).ConfigureAwait(false) ?? throw new MachinePolicyNotFoundException(id);
 
     public async Task DeleteAsync(DeleteMachinePolicyCommand command, CancellationToken cancellationToken = default)
     {
-        var policy = await dataProvider.GetByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
-
-        if (policy == null)
-            throw new InvalidOperationException($"MachinePolicy {command.Id} not found");
+        var policy = await LoadAsync(command.Id, cancellationToken).ConfigureAwait(false);
 
         if (policy.IsDefault)
             throw new InvalidOperationException("Cannot delete the default machine policy");

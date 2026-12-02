@@ -5,11 +5,14 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.Machines;
+using Squid.Core.Services.Machines.Exceptions;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Machine;
+using Squid.Message.Requests.Machines;
 
 namespace Squid.UnitTests.Services.Machines;
 
@@ -501,5 +504,80 @@ public class MachinePolicyServiceTests
 
         policyDataProvider.Verify(p => p.DeleteAsync(It.IsAny<MachinePolicy>(), It.IsAny<CancellationToken>()), Times.Never);
         machineDataProvider.Verify(p => p.GetMachinesByPolicyIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // ========================================================================
+    // Create / Update / Save — the canonical writes and the legacy save share one path
+    // ========================================================================
+
+    [Fact]
+    public async Task Create_IgnoresAnIdInTheBody_AndAlwaysAddsANewPolicy()
+    {
+        var policyDataProvider = new Mock<IMachinePolicyDataProvider>();
+        var service = new MachinePolicyService(policyDataProvider.Object, new Mock<IMachineDataProvider>().Object);
+
+        await service.CreateAsync(new CreateMachinePolicyCommand { MachinePolicy = new MachinePolicyDto { Id = 7, SpaceId = 1, Name = "created" } });
+
+        policyDataProvider.Verify(p => p.AddAsync(It.Is<MachinePolicy>(m => m.Name == "created" && m.Id == 0), It.IsAny<CancellationToken>()), Times.Once);
+        policyDataProvider.Verify(p => p.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Update_EditsThePolicyTheCommandNames_NotTheIdInTheBody()
+    {
+        var policyDataProvider = new Mock<IMachinePolicyDataProvider>();
+        var named = new MachinePolicy { Id = 3, Name = "before" };
+
+        policyDataProvider.Setup(p => p.GetByIdAsync(3, It.IsAny<CancellationToken>())).ReturnsAsync(named);
+
+        var service = new MachinePolicyService(policyDataProvider.Object, new Mock<IMachineDataProvider>().Object);
+
+        var response = await service.UpdateAsync(new UpdateMachinePolicyCommand { Id = 3, MachinePolicy = new MachinePolicyDto { Id = 9, SpaceId = 1, Name = "after" } });
+
+        response.Data.Id.ShouldBe(3);
+        response.Data.Name.ShouldBe("after");
+        policyDataProvider.Verify(p => p.UpdateAsync(named, It.IsAny<CancellationToken>()), Times.Once);
+        policyDataProvider.Verify(p => p.GetByIdAsync(9, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(4, false)]
+    public async Task Save_AddsWithoutAnId_UpdatesWithOne(int id, bool expectAdd)
+    {
+        var policyDataProvider = new Mock<IMachinePolicyDataProvider>();
+
+        policyDataProvider.Setup(p => p.GetByIdAsync(4, It.IsAny<CancellationToken>())).ReturnsAsync(new MachinePolicy { Id = 4 });
+
+        var service = new MachinePolicyService(policyDataProvider.Object, new Mock<IMachineDataProvider>().Object);
+
+        await service.SaveAsync(new SaveMachinePolicyCommand { MachinePolicy = new MachinePolicyDto { Id = id, SpaceId = 1, Name = "saved" } });
+
+        policyDataProvider.Verify(p => p.AddAsync(It.IsAny<MachinePolicy>(), It.IsAny<CancellationToken>()), expectAdd ? Times.Once() : Times.Never());
+        policyDataProvider.Verify(p => p.UpdateAsync(It.IsAny<MachinePolicy>(), It.IsAny<CancellationToken>()), expectAdd ? Times.Never() : Times.Once());
+    }
+
+    public static TheoryData<string> MissingPolicyOperations => new() { "get", "save", "update", "delete" };
+
+    [Theory]
+    [MemberData(nameof(MissingPolicyOperations))]
+    public async Task MissingPolicy_IsReportedAsNotFound_WithTheMessageLegacyRoutesAlwaysAnswered(string operation)
+    {
+        var service = new MachinePolicyService(new Mock<IMachinePolicyDataProvider>().Object, new Mock<IMachineDataProvider>().Object);
+        var dto = new MachinePolicyDto { Id = 987654, SpaceId = 1, Name = "missing" };
+
+        Task act() => operation switch
+        {
+            "get" => service.GetByIdAsync(new GetMachinePolicyRequest { Id = 987654 }),
+            "save" => service.SaveAsync(new SaveMachinePolicyCommand { MachinePolicy = dto }),
+            "update" => service.UpdateAsync(new UpdateMachinePolicyCommand { Id = 987654, MachinePolicy = dto }),
+            _ => service.DeleteAsync(new DeleteMachinePolicyCommand { Id = 987654 })
+        };
+
+        var exception = await Should.ThrowAsync<MachinePolicyNotFoundException>(act);
+
+        exception.Message.ShouldBe("MachinePolicy 987654 not found");
+        exception.ShouldBeAssignableTo<InvalidOperationException>();
+        exception.ShouldBeAssignableTo<IResourceNotFoundException>();
     }
 }

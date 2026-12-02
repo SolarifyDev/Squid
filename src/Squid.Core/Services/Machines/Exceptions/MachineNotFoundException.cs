@@ -1,3 +1,5 @@
+using Squid.Core.Services.Common.Exceptions;
+
 namespace Squid.Core.Services.Machines.Exceptions;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace Squid.Core.Services.Machines.Exceptions;
 /// operation failed".
 /// </summary>
 public sealed class MachineNotFoundException(int machineId)
-    : InvalidOperationException($"Machine with id {machineId} not found")
+    : InvalidOperationException($"Machine with id {machineId} not found"), IResourceNotFoundException
 {
     public int MachineId { get; } = machineId;
 }

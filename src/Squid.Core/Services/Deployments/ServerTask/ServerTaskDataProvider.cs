@@ -2,11 +2,13 @@ using System.Data;
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.OctopusImport.Octopus;
 using Squid.Core.Services.OctopusImport.SourceMap;
-using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.ServerTask;
 
@@ -51,6 +53,8 @@ public interface IServerTaskDataProvider : IScopedDependency
     Task<bool> IsCancelRequestedAsync(int serverTaskId, CancellationToken cancellationToken = default);
 
     Task<(int TotalCount, List<Persistence.Entities.Deployments.ServerTask> Items)> GetServerTasksByProjectAsync(int projectId, string state, int skip, int take, CancellationToken cancellationToken = default);
+
+    Task<PagedResult<Persistence.Entities.Deployments.ServerTask>> GetServerTaskPageAsync(ListServerTasksRequest request, CancellationToken cancellationToken = default);
 }
 
 public class ServerTaskDataProvider : IServerTaskDataProvider
@@ -362,13 +366,7 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
 
     public async Task<(int TotalCount, List<Persistence.Entities.Deployments.ServerTask> Items)> GetServerTasksByProjectAsync(int projectId, string state, int skip, int take, CancellationToken cancellationToken = default)
     {
-        var query = _repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>(
-            t => t.ProjectId == projectId && t.ServerTaskType != RunbookTaskTypes.Runbook);
-
-        if (!string.IsNullOrEmpty(state))
-            query = query.Where(t => t.State == state);
-
-        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
+        var query = await BuildProjectTaskQueryAsync(projectId, state, cancellationToken).ConfigureAwait(false);
 
         var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -379,5 +377,27 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return (totalCount, items);
+    }
+
+    public async Task<PagedResult<Persistence.Entities.Deployments.ServerTask>> GetServerTaskPageAsync(ListServerTasksRequest request, CancellationToken cancellationToken = default)
+    {
+        var query = await BuildProjectTaskQueryAsync(request.ProjectId, request.State, cancellationToken).ConfigureAwait(false);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await query.OrderByDescending(t => t.QueueTime).ThenByDescending(t => t.Id).Skip(request.Skip).Take(request.Take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<Persistence.Entities.Deployments.ServerTask> { Items = items, TotalCount = totalCount };
+    }
+
+    // Project task lists share these filters; Runbook tasks are listed through Runbook history.
+    private async Task<IQueryable<Persistence.Entities.Deployments.ServerTask>> BuildProjectTaskQueryAsync(int projectId, string state, CancellationToken cancellationToken)
+    {
+        var query = _repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>(
+            t => t.ProjectId == projectId && t.ServerTaskType != RunbookTaskTypes.Runbook);
+
+        if (!string.IsNullOrEmpty(state))
+            query = query.Where(t => t.State == state);
+
+        return await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
     }
 }
