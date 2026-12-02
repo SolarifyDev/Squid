@@ -23,6 +23,7 @@ public enum ResourceKind
     DeploymentAccount = 14,
     Certificate = 15,
     ExternalFeed = 16,
+    MachinePolicy = 17,
     TargetTag = 18,
     Team = 19,
     ScopedUserRole = 20,

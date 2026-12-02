@@ -38,7 +38,7 @@ public partial class MachineRegistrationService
             machine = BuildTentacleListeningMachine(command, BuildTentacleListeningEndpointJson(command), serializedRoles, resolvedEnvironmentIds);
 
             await EnsureUniqueNameAsync(machine.Name, command.SpaceId, cancellationToken).ConfigureAwait(false);
-            await AssignDefaultPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
+            await AssignPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
             await _dataProvider.AddMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 
             Log.Information("Registered new TentacleListening machine {MachineName} (Uri={Uri})", machine.Name, command.Uri);

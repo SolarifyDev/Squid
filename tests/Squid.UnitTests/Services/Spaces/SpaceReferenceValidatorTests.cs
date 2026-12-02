@@ -106,4 +106,50 @@ public class SpaceReferenceValidatorTests
 
         _resolver.Verify(r => r.LocateAsync(It.Is<IReadOnlyCollection<int>>(ids => ids.OrderBy(i => i).SequenceEqual(new[] { 10, 11 })), It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    private Task EnsureNoneOfAnotherSpaceAsync(int spaceId, int[] ids) => _sut.EnsureNoneOfAnotherSpaceAsync(spaceId, ResourceKind.Environment, ids, CancellationToken.None);
+
+    [Theory]
+    [InlineData(new[] { 10 })]          // own space
+    [InlineData(new[] { 99 })]          // matches nothing: the caller keeps it, as its contract says
+    [InlineData(new[] { 30 })]          // a resource of no space is shared by every space
+    [InlineData(new[] { 10, 99, 30 })]
+    [InlineData(new int[0])]
+    public async Task NoneOfAnotherSpace_AcceptsOwnMissingAndSpacelessIds(int[] ids)
+    {
+        GivenResources((10, Space), (20, OtherSpace), (30, null));
+
+        await Should.NotThrowAsync(() => EnsureNoneOfAnotherSpaceAsync(Space, ids));
+    }
+
+    [Theory]
+    [InlineData(new[] { 20 }, new[] { 20 })]
+    [InlineData(new[] { 21, 10, 99, 20, 21 }, new[] { 20, 21 })]
+    public async Task NoneOfAnotherSpace_RefusesOnlyTheIdsOfAnotherSpace(int[] ids, int[] expected)
+    {
+        GivenResources((10, Space), (20, OtherSpace), (21, OtherSpace));
+
+        var refused = await Should.ThrowAsync<ReferencesOutsideSpaceException>(() => EnsureNoneOfAnotherSpaceAsync(Space, ids));
+
+        refused.Ids.ShouldBe(expected);
+        refused.Message.ShouldBe($"Environment {string.Join(", ", expected)} not found in space {Space}");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task NoneOfAnotherSpace_RecordOfNoSpace_IsNotChecked(int spaceId)
+    {
+        await EnsureNoneOfAnotherSpaceAsync(spaceId, [20]);
+
+        _resolver.Invocations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task NoneOfAnotherSpace_NullList_LooksNothingUp()
+    {
+        await _sut.EnsureNoneOfAnotherSpaceAsync(Space, ResourceKind.Environment, null, CancellationToken.None);
+
+        _resolver.Invocations.ShouldBeEmpty();
+    }
 }

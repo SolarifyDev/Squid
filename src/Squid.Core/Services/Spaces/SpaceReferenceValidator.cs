@@ -14,6 +14,13 @@ public interface ISpaceReferenceValidator : IScopedDependency
 {
     /// <summary>Throws <see cref="ReferencesOutsideSpaceException"/> listing every newly added id of <paramref name="kind"/> that is not a resource of <paramref name="spaceId"/>.</summary>
     Task EnsureInSpaceAsync(int spaceId, ResourceKind kind, IEnumerable<int> ids, IEnumerable<int> storedIds, CancellationToken ct);
+
+    /// <summary>
+    /// For writes whose contract keeps ids that match nothing (agent registration): throws <see cref="ReferencesOutsideSpaceException"/>
+    /// listing every id of <paramref name="kind"/> that is a resource of another space than <paramref name="spaceId"/>; ids that match
+    /// nothing, and resources of no space, are accepted.
+    /// </summary>
+    Task EnsureNoneOfAnotherSpaceAsync(int spaceId, ResourceKind kind, IEnumerable<int> ids, CancellationToken ct);
 }
 
 public sealed class SpaceReferenceValidator(IResourceScopeResolverRegistry resolvers) : ISpaceReferenceValidator
@@ -30,6 +37,19 @@ public sealed class SpaceReferenceValidator(IResourceScopeResolverRegistry resol
 
         if (outside.Count > 0)
             throw new ReferencesOutsideSpaceException(spaceId, kind, outside);
+    }
+
+    public async Task EnsureNoneOfAnotherSpaceAsync(int spaceId, ResourceKind kind, IEnumerable<int> ids, CancellationToken ct)
+    {
+        var distinct = (ids ?? []).Distinct().ToList();
+
+        if (spaceId <= 0 || distinct.Count == 0) return;
+
+        var located = await resolvers.Get(kind).LocateAsync(distinct, ct).ConfigureAwait(false);
+        var foreign = located.Where(resource => resource.SpaceId != null && resource.SpaceId != spaceId).Select(resource => resource.Id).OrderBy(id => id).ToList();
+
+        if (foreign.Count > 0)
+            throw new ReferencesOutsideSpaceException(spaceId, kind, foreign);
     }
 
     private static List<int> AddedIds(IEnumerable<int> ids, IEnumerable<int> storedIds) => (ids ?? []).Distinct().Except(storedIds ?? []).ToList();

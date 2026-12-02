@@ -39,7 +39,7 @@ public partial class MachineRegistrationService
             machine = BuildKubernetesAgentMachine(command, resolvedEnvironmentIds);
 
             await EnsureUniqueNameAsync(machine.Name, machine.SpaceId, cancellationToken).ConfigureAwait(false);
-            await AssignDefaultPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
+            await AssignPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
             await _dataProvider.AddMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 
             Log.Information("Registered new machine {MachineName} ({SubscriptionId})", machine.Name, command.SubscriptionId);

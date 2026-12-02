@@ -5,9 +5,9 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Requests.Machines;
 
-/// <summary>One page of the machine policies, every space's: a policy stays listed to and assignable from every space, as the legacy list has it.</summary>
+/// <summary>One page of the machine policies of the space the request names (every space's when it names none).</summary>
 [RequiresPermission(Permission.MachineView)]
-[SpaceLevelResource("machine policies and target tags are shared by machines across the space")]
+[SpaceLevelResource("lists the machine policies of the space the request names")]
 public class ListMachinePoliciesRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

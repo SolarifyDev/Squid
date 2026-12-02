@@ -5,8 +5,10 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Machines.Exceptions;
+using Squid.Core.Services.Spaces;
 using Squid.Core.Settings.SelfCert;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Machines;
@@ -36,6 +38,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
     private readonly Security.IAtRestSecretProtector _protector;
     private readonly Validation.IKubernetesApiTargetValidator _targetValidator;
     private readonly IResourceScopeGuard _scopeGuard;
+    private readonly ISpaceReferenceValidator _spaceReferences;
 
     // Protector optional: DI supplies the real one so an SSH proxy password is encrypted at rest before
     // the endpoint JSON is persisted. Without one (tests), it is stored as-is (pre-feature behaviour).
@@ -47,9 +50,11 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         SelfCertSetting selfCertSetting,
         Security.IAtRestSecretProtector protector = null,
         Validation.IKubernetesApiTargetValidator targetValidator = null,
-        IResourceScopeGuard scopeGuard = null)
+        IResourceScopeGuard scopeGuard = null,
+        ISpaceReferenceValidator spaceReferences = null)
     {
         _scopeGuard = scopeGuard;
+        _spaceReferences = spaceReferences;
         _dataProvider = dataProvider;
         _policyDataProvider = policyDataProvider;
         _environmentDataProvider = environmentDataProvider;
@@ -133,11 +138,26 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         return JsonSerializer.Serialize(roles);
     }
 
+    // A new machine may use only a policy of its own space; one naming none gets its space's default. An id that matches no policy is stored
+    // as given, as registration always did.
+    private async Task AssignPolicyAsync(Machine machine, CancellationToken cancellationToken)
+    {
+        await EnsurePolicyNotOfAnotherSpaceAsync(machine, cancellationToken).ConfigureAwait(false);
+        await AssignDefaultPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task EnsurePolicyNotOfAnotherSpaceAsync(Machine machine, CancellationToken cancellationToken)
+    {
+        if (machine.MachinePolicyId is not { } policyId || _spaceReferences == null) return;
+
+        await _spaceReferences.EnsureNoneOfAnotherSpaceAsync(machine.SpaceId, ResourceKind.MachinePolicy, [policyId], cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task AssignDefaultPolicyAsync(Machine machine, CancellationToken cancellationToken)
     {
         if (machine.MachinePolicyId != null) return;
 
-        var defaultPolicy = await _policyDataProvider.GetDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var defaultPolicy = await _policyDataProvider.GetDefaultAsync(machine.SpaceId, cancellationToken).ConfigureAwait(false);
 
         if (defaultPolicy == null) return;
 

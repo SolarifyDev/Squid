@@ -7,6 +7,7 @@ using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.Machines.Validation;
+using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Enums;
 using Squid.Message.Events.Machine;
@@ -42,13 +43,15 @@ public class MachineService : IMachineService
     private readonly IKubernetesApiTargetValidator _targetValidator;
     private readonly IDocumentChangeAnnotator _annotator;
     private readonly IResourceScopeFilter _scopeFilter;
+    private readonly ISpaceReferenceValidator _spaceReferences;
 
     // Protector optional: DI supplies the real one so an updated SSH proxy password is re-encrypted at
     // rest. Without one (tests), the value is stored as-is (pre-feature behaviour). The target validator and
     // change annotator are optional the same way: without them an edit is neither checked nor described.
-    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null)
+    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null, ISpaceReferenceValidator spaceReferences = null)
     {
         _scopeFilter = scopeFilter;
+        _spaceReferences = spaceReferences;
         _mapper = mapper;
         _machineDataProvider = machineDataProvider;
         _trustDistributor = trustDistributor;
@@ -173,6 +176,7 @@ public class MachineService : IMachineService
         if (machine == null) throw new MachineNotFoundException(command.MachineId);
 
         await EnsureNameAvailableIfChangedAsync(machine, command, cancellationToken).ConfigureAwait(false);
+        await EnsurePolicyInMachineSpaceAsync(machine, command, cancellationToken).ConfigureAwait(false);
 
         // Parse style once — cheap but not free (JsonDocument.Parse on the
         // endpoint JSON); reused by both the validator and the dispatcher.
@@ -216,6 +220,16 @@ public class MachineService : IMachineService
 
         if (await _machineDataProvider.ExistsByNameAsync(command.Name, spaceId, ct).ConfigureAwait(false))
             throw new MachineNameConflictException(command.Name, spaceId);
+    }
+
+    // A machine may use only a policy of its own space; the policy it already holds keeps saving.
+    private async Task EnsurePolicyInMachineSpaceAsync(Persistence.Entities.Deployments.Machine machine, UpdateMachineCommand command, CancellationToken ct)
+    {
+        if (command.MachinePolicyId is not { } policyId || _spaceReferences == null) return;
+
+        int[] stored = machine.MachinePolicyId is { } storedId ? [storedId] : [];
+
+        await _spaceReferences.EnsureInSpaceAsync(machine.SpaceId, ResourceKind.MachinePolicy, [policyId], stored, ct).ConfigureAwait(false);
     }
 
     // Only an edit that changes the connection or the environments is checked, so a target saved before these checks

@@ -12,6 +12,8 @@ using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.Security;
+using Squid.Core.Services.Spaces;
+using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Settings.Security;
 using Squid.Core.Settings.SelfCert;
 using Squid.Message.Commands.Machine;
@@ -397,7 +399,7 @@ public class MachineRegistrationServiceTests
     [Fact]
     public async Task RegisterAgent_NewRegistration_AssignsDefaultPolicy()
     {
-        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<CancellationToken>()))
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MachinePolicy { Id = 42, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider
@@ -423,7 +425,7 @@ public class MachineRegistrationServiceTests
     [Fact]
     public async Task RegisterAgent_NoDefaultPolicy_MachinePolicyIdRemainsNull()
     {
-        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<CancellationToken>()))
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((MachinePolicy)null);
 
         _environmentDataProvider
@@ -465,14 +467,14 @@ public class MachineRegistrationServiceTests
 
         await _service.RegisterKubernetesAgentAsync(CreateCommand(subscriptionId: "sub-123"), CancellationToken.None);
 
-        _policyDataProvider.Verify(x => x.GetDefaultAsync(It.IsAny<CancellationToken>()), Times.Never);
+        _policyDataProvider.Verify(x => x.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         existing.MachinePolicyId.ShouldBe(99);
     }
 
     [Fact]
     public async Task RegisterKubernetesApi_NewRegistration_AssignsDefaultPolicy()
     {
-        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<CancellationToken>()))
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MachinePolicy { Id = 42, IsDefault = true, Name = "Default" });
 
         Machine captured = null;
@@ -819,7 +821,7 @@ public class MachineRegistrationServiceTests
     [Fact]
     public async Task RegisterSsh_AssignsDefaultPolicy()
     {
-        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<CancellationToken>()))
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MachinePolicy { Id = 77, IsDefault = true, Name = "Default" });
 
         Machine captured = null;
@@ -898,7 +900,7 @@ public class MachineRegistrationServiceTests
     [Fact]
     public async Task RegisterAgent_ExplicitPolicyId_OverridesDefault()
     {
-        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<CancellationToken>()))
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MachinePolicy { Id = 1, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider
@@ -927,7 +929,7 @@ public class MachineRegistrationServiceTests
     [Fact]
     public async Task RegisterAgent_NullPolicyId_FallsBackToDefault()
     {
-        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<CancellationToken>()))
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MachinePolicy { Id = 42, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider
@@ -952,6 +954,93 @@ public class MachineRegistrationServiceTests
         captured.ShouldNotBeNull();
         captured.MachinePolicyId.ShouldBe(42);
     }
+
+    // ========================================================================
+    // MachinePolicyId — a new machine may use only a policy of its own space
+    // ========================================================================
+
+    public static TheoryData<string> Transports => new() { "KubernetesAgent", "KubernetesApi", "OpenClaw", "Ssh", "TentacleListening", "TentaclePolling" };
+
+    [Theory]
+    [MemberData(nameof(Transports))]
+    public async Task Register_PolicyOfAnotherSpace_IsRefused_BeforeTheMachineIsSaved(string transport)
+    {
+        var service = ServiceWithPolicies((5, 1), (6, 2));
+
+        var refused = await Should.ThrowAsync<ReferencesOutsideSpaceException>(() => RegisterNewAsync(service, transport, spaceId: 1, policyId: 6));
+
+        refused.Ids.ShouldBe([6]);
+        refused.Kind.ShouldBe(ResourceKind.MachinePolicy);
+        _machineDataProvider.Verify(x => x.AddMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("KubernetesAgent", 5)]
+    [InlineData("KubernetesApi", 5)]
+    [InlineData("OpenClaw", 5)]
+    [InlineData("Ssh", 5)]
+    [InlineData("TentacleListening", 5)]
+    [InlineData("TentaclePolling", 5)]
+    [InlineData("KubernetesAgent", 987654)]
+    [InlineData("Ssh", 987654)]
+    [InlineData("TentaclePolling", 987654)]
+    public async Task Register_PolicyOfItsOwnSpace_OrAnIdMatchingNothing_IsStoredAsGiven(string transport, int policyId)
+    {
+        var service = ServiceWithPolicies((5, 1), (6, 2));
+        var captured = CaptureAddedMachine();
+
+        await RegisterNewAsync(service, transport, spaceId: 1, policyId: policyId);
+
+        captured().MachinePolicyId.ShouldBe(policyId);
+    }
+
+    [Theory]
+    [MemberData(nameof(Transports))]
+    public async Task Register_NamingNoPolicy_GetsTheDefaultOfTheMachinesSpace(string transport)
+    {
+        var service = ServiceWithPolicies();
+        var captured = CaptureAddedMachine();
+
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new MachinePolicy { Id = 10, SpaceId = 1, IsDefault = true });
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(new MachinePolicy { Id = 20, SpaceId = 2, IsDefault = true });
+
+        await RegisterNewAsync(service, transport, spaceId: 2, policyId: null);
+
+        captured().MachinePolicyId.ShouldBe(20);
+    }
+
+    private MachineRegistrationService ServiceWithPolicies(params (int Id, int SpaceId)[] policies)
+    {
+        var resolver = new Mock<IResourceScopeResolver>();
+        var registry = new Mock<IResourceScopeResolverRegistry>();
+
+        resolver.Setup(r => r.LocateAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync((IReadOnlyCollection<int> ids, CancellationToken _) => policies.Where(p => ids.Contains(p.Id)).Select(p => new LocatedResource(ResourceKind.MachinePolicy, p.Id, p.SpaceId, [])).ToList());
+        registry.Setup(r => r.Get(ResourceKind.MachinePolicy)).Returns(resolver.Object);
+
+        _environmentDataProvider.Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<DeploymentEnvironment>());
+        _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((Machine)null);
+
+        return new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, spaceReferences: new SpaceReferenceValidator(registry.Object));
+    }
+
+    private Func<Machine> CaptureAddedMachine()
+    {
+        Machine captured = null;
+
+        _machineDataProvider.Setup(x => x.AddMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Callback<Machine, bool, CancellationToken>((m, _, _) => captured = m).Returns(Task.CompletedTask);
+
+        return () => captured.ShouldNotBeNull();
+    }
+
+    private static Task RegisterNewAsync(MachineRegistrationService service, string transport, int spaceId, int? policyId) => transport switch
+    {
+        "KubernetesAgent" => service.RegisterKubernetesAgentAsync(new RegisterKubernetesAgentCommand { MachineName = "new", SpaceId = spaceId, SubscriptionId = "sub-new", Thumbprint = "AABBCCDD", Namespace = "default", MachinePolicyId = policyId }, CancellationToken.None),
+        "KubernetesApi" => service.RegisterKubernetesApiAsync(new RegisterKubernetesApiCommand { MachineName = "new", SpaceId = spaceId, ClusterUrl = "https://cluster.local", MachinePolicyId = policyId }, CancellationToken.None),
+        "OpenClaw" => service.RegisterOpenClawAsync(new RegisterOpenClawCommand { MachineName = "new", SpaceId = spaceId, BaseUrl = "https://claw.local", MachinePolicyId = policyId }, CancellationToken.None),
+        "Ssh" => service.RegisterSshAsync(new RegisterSshCommand { MachineName = "new", SpaceId = spaceId, Host = "10.0.0.1", MachinePolicyId = policyId }, CancellationToken.None),
+        "TentacleListening" => service.RegisterTentacleListeningAsync(new RegisterTentacleListeningCommand { MachineName = "new", SpaceId = spaceId, Uri = "https://10.0.0.1:10933/", Thumbprint = "AABBCCDD", MachinePolicyId = policyId }, CancellationToken.None),
+        _ => service.RegisterTentaclePollingAsync(new RegisterTentaclePollingCommand { MachineName = "new", SpaceId = spaceId, SubscriptionId = "sub-new", Thumbprint = "AABBCCDD", MachinePolicyId = policyId }, CancellationToken.None)
+    };
 
     // ========================================================================
     // Tentacle Listening Registration
@@ -1037,7 +1126,7 @@ public class MachineRegistrationServiceTests
     [Fact]
     public async Task RegisterTentacleListening_ExplicitPolicyId_UsesIt()
     {
-        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<CancellationToken>()))
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MachinePolicy { Id = 1, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider
@@ -1111,7 +1200,7 @@ public class MachineRegistrationServiceTests
     [Fact]
     public async Task RegisterTentaclePolling_ExplicitPolicyId_UsesIt()
     {
-        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<CancellationToken>()))
+        _policyDataProvider.Setup(x => x.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MachinePolicy { Id = 1, IsDefault = true, Name = "Default" });
 
         _environmentDataProvider

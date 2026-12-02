@@ -31,7 +31,7 @@ public class SpaceOnlyKindAuthorizationTests
 
     public enum Outcome { Authorized, NotFound, Denied }
 
-    private static readonly ResourceKind[] SpaceOnlyKinds = [ResourceKind.Lifecycle, ResourceKind.DeploymentAccount, ResourceKind.Certificate, ResourceKind.ExternalFeed, ResourceKind.TargetTag, ResourceKind.Team, ResourceKind.ScopedUserRole, ResourceKind.LibraryVariableSet];
+    private static readonly ResourceKind[] SpaceOnlyKinds = [ResourceKind.Lifecycle, ResourceKind.DeploymentAccount, ResourceKind.Certificate, ResourceKind.ExternalFeed, ResourceKind.MachinePolicy, ResourceKind.TargetTag, ResourceKind.Team, ResourceKind.ScopedUserRole, ResourceKind.LibraryVariableSet];
 
     private readonly Mock<IRepository> _repository = new();
     private readonly Mock<ITeamDataProvider> _teams = new();
@@ -44,6 +44,7 @@ public class SpaceOnlyKindAuthorizationTests
         Seed(new DeploymentAccount { Id = 2, SpaceId = 2 });
         Seed(new Certificate { Id = 2, SpaceId = 2 });
         Seed(new ExternalFeed { Id = 2, SpaceId = 2 });
+        Seed(new MachinePolicy { Id = 2, SpaceId = 2 });
         Seed(new TargetTag { Id = 2, SpaceId = 2 });
         Seed(new Team { Id = 2, SpaceId = 2 }, new Team { Id = 9, SpaceId = 0 }, new Team { Id = 21, SpaceId = 0 }, new Team { Id = 22, SpaceId = 0 });
         Seed(new ScopedUserRole { Id = 2, TeamId = 2, SpaceId = 2 }, new ScopedUserRole { Id = 9, TeamId = 9, SpaceId = null }, new ScopedUserRole { Id = 21, TeamId = 21, SpaceId = 1 }, new ScopedUserRole { Id = 22, TeamId = 22, SpaceId = 2 });
@@ -148,6 +149,7 @@ public class SpaceOnlyKindAuthorizationTests
         [ResourceScope(ResourceKind.DeploymentAccount)] public int? AccountId { get; set; }
         [ResourceScope(ResourceKind.Certificate)] public int? CertificateId { get; set; }
         [ResourceScope(ResourceKind.ExternalFeed)] public int? FeedId { get; set; }
+        [ResourceScope(ResourceKind.MachinePolicy)] public int? MachinePolicyId { get; set; }
         [ResourceScope(ResourceKind.TargetTag)] public int? TargetTagId { get; set; }
         [ResourceScope(ResourceKind.Team)] public int? TeamId { get; set; }
         [ResourceScope(ResourceKind.ScopedUserRole)] public int? ScopedUserRoleId { get; set; }
