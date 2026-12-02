@@ -17,4 +17,10 @@ public sealed class CanonicalRouteAttribute(string httpMethod, string template) 
     /// resource. A successful create then answers 201 with a <c>Location</c> to that GET (<see cref="CreatedRule"/>).
     /// </summary>
     public string CreatedAt { get; init; }
+
+    /// <summary>
+    /// For a GET that reads one resource and whose handler answers a missing resource with no data: such an answer is a 404
+    /// (<see cref="NotFoundRule"/>). Declared, never implied, since a read may answer no data for "not ready yet".
+    /// </summary>
+    public bool NotFoundWhenNull { get; init; }
 }

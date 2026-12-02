@@ -60,4 +60,67 @@ public class EnvironmentDataProviderListTests : TestBase
 
         string.Join("\n---\n", capture.Commands).ShouldBe(expected);
     }
+
+    [Theory]
+    [InlineData(1, 0, 30, false, new[] { "dev", "staging", "production" }, 3)]
+    [InlineData(1, 1, 1, false, new[] { "staging" }, 3)]
+    [InlineData(2, 0, 30, false, new[] { "other" }, 1)]
+    [InlineData(3, 0, 30, false, new string[0], 0)]
+    [InlineData(1, 0, 30, true, new[] { "staging" }, 1)]
+    public async Task CanonicalPage_IsTheSpacesEnvironments_FilteredByRoleScope_OrderedBySortOrderThenId_AndCountedWholly(int spaceId, int skip, int take, bool scopedToStaging, string[] expectedNames, int expectedTotal)
+    {
+        var ids = await SeedAsync(("production", 1, 3), ("dev", 1, 1), ("staging", 1, 2), ("other", 2, 0));
+        var frame = scopedToStaging ? SqlCapture.Restricted(Permission.EnvironmentView, new RoleScopeGrant(new HashSet<int>(), new HashSet<int>(), new HashSet<int> { ids["staging"] })) : null;
+
+        await Run<IEnvironmentDataProvider, IResourceScopeContext>(async (provider, context) =>
+        {
+            var page = await SqlCapture.InFrameAsync(context, frame, () => provider.GetEnvironmentPageAsync(spaceId, skip, take)).ConfigureAwait(false);
+
+            page.Items.Select(e => e.Name).ShouldBe(expectedNames);
+            page.TotalCount.ShouldBe(expectedTotal);
+        });
+    }
+
+    [Fact]
+    public async Task CanonicalPage_BreaksSortOrderTiesById()
+    {
+        await SeedAsync(("first", 1, 5), ("second", 1, 5));
+
+        await Run<IEnvironmentDataProvider>(async provider =>
+        {
+            var ids = (await provider.GetEnvironmentPageAsync(1, 0, 30).ConfigureAwait(false)).Items.Select(e => e.Id).ToList();
+
+            ids.ShouldBe(ids.OrderBy(id => id).ToList());
+        });
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task GetByIdInSpace_FindsAnEnvironmentOnlyInItsOwnSpace(int spaceId, bool expectedFound)
+    {
+        var ids = await SeedAsync(("only-in-1", 1, 0));
+
+        await Run<IEnvironmentDataProvider>(async provider => (await provider.GetEnvironmentByIdInSpaceAsync(ids["only-in-1"], spaceId).ConfigureAwait(false) != null).ShouldBe(expectedFound));
+    }
+
+    private async Task<Dictionary<string, int>> SeedAsync(params (string Name, int SpaceId, int SortOrder)[] environments)
+    {
+        var ids = new Dictionary<string, int>();
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            foreach (var (name, spaceId, sortOrder) in environments)
+            {
+                var environment = new global::Squid.Core.Persistence.Entities.Deployments.Environment { Name = name, Slug = $"{name}-{Guid.NewGuid():N}", SpaceId = spaceId, SortOrder = sortOrder };
+
+                await repository.InsertAsync(environment).ConfigureAwait(false);
+                await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+
+                ids[name] = environment.Id;
+            }
+        });
+
+        return ids;
+    }
 }
