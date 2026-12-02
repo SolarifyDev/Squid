@@ -1,3 +1,5 @@
+using Squid.Message.Attributes;
+
 namespace Squid.Message.Models.Deployments.Runbook;
 
 public class UpdateRunbookModel
@@ -7,4 +9,8 @@ public class UpdateRunbookModel
     public string Description { get; set; }
 
     public List<string> Tags { get; set; } = new();
+
+    // Omit to preserve the policy. An empty list permits all otherwise eligible environments.
+    [ResourceScopeExempt("The setting edits the scoped Runbook. The service validates that the listed environments belong to its space.")]
+    public int[] AllowedEnvironmentIds { get; set; }
 }

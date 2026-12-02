@@ -6,6 +6,7 @@ namespace Squid.Core.Services.Deployments.Runbooks;
 
 internal static class RunbookPublicationValidator
 {
+    private const string ExecutionLocation = "Squid.Action.Script.ExecutionLocation";
     private static readonly HashSet<string> SupportedStepProperties = new(StringComparer.OrdinalIgnoreCase)
     {
         SpecialVariables.Step.TargetRoles, "TargetRoles", SpecialVariables.Step.RunOnServer
@@ -13,7 +14,7 @@ internal static class RunbookPublicationValidator
 
     private static readonly HashSet<string> SupportedActionProperties = new(StringComparer.OrdinalIgnoreCase)
     {
-        SpecialVariables.Action.ScriptBody, SpecialVariables.Action.ScriptSyntax, SpecialVariables.Action.ScriptSource
+        SpecialVariables.Action.ScriptBody, SpecialVariables.Action.ScriptSyntax, SpecialVariables.Action.ScriptSource, ExecutionLocation
     };
 
     public static void EnsureSupported(DeploymentProcessSnapshotDataDto draft)
@@ -47,7 +48,8 @@ internal static class RunbookPublicationValidator
                     throw Invalid($"Action '{action.Name}' must have a non-empty inline Bash script.");
                 }
 
-                if (action.WorkerPoolId.HasValue || action.Channels.Count != 0
+                if (!IsDefaultOr(action.Properties.GetValueOrDefault(ExecutionLocation), "DeploymentTarget")
+                    || action.WorkerPoolId.HasValue || action.Channels.Count != 0
                     || !action.IsRequired || action.CanBeUsedForProjectVersioning)
                 {
                     throw Invalid($"Action '{action.Name}' uses unsupported deployment settings.");

@@ -2,8 +2,7 @@ namespace Squid.Message.Enums;
 
 /// <summary>
 /// A kind of resource a message can act on, as named by <see cref="Attributes.ResourceScopeAttribute"/>. Each kind resolves to the space it
-/// belongs to and, for the kinds a role's scope restricts (project through interruption), to the projects, project groups and environments
-/// it sits in. The kinds from <see cref="Lifecycle"/> on belong to a space only.
+/// belongs to and, for kinds a role's scope restricts, to the projects, project groups and environments it sits in.
 /// </summary>
 public enum ResourceKind
 {
@@ -26,5 +25,6 @@ public enum ResourceKind
     TargetTag = 18,
     Team = 19,
     ScopedUserRole = 20,
-    LibraryVariableSet = 21
+    LibraryVariableSet = 21,
+    RunbookRun = 22
 }

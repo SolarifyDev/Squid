@@ -15,6 +15,7 @@ public interface IRunbookTaskAccessGuard : IScopedDependency
     Task EnsureCanViewAsync(ServerTaskEntity task, CancellationToken cancellationToken = default);
 
     Task<RunbookRun> GetReadableRunAsync(int runId, CancellationToken cancellationToken = default);
+    Task<RunbookRun> GetCancellableRunAsync(int runId, CancellationToken cancellationToken = default);
 }
 
 public sealed class RunbookTaskAccessGuard(
@@ -33,18 +34,25 @@ public sealed class RunbookTaskAccessGuard(
             .GetByServerTaskIdAsync(task.Id, cancellationToken)
             .ConfigureAwait(false);
 
-        await EnsureCanViewRunAsync(run, task, "Task", task.Id, cancellationToken).ConfigureAwait(false);
+        await EnsureRunAccessAsync(run, task, "Task", task.Id, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<RunbookRun> GetReadableRunAsync(int runId, CancellationToken cancellationToken = default)
     {
         var run = await runbookRunDataProvider.GetByIdAsync(runId, cancellationToken).ConfigureAwait(false);
-        await EnsureCanViewRunAsync(run, run?.Task, "Runbook Run", runId, cancellationToken).ConfigureAwait(false);
+        await EnsureRunAccessAsync(run, run?.Task, "Runbook Run", runId, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
         return run;
     }
 
-    private async Task EnsureCanViewRunAsync(RunbookRun run, ServerTaskEntity task,
-        string entity, int id, CancellationToken cancellationToken)
+    public async Task<RunbookRun> GetCancellableRunAsync(int runId, CancellationToken cancellationToken = default)
+    {
+        var run = await runbookRunDataProvider.GetByIdAsync(runId, cancellationToken).ConfigureAwait(false);
+        await EnsureRunAccessAsync(run, run?.Task, "Runbook Run", runId, Permission.RunbookRun, cancellationToken).ConfigureAwait(false);
+        return run;
+    }
+
+    private async Task EnsureRunAccessAsync(RunbookRun run, ServerTaskEntity task,
+        string entity, int id, Permission permission, CancellationToken cancellationToken)
     {
         if (run == null || task == null || run.ServerTaskId != task.Id
             || !string.Equals(task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase)
@@ -68,12 +76,12 @@ public sealed class RunbookTaskAccessGuard(
         if (currentUser.IsInternal)
             return;
         if (currentUser.Id == null)
-            throw new PermissionDeniedException(Permission.RunbookView, "Authorization rejected: user identity not resolved.");
+            throw new PermissionDeniedException(permission, "Authorization rejected: user identity not resolved.");
 
         await authorizationService.EnsurePermissionAsync(new PermissionCheckRequest
         {
             UserId = currentUser.Id.Value,
-            Permission = Permission.RunbookView,
+            Permission = permission,
             ProjectId = run.ProjectId,
             SpaceId = run.SpaceId,
             EnvironmentId = run.EnvironmentId,

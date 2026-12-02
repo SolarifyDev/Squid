@@ -1,6 +1,7 @@
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
@@ -21,6 +22,7 @@ public interface IServerTaskLeaseReaperService : IScopedDependency
 /// Every recovery is a compare-and-swap on state, owner and staleness, so a renewal that lands first wins and the reaper no-ops.
 /// A paused task whose server stopped is then resumed automatically (the redelivery of its job, which the lease fence may already have dropped, would have
 /// done the same), at most <see cref="ServerTaskLeaseOptions.MaxAutoResumes"/> times per task so a deployment that kills its server cannot loop forever.
+/// Runbooks do not resume. Their active slot is held until any recorded Tentacle scripts are confirmed stopped.
 /// </summary>
 public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
 {
@@ -33,12 +35,15 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
     private readonly IInFlightScriptCanceller _scriptCanceller;
     private readonly IServerTaskControlService _controlService;
     private readonly ServerTaskLeaseOptions _options;
+    private readonly IServerTaskLeaseKeeper _keeper;
+    private readonly IRunbookRunDataProvider _runs;
 
-    public ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskSetting setting, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null) : this(leases, serverTaskService, checkpointService, interruptionService, ServerTaskLeaseOptions.From(setting), scriptCanceller, controlService)
+    public ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskSetting setting, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null)
+        : this(leases, serverTaskService, checkpointService, interruptionService, ServerTaskLeaseOptions.From(setting), scriptCanceller, controlService, keeper, runs)
     {
     }
 
-    internal ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskLeaseOptions options, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null)
+    internal ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskLeaseOptions options, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null)
     {
         _controlService = controlService;
         _leases = leases;
@@ -47,6 +52,8 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         _interruptionService = interruptionService;
         _scriptCanceller = scriptCanceller;
         _options = options;
+        _keeper = keeper;
+        _runs = runs;
     }
 
     public async Task<int> ReapStaleAsync(CancellationToken ct = default)
@@ -77,18 +84,47 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
 
         try
         {
+            if (task.ServerTaskType == RunbookTaskTypes.Runbook)
+                return await RecoverRunbookAsync(task, ct).ConfigureAwait(false);
+
             if (await _leases.RecoverAsync(task, target, _options.Stale, ct).ConfigureAwait(false) == 0) return false;
 
             await AfterRecoveredAsync(task, target, ct).ConfigureAwait(false);
 
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             Log.Error(ex, "[Lease] Failed to recover task {TaskId} with a stale lease (state {State})", task.Id, task.State);
 
             return false;
         }
+    }
+
+    private async Task<bool> RecoverRunbookAsync(StaleServerTask task, CancellationToken ct)
+    {
+        // Keep the active slot until the agent confirms the stop. ClaimRunning elects one reaper across pods.
+        var owner = ServerTaskLeaseOwner.NewRun();
+        if (await _leases.ClaimRunningAsync(task.Id, owner, _options.Stale, ct).ConfigureAwait(false) == 0) return false;
+
+        await using var lease = _keeper.Start(task.Id, owner);
+        using var completion = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.LostToken);
+        completion.CancelAfter(TimeSpan.FromSeconds(90));
+        if (!await _scriptCanceller.TryCancelAllAsync(task.Id, completion.Token).ConfigureAwait(false)) return false;
+
+        if (task.State == TaskState.Executing)
+        {
+            const string message = "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.";
+            if (!await _runs.FailExecutionAsync(task.Id, owner, message, completion.Token).ConfigureAwait(false))
+                return false; // A cancellation request or ownership change won. Its owner/reaper finishes it.
+        }
+        else
+        {
+            await _serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, completion.Token).ConfigureAwait(false);
+        }
+
+        await _checkpointService.DeleteAsync(task.Id, completion.Token).ConfigureAwait(false);
+        return true;
     }
 
     // The recovery is already committed; the bookkeeping around it is best effort and never undoes it.

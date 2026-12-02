@@ -15,6 +15,8 @@ using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
+using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Jobs;
 using Squid.IntegrationTests.Base;
 using Squid.IntegrationTests.Helpers;
@@ -120,7 +122,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         finally
         {
             await stopWorker.CancelAsync();
-            await Should.ThrowAsync<OperationCanceledException>(() => firstDelivery);
+            await firstDelivery;
         }
 
         await DeliverAsync(job);
@@ -128,9 +130,83 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         var failed = await ReadTaskAsync(run.TaskId);
         failed.State.ShouldBe(TaskState.Failed);
         failed.CompletedTime.ShouldNotBeNull();
-        failed.ErrorMessage.ShouldContain("outcome may be unknown");
+        failed.ErrorMessage.ShouldContain("will not be replayed");
         await fixture.Run<IServerTaskService>(async tasks =>
             (await tasks.GetTaskLogsAsync(run.TaskId)).Items.ShouldBeEmpty());
+    }
+
+    [Fact]
+    public async Task UserCancelAcrossWorkers_StopsTentacleProcessAndReleasesConcurrencySlot()
+    {
+        var runbook = await CreateRunbookAsync("Runbook remote cancellation");
+        var marker = Path.Combine(Path.GetTempPath(), $"squid-runbook-{Guid.NewGuid():N}.pid");
+        var actionId = await SeedScriptAsync(runbook.ProcessId, $"echo $$ > '{marker}'; sleep 120");
+        await PublishAsync(runbook);
+        var (running, firstJob) = await QueueAsync(runbook);
+        var (waiting, _) = await QueueAsync(runbook);
+        var delivery = DeliverAsync(firstJob);
+
+        try
+        {
+            using var started = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (!File.Exists(marker) || new FileInfo(marker).Length == 0)
+                await Task.Delay(50, started.Token);
+            var pid = int.Parse(await File.ReadAllTextAsync(marker));
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            process.HasExited.ShouldBeFalse();
+            await fixture.Run<IInFlightScriptStore>(async store => (await store.ListAsync(running.TaskId)).ShouldHaveSingleItem());
+
+            var queue = Substitute.For<ISquidBackgroundJobClient>();
+            queue.Schedule(Arg.Any<Expression<Func<IRunbookTaskExecutor, Task>>>(), Arg.Any<TimeSpan>()).Returns("slot-retry");
+            await fixture.Run<IRunbookTaskExecutor, bool>(async executor =>
+            {
+                await executor.ProcessAsync(waiting.TaskId, CancellationToken.None);
+                return true;
+            }, builder => builder.RegisterInstance(queue).As<ISquidBackgroundJobClient>());
+            (await ReadTaskAsync(waiting.TaskId)).State.ShouldBe(TaskState.Pending);
+            (await ReadTaskAsync(waiting.TaskId)).JobId.ShouldBe("slot-retry");
+            queue.Received(1).Schedule(Arg.Any<Expression<Func<IRunbookTaskExecutor, Task>>>(), Arg.Any<TimeSpan>());
+
+            await fixture.Run<IMediator, CancelRunbookRunResponse>(mediator =>
+                mediator.SendAsync<CancelRunbookRunCommand, CancelRunbookRunResponse>(new CancelRunbookRunCommand { RunId = running.Id, SpaceId = running.SpaceId }),
+                builder =>
+                {
+                    builder.RegisterInstance(new TaskCancellationRegistry()).As<ITaskCancellationRegistry>();
+                    builder.RegisterType<HttpContextAccessor>().As<IHttpContextAccessor>();
+                });
+            await delivery.WaitAsync(TimeSpan.FromSeconds(25));
+            (await ReadTaskAsync(running.TaskId)).State.ShouldBe(TaskState.Cancelled);
+            using var stopped = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await process.WaitForExitAsync(stopped.Token);
+            await fixture.Run<IDeploymentCheckpointService>(async checkpoints =>
+                (await checkpoints.LoadAsync(running.TaskId)).ShouldBeNull());
+
+            // Publish a different version and remove this environment from the whitelist.
+            // The waiting job must neither run the new version nor execute in the withdrawn environment.
+            await fixture.Run<SquidDbContext>(db => db.Set<DeploymentActionProperty>()
+                .Where(p => p.ActionId == actionId && p.PropertyName == SpecialVariables.Action.ScriptBody)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.PropertyValue, "echo updated")));
+            await PublishAsync(runbook);
+            var otherEnvironment = 0;
+            await fixture.Run<IRepository, IUnitOfWork>(async (repo, uow) =>
+                otherEnvironment = (await new TestDataBuilder(repo, uow).CreateEnvironmentAsync("Runbook restricted environment")).Id);
+            await fixture.Run<IRunbookService>(async service =>
+                await service.UpdateRunbookAsync(new UpdateRunbookCommand
+                {
+                    Id = runbook.Id, ProjectId = runbook.ProjectId, SpaceId = runbook.SpaceId,
+                    Runbook = new UpdateRunbookModel { Name = runbook.Name, AllowedEnvironmentIds = [otherEnvironment] }
+                }));
+            await fixture.Run<IRunbookTaskExecutor>(executor => executor.ProcessAsync(waiting.TaskId, CancellationToken.None));
+            var rejected = await ReadTaskAsync(waiting.TaskId);
+            rejected.State.ShouldBe(TaskState.Failed);
+            rejected.ErrorMessage.ShouldContain("environment is no longer allowed");
+        }
+        finally
+        {
+            if (!delivery.IsCompleted)
+                await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(running.TaskId));
+            File.Delete(marker);
+        }
     }
 
     [Fact]
@@ -147,13 +223,11 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         var old = DateTimeOffset.UtcNow.AddHours(-1);
 
         // A crash leaves committed rows behind and never executes the worker's finally block.
-        await fixture.Run<IRunbookRunDataProvider, SquidDbContext>(async (runs, db) =>
+        await fixture.Run<IServerTaskDataProvider, SquidDbContext>(async (tasks, db) =>
         {
-            (await runs.TryClaimAsync(abandoned.TaskId)).ShouldBeTrue();
-            (await runs.TryClaimAsync(live.TaskId)).ShouldBeTrue();
-            await db.Set<ServerTask>().Where(task => task.Id == abandoned.TaskId || task.Id == live.TaskId)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.LastModifiedDate, old));
-            (await runs.RefreshExecutionHeartbeatAsync(live.TaskId)).ShouldBeTrue();
+            await tasks.TransitionStateAsync(abandoned.TaskId, TaskState.Pending, TaskState.Executing);
+            await db.Set<ServerTask>().Where(task => task.Id == abandoned.TaskId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.LeaseRenewedAt, old));
 
             await db.Set<ServerTask>().Where(task => task.Id == queued.TaskId || task.Id == unconfirmed.TaskId)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.QueueTime, old));
@@ -162,6 +236,8 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         });
 
         await fixture.Run<RunbookInterruptedExecutionRecurringJob>(job => job.Execute());
+        await fixture.Run<IServerTaskLeaseReaperService>(async reaper => (await reaper.ReapStaleAsync()).ShouldBe(1));
+        await fixture.Run<IServerTaskDataProvider>(tasks => tasks.TransitionStateAsync(live.TaskId, TaskState.Pending, TaskState.Executing));
         await DeliverAsync(abandonedJob);
         await DeliverAsync(unconfirmedJob);
 

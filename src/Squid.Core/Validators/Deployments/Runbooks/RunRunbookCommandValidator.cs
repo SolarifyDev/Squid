@@ -12,5 +12,9 @@ public class RunRunbookCommandValidator : FluentMessageValidator<RunRunbookComma
         RuleFor(command => command.SpaceId).GreaterThan(0)
             .When(command => command.SpaceId.HasValue);
         RuleFor(command => command.EnvironmentId).GreaterThan(0);
+        RuleFor(command => command.ExpectedSnapshotId).GreaterThan(0)
+            .When(command => command.ExpectedSnapshotId.HasValue);
+        RuleFor(command => command.IdempotencyKey).NotEqual(Guid.Empty)
+            .When(command => command.IdempotencyKey.HasValue);
     }
 }

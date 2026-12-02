@@ -279,14 +279,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
         var result = await started.Dispatch.Session.ObserveAsync(request, dispatch.Endpoint, dispatch.Spec.Ticket, started.Status).ConfigureAwait(false);
 
-        // Clear the in-flight pointer ONLY on a definitive observation — i.e. the
-        // observer RETURNED (script completed, reported a non-zero exit, hit the
-        // per-script timeout and was cancelled, or the agent reported the outcome lost).
-        // On a THROW (a transient RPC drop that outlived Halibut's retries, an unreachable
-        // agent, or cancellation) the script may still be running on the agent, so we
-        // PRESERVE the pointer: the deployment pauses and a resumed run re-attaches to
-        // the still-running script instead of dispatching a duplicate.
-        await ClearInFlightAsync(request.ServerTaskId, slot).ConfigureAwait(false);
+        await ClearObservedTicketAsync(request, slot, result).ConfigureAwait(false);
 
         return result;
     }
@@ -311,6 +304,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     {
         try
         {
+            ct.ThrowIfCancellationRequested();
             return new StartedDispatch(dispatch, await dispatch.Start().ConfigureAwait(false));
         }
         catch (Exception ex) when (IsPossibleProtocolMismatch(dispatch.Session, ex))
@@ -323,6 +317,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
             await RecordDispatchAsync(v1, slot, ct).ConfigureAwait(false);
 
+            ct.ThrowIfCancellationRequested();
             return new StartedDispatch(v1, await v1.Start().ConfigureAwait(false));
         }
     }
@@ -346,6 +341,16 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     {
         if (_inFlightStore != null)
             await _inFlightStore.ClearAsync(serverTaskId, slot, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private Task ClearObservedTicketAsync(ScriptExecutionRequest request, DispatchSlot slot, ScriptExecutionResult result)
+    {
+        // A thrown observation leaves the ticket untouched. A timeout returns a result, but its
+        // best-effort cancel does not confirm the script stopped. Let the caller confirm it.
+        if (request.RetainTicketOnTimeout && !result.Success && result.ExitCode == ScriptExitCodes.Timeout)
+            return Task.CompletedTask;
+
+        return ClearInFlightAsync(request.ServerTaskId, slot);
     }
 
     /// <summary>
@@ -392,9 +397,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
         var result = await session.ObserveAsync(request, dispatch.Endpoint, existingTicket, probe).ConfigureAwait(false);
 
-        // Clear only on a definitive observation; preserve on a throw so a further
-        // resume re-attaches again (same rationale as DispatchOrReattachAsync).
-        await ClearInFlightAsync(request.ServerTaskId, slot).ConfigureAwait(false);
+        await ClearObservedTicketAsync(request, slot, result).ConfigureAwait(false);
 
         return result;
     }

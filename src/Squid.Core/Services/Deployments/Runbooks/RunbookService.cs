@@ -148,6 +148,19 @@ public class RunbookService(
 
         try
         {
+            if (model.AllowedEnvironmentIds != null)
+            {
+                var ids = model.AllowedEnvironmentIds.Distinct().Order().ToArray();
+                var (_, environments) = await environmentDataProvider
+                    .GetEnvironmentPagingAsync(spaceId, cancellationToken: cancellationToken).ConfigureAwait(false);
+                var environmentIds = environments.Select(environment => environment.Id).ToHashSet();
+                if (ids.Any(id => !environmentIds.Contains(id)))
+                    throw new RunbookValidationException("runbook.invalid_allowed_environments",
+                        nameof(model.AllowedEnvironmentIds), "All allowed environments must belong to the Runbook space.");
+
+                runbook.AllowedEnvironmentIds = ids;
+            }
+
             var updated = await aggregateDataProvider.UpdateMetadataAsync(
                 runbook,
                 name,
@@ -367,7 +380,7 @@ public class RunbookService(
         var environments = (await environmentDataProvider
                 .GetEnvironmentPagingAsync(spaceId, cancellationToken: cancellationToken)
                 .ConfigureAwait(false))
-            .Item2;
+            .Item2.Where(environment => runbook.AllowsEnvironment(environment.Id)).ToList();
         if (environments.Count == 0)
             return new GetRunbookEligibleEnvironmentsResponseData();
 
@@ -424,6 +437,15 @@ public class RunbookService(
             spaceId,
             cancellationToken).ConfigureAwait(false);
 
+        var initiatedBy = currentUser.Id ?? CurrentUsers.InternalUser.Id;
+        if (command.IdempotencyKey is Guid key)
+        {
+            var existing = await runbookRunDataProvider
+                .FindByIdempotencyKeyAsync(runbook.Id, initiatedBy, key, cancellationToken).ConfigureAwait(false);
+            if (existing != null)
+                return await ReadIdempotentRunAsync(existing, command, cancellationToken).ConfigureAwait(false);
+        }
+
         if (runbook.PublishedSnapshotId is not int snapshotId)
         {
             throw new RunbookValidationException(
@@ -431,6 +453,10 @@ public class RunbookService(
                 nameof(command.Id),
                 "Runbook must have a published version before it can run.");
         }
+
+        if (command.ExpectedSnapshotId is int expected && expected != snapshotId)
+            throw new RunbookConflictException("runbook.snapshot_changed",
+                "The published version changed. Refresh the Runbook and confirm the new version.");
 
         var published = await publicationDataProvider
             .GetPublishedDataAsync(runbook.Id, snapshotId, cancellationToken)
@@ -454,6 +480,10 @@ public class RunbookService(
         if (environment == null || environment.SpaceId != project.SpaceId)
             throw new RunbookEntityNotFoundException("Environment", command.EnvironmentId);
 
+        if (!runbook.AllowsEnvironment(environment.Id))
+            throw new RunbookValidationException("runbook.environment_not_allowed", nameof(command.EnvironmentId),
+                "This environment is not allowed by the Runbook settings.");
+
         var machines = await machineDataProvider
             .GetMachinesByFilterAsync([environment.Id], [], cancellationToken).ConfigureAwait(false);
         if (!IsEnvironmentEligible(published.Process, environment, machines))
@@ -464,7 +494,6 @@ public class RunbookService(
                 $"Environment {command.EnvironmentId} is not eligible for this Runbook version.");
         }
 
-        var initiatedBy = currentUser.Id ?? CurrentUsers.InternalUser.Id;
         var task = new Persistence.Entities.Deployments.ServerTask
         {
             Name = "Runbook",
@@ -478,6 +507,7 @@ public class RunbookService(
             BusinessProcessState = "Queued",
             StateOrder = 1,
             Weight = 1,
+            ConcurrencyTag = $"runbook:{runbook.Id}:env-{environment.Id}",
             DataVersion = Guid.NewGuid().ToByteArray()
         };
         var run = new Persistence.Entities.Deployments.RunbookRun
@@ -488,14 +518,23 @@ public class RunbookService(
             SpaceId = spaceId,
             EnvironmentId = command.EnvironmentId,
             InitiatedBy = initiatedBy,
+            IdempotencyKey = command.IdempotencyKey,
             Task = task
         };
 
         // The pair is committed before Hangfire sees the task. A worker can
         // therefore always resolve the pinned RunbookRun by ServerTaskId.
-        run = await runbookRunDataProvider
-            .CreateAsync(run, cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            run = await runbookRunDataProvider.CreateAsync(run, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (command.IdempotencyKey.HasValue && RunbookDbExceptionMapper.IsIdempotencyConflict(exception))
+        {
+            var existing = await runbookRunDataProvider.FindByIdempotencyKeyAsync(
+                runbook.Id, initiatedBy, command.IdempotencyKey.Value, cancellationToken).ConfigureAwait(false);
+            if (existing == null) throw;
+            return await ReadIdempotentRunAsync(existing, command, cancellationToken).ConfigureAwait(false);
+        }
 
         var responseState = task.State;
         try
@@ -521,21 +560,36 @@ public class RunbookService(
             responseState = currentTask?.State ?? TaskState.Failed;
         }
 
-        return new RunbookRunDto
+        return ToRunDto(run, published.Snapshot.Version, responseState);
+    }
+
+    private async Task<RunbookRunDto> ReadIdempotentRunAsync(RunbookRun run, RunRunbookCommand command, CancellationToken ct)
+    {
+        if (run.EnvironmentId != command.EnvironmentId
+            || (command.ExpectedSnapshotId is int expected && run.SnapshotId != expected))
+            throw new RunbookConflictException("runbook.idempotency_conflict",
+                "This request key was already used with a different environment or published version.");
+
+        var snapshot = await publicationDataProvider.GetPublishedAsync(run.RunbookId, run.SnapshotId, ct).ConfigureAwait(false)
+            ?? throw new RunbookEntityNotFoundException("Runbook Snapshot", run.SnapshotId);
+        return ToRunDto(run, snapshot.Version, run.Task.State);
+    }
+
+    private static RunbookRunDto ToRunDto(RunbookRun run, int version, string state) =>
+        new()
         {
             Id = run.Id,
             RunbookId = run.RunbookId,
             SnapshotId = run.SnapshotId,
-            SnapshotVersion = published.Snapshot.Version,
+            SnapshotVersion = version,
             TaskId = run.ServerTaskId,
             ProjectId = run.ProjectId,
             SpaceId = run.SpaceId,
             EnvironmentId = run.EnvironmentId,
             InitiatedBy = run.InitiatedBy,
-            State = responseState,
+            State = state,
             CreatedDate = run.CreatedDate
         };
-    }
 
     private static bool IsEnvironmentEligible(DeploymentProcessSnapshotDataDto process,
         Persistence.Entities.Deployments.Environment environment,
@@ -663,6 +717,7 @@ public class RunbookService(
             ProcessId = runbook.ProcessId,
             VariableSetId = runbook.VariableSetId,
             PublishedSnapshotId = runbook.PublishedSnapshotId,
+            AllowedEnvironmentIds = runbook.AllowedEnvironmentIds,
             CreatedDate = runbook.CreatedDate,
             CreatedBy = runbook.CreatedBy,
             LastModifiedDate = runbook.LastModifiedDate,

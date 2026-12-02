@@ -19,6 +19,10 @@ public class RunRunbookCommand : ICommand, ISpaceScoped
     [ResourceScope(ResourceKind.Environment)]
     public int EnvironmentId { get; set; }
 
+    public int? ExpectedSnapshotId { get; set; }
+
+    public Guid? IdempotencyKey { get; set; }
+
     int? ISpaceScoped.SpaceId => SpaceId;
 }
 

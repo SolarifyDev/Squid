@@ -12,4 +12,7 @@ namespace Squid.Core.Services.DeploymentExecution;
 public interface IInFlightScriptCanceller : IScopedDependency
 {
     Task CancelAllAsync(int serverTaskId, CancellationToken ct = default);
+
+    /// <summary>True only if no recorded script is still running or unconfirmed.</summary>
+    Task<bool> TryCancelAllAsync(int serverTaskId, CancellationToken ct = default);
 }

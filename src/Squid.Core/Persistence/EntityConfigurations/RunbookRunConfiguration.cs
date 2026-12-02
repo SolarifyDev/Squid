@@ -4,6 +4,8 @@ namespace Squid.Core.Persistence.EntityConfigurations;
 
 public class RunbookRunConfiguration : IEntityTypeConfiguration<RunbookRun>
 {
+    public const string IdempotencyIndexName = "ux_runbook_run_idempotency_key";
+
     public void Configure(EntityTypeBuilder<RunbookRun> builder)
     {
         builder.ToTable("runbook_run");
@@ -11,6 +13,8 @@ public class RunbookRunConfiguration : IEntityTypeConfiguration<RunbookRun>
         builder.HasKey(run => run.Id);
         builder.Property(run => run.Id).ValueGeneratedOnAdd();
         builder.HasIndex(run => run.ServerTaskId).IsUnique();
+        builder.HasIndex(run => new { run.RunbookId, run.InitiatedBy, run.IdempotencyKey })
+            .IsUnique().HasFilter("idempotency_key IS NOT NULL").HasDatabaseName(IdempotencyIndexName);
         builder.HasIndex(run => new { run.RunbookId, run.CreatedDate })
             .HasDatabaseName("ix_runbook_run_runbook_created");
 

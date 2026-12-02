@@ -29,21 +29,12 @@ public interface IRunbookRunDataProvider : IScopedDependency
         int serverTaskId,
         CancellationToken cancellationToken = default);
 
+    Task<RunbookRun> FindByIdempotencyKeyAsync(int runbookId, int userId, Guid key, CancellationToken ct);
+
     Task<GetRunbookRunsResponseData> GetHistoryAsync(
         Runbook runbook, HashSet<int> allowedEnvironmentIds, int pageIndex, int pageSize, CancellationToken ct);
 
-    /// <summary>
-    /// Claims a queued Runbook task exactly once. A zero-row update means another
-    /// delivery already claimed or completed the task, so the caller must not run
-    /// the script a second time.
-    /// </summary>
-    Task<bool> TryClaimAsync(
-        int serverTaskId,
-        CancellationToken cancellationToken = default);
-
-    Task<bool> RefreshExecutionHeartbeatAsync(int serverTaskId, CancellationToken cancellationToken = default);
-
-    Task FailExecutionAsync(int serverTaskId, string message, CancellationToken cancellationToken = default);
+    Task<bool> FailExecutionAsync(int serverTaskId, string owner, string message, CancellationToken cancellationToken = default);
 
     Task RecoverInterruptedAsync(DateTimeOffset dispatchCutoff, DateTimeOffset heartbeatCutoff,
         CancellationToken cancellationToken = default);
@@ -53,13 +44,27 @@ public sealed class RunbookRunDataProvider(
     IRepository repository,
     IGenericDataProvider transactions) : IRunbookRunDataProvider
 {
-    public Task<RunbookRun> CreateAsync(RunbookRun run, CancellationToken cancellationToken = default) =>
-        transactions.ExecuteInTransactionAsync(async ct =>
+    public async Task<RunbookRun> CreateAsync(RunbookRun run, CancellationToken cancellationToken = default)
+    {
+        var task = run.Task;
+        try
         {
-            // EF inserts the new task first and propagates its key to the run.
-            await repository.InsertAsync(run, ct).ConfigureAwait(false);
-            return run;
-        }, cancellationToken);
+            return await transactions.ExecuteInTransactionAsync(async ct =>
+            {
+                // EF inserts the new task first and propagates its key to the run.
+                await repository.InsertAsync(run, ct).ConfigureAwait(false);
+                return run;
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RunbookDbExceptionMapper.IsIdempotencyConflict(ex))
+        {
+            // The transaction rolled back. EF still tracks the attempted graph, so
+            // detach just those rows before the mediator's final SaveChanges.
+            repository.Detach(run);
+            repository.Detach(task);
+            throw;
+        }
+    }
 
     public Task<RunbookRun> GetByIdAsync(int runId, CancellationToken cancellationToken = default) =>
         repository.QueryNoTracking<RunbookRun>(run => run.Id == runId)
@@ -70,6 +75,12 @@ public sealed class RunbookRunDataProvider(
         repository.QueryNoTracking<RunbookRun>(run => run.ServerTaskId == serverTaskId)
             .Include(run => run.Task)
             .SingleOrDefaultAsync(cancellationToken);
+
+    public Task<RunbookRun> FindByIdempotencyKeyAsync(int runbookId, int userId, Guid key, CancellationToken ct) =>
+        repository.QueryNoTracking<RunbookRun>(run =>
+                run.RunbookId == runbookId && run.InitiatedBy == userId && run.IdempotencyKey == key)
+            .Include(run => run.Task)
+            .SingleOrDefaultAsync(ct);
 
     public async Task<GetRunbookRunsResponseData> GetHistoryAsync(
         Runbook runbook, HashSet<int> allowedEnvironmentIds, int pageIndex, int pageSize, CancellationToken ct)
@@ -119,38 +130,10 @@ public sealed class RunbookRunDataProvider(
             && run.Task.ProjectId == run.ProjectId && run.Task.SpaceId == run.SpaceId
             && run.Task.EnvironmentId == run.EnvironmentId);
 
-    public async Task<bool> TryClaimAsync(int serverTaskId, CancellationToken cancellationToken = default)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var dataVersion = Guid.NewGuid().ToByteArray();
-        var rows = await repository.ExecuteUpdateAsync<ServerTaskEntity>(
-            task => task.Id == serverTaskId
-                    && task.ServerTaskType == RunbookTaskTypes.Runbook
-                    && task.State == TaskState.Pending,
-            setters => setters
-                .SetProperty(task => task.State, TaskState.Executing)
-                .SetProperty(task => task.StartTime, now)
-                .SetProperty(task => task.LastModifiedDate, now)
-                .SetProperty(task => task.DataVersion, dataVersion),
-            cancellationToken).ConfigureAwait(false);
-
-        return rows == 1;
-    }
-
-    public async Task<bool> RefreshExecutionHeartbeatAsync(int serverTaskId, CancellationToken cancellationToken = default)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var rows = await repository.ExecuteUpdateAsync<ServerTaskEntity>(
-            task => task.Id == serverTaskId && task.ServerTaskType == RunbookTaskTypes.Runbook
-                                            && task.State == TaskState.Executing,
-            setters => setters.SetProperty(task => task.LastModifiedDate, now), cancellationToken).ConfigureAwait(false);
-
-        return rows == 1;
-    }
-
-    public Task FailExecutionAsync(int serverTaskId, string message, CancellationToken cancellationToken = default) =>
-        MarkFailedAsync(task => task.Id == serverTaskId && task.ServerTaskType == RunbookTaskTypes.Runbook
-                                                       && task.State == TaskState.Executing, message, cancellationToken);
+    public async Task<bool> FailExecutionAsync(int serverTaskId, string owner, string message, CancellationToken cancellationToken = default) =>
+        await MarkFailedAsync(task => task.Id == serverTaskId && task.ServerTaskType == RunbookTaskTypes.Runbook
+                                                       && task.State == TaskState.Executing && task.LeaseOwner == owner,
+            message, cancellationToken).ConfigureAwait(false) == 1;
 
     public async Task RecoverInterruptedAsync(DateTimeOffset dispatchCutoff, DateTimeOffset heartbeatCutoff,
         CancellationToken cancellationToken = default)
@@ -166,12 +149,13 @@ public sealed class RunbookRunDataProvider(
 
         await MarkFailedAsync(task => task.ServerTaskType == RunbookTaskTypes.Runbook
                                       && task.State == TaskState.Executing
+                                      && task.LeaseRenewedAt == null
                                       && task.LastModifiedDate < heartbeatCutoff,
             "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.",
             cancellationToken).ConfigureAwait(false);
     }
 
-    private Task MarkFailedAsync(Expression<Func<ServerTaskEntity, bool>> predicate, string message, CancellationToken ct)
+    private Task<int> MarkFailedAsync(Expression<Func<ServerTaskEntity, bool>> predicate, string message, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
         var dataVersion = Guid.NewGuid().ToByteArray();
@@ -181,6 +165,8 @@ public sealed class RunbookRunDataProvider(
                 .SetProperty(task => task.ErrorMessage, message)
                 .SetProperty(task => task.HasWarningsOrErrors, true)
                 .SetProperty(task => task.CompletedTime, now)
+                .SetProperty(task => task.LeaseOwner, (string)null)
+                .SetProperty(task => task.LeaseRenewedAt, (DateTimeOffset?)null)
                 .SetProperty(task => task.LastModifiedDate, now)
                 .SetProperty(task => task.DataVersion, dataVersion), ct);
     }

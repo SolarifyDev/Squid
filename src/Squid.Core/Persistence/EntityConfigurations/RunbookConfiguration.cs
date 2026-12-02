@@ -18,6 +18,7 @@ public class RunbookConfiguration : IEntityTypeConfiguration<Runbook>
         builder.Property(r => r.TagsJson).HasColumnType("jsonb").HasDefaultValue("[]").IsRequired();
         builder.Property(r => r.ProcessId).IsRequired();
         builder.Property(r => r.VariableSetId).IsRequired();
+        builder.Property(r => r.AllowedEnvironmentIds).HasDefaultValueSql("'{}'::integer[]").IsRequired();
 
         builder.HasIndex(r => r.ProcessId).IsUnique();
         builder.HasIndex(r => r.VariableSetId).IsUnique();
