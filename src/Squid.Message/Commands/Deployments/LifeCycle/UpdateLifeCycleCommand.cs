@@ -6,9 +6,9 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.LifeCycle;
 
 [RequiresPermission(Permission.LifecycleEdit)]
-[SpaceLevelResource("lifecycles are shared by projects across the space")]
 public class UpdateLifeCycleCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Lifecycle)]
     public int Id { get; set; }
     public CreateOrUpdateLifeCycleModel LifecyclePhase { get; set; }
     int? ISpaceScoped.SpaceId => LifecyclePhase?.Lifecycle?.SpaceId;
