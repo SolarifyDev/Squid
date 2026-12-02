@@ -13,7 +13,7 @@ namespace Squid.UnitTests.Services.Machines;
 
 /// <summary>
 /// A machine edit may only add environments, accounts and certificates of the machine's own (stored) space; ids it already stores keep
-/// saving, and its target tags (names) and machine policy (shared by every space) are not references of a space.
+/// saving, and its target tags (names) are not references of a space. Its machine policy is covered in <c>MachineServiceTests</c>.
 /// </summary>
 public class MachineServiceSpaceReferenceTests
 {
@@ -137,13 +137,13 @@ public class MachineServiceSpaceReferenceTests
         _machines.Verify(p => p.UpdateMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
-    // Target tags are names matched in the machine's own space, and machine policies are shared by every space: neither is checked.
+    // Target tags are names matched in the machine's own space, so they are not checked.
     [Fact]
-    public async Task Edit_OfTargetTagsAndMachinePolicy_IsNotASpaceReference()
+    public async Task Edit_OfTargetTags_IsNotASpaceReference()
     {
         GivenSshMachine();
 
-        await _sut.UpdateMachineAsync(new UpdateMachineCommand { MachineId = 7, Roles = ["any-tag"], MachinePolicyId = MissingId }, CancellationToken.None);
+        await _sut.UpdateMachineAsync(new UpdateMachineCommand { MachineId = 7, Roles = ["any-tag"] }, CancellationToken.None);
 
         _machines.Verify(p => p.UpdateMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
     }

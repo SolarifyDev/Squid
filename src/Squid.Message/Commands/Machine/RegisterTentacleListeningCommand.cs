@@ -19,6 +19,6 @@ public class RegisterTentacleListeningCommand : ICommand, ISpaceScoped, IMachine
     public string Uri { get; set; }
     public string Thumbprint { get; set; }
     public string AgentVersion { get; set; }
-    [ResourceScopeExempt("machine policies have been listed to, and assigned from, every space; narrowing them needs a data migration decision")]
+    [ResourceScopeExempt("the registration service refuses a policy of another space than the machine's; with none named the machine gets its space's default policy")]
     public int? MachinePolicyId { get; set; }
 }

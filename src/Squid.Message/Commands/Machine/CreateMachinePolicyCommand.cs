@@ -7,7 +7,6 @@ namespace Squid.Message.Commands.Machine;
 
 /// <summary>Creates a machine policy from <see cref="MachinePolicy"/>; an id in it is ignored, so a create never edits an existing policy.</summary>
 [RequiresPermission(Permission.MachineEdit)]
-[SpaceLevelResource("machine policies and target tags are shared by machines across the space")]
 [MessageSummary("Create a machine policy.")]
 [ChangeRisk(ChangeRisk.Medium)]
 public class CreateMachinePolicyCommand : ICommand, ISpaceScoped

@@ -144,11 +144,12 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         return JsonSerializer.Serialize(roles);
     }
 
+    // A machine naming no policy gets the default policy of its own space.
     private async Task AssignDefaultPolicyAsync(Machine machine, CancellationToken cancellationToken)
     {
         if (machine.MachinePolicyId != null) return;
 
-        var defaultPolicy = await _policyDataProvider.GetDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var defaultPolicy = await _policyDataProvider.GetDefaultAsync(machine.SpaceId, cancellationToken).ConfigureAwait(false);
 
         if (defaultPolicy == null) return;
 

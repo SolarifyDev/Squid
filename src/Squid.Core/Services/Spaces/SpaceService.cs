@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Services.Teams;
@@ -24,7 +25,7 @@ public interface ISpaceService : IScopedDependency
     Task<SpaceManagersDto> GetManagersAsync(int spaceId, CancellationToken ct = default);
 }
 
-public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, IRepository repository, ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IBuiltInFeedProvisioner builtInFeeds) : ISpaceService
+public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, IRepository repository, ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IBuiltInFeedProvisioner builtInFeeds, IDefaultMachinePolicyProvisioner defaultMachinePolicies) : ISpaceService
 {
     private const string SpaceOwnerRoleName = "Space Owner";
 
@@ -36,6 +37,7 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
         await AssignOwnerTeamsAsync(space.Id, command.OwnerTeamIds, ct).ConfigureAwait(false);
         await SyncOwnerUsersAsync(space, command.OwnerUserIds, ct).ConfigureAwait(false);
         await builtInFeeds.EnsureAsync(space.Id, ct).ConfigureAwait(false);
+        await defaultMachinePolicies.EnsureAsync(space.Id, ct).ConfigureAwait(false);
 
         return mapper.Map<SpaceDto>(space);
     }

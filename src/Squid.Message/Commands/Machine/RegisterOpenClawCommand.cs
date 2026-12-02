@@ -11,7 +11,7 @@ namespace Squid.Message.Commands.Machine;
 [ChangeRisk(ChangeRisk.High)]
 public class RegisterOpenClawCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
 {
-    [ResourceScopeExempt("machine policies have been listed to, and assigned from, every space; narrowing them needs a data migration decision")]
+    [ResourceScopeExempt("the registration service refuses a policy of another space than the machine's; with none named the machine gets its space's default policy")]
     public int? MachinePolicyId { get; set; }
     public string MachineName { get; set; }
     public int SpaceId { get; set; }

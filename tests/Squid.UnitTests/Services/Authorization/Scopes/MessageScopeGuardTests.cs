@@ -8,7 +8,7 @@ namespace Squid.UnitTests.Services.Authorization.Scopes;
 /// <summary>
 /// Guards the declarations the authorization pipeline relies on. Every id of a resource that belongs to a space is declared with
 /// [ResourceScope], whether its kind also sits in projects and environments (a project, a release) or only in a space (an account, a feed, a
-/// lifecycle, a team; machine policies excepted, see their exemption): the pipeline evaluates the permission in that resource's space, so an
+/// lifecycle, a team, a machine policy): the pipeline evaluates the permission in that resource's space, so an
 /// undeclared id would let a caller reach another space. [SpaceLevelResource] therefore means the message carries no such id at all (it creates, lists, or acts on the space or on global
 /// things). Adding a permissioned message fails here until it does one or the other (and a space-level one is added to the pinned list below).
 /// </summary>
@@ -34,7 +34,6 @@ public class MessageScopeGuardTests
         "CreateEnvironmentCommand",
         "CreateExternalFeedCommand",
         "CreateLifeCycleCommand",
-        "CreateMachinePolicyCommand",
         "CreatePackageStoreCommand",
         "CreateProjectGroupCommand",
         "CreateSpaceCommand",
@@ -44,7 +43,6 @@ public class MessageScopeGuardTests
         "CreateUserCommand",
         "CreateUserRoleCommand",
         "DeleteBuiltInPackageVersionCommand",
-        "DeleteMachinePolicyCommand",
         "DeletePackageStoreCommand",
         "DeleteSpaceCommand",
         "DeleteTargetTagCommand",
@@ -68,7 +66,6 @@ public class MessageScopeGuardTests
         "GetLatestKubernetesAgentVersionRequest",
         "GetLifecycleRequest",
         "GetMachinePoliciesRequest",
-        "GetMachinePolicyRequest",
         "GetMachinesRequest",
         "GetOctopusImportPreviewRequest",
         "GetOctopusImportProjectsRequest",
@@ -120,7 +117,6 @@ public class MessageScopeGuardTests
         "RegisterTentacleListeningCommand",
         "RegisterTentaclePollingCommand",
         "RotateBootstrapApiKeyCommand",
-        "SaveMachinePolicyCommand",
         "SelectOctopusImportProjectsCommand",
         "SendOpenClawChatCommand",
         "SetBuiltInRepositoryRetentionCommand",
@@ -128,7 +124,6 @@ public class MessageScopeGuardTests
         "TestDeploymentAccountCommand",
         "TestPackageStoreCommand",
         "TestPackageStoreSettingsCommand",
-        "UpdateMachinePolicyCommand",
         "UpdatePackageStoreCommand",
         "UpdateSpaceCommand",
         "UpdateUserRoleCommand",

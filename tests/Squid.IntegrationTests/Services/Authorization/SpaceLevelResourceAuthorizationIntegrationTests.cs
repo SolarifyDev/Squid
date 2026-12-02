@@ -11,6 +11,8 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Http;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Machines.Exceptions;
+using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Services.Teams;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Authorization;
@@ -37,8 +39,8 @@ using Squid.Message.Requests.Teams;
 namespace Squid.IntegrationTests.Services.Authorization;
 
 /// <summary>
-/// Resources that belong to a space but sit in no project or environment (lifecycles, accounts, certificates, feeds, target tags, teams,
-/// role assignments, library variable sets; machine policies stay shared by every space), through the REAL mediator pipeline on REAL Postgres with spaces 1 and 2.
+/// Resources that belong to a space but sit in no project or environment (lifecycles, accounts, certificates, feeds, machine policies,
+/// target tags, teams, role assignments, library variable sets), through the REAL mediator pipeline on REAL Postgres with spaces 1 and 2.
 /// The HTTP client factory is replaced by a recording one, so a feed search can be shown to make no upstream call when refused. Callers
 /// hold every permission except AdministerSystem through one role: SpaceOne in space 1, SpaceTwo in space 2, BothSpaces in both; plus a
 /// system administrator, a caller holding the same role at system level, and the internal (job) caller.
@@ -68,6 +70,8 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
         ["read feed (search upstream)"] = (m, s, named) => m.RequestAsync<SearchFeedPackagesRequest, SearchFeedPackagesResponse>(new SearchFeedPackagesRequest { SpaceId = named, FeedId = s.Feed, Query = "pkg" }),
         ["read feed (versions upstream)"] = (m, s, named) => m.RequestAsync<SearchFeedPackageVersionsRequest, SearchFeedPackageVersionsResponse>(new SearchFeedPackageVersionsRequest { SpaceId = named, FeedId = s.Feed, PackageId = "pkg" }),
         ["write feed"] = (m, s, named) => m.SendAsync<DeleteExternalFeedsCommand, DeleteExternalFeedsResponse>(new DeleteExternalFeedsCommand { SpaceId = named, Ids = [s.Feed] }),
+        ["read machine policy"] = (m, s, named) => m.RequestAsync<GetMachinePolicyRequest, GetMachinePolicyResponse>(new GetMachinePolicyRequest { SpaceId = named, Id = s.Policy }),
+        ["write machine policy"] = (m, s, named) => m.SendAsync<DeleteMachinePolicyCommand, DeleteMachinePolicyResponse>(new DeleteMachinePolicyCommand { SpaceId = named, Id = s.Policy }),
         ["write target tag"] = (m, s, named) => m.SendAsync<DeleteTargetTagsCommand, DeleteTargetTagsResponse>(new DeleteTargetTagsCommand { SpaceId = named, Ids = [s.Tag] }),
         ["write team"] = (m, s, named) => m.SendAsync<AddTeamMemberCommand, AddTeamMemberResponse>(new AddTeamMemberCommand { SpaceId = named, TeamId = s.Team, UserId = 7399 }),
         ["write role assignment"] = (m, s, named) => m.SendAsync<RemoveRoleFromTeamCommand, RemoveRoleFromTeamResponse>(new RemoveRoleFromTeamCommand { SpaceId = named, TeamId = s.Team, ScopedUserRoleId = s.Assignment }),
@@ -193,7 +197,8 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
     {
         ["project of space 1 on a space-2 lifecycle"] = (m, w) => m.SendAsync<CreateProjectCommand, CreateProjectResponse>(new CreateProjectCommand { Project = new CreateOrUpdateProjectModel { SpaceId = 1, Name = "cross", ProjectGroupId = w.One.Group, LifecycleId = w.Two.Lifecycle } }),
         ["project of space 1 including a space-2 library variable set"] = (m, w) => m.SendAsync<CreateProjectCommand, CreateProjectResponse>(new CreateProjectCommand { Project = new CreateOrUpdateProjectModel { SpaceId = 1, Name = "cross", ProjectGroupId = w.One.Group, LifecycleId = w.One.Lifecycle, IncludedLibraryVariableSetIds = [w.Two.LibraryVariableSet] } }),
-        ["space-1 team given a space-2 role assignment to remove"] = (m, w) => m.SendAsync<RemoveRoleFromTeamCommand, RemoveRoleFromTeamResponse>(new RemoveRoleFromTeamCommand { SpaceId = 1, TeamId = w.One.Team, ScopedUserRoleId = w.Two.Assignment })
+        ["space-1 team given a space-2 role assignment to remove"] = (m, w) => m.SendAsync<RemoveRoleFromTeamCommand, RemoveRoleFromTeamResponse>(new RemoveRoleFromTeamCommand { SpaceId = 1, TeamId = w.One.Team, ScopedUserRoleId = w.Two.Assignment }),
+        ["space-1 policy saved with a space-2 update account"] = (m, w) => m.SendAsync<SaveMachinePolicyCommand, SaveMachinePolicyResponse>(new SaveMachinePolicyCommand { MachinePolicy = new() { Id = w.One.Policy, SpaceId = 1, Name = "p", MachineUpdatePolicy = new() { TentacleUpdateAccountId = w.Two.Account } } })
     };
 
     public static TheoryData<string, Caller> NestedForeignCases()
@@ -229,23 +234,82 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
         summary.Data.Environments.Select(e => e.Id).ShouldBe([w.One.Environment]);
     }
 
-    /// <summary>
-    /// Machine policies keep today's behaviour: every space lists every space's policies, and a machine of space 2 can be saved with a
-    /// non-default policy that lives in space 1 (installs with several spaces may already hold such assignments).
-    /// </summary>
-    [Fact]
-    public async Task MachinePolicies_StayListedToAndAssignableFromEverySpace()
+    /// <summary>A space lists only its own machine policies, on the legacy list and the canonical page: the default policy seeded in space 1 is space 1's.</summary>
+    [Theory]
+    [InlineData(Caller.SpaceOne, 1)]
+    [InlineData(Caller.SpaceTwo, 2)]
+    [InlineData(Caller.BothSpaces, 2)]
+    [InlineData(Caller.Administrator, 2)]
+    public async Task MachinePolicies_AreListedOnlyInTheirOwnSpace(Caller caller, int spaceId)
+    {
+        var w = await SeedAsync();
+        int[] expected = spaceId == 1 ? [w.One.Policy, w.DefaultPolicy] : [w.Two.Policy];
+
+        var legacy = await AsAsync(caller, m => m.RequestAsync<GetMachinePoliciesRequest, GetMachinePoliciesResponse>(new GetMachinePoliciesRequest { SpaceId = spaceId }));
+        var canonical = await AsAsync(caller, m => m.RequestAsync<ListMachinePoliciesRequest, ListMachinePoliciesResponse>(new ListMachinePoliciesRequest { SpaceId = spaceId, Take = 500 }));
+
+        legacy.Data.MachinePolicies.Select(p => p.Id).ShouldBe(expected, ignoreOrder: true);
+        canonical.Data.Items.Select(p => p.Id).ShouldBe(expected, ignoreOrder: true);
+        canonical.Data.TotalCount.ShouldBe(expected.Length);
+    }
+
+    /// <summary>A caller allowed in both spaces (or a system administrator) reaches another space's policy only by naming its space: naming another, a read, save, update or delete finds no such policy.</summary>
+    [Theory]
+    [InlineData(Caller.BothSpaces)]
+    [InlineData(Caller.Administrator)]
+    public async Task PolicyOfAnotherSpace_ReadsAsMissing_EvenForACallerAllowedThere(Caller caller)
     {
         var w = await SeedAsync();
 
-        var list = await AsAsync(Caller.SpaceTwo, m => m.RequestAsync<GetMachinePoliciesRequest, GetMachinePoliciesResponse>(new GetMachinePoliciesRequest { SpaceId = 2 }));
-        var policy = await AsAsync(Caller.SpaceTwo, m => m.RequestAsync<GetMachinePolicyRequest, GetMachinePolicyResponse>(new GetMachinePolicyRequest { SpaceId = 2, Id = w.One.Policy }));
-        await AsAsync(Caller.SpaceTwo, m => m.SendAsync<UpdateMachineCommand, UpdateMachineResponse>(new UpdateMachineCommand { SpaceId = 2, MachineId = w.Two.Machine, MachinePolicyId = w.One.Policy }));
+        await Should.ThrowAsync<MachinePolicyNotFoundException>(() => AsAsync(caller, m => m.RequestAsync<GetMachinePolicyRequest, GetMachinePolicyResponse>(new GetMachinePolicyRequest { SpaceId = 2, Id = w.One.Policy })));
+        await Should.ThrowAsync<MachinePolicyNotFoundException>(() => AsAsync(caller, m => m.SendAsync<SaveMachinePolicyCommand, SaveMachinePolicyResponse>(new SaveMachinePolicyCommand { MachinePolicy = new() { Id = w.One.Policy, SpaceId = 2, Name = "hijacked" } })));
+        await Should.ThrowAsync<MachinePolicyNotFoundException>(() => AsAsync(caller, m => m.SendAsync<UpdateMachinePolicyCommand, UpdateMachinePolicyResponse>(new UpdateMachinePolicyCommand { Id = w.One.Policy, MachinePolicy = new() { SpaceId = 2, Name = "hijacked" } })));
+        await Should.ThrowAsync<MachinePolicyNotFoundException>(() => AsAsync(caller, m => m.SendAsync<DeleteMachinePolicyCommand, DeleteMachinePolicyResponse>(new DeleteMachinePolicyCommand { SpaceId = 2, Id = w.One.Policy })));
 
-        list.Data.MachinePolicies.Select(p => p.Id).ShouldBe([w.One.Policy, w.Two.Policy, w.DefaultPolicy], ignoreOrder: true);
-        policy.Data.Id.ShouldBe(w.One.Policy);
-        (await Run<SquidDbContext, int?>(async db => (await db.Set<Machine>().AsNoTracking().SingleAsync(x => x.Id == w.Two.Machine)).MachinePolicyId)).ShouldBe(w.One.Policy);
+        (await AsAsync(caller, m => m.RequestAsync<GetMachinePolicyRequest, GetMachinePolicyResponse>(new GetMachinePolicyRequest { SpaceId = 1, Id = w.One.Policy }))).Data.Id.ShouldBe(w.One.Policy);
     }
+
+    /// <summary>
+    /// A machine may use only a policy of its own space, whoever asks: a space-1 policy is refused on a space-2 machine (edit and registration)
+    /// and nothing is written; the machine's own space's policy is accepted; a registration naming an id that matches nothing stores it as before.
+    /// </summary>
+    [Theory]
+    [InlineData(Caller.SpaceTwo)]
+    [InlineData(Caller.BothSpaces)]
+    [InlineData(Caller.Administrator)]
+    public async Task MachineOfSpaceTwo_MayUseOnlyAPolicyOfSpaceTwo(Caller caller)
+    {
+        var w = await SeedAsync();
+
+        await Should.ThrowAsync<ReferencesOutsideSpaceException>(() => AsAsync(caller, m => m.SendAsync<UpdateMachineCommand, UpdateMachineResponse>(new UpdateMachineCommand { SpaceId = 2, MachineId = w.Two.Machine, MachinePolicyId = w.One.Policy })));
+        await Should.ThrowAsync<ReferencesOutsideSpaceException>(() => AsAsync(caller, m => m.SendAsync<RegisterSshCommand, RegisterMachineResponse>(new RegisterSshCommand { SpaceId = 2, MachineName = $"ssh-{caller}-refused", Host = "10.0.0.1", MachinePolicyId = w.One.Policy })));
+
+        (await StoredPolicyOfAsync(w.Two.Machine)).ShouldBeNull("a refused edit writes nothing");
+        (await MachineIdNamedAsync($"ssh-{caller}-refused")).ShouldBeNull("a refused registration writes nothing");
+
+        await AsAsync(caller, m => m.SendAsync<UpdateMachineCommand, UpdateMachineResponse>(new UpdateMachineCommand { SpaceId = 2, MachineId = w.Two.Machine, MachinePolicyId = w.Two.Policy }));
+        await AsAsync(caller, m => m.SendAsync<RegisterSshCommand, RegisterMachineResponse>(new RegisterSshCommand { SpaceId = 2, MachineName = $"ssh-{caller}-unknown", Host = "10.0.0.1", MachinePolicyId = 987654 }));
+
+        (await StoredPolicyOfAsync(w.Two.Machine)).ShouldBe(w.Two.Policy);
+        (await StoredPolicyOfAsync((await MachineIdNamedAsync($"ssh-{caller}-unknown")).Value)).ShouldBe(987654);
+    }
+
+    /// <summary>A machine stored with another space's policy (possible before policies belonged to a space) keeps reading and saving while it keeps that policy.</summary>
+    [Fact]
+    public async Task MachineAlreadyHoldingAPolicyOfAnotherSpace_KeepsSaving()
+    {
+        var w = await SeedAsync();
+
+        await Run<SquidDbContext>(async db => await db.Set<Machine>().Where(x => x.Id == w.Two.Machine).ExecuteUpdateAsync(x => x.SetProperty(m => m.MachinePolicyId, w.One.Policy)));
+
+        await AsAsync(Caller.SpaceTwo, m => m.SendAsync<UpdateMachineCommand, UpdateMachineResponse>(new UpdateMachineCommand { SpaceId = 2, MachineId = w.Two.Machine, Name = "renamed", MachinePolicyId = w.One.Policy }));
+
+        (await StoredPolicyOfAsync(w.Two.Machine)).ShouldBe(w.One.Policy);
+    }
+
+    private async Task<int?> StoredPolicyOfAsync(int machineId) => await Run<SquidDbContext, int?>(async db => (await db.Set<Machine>().AsNoTracking().SingleAsync(x => x.Id == machineId)).MachinePolicyId);
+
+    private async Task<int?> MachineIdNamedAsync(string name) => await Run<SquidDbContext, int?>(async db => (await db.Set<Machine>().AsNoTracking().SingleOrDefaultAsync(x => x.Name == name))?.Id);
 
     /// <summary>
     /// The non-breaking guarantee: the space-1 caller's reads of their own space are identical to the internal caller's, whose path
@@ -408,7 +472,8 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
         await Run<SquidDbContext>(async db =>
         {
             var now = Microseconds(DateTimeOffset.UtcNow);
-            var policy = await AddAsync(db, new MachinePolicy { Name = "Default Machine Policy", SpaceId = 1, IsDefault = true, CreatedDate = now, LastModifiedDate = now });
+            // The data seeders run when the container starts, so the first test of the class finds space 1's default policy already there.
+            var policy = await db.Set<MachinePolicy>().SingleOrDefaultAsync(p => p.SpaceId == 1 && p.IsDefault) ?? await AddAsync(db, new MachinePolicy { Name = "Default Machine Policy", SpaceId = 1, IsDefault = true, CreatedDate = now, LastModifiedDate = now });
             var team = await AddAsync(db, new Team { Name = "Shared team", SpaceId = 0 });
             var role = await AddAsync(db, new UserRole { Name = "Shared team role", IsBuiltIn = false });
             var assignment = await AddAsync(db, new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = null });

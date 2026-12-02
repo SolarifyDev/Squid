@@ -1,8 +1,8 @@
 using System.Net;
 using Shouldly;
-using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Machines;
 using Squid.E2ETests.Infrastructure;
 using Xunit;
 
@@ -12,9 +12,8 @@ namespace Squid.E2ETests.Routing;
 /// High fidelity: MachinePolicyController's legacy and canonical routes over HTTP through the real API host (authentication by JWT and by
 /// API key, MVC conventions and filters, the Mediator pipeline with authorization and validation) on a TestServer over a real, isolated
 /// Postgres database. Covers create with 201 and a resolving Location, same bodies on corresponding routes, real statuses (201/403/404)
-/// against legacy HTTP 200, route ids a body cannot redirect, and the deprecation headers of legacy routes with a successor. Machine
-/// policies stay listed to and assignable from every space (an owner decision), so the two-space isolation check deliberately does not
-/// apply: the canonical list is pinned to list exactly what the legacy list lists, every space's policies, from any space.
+/// against legacy HTTP 200, route ids a body cannot redirect, the deprecation headers of legacy routes with a successor, and the two-space
+/// isolation check: a machine policy belongs to its space, so each space's canonical list shows its own policies and never another's.
 /// </summary>
 [Trait("Category", "E2E")]
 public class MachinePolicyCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<MachinePolicyCanonicalRoutesE2ETests>>, IAsyncLifetime
@@ -42,22 +41,14 @@ public class MachinePolicyCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixt
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
-    public async Task MachinePolicies_StayListedToAndAssignableFromEverySpace()
+    public async Task List_ShowsEachSpaceOnlyItsOwnPolicies()
     {
         var spaceB = await SpaceIsolation.CreateSpaceAsync(_fixture);
-        var ownerInB = new InfrastructureApi(_fixture.Client, await InfrastructureTestUsers.CreateAsync(_fixture, BuiltInRoles.SpaceOwner, spaceB));
-        var policyOfA = await CreateAsync(SpaceId);
-        var machineInB = await SeedMachineAsync(spaceB);
+        var jwt = await RoutingTestUsers.CreateWithRoleAsync(_fixture, BuiltInRoles.SpaceOwner, SpaceId, spaceB);
 
-        var canonical = await ownerInB.SendAsync("GET", "/api/v2/machine-policies?take=500", spaceId: spaceB);
-        var legacy = await ownerInB.SendAsync("GET", "/api/machine-policies/list", spaceId: spaceB);
-        var assigned = await ownerInB.SendAsync("PUT", $"/api/v2/machines/{machineInB}", new { machinePolicyId = policyOfA }, spaceId: spaceB);
+        var violations = await SpaceIsolation.ViolationsAsync(_fixture.Client, jwt, new SpaceScopedList("/api/v2/machine-policies", AddPolicyInSpaceAsync), (SpaceId, spaceB));
 
-        canonical.Data["items"]!.AsArray().Select(p => p!["id"]!.GetValue<int>()).ShouldContain(policyOfA, "a policy of space A is listed in space B");
-        canonical.Data["items"]!.AsArray().Select(p => p!["id"]!.GetValue<int>()).ShouldBe(legacy.Data["machinePolicies"]!.AsArray().Select(p => p!["id"]!.GetValue<int>()), ignoreOrder: true);
-        canonical.Data["totalCount"]!.GetValue<int>().ShouldBe(legacy.Data["machinePolicies"]!.AsArray().Count);
-        assigned.Status.ShouldBe(HttpStatusCode.OK);
-        assigned.Data["machinePolicyId"]!.GetValue<int>().ShouldBe(policyOfA, "a policy of space A is assignable to a machine of space B");
+        violations.ShouldBeEmpty();
     }
 
     [Theory]
@@ -184,17 +175,12 @@ public class MachinePolicyCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixt
 
     private async Task<int> CreateAsync(int spaceId) => (await _owner.SendAsync("POST", "/api/v2/machine-policies", new { machinePolicy = new { name = $"policy-e2e-{Guid.NewGuid():N}", spaceId } })).Data["id"]!.GetValue<int>();
 
-    private async Task<int> SeedMachineAsync(int spaceId)
+    private async Task<int> AddPolicyInSpaceAsync(int spaceId)
     {
-        var suffix = Guid.NewGuid().ToString("N");
-        var machine = new Machine { Name = $"machine-{suffix}", Slug = $"machine-{suffix}", Roles = "[]", EnvironmentIds = "[]", SpaceId = spaceId, Endpoint = $$"""{"CommunicationStyle":"TentaclePolling","SubscriptionId":"sub-{{suffix}}","Thumbprint":"THUMB-{{suffix}}"}""" };
+        var policy = new MachinePolicy { Name = $"policy-e2e-{Guid.NewGuid():N}", SpaceId = spaceId };
 
-        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
-        {
-            await repository.InsertAsync(machine).ConfigureAwait(false);
-            await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
-        });
+        await _fixture.Run<IMachinePolicyDataProvider>(provider => provider.AddAsync(policy));
 
-        return machine.Id;
+        return policy.Id;
     }
 }
