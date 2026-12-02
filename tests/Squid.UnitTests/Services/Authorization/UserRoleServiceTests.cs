@@ -754,6 +754,29 @@ public class UserRoleServiceTests
         _scopedUserRoleDataProvider.Verify(x => x.AddAsync(It.IsAny<ScopedUserRole>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // A space's owners team is stored without a space but placed by the team resolver in the space it owns (1), so it is held to that space.
+    [Theory]
+    [InlineData(1, false, null)]
+    [InlineData(2, false, typeof(RoleAssignmentInAnotherSpaceException))]
+    [InlineData(null, false, typeof(SystemRoleAssignmentToSpaceTeamException))]
+    [InlineData(null, true, null)]
+    public async Task AssignRoleToTeam_OwnersTeam_IsHeldToTheSpaceItOwns(int? spaceId, bool callerIsAdministrator, Type refusal)
+    {
+        var command = new AssignRoleToTeamCommand { TeamId = 10, UserRoleId = 50, SpaceId = spaceId };
+
+        SetUpTeamAndRole(0, callerIsAdministrator, "TeamView", "TeamEdit");
+        _resourceSpaces[(ResourceKind.Team, 10)] = 1;
+
+        if (refusal == null)
+        {
+            (await _sut.AssignRoleToTeamAsync(command)).SpaceId.ShouldBe(spaceId);
+            return;
+        }
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => _sut.AssignRoleToTeamAsync(command))).GetType().ShouldBe(refusal);
+        _scopedUserRoleDataProvider.Verify(x => x.AddAsync(It.IsAny<ScopedUserRole>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task AssignRoleToTeam_SystemOnlyRole_CallerNotAdmin_KeepsThePrivescRefusal_BeforeTheTeamSpaceRule()
     {
@@ -802,6 +825,7 @@ public class UserRoleServiceTests
     private void SetUpTeamAndRole(int teamSpaceId, bool callerIsAdministrator, params string[] permissions)
     {
         _teamDataProvider.Setup(x => x.GetByIdAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(teamSpaceId < 0 ? null : new Team { Id = 10, SpaceId = teamSpaceId });
+        if (teamSpaceId >= 0) _resourceSpaces[(ResourceKind.Team, 10)] = teamSpaceId > 0 ? teamSpaceId : null;
         _userRoleDataProvider.Setup(x => x.GetPermissionsAsync(50, It.IsAny<CancellationToken>())).ReturnsAsync(permissions.ToList());
         _userRoleDataProvider.Setup(x => x.GetByIdAsync(50, It.IsAny<CancellationToken>())).ReturnsAsync(new UserRole { Id = 50, Name = "Role" });
         SetUpEmptyScopes();

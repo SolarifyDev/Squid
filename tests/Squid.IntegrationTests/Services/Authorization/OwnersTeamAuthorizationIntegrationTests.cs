@@ -94,6 +94,21 @@ public class OwnersTeamAuthorizationIntegrationTests : TestBase
         (await Run<IResourceSpaceCache, bool>(cache => Task.FromResult(cache.TryGet(ResourceKind.Team, w.OwnersA.Id, out _)))).ShouldBeFalse();
     }
 
+    /// <summary>An owners team is held to the space it owns: its owner may not give it a role without a space; an administrator may.</summary>
+    [Theory]
+    [InlineData(Caller.OwnerOfA, true)]
+    [InlineData(Caller.Administrator, false)]
+    public async Task OwnersTeam_SystemLevelAssignment_IsRefusedToItsSpaceOwner(Caller caller, bool refused)
+    {
+        var w = await SeedAsync();
+        Task Assign(IMediator m) => m.SendAsync<AssignRoleToTeamCommand, AssignRoleToTeamResponse>(new AssignRoleToTeamCommand { SpaceId = null, TeamId = w.OwnersA.Id, UserRoleId = w.ViewerRole });
+
+        if (refused) await Should.ThrowAsync<SystemRoleAssignmentToSpaceTeamException>(() => Run<IMediator>(Assign, AsCaller(caller)));
+        else await Run<IMediator>(Assign, AsCaller(caller));
+
+        (await Run<SquidDbContext, bool>(db => db.Set<ScopedUserRole>().AnyAsync(r => r.TeamId == w.OwnersA.Id && r.SpaceId == null))).ShouldBe(!refused);
+    }
+
     // ── Drivers ──────────────────────────────────────────────────────────────────────────────────
 
     private async Task<(IReadOnlyList<LocatedResource> Located, int Queries)> LocateAsync(ResourceKind kind, List<int> ids)
@@ -113,7 +128,7 @@ public class OwnersTeamAuthorizationIntegrationTests : TestBase
     {
         try
         {
-            await Run<IMediator>(send, builder => builder.RegisterInstance<ICurrentUser>(new OwnersCaller(UserIdOf(caller))).SingleInstance());
+            await Run<IMediator>(send, AsCaller(caller));
             return Outcome.Authorized;
         }
         catch (PermissionDeniedException)
@@ -125,6 +140,8 @@ public class OwnersTeamAuthorizationIntegrationTests : TestBase
             return Outcome.NotFound;
         }
     }
+
+    private static Action<ContainerBuilder> AsCaller(Caller caller) => builder => builder.RegisterInstance<ICurrentUser>(new OwnersCaller(UserIdOf(caller))).SingleInstance();
 
     private static SeededTeam TeamOf(World w, Target target) => target switch
     {

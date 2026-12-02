@@ -113,6 +113,32 @@ public class OwnersTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Owner
         ShouldBeDenied(after, canonical, "remove a member after the team was given a system-level role");
     }
 
+    /// <summary>
+    /// An owners team belongs to the space it owns, so naming no space (which would assign the role at system level and make the team a
+    /// system team its members hold system-level rights through) is refused as for any space team; an administrator still may.
+    /// </summary>
+    [Theory]
+    [InlineData(false, Credential.Jwt)]
+    [InlineData(false, Credential.ApiKey)]
+    [InlineData(true, Credential.Jwt)]
+    [InlineData(true, Credential.ApiKey)]
+    public async Task SpaceOwner_CannotAssignASystemLevelRoleToItsOwnersTeam(bool canonical, Credential credential)
+    {
+        var own = await SeedOwnedSpaceAsync(withSystemRole: false);
+        var twin = await SeedOwnedSpaceAsync(withSystemRole: false);
+        var systemCompatibleRole = await TaskViewerRoleAsync();
+        var attempt = TeamChangeAttempts.For(own.TeamId, new TeamChangeSubject(own.AssignmentId, own.MemberId, _newcomerId, systemCompatibleRole), TeamChange.AssignRole, canonical);
+        var byAdministrator = TeamChangeAttempts.For(twin.TeamId, new TeamChangeSubject(twin.AssignmentId, twin.MemberId, _newcomerId, systemCompatibleRole), TeamChange.AssignRole, canonical);
+
+        var answer = await own.Owner.SendAsync(_fixture.Client, credential, attempt.Method, attempt.Path, attempt.Body, spaceId: null);
+        var allowed = await _administrator.SendAsync(_fixture.Client, credential, byAdministrator.Method, byAdministrator.Path, byAdministrator.Body, spaceId: null);
+
+        answer.Status.ShouldBe(canonical ? HttpStatusCode.BadRequest : HttpStatusCode.OK, answer.Raw);
+        answer.Code.ShouldBe(400, answer.Raw);
+        (await _fixture.Run<IScopedUserRoleDataProvider, List<ScopedUserRole>>(scopedRoles => scopedRoles.GetByTeamIdsAsync([own.TeamId]))).ShouldNotContain(a => a.SpaceId == null);
+        allowed.Code.ShouldBe(200, allowed.Raw);
+    }
+
     // ── Requests ─────────────────────────────────────────────────────────────────────────────────
 
     private TeamChangeAttempt AttemptOn(OwnedSpace space, TeamChange change, bool canonical) => TeamChangeAttempts.For(space.TeamId, new TeamChangeSubject(space.AssignmentId, space.MemberId, _newcomerId, _projectViewerRoleId), change, canonical);
@@ -192,13 +218,22 @@ public class OwnersTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Owner
     }
 
     // A role that lets its holders do nothing to teams, assigned without a space: enough to make the team a system team.
-    private Task GrantSystemLevelRoleAsync(int teamId) => _fixture.Run<IRepository, IUnitOfWork, IUserRoleDataProvider>(async (repository, unitOfWork, roles) =>
+    private async Task GrantSystemLevelRoleAsync(int teamId)
+    {
+        var roleId = await TaskViewerRoleAsync();
+
+        await _fixture.Run<IRepository, IUnitOfWork>((repository, unitOfWork) => InsertAsync(repository, unitOfWork, new ScopedUserRole { TeamId = teamId, UserRoleId = roleId, SpaceId = null }));
+    }
+
+    // A role whose only permission applies at system level as well as in a space, so it may be assigned without a space.
+    private Task<int> TaskViewerRoleAsync() => _fixture.Run<IUserRoleDataProvider, int>(async roles =>
     {
         var role = new UserRole { Name = $"task-viewer-{Guid.NewGuid():N}", IsBuiltIn = false };
 
         await roles.AddAsync(role);
         await roles.SetPermissionsAsync(role.Id, [nameof(Permission.TaskView)]);
-        await InsertAsync(repository, unitOfWork, new ScopedUserRole { TeamId = teamId, UserRoleId = role.Id, SpaceId = null });
+
+        return role.Id;
     });
 
     private static async Task<T> InsertAsync<T>(IRepository repository, IUnitOfWork unitOfWork, T entity) where T : class, Squid.Core.Persistence.Entities.IEntity

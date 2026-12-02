@@ -2,6 +2,7 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Message.Commands.Authorization;
 using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization;
 
@@ -10,12 +11,15 @@ public partial class UserRoleService
 {
     private async Task EnsureAssignmentInTeamSpaceAsync(int teamId, int? spaceId, CancellationToken ct)
     {
-        var team = await teamDataProvider.GetByIdAsync(teamId, ct).ConfigureAwait(false);
+        var team = (await resourceScopeResolvers.Get(ResourceKind.Team).LocateAsync([teamId], ct).ConfigureAwait(false)).SingleOrDefault();
 
-        if (team == null || RoleAssignmentSpaceRule.Allows(team.SpaceId, spaceId)) return;
+        if (team == null || RoleAssignmentSpaceRule.Allows(EffectiveSpaceOf(team), spaceId)) return;
 
-        await RefuseUnlessSystemAdministratorAsync(RoleAssignmentSpaceRule.Refusal(teamId, team.SpaceId, spaceId), ct).ConfigureAwait(false);
+        await RefuseUnlessSystemAdministratorAsync(RoleAssignmentSpaceRule.Refusal(teamId, EffectiveSpaceOf(team), spaceId), ct).ConfigureAwait(false);
     }
+
+    // The space the team resolver places the team in (a space's owners team in the space it owns), 0 for a system team.
+    private static int EffectiveSpaceOf(LocatedResource team) => team.SpaceId ?? 0;
 
     // A scope of an assignment at system level narrows it in every space, so only a scope of an assignment in a space is held to that space.
     private async Task EnsureScopeInAssignmentSpaceAsync(ScopedUserRole assignment, UpdateRoleScopeCommand command, CancellationToken ct)
