@@ -7,11 +7,11 @@ namespace Squid.Message.Requests.Deployments.Account;
 
 /// <summary>One account of the request space, its credentials summarised; an account of another space, or none, is not found.</summary>
 [RequiresPermission(Permission.AccountView)]
-[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
 public class GetDeploymentAccountRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
 
+    [ResourceScope(ResourceKind.DeploymentAccount)]
     public int Id { get; set; }
 }
 
