@@ -23,7 +23,7 @@ public partial class MachineRegistrationService
             var agentVersion = command.AgentVersion ?? EndpointJsonHelper.GetField(existing.Endpoint, "AgentVersion");
 
             existing.Roles = serializedRoles ?? existing.Roles;
-            existing.EnvironmentIds = resolvedEnvironmentIds ?? existing.EnvironmentIds;
+            existing.EnvironmentIds = ReRegisteredEnvironmentIds(existing, command.Environments, resolvedEnvironmentIds);
             existing.Endpoint = BuildTentaclePollingEndpointJson(command, agentVersion);
 
             await _dataProvider.UpdateMachineAsync(existing, cancellationToken: cancellationToken).ConfigureAwait(false);

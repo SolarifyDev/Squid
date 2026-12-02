@@ -194,6 +194,40 @@ public class MachineRegistrationServiceTests
         captured.EnvironmentIds.ShouldBe("[1,2]");
     }
 
+    /// <summary>
+    /// Agents register again on every start, naming the space they were installed with (1 by default). An environment named but not found in
+    /// that space must not silently take the machine out of its environments, where deployments stop finding it.
+    /// </summary>
+    [Theory]
+    [InlineData("KubernetesAgent", "Test,Production", "[1,2]")]
+    [InlineData("KubernetesAgent", "Test,prod-in-other-space", "[7]")]
+    [InlineData("TentaclePolling", "Test,Production", "[1,2]")]
+    [InlineData("TentaclePolling", "Test,prod-in-other-space", "[7]")]
+    [InlineData("TentacleListening", "Test,Production", "[1,2]")]
+    [InlineData("TentacleListening", "Test,prod-in-other-space", "[7]")]
+    [InlineData("KubernetesAgent", "test,TEST", "[1]")]
+    public async Task ReRegistration_KeepsStoredEnvironments_WhenANamedOneIsNotFoundInTheSpace(string transport, string environments, string expected)
+    {
+        var existing = new Machine { Id = 42, Name = "existing", EnvironmentIds = "[7]", Endpoint = "{}" };
+        var known = new[] { new DeploymentEnvironment { Id = 1, Name = "Test" }, new DeploymentEnvironment { Id = 2, Name = "Production" } };
+        _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(existing);
+        _machineDataProvider.Setup(x => x.GetMachineByEndpointUriAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(existing);
+        _environmentDataProvider.Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), 1, It.IsAny<CancellationToken>())).ReturnsAsync((List<string> names, int _, CancellationToken _) => known.Where(e => names.Contains(e.Name, StringComparer.OrdinalIgnoreCase)).ToList());
+        Machine saved = null;
+        _machineDataProvider.Setup(x => x.UpdateMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Callback<Machine, bool, CancellationToken>((m, _, _) => saved = m).Returns(Task.CompletedTask);
+
+        await ReRegisterAsync(transport, environments);
+
+        saved.EnvironmentIds.ShouldBe(expected);
+    }
+
+    private Task ReRegisterAsync(string transport, string environments) => transport switch
+    {
+        "KubernetesAgent" => _service.RegisterKubernetesAgentAsync(CreateCommand(environments: environments), CancellationToken.None),
+        "TentaclePolling" => _service.RegisterTentaclePollingAsync(new RegisterTentaclePollingCommand { MachineName = "existing", SpaceId = 1, Environments = environments, Thumbprint = "AABBCCDD", SubscriptionId = "sub-1" }, CancellationToken.None),
+        _ => _service.RegisterTentacleListeningAsync(new RegisterTentacleListeningCommand { MachineName = "existing", SpaceId = 1, Environments = environments, Uri = "https://10.0.0.1:10933/", Thumbprint = "AABBCCDD" }, CancellationToken.None)
+    };
+
     [Fact]
     public async Task RegisterAgent_NewRegistration_StoresAgentVersion()
     {
