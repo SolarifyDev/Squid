@@ -5,6 +5,7 @@ using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Events.Deployments.Step;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Requests.Deployments.Process.Step;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Process.Step;
 
@@ -27,9 +28,17 @@ public interface IDeploymentStepService : IScopedDependency
 
     Task<DeploymentStepsReorderedEvent> ReorderDeploymentStepsAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken);
 
+    /// <summary>The same reorder as <see cref="ReorderDeploymentStepsAsync"/>, for the canonical step order of a process.</summary>
+    Task<DeploymentStepsReorderedEvent> UpdateDeploymentStepOrderAsync(UpdateDeploymentStepOrderCommand command, CancellationToken cancellationToken);
+
     Task<GetDeploymentStepResponse> GetDeploymentStepByIdAsync(int id, CancellationToken cancellationToken);
 
+    /// <summary>The step, when it belongs to <paramref name="processId"/> (any process when null); otherwise not found.</summary>
+    Task<GetDeploymentStepResponse> GetDeploymentStepAsync(int id, int? processId, CancellationToken cancellationToken);
+
     Task<GetDeploymentStepsResponse> GetDeploymentStepsAsync(GetDeploymentStepsRequest request, CancellationToken cancellationToken);
+
+    Task<ListDeploymentStepsResponse> ListDeploymentStepsAsync(ListDeploymentStepsRequest request, CancellationToken cancellationToken);
 }
 
 public class DeploymentStepService : IDeploymentStepService
@@ -119,7 +128,7 @@ public class DeploymentStepService : IDeploymentStepService
     {
         var step = await _stepDataProvider.GetDeploymentStepByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
         
-        if (step == null) throw new DeploymentEntityNotFoundException("DeploymentStep", command.Id);
+        if (step == null || !BelongsToProcess(step.ProcessId, command.ProcessId)) throw new DeploymentEntityNotFoundException("DeploymentStep", command.Id);
 
         _mapper.Map(command.Step, step);
 
@@ -145,7 +154,7 @@ public class DeploymentStepService : IDeploymentStepService
 
     public async Task<DeploymentStepDeletedEvent> DeleteDeploymentStepsAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken)
     {
-        var steps = await _stepDataProvider.GetDeploymentStepsByIdsAsync(command.Ids, cancellationToken).ConfigureAwait(false);
+        var steps = (await _stepDataProvider.GetDeploymentStepsByIdsAsync(command.Ids, cancellationToken).ConfigureAwait(false)).Where(s => BelongsToProcess(s.ProcessId, command.ProcessId)).ToList();
         var processIds = steps.Select(s => s.ProcessId).Distinct().ToList();
 
         await _stepDataProvider.DeleteDeploymentStepsAsync(steps, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -162,18 +171,22 @@ public class DeploymentStepService : IDeploymentStepService
         };
     }
 
-    public async Task<DeploymentStepsReorderedEvent> ReorderDeploymentStepsAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken)
+    public Task<DeploymentStepsReorderedEvent> ReorderDeploymentStepsAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken) => ReorderAsync(command.ProcessId, command.StepOrders, cancellationToken);
+
+    public Task<DeploymentStepsReorderedEvent> UpdateDeploymentStepOrderAsync(UpdateDeploymentStepOrderCommand command, CancellationToken cancellationToken) => ReorderAsync(command.ProcessId, command.StepOrders, cancellationToken);
+
+    private async Task<DeploymentStepsReorderedEvent> ReorderAsync(int processId, List<StepOrderItem> stepOrders, CancellationToken cancellationToken)
     {
-        var existingSteps = await _stepDataProvider.GetDeploymentStepsByProcessIdAsync(command.ProcessId, cancellationToken).ConfigureAwait(false);
+        var existingSteps = await _stepDataProvider.GetDeploymentStepsByProcessIdAsync(processId, cancellationToken).ConfigureAwait(false);
 
         var existingStepIds = existingSteps.Select(s => s.Id).ToHashSet();
-        var submittedStepIds = command.StepOrders.Select(o => o.StepId).ToHashSet();
+        var submittedStepIds = stepOrders.Select(o => o.StepId).ToHashSet();
 
         if (!submittedStepIds.SetEquals(existingStepIds))
-            throw new InvalidOperationException($"StepOrders must include all steps for process {command.ProcessId}. Expected: [{string.Join(", ", existingStepIds)}], Got: [{string.Join(", ", submittedStepIds)}]");
+            throw new InvalidOperationException($"StepOrders must include all steps for process {processId}. Expected: [{string.Join(", ", existingStepIds)}], Got: [{string.Join(", ", submittedStepIds)}]");
 
         // Normalize client-provided ordering to contiguous 1-based values
-        var sortedOrders = command.StepOrders.OrderBy(o => o.StepOrder).ToList();
+        var sortedOrders = stepOrders.OrderBy(o => o.StepOrder).ToList();
         var orderLookup = new Dictionary<int, int>();
 
         for (var i = 0; i < sortedOrders.Count; i++)
@@ -206,14 +219,30 @@ public class DeploymentStepService : IDeploymentStepService
         return new DeploymentStepsReorderedEvent { Data = reorderedSteps };
     }
 
-    public async Task<GetDeploymentStepResponse> GetDeploymentStepByIdAsync(int id, CancellationToken cancellationToken)
+    public Task<GetDeploymentStepResponse> GetDeploymentStepByIdAsync(int id, CancellationToken cancellationToken) => GetDeploymentStepAsync(id, null, cancellationToken);
+
+    public async Task<GetDeploymentStepResponse> GetDeploymentStepAsync(int id, int? processId, CancellationToken cancellationToken)
     {
         var step = await GetStepWithRelatedDataAsync(id, cancellationToken).ConfigureAwait(false);
         
-        if (step == null) throw new DeploymentEntityNotFoundException("DeploymentStep", id);
+        if (step == null || !BelongsToProcess(step.ProcessId, processId)) throw new DeploymentEntityNotFoundException("DeploymentStep", id);
         
         return new GetDeploymentStepResponse { Data = step };
     }
+
+    public async Task<ListDeploymentStepsResponse> ListDeploymentStepsAsync(ListDeploymentStepsRequest request, CancellationToken cancellationToken)
+    {
+        var page = await _stepDataProvider.GetDeploymentStepPageAsync(request.ProcessId, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+        var items = new List<DeploymentStepDto>();
+
+        foreach (var step in page.Items)
+            items.Add(await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false));
+
+        return new ListDeploymentStepsResponse { Data = new PagedResult<DeploymentStepDto> { Items = items, TotalCount = page.TotalCount } };
+    }
+
+    // A step addressed under a process (canonical routes) must belong to it; a legacy route names no process.
+    private static bool BelongsToProcess(int stepProcessId, int? processId) => processId == null || stepProcessId == processId;
 
     public async Task<GetDeploymentStepsResponse> GetDeploymentStepsAsync(GetDeploymentStepsRequest request, CancellationToken cancellationToken)
     {

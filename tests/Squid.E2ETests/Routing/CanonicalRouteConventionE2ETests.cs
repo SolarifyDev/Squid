@@ -33,14 +33,9 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     private static readonly string[] NotYetCanonical =
     [
         "AccountController",
-        "ChannelController",
         "ChatController",
-        "DeploymentProcessController",
-        "DeploymentStepController",
-        "LifeCycleController",
         "ServerConfigurationController",
         "SetupStatusController",
-        "VariableSetController",
     ];
 
     private static readonly HashSet<string> RpcSegments = new(StringComparer.OrdinalIgnoreCase) { "create", "update", "delete", "list", "detail", "save", "set", "get", "add", "remove" };

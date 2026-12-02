@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.LifeCycle.Exceptions;
 using Squid.Message.Commands.Deployments.LifeCycle;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Events.Deployments.LifeCycle;
@@ -16,6 +17,10 @@ public interface ILifeCycleService : IScopedDependency
     Task<LifeCycleDeletedEvent> DeleteLifeCyclesAsync(DeleteLifeCyclesCommand command, CancellationToken cancellationToken);
 
     Task<GetLifeCycleResponse> GetLifecycleAsync(GetLifecycleRequest request, CancellationToken cancellationToken);
+
+    Task<ListLifecyclesResponse> ListLifecyclesAsync(ListLifecyclesRequest request, CancellationToken cancellationToken);
+
+    Task<GetLifecycleDetailResponse> GetLifecycleDetailAsync(GetLifecycleDetailRequest request, CancellationToken cancellationToken);
 
     /// <summary>
     /// Adds one phase (with its environments) to an existing lifecycle at <paramref name="sortOrder"/>: only the sort order of the phases at
@@ -50,7 +55,7 @@ public class LifeCycleService(IMapper mapper, ILifeCycleDataProvider lifeCycleDa
 
     public async Task<LifeCycleUpdatedEvent> UpdateLifeCycleAsync(UpdateLifeCycleCommand command, CancellationToken cancellationToken)
     {
-        var lifecycle = await lifeCycleDataProvider.GetLifecycleByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
+        var lifecycle = await lifeCycleDataProvider.GetLifecycleByIdAsync(command.Id, cancellationToken).ConfigureAwait(false) ?? throw LifecycleNotFoundException.OnUpdate(command.Id);
 
         mapper.Map(command.LifecyclePhase.Lifecycle, lifecycle);
 
@@ -125,6 +130,26 @@ public class LifeCycleService(IMapper mapper, ILifeCycleDataProvider lifeCycleDa
                 Count = count, LifeCycles = lifecyclePhases
             }
         };
+    }
+
+    public async Task<ListLifecyclesResponse> ListLifecyclesAsync(ListLifecyclesRequest request, CancellationToken cancellationToken)
+    {
+        var page = await lifeCycleDataProvider.GetLifecyclePageAsync(request.SpaceId!.Value, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        await PopulateLifecyclePhaseEnvironmentTargetIdsAsync(page.Items, cancellationToken).ConfigureAwait(false);
+
+        return new ListLifecyclesResponse { Data = page };
+    }
+
+    public async Task<GetLifecycleDetailResponse> GetLifecycleDetailAsync(GetLifecycleDetailRequest request, CancellationToken cancellationToken)
+    {
+        var lifecycle = await lifeCycleDataProvider.GetLifecycleByIdInSpaceAsync(request.Id, request.SpaceId!.Value, cancellationToken).ConfigureAwait(false) ?? throw new LifecycleNotFoundException(request.Id);
+        var phases = await lifeCycleDataProvider.GetPhasesByLifecycleIdAsync(lifecycle.Id, cancellationToken).ConfigureAwait(false);
+        var detail = BuildLifecycleDetailDto(lifecycle, phases);
+
+        await PopulateLifecyclePhaseEnvironmentTargetIdsAsync([detail], cancellationToken).ConfigureAwait(false);
+
+        return new GetLifecycleDetailResponse { Data = detail };
     }
 
     private async Task PopulateLifecyclePhaseEnvironmentTargetIdsAsync(List<LifecycleDetailDto> lifecycleDetails, CancellationToken cancellationToken)

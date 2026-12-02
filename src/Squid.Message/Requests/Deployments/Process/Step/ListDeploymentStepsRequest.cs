@@ -1,0 +1,20 @@
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
+using Squid.Message.Models.Deployments.Process;
+using Squid.Message.Response;
+
+namespace Squid.Message.Requests.Deployments.Process.Step;
+
+/// <summary>One page of a deployment process's steps, in step order.</summary>
+[RequiresPermission(Permission.ProcessView)]
+public class ListDeploymentStepsRequest : PagedRequest, IRequest, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    [ResourceScope(ResourceKind.DeploymentProcess)]
+    public int ProcessId { get; set; }
+}
+
+public class ListDeploymentStepsResponse : SquidResponse<PagedResult<DeploymentStepDto>>
+{
+}

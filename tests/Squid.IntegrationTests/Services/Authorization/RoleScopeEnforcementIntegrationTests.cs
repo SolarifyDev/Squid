@@ -14,6 +14,7 @@ using Squid.Message.Commands.Deployments.Channel;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Interruption;
+using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.ProjectGroup;
 using Squid.Message.Enums;
@@ -82,6 +83,12 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
         ["Health-check task"] = ("YYYYY", (m, w) => m.RequestAsync<GetServerTaskRequest, GetServerTaskResponse>(new GetServerTaskRequest { TaskId = w.HealthTask })),
         ["Variable set of P2"] = ("YNYNN", (m, w) => m.RequestAsync<GetVariableSetRequest, GetVariableSetResponse>(new GetVariableSetRequest { SpaceId = 1, Id = w.VariableSet2 })),
         ["Library variable set"] = ("YYYYY", (m, w) => m.RequestAsync<GetVariableSetRequest, GetVariableSetResponse>(new GetVariableSetRequest { SpaceId = 1, Id = w.LibrarySet })),
+        ["Read channel of P2"] = ("YNYNN", (m, w) => m.RequestAsync<GetChannelRequest, GetChannelResponse>(new GetChannelRequest { SpaceId = 1, Id = w.Channel2 })),
+        ["Read variable set of P2"] = ("YNYNN", (m, w) => m.RequestAsync<GetVariableSetDetailRequest, GetVariableSetDetailResponse>(new GetVariableSetDetailRequest { SpaceId = 1, Id = w.VariableSet2 })),
+        ["Read library variable set"] = ("YYYYY", (m, w) => m.RequestAsync<GetVariableSetDetailRequest, GetVariableSetDetailResponse>(new GetVariableSetDetailRequest { SpaceId = 1, Id = w.LibrarySet })),
+        ["Steps of P2's process"] = ("YNYNN", (m, w) => m.RequestAsync<ListDeploymentStepsRequest, ListDeploymentStepsResponse>(new ListDeploymentStepsRequest { SpaceId = 1, ProcessId = w.Process2 })),
+        ["Step of P2 read under P1's process"] = ("YNYNN", (m, w) => m.RequestAsync<GetDeploymentStepRequest, GetDeploymentStepResponse>(new GetDeploymentStepRequest { SpaceId = 1, Id = w.Step2, ProcessId = w.Process1 })),
+        ["Step order of P2's process"] = ("YNYNN", (m, w) => m.SendAsync<UpdateDeploymentStepOrderCommand, UpdateDeploymentStepOrderResponse>(new UpdateDeploymentStepOrderCommand { SpaceId = 1, ProcessId = w.Process2, StepOrders = [new StepOrderItem { StepId = w.Step2, StepOrder = 1 }] })),
         ["Machine in P"] = ("YYNYN", (m, w) => m.RequestAsync<GetUpgradeInfoRequest, GetUpgradeInfoResponse>(new GetUpgradeInfoRequest { SpaceId = 1, MachineId = w.MachineP })),
         ["Interruption of P2/P"] = ("YNNNN", (m, w) => m.SendAsync<SubmitInterruptionCommand, SubmitInterruptionResponse>(new SubmitInterruptionCommand { SpaceId = 1, InterruptionId = w.Interruption2, Values = new Dictionary<string, string> { ["Result"] = "Proceed" } })),
         ["Deploy R1 to S"] = ("YYYYY", (m, w) => m.SendAsync<CreateDeploymentCommand, CreateDeploymentResponse>(new CreateDeploymentCommand { SpaceId = 1, ReleaseId = w.Release1, EnvironmentId = w.Staging })),
@@ -255,6 +262,26 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
         summary.Data.Groups.SelectMany(g => g.Projects).Select(p => p.Id).ShouldBe(expected.Projects, ignoreOrder: true);
         summary.Data.Environments.Select(e => e.Id).ShouldBe(expected.Environments, ignoreOrder: true);
         summary.Data.Items.Select(i => i.DeploymentId).ShouldBe(expected.Deployments, ignoreOrder: true);
+    }
+
+    [Theory]
+    [MemberData(nameof(AllCallers))]
+    public async Task CanonicalChannelVariableSetAndProcessLists_ShowOnlyInScopeItems_AndCountTheFilteredSet(Caller caller)
+    {
+        var w = await SeedAsync();
+        var expected = ExpectedLists(w, caller);
+        var expectedProcesses = await Run<SquidDbContext, int[]>(db => db.Set<DeploymentProcess>().Where(p => p.SpaceId == 1 && expected.Projects.Contains(p.ProjectId)).Select(p => p.Id).ToArrayAsync());
+
+        var channels = await AsAsync(caller, m => m.RequestAsync<ListChannelsRequest, ListChannelsResponse>(new ListChannelsRequest { SpaceId = 1, Take = 50 }));
+        var variableSets = await AsAsync(caller, m => m.RequestAsync<ListVariableSetsRequest, ListVariableSetsResponse>(new ListVariableSetsRequest { SpaceId = 1, Take = 50 }));
+        var processes = await AsAsync(caller, m => m.RequestAsync<ListDeploymentProcessesRequest, ListDeploymentProcessesResponse>(new ListDeploymentProcessesRequest { SpaceId = 1, Take = 50 }));
+
+        channels.Data.Items.Select(c => c.Id).ShouldBe(expected.Channels, ignoreOrder: true);
+        channels.Data.TotalCount.ShouldBe(expected.Channels.Length);
+        variableSets.Data.Items.Select(v => v.Id).ShouldBe(expected.VariableSets, ignoreOrder: true);
+        variableSets.Data.TotalCount.ShouldBe(expected.VariableSets.Length);
+        processes.Data.Items.Select(p => p.Id).ShouldBe(expectedProcesses, ignoreOrder: true);
+        processes.Data.TotalCount.ShouldBe(expectedProcesses.Length);
     }
 
     [Theory]
