@@ -9,6 +9,7 @@ using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.ProjectGroup;
 using Squid.Core.Services.Deployments.Variables;
+using Squid.Core.Services.Spaces;
 using Squid.Core.Utils;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Enums;
@@ -53,6 +54,7 @@ public partial class ProjectService : IProjectService
     private readonly ILifecycleResolver _lifecycleResolver;
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IResourceScopeFilter _scopeFilter;
+    private readonly ISpaceReferenceValidator _spaceReferences;
 
     public ProjectService(
         IMapper mapper,
@@ -67,9 +69,11 @@ public partial class ProjectService : IProjectService
         ILifecycleProgressionEvaluator progressionEvaluator,
         ILifecycleResolver lifecycleResolver,
         IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
-        IResourceScopeFilter scopeFilter)
+        IResourceScopeFilter scopeFilter,
+        ISpaceReferenceValidator spaceReferences)
     {
         _scopeFilter = scopeFilter;
+        _spaceReferences = spaceReferences;
         _mapper = mapper;
         _repository = repository;
         _projectDataProvider = projectDataProvider;
@@ -88,6 +92,8 @@ public partial class ProjectService : IProjectService
         CreateProjectCommand command, CancellationToken cancellationToken)
     {
         var project = BuildProject(command);
+
+        await EnsureReferencesInSpaceAsync(project.SpaceId, command.Project, null, cancellationToken).ConfigureAwait(false);
 
         // Commit 1: Project (need project.Id for child entities)
         await _projectDataProvider.AddProjectAsync(project, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -119,6 +125,8 @@ public partial class ProjectService : IProjectService
 
         if (project == null)
             throw new DeploymentEntityNotFoundException("Project", command.Id);
+
+        await EnsureReferencesInSpaceAsync(project.SpaceId, command.Project, project, cancellationToken).ConfigureAwait(false);
 
         _mapper.Map(command.Project, project);
 
@@ -183,6 +191,20 @@ public partial class ProjectService : IProjectService
             Data = _mapper.Map<ProjectDto>(project)
         };
     }
+
+    // A project may reference only the project group, lifecycle and library variable sets of its own space; what the stored project already references keeps saving.
+    private async Task EnsureReferencesInSpaceAsync(int spaceId, CreateOrUpdateProjectModel model, Persistence.Entities.Deployments.Project stored, CancellationToken cancellationToken)
+    {
+        if (model == null) return;
+
+        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.ProjectGroup, Referenced(model.ProjectGroupId), Referenced(stored?.ProjectGroupId), cancellationToken).ConfigureAwait(false);
+        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Lifecycle, Referenced(model.LifecycleId), Referenced(stored?.LifecycleId), cancellationToken).ConfigureAwait(false);
+        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.LibraryVariableSet, model.IncludedLibraryVariableSetIds, stored?.GetIncludedLibraryVariableSetIdList(), cancellationToken).ConfigureAwait(false);
+        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Project, Referenced(model.ClonedFromProjectId), Referenced(stored?.ClonedFromProjectId), cancellationToken).ConfigureAwait(false);
+    }
+
+    // An id of zero or less is the absence of a reference (an int the body left out), not a reference to check.
+    private static int[] Referenced(int? id) => id > 0 ? [id.Value] : [];
 
     private Persistence.Entities.Deployments.Project BuildProject(CreateProjectCommand command)
     {
