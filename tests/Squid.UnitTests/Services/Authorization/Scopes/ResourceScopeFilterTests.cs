@@ -208,6 +208,30 @@ public class ResourceScopeFilterTests
         (ex == null).ShouldBe(refused == null);
     }
 
+    // A target found mid-flow in another space than the one the message's permission was evaluated in is refused as not found, whatever
+    // the scope; grants that hold in every space (no space), targets of no space (zero) and code running outside a message are not limited.
+    [Theory]
+    [InlineData(1, 1, "-|-|-", false)]
+    [InlineData(1, 2, "-|-|-", true)]
+    [InlineData(1, 2, "1|-|-", true)]
+    [InlineData(null, 2, "-|-|-", false)]
+    [InlineData(1, 0, "-|-|-", false)]
+    public void SpaceGuard_RefusesATargetOfAnotherSpace(int? authorizedSpace, int targetSpace, string scope, bool refused)
+    {
+        _sut.Enter(new object(), new ResourceScopeFrame([new PermissionGrants(Permission.ProjectView, [Grant(scope)]) { SpaceId = authorizedSpace }]));
+
+        var ex = Record.Exception(() => _sut.Ensure(targetSpace, [new ResourceScopeTarget(1, 10)]));
+
+        (ex is ResourceInUngrantedSpaceException).ShouldBe(refused, customMessage: ex?.Message);
+        if (!refused) ex.ShouldBeNull();
+    }
+
+    [Fact]
+    public void SpaceGuard_OutsideAMessage_DoesNothing()
+    {
+        Should.NotThrow(() => _sut.Ensure(2, [new ResourceScopeTarget(1, 10)]));
+    }
+
     private void EnterScoped(string scope) => _sut.Enter(new object(), Frame((Permission.ProjectView, [Grant(scope)])));
 
     private static ResourceScopeFrame Frame(params (Permission Permission, RoleScopeGrant[] Grants)[] permissions) => new(permissions.Select(p => new PermissionGrants(p.Permission, p.Grants)).ToList());

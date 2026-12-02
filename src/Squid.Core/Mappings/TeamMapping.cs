@@ -11,12 +11,9 @@ public class TeamMapping : Profile
         CreateMap<Team, TeamDto>();
         CreateMap<CreateTeamCommand, Team>();
 
+        // A team stays in the space it was created in (0 for a team shared by every space), whatever space the update names.
         CreateMap<UpdateTeamCommand, Team>()
-            // P0-D.2: UpdateTeamCommand.SpaceId is now int? (ISpaceScoped contract).
-            // Without this Condition, a null value (e.g. header not injected) would
-            // overwrite Team.SpaceId with default(int) = 0 and silently move the team
-            // to space 0. Only apply the update when the caller actually supplied a value.
-            .ForMember(dest => dest.SpaceId, opt => opt.Condition(src => src.SpaceId.HasValue));
+            .ForMember(dest => dest.SpaceId, opt => opt.Ignore());
 
         CreateMap<TeamMember, TeamMemberDto>();
     }

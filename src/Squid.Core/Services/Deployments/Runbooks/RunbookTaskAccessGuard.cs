@@ -1,7 +1,7 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
-using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Identity;
 using Squid.Message.Enums;
@@ -51,7 +51,7 @@ public sealed class RunbookTaskAccessGuard(
             || task.ProjectId != run.ProjectId || task.SpaceId != run.SpaceId
             || task.EnvironmentId != run.EnvironmentId)
         {
-            throw new DeploymentEntityNotFoundException(entity, id);
+            throw new RunbookEntityNotFoundException(entity, id);
         }
 
         var runbook = await runbookDataProvider
@@ -59,11 +59,11 @@ public sealed class RunbookTaskAccessGuard(
             .ConfigureAwait(false);
 
         if (runbook == null || runbook.ProjectId != run.ProjectId || runbook.SpaceId != run.SpaceId)
-            throw new DeploymentEntityNotFoundException(entity, id);
+            throw new RunbookEntityNotFoundException(entity, id);
 
         var project = await projectDataProvider.GetProjectByIdAsync(run.ProjectId, cancellationToken).ConfigureAwait(false);
         if (project == null || project.SpaceId != run.SpaceId)
-            throw new DeploymentEntityNotFoundException(entity, id);
+            throw new RunbookEntityNotFoundException(entity, id);
 
         if (currentUser.IsInternal)
             return;

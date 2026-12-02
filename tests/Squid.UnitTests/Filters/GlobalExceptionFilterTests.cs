@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Squid.Api.Filters;
-using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
@@ -116,7 +115,7 @@ public class GlobalExceptionFilterTests
     [Fact]
     public void OnException_WhenRunbookEntityIsMissing_ReturnsNotFoundEnvelope()
     {
-        var exception = new DeploymentEntityNotFoundException("Runbook", 21);
+        var exception = new RunbookEntityNotFoundException("Runbook", 21);
 
         var context = Execute(exception);
 

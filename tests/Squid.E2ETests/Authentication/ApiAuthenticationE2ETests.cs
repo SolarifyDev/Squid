@@ -28,7 +28,12 @@ public class ApiAuthenticationE2ETests : IClassFixture<ApiHostE2EFixture<ApiAuth
 {
     private const string ApiKeyHeader = "X-API-KEY";
 
-    private static readonly string[] ExpectedAnonymousEndpoints = ["GET api/setup/status", "POST auth/login"];
+    // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
+    private static readonly string[] ExpectedAnonymousEndpoints =
+    [
+        "GET api/setup/status",
+        "POST auth/login",
+    ];
 
     private readonly ApiHostE2EFixture<ApiAuthenticationE2ETests> _fixture;
 
@@ -73,6 +78,12 @@ public class ApiAuthenticationE2ETests : IClassFixture<ApiHostE2EFixture<ApiAuth
         var anonymous = _fixture.ControllerEndpoints().Where(IsAnonymous).Select(Describe).OrderBy(d => d, StringComparer.Ordinal).ToArray();
 
         anonymous.ShouldBe(ExpectedAnonymousEndpoints, customMessage: "adding or removing an [AllowAnonymous] endpoint is a security decision: update the pinned list deliberately");
+    }
+
+    [Fact]
+    public void ExpectedAnonymousEndpoints_IsSortedWithoutDuplicates()
+    {
+        ExpectedAnonymousEndpoints.ShouldBe(ExpectedAnonymousEndpoints.Distinct().OrderBy(n => n, StringComparer.Ordinal).ToArray(), customMessage: "one entry per line, sorted ordinally, so parallel migrations merge cleanly");
     }
 
     [Theory]

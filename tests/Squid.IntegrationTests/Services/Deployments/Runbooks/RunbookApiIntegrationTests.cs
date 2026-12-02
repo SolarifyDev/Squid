@@ -5,7 +5,6 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
-using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Runbooks;
@@ -719,10 +718,10 @@ public class RunbookApiIntegrationTests : TestBase
             next.Data.Items.Single().MessageText.ShouldBe("Last log");
             next.Data.HasMore.ShouldBeFalse();
 
-            await Should.ThrowAsync<DeploymentEntityNotFoundException>(() =>
+            await Should.ThrowAsync<RunbookEntityNotFoundException>(() =>
                 mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
                     new GetRunbookRunRequest { RunId = int.MaxValue }));
-            await Should.ThrowAsync<DeploymentEntityNotFoundException>(() =>
+            await Should.ThrowAsync<RunbookEntityNotFoundException>(() =>
                 mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
                     new GetRunbookRunLogsRequest { RunId = int.MaxValue }));
         }, CurrentUser(ViewerUserId));

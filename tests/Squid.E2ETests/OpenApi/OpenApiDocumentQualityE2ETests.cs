@@ -31,25 +31,45 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
 {
     private const int MinimumPermissionSample = 30;
 
+    // Info, security schemes and the shared envelope schemas: what a document carries whatever its operations.
+    private const int DocumentFixedOverheadBytes = 4_000;
+
     private static readonly Regex ReadableSchemaId = new("^[A-Za-z][A-Za-z0-9]*$", RegexOptions.Compiled);
 
     private static readonly Regex KeyShapedLiteral = new("API" + "-" + "[A-Z0-9]" + "{26,}", RegexOptions.Compiled);
 
-    private static readonly string[] EmptyBody200 = ["POST api/releases/update-variables"];
+    // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
+    private static readonly string[] EmptyBody200 =
+    [
+        "POST api/releases/update-variables",
+    ];
 
     // Bound actions whose success response type the map cannot name a message for: shared by several handlers, or answered by a handler without a response type.
+    // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] BoundButNotDerivable =
     [
-        "POST api/deployment-accounts/test: bound TestDeploymentAccountCommand, derived none", "POST api/deployment-accounts/{accountId}/test: bound TestSavedDeploymentAccountCommand, derived none",
-        "POST api/machines/register/kubernetes-agent: bound RegisterKubernetesAgentCommand, derived none", "POST api/machines/register/kubernetes-api: bound RegisterKubernetesApiCommand, derived none",
-        "POST api/machines/register/openclaw: bound RegisterOpenClawCommand, derived none", "POST api/machines/register/ssh: bound RegisterSshCommand, derived none",
-        "POST api/machines/register/tentacle-polling: bound RegisterTentaclePollingCommand, derived none", "POST api/machines/register/tentacle-listening: bound RegisterTentacleListeningCommand, derived none",
-        "POST api/machines/test-connection/kubernetes-api: bound TestKubernetesApiConnectionCommand, derived none", "POST api/machines/{machineId}/test-connection/draft: bound TestMachineConnectionDraftCommand, derived none",
-        "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none", "POST api/releases/delete: bound DeleteReleaseCommand, derived none"
+        "POST api/deployment-accounts/test: bound TestDeploymentAccountCommand, derived none",
+        "POST api/deployment-accounts/{accountId}/test: bound TestSavedDeploymentAccountCommand, derived none",
+        "POST api/machines/register/kubernetes-agent: bound RegisterKubernetesAgentCommand, derived none",
+        "POST api/machines/register/kubernetes-api: bound RegisterKubernetesApiCommand, derived none",
+        "POST api/machines/register/openclaw: bound RegisterOpenClawCommand, derived none",
+        "POST api/machines/register/ssh: bound RegisterSshCommand, derived none",
+        "POST api/machines/register/tentacle-listening: bound RegisterTentacleListeningCommand, derived none",
+        "POST api/machines/register/tentacle-polling: bound RegisterTentaclePollingCommand, derived none",
+        "POST api/machines/test-connection/kubernetes-api: bound TestKubernetesApiConnectionCommand, derived none",
+        "POST api/machines/{machineId}/test-connection/draft: bound TestMachineConnectionDraftCommand, derived none",
+        "POST api/releases/delete: bound DeleteReleaseCommand, derived none",
+        "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none",
     ];
 
     // Actions that bind no message and whose success response type no single handler produces (shared TestConnectionResponse) or that send no Mediator message at all.
-    private static readonly string[] WithoutKnownMessage = ["POST api/machines/{machineId}/test-connection", "GET api/server-configuration", "GET api/setup/status"];
+    // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
+    private static readonly string[] WithoutKnownMessage =
+    [
+        "GET api/server-configuration",
+        "GET api/setup/status",
+        "POST api/machines/{machineId}/test-connection",
+    ];
 
     private readonly ApiHostE2EFixture<OpenApiDocumentQualityE2ETests> _fixture;
 
@@ -115,7 +135,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     {
         var document = await ReadAsync(OpenApiDocuments.Full);
 
-        var untyped = Operations(document).Where(o => !HasTypedSuccess(o.Operation)).Select(o => o.Key).ToList();
+        var untyped = Operations(document).Where(o => !HasTypedSuccess(o.Operation)).Select(o => o.Key).OrderBy(k => k, StringComparer.Ordinal).ToList();
 
         untyped.ShouldBe(EmptyBody200, ignoreOrder: false, customMessage: "declare [ProducesResponseType] with the actual success status and response type");
     }
@@ -177,6 +197,15 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         var unknown = _fixture.ControllerEndpoints().Where(e => MessageOf(e) == null).Select(KeyOf).ToList();
 
         unknown.ShouldBe(WithoutKnownMessage, ignoreOrder: true, customMessage: "an action whose message is neither bound nor the only producer of its success response type; the list may only shrink");
+    }
+
+    public static TheoryData<string, string[]> PinnedLists => new() { { nameof(EmptyBody200), EmptyBody200 }, { nameof(BoundButNotDerivable), BoundButNotDerivable }, { nameof(WithoutKnownMessage), WithoutKnownMessage } };
+
+    [Theory]
+    [MemberData(nameof(PinnedLists))]
+    public void PinnedList_IsSortedWithoutDuplicates(string name, string[] entries)
+    {
+        entries.ShouldBe(entries.Distinct().OrderBy(e => e, StringComparer.Ordinal).ToArray(), customMessage: $"{name}: one entry per line, sorted ordinally, so parallel migrations merge cleanly");
     }
 
     [Fact]
@@ -259,16 +288,23 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         document.Components.Schemas.Keys.Where(id => !ReadableSchemaId.IsMatch(id)).ShouldBeEmpty();
     }
 
+    // Budget = fixed overhead + operations × allowance, so migrating routes never needs an edit here while bloat per operation still fails.
+    // Measured when introduced: v1 461,661 bytes / 200 operations (2,288 per operation beyond the overhead), v2 29,859 bytes / 11 operations
+    // (2,351). The allowances leave about 14% (v1) and 28% (v2, few operations yet) headroom; doubling every operation's size overshoots both.
     [Theory]
-    [InlineData(OpenApiDocuments.Full, 510_000)]
-    [InlineData(OpenApiDocuments.Canonical, 33_000)]   // 29,859 bytes with the user and API-key routes (eight operations) plus target tags; about 10% headroom
-    public async Task Document_StaysWithinItsSizeBudget(string documentName, int budgetBytes)
+    [InlineData(OpenApiDocuments.Full, 2_600)]
+    [InlineData(OpenApiDocuments.Canonical, 3_000)]
+    public async Task Document_StaysWithinItsSizeBudget(string documentName, int allowancePerOperation)
     {
         var json = await OpenApiHttp.ReadDocumentJsonAsync(_fixture, documentName);
+        var operations = Operations(OpenApiHttp.Parse(json).Document).Count();
 
         var size = System.Text.Encoding.UTF8.GetByteCount(json);
+        var budget = DocumentFixedOverheadBytes + operations * allowancePerOperation;
+        var averagePerOperation = (double)(size - DocumentFixedOverheadBytes) / operations;
 
-        size.ShouldBeLessThanOrEqualTo(budgetBytes, $"the {documentName} document is {size} bytes, past its {budgetBytes}-byte budget: raise the budget here only as a deliberate decision");
+        operations.ShouldBeGreaterThan(0);
+        averagePerOperation.ShouldBeLessThanOrEqualTo(allowancePerOperation, $"the {documentName} document is {size} bytes for {operations} operations ({averagePerOperation:F0} per operation beyond the {DocumentFixedOverheadBytes}-byte overhead), past its budget of {budget} bytes: raise the allowance only as a deliberate decision");
     }
 
     [Theory]

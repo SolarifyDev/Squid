@@ -4,6 +4,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Message.Constants;
 using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Requests.BuiltInPackages;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Packages.BuiltIn;
 
@@ -15,6 +16,11 @@ public interface IBuiltInPackageQueryService : IScopedDependency
     Task<ListBuiltInPackageVersionsResponseData> ListVersionsAsync(ListBuiltInPackageVersionsRequest request, CancellationToken ct);
 
     Task<BuiltInPackageVersionDto> GetVersionAsync(GetBuiltInPackageVersionRequest request, CancellationToken ct);
+
+    Task<PagedResult<BuiltInPackageDto>> ListPackagePageAsync(BuiltInPackageListRequest request, CancellationToken ct);
+
+    /// <summary>Throws <c>BuiltInPackageNotFoundException</c> when the package has no versions.</summary>
+    Task<PagedResult<BuiltInPackageVersionDto>> ListVersionPageAsync(BuiltInPackageVersionListRequest request, CancellationToken ct);
 }
 
 public sealed class BuiltInPackageQueryService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageBrowser browser) : IBuiltInPackageQueryService
@@ -30,16 +36,39 @@ public sealed class BuiltInPackageQueryService(IBuiltInFeedLocator feeds, IBuilt
 
     public async Task<ListBuiltInPackageVersionsResponseData> ListVersionsAsync(ListBuiltInPackageVersionsRequest request, CancellationToken ct)
     {
+        var versions = await ListVersionsNewestFirstAsync(request.SpaceId, request.PackageId, ct).ConfigureAwait(false);
+
+        return new ListBuiltInPackageVersionsResponseData { Versions = versions };
+    }
+
+    public async Task<PagedResult<BuiltInPackageDto>> ListPackagePageAsync(BuiltInPackageListRequest request, CancellationToken ct)
+    {
         var feed = await feeds.GetAsync(request.SpaceId.GetValueOrDefault(), ct).ConfigureAwait(false);
-        var versions = await packages.ListVersionsAsync(feed.Id, request.PackageId ?? string.Empty, ct).ConfigureAwait(false);
+        var page = await browser.ListPackagesAsync(feed.Id, request.Filter, request.Skip, request.Take, ct).ConfigureAwait(false);
+
+        return new PagedResult<BuiltInPackageDto> { Items = page.Packages, TotalCount = page.TotalCount };
+    }
+
+    // Versions are ordered by version precedence, which only the parsed versions know, so the page is cut from the ordered list.
+    public async Task<PagedResult<BuiltInPackageVersionDto>> ListVersionPageAsync(BuiltInPackageVersionListRequest request, CancellationToken ct)
+    {
+        var versions = await ListVersionsNewestFirstAsync(request.SpaceId, request.PackageId, ct).ConfigureAwait(false);
+
+        return new PagedResult<BuiltInPackageVersionDto> { Items = versions.Skip(request.Skip).Take(request.Take).ToList(), TotalCount = versions.Count };
+    }
+
+    private async Task<List<BuiltInPackageVersionDto>> ListVersionsNewestFirstAsync(int? spaceId, string packageId, CancellationToken ct)
+    {
+        var feed = await feeds.GetAsync(spaceId.GetValueOrDefault(), ct).ConfigureAwait(false);
+        var versions = await packages.ListVersionsAsync(feed.Id, packageId ?? string.Empty, ct).ConfigureAwait(false);
 
         if (versions.Count == 0)
-            throw new BuiltInPackageNotFoundException(feed.Id, request.PackageId, null);
+            throw new BuiltInPackageNotFoundException(feed.Id, packageId, null);
 
-        var usage = await browser.GetUsageAsync(feed.Id, request.PackageId ?? string.Empty, ct).ConfigureAwait(false);
+        var usage = await browser.GetUsageAsync(feed.Id, packageId ?? string.Empty, ct).ConfigureAwait(false);
         var newestFirst = PackageVersionFilter.SortByVersionDescending(versions.Select(v => v.Version));
 
-        return new ListBuiltInPackageVersionsResponseData { Versions = newestFirst.Select(v => ToDtoWithUsage(versions.First(p => p.Version == v), usage)).ToList() };
+        return newestFirst.Select(v => ToDtoWithUsage(versions.First(p => p.Version == v), usage)).ToList();
     }
 
     public async Task<BuiltInPackageVersionDto> GetVersionAsync(GetBuiltInPackageVersionRequest request, CancellationToken ct)

@@ -184,10 +184,12 @@ public class DeploymentProcessService : IDeploymentProcessService
         }
         else
         {
+            // The legacy by-id read uses the named space for authorization in the mediator.
+            // When a project context is supplied, also validate that context against the process.
             var context = await _processContextGuard.ResolveProjectDeploymentAsync(
                 request.Id,
                 request.ProjectId,
-                request.SpaceId,
+                request.ProjectId.HasValue ? request.SpaceId : null,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             await _processContextGuard.EnsurePermissionAsync(

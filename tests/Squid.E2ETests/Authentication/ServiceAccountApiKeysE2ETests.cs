@@ -168,9 +168,9 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
     [InlineData("GET", "/auth/api-keys", true)]
     [InlineData("POST", "/auth/api-keys", true)]
     [InlineData("DELETE", "/auth/api-keys/987654", true)]   // the successor's {id} is a different route value, so the link stops before it
-    [InlineData("GET", "/auth/me", false)]                  // the rest of AccountController is not migrated and advertises nothing
+    [InlineData("POST", "/auth/login", false)]              // login has no canonical successor and advertises nothing
     [InlineData("GET", "/api/v2/users/me/api-keys", false)]
-    public async Task LegacyKeyRoutes_PointAtTheirMeSuccessors_AndNothingElseOfAccountControllerDoes(string method, string path, bool expectedLegacy)
+    public async Task LegacyKeyRoutes_PointAtTheirMeSuccessors_AndLoginAdvertisesNone(string method, string path, bool expectedLegacy)
     {
         var response = await SendRawAsync(_alice.Jwt, new HttpMethod(method), path, method == "POST" ? new { description = "headers" } : null);
 

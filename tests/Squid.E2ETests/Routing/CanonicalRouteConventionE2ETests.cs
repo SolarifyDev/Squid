@@ -48,12 +48,28 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         "POST api/runbooks/update [command:Body]"
     ];
 
+    // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] NotYetCanonical =
     [
-        "AccountController", "BuiltInPackageController", "CertificateController", "ChannelController", "ChatController", "DeploymentAccountController", "DeploymentController", "DeploymentProcessController",
-        "DeploymentStepController", "EnvironmentController", "EventsController", "ExternalFeedController", "InterruptionController", "LifeCycleController", "MachineController", "MachinePolicyController",
-        "OctopusImportController", "PackageStoreController", "PackageVersionRuleController", "PermissionController", "ProjectController", "ProjectGroupController", "ReleaseController", "RunbookController", "ServerConfigurationController",
-        "ServerTaskController", "SetupStatusController", "SpaceController", "SystemController", "TeamController", "UserRoleController", "VariableSetController"
+        "AccountController",
+        "CertificateController",
+        "ChannelController",
+        "ChatController",
+        "DeploymentAccountController",
+        "DeploymentController",
+        "DeploymentProcessController",
+        "DeploymentStepController",
+        "EventsController",
+        "InterruptionController",
+        "LifeCycleController",
+        "MachineController",
+        "MachinePolicyController",
+        "ReleaseController",
+        "RunbookController",
+        "ServerConfigurationController",
+        "ServerTaskController",
+        "SetupStatusController",
+        "VariableSetController",
     ];
 
     private static readonly HashSet<string> RpcSegments = new(StringComparer.OrdinalIgnoreCase) { "create", "update", "delete", "list", "detail", "save", "set", "get", "add", "remove" };
@@ -101,6 +117,12 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     }
 
     [Fact]
+    public void NotYetCanonical_IsSortedWithoutDuplicates()
+    {
+        NotYetCanonical.ShouldBe(NotYetCanonical.Distinct().OrderBy(n => n, StringComparer.Ordinal).ToArray(), customMessage: "one entry per line, sorted ordinally, so parallel migrations merge cleanly");
+    }
+
+    [Fact]
     public void LegacyRoutes_EverySuccessorIsACanonicalRoute()
     {
         var canonical = _fixture.ControllerEndpoints().Where(IsCanonical).Select(Describe).ToHashSet();
@@ -125,7 +147,7 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     {
         var violations = CanonicalEndpointsOf(controller).Where(e => HttpMethodOf(e) != ExpectedHttpMethod(e)).Select(e => $"{Describe(e)} → expected {ExpectedHttpMethod(e)}").ToList();
 
-        violations.ShouldBeEmpty("GET reads (IRequest), DELETE removes, PUT replaces (Update*), POST creates or runs an action");
+        violations.ShouldBeEmpty("GET reads (IRequest), DELETE removes, PUT replaces (Update*, Save*), POST creates or runs an action");
     }
 
     [Theory]
@@ -209,7 +231,7 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         {
             _ when intent.StartsWith("Get", StringComparison.Ordinal) || intent.StartsWith("List", StringComparison.Ordinal) => HttpMethods.Get,
             _ when intent.StartsWith("Delete", StringComparison.Ordinal) || intent.StartsWith("Remove", StringComparison.Ordinal) => HttpMethods.Delete,
-            _ when intent.StartsWith("Update", StringComparison.Ordinal) || intent.StartsWith("Replace", StringComparison.Ordinal) => HttpMethods.Put,
+            _ when intent.StartsWith("Update", StringComparison.Ordinal) || intent.StartsWith("Replace", StringComparison.Ordinal) || intent.StartsWith("Save", StringComparison.Ordinal) => HttpMethods.Put,
             _ => HttpMethods.Post
         };
     }

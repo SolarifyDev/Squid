@@ -2,7 +2,6 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
-using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Message.Enums;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -507,7 +506,7 @@ public class RunbookAggregateDataProvider(
 
         if (runbook == null)
         {
-            throw new DeploymentEntityNotFoundException("Runbook", runbookId);
+            throw new RunbookEntityNotFoundException("Runbook", runbookId);
         }
 
         var process = await repository.Query<DeploymentProcess>()
@@ -522,7 +521,7 @@ public class RunbookAggregateDataProvider(
 
         if (process == null)
         {
-            throw new DeploymentEntityNotFoundException(
+            throw new RunbookEntityNotFoundException(
                 "RunbookProcess",
                 runbook.ProcessId,
                 "The process does not match the Runbook ownership chain.");
@@ -539,7 +538,7 @@ public class RunbookAggregateDataProvider(
 
         if (variableSet == null)
         {
-            throw new DeploymentEntityNotFoundException(
+            throw new RunbookEntityNotFoundException(
                 "RunbookVariableSet",
                 runbook.VariableSetId,
                 "The variable set does not match the Runbook ownership chain.");

@@ -2,7 +2,6 @@ using System.Data;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
-using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Message.Models.Deployments.Runbook;
@@ -54,7 +53,7 @@ public sealed class RunbookPublicationDataProvider(
             var runbook = await repository.Query<Runbook>(
                     r => r.Id == id && r.ProjectId == projectId && r.SpaceId == spaceId)
                 .SingleOrDefaultAsync(ct).ConfigureAwait(false)
-                ?? throw new DeploymentEntityNotFoundException("Runbook", id);
+                ?? throw new RunbookEntityNotFoundException("Runbook", id);
 
             var draft = await snapshotService.CaptureRunbookDraftAsync(runbook, ct).ConfigureAwait(false);
             RunbookPublicationValidator.EnsureSupported(draft);

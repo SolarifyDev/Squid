@@ -72,7 +72,10 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         var permissions = required.Select(a => a.ForMessage(message)).ToList();
         EnsureSpaceContext(permissions, spaceId);
 
-        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, permissions, ct => _targetResolver.ResolveAsync(message, ct));
+        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, permissions, ct => _targetResolver.ResolveAsync(message, ct))
+        {
+            ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct)
+        };
 
         var grants = await _authorizationService.AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);
 

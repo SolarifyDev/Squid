@@ -41,6 +41,7 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
     public int? ProjectGroupId { get; set; }
 
     /// <summary>Optional: used only when the project is created; the space's first lifecycle that lists the environment when absent.</summary>
+    [ResourceScope(ResourceKind.Lifecycle)]
     public int? LifecycleId { get; set; }
 }
 

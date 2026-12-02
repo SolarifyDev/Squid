@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Squid.Api.Routing;
 using Squid.Message.Commands.SystemAdmin;
 
 namespace Squid.Api.Controllers;
@@ -12,6 +13,7 @@ namespace Squid.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("system")]
+[CanonicalRoutes("2026-12-02", Resource = "bootstrap-keys")]
 public class SystemController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -33,6 +35,7 @@ public class SystemController : ControllerBase
     /// bootstrap key.</para>
     /// </summary>
     [HttpPost("bootstrap-keys/rotate")]
+    [CanonicalRoute("POST", "rotation")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RotateBootstrapApiKeyResponse))]
     public async Task<IActionResult> RotateBootstrapApiKeyAsync([FromBody] RotateBootstrapApiKeyCommand command, CancellationToken ct)
     {

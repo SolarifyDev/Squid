@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Squid.Api.Routing;
 using Squid.Message.Commands.OctopusImport;
 using Squid.Message.Requests.OctopusImport;
 
@@ -8,6 +9,7 @@ namespace Squid.Api.Controllers;
 [Authorize]
 [ApiController]
 [Route("api/octopus-import")]
+[CanonicalRoutes("2026-12-02", Resource = "octopus-imports")]
 public class OctopusImportController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -18,6 +20,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpPost("upload")]
+    [CanonicalRoute("POST", "uploads", CreatedAt = nameof(GetOctopusImportAsync))]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UploadOctopusImportResponse))]
     public async Task<IActionResult> UploadAsync(
@@ -61,6 +64,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpPost("{sessionId:guid}/extract")]
+    [CanonicalRoute("POST", "{sessionId:guid}/extraction")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ExtractOctopusImportResponse))]
     public async Task<IActionResult> ExtractAsync(
         Guid sessionId,
@@ -81,6 +85,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpGet("{sessionId:guid}/preview")]
+    [SucceededBy(nameof(GetOctopusImportPreviewAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetOctopusImportPreviewResponse))]
     public async Task<IActionResult> PreviewAsync(
         Guid sessionId,
@@ -101,6 +106,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpPost("{sessionId:guid}/validate")]
+    [CanonicalRoute("POST", "{sessionId:guid}/validation")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ValidateOctopusImportResponse))]
     public async Task<IActionResult> ValidateAsync(
         Guid sessionId,
@@ -122,6 +128,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpPost("{sessionId:guid}/confirm")]
+    [CanonicalRoute("POST", "{sessionId:guid}/confirmation")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ConfirmOctopusImportResponse))]
     public async Task<IActionResult> ConfirmAsync([FromRoute] Guid sessionId, [FromQuery] ConfirmOctopusImportCommand command, CancellationToken cancellationToken)
     {
@@ -133,6 +140,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpPost("history/probe")]
+    [CanonicalRoute("POST", "server-probes")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ProbeOctopusServerResponse))]
     public async Task<IActionResult> ProbeServerAsync([FromBody] ProbeOctopusServerCommand command, CancellationToken cancellationToken)
     {
@@ -142,6 +150,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpPost("connect")]
+    [CanonicalRoute("POST", "connections", CreatedAt = nameof(GetOctopusImportAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ConnectOctopusImportResponse))]
     public async Task<IActionResult> ConnectAsync([FromBody] ConnectOctopusImportCommand command, CancellationToken cancellationToken)
     {
@@ -151,6 +160,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpPost("{sessionId:guid}/history/fetch")]
+    [CanonicalRoute("POST", "{sessionId:guid}/history-fetch")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(FetchOctopusImportHistoryResponse))]
     public async Task<IActionResult> FetchHistoryAsync([FromRoute] Guid sessionId, [FromBody] FetchOctopusImportHistoryCommand command, CancellationToken cancellationToken)
     {
@@ -172,6 +182,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpGet("{sessionId:guid}/projects")]
+    [CanonicalRoute("GET", "{sessionId:guid}/projects")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetOctopusImportProjectsResponse))]
     public async Task<IActionResult> ProjectsAsync([FromRoute] Guid sessionId, [FromQuery] GetOctopusImportProjectsRequest request, CancellationToken cancellationToken)
     {
@@ -183,6 +194,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpPut("{sessionId:guid}/projects/selection")]
+    [CanonicalRoute("POST", "{sessionId:guid}/project-selection")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SelectOctopusImportProjectsResponse))]
     public async Task<IActionResult> SelectProjectsAsync([FromRoute] Guid sessionId, [FromBody] SelectOctopusImportProjectsCommand command, CancellationToken cancellationToken)
     {
@@ -204,6 +216,7 @@ public class OctopusImportController : ControllerBase
     }
 
     [HttpGet("{sessionId:guid}/status")]
+    [SucceededBy(nameof(GetOctopusImportAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetOctopusImportStatusResponse))]
     public async Task<IActionResult> StatusAsync(
         Guid sessionId,
@@ -219,6 +232,25 @@ public class OctopusImportController : ControllerBase
                 },
                 cancellationToken)
             .ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    // The import session itself: its state and what blocks it.
+    [CanonicalRoute("GET", "{sessionId:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetOctopusImportStatusResponse))]
+    public async Task<IActionResult> GetOctopusImportAsync([FromQuery] GetOctopusImportStatusRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetOctopusImportStatusRequest, GetOctopusImportStatusResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "{sessionId:guid}/preview")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetOctopusImportPreviewResponse))]
+    public async Task<IActionResult> GetOctopusImportPreviewAsync([FromQuery] GetOctopusImportPreviewRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetOctopusImportPreviewRequest, GetOctopusImportPreviewResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }

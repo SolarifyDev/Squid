@@ -212,9 +212,9 @@ public class DeploymentStepService : IDeploymentStepService
         {
             // Preserve the deployment API's batch delete and FailIds response, but do
             // not let any part of a mixed batch target a Runbook without its context.
+            var projectSpaceId = command.ProjectId.HasValue ? command.SpaceId : null;
             foreach (var processId in processIds)
-                await ResolveWriteContextAsync(processId, command.ProjectId, null, command.SpaceId,
-                    cancellationToken).ConfigureAwait(false);
+                await ResolveWriteContextAsync(processId, command.ProjectId, null, projectSpaceId, cancellationToken).ConfigureAwait(false);
         }
 
         await _stepDataProvider.DeleteDeploymentStepsAsync(steps, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -329,11 +329,15 @@ public class DeploymentStepService : IDeploymentStepService
             throw new DeploymentEntityNotFoundException("DeploymentStep", request.Id);
         }
 
+        // A legacy by-id read relies on the mediator for the named space. Explicit
+        // process, project, or Runbook context must match the persisted step.
+        var hasExplicitContext = request.ProcessId.HasValue || request.ProjectId.HasValue || request.RunbookId.HasValue;
+
         await ResolveReadContextAsync(
             request.ProcessId ?? step.ProcessId,
             request.ProjectId,
             request.RunbookId,
-            request.SpaceId,
+            hasExplicitContext ? request.SpaceId : null,
             cancellationToken,
             expectedStep: step,
             explicitProcessId: request.ProcessId.HasValue).ConfigureAwait(false);

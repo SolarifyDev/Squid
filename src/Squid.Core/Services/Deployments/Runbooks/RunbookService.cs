@@ -2,7 +2,6 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
-using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
@@ -453,7 +452,7 @@ public class RunbookService(
             .GetEnvironmentByIdAsync(command.EnvironmentId, cancellationToken)
             .ConfigureAwait(false);
         if (environment == null || environment.SpaceId != project.SpaceId)
-            throw new DeploymentEntityNotFoundException("Environment", command.EnvironmentId);
+            throw new RunbookEntityNotFoundException("Environment", command.EnvironmentId);
 
         var machines = await machineDataProvider
             .GetMachinesByFilterAsync([environment.Id], [], cancellationToken).ConfigureAwait(false);
@@ -578,12 +577,12 @@ public class RunbookService(
 
         if (project == null)
         {
-            throw new DeploymentEntityNotFoundException("Project", projectId);
+            throw new RunbookEntityNotFoundException("Project", projectId);
         }
 
         if (project.SpaceId != spaceId)
         {
-            throw new DeploymentEntityNotFoundException(
+            throw new RunbookEntityNotFoundException(
                 "Project",
                 projectId,
                 "Project does not belong to the requested space.");
@@ -605,7 +604,7 @@ public class RunbookService(
 
         if (runbook == null || runbook.SpaceId != spaceId)
         {
-            throw new DeploymentEntityNotFoundException("Runbook", runbookId);
+            throw new RunbookEntityNotFoundException("Runbook", runbookId);
         }
 
         return runbook;

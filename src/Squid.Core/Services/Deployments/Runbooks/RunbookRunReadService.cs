@@ -1,4 +1,4 @@
-using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Message.Models.Deployments.Runbook;
@@ -23,7 +23,7 @@ public sealed class RunbookRunReadService(
     {
         var run = await accessGuard.GetReadableRunAsync(runId, ct).ConfigureAwait(false);
         var snapshot = await publications.GetPublishedAsync(run.RunbookId, run.SnapshotId, ct).ConfigureAwait(false)
-            ?? throw new DeploymentEntityNotFoundException("Runbook Run", runId);
+            ?? throw new RunbookEntityNotFoundException("Runbook Run", runId);
         var environment = await environments.GetEnvironmentByIdAsync(run.EnvironmentId, ct).ConfigureAwait(false);
 
         return new RunbookRunStatusDto
