@@ -6,6 +6,7 @@ using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Events.Deployments.Step;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Requests.Deployments.Process.Step;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Process.Step;
 
@@ -28,11 +29,14 @@ public interface IDeploymentStepService : IScopedDependency
 
     Task<DeploymentStepsReorderedEvent> ReorderDeploymentStepsAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken);
 
+    /// <summary>The same reorder as <see cref="ReorderDeploymentStepsAsync"/>, for the canonical step order of a process.</summary>
+    Task<DeploymentStepsReorderedEvent> UpdateDeploymentStepOrderAsync(UpdateDeploymentStepOrderCommand command, CancellationToken cancellationToken);
+
+    Task<GetDeploymentStepResponse> GetDeploymentStepAsync(GetDeploymentStepRequest request, CancellationToken cancellationToken);
+
     Task<GetDeploymentStepsResponse> GetDeploymentStepsAsync(GetDeploymentStepsRequest request, CancellationToken cancellationToken);
 
-    Task<GetDeploymentStepResponse> GetDeploymentStepAsync(
-        GetDeploymentStepRequest request,
-        CancellationToken cancellationToken);
+    Task<ListDeploymentStepsResponse> ListDeploymentStepsAsync(ListDeploymentStepsRequest request, CancellationToken cancellationToken);
 }
 
 public class DeploymentStepService : IDeploymentStepService
@@ -164,7 +168,7 @@ public class DeploymentStepService : IDeploymentStepService
     {
         var step = await _stepDataProvider.GetDeploymentStepByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
         
-        if (step == null) throw new DeploymentEntityNotFoundException("DeploymentStep", command.Id);
+        if (step == null || !BelongsToProcess(step.ProcessId, command.ProcessId)) throw new DeploymentEntityNotFoundException("DeploymentStep", command.Id);
 
         await ResolveWriteContextAsync(
             step.ProcessId,
@@ -214,14 +218,14 @@ public class DeploymentStepService : IDeploymentStepService
                 "Every submitted deployment step ID must be positive and unique.");
         }
 
-        var steps = await _stepDataProvider.GetDeploymentStepsByIdsAsync(command.Ids, cancellationToken).ConfigureAwait(false);
-
+        var steps = (await _stepDataProvider.GetDeploymentStepsByIdsAsync(command.Ids, cancellationToken).ConfigureAwait(false))
+            .Where(s => BelongsToProcess(s.ProcessId, command.ProcessId)).ToList();
         var processIds = steps.Select(s => s.ProcessId).Distinct().ToList();
 
         if (command.RunbookId.HasValue)
         {
             await ResolveSubmittedStepsAsync(
-                command.Ids, steps, null, command.ProjectId, command.RunbookId, command.SpaceId,
+                command.Ids, steps, command.ProcessId, command.ProjectId, command.RunbookId, command.SpaceId,
                 cancellationToken).ConfigureAwait(false);
         }
         else
@@ -248,41 +252,41 @@ public class DeploymentStepService : IDeploymentStepService
     }
 
     public Task<DeploymentStepsReorderedEvent> ReorderDeploymentStepsAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken) =>
-        SaveDraftEditAsync(command.RunbookId, ct => ReorderStepsCoreAsync(command, ct), cancellationToken);
+        SaveDraftEditAsync(command.RunbookId, ct => ReorderAsync(
+            command.ProcessId, command.StepOrders, command.SpaceId, command.ProjectId, command.RunbookId, ct), cancellationToken);
+
+    public Task<DeploymentStepsReorderedEvent> UpdateDeploymentStepOrderAsync(UpdateDeploymentStepOrderCommand command, CancellationToken cancellationToken) =>
+        ReorderAsync(command.ProcessId, command.StepOrders, command.SpaceId, null, null, cancellationToken);
 
     // Publishing may read the draft at any time. All writes for one edit must become visible together.
     private Task<T> SaveDraftEditAsync<T>(int? runbookId, Func<CancellationToken, Task<T>> edit, CancellationToken ct) =>
         runbookId.HasValue ? _transactions.ExecuteInTransactionAsync(edit, ct) : edit(ct);
 
-    private async Task<DeploymentStepsReorderedEvent> ReorderStepsCoreAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken)
+    private async Task<DeploymentStepsReorderedEvent> ReorderAsync(
+        int processId, List<StepOrderItem> stepOrders, int? spaceId, int? projectId, int? runbookId,
+        CancellationToken cancellationToken)
     {
-        await ResolveWriteContextAsync(
-            command.ProcessId,
-            command.ProjectId,
-            command.RunbookId,
-            command.SpaceId,
-            cancellationToken).ConfigureAwait(false);
+        await ResolveWriteContextAsync(processId, projectId, runbookId, spaceId, cancellationToken).ConfigureAwait(false);
 
-        var existingSteps = await _stepDataProvider.GetDeploymentStepsByProcessIdAsync(command.ProcessId, cancellationToken).ConfigureAwait(false);
-        if (command.RunbookId.HasValue)
+        var existingSteps = await _stepDataProvider.GetDeploymentStepsByProcessIdAsync(processId, cancellationToken).ConfigureAwait(false);
+        if (runbookId.HasValue)
         {
-            if (command.StepOrders.Select(o => o.StepId).Distinct().Count() != command.StepOrders.Count)
+            if (stepOrders.Select(o => o.StepId).Distinct().Count() != stepOrders.Count)
                 throw new ProcessContextMismatchException("Every submitted deployment step must be unique.");
 
             await ResolveSubmittedStepsAsync(
-                command.StepOrders.Select(o => o.StepId).ToList(),
-                existingSteps, command.ProcessId, command.ProjectId, command.RunbookId,
-                command.SpaceId, cancellationToken).ConfigureAwait(false);
+                stepOrders.Select(o => o.StepId).ToList(),
+                existingSteps, processId, projectId, runbookId, spaceId, cancellationToken).ConfigureAwait(false);
         }
 
         var existingStepIds = existingSteps.Select(s => s.Id).ToHashSet();
-        var submittedStepIds = command.StepOrders.Select(o => o.StepId).ToHashSet();
+        var submittedStepIds = stepOrders.Select(o => o.StepId).ToHashSet();
 
         if (!submittedStepIds.SetEquals(existingStepIds))
-            throw new InvalidOperationException($"StepOrders must include all steps for process {command.ProcessId}. Expected: [{string.Join(", ", existingStepIds)}], Got: [{string.Join(", ", submittedStepIds)}]");
+            throw new InvalidOperationException($"StepOrders must include all steps for process {processId}. Expected: [{string.Join(", ", existingStepIds)}], Got: [{string.Join(", ", submittedStepIds)}]");
 
         // Normalize client-provided ordering to contiguous 1-based values
-        var sortedOrders = command.StepOrders.OrderBy(o => o.StepOrder).ToList();
+        var sortedOrders = stepOrders.OrderBy(o => o.StepOrder).ToList();
         var orderLookup = new Dictionary<int, int>();
 
         for (var i = 0; i < sortedOrders.Count; i++)
@@ -314,6 +318,20 @@ public class DeploymentStepService : IDeploymentStepService
 
         return new DeploymentStepsReorderedEvent { Data = reorderedSteps };
     }
+
+    public async Task<ListDeploymentStepsResponse> ListDeploymentStepsAsync(ListDeploymentStepsRequest request, CancellationToken cancellationToken)
+    {
+        var page = await _stepDataProvider.GetDeploymentStepPageAsync(request.ProcessId, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+        var items = new List<DeploymentStepDto>();
+
+        foreach (var step in page.Items)
+            items.Add(await BuildStepDtoAsync(step, cancellationToken).ConfigureAwait(false));
+
+        return new ListDeploymentStepsResponse { Data = new PagedResult<DeploymentStepDto> { Items = items, TotalCount = page.TotalCount } };
+    }
+
+    // A step addressed under a process (canonical routes) must belong to it; a legacy route names no process.
+    private static bool BelongsToProcess(int stepProcessId, int? processId) => processId == null || stepProcessId == processId;
 
     public async Task<GetDeploymentStepsResponse> GetDeploymentStepsAsync(GetDeploymentStepsRequest request, CancellationToken cancellationToken)
     {
@@ -347,7 +365,7 @@ public class DeploymentStepService : IDeploymentStepService
         CancellationToken cancellationToken)
     {
         var step = await _stepDataProvider.GetDeploymentStepByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
-        if (step == null)
+        if (step == null || !BelongsToProcess(step.ProcessId, request.ProcessId))
         {
             throw new DeploymentEntityNotFoundException("DeploymentStep", request.Id);
         }
@@ -357,15 +375,14 @@ public class DeploymentStepService : IDeploymentStepService
         var hasExplicitContext = request.ProcessId.HasValue || request.ProjectId.HasValue || request.RunbookId.HasValue;
 
         await ResolveReadContextAsync(
-            request.ProcessId ?? step.ProcessId,
+            step.ProcessId,
             request.ProjectId,
             request.RunbookId,
             hasExplicitContext ? request.SpaceId : null,
             cancellationToken,
-            expectedStep: step,
             explicitProcessId: request.ProcessId.HasValue).ConfigureAwait(false);
 
-        var stepWithRelatedData = await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false);
+        var stepWithRelatedData = await BuildStepDtoAsync(step, cancellationToken).ConfigureAwait(false);
         return new GetDeploymentStepResponse { Data = stepWithRelatedData };
     }
 
@@ -375,7 +392,6 @@ public class DeploymentStepService : IDeploymentStepService
         int? runbookId,
         int? spaceId,
         CancellationToken cancellationToken,
-        DeploymentStep expectedStep = null,
         bool explicitProcessId = true)
     {
         if (!explicitProcessId && processId <= 0)
@@ -384,17 +400,9 @@ public class DeploymentStepService : IDeploymentStepService
                 "ProcessId context is required when a step has no persisted process.");
         }
 
-        var context = await _processContextGuard.ResolveForReadAsync(
+        return await _processContextGuard.ResolveForReadAsync(
             new ProcessContextRequest(processId, spaceId, projectId, runbookId),
             cancellationToken).ConfigureAwait(false);
-
-        if (expectedStep != null && expectedStep.ProcessId != context.ProcessId)
-        {
-            throw new ProcessContextMismatchException(
-                $"DeploymentStep {expectedStep.Id} does not belong to process {context.ProcessId}.");
-        }
-
-        return context;
     }
 
     private async Task<ProcessContext> ResolveWriteContextAsync(
@@ -488,9 +496,12 @@ public class DeploymentStepService : IDeploymentStepService
     private async Task<DeploymentStepDto> GetStepWithRelatedDataAsync(int stepId, CancellationToken cancellationToken)
     {
         var step = await _stepDataProvider.GetDeploymentStepByIdAsync(stepId, cancellationToken).ConfigureAwait(false);
-        
-        if (step == null) return null;
 
+        return step == null ? null : await BuildStepDtoAsync(step, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<DeploymentStepDto> BuildStepDtoAsync(DeploymentStep step, CancellationToken cancellationToken)
+    {
         var mappedStep = _mapper.Map<DeploymentStepDto>(step);
 
         var stepProperties = await _stepPropertyDataProvider.GetDeploymentStepPropertiesByStepIdAsync(step.Id, cancellationToken).ConfigureAwait(false);

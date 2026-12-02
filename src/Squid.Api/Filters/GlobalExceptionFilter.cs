@@ -18,6 +18,7 @@ using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Services.TargetTags.Exceptions;
 using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Core.Services.Packages.Versioning.Exceptions;
@@ -39,6 +40,9 @@ public class GlobalExceptionFilter : IExceptionFilter
             UnauthorizedAccessException => HttpStatusCode.Unauthorized,
             PermissionDeniedException => HttpStatusCode.Forbidden,
             ResourceNotFoundException => HttpStatusCode.NotFound,
+            RoleAssignmentInAnotherSpaceException => HttpStatusCode.BadRequest,
+            SystemRoleAssignmentToSpaceTeamException => HttpStatusCode.BadRequest,
+            RoleScopeInAnotherSpaceException => HttpStatusCode.BadRequest,
             MachineNotFoundException => HttpStatusCode.NotFound,
             PackageVersionFeedNotFoundException => HttpStatusCode.NotFound,
             PackageVersionTemplateException => HttpStatusCode.BadRequest,
@@ -106,6 +110,7 @@ public class GlobalExceptionFilter : IExceptionFilter
             ApiKeyForSystemUserException => HttpStatusCode.Forbidden,
             BootstrapApiKeyNotRevocableException => HttpStatusCode.Conflict,
             TargetTagNotFoundException => HttpStatusCode.NotFound,
+            ReferencesOutsideSpaceException => HttpStatusCode.BadRequest,
             _ => HttpStatusCode.InternalServerError
         };
 

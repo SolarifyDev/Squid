@@ -32,6 +32,7 @@ using Squid.Message.Requests.Deployments.LifeCycle;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Machines;
 using Squid.Message.Requests.TargetTag;
+using Squid.Message.Requests.Teams;
 
 namespace Squid.IntegrationTests.Services.Authorization;
 
@@ -40,17 +41,17 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// role assignments, library variable sets; machine policies stay shared by every space), through the REAL mediator pipeline on REAL Postgres with spaces 1 and 2.
 /// The HTTP client factory is replaced by a recording one, so a feed search can be shown to make no upstream call when refused. Callers
 /// hold every permission except AdministerSystem through one role: SpaceOne in space 1, SpaceTwo in space 2, BothSpaces in both; plus a
-/// system administrator and the internal (job) caller.
+/// system administrator, a caller holding the same role at system level, and the internal (job) caller.
 /// </summary>
 public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
 {
-    public enum Caller { SpaceOne, SpaceTwo, BothSpaces, Administrator, Internal }
+    public enum Caller { SpaceOne, SpaceTwo, BothSpaces, Administrator, Internal, SystemLevel }
 
     public enum Outcome { Authorized, NotFound, Denied }
 
     private sealed record Space(int Id, int Lifecycle, int Account, int Certificate, int Feed, int Policy, int Tag, int Team, int Assignment, int LibrarySet, int LibraryVariableSet, int Group, int Project, int Environment, int Machine = 0);
 
-    private sealed record World(Space One, Space Two, int DefaultPolicy, int SharedTeam);
+    private sealed record World(Space One, Space Two, int DefaultPolicy, int SharedTeam, int SharedAssignment, int SharedAssignmentRole);
 
     private readonly RecordingHttpClientFactory _upstream = new();
 
@@ -124,13 +125,37 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
         (await OutcomeAsync(Caller.SpaceOne, m => ById[caseName](m, missing, 1))).ShouldBe(Outcome.Authorized, customMessage: $"{caseName}: missing id");
     }
 
-    /// <summary>A team every space shares (space 0) stays reachable from every space, as before.</summary>
-    [Fact]
-    public async Task SharedTeam_StaysReachableFromEverySpace()
+    /// <summary>
+    /// A team every space shares (space 0) is a system team: changing it, or one of its role assignments (also through the legacy route that
+    /// names the caller's own team), needs the permission at system level, so a caller holding it only in spaces is refused whichever space
+    /// the message names; a caller holding it at system level, an administrator and the internal caller change it as before. Reading its
+    /// members is evaluated as before.
+    /// </summary>
+    [Theory]
+    [InlineData(Caller.SpaceOne, 1, Outcome.Denied)]
+    [InlineData(Caller.SpaceTwo, 2, Outcome.Denied)]
+    [InlineData(Caller.BothSpaces, 1, Outcome.Denied)]
+    [InlineData(Caller.SystemLevel, 1, Outcome.Authorized)]
+    [InlineData(Caller.Administrator, 1, Outcome.Authorized)]
+    [InlineData(Caller.Internal, 1, Outcome.Authorized)]
+    public async Task SharedTeam_IsChangedOnlyAtSystemLevel(Caller caller, int named, Outcome expected)
     {
         var w = await SeedAsync();
 
-        (await OutcomeAsync(Caller.SpaceTwo, m => m.SendAsync<AddTeamMemberCommand, AddTeamMemberResponse>(new AddTeamMemberCommand { SpaceId = 2, TeamId = w.SharedTeam, UserId = 7399 }))).ShouldBe(Outcome.Authorized, customMessage: "space-0 team from space 2");
+        (await OutcomeAsync(caller, m => m.SendAsync<AddTeamMemberCommand, AddTeamMemberResponse>(new AddTeamMemberCommand { SpaceId = named, TeamId = w.SharedTeam, UserId = UserIdOf(caller) }))).ShouldBe(expected, customMessage: "add a member");
+        (await OutcomeAsync(caller, m => m.SendAsync<AssignRoleToTeamCommand, AssignRoleToTeamResponse>(new AssignRoleToTeamCommand { SpaceId = named, TeamId = w.SharedTeam, UserRoleId = w.SharedAssignmentRole }))).ShouldBe(expected, customMessage: "assign a role");
+        (await OutcomeAsync(caller, m => m.SendAsync<RemoveRoleFromTeamCommand, RemoveRoleFromTeamResponse>(new RemoveRoleFromTeamCommand { SpaceId = named, TeamId = w.One.Team, ScopedUserRoleId = w.SharedAssignment }))).ShouldBe(expected, customMessage: "remove its assignment through a space-1 team");
+    }
+
+    [Theory]
+    [InlineData(Caller.SpaceOne, Outcome.Denied)]
+    [InlineData(Caller.SystemLevel, Outcome.Authorized)]
+    [InlineData(Caller.Administrator, Outcome.Authorized)]
+    public async Task SharedTeam_MembersAreRead_AsBefore(Caller caller, Outcome expected)
+    {
+        var w = await SeedAsync();
+
+        (await OutcomeAsync(caller, m => m.RequestAsync<ListTeamMembersRequest, ListTeamMembersResponse>(new ListTeamMembersRequest { TeamId = w.SharedTeam }))).ShouldBe(expected);
     }
 
     /// <summary>
@@ -331,11 +356,11 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
     {
         var one = await SeedSpaceAsync(1);
         var two = await SeedSpaceAsync(2);
-        var (defaultPolicy, sharedTeam) = await SeedSharedAsync();
+        var (defaultPolicy, sharedTeam, sharedAssignment, sharedAssignmentRole) = await SeedSharedAsync();
 
         await GrantCallersAsync();
 
-        return new World(one, two, defaultPolicy, sharedTeam);
+        return new World(one, two, defaultPolicy, sharedTeam, sharedAssignment, sharedAssignmentRole);
     }
 
     private async Task<Space> SeedSpaceAsync(int spaceId)
@@ -375,18 +400,23 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
         return space;
     }
 
-    private async Task<(int DefaultPolicy, int SharedTeam)> SeedSharedAsync()
+    // The shared team holds a role at system level, as the built-in administrators team does.
+    private async Task<(int DefaultPolicy, int SharedTeam, int SharedAssignment, int SharedAssignmentRole)> SeedSharedAsync()
     {
-        (int, int) shared = default;
+        (int, int, int, int) shared = default;
 
         await Run<SquidDbContext>(async db =>
         {
             var now = Microseconds(DateTimeOffset.UtcNow);
             var policy = await AddAsync(db, new MachinePolicy { Name = "Default Machine Policy", SpaceId = 1, IsDefault = true, CreatedDate = now, LastModifiedDate = now });
             var team = await AddAsync(db, new Team { Name = "Shared team", SpaceId = 0 });
+            var role = await AddAsync(db, new UserRole { Name = "Shared team role", IsBuiltIn = false });
+            var assignment = await AddAsync(db, new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = null });
 
-            shared = (policy.Id, team.Id);
+            shared = (policy.Id, team.Id, assignment.Id, role.Id);
         });
+
+        await Run<IUserRoleDataProvider>(roles => roles.SetPermissionsAsync(shared.Item4, [nameof(Permission.ProjectView)]));
 
         return shared;
     }
@@ -402,6 +432,7 @@ public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
             await GrantAsync(teams, scopedRoles, Caller.SpaceTwo, everything, [2]);
             await GrantAsync(teams, scopedRoles, Caller.BothSpaces, everything, [1, 2]);
             await GrantAsync(teams, scopedRoles, Caller.Administrator, administrator, [null]);
+            await GrantAsync(teams, scopedRoles, Caller.SystemLevel, everything, [null]);
         });
     }
 

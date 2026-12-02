@@ -1,6 +1,8 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Process.Action;
+using Squid.Message.Enums;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Process.Step;
 
@@ -23,6 +25,8 @@ public interface IDeploymentStepDataProvider : IScopedDependency
     Task<List<DeploymentStep>> GetDeploymentStepsByProcessIdAsync(int processId, CancellationToken cancellationToken = default);
 
     Task<(int Count, List<DeploymentStep> Data)> GetDeploymentStepPagingAsync(int processId, int pageIndex, int pageSize, CancellationToken cancellationToken = default);
+
+    Task<PagedResult<DeploymentStep>> GetDeploymentStepPageAsync(int processId, int skip, int take, CancellationToken cancellationToken = default);
 
     Task DeleteDeploymentStepsByProcessIdAsync(int processId, CancellationToken cancellationToken = default);
 
@@ -108,8 +112,7 @@ public class DeploymentStepDataProvider(
 
     public async Task<(int Count, List<DeploymentStep> Data)> GetDeploymentStepPagingAsync(int processId, int pageIndex, int pageSize, CancellationToken cancellationToken = default)
     {
-        var query = repository.Query<DeploymentStep>()
-            .Where(s => s.ProcessId == processId);
+        var query = BuildListQuery(processId);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -121,6 +124,22 @@ public class DeploymentStepDataProvider(
 
         return (count, data);
     }
+
+    public async Task<PagedResult<DeploymentStep>> GetDeploymentStepPageAsync(int processId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        // The canonical deployment-only list has no Runbook draft context.
+        var projectProcesses = repository.Query<DeploymentProcess>()
+            .Where(p => p.ProcessKind == DeploymentProcessKind.ProjectDeployment && p.OwnerId == null);
+        var query = BuildListQuery(processId).Where(s => projectProcesses.Any(p => p.Id == s.ProcessId));
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await query.OrderBy(s => s.StepOrder).ThenBy(s => s.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<DeploymentStep> { Items = items, TotalCount = totalCount };
+    }
+
+    // The process filter every step list shares; each list adds only its own ordering and paging.
+    private IQueryable<DeploymentStep> BuildListQuery(int processId) => repository.Query<DeploymentStep>().Where(s => s.ProcessId == processId);
 
     public async Task DeleteDeploymentStepsByProcessIdAsync(int processId, CancellationToken cancellationToken = default)
     {

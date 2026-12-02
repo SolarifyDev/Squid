@@ -38,10 +38,9 @@ public partial class TestBase
 
     private void RegisterBaseContainer(ContainerBuilder containerBuilder)
     {
-        // Test containers are cached by topic; watching an immutable test file retains one watcher per container.
         var configuration = new ConfigurationBuilder()
             .SetBasePath(Directory.GetCurrentDirectory())
-            .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
+            .AddJsonFile("appsettings.json", false, false)
             .Build();
 
         var loggerConfiguration = new LoggerConfiguration()
@@ -93,7 +92,7 @@ public partial class TestBase
 
         var configuration = new ConfigurationBuilder()
             .SetBasePath(Directory.GetCurrentDirectory())
-            .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
+            .AddJsonFile("appsettings.json", false, false)
             .Build();
 
         var isolatedConnectionString = GetIsolatedConnectionString(configuration);

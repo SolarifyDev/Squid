@@ -11,8 +11,11 @@ public class GetDeploymentStepRequest : IRequest, IRunbookProcessScoped
     public int? SpaceId { get; set; }
     [ResourceScope(ResourceKind.DeploymentStep)]
     public int Id { get; set; }
+
+    /// <summary>The process the step is read under (the canonical route's <c>{processId}</c>); a step of another process is not found. The legacy read names none.</summary>
     [ResourceScope(ResourceKind.DeploymentProcess)]
     public int? ProcessId { get; set; }
+
     [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
     public int? RunbookId { get; set; }

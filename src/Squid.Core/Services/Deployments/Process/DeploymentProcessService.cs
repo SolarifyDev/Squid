@@ -7,6 +7,7 @@ using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.Process;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Requests.Deployments.Process;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Process;
 
@@ -29,6 +30,8 @@ public interface IDeploymentProcessService : IScopedDependency
         CancellationToken cancellationToken);
     
     Task<GetDeploymentProcessesResponse> GetDeploymentProcessesAsync(GetDeploymentProcessesRequest request, CancellationToken cancellationToken);
+
+    Task<ListDeploymentProcessesResponse> ListDeploymentProcessesAsync(ListDeploymentProcessesRequest request, CancellationToken cancellationToken);
 }
 
 public class DeploymentProcessService : IDeploymentProcessService
@@ -229,6 +232,17 @@ public class DeploymentProcessService : IDeploymentProcessService
                 DeploymentProcesses = processDtos
             }
         };
+    }
+
+    public async Task<ListDeploymentProcessesResponse> ListDeploymentProcessesAsync(ListDeploymentProcessesRequest request, CancellationToken cancellationToken)
+    {
+        var page = await _processDataProvider.GetDeploymentProcessPageAsync(request.SpaceId!.Value, request.ProjectId, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+        var items = new List<DeploymentProcessDto>();
+
+        foreach (var process in page.Items)
+            items.Add(await BuildDeploymentProcessDtoAsync(process, cancellationToken).ConfigureAwait(false));
+
+        return new ListDeploymentProcessesResponse { Data = new PagedResult<DeploymentProcessDto> { Items = items, TotalCount = page.TotalCount } };
     }
 
     private async Task<DeploymentProcessDto> BuildDeploymentProcessDtoAsync(DeploymentProcess process, CancellationToken cancellationToken)

@@ -96,6 +96,7 @@ public class MessageScopeGuardTests
         "ListCertificatesRequest",
         "ListDeploymentAccountsRequest",
         "ListEnvironmentsRequest",
+        "ListLifecyclesRequest",
         "ListMachinePoliciesRequest",
         "ListMachinesRequest",
         "ListOctopusImportSessionsRequest",

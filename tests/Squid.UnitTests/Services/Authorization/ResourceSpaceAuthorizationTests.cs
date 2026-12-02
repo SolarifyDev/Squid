@@ -170,7 +170,7 @@ public class ResourceSpaceAuthorizationTests
         ArrangeResourceSpaces([ResourceSpace]);
         var service = Service();
 
-        var grants = await service.AuthorizeAsync(new MessageAuthorizationRequest(1, null, [Permission.TaskView], _ => Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([])) { ResolveSpaces = _ => Task.FromResult<IReadOnlyCollection<int>>([ResourceSpace]) });
+        var grants = await service.AuthorizeAsync(new MessageAuthorizationRequest(1, null, [Permission.TaskView], _ => Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([])) { ResolveSpaces = _ => Task.FromResult(new ResourceSpaces([ResourceSpace], false)) });
 
         grants.Single().SpaceId.ShouldBe(ResourceSpace);
     }
@@ -202,7 +202,7 @@ public class ResourceSpaceAuthorizationTests
 
     private static ScopedUserRole Role(int userRoleId, int? spaceId) => new() { Id = 100 + userRoleId + (spaceId ?? 0), TeamId = 5, UserRoleId = userRoleId, SpaceId = spaceId };
 
-    private void ArrangeResourceSpaces(IReadOnlyCollection<int> spaces) => _targets.Setup(t => t.ResolveSpacesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync(spaces);
+    private void ArrangeResourceSpaces(IReadOnlyCollection<int> spaces) => _targets.Setup(t => t.ResolveSpacesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceSpaces(spaces, false));
 
     private static int? SpaceNamed(Named named) => named switch
     {

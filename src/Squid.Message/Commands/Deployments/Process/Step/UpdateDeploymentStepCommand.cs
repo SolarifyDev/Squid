@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Process;
@@ -14,6 +15,14 @@ public class UpdateDeploymentStepCommand : ICommand, IRunbookProcessScoped
     [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
     public int? RunbookId { get; set; }
+
+    /// <summary>
+    /// The process the step is replaced under, which only the canonical route's <c>{processId}</c> sets (it is not read from JSON, so the
+    /// legacy body cannot name one); a step of another process is not found.
+    /// </summary>
+    [JsonIgnore]
+    [ResourceScope(ResourceKind.DeploymentProcess)]
+    public int? ProcessId { get; set; }
 
     public CreateOrUpdateDeploymentStepModel Step { get; set; }
 }

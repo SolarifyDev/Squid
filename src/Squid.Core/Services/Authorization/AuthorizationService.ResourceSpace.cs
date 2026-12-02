@@ -1,4 +1,5 @@
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization;
@@ -8,7 +9,9 @@ namespace Squid.Core.Services.Authorization;
 /// resources must share one space; the caller must hold the permission there and, when the message names a space, in that space too (it is
 /// where the message writes). A refusal answers what the same message would get if the resources did not exist, so it reveals nothing about
 /// a space the caller holds no permission in. A system administrator holds every permission everywhere and is not looked at here; a message
-/// whose resources are not found, belong to no space, or that declares none is evaluated in the space it names, as before.
+/// whose resources are not found, belong to no space, or that declares none is evaluated in the space it names, as before — except that a
+/// message changing a system resource (one of no space whose kind is shared by every space, such as a system team) needs its permissions at
+/// system level, from a role assigned without a space. Reading a system resource is evaluated as before.
 /// </summary>
 public partial class AuthorizationService
 {
@@ -20,12 +23,26 @@ public partial class AuthorizationService
 
         var spaces = await request.ResolveSpaces(ct).ConfigureAwait(false);
 
-        if (spaces.Count == 0) return named;
+        if (spaces.IncludesSystem && request.ChangesResources) return GrantsAtSystemLevel(caller, request.Permissions);
 
-        if (spaces.Count > 1)
-            throw RefusalAsMissing(named, new ResourcesInSeveralSpacesException(spaces));
+        if (spaces.SpaceIds.Count == 0) return named;
 
-        return GrantsInSpace(caller, request, named, spaces.Single());
+        if (spaces.SpaceIds.Count > 1)
+            throw RefusalAsMissing(named, new ResourcesInSeveralSpacesException(spaces.SpaceIds));
+
+        return GrantsInSpace(caller, request, named, spaces.SpaceIds.Single());
+    }
+
+    // A system resource belongs to every space, so a role bound to one space never covers changing it: only a role assigned without a space does.
+    private static IReadOnlyList<PermissionGrants> GrantsAtSystemLevel(CallerRoles caller, IReadOnlyList<Permission> permissions)
+    {
+        var atSystemLevel = GrantsIn(caller, permissions, null);
+        var denied = atSystemLevel.FirstOrDefault(grants => !grants.IsGranted);
+
+        if (denied != null)
+            throw new SystemResourceChangeDeniedException(denied.Permission);
+
+        return atSystemLevel;
     }
 
     // Looking at the resources only matters for a caller who holds every permission somewhere and is not a system administrator.
