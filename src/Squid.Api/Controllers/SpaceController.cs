@@ -1,3 +1,4 @@
+using Squid.Api.Routing;
 using Squid.Message.Commands.Spaces;
 using Squid.Message.Requests.Spaces;
 
@@ -5,6 +6,7 @@ namespace Squid.Api.Controllers;
 
 [ApiController]
 [Route("api/spaces")]
+[CanonicalRoutes("2026-12-02")]
 public class SpaceController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -15,6 +17,7 @@ public class SpaceController : ControllerBase
     }
 
     [HttpGet("list")]
+    [SucceededBy(nameof(ListSpacesAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetSpacesResponse))]
     public async Task<IActionResult> GetAllAsync()
     {
@@ -24,6 +27,7 @@ public class SpaceController : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [CanonicalRoute("GET", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetSpaceResponse))]
     public async Task<IActionResult> GetByIdAsync(int id)
     {
@@ -33,6 +37,7 @@ public class SpaceController : ControllerBase
     }
 
     [HttpPost("create")]
+    [CanonicalRoute("POST", "", CreatedAt = nameof(GetByIdAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateSpaceResponse))]
     public async Task<IActionResult> CreateAsync([FromBody] CreateSpaceCommand command)
     {
@@ -42,6 +47,7 @@ public class SpaceController : ControllerBase
     }
 
     [HttpPost("update")]
+    [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateSpaceResponse))]
     public async Task<IActionResult> UpdateAsync([FromBody] UpdateSpaceCommand command)
     {
@@ -51,6 +57,7 @@ public class SpaceController : ControllerBase
     }
 
     [HttpPost("delete")]
+    [CanonicalRoute("DELETE", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteSpaceResponse))]
     public async Task<IActionResult> DeleteAsync([FromBody] DeleteSpaceCommand command)
     {
@@ -60,10 +67,20 @@ public class SpaceController : ControllerBase
     }
 
     [HttpGet("{id:int}/managers")]
+    [CanonicalRoute("GET", "{id:int}/managers")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetSpaceManagersResponse))]
     public async Task<IActionResult> GetManagersAsync(int id)
     {
         var response = await _mediator.RequestAsync<GetSpaceManagersRequest, GetSpaceManagersResponse>(new GetSpaceManagersRequest { SpaceId = id }).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListSpacesResponse))]
+    public async Task<IActionResult> ListSpacesAsync([FromQuery] ListSpacesRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListSpacesRequest, ListSpacesResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }

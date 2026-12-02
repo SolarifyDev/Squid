@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Authorization;
 
@@ -8,6 +9,7 @@ public interface IUserRoleDataProvider : IScopedDependency
     Task<UserRole> GetByIdAsync(int id, CancellationToken ct = default);
     Task<UserRole> GetByNameAsync(string name, CancellationToken ct = default);
     Task<List<UserRole>> GetAllAsync(CancellationToken ct = default);
+    Task<PagedResult<UserRole>> GetPageAsync(int skip, int take, CancellationToken ct = default);
     Task<List<string>> GetPermissionsAsync(int userRoleId, CancellationToken ct = default);
     Task AddAsync(UserRole role, bool forceSave = true, CancellationToken ct = default);
     Task UpdateAsync(UserRole role, bool forceSave = true, CancellationToken ct = default);
@@ -30,6 +32,16 @@ public class UserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repository
     public async Task<List<UserRole>> GetAllAsync(CancellationToken ct = default)
     {
         return await repository.GetAllAsync<UserRole>(ct).ConfigureAwait(false);
+    }
+
+    public async Task<PagedResult<UserRole>> GetPageAsync(int skip, int take, CancellationToken ct = default)
+    {
+        var query = repository.Query<UserRole>();
+
+        var totalCount = await query.CountAsync(ct).ConfigureAwait(false);
+        var items = await query.OrderBy(r => r.Id).Skip(skip).Take(take).ToListAsync(ct).ConfigureAwait(false);
+
+        return new PagedResult<UserRole> { Items = items, TotalCount = totalCount };
     }
 
     public async Task<List<string>> GetPermissionsAsync(int userRoleId, CancellationToken ct = default)
