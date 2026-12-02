@@ -39,9 +39,13 @@ public class TentaclePollingE2ETests
     [Theory]
     [InlineData(0, TaskState.Success)]
     [InlineData(1, TaskState.Failed)]
+    [InlineData(0, TaskState.Cancelled)]
     public async Task Runbook_PollingOnlyEnvironment_ExecutesPublishedScriptAndPersistsResult(int exitCode, string expectedState)
     {
         const string output = "runbook-polling-output";
+        var cancel = expectedState == TaskState.Cancelled;
+        var marker = Path.Combine(Path.GetTempPath(), $"squid-polling-runbook-{Guid.NewGuid():N}.pid");
+        var script = cancel ? $"echo $$ > '{marker}'; exec sleep 120" : $"echo '{output}'; exit {exitCode}";
         Project project = null;
         await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
@@ -71,7 +75,7 @@ public class TentaclePollingE2ETests
             await data.CreateActionPropertiesAsync(action.Id,
                 (SpecialVariables.Action.ScriptSource, "Inline"),
                 (SpecialVariables.Action.ScriptSyntax, "Bash"),
-                (SpecialVariables.Action.ScriptBody, $"echo '{output}'; exit {exitCode}"));
+                (SpecialVariables.Action.ScriptBody, script));
         });
 
         var published = await _fixture.Run<IRunbookService, RunbookPublishedSnapshotDto>(service =>
@@ -107,12 +111,39 @@ public class TentaclePollingE2ETests
         run.State.ShouldBe(TaskState.Pending);
         run.SnapshotId.ShouldBe(published.Id);
         var job = (Expression<Func<IRunbookTaskExecutor, Task>>)jobs.EnqueuedJobs.Single();
-        await _fixture.Run<IRunbookTaskExecutor>(job.Compile());
+        var delivery = _fixture.Run<IRunbookTaskExecutor>(job.Compile());
+        if (cancel)
+        {
+            try
+            {
+                using var started = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                while (!File.Exists(marker) || new FileInfo(marker).Length == 0)
+                    await Task.Delay(50, started.Token);
+
+                using var process = System.Diagnostics.Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(marker)));
+                process.HasExited.ShouldBeFalse();
+                await _fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
+                await delivery.WaitAsync(TimeSpan.FromSeconds(30));
+
+                using var stopped = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await process.WaitForExitAsync(stopped.Token);
+            }
+            finally
+            {
+                if (!delivery.IsCompleted)
+                    await _fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
+                File.Delete(marker);
+            }
+        }
+
+        await delivery;
 
         await _fixture.Run<IServerTaskService>(async tasks =>
         {
             var task = await tasks.GetTaskAsync(run.TaskId);
             task.State.ShouldBe(expectedState);
+            if (cancel) return;
+
             var logs = await tasks.GetTaskLogsAsync(run.TaskId);
             logs.Items.ShouldContain(log => log.MessageText.Contains(output));
         });

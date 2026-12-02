@@ -371,6 +371,7 @@ public class RunbookAggregateDataProvider(
                 Name = name,
                 Description = source.Runbook.Description,
                 TagsJson = source.Runbook.TagsJson,
+                AllowedEnvironmentIds = [.. source.Runbook.AllowedEnvironmentIds],
                 ProcessId = processId,
                 VariableSetId = variableSetId
             };

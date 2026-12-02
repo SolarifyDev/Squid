@@ -1,4 +1,5 @@
 using Npgsql;
+using Squid.Core.Persistence.EntityConfigurations;
 
 namespace Squid.Core.Services.Deployments.Runbooks;
 
@@ -20,6 +21,13 @@ public static class RunbookDbExceptionMapper
         FindPostgresException(exception) is { SqlState: PostgresErrorCodes.SerializationFailure }
             or { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: SnapshotVersionUniqueIndex }
             or { SqlState: PostgresErrorCodes.ForeignKeyViolation, ConstraintName: "fk_runbook_snapshot_runbook" };
+
+    public static bool IsIdempotencyConflict(Exception exception) =>
+        FindPostgresException(exception) is
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: RunbookRunConfiguration.IdempotencyIndexName
+        };
 
     public static bool IsPublishedDeleteConflict(Exception exception) =>
         FindPostgresException(exception) is

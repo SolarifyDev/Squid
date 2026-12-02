@@ -20,6 +20,11 @@ public class Runbook : IEntity<int>, IAuditable
 
     public int? PublishedSnapshotId { get; set; }
 
+    public int[] AllowedEnvironmentIds { get; set; } = [];
+
+    public bool AllowsEnvironment(int environmentId) =>
+        AllowedEnvironmentIds.Length == 0 || AllowedEnvironmentIds.Contains(environmentId);
+
     // IAuditable
     public DateTimeOffset CreatedDate { get; set; }
     public int CreatedBy { get; set; }

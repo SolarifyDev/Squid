@@ -1,4 +1,10 @@
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.Checkpoints;
+using Squid.Core.Services.Deployments.ServerTask.Cancel;
+using Squid.Core.Services.Deployments.ServerTask.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
+using Squid.Core.Services.DeploymentExecution.Pipeline;
+using Squid.Core.Services.Jobs;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -24,7 +30,14 @@ public sealed class RunbookTaskExecutor(
     ITransportRegistry transportRegistry,
     IEndpointContextBuilder endpointContextBuilder,
     IServerTaskService serverTaskService,
-    RunbookExecutionHeartbeat heartbeat) : IRunbookTaskExecutor
+    IRunbookDataProvider runbooks,
+    IServerTaskDataProvider tasks,
+    IServerTaskLeaseKeeper leases,
+    ITaskCancellationRegistry registry,
+    IServerTaskCancelWatcher cancelWatcher,
+    IDeploymentCheckpointService checkpoints,
+    IInFlightScriptCanceller scripts,
+    ISquidBackgroundJobClient jobs) : IRunbookTaskExecutor
 {
     public async Task ProcessAsync(int serverTaskId, CancellationToken cancellationToken)
     {
@@ -35,16 +48,58 @@ public sealed class RunbookTaskExecutor(
         if (run?.Task == null || !string.Equals(run.Task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase))
             return;
 
-        // This conditional update is the single dispatch gate. A duplicate Hangfire
-        // delivery sees Executing or a terminal state and exits without touching the agent.
-        if (!await runbookRunDataProvider.TryClaimAsync(serverTaskId, cancellationToken).ConfigureAwait(false))
-            return;
-
-        using var stopHeartbeat = new CancellationTokenSource();
-        var heartbeatTask = heartbeat.RunAsync(serverTaskId, stopHeartbeat.Token);
-
+        if (run.Task.State != TaskState.Pending) return;
+        var owner = ServerTaskLeaseOwner.NewRun();
         try
         {
+            await serverTaskService.TransitionStateAsync(serverTaskId, TaskState.Pending, TaskState.Executing, owner, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ServerTaskStateTransitionException)
+        {
+            return; // A duplicate delivery or a pending cancellation won the claim.
+        }
+        catch (ConcurrencySlotOccupiedException)
+        {
+            await RequeueAsync(serverTaskId, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var userCancel = registry.Register(serverTaskId);
+        try
+        {
+            registry.Promote(serverTaskId, userCancel);
+            await using var lease = leases.Start(serverTaskId, owner);
+            await using var watch = cancelWatcher.Start(serverTaskId, () => registry.TryCancel(serverTaskId));
+            using var execution = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, userCancel.Token, lease.LostToken);
+            await ExecuteClaimedAsync(run, owner, lease, execution.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            registry.Unregister(serverTaskId, userCancel);
+        }
+    }
+
+    private async Task RequeueAsync(int taskId, CancellationToken ct)
+    {
+        if ((await tasks.GetServerTaskByIdNoTrackingAsync(taskId, ct).ConfigureAwait(false))?.State != TaskState.Pending) return;
+
+        var jobId = jobs.Schedule<IRunbookTaskExecutor>(
+            executor => executor.ProcessAsync(taskId, CancellationToken.None), DeploymentPipelineRunner.ConcurrencyRequeueDelay);
+        if (string.IsNullOrEmpty(jobId))
+            await tasks.FailPendingRunbookDispatchAsync(taskId, "The Runbook job could not be rescheduled.", ct).ConfigureAwait(false);
+        else
+            await tasks.SetJobIdAsync(taskId, jobId, ct).ConfigureAwait(false);
+    }
+
+    private async Task ExecuteClaimedAsync(RunbookRun run, string owner, IServerTaskLease lease, CancellationToken cancellationToken)
+    {
+        var serverTaskId = run.ServerTaskId;
+        try
+        {
+            var runbook = await runbooks.GetRunbookByIdAndProjectAsync(run.RunbookId, run.ProjectId, cancellationToken).ConfigureAwait(false);
+            if (runbook == null || runbook.SpaceId != run.SpaceId || !runbook.AllowsEnvironment(run.EnvironmentId))
+                throw new InvalidOperationException("This environment is no longer allowed by the Runbook settings.");
+
             var published = await publicationDataProvider
                 .GetPublishedDataAsync(run.RunbookId, run.SnapshotId, cancellationToken)
                 .ConfigureAwait(false);
@@ -70,6 +125,8 @@ public sealed class RunbookTaskExecutor(
             if (actions.Count == 0)
                 throw new InvalidOperationException("The pinned Runbook snapshot has no enabled actions.");
 
+            await checkpoints.EnsureExistsAsync(serverTaskId, deploymentId: null, cancellationToken).ConfigureAwait(false);
+
             var sequence = 0L;
             foreach (var pair in actions)
             {
@@ -84,12 +141,12 @@ public sealed class RunbookTaskExecutor(
 
                 foreach (var machine in targets)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
                     var result = await ExecuteScriptAsync(
                             run.Task,
                             machine,
                             pair.Step,
                             pair.Action,
+                            owner,
                             cancellationToken)
                         .ConfigureAwait(false);
 
@@ -102,26 +159,34 @@ public sealed class RunbookTaskExecutor(
             }
 
             await serverTaskService
-                .TransitionStateAsync(serverTaskId, TaskState.Executing, TaskState.Success, cancellationToken)
+                .TransitionStateAsync(serverTaskId, TaskState.Executing, TaskState.Success, owner, cancellationToken)
                 .ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            await runbookRunDataProvider.FailExecutionAsync(serverTaskId,
-                "Runbook execution was interrupted. The script outcome may be unknown and the task will not be replayed.",
-                CancellationToken.None).ConfigureAwait(false);
-            throw;
         }
         catch (Exception exception)
         {
-            await runbookRunDataProvider.FailExecutionAsync(serverTaskId, exception.Message, CancellationToken.None)
-                .ConfigureAwait(false);
+            if (lease.IsLost) return; // The lease reaper owns recovery and any outstanding tickets.
+
+            using var completion = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            var ct = completion.Token;
+            var stopped = await scripts.TryCancelAllAsync(serverTaskId, ct).ConfigureAwait(false);
+            var message = exception is OperationCanceledException || cancellationToken.IsCancellationRequested
+                ? "Runbook execution was interrupted. The task will not be replayed."
+                : exception.Message;
+            if (!stopped)
+            {
+                Log.Warning("[Runbook] Task {TaskId} left active for recovery: Tentacle has not confirmed the script stopped", serverTaskId);
+                return; // The lease reaper retries with the slot and ledger still held.
+            }
+
+            if (!await runbookRunDataProvider.FailExecutionAsync(serverTaskId, owner, message, ct).ConfigureAwait(false))
+            {
+                var task = await tasks.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
+                if (task?.State != TaskState.Cancelling || task.LeaseOwner != owner) return;
+                await serverTaskService.TransitionStateAsync(serverTaskId, TaskState.Cancelling, TaskState.Cancelled, owner, ct).ConfigureAwait(false);
+            }
         }
-        finally
-        {
-            await stopHeartbeat.CancelAsync().ConfigureAwait(false);
-            await heartbeatTask.ConfigureAwait(false);
-        }
+
+        await checkpoints.DeleteAsync(serverTaskId, CancellationToken.None).ConfigureAwait(false);
     }
 
     private async Task<ScriptExecutionResult> ExecuteScriptAsync(
@@ -129,6 +194,7 @@ public sealed class RunbookTaskExecutor(
         Machine machine,
         DeploymentStepSnapshotDataDto step,
         DeploymentActionSnapshotDataDto action,
+        string owner,
         CancellationToken cancellationToken)
     {
         var style = CommunicationStyleParser.Parse(machine.Endpoint);
@@ -140,8 +206,9 @@ public sealed class RunbookTaskExecutor(
             .BuildAsync(machine, transport.Variables, cancellationToken)
             .ConfigureAwait(false);
 
-        // A worker that wakes up after recovery must not start any further scripts.
-        if (!await runbookRunDataProvider.RefreshExecutionHeartbeatAsync(task.Id, cancellationToken).ConfigureAwait(false))
+        var current = await tasks.GetServerTaskByIdNoTrackingAsync(task.Id, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (current?.State != TaskState.Executing || current.LeaseOwner != owner)
             throw new InvalidOperationException("The Runbook task is no longer executing.");
 
         return await transport.Strategy.ExecuteScriptAsync(new ScriptExecutionRequest
@@ -159,7 +226,10 @@ public sealed class RunbookTaskExecutor(
             ActionName = action.Name,
             StepId = step.Id,
             ActionId = action.Id,
-            ServerTaskId = task.Id
+            ServerTaskId = task.Id,
+            // The worker cancels the persisted ticket and checks the agent's response before completing the task.
+            ShouldCancelRemoteScript = () => false,
+            RetainTicketOnTimeout = true
         }, cancellationToken).ConfigureAwait(false);
     }
 

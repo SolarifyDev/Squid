@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Authorization;
+using Squid.Api.Routing;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Requests.Deployments.Runbook;
 
@@ -8,6 +9,7 @@ namespace Squid.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/runbooks")]
+[CanonicalRoutes("2026-12-02")]
 public class RunbookController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -149,6 +151,16 @@ public class RunbookController : ControllerBase
         var response = await _mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
             new GetRunbookRunLogsRequest { RunId = runId, AfterSequenceNumber = afterSequenceNumber, Take = take },
             cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "runs/{runId:int}/cancellation")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CancelRunbookRunResponse))]
+    public async Task<IActionResult> CancelRunAsync(int runId, [FromQuery] int? spaceId, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<CancelRunbookRunCommand, CancelRunbookRunResponse>(
+            new CancelRunbookRunCommand { RunId = runId, SpaceId = spaceId }, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }

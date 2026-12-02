@@ -57,7 +57,6 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         "DeploymentProcessController",
         "DeploymentStepController",
         "LifeCycleController",
-        "RunbookController",
         "ServerConfigurationController",
         "SetupStatusController",
         "VariableSetController",

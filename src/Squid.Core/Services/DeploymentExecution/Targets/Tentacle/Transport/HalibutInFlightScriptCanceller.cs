@@ -44,17 +44,25 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         _time = time;
     }
 
-    public async Task CancelAllAsync(int serverTaskId, CancellationToken ct = default)
+    public async Task CancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
+        await CancelRecordedScriptsAsync(serverTaskId, confirmV1Stop: false, ct).ConfigureAwait(false);
+
+    public Task<bool> TryCancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
+        CancelRecordedScriptsAsync(serverTaskId, confirmV1Stop: true, ct);
+
+    private async Task<bool> CancelRecordedScriptsAsync(int serverTaskId, bool confirmV1Stop, CancellationToken ct)
     {
         var scripts = await ListScriptsAsync(serverTaskId, ct).ConfigureAwait(false);
 
-        if (scripts.Count == 0) return;
+        if (scripts == null) return false;
+        if (scripts.Count == 0) return true;
 
         Log.Information("[Cancel] Task {TaskId} has {Count} in-flight agent script(s); cancelling them before its checkpoint is released", serverTaskId, scripts.Count);
 
         var endpoints = await ResolveEndpointsAsync(scripts, ct).ConfigureAwait(false);
 
-        await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, ct))).ConfigureAwait(false);
+        var confirmed = await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, confirmV1Stop, ct))).ConfigureAwait(false);
+        return confirmed.All(stopped => stopped);
     }
 
     private async Task<IReadOnlyList<InFlightScript>> ListScriptsAsync(int serverTaskId, CancellationToken ct)
@@ -67,42 +75,45 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         {
             Log.Warning(ex, "[Cancel] Could not read the in-flight scripts of task {TaskId}; their agent scripts are not cancelled", serverTaskId);
 
-            return Array.Empty<InFlightScript>();
+            return null;
         }
     }
 
     // One agent failing must not stop the others, nor the cancel itself.
-    private async Task CancelOneAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, CancellationToken ct)
+    private async Task<bool> CancelOneAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, bool confirmV1Stop, CancellationToken ct)
     {
         try
         {
-            await CancelOnAgentAsync(serverTaskId, script, endpoints, ct).ConfigureAwait(false);
+            return await CancelOnAgentAsync(serverTaskId, script, endpoints, confirmV1Stop, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             Log.Warning(ex, "[Cancel] Could not cancel script {Ticket} on machine {MachineId} for task {TaskId}; it may keep running on the agent", script.Ticket, script.Slot.MachineId, serverTaskId);
+            return false;
         }
     }
 
-    private async Task CancelOnAgentAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, CancellationToken ct)
+    private async Task<bool> CancelOnAgentAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, bool confirmV1Stop, CancellationToken ct)
     {
         if (script.Protocol == null)
         {
             Log.Warning("[Cancel] Script {Ticket} of task {TaskId} was dispatched with a protocol this server does not know; not cancelling it", script.Ticket, serverTaskId);
-            return;
+            return false;
         }
 
         if (!endpoints.TryGetValue(script.Slot.MachineId, out var endpoint))
         {
             Log.Warning("[Cancel] Machine {MachineId} is unavailable; script {Ticket} cannot be cancelled", script.Slot.MachineId, script.Ticket);
-            return;
+            return false;
         }
 
         var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time));
         var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
-        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, new ScriptTicket(script.Ticket)), ct).ConfigureAwait(false);
+        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, new ScriptTicket(script.Ticket)), ct, confirmV1Stop).ConfigureAwait(false);
 
-        Log.Information("[Cancel] Cancelled script {Ticket} (protocol {Protocol}) on machine {MachineId} for task {TaskId}", script.Ticket, outcome.Version, script.Slot.MachineId, serverTaskId);
+        var stopped = outcome.Status.IsTerminal;
+        Log.Information("[Cancel] Script {Ticket} (protocol {Protocol}) on machine {MachineId} for task {TaskId} reported {State}", script.Ticket, outcome.Version, script.Slot.MachineId, serverTaskId, outcome.Status.State);
+        return stopped;
     }
 
     // Every database read happens here, one at a time: the machine provider uses the caller's single scoped DbContext, which EF refuses to use from

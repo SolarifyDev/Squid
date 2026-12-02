@@ -575,8 +575,12 @@ public class RunbookServiceIntegrationTests : TestBase
         });
     }
 
-    [Fact]
-    public async Task Publish_RejectsUnsupportedDraftWithoutCreatingSnapshot()
+    [Theory]
+    [InlineData("Squid.Action.Script.Syntax", "PowerShell")]
+    [InlineData("Squid.Action.Script.ExecutionLocation", "WorkerPool")]
+    [InlineData("Squid.Action.Script.ExecutionLocation", "WorkerPoolForRoles")]
+    [InlineData("Squid.Action.Script.ScriptSource", "GitRepository")]
+    public async Task Publish_RejectsUnsupportedDraftWithoutCreatingSnapshot(string propertyName, string propertyValue)
     {
         await Run<SquidDbContext>(async db =>
         {
@@ -586,9 +590,12 @@ public class RunbookServiceIntegrationTests : TestBase
             var step = await SeedStepAsync(db, runbook.ProcessId, 1, "No executable action");
             var action = await SeedActionAsync(db, step.Id, 1, "Unsupported action");
             await AddInlineBashScriptAsync(db, action.Id, "echo unsupported");
-            var syntax = await db.Set<DeploymentActionProperty>()
-                .SingleAsync(p => p.ActionId == action.Id && p.PropertyName == "Squid.Action.Script.Syntax");
-            syntax.PropertyValue = "PowerShell";
+            var property = await db.Set<DeploymentActionProperty>()
+                .SingleOrDefaultAsync(p => p.ActionId == action.Id && p.PropertyName == propertyName);
+            if (property == null)
+                db.Add(new DeploymentActionProperty { ActionId = action.Id, PropertyName = propertyName, PropertyValue = propertyValue });
+            else
+                property.PropertyValue = propertyValue;
             await db.SaveChangesAsync();
 
             await Run<IRunbookService>(async service =>

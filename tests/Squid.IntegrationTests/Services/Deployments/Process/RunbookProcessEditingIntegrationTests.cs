@@ -330,6 +330,38 @@ public class RunbookProcessEditingIntegrationTests : TestBase
         });
     }
 
+    [Fact]
+    public async Task RunbookStepUpdate_WhenPropertyWriteFails_RollsBackStepAndExistingProperties()
+    {
+        var fixture = await SeedFixtureAsync();
+        var step = fixture.RunbookSteps[0];
+        await Run<IDeploymentStepService>(async service =>
+        {
+            await Should.ThrowAsync<DbUpdateException>(() =>
+                service.UpdateDeploymentStepAsync(new UpdateDeploymentStepCommand
+                {
+                    Id = step.Id,
+                    RunbookId = fixture.RunbookId,
+                    ProjectId = fixture.ProjectId,
+                    SpaceId = fixture.SpaceId,
+                    Step = new CreateOrUpdateDeploymentStepModel
+                    {
+                        Name = "Should roll back",
+                        StepType = "Action",
+                        Condition = "Success",
+                        Properties = [new StepPropertyModel { PropertyName = new string('x', 201), PropertyValue = "invalid" }]
+                    }
+                }, CancellationToken.None));
+        });
+
+        await Run<SquidDbContext>(async db =>
+        {
+            (await db.Set<DeploymentStep>().SingleAsync(s => s.Id == step.Id)).Name.ShouldBe(step.Name);
+            (await db.Set<DeploymentStepProperty>().Where(p => p.StepId == step.Id).ToListAsync())
+                .ShouldHaveSingleItem().PropertyValue.ShouldBe("original-step");
+        });
+    }
+
     private async Task<Fixture> SeedFixtureAsync()
     {
         Fixture seeded = null;

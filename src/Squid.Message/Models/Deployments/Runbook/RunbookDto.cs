@@ -20,6 +20,8 @@ public class RunbookDto
 
     public int? PublishedSnapshotId { get; set; }
 
+    public int[] AllowedEnvironmentIds { get; set; } = [];
+
     public RunbookPublishedSnapshotDto PublishedSnapshot { get; set; }
 
     public DateTimeOffset CreatedDate { get; set; }

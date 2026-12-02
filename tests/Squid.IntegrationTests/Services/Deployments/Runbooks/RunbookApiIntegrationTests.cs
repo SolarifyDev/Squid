@@ -594,25 +594,25 @@ public class RunbookApiIntegrationTests : TestBase
         }, CurrentUser(RunnerUserId));
 
         const string queuedJobId = "runbook-test-job";
-        RunbookRunDto accepted = null;
-        await Run<IMediator, ISquidBackgroundJobClient>(async (mediator, jobs) =>
-        {
-            var response = await mediator.SendAsync<RunRunbookCommand, RunRunbookResponse>(command);
-            response.Code.ShouldBe(HttpStatusCode.Accepted);
-            accepted = response.Data;
-            accepted.Id.ShouldBeGreaterThan(0);
-            accepted.SnapshotId.ShouldBe(published.Id);
-            accepted.SnapshotVersion.ShouldBe(1);
-            accepted.InitiatedBy.ShouldBe(RunnerUserId);
-            accepted.State.ShouldBe(TaskState.Pending);
-            jobs.ShouldBeOfType<MockSquidBackgroundJobClient>().EnqueuedJobs.Single()
-                .Parameters.Single().Type.ShouldBe(typeof(IRunbookTaskExecutor));
-        }, builder =>
-        {
-            CurrentUser(RunnerUserId)(builder);
-            builder.RegisterInstance(new MockSquidBackgroundJobClient { AsyncJobId = queuedJobId })
-                .As<ISquidBackgroundJobClient>();
-        });
+        command.ExpectedSnapshotId = published.Id;
+        command.IdempotencyKey = Guid.NewGuid();
+        var sharedQueue = new MockSquidBackgroundJobClient { AsyncJobId = queuedJobId };
+        Task<RunRunbookResponse> SubmitAsync() => Run<IMediator, RunRunbookResponse>(
+            mediator => mediator.SendAsync<RunRunbookCommand, RunRunbookResponse>(command), builder =>
+            {
+                CurrentUser(RunnerUserId)(builder);
+                builder.RegisterInstance(sharedQueue).As<ISquidBackgroundJobClient>();
+            });
+        var responses = await Task.WhenAll(SubmitAsync(), SubmitAsync());
+        var accepted = responses[0].Data;
+        responses.Select(response => response.Data.Id).ShouldBe([accepted.Id, accepted.Id]);
+        responses[1].Data.TaskId.ShouldBe(accepted.TaskId);
+        responses[0].Code.ShouldBe(HttpStatusCode.Accepted);
+        accepted.SnapshotId.ShouldBe(published.Id);
+        accepted.SnapshotVersion.ShouldBe(1);
+        accepted.InitiatedBy.ShouldBe(RunnerUserId);
+        accepted.State.ShouldBe(TaskState.Pending);
+        sharedQueue.EnqueuedJobs.Single().Parameters.Single().Type.ShouldBe(typeof(IRunbookTaskExecutor));
 
         var republished = await Run<IRunbookService, RunbookPublishedSnapshotDto>(service =>
             service.PublishRunbookAsync(new PublishRunbookCommand
@@ -622,6 +622,38 @@ public class RunbookApiIntegrationTests : TestBase
                 SpaceId = fixture.Project.SpaceId
             }));
         republished.Id.ShouldNotBe(published.Id);
+        (await SubmitAsync()).Data.Id.ShouldBe(accepted.Id);
+        sharedQueue.EnqueuedJobs.ShouldHaveSingleItem();
+
+        command.ExpectedSnapshotId = republished.Id;
+        (await Should.ThrowAsync<RunbookConflictException>(SubmitAsync)).Code.ShouldBe("runbook.idempotency_conflict");
+        command.ExpectedSnapshotId = published.Id;
+        command.IdempotencyKey = Guid.NewGuid();
+        (await Should.ThrowAsync<RunbookConflictException>(SubmitAsync)).Code.ShouldBe("runbook.snapshot_changed");
+
+        var settings = new UpdateRunbookCommand
+        {
+            Id = runbook.Id,
+            ProjectId = runbook.ProjectId,
+            SpaceId = runbook.SpaceId,
+            Runbook = new UpdateRunbookModel { Name = runbook.Name, AllowedEnvironmentIds = [scopedOutEnvironmentId] }
+        };
+        var updated = await Run<IRunbookService, RunbookDto>(service => service.UpdateRunbookAsync(settings));
+        updated.AllowedEnvironmentIds.ShouldBe([scopedOutEnvironmentId]);
+        var restrictedSettings = await Run<IRunbookService, GetRunbookEligibleEnvironmentsResponseData>(service =>
+            service.GetEligibleEnvironmentsAsync(new GetRunbookEligibleEnvironmentsRequest
+            {
+                Id = runbook.Id, ProjectId = runbook.ProjectId, SpaceId = runbook.SpaceId
+            }));
+        restrictedSettings.Environments.ShouldBeEmpty();
+        command.ExpectedSnapshotId = republished.Id;
+        (await Should.ThrowAsync<RunbookValidationException>(SubmitAsync)).Code.ShouldBe("runbook.environment_not_allowed");
+        settings.Runbook.AllowedEnvironmentIds = null;
+        (await Run<IRunbookService, RunbookDto>(service => service.UpdateRunbookAsync(settings)))
+            .AllowedEnvironmentIds.ShouldBe([scopedOutEnvironmentId]);
+        settings.Runbook.AllowedEnvironmentIds = [];
+        (await Run<IRunbookService, RunbookDto>(service => service.UpdateRunbookAsync(settings)))
+            .AllowedEnvironmentIds.ShouldBeEmpty();
 
         await Run<SquidDbContext>(async db =>
         {
@@ -633,19 +665,43 @@ public class RunbookApiIntegrationTests : TestBase
             saved.Task.ServerTaskType.ShouldBe(RunbookTaskTypes.Runbook);
             saved.Task.State.ShouldBe(TaskState.Pending);
             saved.Task.JobId.ShouldBe(queuedJobId);
+            (await db.Set<RunbookRun>().CountAsync(r => r.RunbookId == runbook.Id)).ShouldBe(2);
+            (await db.Set<ServerTask>().CountAsync(t => t.ProjectId == runbook.ProjectId)).ShouldBe(2);
             (await db.Set<Deployment>().AnyAsync(d => d.ProjectId == fixture.Project.Id)).ShouldBeFalse();
             (await db.Set<Release>().AnyAsync(r => r.ProjectId == fixture.Project.Id)).ShouldBeFalse();
         });
 
-        await Run<IRunbookRunDataProvider, SquidDbContext>(async (runs, db) =>
+        await Run<IServerTaskDataProvider, SquidDbContext>(async (tasks, db) =>
         {
-            (await runs.TryClaimAsync(accepted.TaskId)).ShouldBeTrue();
-            (await runs.TryClaimAsync(accepted.TaskId)).ShouldBeFalse();
+            await tasks.TransitionStateAsync(accepted.TaskId, TaskState.Pending, TaskState.Executing);
+            await Should.ThrowAsync<ServerTaskStateTransitionException>(() =>
+                tasks.TransitionStateAsync(accepted.TaskId, TaskState.Pending, TaskState.Executing));
 
             var claimed = await db.Set<ServerTask>().SingleAsync(task => task.Id == accepted.TaskId);
             claimed.State.ShouldBe(TaskState.Executing);
             claimed.StartTime.ShouldNotBeNull();
         });
+    }
+
+    [Fact]
+    public async Task CancelRun_RequiresRunPermissionInPersistedEnvironmentAndIsIdempotent()
+    {
+        var fixture = await SeedProjectAsync();
+        var run = await SeedRunAsync(fixture.Project, TaskState.Pending);
+        await AssignPermissionsAsync(RunnerUserId, fixture.Project, run.EnvironmentId, Permission.RunbookRun);
+        await AssignPermissionsAsync(EnvironmentRestrictedRunnerUserId, fixture.Project, run.EnvironmentId + 1000, Permission.RunbookRun);
+        await AssignPermissionsAsync(ViewerUserId, fixture.Project, Permission.RunbookView, Permission.TaskCancel);
+
+        Task CancelAsync(int userId) => Run<IMediator>(mediator =>
+            mediator.SendAsync<CancelRunbookRunCommand, CancelRunbookRunResponse>(
+                new CancelRunbookRunCommand { RunId = run.Id, SpaceId = run.SpaceId }), CurrentUser(userId));
+
+        await Should.ThrowAsync<InvalidOperationException>(() => CancelAsync(ViewerUserId));
+        await Should.ThrowAsync<InvalidOperationException>(() => CancelAsync(EnvironmentRestrictedRunnerUserId));
+        await CancelAsync(RunnerUserId);
+        await CancelAsync(RunnerUserId);
+        await Run<IServerTaskDataProvider>(async tasks =>
+            (await tasks.GetServerTaskByIdNoTrackingAsync(run.ServerTaskId)).State.ShouldBe(TaskState.Cancelled));
     }
 
     [Fact]

@@ -7,4 +7,7 @@ public class UpdateRunbookModel
     public string Description { get; set; }
 
     public List<string> Tags { get; set; } = new();
+
+    // Omit to preserve the policy. An empty list permits all otherwise eligible environments.
+    public int[] AllowedEnvironmentIds { get; set; }
 }

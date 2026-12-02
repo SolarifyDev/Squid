@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Common;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Message.Commands.Deployments.Process.Step;
@@ -46,6 +47,7 @@ public class DeploymentStepService : IDeploymentStepService
     private readonly IActionChannelDataProvider _actionChannelDataProvider;
     private readonly IActionMachineRoleDataProvider _actionMachineRoleDataProvider;
     private readonly IProcessContextGuard _processContextGuard;
+    private readonly IGenericDataProvider _transactions;
 
     public DeploymentStepService(
         IMapper mapper,
@@ -57,7 +59,8 @@ public class DeploymentStepService : IDeploymentStepService
         IActionExcludedEnvironmentDataProvider actionExcludedEnvironmentDataProvider,
         IActionChannelDataProvider actionChannelDataProvider,
         IActionMachineRoleDataProvider actionMachineRoleDataProvider,
-        IProcessContextGuard processContextGuard)
+        IProcessContextGuard processContextGuard,
+        IGenericDataProvider transactions)
     {
         _mapper = mapper;
         _stepDataProvider = stepDataProvider;
@@ -69,9 +72,13 @@ public class DeploymentStepService : IDeploymentStepService
         _actionChannelDataProvider = actionChannelDataProvider;
         _actionMachineRoleDataProvider = actionMachineRoleDataProvider;
         _processContextGuard = processContextGuard;
+        _transactions = transactions;
     }
 
-    public async Task<DeploymentStepCreatedEvent> CreateDeploymentStepAsync(CreateDeploymentStepCommand command, CancellationToken cancellationToken)
+    public Task<DeploymentStepCreatedEvent> CreateDeploymentStepAsync(CreateDeploymentStepCommand command, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => CreateStepCoreAsync(command, ct), cancellationToken);
+
+    private async Task<DeploymentStepCreatedEvent> CreateStepCoreAsync(CreateDeploymentStepCommand command, CancellationToken cancellationToken)
     {
         await ResolveWriteContextAsync(
             command.ProcessId,
@@ -85,7 +92,10 @@ public class DeploymentStepService : IDeploymentStepService
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<DeploymentStepCreatedEvent> InsertDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
+    public Task<DeploymentStepCreatedEvent> InsertDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => InsertStepCoreAsync(command, stepOrder, ct), cancellationToken);
+
+    private async Task<DeploymentStepCreatedEvent> InsertStepCoreAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
     {
         await ResolveWriteContextAsync(
             command.ProcessId,
@@ -147,7 +157,10 @@ public class DeploymentStepService : IDeploymentStepService
         return new DeploymentStepCreatedEvent { Data = stepWithRelatedData };
     }
 
-    public async Task<DeploymentStepUpdatedEvent> UpdateDeploymentStepAsync(UpdateDeploymentStepCommand command, CancellationToken cancellationToken)
+    public Task<DeploymentStepUpdatedEvent> UpdateDeploymentStepAsync(UpdateDeploymentStepCommand command, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => UpdateStepCoreAsync(command, ct), cancellationToken);
+
+    private async Task<DeploymentStepUpdatedEvent> UpdateStepCoreAsync(UpdateDeploymentStepCommand command, CancellationToken cancellationToken)
     {
         var step = await _stepDataProvider.GetDeploymentStepByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
         
@@ -187,7 +200,10 @@ public class DeploymentStepService : IDeploymentStepService
         return new DeploymentStepUpdatedEvent { Data = stepWithRelatedData };
     }
 
-    public async Task<DeploymentStepDeletedEvent> DeleteDeploymentStepsAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken)
+    public Task<DeploymentStepDeletedEvent> DeleteDeploymentStepsAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => DeleteStepsCoreAsync(command, ct), cancellationToken);
+
+    private async Task<DeploymentStepDeletedEvent> DeleteStepsCoreAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken)
     {
         if (command.RunbookId.HasValue && (command.Ids == null
             || command.Ids.Count == 0
@@ -231,7 +247,14 @@ public class DeploymentStepService : IDeploymentStepService
         };
     }
 
-    public async Task<DeploymentStepsReorderedEvent> ReorderDeploymentStepsAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken)
+    public Task<DeploymentStepsReorderedEvent> ReorderDeploymentStepsAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => ReorderStepsCoreAsync(command, ct), cancellationToken);
+
+    // Publishing may read the draft at any time. All writes for one edit must become visible together.
+    private Task<T> SaveDraftEditAsync<T>(int? runbookId, Func<CancellationToken, Task<T>> edit, CancellationToken ct) =>
+        runbookId.HasValue ? _transactions.ExecuteInTransactionAsync(edit, ct) : edit(ct);
+
+    private async Task<DeploymentStepsReorderedEvent> ReorderStepsCoreAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken)
     {
         await ResolveWriteContextAsync(
             command.ProcessId,

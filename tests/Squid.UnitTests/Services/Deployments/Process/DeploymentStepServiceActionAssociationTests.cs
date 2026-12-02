@@ -279,7 +279,8 @@ public class DeploymentStepServiceActionAssociationTests
             actionExEnvProvider.Object,
             actionChannelProvider.Object,
             actionMachineRoleProvider.Object,
-            processContextGuard.Object);
+            processContextGuard.Object,
+            Mock.Of<Squid.Core.Services.Common.IGenericDataProvider>());
         var mocks = new MockProviders(stepProvider, stepPropertyProvider, actionProvider, actionPropertyProvider, actionEnvProvider, actionExEnvProvider, actionChannelProvider, actionMachineRoleProvider);
 
         return (service, mocks, processContextGuard);

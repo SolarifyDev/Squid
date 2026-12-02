@@ -18,6 +18,8 @@ public class RunbookRun : IEntity<int>, IAuditable
 
     public int InitiatedBy { get; set; }
 
+    public Guid? IdempotencyKey { get; set; }
+
     public ServerTask Task { get; set; }
 
     public DateTimeOffset CreatedDate { get; set; }

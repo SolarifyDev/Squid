@@ -4,12 +4,15 @@ using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 
 namespace Squid.Core.Services.Deployments.ServerTask;
 
 public interface IServerTaskControlService : IScopedDependency
 {
     Task CancelTaskAsync(int serverTaskId, CancellationToken ct = default);
+    Task CancelRunbookTaskAsync(int serverTaskId, CancellationToken ct = default);
     Task ForceCancelStuckTaskAsync(int serverTaskId, CancellationToken ct = default);
     Task ResumeTaskAsync(int serverTaskId, CancellationToken ct = default);
     Task TryAutoResumeAsync(int serverTaskId, CancellationToken ct = default);
@@ -25,6 +28,42 @@ public class ServerTaskControlService(
     IInFlightScriptCanceller inFlightScriptCanceller = null) : IServerTaskControlService
 {
     internal static readonly TimeSpan ForceCancelStuckGracePeriod = TimeSpan.FromSeconds(60);
+
+    // The Runbook command resolves ownership and authorizes against the persisted run before calling here.
+    public async Task CancelRunbookTaskAsync(int serverTaskId, CancellationToken ct = default)
+    {
+        while (true)
+        {
+            var task = await serverTaskDataProvider.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
+            if (task == null || task.ServerTaskType != RunbookTaskTypes.Runbook)
+                throw new ServerTaskNotFoundException(serverTaskId);
+
+            if (task.State is TaskState.Cancelling or TaskState.Cancelled) return;
+
+            try
+            {
+                switch (task.State)
+                {
+                    case TaskState.Pending:
+                        await CancelPendingTaskAsync(task, ct).ConfigureAwait(false);
+                        return;
+                    case TaskState.Executing:
+                        if (task.LeaseOwner == null)
+                            throw new RunbookConflictException("runbook.legacy_execution",
+                                "This Runbook was started by an older worker and cannot be cancelled safely through Squid.");
+                        await CancelExecutingTaskAsync(task, ct).ConfigureAwait(false);
+                        return;
+                }
+            }
+            catch (ServerTaskStateTransitionException ex) when (ex.FromState != task.State)
+            {
+                // Claim, completion and another cancel can win between the read and CAS.
+                continue;
+            }
+
+            throw new ServerTaskStateTransitionException(task.State, TaskState.Cancelled);
+        }
+    }
 
     public async Task CancelTaskAsync(int serverTaskId, CancellationToken ct = default)
     {

@@ -16,6 +16,7 @@ public class RunbookPermissionDeclarationTests
     [InlineData(typeof(PublishRunbookCommand), Permission.RunbookPublish)]
     [InlineData(typeof(GetRunbookEligibleEnvironmentsRequest), Permission.RunbookRun)]
     [InlineData(typeof(RunRunbookCommand), Permission.RunbookRun)]
+    [InlineData(typeof(CancelRunbookRunCommand), Permission.RunbookRun)]
     [InlineData(typeof(GetRunbookRequest), Permission.RunbookView)]
     [InlineData(typeof(GetRunbooksRequest), Permission.RunbookView)]
     public void RunbookMessages_RequireContextSpecificPermission(Type messageType, Permission permission)
