@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Enums;
@@ -12,10 +13,8 @@ using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 namespace Squid.IntegrationTests.Services.Deployments.ServerTasks;
 
 /// <summary>
-/// The task list queries against real Postgres: the legacy paging query's SQL, captured from the unmodified data provider on main and
-/// pinned here with and without a role-scope frame, so a canonical list built beside it can never change what the legacy list sends; and the
-/// canonical page built beside it: paging, count, most-recently-queued-first ordering with an id tie-breaker, the project and state filters
-/// and role scope.
+/// The project task list queries against real Postgres: the legacy SQL from main plus the Runbook exclusion, pinned with and without role
+/// scopes, and canonical paging, count, ordering with an id tie-breaker, project and state filters, and role scopes.
 /// </summary>
 public class ServerTaskDataProviderListTests : TestBase
 {
@@ -30,11 +29,11 @@ public class ServerTaskDataProviderListTests : TestBase
             """
             SELECT count(*)::int
             FROM server_task AS s
-            WHERE s.project_id = @__projectId_0 AND s.state = @__state_1
+            WHERE s.project_id = @__projectId_0 AND (s.server_task_type <> 'Runbook' OR s.server_task_type IS NULL) AND s.state = @__state_1
             ---
             SELECT s.id, s.batch_id, s.business_process_state, s.completed_time, s.concurrency_tag, s.created_by, s.created_date, s.data_version, s.description, s.duration_seconds, s.environment_id, s.error_message, s.has_pending_interruptions, s.has_warnings_or_errors, s.json, s.job_id, s.last_modified_by, s.last_modified_date, s.lease_owner, s.lease_renewed_at, s.name, s.parent_server_task_id, s.priority_time, s.project_id, s.queue_time, s.server_node_id, s.server_task_type, s.space_id, s.start_time, s.state, s.state_order, s.weight
             FROM server_task AS s
-            WHERE s.project_id = @__projectId_0 AND s.state = @__state_1
+            WHERE s.project_id = @__projectId_0 AND (s.server_task_type <> 'Runbook' OR s.server_task_type IS NULL) AND s.state = @__state_1
             ORDER BY s.queue_time DESC
             LIMIT @__p_3 OFFSET @__p_2
             """
@@ -50,11 +49,11 @@ public class ServerTaskDataProviderListTests : TestBase
             ---
             SELECT count(*)::int
             FROM server_task AS s
-            WHERE s.project_id = @__projectId_0 AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = 101)
+            WHERE s.project_id = @__projectId_0 AND (s.server_task_type <> 'Runbook' OR s.server_task_type IS NULL) AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = 101)
             ---
             SELECT s.id, s.batch_id, s.business_process_state, s.completed_time, s.concurrency_tag, s.created_by, s.created_date, s.data_version, s.description, s.duration_seconds, s.environment_id, s.error_message, s.has_pending_interruptions, s.has_warnings_or_errors, s.json, s.job_id, s.last_modified_by, s.last_modified_date, s.lease_owner, s.lease_renewed_at, s.name, s.parent_server_task_id, s.priority_time, s.project_id, s.queue_time, s.server_node_id, s.server_task_type, s.space_id, s.start_time, s.state, s.state_order, s.weight
             FROM server_task AS s
-            WHERE s.project_id = @__projectId_0 AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = 101)
+            WHERE s.project_id = @__projectId_0 AND (s.server_task_type <> 'Runbook' OR s.server_task_type IS NULL) AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = 101)
             ORDER BY s.queue_time DESC
             LIMIT @__p_3 OFFSET @__p_2
             """
@@ -63,7 +62,7 @@ public class ServerTaskDataProviderListTests : TestBase
 
     [Theory]
     [MemberData(nameof(LegacySql))]
-    public async Task LegacyPagingQuery_SendsExactlyTheSqlMainSent(bool scoped, string expected)
+    public async Task LegacyPagingQuery_PreservesMainSqlWithTheRunbookExclusion(bool scoped, string expected)
     {
         var capture = new SqlCapture();
         var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
@@ -81,6 +80,7 @@ public class ServerTaskDataProviderListTests : TestBase
     public async Task Page_IsMostRecentlyQueuedFirstWithAnIdTieBreaker_AndCountsEveryMatch(int skip, int take, int[] expectedOrdinals)
     {
         var ids = await SeedTasksAsync(projectId: 7, state: "Success", count: 4);
+        await SeedTasksAsync(projectId: 7, state: "Success", count: 1, taskType: RunbookTaskTypes.Runbook);
 
         var page = await PageAsync(new ListServerTasksRequest { ProjectId = 7, Skip = skip, Take = take });
 
@@ -122,10 +122,10 @@ public class ServerTaskDataProviderListTests : TestBase
     private Task<PagedResult<ServerTaskEntity>> PageAsync(ListServerTasksRequest request) => Run<IServerTaskDataProvider, PagedResult<ServerTaskEntity>>(provider => provider.GetServerTaskPageAsync(request));
 
     // Every task gets the same queue time, so the order is decided by the id tie-breaker alone.
-    private async Task<List<int>> SeedTasksAsync(int projectId, string state, int count)
+    private async Task<List<int>> SeedTasksAsync(int projectId, string state, int count, string taskType = "Deploy")
     {
         var queueTime = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        var tasks = Enumerable.Range(1, count).Select(i => new ServerTaskEntity { Name = $"task-{projectId}-{state}-{i}", Description = string.Empty, State = state, QueueTime = queueTime, ProjectId = projectId, ServerTaskType = "Deploy", BusinessProcessState = "Queued", ConcurrencyTag = string.Empty, ErrorMessage = string.Empty, JSON = "{}", SpaceId = 1 }).ToList();
+        var tasks = Enumerable.Range(1, count).Select(i => new ServerTaskEntity { Name = $"task-{projectId}-{state}-{i}", Description = string.Empty, State = state, QueueTime = queueTime, ProjectId = projectId, ServerTaskType = taskType, BusinessProcessState = "Queued", ConcurrencyTag = string.Empty, ErrorMessage = string.Empty, JSON = "{}", SpaceId = 1 }).ToList();
 
         await Run<IServerTaskDataProvider>(async provider =>
         {

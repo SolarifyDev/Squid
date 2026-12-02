@@ -1,6 +1,9 @@
 using System.Collections.Generic;
 using Squid.Core.Services.Deployments.ActivityLog;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
+using Squid.Core.Settings.ServerTask;
 using ActivityLogEntity = Squid.Core.Persistence.Entities.Deployments.ActivityLog;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 using ServerTaskLogEntity = Squid.Core.Persistence.Entities.Deployments.ServerTaskLog;
@@ -20,7 +23,9 @@ public class ServerTaskServiceReadTests
 
     public ServerTaskServiceReadTests()
     {
-        _sut = new ServerTaskService(_dataProvider.Object, _activityLogs.Object, _logs.Object, Mock.Of<Squid.Core.Services.Deployments.ServerTask.Lease.IServerTaskLeaseDataProvider>(), new Squid.Core.Settings.ServerTask.ServerTaskSetting());
+        _sut = new ServerTaskService(_dataProvider.Object, _activityLogs.Object, _logs.Object,
+            Mock.Of<IServerTaskLeaseDataProvider>(), new ServerTaskSetting(),
+            Mock.Of<IRunbookTaskAccessGuard>());
     }
 
     [Theory]

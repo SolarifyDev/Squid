@@ -54,6 +54,21 @@ public class AuditDocumentRegistryTests
     }
 
     [Fact]
+    public void Runbook_MapsToRunbookDocumentWithProjectFeedKey()
+    {
+        _registry.TryDescribe(
+            new Runbook { Id = 11, ProjectId = 5, SpaceId = 2, Name = "Payment Recovery" },
+            out var type,
+            out var keys).ShouldBeTrue();
+
+        type.ShouldBe("Runbook");
+        keys.SpaceId.ShouldBe(2);
+        keys.ProjectId.ShouldBe(5);
+        keys.DocumentId.ShouldBe(11);
+        keys.Name.ShouldBe("Payment Recovery");
+    }
+
+    [Fact]
     public void UnregisteredEntity_IsNotAudited()
     {
         // The registry is a deliberate allowlist of user-facing documents — being IAuditable
@@ -73,7 +88,8 @@ public class AuditDocumentRegistryTests
     private static readonly object[] EveryDocument =
     {
         new Project { Id = 101 }, new Release { Id = 102 }, new Environment { Id = 103 }, new Machine { Id = 104 }, new DeploymentAccount { Id = 105 },
-        new Channel { Id = 106 }, new VariableSet { Id = 107 }, new ProjectGroup { Id = 108 }, new ExternalFeed { Id = 109 }, new Certificate { Id = 110 }, new PackageStore { Id = 111 }
+        new Channel { Id = 106 }, new VariableSet { Id = 107 }, new ProjectGroup { Id = 108 }, new ExternalFeed { Id = 109 }, new Certificate { Id = 110 }, new PackageStore { Id = 111 },
+        new Runbook { Id = 112 }
     };
 
     [Fact]
@@ -91,7 +107,7 @@ public class AuditDocumentRegistryTests
         AuditDocumentRegistry.RegisteredDocumentTypes.ShouldBe(new[]
         {
             "Project", "Release", "Environment", "Machine", "DeploymentAccount",
-            "Channel", "VariableSet", "ProjectGroup", "ExternalFeed", "Certificate", "PackageStore"
+            "Channel", "VariableSet", "ProjectGroup", "ExternalFeed", "Certificate", "PackageStore", "Runbook"
         }, ignoreOrder: true);
     }
 }

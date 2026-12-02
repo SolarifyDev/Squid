@@ -10,6 +10,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Machines.Exceptions;
@@ -31,6 +32,10 @@ public class GlobalExceptionFilter : IExceptionFilter
         var statusCode = context.Exception switch
         {
             ValidationException => HttpStatusCode.BadRequest,
+            RunbookNameConflictException => HttpStatusCode.Conflict,
+            RunbookConflictException => HttpStatusCode.Conflict,
+            RunbookValidationException => HttpStatusCode.BadRequest,
+            RunbookEntityNotFoundException => HttpStatusCode.NotFound,
             UnauthorizedAccessException => HttpStatusCode.Unauthorized,
             PermissionDeniedException => HttpStatusCode.Forbidden,
             ResourceNotFoundException => HttpStatusCode.NotFound,
@@ -47,6 +52,7 @@ public class GlobalExceptionFilter : IExceptionFilter
             OctopusImportSessionConcurrencyException => HttpStatusCode.Conflict,
             OctopusImportSessionExpiredException => HttpStatusCode.Conflict,
             ImportedServerTaskReadOnlyException => HttpStatusCode.Conflict,
+            RunbookTaskOperationNotSupportedException => HttpStatusCode.Conflict,
             VariableSetVersionConflictException => HttpStatusCode.Conflict,
             OctopusRestException => HttpStatusCode.BadRequest,
             OctopusImportSessionNotServerSourceException => HttpStatusCode.BadRequest,
@@ -111,12 +117,13 @@ public class GlobalExceptionFilter : IExceptionFilter
             ? $"{context.Exception.Message} → {context.Exception.InnerException.Message}"
             : context.Exception.Message;
 
-        var response = new SquidResponse
-        {
-            Code = statusCode,
-            Msg = message,
-            ErrorKind = OctopusImportErrorKinds.Of(context.Exception)
-        };
+        SquidResponse response = context.Exception is RunbookValidationException runbookValidation
+            ? new RunbookValidationResponse { ValidationCode = runbookValidation.Code, ValidationField = runbookValidation.Field }
+            : new SquidResponse();
+
+        response.Code = statusCode;
+        response.Msg = message;
+        response.ErrorKind = OctopusImportErrorKinds.Of(context.Exception);
 
         // PR 2 (1.7.0): when the failure is a permission denial, enrich the
         // response with the missing permission name + the built-in roles that

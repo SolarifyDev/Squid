@@ -231,10 +231,17 @@ public class DeploymentCompletionHandlerTerminalRetryTests
         }
 
         public async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
+            => await ExecuteInTransactionAsync(action, _ => Task.CompletedTask, cancellationToken);
+
+        public async Task<T> ExecuteInTransactionAsync<T>(
+            Func<CancellationToken, Task<T>> action,
+            Func<CancellationToken, Task> beforeSave,
+            CancellationToken cancellationToken = default)
         {
             Calls++;
 
             var result = await action(cancellationToken);
+            await beforeSave(cancellationToken);
 
             Fail();
 

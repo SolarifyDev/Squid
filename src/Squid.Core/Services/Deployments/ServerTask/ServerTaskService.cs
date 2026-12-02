@@ -1,4 +1,5 @@
 using Squid.Core.Services.Deployments.ActivityLog;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
@@ -75,19 +76,22 @@ public partial class ServerTaskService : IServerTaskService
     private readonly IServerTaskLogDataProvider _serverTaskLogDataProvider;
     private readonly IServerTaskLeaseDataProvider _serverTaskLeaseDataProvider;
     private readonly TimeSpan _leaseStale;
+    private readonly IRunbookTaskAccessGuard _runbookTaskAccessGuard;
 
     public ServerTaskService(
         IServerTaskDataProvider serverTaskDataProvider,
         IActivityLogDataProvider activityLogDataProvider,
         IServerTaskLogDataProvider serverTaskLogDataProvider,
         IServerTaskLeaseDataProvider serverTaskLeaseDataProvider,
-        ServerTaskSetting serverTaskSetting)
+        ServerTaskSetting serverTaskSetting,
+        IRunbookTaskAccessGuard runbookTaskAccessGuard)
     {
         _leaseStale = ServerTaskLeaseOptions.From(serverTaskSetting).Stale;
         _serverTaskLeaseDataProvider = serverTaskLeaseDataProvider;
         _serverTaskDataProvider = serverTaskDataProvider;
         _activityLogDataProvider = activityLogDataProvider;
         _serverTaskLogDataProvider = serverTaskLogDataProvider;
+        _runbookTaskAccessGuard = runbookTaskAccessGuard;
     }
 
     private static int NormalizePageSize(int? take)

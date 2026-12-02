@@ -7,6 +7,13 @@ public class RequiresPermissionAttribute(Permission permission) : Attribute
 {
     public Permission Permission { get; } = permission;
 
+    /// <summary>The permission used by a shared process message when it carries an explicit Runbook context.</summary>
+    public Permission InRunbookContext { get; set; } = permission;
+
+    public Permission ForMessage(object message) => message is Contracts.IRunbookProcessScoped { RunbookId: not null }
+        ? InRunbookContext
+        : Permission;
+
     /// <summary>
     /// When true on an <see cref="Contracts.IUserScoped"/> message, a caller acting on their own resources needs no permission; acting on
     /// another user's needs <see cref="Permission"/>. On any other message the permission is always required.
