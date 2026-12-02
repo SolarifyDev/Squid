@@ -69,6 +69,8 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
 
         if (copy.Selectors.All(IsBodyless)) BindBodyFromQuery(copy);
 
+        AllowEmptyBody(copy);
+
         EnsureRouteParametersBind(controller, copy);
 
         return copy;
@@ -141,6 +143,12 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
     private static void BindBodyFromQuery(ActionModel action)
     {
         foreach (var parameter in action.Parameters.Where(p => p.BindingInfo?.BindingSource == BindingSource.Body)) parameter.BindingInfo.BindingSource = BindingSource.Query;
+    }
+
+    // A canonical request may carry all its inputs in the route; the merge filter then creates the body message empty.
+    private static void AllowEmptyBody(ActionModel action)
+    {
+        foreach (var parameter in action.Parameters.Where(p => p.BindingInfo?.BindingSource == BindingSource.Body)) parameter.BindingInfo.EmptyBodyBehavior = EmptyBodyBehavior.Allow;
     }
 
     private static void EnsureRouteParametersBind(ControllerModel controller, ActionModel action)

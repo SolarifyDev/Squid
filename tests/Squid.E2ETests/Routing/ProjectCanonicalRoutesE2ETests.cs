@@ -210,6 +210,22 @@ public class ProjectCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Pr
     }
 
     [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task CanonicalRoute_AcceptsARequestWithoutABody_TheMessageStartsEmpty(Credential credential)
+    {
+        var id = await CreateAsync("no-body");
+
+        var reset = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Put, $"{Base}/{id}/deployment-settings");
+        var create = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Post, Base);
+
+        reset.Status.ShouldBe(HttpStatusCode.OK, reset.Raw);
+        reset.Data!["transientDeploymentTargets"]!["unavailableDeploymentTargets"]!.GetValue<string>().ShouldBe("FailDeployment");
+        create.Status.ShouldBe(HttpStatusCode.BadRequest, create.Raw);
+        create.Body!["fieldErrors"]!.AsArray().Select(e => e!["field"]!.GetValue<string>()).ShouldContain("Project", customMessage: "the empty message reached the pipeline's validation, not a model-binding rejection");
+    }
+
+    [Theory]
     [InlineData("POST", "/api/projects/create", "</api/v2/projects>")]
     [InlineData("POST", "/api/projects/update", "</api/v2/projects>")]
     [InlineData("POST", "/api/projects/delete", "</api/v2/projects>")]

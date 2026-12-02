@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.ActionConstraints;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Squid.Api.Routing;
@@ -133,6 +134,18 @@ public class CanonicalRouteConventionTests
         var action = Single(Build(true, typeof(ThingsController)), method, template);
 
         Metadata<CanonicalRouteMetadata>(action)?.CreatedAtTemplate.ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("POST", "api/v2/widgets", EmptyBodyBehavior.Allow)]            // canonical copy: inputs may all come from the route
+    [InlineData("PUT", "api/v2/widgets/{id:int}", EmptyBodyBehavior.Allow)]
+    [InlineData("POST", "api/widgets/create", EmptyBodyBehavior.Default)]      // legacy action keeps its binding exactly
+    [InlineData("POST", "api/widgets/update", EmptyBodyBehavior.Default)]
+    public void CanonicalCopy_AllowsAnEmptyBody_TheLegacyActionDoesNot(string method, string template, EmptyBodyBehavior expected)
+    {
+        var action = Single(Build(true, typeof(WidgetsController)), method, template);
+
+        action.Parameters.Single(p => p.BindingInfo?.BindingSource?.Id == "Body").BindingInfo!.EmptyBodyBehavior.ShouldBe(expected);
     }
 
     [Theory]
