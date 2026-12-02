@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Security;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Certificates;
 
@@ -13,6 +14,8 @@ public interface ICertificateDataProvider : IScopedDependency
     Task DeleteCertificatesAsync(List<Persistence.Entities.Deployments.Certificate> certificates, bool forceSave = true, CancellationToken cancellationToken = default);
 
     Task<(int count, List<Persistence.Entities.Deployments.Certificate>)> GetCertificatePagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default);
+
+    Task<PagedResult<Persistence.Entities.Deployments.Certificate>> GetCertificatePageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default);
 
     Task<List<Persistence.Entities.Deployments.Certificate>> GetCertificatesByIdsAsync(List<int> ids, CancellationToken cancellationToken);
 
@@ -74,10 +77,7 @@ public class CertificateDataProvider(IUnitOfWork unitOfWork, IRepository reposit
 
     public async Task<(int count, List<Persistence.Entities.Deployments.Certificate>)> GetCertificatePagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {
-        var query = repository.Query<Persistence.Entities.Deployments.Certificate>();
-
-        if (spaceId.HasValue)
-            query = query.Where(c => c.SpaceId == spaceId.Value);
+        var query = BuildListQuery(spaceId);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -87,6 +87,27 @@ public class CertificateDataProvider(IUnitOfWork unitOfWork, IRepository reposit
         var certificates = await query.ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return (count, await DecryptSecretsAsync(certificates).ConfigureAwait(false));
+    }
+
+    public async Task<PagedResult<Persistence.Entities.Deployments.Certificate>> GetCertificatePageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var query = BuildListQuery(spaceId);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var certificates = await query.OrderBy(c => c.Name).ThenBy(c => c.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<Persistence.Entities.Deployments.Certificate> { Items = await DecryptSecretsAsync(certificates).ConfigureAwait(false), TotalCount = totalCount };
+    }
+
+    // The space filter every certificate list shares; each list adds only its own ordering and paging.
+    private IQueryable<Persistence.Entities.Deployments.Certificate> BuildListQuery(int? spaceId)
+    {
+        var query = repository.Query<Persistence.Entities.Deployments.Certificate>();
+
+        if (spaceId.HasValue)
+            query = query.Where(c => c.SpaceId == spaceId.Value);
+
+        return query;
     }
 
     public async Task<List<Persistence.Entities.Deployments.Certificate>> GetCertificatesByIdsAsync(List<int> ids, CancellationToken cancellationToken)

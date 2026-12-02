@@ -9,6 +9,7 @@ public class DeleteMachinesCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
     [ResourceScope(ResourceKind.Machine)]
+    [FromRouteValue("id")]
     public List<int> Ids { get; set; }
 }
 
@@ -16,7 +17,7 @@ public class DeleteMachinesResponse : SquidResponse<DeleteMachinesResponseData>
 {
 }
 
-public class DeleteMachinesResponseData
+public class DeleteMachinesResponseData : IReportsFailedIds
 {
     public List<int> FailIds { get; set; }
 }

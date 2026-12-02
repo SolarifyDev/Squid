@@ -3,6 +3,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Filtering;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Machines;
 
@@ -45,6 +46,12 @@ public interface IMachineDataProvider : IScopedDependency
     /// passing null any more.
     /// </summary>
     Task<(int count, List<Machine>)> GetMachinesAllSpacesPagingAsync(int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default);
+
+    /// <summary>One page of ONE space's machines, in list order (name, then id), with the space's total count.</summary>
+    Task<PagedResult<Machine>> GetMachinesInSpacePageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default);
+
+    /// <summary>Every machine of ONE space in list order (name, then id), for a caller whose scope must be applied before paging.</summary>
+    Task<List<Machine>> GetMachinesInSpaceInListOrderAsync(int spaceId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Every machine across ALL spaces, least recently health-checked first: never-checked machines, then by <c>HealthLastChecked</c>, then by id.
@@ -102,9 +109,29 @@ public class MachineDataProvider(IUnitOfWork unitOfWork, IRepository repository)
 
     public async Task<(int count, List<Machine>)> GetMachinesInSpacePagingAsync(int spaceId, int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {
-        var query = repository.Query<Machine>().Where(m => m.SpaceId == spaceId);
+        var query = InSpace(spaceId);
         return await PageAsync(query, pageIndex, pageSize, cancellationToken).ConfigureAwait(false);
     }
+
+    public async Task<PagedResult<Machine>> GetMachinesInSpacePageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var query = InSpace(spaceId);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await InListOrder(query).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<Machine> { Items = items, TotalCount = totalCount };
+    }
+
+    public async Task<List<Machine>> GetMachinesInSpaceInListOrderAsync(int spaceId, CancellationToken cancellationToken = default)
+    {
+        return await InListOrder(InSpace(spaceId)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // The one space filter every per-space machine list shares; each list adds only its own ordering and paging.
+    private IQueryable<Machine> InSpace(int spaceId) => repository.Query<Machine>().Where(m => m.SpaceId == spaceId);
+
+    private static IQueryable<Machine> InListOrder(IQueryable<Machine> query) => query.OrderBy(m => m.Name).ThenBy(m => m.Id);
 
     public async Task<(int count, List<Machine>)> GetMachinesAllSpacesPagingAsync(int? pageIndex = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {

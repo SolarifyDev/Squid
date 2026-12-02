@@ -48,6 +48,16 @@ public class TestDeploymentAccountResponse : SquidResponse<ConnectionTestResult>
 {
 }
 
+// One response type per command, each the shared envelope with no members of its own: the JSON is the same, and every action's 200 type
+// names the one message that produces it.
+public class TestUnsavedDeploymentAccountResponse : TestDeploymentAccountResponse
+{
+}
+
+public class TestSavedDeploymentAccountResponse : TestDeploymentAccountResponse
+{
+}
+
 public class TestDeploymentAccountTargetsResponse : SquidResponse<List<TargetConnectionTestResult>>
 {
 }
