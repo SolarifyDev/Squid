@@ -126,7 +126,7 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
         var unresolved = RoutePatternFactory.Parse(template).Parameters.FirstOrDefault(p => CreatedRule.PathTo(dataType, p.Name) == null);
 
         if (unresolved != null)
-            throw new InvalidOperationException($"CreatedAt on {controller.ControllerName}.{action.ActionName}: route parameter '{unresolved.Name}' of {template} is neither a property of {dataType.Name} nor of the one object it wraps");
+            throw new InvalidOperationException($"CreatedAt on {controller.ControllerName}.{action.ActionName}: route parameter '{unresolved.Name}' of {template} is neither a property of {dataType.Name} nor of exactly one object it wraps (up to {CreatedRule.MaxWrapDepth} deep)");
     }
 
     private static Type Typed200Response(ActionModel action) => action.Attributes.OfType<ProducesResponseTypeAttribute>().FirstOrDefault(p => p.StatusCode == StatusCodes.Status200OK)?.Type;

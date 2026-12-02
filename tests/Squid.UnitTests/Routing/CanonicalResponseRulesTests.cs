@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -96,6 +97,7 @@ public class CanonicalResponseRulesTests
         nameof(DeploymentEntityNotFoundException) => new DeploymentEntityNotFoundException("Project", 1),
         nameof(EnvironmentNotFoundException) => new EnvironmentNotFoundException(1),
         nameof(PackageStoreNameConflictException) => new PackageStoreNameConflictException("x"),
+        nameof(UnmappedConflict) => new UnmappedConflict(),
         nameof(OctopusImportSessionStateTransitionException) => new OctopusImportSessionStateTransitionException(OctopusImportSessionState.Uploaded, OctopusImportSessionState.Uploaded),
         _ => new InvalidOperationException("x")
     };
@@ -111,13 +113,84 @@ public class CanonicalResponseRulesTests
     }
 
     [Theory]
-    [InlineData(typeof(Created), "id", true)]
-    [InlineData(typeof(Wrapped), "id", true)]
-    [InlineData(typeof(Created), "slug", false)]
-    [InlineData(typeof(Bulk), "id", false)]
-    public void PathTo_ResolvesOnlyADirectOrSinglyWrappedProperty(Type dataType, string parameter, bool resolves)
+    [InlineData(typeof(Created), "id", "Id")]
+    [InlineData(typeof(Wrapped), "id", "Environment.Id")]
+    [InlineData(typeof(TwoDeep), "id", "LifecyclePhase.Lifecycle.Id")]              // e.g. { lifecyclePhase: { lifecycle: { id } } }
+    [InlineData(typeof(ThreeDeep), "id", "Outer.LifecyclePhase.Lifecycle.Id")]      // the deepest wrap allowed
+    [InlineData(typeof(FourDeep), "id", null)]                                     // past MaxWrapDepth
+    [InlineData(typeof(Ambiguous), "id", null)]                                    // two objects at the shallowest level carry it
+    [InlineData(typeof(ShallowWins), "id", "Id")]                                  // a direct property beats a wrapped one
+    [InlineData(typeof(Created), "slug", null)]
+    [InlineData(typeof(Bulk), "id", null)]                                         // collections are never searched
+    public void PathTo_SearchesWrappedObjectsBreadthFirst_AndNeedsExactlyOneMatch(Type dataType, string parameter, string expectedPath)
     {
-        (CreatedRule.PathTo(dataType, parameter) != null).ShouldBe(resolves);
+        CreatedRule.PathTo(dataType, parameter)?.Select(p => p.Name).Aggregate((a, b) => $"{a}.{b}").ShouldBe(expectedPath);
+
+        (CreatedRule.PathTo(dataType, parameter) == null).ShouldBe(expectedPath == null);
+    }
+
+    [Fact]
+    public void Location_ReadsATwoDeepId()
+    {
+        CreatedRule.Location(ProjectTemplate, new TwoDeep { LifecyclePhase = new Wrapped2 { Lifecycle = new Created { Id = 9 } } }).ShouldBe("/api/v2/projects/9");
+    }
+
+    [Theory]
+    [InlineData(true, typeof(DeploymentEntityNotFoundException), HttpStatusCode.NotFound)]
+    [InlineData(true, typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict)]
+    [InlineData(true, typeof(UnmappedConflict), HttpStatusCode.Conflict)]                                // marked, in no mapping table entry
+    [InlineData(false, typeof(UnmappedConflict), HttpStatusCode.InternalServerError)]
+    [InlineData(true, typeof(InvalidOperationException), HttpStatusCode.InternalServerError)]
+    [InlineData(false, typeof(DeploymentEntityNotFoundException), HttpStatusCode.InternalServerError)]   // legacy: the table's mapping (none → 500)
+    [InlineData(false, typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict)]              // legacy: the table's mapping (409)
+    [InlineData(false, typeof(EnvironmentNotFoundException), HttpStatusCode.InternalServerError)]
+    public void GlobalExceptionFilter_AppliesTheMarkerRules_OnlyOnCanonicalRoutes(bool canonical, Type exceptionType, HttpStatusCode expected)
+    {
+        var httpContext = new DefaultHttpContext();
+
+        httpContext.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(canonical ? [new CanonicalRouteMetadata("X_Y")] : []), "test"));
+
+        var context = new ExceptionContext(new ActionContext(httpContext, new RouteData(), new ActionDescriptor()), []) { Exception = ExceptionOf(exceptionType) };
+
+        new Squid.Api.Filters.GlobalExceptionFilter().OnException(context);
+
+        ((SquidResponse)((ObjectResult)context.Result).Value).Code.ShouldBe(expected);
+    }
+
+    public sealed class UnmappedConflict() : InvalidOperationException("taken"), Squid.Core.Services.Common.Exceptions.IResourceConflictException;
+
+    public sealed class Wrapped2
+    {
+        public Created Lifecycle { get; set; }
+    }
+
+    public sealed class TwoDeep
+    {
+        public Wrapped2 LifecyclePhase { get; set; }
+    }
+
+    public sealed class ThreeDeep
+    {
+        public TwoDeep Outer { get; set; }
+    }
+
+    public sealed class FourDeep
+    {
+        public ThreeDeep Outer { get; set; }
+    }
+
+    public sealed class Ambiguous
+    {
+        public Created First { get; set; }
+
+        public Created Second { get; set; }
+    }
+
+    public sealed class ShallowWins
+    {
+        public int Id { get; set; }
+
+        public Created Inner { get; set; }
     }
 
     private static SquidResponse Envelope(Outcome outcome) => outcome switch

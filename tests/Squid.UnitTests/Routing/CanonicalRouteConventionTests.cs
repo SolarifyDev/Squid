@@ -114,7 +114,7 @@ public class CanonicalRouteConventionTests
     [InlineData(typeof(BadDateController), "needs DeprecatedSince as yyyy-MM-dd")]
     [InlineData(typeof(CreatedAtOnPutController), "belongs on a POST route, not PUT")]
     [InlineData(typeof(CreatedAtUnknownController), "names no action of CreatedAtUnknown with a canonical GET route")]
-    [InlineData(typeof(CreatedAtUnresolvedController), "route parameter 'id' of api/v2/unresolved/{id:int} is neither a property of ThingWithoutId nor of the one object it wraps")]
+    [InlineData(typeof(CreatedAtUnresolvedController), "route parameter 'id' of api/v2/unresolved/{id:int} is neither a property of ThingWithoutId nor of exactly one object it wraps (up to 3 deep)")]
     [InlineData(typeof(CreatedAtUntypedController), "needs a typed 200 response")]
     [InlineData(typeof(NotFoundWhenNullOnDeleteController), "NotFoundWhenNull on NotFoundWhenNullOnDelete.Delete belongs on a GET route, not DELETE")]
     public void Misconfiguration_FailsAtStartup(Type controller, string expectedMessage)
