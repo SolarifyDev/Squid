@@ -45,16 +45,10 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         "LifeCycleController",
         "MachineController",
         "MachinePolicyController",
-        "OctopusImportController",
-        "PermissionController",
         "ReleaseController",
         "ServerConfigurationController",
         "ServerTaskController",
         "SetupStatusController",
-        "SpaceController",
-        "SystemController",
-        "TeamController",
-        "UserRoleController",
         "VariableSetController",
     ];
 
