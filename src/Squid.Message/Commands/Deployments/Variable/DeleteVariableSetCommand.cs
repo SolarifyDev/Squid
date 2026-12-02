@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.Variable;
 public class DeleteVariableSetCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.VariableSet)]
     public int Id { get; set; }
 }
 

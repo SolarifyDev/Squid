@@ -5,6 +5,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Spaces;
 
 [RequiresPermission(Permission.SpaceDelete)]
+[SpaceLevelResource("system-level administration outside any project or environment")]
 public class DeleteSpaceCommand : ICommand
 {
     public int Id { get; set; }

@@ -17,7 +17,7 @@ public class AuthorizationServiceTests
 
     public AuthorizationServiceTests()
     {
-        _sut = new AuthorizationService(_teamDataProvider.Object, _scopedUserRoleDataProvider.Object, _userRoleDataProvider.Object);
+        _sut = new AuthorizationService(_teamDataProvider.Object, _scopedUserRoleDataProvider.ServeRolesWithScopes().Object, _userRoleDataProvider.Object);
     }
 
     // ========== CheckPermissionAsync ==========

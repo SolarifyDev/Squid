@@ -16,6 +16,7 @@ public class TestKubernetesApiConnectionCommand : ICommand, ISpaceScoped, IKuber
 {
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
+    [ResourceScope(ResourceKind.Environment)]
     public List<int> EnvironmentIds { get; set; }
 
     public string ClusterUrl { get; set; }
@@ -38,7 +39,9 @@ public record TestMachineConnectionDraftCommand : ICommand, ISpaceScoped, IKuber
 {
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
+    [ResourceScope(ResourceKind.Machine)]
     public int MachineId { get; set; }
+    [ResourceScope(ResourceKind.Environment)]
     public List<int> EnvironmentIds { get; set; }
 
     public string ClusterUrl { get; set; }
@@ -56,6 +59,7 @@ public record TestMachineConnectionDraftCommand : ICommand, ISpaceScoped, IKuber
 public class TestMachineConnectionCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.Machine)]
     public int MachineId { get; set; }
 }
 

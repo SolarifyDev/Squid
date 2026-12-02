@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Deployments.Process.Step;
 public class CreateDeploymentStepCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.DeploymentProcess)]
     public int ProcessId { get; set; }
 
     public CreateOrUpdateDeploymentStepModel Step { get; set; }

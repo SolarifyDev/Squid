@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Deployments.Variable;
 public class GetVariableSetRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.VariableSet)]
     public int Id { get; set; }
 }
 

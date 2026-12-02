@@ -44,6 +44,49 @@ public class KubectlContextTemplateSyntaxTests
         }
     }
 
+    public static IEnumerable<object[]> GkeCases() =>
+        from key in new[] { "service-account", "external" }
+        from config in new[] { "empty", "zone", "region-internal" }
+        select new object[] { key, config };
+
+    // A Google service account key is the only account whose credentials pick squid-calamari for GKE, so the cases above
+    // (no credentials) never render the native GKE path; these do, with every GKE field empty or set.
+    [Theory]
+    [MemberData(nameof(GkeCases))]
+    public async Task RenderedGkeScripts_Parse_WithANativeKey_WhateverGkeFieldIsEmpty(string key, string config)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var run = new KubectlContextScriptHarness();
+        var plugin = run.InstallStubCredentialPlugin();
+
+        foreach (var gcloudConfigured in new[] { false, true })
+        foreach (var shipped in new[] { plugin, null })
+        {
+            var label = $"{key}/{config}/{gcloudConfigured}/{shipped != null}";
+
+            await AssertBashParsesAsync(RenderGke(Template.Context, GkeContext(key, config, ScriptSyntax.Bash), "true", shipped, gcloudConfigured), $"{label} Context.sh");
+            await AssertBashParsesAsync(RenderGke(Template.Setup, GkeContext(key, config, ScriptSyntax.Bash), "true", shipped, gcloudConfigured), $"{label} Setup.sh");
+
+            if (FindPowerShell() != null) await AssertPowerShellParsesAsync(RenderGke(Template.Context, GkeContext(key, config, ScriptSyntax.PowerShell), "Write-Host done", shipped, gcloudConfigured), $"{label} Context.ps1");
+        }
+    }
+
+    private static ScriptContext GkeContext(string key, string config, ScriptSyntax syntax)
+    {
+        var gke = config switch
+        {
+            "empty" => new KubernetesApiGcpGkeConfig(),
+            "zone" => new KubernetesApiGcpGkeConfig { ClusterName = "gke", Project = "proj", Zone = "europe-west1-b" },
+            _ => new KubernetesApiGcpGkeConfig { ClusterName = "gke", Project = "proj", Region = "europe-west1", UseClusterInternalIp = "True" }
+        };
+        var json = key == "service-account" ? KubectlContextGcloudCliPathGoldenTests.ServiceAccountKey() : KubectlContextGcloudCliPathGoldenTests.Key("external");
+        var context = KubectlContextScriptHarness.Context(AccountType.GoogleCloudAccount, new Squid.Message.Models.Deployments.Account.GcpCredentials { JsonKey = json }, Endpoint(clusterUrl: "", providerType: KubernetesApiEndpointProviderType.GcpGke, providerConfig: gke));
+        context.Syntax = syntax;
+
+        return context;
+    }
+
     private static ScriptContext Context(string account, KubernetesApiEndpointProviderType provider, ScriptSyntax syntax)
     {
         var podServiceAccount = account == "pod-service-account";

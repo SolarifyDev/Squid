@@ -33,7 +33,7 @@ public partial class ProjectService
     private async Task<List<Persistence.Entities.Deployments.ProjectGroup>> LoadProjectGroupsAsync(GetProjectSummariesRequest request, CancellationToken ct)
     {
         if (request.ProjectGroupIds is { Count: > 0 })
-            return await _projectGroupDataProvider.GetProjectGroupsAsync(request.ProjectGroupIds, ct).ConfigureAwait(false);
+            return await _scopeFilter.FilterAsync(await _projectGroupDataProvider.GetProjectGroupsAsync(request.ProjectGroupIds, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
 
         var (_, groups) = await _projectGroupDataProvider.GetProjectGroupPagingAsync(spaceId: request.SpaceId, ct: ct).ConfigureAwait(false);
 
@@ -43,13 +43,13 @@ public partial class ProjectService
     private async Task<List<Persistence.Entities.Deployments.Project>> LoadProjectsAsync(GetProjectSummariesRequest request, List<Persistence.Entities.Deployments.ProjectGroup> groups, CancellationToken ct)
     {
         if (request.ProjectIds is { Count: > 0 })
-            return await _projectDataProvider.GetProjectsAsync(request.ProjectIds, ct).ConfigureAwait(false);
+            return await _scopeFilter.FilterAsync(await _projectDataProvider.GetProjectsAsync(request.ProjectIds, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
 
         var allProjects = await _projectDataProvider.GetAllProjectsAsync(request.SpaceId, ct).ConfigureAwait(false);
 
         var groupIds = groups.Select(g => g.Id).ToHashSet();
 
-        return allProjects.Where(p => groupIds.Contains(p.ProjectGroupId)).ToList();
+        return await _scopeFilter.FilterAsync(allProjects.Where(p => groupIds.Contains(p.ProjectGroupId)), ct).ConfigureAwait(false);
     }
 
     private async Task<Dictionary<int, HashSet<int>>> ResolveLifecycleEnvironmentIdsAsync(int? spaceId, List<Persistence.Entities.Deployments.Project> projects, CancellationToken ct)
@@ -129,17 +129,13 @@ public partial class ProjectService
     private async Task<List<DeploymentEnvironment>> LoadEnvironmentsAsync(
         GetProjectSummariesRequest request, Dictionary<int, HashSet<int>> lifecycleEnvMap, CancellationToken ct)
     {
-        if (request.EnvironmentIds is { Count: > 0 })
-            return await _environmentDataProvider.GetEnvironmentsByIdsAsync(request.EnvironmentIds, ct).ConfigureAwait(false);
+        var environmentIds = request.EnvironmentIds is { Count: > 0 } ? request.EnvironmentIds : lifecycleEnvMap.Values.SelectMany(ids => ids).Distinct().ToList();
 
-        var allEnvIds = lifecycleEnvMap.Values
-            .SelectMany(ids => ids)
-            .Distinct()
-            .ToList();
+        if (environmentIds.Count == 0) return new();
 
-        if (allEnvIds.Count == 0) return new();
+        var environments = await _environmentDataProvider.GetEnvironmentsByIdsAsync(environmentIds, ct).ConfigureAwait(false);
 
-        return await _environmentDataProvider.GetEnvironmentsByIdsAsync(allEnvIds, ct).ConfigureAwait(false);
+        return await _scopeFilter.FilterAsync(environments, ct).ConfigureAwait(false);
     }
 
     private async Task<List<ProjectDashboardItemDto>> LoadDashboardItemsAsync(List<Persistence.Entities.Deployments.Project> projects, CancellationToken ct)
@@ -148,9 +144,9 @@ public partial class ProjectService
 
         if (projectIds.Count == 0) return new();
 
-        var deployments = await _repository
-            .QueryNoTracking<Deployment>(d => projectIds.Contains(d.ProjectId))
-            .ToListAsync(ct).ConfigureAwait(false);
+        var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => projectIds.Contains(d.ProjectId)), ct).ConfigureAwait(false);
+
+        var deployments = await query.ToListAsync(ct).ConfigureAwait(false);
 
         if (deployments.Count == 0) return new();
 

@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.DeploymentCompletions;
 using Squid.Core.Services.Deployments.Environments;
@@ -50,6 +51,7 @@ public partial class ReleaseService : IReleaseService
     private readonly ILifeCycleDataProvider _lifeCycleDataProvider;
     private readonly IEnvironmentDataProvider _environmentDataProvider;
     private readonly IRepository _repository;
+    private readonly IResourceScopeFilter _scopeFilter;
 
     public ReleaseService(
         IMapper mapper,
@@ -65,8 +67,10 @@ public partial class ReleaseService : IReleaseService
         ILifecycleProgressionEvaluator progressionEvaluator,
         ILifeCycleDataProvider lifeCycleDataProvider,
         IEnvironmentDataProvider environmentDataProvider,
-        IRepository repository)
+        IRepository repository,
+        IResourceScopeFilter scopeFilter)
     {
+        _scopeFilter = scopeFilter;
         _mapper = mapper;
         _releaseDataProvider = releaseDataProvider;
         _releaseSelectedPackageDataProvider = releaseSelectedPackageDataProvider;

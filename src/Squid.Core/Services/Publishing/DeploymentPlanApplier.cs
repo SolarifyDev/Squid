@@ -1,3 +1,4 @@
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -9,6 +10,7 @@ using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Models.Publishing;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
@@ -25,7 +27,7 @@ public interface IDeploymentPlanApplier : IScopedDependency
     Task<AppliedPlan> ApplyAsync(PlanApplication application, CancellationToken ct);
 }
 
-public sealed class DeploymentPlanApplier(IProjectService projects, IProjectDataProvider projectData, IPublishedProjectDataProvider publishedProjects, IDeploymentStepService steps, IDeploymentStepDataProvider stepData, IDeploymentStepPropertyDataProvider stepProperties, IReleaseDataProvider releaseData, IChannelDataProvider channels) : IDeploymentPlanApplier
+public sealed class DeploymentPlanApplier(IProjectService projects, IProjectDataProvider projectData, IPublishedProjectDataProvider publishedProjects, IDeploymentStepService steps, IDeploymentStepDataProvider stepData, IDeploymentStepPropertyDataProvider stepProperties, IReleaseDataProvider releaseData, IChannelDataProvider channels, IResourceScopeGuard scopeGuard) : IDeploymentPlanApplier
 {
     private const string StepType = "Action";
     private const string StepCondition = "Success";
@@ -39,6 +41,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         _ctx = new ApplierContext { Application = application, Plan = application.Plan };
 
         await LoadExistingProjectAsync(ct).ConfigureAwait(false);
+        EnsureExistingProjectInScope();
         await EnsureProjectAsync(ct).ConfigureAwait(false);
         await ResolveChannelAsync(ct).ConfigureAwait(false);
         await LoadOwnedStepsAsync(ct).ConfigureAwait(false);
@@ -52,6 +55,14 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     private async Task LoadExistingProjectAsync(CancellationToken ct)
     {
         _ctx.Project = await publishedProjects.FindByPackageAsync(_ctx.Application.SpaceId, _ctx.Application.PackageId, ct).ConfigureAwait(false);
+    }
+
+    // The package's project is only found here, by its marker: the caller must be allowed on it (in the target environment) before anything is written.
+    private void EnsureExistingProjectInScope()
+    {
+        if (_ctx.Project == null) return;
+
+        scopeGuard.Ensure([new ResourceScopeTarget(_ctx.Project.Id, _ctx.Project.ProjectGroupId, _ctx.Application.EnvironmentId)]);
     }
 
     private async Task EnsureProjectAsync(CancellationToken ct)
@@ -75,6 +86,8 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         var spaceId = _ctx.Application.SpaceId;
 
         var groupId = _ctx.Application.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(spaceId, ct).ConfigureAwait(false) ?? throw new PublishDefaultsMissingException("project group", spaceId);
+
+        scopeGuard.Ensure([new ResourceScopeTarget(ProjectGroupId: groupId, EnvironmentId: _ctx.Application.EnvironmentId)]);
         var lifecycleId = _ctx.Application.LifecycleId ?? await publishedProjects.FirstLifecycleIdAsync(spaceId, _ctx.Application.EnvironmentId, ct).ConfigureAwait(false) ?? throw new PublishDefaultsMissingException($"lifecycle that lists environment {_ctx.Application.EnvironmentId}", spaceId);
 
         // The hash is empty until the process is built, so a run that stops half way is rebuilt by the next one.

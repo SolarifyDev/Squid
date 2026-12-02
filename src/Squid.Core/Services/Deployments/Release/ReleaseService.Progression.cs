@@ -60,10 +60,9 @@ public partial class ReleaseService
 
         if (allEnvIds.Count == 0) return new();
 
-        var deployments = await _repository
-            .QueryNoTracking<Deployment>(d => d.ReleaseId == releaseId && allEnvIds.Contains(d.EnvironmentId))
-            .OrderByDescending(d => d.CreatedDate)
-            .ToListAsync(ct).ConfigureAwait(false);
+        var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => d.ReleaseId == releaseId && allEnvIds.Contains(d.EnvironmentId)), ct).ConfigureAwait(false);
+
+        var deployments = await query.OrderByDescending(d => d.CreatedDate).ToListAsync(ct).ConfigureAwait(false);
 
         var taskIds = deployments.Where(d => d.TaskId.HasValue).Select(d => d.TaskId.Value).Distinct().ToList();
         var taskMap = new Dictionary<int, ServerTaskEntity>();

@@ -18,7 +18,7 @@ public class ListTargetTagsRequestHandler : IRequestHandler<ListTargetTagsReques
 
     public async Task<ListTargetTagsResponse> Handle(IReceiveContext<ListTargetTagsRequest> context, CancellationToken cancellationToken)
     {
-        var page = await _dataProvider.GetPageAsync(context.Message.Skip, context.Message.Take, cancellationToken).ConfigureAwait(false);
+        var page = await _dataProvider.GetSpacePageAsync(context.Message.SpaceId!.Value, context.Message.Skip, context.Message.Take, cancellationToken).ConfigureAwait(false);
 
         return new ListTargetTagsResponse { Data = new PagedResult<TargetTagDto> { Items = _mapper.Map<List<TargetTagDto>>(page.Items), TotalCount = page.TotalCount } };
     }

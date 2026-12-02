@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization.Scopes;
 
 namespace Squid.Core.Services.Deployments.Project;
 
@@ -23,9 +24,11 @@ public class ProjectDataProvider : IProjectDataProvider
 {
     private readonly IRepository _repository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IResourceScopeFilter _scopeFilter;
 
-    public ProjectDataProvider(IRepository repository, IUnitOfWork unitOfWork)
+    public ProjectDataProvider(IRepository repository, IUnitOfWork unitOfWork, IResourceScopeFilter scopeFilter)
     {
+        _scopeFilter = scopeFilter;
         _repository = repository;
         _unitOfWork = unitOfWork;
     }
@@ -65,6 +68,8 @@ public class ProjectDataProvider : IProjectDataProvider
 
         if (!string.IsNullOrWhiteSpace(keyword))
             query = query.Where(p => p.Name.Contains(keyword) || p.Slug.Contains(keyword));
+
+        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 

@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Deployments.Process;
 [RequiresPermission(Permission.ProcessEdit)]
 public class CreateDeploymentProcessCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
     
     public string Name { get; set; }

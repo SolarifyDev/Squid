@@ -6,24 +6,24 @@ using Squid.E2ETests.Infrastructure;
 
 namespace Squid.E2ETests.Routing;
 
-/// <summary>Creates a user holding a real built-in role in a space (through a team, as an operator would) and returns its JWT.</summary>
+/// <summary>Creates a user holding a real built-in role in each given space (through a team per space, as an operator would) and returns its JWT.</summary>
 public static class RoutingTestUsers
 {
     private const string Password = "123456";
 
-    public static async Task<string> CreateWithRoleAsync<TTestClass>(ApiHostE2EFixture<TTestClass> fixture, BuiltInRoleDefinition role, int spaceId)
+    public static async Task<string> CreateWithRoleAsync<TTestClass>(ApiHostE2EFixture<TTestClass> fixture, BuiltInRoleDefinition role, params int[] spaceIds)
     {
         var userName = $"routing-e2e-{Guid.NewGuid():N}";
         var user = await fixture.CreateUserAsync(userName, Password).ConfigureAwait(false);
 
-        await fixture.Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>((teams, roles, scopedRoles) => GrantAsync(teams, roles, scopedRoles, (user.UserAccount.Id, role, spaceId))).ConfigureAwait(false);
+        foreach (var spaceId in spaceIds) await fixture.Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>((teams, roles, scopedRoles) => GrantAsync(teams, roles, scopedRoles, (user.UserAccount.Id, role, spaceId))).ConfigureAwait(false);
 
         return (await fixture.LoginAsync(userName, Password).ConfigureAwait(false)).AccessToken;
     }
 
     private static async Task GrantAsync(ITeamDataProvider teams, IUserRoleDataProvider roles, IScopedUserRoleDataProvider scopedRoles, (int UserId, BuiltInRoleDefinition Role, int SpaceId) grant)
     {
-        var team = new Team { Name = $"routing-e2e-team-{grant.UserId}", SpaceId = grant.SpaceId };
+        var team = new Team { Name = $"routing-e2e-team-{grant.UserId}-{grant.SpaceId}", SpaceId = grant.SpaceId };
 
         await teams.AddAsync(team).ConfigureAwait(false);
         await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = grant.UserId }).ConfigureAwait(false);

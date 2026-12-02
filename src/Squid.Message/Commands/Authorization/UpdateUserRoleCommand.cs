@@ -7,6 +7,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Authorization;
 
 [RequiresPermission(Permission.UserRoleEdit)]
+[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 public class UpdateUserRoleCommand : ICommand, ISpaceScoped
 {
     public int Id { get; set; }

@@ -1,4 +1,5 @@
 using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization;
 
@@ -10,4 +11,7 @@ public class PermissionCheckRequest
     public int? ProjectId { get; set; }
     public int? EnvironmentId { get; set; }
     public int? ProjectGroupId { get; set; }
+
+    /// <summary>Every resource placement the request acts on; each one must be covered by a role that grants the permission.</summary>
+    public IReadOnlyList<ResourceScopeTarget> Targets { get; set; } = [];
 }

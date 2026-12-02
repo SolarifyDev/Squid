@@ -1,3 +1,4 @@
+using Squid.Api.Routing;
 using Squid.Message.Commands.Account;
 using Squid.Message.Requests.Account;
 
@@ -5,6 +6,7 @@ namespace Squid.Api.Controllers;
 
 [ApiController]
 [Route("api/users")]
+[CanonicalRoutes("2026-11-29")]
 public class UserController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -24,6 +26,7 @@ public class UserController : ControllerBase
     }
 
     [HttpPost("create")]
+    [CanonicalRoute("POST", "")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateUserResponse))]
     public async Task<IActionResult> CreateAsync([FromBody] CreateUserCommand command)
     {

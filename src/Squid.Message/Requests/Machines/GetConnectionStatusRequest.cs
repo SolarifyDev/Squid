@@ -5,6 +5,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Machines;
 
 [RequiresPermission(Permission.MachineView)]
+[SpaceLevelResource("looked up by agent subscription id, which names no machine id")]
 public class GetConnectionStatusRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

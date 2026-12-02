@@ -341,6 +341,32 @@ get_aks_credentials_natively() {
     echo "  AKS token:   signed by Squid ($KUBE_CREDENTIAL_PLUGIN kube-credential)"
 }
 
+# GKE without gcloud or gke-gcloud-auth-plugin: when the server ships squid-calamari and the account's JSON key is a
+# Google service account key, squid-calamari signs it in, describes the cluster through the Kubernetes Engine API (what
+# `gcloud container clusters get-credentials` does) and writes the kubeconfig with a user that runs `squid-calamari
+# kube-credential` (what gke-gcloud-auth-plugin does). The key reaches the credential file as the base64 Squid rendered,
+# through printf (a builtin): no process sees it in its arguments. A cluster reachable only through its DNS endpoint, or
+# a server without squid-calamari, keeps gcloud exactly as before.
+get_gke_credentials_natively() {
+    local sign_in
+    GKE_SIGNED_IN_NATIVELY=""
+    if [ -z "$KUBE_CREDENTIAL_PLUGIN" ]; then return 0; fi
+    KUBE_CREDENTIAL_FILE="$(mktemp "$SCRATCH_DIR/kube-cred-XXXXXX")"
+    printf '%s=%s\n' GOOGLE_SERVICE_ACCOUNT_KEY '{{GcpJsonKey}}' > "$KUBE_CREDENTIAL_FILE"
+    GKE_CLUSTER_ARGS=("--provider=gcp-gke" "--container-api=$(b64d '{{GkeContainerApi}}')" "--project=$GKE_PROJECT" "--location=${GKE_REGION:-$GKE_ZONE}" "--cluster-name=$GKE_CLUSTER")
+    if [ "$(b64d '{{GkeUseClusterInternalIp}}')" = "True" ]; then GKE_CLUSTER_ARGS+=("--internal-ip"); fi
+    sign_in="$(SQUID_KUBE_CREDENTIAL_FILE="$KUBE_CREDENTIAL_FILE" "$KUBE_CREDENTIAL_PLUGIN" kube-cluster "${GKE_CLUSTER_ARGS[@]}" \
+        "--kubeconfig=$KUBECONFIG_PATH" "--exec-command=$KUBE_CREDENTIAL_PLUGIN")" || exit 1
+    if [ "$sign_in" != "google-oauth" ]; then
+        echo "  GKE cluster '$GKE_CLUSTER' is reachable only through its DNS endpoint: using gcloud"
+        rm -f "$KUBE_CREDENTIAL_FILE"
+        KUBE_CREDENTIAL_FILE=""
+        return 0
+    fi
+    GKE_SIGNED_IN_NATIVELY="true"
+    echo "  GKE token:   signed by Squid ($KUBE_CREDENTIAL_PLUGIN kube-credential)"
+}
+
 # EKS tokens: when the server ships squid-calamari and it can sign for this account and region, kubectl runs it
 # as the credential plugin (it signs the token itself, no AWS CLI needed); otherwise `aws eks get-token`, as before.
 KUBE_CREDENTIAL_PLUGIN="$(b64d '{{KubeCredentialPlugin}}')"
@@ -528,27 +554,30 @@ case "$ACCOUNT_TYPE" in
         require_input "$GKE_CLUSTER" "the GKE cluster name is empty. Edit the target and enter the GKE cluster name."
         require_input "$GKE_PROJECT" "the GKE project is empty. Edit the target and enter the Google Cloud project ID of the cluster."
         require_input "$GKE_ZONE$GKE_REGION" "neither a GKE zone nor a region is set. Edit the target and enter the zone (zonal cluster) or region (regional cluster)."
-        command -v gcloud >/dev/null 2>&1 || fail_connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
-        command -v gke-gcloud-auth-plugin >/dev/null 2>&1 || fail_connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
-        GKE_KEY_FILE="$(mktemp "$SCRATCH_DIR/gcp-key-XXXXXX")"
-        b64d '{{GcpJsonKey}}' > "$GKE_KEY_FILE"
-        if [ ! -s "$GKE_KEY_FILE" ]; then
-            fail_connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
+        get_gke_credentials_natively
+        if [ -z "$GKE_SIGNED_IN_NATIVELY" ]; then
+            command -v gcloud >/dev/null 2>&1 || fail_connect "the Google Cloud CLI (gcloud) is not installed on the Squid server, and $AUTH_IDENTITY needs it to sign in to Google Cloud. Install the Google Cloud CLI on the server."
+            command -v gke-gcloud-auth-plugin >/dev/null 2>&1 || fail_connect "gke-gcloud-auth-plugin is not installed on the Squid server, and kubectl needs it to authenticate to GKE. Install it with 'gcloud components install gke-gcloud-auth-plugin' (or the google-cloud-cli-gke-gcloud-auth-plugin package)."
+            GKE_KEY_FILE="$(mktemp "$SCRATCH_DIR/gcp-key-XXXXXX")"
+            b64d '{{GcpJsonKey}}' > "$GKE_KEY_FILE"
+            if [ ! -s "$GKE_KEY_FILE" ]; then
+                fail_connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
+            fi
+            # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
+            GCLOUD_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/gcloud-XXXXXX")"
+            export CLOUDSDK_CONFIG="$GCLOUD_CONFIG_DIR"
+            gcloud auth activate-service-account --key-file="$GKE_KEY_FILE" \
+                || { echo "ERROR: gcloud auth failed" >&2; exit 1; }
+            rm -f "$GKE_KEY_FILE"
+            GKE_LOC_FLAG=""
+            if [ -n "$GKE_ZONE" ]; then GKE_LOC_FLAG="--zone=$GKE_ZONE"; fi
+            if [ -n "$GKE_REGION" ]; then GKE_LOC_FLAG="--region=$GKE_REGION"; fi
+            GKE_INTERNAL="$(b64d '{{GkeUseClusterInternalIp}}')"
+            GKE_CMD=(gcloud container clusters get-credentials "$GKE_CLUSTER" $GKE_LOC_FLAG --project="$GKE_PROJECT")
+            if [ "$GKE_INTERNAL" = "True" ]; then GKE_CMD+=("--internal-ip"); fi
+            export KUBECONFIG="$KUBECONFIG_PATH"
+            "${GKE_CMD[@]}" || { echo "ERROR: gcloud get-credentials failed" >&2; exit 1; }
         fi
-        # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
-        GCLOUD_CONFIG_DIR="$(mktemp -d "$SCRATCH_DIR/gcloud-XXXXXX")"
-        export CLOUDSDK_CONFIG="$GCLOUD_CONFIG_DIR"
-        gcloud auth activate-service-account --key-file="$GKE_KEY_FILE" \
-            || { echo "ERROR: gcloud auth failed" >&2; exit 1; }
-        rm -f "$GKE_KEY_FILE"
-        GKE_LOC_FLAG=""
-        if [ -n "$GKE_ZONE" ]; then GKE_LOC_FLAG="--zone=$GKE_ZONE"; fi
-        if [ -n "$GKE_REGION" ]; then GKE_LOC_FLAG="--region=$GKE_REGION"; fi
-        GKE_INTERNAL="$(b64d '{{GkeUseClusterInternalIp}}')"
-        GKE_CMD=(gcloud container clusters get-credentials "$GKE_CLUSTER" $GKE_LOC_FLAG --project="$GKE_PROJECT")
-        if [ "$GKE_INTERNAL" = "True" ]; then GKE_CMD+=("--internal-ip"); fi
-        export KUBECONFIG="$KUBECONFIG_PATH"
-        "${GKE_CMD[@]}" || { echo "ERROR: gcloud get-credentials failed" >&2; exit 1; }
         ;;
     "PodServiceAccount")
         POD_SA_DIR="$(b64d '{{PodServiceAccountDirectory}}')"

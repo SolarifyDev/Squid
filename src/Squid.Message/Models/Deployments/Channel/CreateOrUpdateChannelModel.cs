@@ -1,9 +1,13 @@
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
+
 namespace Squid.Message.Models.Deployments.Channel;
 
 public class CreateOrUpdateChannelModel
 {
     public string Name { get; set; }
     public string Description { get; set; }
+    [ResourceScope(ResourceKind.Project)]
     public int ProjectId { get; set; }
     public int? LifecycleId { get; set; }
     public int SpaceId { get; set; }

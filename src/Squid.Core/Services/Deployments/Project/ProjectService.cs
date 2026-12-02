@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Channels;
@@ -48,6 +49,7 @@ public partial class ProjectService : IProjectService
     private readonly ILifecycleProgressionEvaluator _progressionEvaluator;
     private readonly ILifecycleResolver _lifecycleResolver;
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
+    private readonly IResourceScopeFilter _scopeFilter;
 
     public ProjectService(
         IMapper mapper,
@@ -61,8 +63,10 @@ public partial class ProjectService : IProjectService
         ILifeCycleDataProvider lifeCycleDataProvider,
         ILifecycleProgressionEvaluator progressionEvaluator,
         ILifecycleResolver lifecycleResolver,
-        IDeploymentCompletionDataProvider deploymentCompletionDataProvider)
+        IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
+        IResourceScopeFilter scopeFilter)
     {
+        _scopeFilter = scopeFilter;
         _mapper = mapper;
         _repository = repository;
         _projectDataProvider = projectDataProvider;
