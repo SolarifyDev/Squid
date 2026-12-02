@@ -35,17 +35,8 @@ public class ServerTaskController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("GET", "{taskId:int}")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskSummaryResponse))]
-    public async Task<IActionResult> GetExistingTaskAsync([FromQuery] GetServerTaskSummaryRequest request)
-    {
-        var response = await _mediator.RequestAsync<GetServerTaskSummaryRequest, GetServerTaskSummaryResponse>(request).ConfigureAwait(false);
-
-        return Ok(response);
-    }
-
     [HttpGet("{taskId:int}")]
-    [SucceededBy(nameof(GetExistingTaskAsync))]
+    [CanonicalRoute("GET", "{taskId:int}", NotFoundWhenNull = true)]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskResponse))]
     public async Task<IActionResult> GetTaskAsync(int taskId)
     {

@@ -12,7 +12,7 @@ namespace Squid.E2ETests.Routing;
 /// the Mediator pipeline with space membership, authorization, role scopes and validation) on a TestServer over a real, isolated Postgres
 /// database and Redis, deploying a real release created through the API to a lifecycle-allowed environment, by JWT and by API key. The
 /// queued task is not run (the job server is removed). Proves a deployment answers 201 with a Location to it and still carries the task id,
-/// the preview reads by GET with the legacy body, the real statuses (400, 403, 404, 500 for a rollback with no prior success), that the
+/// the preview reads by GET with the legacy body, the real statuses (400, 403, 404, 409 for a rollback with no prior success), that the
 /// URL's id wins, and that only legacy routes advertise their successor.
 /// </summary>
 [Trait("Category", "E2E")]
@@ -107,7 +107,7 @@ public class DeploymentCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture
     [Theory]
     [InlineData("GET", "/api/v2/deployments/987654", null, HttpStatusCode.NotFound)]
     [InlineData("POST", "/api/v2/deployments", "missing-release", HttpStatusCode.BadRequest)]
-    [InlineData("POST", "/api/v2/deployments/rollbacks", "rollback", HttpStatusCode.InternalServerError)]
+    [InlineData("POST", "/api/v2/deployments/rollbacks", "rollback", HttpStatusCode.Conflict)]
     public async Task Failures_AnswerTheEnvelopeCode(string method, string path, string body, HttpStatusCode expected)
     {
         object payload = body switch

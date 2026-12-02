@@ -32,9 +32,6 @@ public interface IServerTaskService : IScopedDependency
 
     Task<ServerTaskSummaryDto> GetTaskAsync(int taskId, CancellationToken ct = default);
 
-    /// <summary>The task's summary; throws <see cref="Exceptions.ServerTaskNotFoundException"/> when there is no such task.</summary>
-    Task<ServerTaskSummaryDto> GetExistingTaskAsync(int taskId, CancellationToken ct = default);
-
     Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default);
 
     Task<ServerTaskLogPageDto> GetTaskLogsAsync(int taskId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default);

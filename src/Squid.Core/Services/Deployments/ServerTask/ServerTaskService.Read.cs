@@ -1,4 +1,3 @@
-using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Requests.Deployments.ServerTask;
 using Squid.Message.Response;
@@ -13,8 +12,6 @@ public partial class ServerTaskService
         
         return MapTask(task);
     }
-
-    public async Task<ServerTaskSummaryDto> GetExistingTaskAsync(int taskId, CancellationToken ct = default) => await GetTaskAsync(taskId, ct).ConfigureAwait(false) ?? throw new ServerTaskNotFoundException(taskId);
 
     public async Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default)
     {

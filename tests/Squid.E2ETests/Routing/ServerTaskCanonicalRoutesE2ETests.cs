@@ -16,7 +16,7 @@ namespace Squid.E2ETests.Routing;
 /// against tasks real deployments queued (the job server is removed, so they stay Pending), by JWT and by API key. Task messages are not
 /// bound to a space, so callers hold system-level roles and every route is called with and without <c>X-Space-Id</c>. Proves the canonical
 /// routes carry the legacy bodies, cost the polled reads exactly the SQL commands the legacy routes cost (counted from EF's diagnostic
-/// events), answer real statuses (403, 404, 400, 500 for an invalid state transition), keep the route id, and narrow to project scope.
+/// events), answer real statuses (403, 404 also for a missing task on the single read, 400, 409 for an invalid state transition), keep the route id, and narrow to project scope.
 /// </summary>
 [Trait("Category", "E2E")]
 public class ServerTaskCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<ServerTaskCanonicalRoutesE2ETests>>, IAsyncLifetime
@@ -92,11 +92,11 @@ public class ServerTaskCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture
         var resumption = await _api.PostAsync(_administrator, "/api/v2/tasks/987654/resumption");
 
         new[] { read, cancellation, forced, resumption }.ShouldAllBe(r => r.Status == HttpStatusCode.NotFound && r.Code == 404);
-        read.Body!["msg"]!.GetValue<string>().ShouldBe("ServerTask 987654 not found");
+        read.Body!["msg"]!.GetValue<string>().ShouldBe("Not found");
     }
 
     [Fact]
-    public async Task Cancellation_CancelsTheTask_ThenAnInvalidTransitionAnswersItsEnvelopeCode()
+    public async Task Cancellation_CancelsTheTask_ThenAnInvalidTransitionAnswers409()
     {
         var taskId = await DeployAsync(_releaseId);
 
@@ -107,8 +107,9 @@ public class ServerTaskCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture
 
         cancelled.Status.ShouldBe(HttpStatusCode.OK);
         task.Data!["state"]!.GetValue<string>().ShouldBe("Cancelled");
-        again.Status.ShouldBe(HttpStatusCode.InternalServerError, "an invalid state transition has no mapped status, legacy or canonical; the envelope code is 500");
-        resumed.Code.ShouldBe((int)resumed.Status);
+        again.Status.ShouldBe(HttpStatusCode.Conflict, "an invalid state transition is a conflict on the canonical route (legacy keeps 500, pinned)");
+        again.Code.ShouldBe(409);
+        resumed.Status.ShouldBe(HttpStatusCode.Conflict);
     }
 
     [Theory]
@@ -196,6 +197,7 @@ public class ServerTaskCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture
 
     [Theory]
     [InlineData("GET", "/api/tasks/{0}", true, "/api/v2/tasks/{0}")]
+    [InlineData("GET", "/api/v2/tasks/{0}", false, null)]
     [InlineData("GET", "/api/tasks/{0}/logs", true, "/api/v2/tasks/{0}/logs")]
     [InlineData("POST", "/api/tasks/987654/cancel", true, "/api/v2/tasks/987654/cancellation")]
     [InlineData("GET", "/api/v2/tasks/{0}/logs", false, null)]
