@@ -2,6 +2,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
+using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
@@ -33,6 +34,40 @@ public class ResourceScopeResolverTests
         Seed(new VariableSet { Id = 91, OwnerType = VariableSetOwnerType.Project, OwnerId = 1 }, new VariableSet { Id = 92, OwnerType = VariableSetOwnerType.LibraryVariableSet, OwnerId = 5 }, new VariableSet { Id = 93, OwnerType = VariableSetOwnerType.Environment, OwnerId = 200 });
         Seed(new Machine { Id = 101, EnvironmentIds = "[100,200]" }, new Machine { Id = 102, EnvironmentIds = "" });
         Seed(new DeploymentInterruption { Id = 111, DeploymentId = 72 });
+        Seed(new Lifecycle { Id = 121, SpaceId = 2 });
+        Seed(new DeploymentAccount { Id = 131, SpaceId = 2 });
+        Seed(new Certificate { Id = 141, SpaceId = 2 });
+        Seed(new ExternalFeed { Id = 151, SpaceId = 2 });
+        Seed(new TargetTag { Id = 171, SpaceId = 2 });
+        Seed(new Team { Id = 181, SpaceId = 2 }, new Team { Id = 182, SpaceId = 0 });
+        Seed(new ScopedUserRole { Id = 191, TeamId = 182, SpaceId = 2 }, new ScopedUserRole { Id = 192, TeamId = 181, SpaceId = null }, new ScopedUserRole { Id = 193, TeamId = 182, SpaceId = null });
+        Seed(new LibraryVariableSet { Id = 201, SpaceId = 2 });
+    }
+
+    // Kinds that only belong to a space: each found resource carries its space (none when shared by every space) and no placement.
+    public static TheoryData<ResourceKind, int, int?> SpaceOnly => new()
+    {
+        { ResourceKind.Lifecycle, 121, 2 },
+        { ResourceKind.DeploymentAccount, 131, 2 },
+        { ResourceKind.Certificate, 141, 2 },
+        { ResourceKind.ExternalFeed, 151, 2 },
+        { ResourceKind.TargetTag, 171, 2 },
+        { ResourceKind.Team, 181, 2 },
+        { ResourceKind.Team, 182, null },
+        { ResourceKind.ScopedUserRole, 191, null },
+        { ResourceKind.ScopedUserRole, 192, 2 },
+        { ResourceKind.ScopedUserRole, 193, null },
+        { ResourceKind.LibraryVariableSet, 201, 2 }
+    };
+
+    [Theory]
+    [MemberData(nameof(SpaceOnly))]
+    public async Task SpaceOnlyKind_LocatesItsSpace_WithNoPlacement(ResourceKind kind, int id, int? expectedSpace)
+    {
+        var located = (await Registry().Get(kind).LocateAsync([id, 999], CancellationToken.None)).Single();
+
+        located.ShouldBe(new LocatedResource(kind, id, expectedSpace, located.Targets));
+        located.Targets.ShouldBeEmpty();
     }
 
     public static TheoryData<ResourceKind, int[], ResourceScopeTarget[]> Cases => new()

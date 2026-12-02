@@ -95,6 +95,27 @@ public class MachineRegistrationServiceTests
         saved.EnvironmentIds.ShouldBe("[1,2]");
     }
 
+    /// <summary>
+    /// A machine registered without a space (SpaceId 0) re-registers in place even inside a message authorized in a space, as before; a
+    /// machine of another named space is refused.
+    /// </summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public async Task RegisterAgent_ReRegistration_OfAMachineOfNoSpace_IsNeverRefused(int existingSpaceId, bool refused)
+    {
+        var guard = new ResourceScopeFilter(Mock.Of<Squid.Core.Persistence.Db.IRepository>());
+        guard.Enter(new object(), new ResourceScopeFrame([new PermissionGrants(Permission.MachineCreate, [RoleScopeGrant.Unrestricted]) { SpaceId = 1 }]));
+        _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync("sub-123", It.IsAny<CancellationToken>())).ReturnsAsync(new Machine { Id = 42, SpaceId = existingSpaceId, Endpoint = "{}" });
+        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, scopeGuard: guard);
+
+        var ex = await Record.ExceptionAsync(() => service.RegisterKubernetesAgentAsync(CreateCommand(subscriptionId: "sub-123", environments: "", spaceId: 0), CancellationToken.None));
+
+        (ex is ResourceInUngrantedSpaceException).ShouldBe(refused, customMessage: ex?.ToString());
+        if (!refused) ex.ShouldBeNull();
+    }
+
     [Fact]
     public async Task RegisterAgent_NamedEnvironments_AreCheckedAgainstTheCallersScope_BeforeTheMachineIsSaved()
     {
@@ -154,6 +175,19 @@ public class MachineRegistrationServiceTests
         captured.EnvironmentIds.ShouldBe("[]");
         _environmentDataProvider.Verify(
             x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RegisterAgent_ReRegistration_IsCheckedAgainstTheExistingMachinesSpace_BeforeItIsUpdated()
+    {
+        var guard = new Mock<IResourceScopeGuard>();
+        guard.Setup(g => g.Ensure(7, It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new ResourceInUngrantedSpaceException(7, 1));
+        _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync("sub-123", It.IsAny<CancellationToken>())).ReturnsAsync(new Machine { Id = 42, SpaceId = 7, Endpoint = "{}" });
+        var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, scopeGuard: guard.Object);
+
+        await Should.ThrowAsync<ResourceInUngrantedSpaceException>(() => service.RegisterKubernetesAgentAsync(CreateCommand(subscriptionId: "sub-123", environments: ""), CancellationToken.None));
+
+        _machineDataProvider.Verify(x => x.UpdateMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

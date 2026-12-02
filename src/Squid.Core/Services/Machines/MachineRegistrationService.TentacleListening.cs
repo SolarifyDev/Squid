@@ -14,6 +14,8 @@ public partial class MachineRegistrationService
 
         var existing = await _dataProvider.GetMachineByEndpointUriAsync(command.Uri, cancellationToken).ConfigureAwait(false);
 
+        EnsureExistingMachineInCallersSpace(existing);
+
         Machine machine;
 
         var serializedRoles = SerializeRolesFromCsv(command.Roles);
