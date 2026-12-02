@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Squid.Api.Routing;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Requests.BuiltInPackages;
@@ -8,11 +9,12 @@ namespace Squid.Api.Controllers;
 
 /// <summary>
 /// A space's built-in package feed. Pushing needs <c>FeedEdit</c> and reading needs <c>FeedView</c>, enforced by the <c>[RequiresPermission]</c> attribute on each
-/// command and request in the Mediator pipeline.
+/// command and request in the Mediator pipeline. Canonical routes address a package and a version in the path (<c>packages/Acme.Web/versions/1.2.3-beta.1+build.5</c>).
 /// </summary>
 [ApiController]
 [Authorize]
 [Route("api/builtin-feed")]
+[CanonicalRoutes("2026-12-02", Resource = "packages")]
 public class BuiltInPackageController(IMediator mediator) : ControllerBase
 {
     /// <summary>
@@ -21,6 +23,7 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
     /// enforces the package size limit itself, as it reads.
     /// </summary>
     [HttpPost("packages/push")]
+    [CanonicalRoute("POST", "{packageId}/versions")]
     [DisableRequestSizeLimit]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PushBuiltInPackageResponse))]
     public async Task<IActionResult> PushBuiltInPackageAsync([FromQuery] PushBuiltInPackageCommand command, CancellationToken ct)
@@ -34,6 +37,7 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
     }
 
     [HttpGet("packages")]
+    [SucceededBy(nameof(ListBuiltInPackagePageAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListBuiltInPackagesResponse))]
     public async Task<IActionResult> ListBuiltInPackagesAsync([FromQuery] ListBuiltInPackagesRequest request, CancellationToken ct)
     {
@@ -42,7 +46,17 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(BuiltInPackageListResponse))]
+    public async Task<IActionResult> ListBuiltInPackagePageAsync([FromQuery] BuiltInPackageListRequest request, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<BuiltInPackageListRequest, BuiltInPackageListResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("packages/versions")]
+    [SucceededBy(nameof(ListBuiltInPackageVersionPageAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListBuiltInPackageVersionsResponse))]
     public async Task<IActionResult> ListBuiltInPackageVersionsAsync([FromQuery] ListBuiltInPackageVersionsRequest request, CancellationToken ct)
     {
@@ -51,7 +65,17 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "{packageId}/versions")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(BuiltInPackageVersionListResponse))]
+    public async Task<IActionResult> ListBuiltInPackageVersionPageAsync([FromQuery] BuiltInPackageVersionListRequest request, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<BuiltInPackageVersionListRequest, BuiltInPackageVersionListResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("packages/version")]
+    [CanonicalRoute("GET", "{packageId}/versions/{version}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetBuiltInPackageVersionResponse))]
     public async Task<IActionResult> GetBuiltInPackageVersionAsync([FromQuery] GetBuiltInPackageVersionRequest request, CancellationToken ct)
     {
@@ -62,6 +86,7 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
 
     /// <summary>The recipes that fit a stored version, best first with their reasons, and the facts inspection found in it.</summary>
     [HttpGet("packages/version/recipes")]
+    [CanonicalRoute("GET", "{packageId}/versions/{version}/recipe-recommendations")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRecipeRecommendationsResponse))]
     public async Task<IActionResult> GetRecipeRecommendationsAsync([FromQuery] GetRecipeRecommendationsRequest request, CancellationToken ct)
     {
@@ -75,6 +100,7 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
     /// Needs <c>FeedView</c>, <c>ProjectCreate</c>, <c>ProcessEdit</c>, <c>ReleaseCreate</c> and <c>DeploymentCreate</c>.
     /// </summary>
     [HttpPost("packages/publish")]
+    [CanonicalRoute("POST", "{packageId}/versions/{version}/publications")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PublishPackageResponse))]
     public async Task<IActionResult> PublishPackageAsync([FromBody] PublishPackageCommand command, CancellationToken ct)
     {
@@ -85,6 +111,7 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
 
     /// <summary>Deletes one stored version. Refused with 409 while a release selects it. Needs <c>FeedEdit</c>.</summary>
     [HttpPost("packages/version/delete")]
+    [CanonicalRoute("DELETE", "{packageId}/versions/{version}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteBuiltInPackageVersionResponse))]
     public async Task<IActionResult> DeleteBuiltInPackageVersionAsync([FromBody] DeleteBuiltInPackageVersionCommand command, CancellationToken ct)
     {
@@ -95,6 +122,7 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
 
     /// <summary>How long the space's built-in feed keeps package versions; keep forever until it is set.</summary>
     [HttpGet("retention")]
+    [CanonicalRoute("GET", "retention-policy")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetBuiltInRepositoryRetentionResponse))]
     public async Task<IActionResult> GetBuiltInRepositoryRetentionAsync([FromQuery] GetBuiltInRepositoryRetentionRequest request, CancellationToken ct)
     {
@@ -104,6 +132,7 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
     }
 
     [HttpPost("retention")]
+    [CanonicalRoute("POST", "retention-policy")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SetBuiltInRepositoryRetentionResponse))]
     public async Task<IActionResult> SetBuiltInRepositoryRetentionAsync([FromBody] SetBuiltInRepositoryRetentionCommand command, CancellationToken ct)
     {
@@ -114,6 +143,7 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
 
     /// <summary>What a retention run keeping <c>days</c> days would delete right now.</summary>
     [HttpGet("retention/preview")]
+    [CanonicalRoute("GET", "retention-policy/preview")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PreviewBuiltInRepositoryRetentionResponse))]
     public async Task<IActionResult> PreviewBuiltInRepositoryRetentionAsync([FromQuery] PreviewBuiltInRepositoryRetentionRequest request, CancellationToken ct)
     {
@@ -124,6 +154,7 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
 
     /// <summary>What the space's built-in repository holds and which package store it keeps it in.</summary>
     [HttpGet("summary")]
+    [CanonicalRoute("GET", "summary")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetBuiltInRepositorySummaryResponse))]
     public async Task<IActionResult> GetBuiltInRepositorySummaryAsync([FromQuery] GetBuiltInRepositorySummaryRequest request, CancellationToken ct)
     {

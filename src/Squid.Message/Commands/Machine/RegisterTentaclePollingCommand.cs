@@ -17,5 +17,6 @@ public class RegisterTentaclePollingCommand : ICommand, ISpaceScoped, IMachinePo
     public string Roles { get; set; }
     public string Environments { get; set; }
     public string AgentVersion { get; set; }
+    [ResourceScopeExempt("machine policies have been listed to, and assigned from, every space; narrowing them needs a data migration decision")]
     public int? MachinePolicyId { get; set; }
 }

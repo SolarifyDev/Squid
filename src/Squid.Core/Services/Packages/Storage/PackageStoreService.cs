@@ -2,6 +2,8 @@ using Squid.Core.Persistence.Entities.PackageStorage;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Message.Commands.PackageStorage;
 using Squid.Message.Models.PackageStorage;
+using Squid.Message.Requests;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Packages.Storage;
 
@@ -12,6 +14,13 @@ public partial class PackageStoreService(IPackageStoreDataProvider dataProvider,
         var stores = await dataProvider.GetAllAsync(ct).ConfigureAwait(false);
 
         return stores.Select(ToDto).ToList();
+    }
+
+    public async Task<PagedResult<PackageStoreDto>> ListPageAsync(PagedRequest page, CancellationToken ct)
+    {
+        var stores = await dataProvider.GetPageAsync(page.Skip, page.Take, ct).ConfigureAwait(false);
+
+        return new PagedResult<PackageStoreDto> { Items = stores.Items.Select(ToDto).ToList(), TotalCount = stores.TotalCount };
     }
 
     public async Task<PackageStoreDto> GetAsync(int id, CancellationToken ct)
@@ -111,6 +120,13 @@ public partial class PackageStoreService(IPackageStoreDataProvider dataProvider,
     public List<PackageStoreProviderDescriptor> DescribeProviders()
     {
         return providers.Select(p => p.Describe()).OrderBy(d => d.DisplayName, StringComparer.Ordinal).ToList();
+    }
+
+    public PagedResult<PackageStoreProviderDescriptor> DescribeProviderPage(PagedRequest page)
+    {
+        var all = DescribeProviders();
+
+        return new PagedResult<PackageStoreProviderDescriptor> { Items = all.Skip(page.Skip).Take(page.Take).ToList(), TotalCount = all.Count };
     }
 
     private async Task<PackageStore> LoadAsync(int id, CancellationToken ct)
