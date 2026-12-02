@@ -6,7 +6,7 @@ using Squid.Message.Enums;
 
 namespace Squid.Api.OpenApi;
 
-/// <summary>The Mediator message an operation sends, and whether it was bound from the request or derived from the action's 200 response type.</summary>
+/// <summary>The Mediator message an operation sends, and whether it was bound from the request or derived from its success response type.</summary>
 public sealed record OperationMessage(Type Type, bool Derived)
 {
     public const string BoundSource = "bound";
@@ -26,7 +26,7 @@ public sealed record OperationMessage(Type Type, bool Derived)
 
 /// <summary>
 /// Resolves the message of an operation: the one message the action binds; otherwise, for an action that builds its message itself, the one
-/// message whose handler produces the action's declared 200 response type (<see cref="MediatorMessageCatalog"/>). Null when neither is unambiguous.
+/// message whose handler produces the action's declared success response type (<see cref="MediatorMessageCatalog"/>). Null when neither is unambiguous.
 /// </summary>
 public sealed class OperationMessages(MediatorMessageCatalog catalog)
 {
@@ -36,7 +36,7 @@ public sealed class OperationMessages(MediatorMessageCatalog catalog)
 
         if (bound.Count > 0) return bound.Count == 1 ? new OperationMessage(bound[0], false) : null;
 
-        var derived = catalog.MessageProducing(description.OkResponseType());
+        var derived = catalog.MessageProducing(description.SuccessResponseType());
 
         return derived == null ? null : new OperationMessage(derived, true);
     }

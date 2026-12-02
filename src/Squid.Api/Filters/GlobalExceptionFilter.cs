@@ -113,12 +113,13 @@ public class GlobalExceptionFilter : IExceptionFilter
             ? $"{context.Exception.Message} → {context.Exception.InnerException.Message}"
             : context.Exception.Message;
 
-        var response = new SquidResponse
-        {
-            Code = statusCode,
-            Msg = message,
-            ErrorKind = OctopusImportErrorKinds.Of(context.Exception)
-        };
+        SquidResponse response = context.Exception is RunbookValidationException runbookValidation
+            ? new RunbookValidationResponse { ValidationCode = runbookValidation.Code, ValidationField = runbookValidation.Field }
+            : new SquidResponse();
+
+        response.Code = statusCode;
+        response.Msg = message;
+        response.ErrorKind = OctopusImportErrorKinds.Of(context.Exception);
 
         // PR 2 (1.7.0): when the failure is a permission denial, enrich the
         // response with the missing permission name + the built-in roles that
@@ -133,12 +134,6 @@ public class GlobalExceptionFilter : IExceptionFilter
 
         if (context.Exception is ValidationException validationEx)
             response.FieldErrors = validationEx.Errors.Select(e => new SquidFieldError(e.PropertyName, e.ErrorMessage)).ToList();
-
-        if (context.Exception is RunbookValidationException runbookValidation)
-        {
-            response.ValidationCode = runbookValidation.Code;
-            response.ValidationField = runbookValidation.Field;
-        }
 
         context.Result = new OkObjectResult(response);
         context.ExceptionHandled = true;

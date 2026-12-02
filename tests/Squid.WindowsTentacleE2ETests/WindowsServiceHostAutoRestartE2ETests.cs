@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Squid.Tentacle.ServiceHost;
 using Squid.WindowsTentacleE2ETests.Infrastructure;
 
@@ -33,9 +34,8 @@ namespace Squid.WindowsTentacleE2ETests;
 /// <para><b>Method</b>: install a real Windows service via
 /// <see cref="WindowsServiceHost"/>, capture the running PID, force-kill via
 /// <see cref="Process.Kill(bool)"/> (which translates to <c>TerminateProcess</c> —
-/// SCM treats this as an unexpected failure), then poll <c>sc query</c> for
-/// transition back to RUNNING within 30 seconds. Assert a DIFFERENT PID, proving
-/// SCM spawned a fresh process rather than the test seeing a stale state.</para>
+/// SCM treats this as an unexpected failure), then poll <c>sc queryex</c> for
+/// RUNNING with a fresh PID within 30 seconds.</para>
 ///
 /// <para><b>Tier</b>: 🟢 High-fidelity. Real <c>sc.exe</c>, real SCM database, real
 /// ServiceBase host process spawned by SCM, real kernel-level TerminateProcess. Skip
@@ -45,6 +45,9 @@ namespace Squid.WindowsTentacleE2ETests;
 [Trait("Category", WindowsUpgradeE2ECategories.ServiceHost)]
 public class WindowsServiceHostAutoRestartE2ETests
 {
+    private const int Stopped = 1;
+    private const int Running = 4;
+
     [Fact]
     public void ServiceCrashesUnexpectedly_ScmRestartsWithinThirtySeconds_NewPidProvesFreshProcess()
     {
@@ -57,75 +60,29 @@ public class WindowsServiceHostAutoRestartE2ETests
         host.Install(ctx.BuildInstallRequest()).ShouldBe(0,
             customMessage: $"Install failed for service '{ctx.ServiceName}'.");
 
-        var reachedRunning = WaitForScState(ctx.ServiceName, "RUNNING", TimeSpan.FromSeconds(30));
-        reachedRunning.ShouldBeTrue(
-            customMessage:
-                $"Service '{ctx.ServiceName}' did not reach RUNNING within 30s after Install. " +
-                "Auto-restart test prerequisite failed — diagnose with `sc query " + ctx.ServiceName +
-                "` and inspect Event Viewer Application log for service start errors.");
-
         try
         {
-            // ──── STAGE 2: Capture the running PID ────────────────────────────────
-            var pidBeforeKill = QueryServicePid(ctx.ServiceName);
-            pidBeforeKill.ShouldBeGreaterThan(0,
-                customMessage:
-                    $"`sc queryex {ctx.ServiceName}` returned no PID — the service host process " +
-                    "isn't running despite STATE: RUNNING. SCM database inconsistency, very rare.");
+            var pidBeforeKill = WaitForScState(ctx.ServiceName, Running, TimeSpan.FromSeconds(30));
+            pidBeforeKill.ShouldNotBeNull($"Service '{ctx.ServiceName}' did not report RUNNING with a PID within 30s after install.");
 
-            // ──── STAGE 3: Force-kill the service-host process ────────────────────
-            //
-            // Process.Kill issues TerminateProcess, which SCM treats as an unexpected
-            // failure (NOT a Stop request). The failure-actions policy registered by
-            // WindowsServiceHost.Install kicks in: "restart after 10000ms".
-            var processToKill = Process.GetProcessById(pidBeforeKill);
+            using var processToKill = Process.GetProcessById(pidBeforeKill.Value);
+            // Retaining the original process handle prevents Windows from recycling its PID during the test.
+            _ = processToKill.SafeHandle;
+            var restartTimer = Stopwatch.StartNew();
+
             processToKill.Kill(entireProcessTree: true);
-            processToKill.WaitForExit(TimeSpan.FromSeconds(10));
+            processToKill.WaitForExit(TimeSpan.FromSeconds(10)).ShouldBeTrue(
+                $"The original service process (PID {pidBeforeKill}) did not exit within 10s.");
 
-            // Immediately after kill, sc query should show STOPPED (sometimes briefly
-            // STOP_PENDING then STOPPED). Use a short poll to confirm SCM noticed.
-            var reachedStopped = WaitForScState(ctx.ServiceName, "STOPPED", TimeSpan.FromSeconds(10));
-            reachedStopped.ShouldBeTrue(
-                customMessage:
-                    $"SCM did not register service '{ctx.ServiceName}' as STOPPED within 10s after Process.Kill. " +
-                    "Either the kill didn't terminate the right process tree, OR the service has a " +
-                    "child process that's now the SCM-tracked PID (Squid services don't, so this " +
-                    "would indicate a regression).");
+            WaitForScState(ctx.ServiceName, Stopped, TimeSpan.FromSeconds(10)).ShouldNotBeNull(
+                $"SCM did not report service '{ctx.ServiceName}' as STOPPED after terminating PID {pidBeforeKill}.");
 
-            // ──── STAGE 4: Wait for SCM auto-restart ──────────────────────────────
-            //
-            // Policy is "restart after 10s, 3 attempts". The first restart should fire
-            // ~10s after the failure. We allow 30s total to absorb:
-            //   - 10s policy delay
-            //   - up to 5s for SCM scheduler latency
-            //   - 5-10s for the test-service binary to reach RUNNING
-            //   - 5s slack for CI jitter
-            var restartDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-            var reachedRunningAgain = WaitForScState(ctx.ServiceName, "RUNNING", restartDeadline - DateTime.UtcNow);
+            var pidAfterRestart = WaitForScState(
+                ctx.ServiceName, Running, TimeSpan.FromSeconds(30) - restartTimer.Elapsed, pidBeforeKill);
 
-            reachedRunningAgain.ShouldBeTrue(
-                customMessage:
-                    $"SCM did not auto-restart service '{ctx.ServiceName}' to RUNNING within 30s after kill. " +
-                    "This is the production-critical invariant — without it, a crashed Tentacle stays " +
-                    "dead until manual intervention. Diagnose:\n" +
-                    $"  1. `sc qfailure {ctx.ServiceName}` should show RESTART action(s)\n" +
-                    $"  2. `sc qfailureflag {ctx.ServiceName}` should be 1 (restart on any failure)\n" +
-                    "  3. Event Viewer Application + System logs for any error suppressing the restart");
-
-            // ──── STAGE 5: Verify NEW PID — proves a fresh process spawned ────────
-            //
-            // Without this assertion, the test could falsely pass if `sc query` just
-            // reflects a cached state. A different PID is hard proof that SCM ran the
-            // ImagePath again and produced a new OS process.
-            var pidAfterRestart = QueryServicePid(ctx.ServiceName);
-            pidAfterRestart.ShouldBeGreaterThan(0,
-                customMessage: "sc queryex returned no PID after auto-restart — SCM state inconsistent.");
-
-            pidAfterRestart.ShouldNotBe(pidBeforeKill,
-                customMessage:
-                    $"After auto-restart, PID is still {pidAfterRestart} (same as before kill). " +
-                    "Either the kill didn't actually terminate the process OR sc queryex is returning " +
-                    "stale data. SCM should have re-spawned the binary, producing a fresh OS PID.");
+            pidAfterRestart.ShouldNotBeNull(
+                $"SCM did not report service '{ctx.ServiceName}' RUNNING with a fresh PID within 30s after terminating PID {pidBeforeKill}. " +
+                $"Check the recovery settings with sc qfailure {ctx.ServiceName} and the Windows Application and System logs.");
         }
         finally
         {
@@ -236,35 +193,28 @@ public class WindowsServiceHostAutoRestartE2ETests
         return candidate;
     }
 
-    /// <summary>
-    /// Parses the PID from <c>sc queryex &lt;name&gt;</c> output. The relevant line
-    /// is <c>PID : 12345</c> (decimal). Returns 0 if not present (typically because
-    /// the service is STOPPED).
-    /// </summary>
-    private static int QueryServicePid(string serviceName)
+    private static int? WaitForScState(string serviceName, int expectedState, TimeSpan timeout, int? previousPid = null)
     {
-        var (exitCode, stdout, _) = RunSc("queryex", serviceName);
-        if (exitCode != 0) return 0;
+        var timer = Stopwatch.StartNew();
 
-        var match = System.Text.RegularExpressions.Regex.Match(stdout, @"PID\s*:\s*(\d+)");
-        if (!match.Success) return 0;
-
-        return int.TryParse(match.Groups[1].Value, out var pid) ? pid : 0;
-    }
-
-    private static bool WaitForScState(string serviceName, string expectedState, TimeSpan timeout)
-    {
-        if (timeout <= TimeSpan.Zero) return false;
-
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
+        while (timer.Elapsed < timeout)
         {
-            var (exitCode, stdout, _) = RunSc("query", serviceName);
-            if (exitCode == 0 && stdout.Contains(expectedState, StringComparison.OrdinalIgnoreCase))
-                return true;
+            var (exitCode, stdout, _) = RunSc("queryex", serviceName);
+            var stateMatch = Regex.Match(stdout, @"(?m)^[ \t]*STATE[ \t]*:[ \t]*(\d+)\b");
+
+            if (exitCode == 0 && int.TryParse(stateMatch.Groups[1].Value, out var state) && state == expectedState)
+            {
+                if (state == Stopped) return 0;
+
+                var pidMatch = Regex.Match(stdout, @"(?m)^[ \t]*PID[ \t]*:[ \t]*(\d+)\b");
+                if (int.TryParse(pidMatch.Groups[1].Value, out var pid) && pid > 0 && pid != previousPid)
+                    return pid;
+            }
+
             Thread.Sleep(500);
         }
-        return false;
+
+        return null;
     }
 
     private static (int exitCode, string stdout, string stderr) RunSc(params string[] args)

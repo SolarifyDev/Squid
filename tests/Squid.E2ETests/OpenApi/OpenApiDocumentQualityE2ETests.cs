@@ -37,7 +37,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
 
     private static readonly string[] EmptyBody200 = ["POST api/releases/update-variables"];
 
-    // Bound actions whose 200 response type the map cannot name a message for: shared by several handlers, or answered by a handler without a response type.
+    // Bound actions whose success response type the map cannot name a message for: shared by several handlers, or answered by a handler without a response type.
     private static readonly string[] BoundButNotDerivable =
     [
         "POST api/deployment-accounts/test: bound TestDeploymentAccountCommand, derived none", "POST api/deployment-accounts/{accountId}/test: bound TestSavedDeploymentAccountCommand, derived none",
@@ -48,7 +48,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none", "POST api/releases/delete: bound DeleteReleaseCommand, derived none"
     ];
 
-    // Actions that bind no message and whose 200 response type no single handler produces (shared TestConnectionResponse) or that send no Mediator message at all.
+    // Actions that bind no message and whose success response type no single handler produces (shared TestConnectionResponse) or that send no Mediator message at all.
     private static readonly string[] WithoutKnownMessage = ["POST api/machines/{machineId}/test-connection", "GET api/server-configuration", "GET api/setup/status"];
 
     private readonly ApiHostE2EFixture<OpenApiDocumentQualityE2ETests> _fixture;
@@ -111,13 +111,13 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     }
 
     [Fact]
-    public async Task EveryOperation_DeclaresATyped200Response_OrIsAKnownEmptyBody()
+    public async Task EveryOperation_DeclaresATypedSuccessResponse_OrIsAKnownEmptyBody()
     {
         var document = await ReadAsync(OpenApiDocuments.Full);
 
-        var untyped = Operations(document).Where(o => !HasTyped200(o.Operation)).Select(o => o.Key).ToList();
+        var untyped = Operations(document).Where(o => !HasTypedSuccess(o.Operation)).Select(o => o.Key).ToList();
 
-        untyped.ShouldBe(EmptyBody200, ignoreOrder: false, customMessage: "declare [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(XResponse))] with the real response type");
+        untyped.ShouldBe(EmptyBody200, ignoreOrder: false, customMessage: "declare [ProducesResponseType] with the actual success status and response type");
     }
 
     [Fact]
@@ -176,7 +176,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     {
         var unknown = _fixture.ControllerEndpoints().Where(e => MessageOf(e) == null).Select(KeyOf).ToList();
 
-        unknown.ShouldBe(WithoutKnownMessage, ignoreOrder: true, customMessage: "an action whose message is neither bound nor the only producer of its 200 response type; the list may only shrink");
+        unknown.ShouldBe(WithoutKnownMessage, ignoreOrder: true, customMessage: "an action whose message is neither bound nor the only producer of its success response type; the list may only shrink");
     }
 
     [Fact]
@@ -300,7 +300,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         _ => null
     };
 
-    private Type DerivedMessage(Endpoint endpoint) => _fixture.Services.GetRequiredService<MediatorMessageCatalog>().MessageProducing(DescriptionOf(endpoint).OkResponseType());
+    private Type DerivedMessage(Endpoint endpoint) => _fixture.Services.GetRequiredService<MediatorMessageCatalog>().MessageProducing(DescriptionOf(endpoint).SuccessResponseType());
 
     private static IReadOnlyList<Type> BoundMessages(Endpoint endpoint) => endpoint.Metadata.GetMetadata<ControllerActionDescriptor>().Parameters.Select(p => p.ParameterType).Where(t => typeof(IMessage).IsAssignableFrom(t)).Distinct().ToList();
 
@@ -328,7 +328,9 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
 
     private static OpenApiSchema TakeSchema(OpenApiDocument document, OpenApiOperation operation, Type message) => operation.Parameters.SingleOrDefault(p => string.Equals(p.Name, nameof(PagedRequest.Take), StringComparison.OrdinalIgnoreCase))?.Schema ?? document.Components.Schemas[OpenApiSchemaIds.For(message)].Properties["take"];
 
-    private static bool HasTyped200(OpenApiOperation operation) => operation.Responses.TryGetValue(StatusCodes.Status200OK.ToString(), out var ok) && ok.Content.Values.Any(m => m.Schema != null);
+    private static bool HasTypedSuccess(OpenApiOperation operation) => operation.Responses.Any(
+        response => int.TryParse(response.Key, out var status) && status is >= 200 and < 300
+            && response.Value.Content.Values.Any(mediaType => mediaType.Schema != null));
 
     private static string StringExtension(OpenApiOperation operation, string name) => operation.Extensions.TryGetValue(name, out var value) ? ((OpenApiString)value).Value : null;
 
