@@ -1,5 +1,8 @@
 using System.Linq;
+using System.Text;
 using System.Text.Json;
+using System.Threading;
+using Squid.Core.Services.DeploymentExecution.Kubernetes;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Mapping.Actions;
 using Squid.Core.Services.OctopusImport.Octopus;
@@ -11,6 +14,81 @@ namespace Squid.UnitTests.Services.OctopusImport.Mapping.Actions;
 
 public class OctopusKubernetesActionMapperTests
 {
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("OctopusExport", true)]
+    [InlineData("web", false)]
+    public async Task ContainersMapper_PreservesSelectorSourceAndWarnsWhenLiveSelectorNeedsReview(string value, bool needsReview)
+    {
+        var action = new OctopusDeploymentActionDto
+        {
+            Id = "Actions-Containers",
+            Name = "Deploy web",
+            ActionType = "Octopus.KubernetesDeployContainers",
+            Properties =
+            {
+                ["Octopus.Action.KubernetesContainers.DeploymentName"] = "deploy-web",
+                ["Octopus.Action.KubernetesContainers.DeploymentLabels"] = """{"component":"metadata-only"}""",
+                ["Octopus.Action.KubernetesContainers.Containers"] = """[{"Name":"web","Image":"nginx"}]"""
+            }
+        };
+        string yaml = null;
+
+        if (value != null)
+        {
+            yaml = $"""
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata:
+                  name: deploy-web
+                spec:
+                  selector:
+                    matchLabels:
+                      octopusexport: {value}
+                  template:
+                    metadata:
+                      labels:
+                        octopusexport: {value}
+                """;
+            action.Properties["Octopus.Action.KubernetesContainers.CustomResourceYaml"] = yaml;
+        }
+
+        var result = new OctopusKubernetesDeployContainersActionMapper().Map(action, ContextWithFeedMapping());
+
+        result.HasBlockers.ShouldBeFalse();
+        Property(result.Action, KubernetesProperties.DeploymentLabels).ShouldBe("""{"component":"metadata-only"}""");
+        result.Action.Properties.SingleOrDefault(p => p.PropertyName == SpecialVariables.Action.KubernetesYaml)?.PropertyValue.ShouldBe(yaml);
+
+        var diagnostic = result.Diagnostics.SingleOrDefault(d => d.Code == OctopusImportActionMappingDiagnosticCodes.DeploymentSelectorNeedsReview);
+        if (needsReview)
+        {
+            diagnostic.ShouldNotBeNull();
+            diagnostic.Severity.ShouldBe(OctopusImportCompatibilitySeverity.Warning);
+            diagnostic.Message.ShouldContain("live spec.selector");
+        }
+        else
+        {
+            diagnostic.ShouldBeNull();
+        }
+
+        var importedAction = new DeploymentActionDto
+        {
+            Name = result.Action.Name,
+            ActionType = result.Action.ActionType,
+            Properties = result.Action.Properties.Select(p => new DeploymentActionPropertyDto
+            {
+                PropertyName = p.PropertyName,
+                PropertyValue = p.PropertyValue
+            }).ToList()
+        };
+        var files = await new KubernetesContainersActionYamlGenerator().GenerateAsync(new DeploymentStepDto(), importedAction, CancellationToken.None);
+        if (value != null)
+        {
+            Encoding.UTF8.GetString(files["customresource.yaml"]).ShouldBe(yaml);
+            Encoding.UTF8.GetString(files["deployment.yaml"]).ShouldContain($"\"octopusexport\": \"{value}\"");
+        }
+    }
+
     [Fact]
     public void ContainersMapper_MapsCorePropertiesAndNormalizesPackageReferences()
     {

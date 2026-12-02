@@ -11,9 +11,8 @@ internal sealed class DeploymentResourceGenerator : IKubernetesResourceGenerator
     public string Generate(Dictionary<string, string> properties)
         => Generate(properties, new Dictionary<string, string>());
 
-    /// <param name="properties">Action properties.</param>
-    /// <param name="extraPodLabels">Labels added to the pod template only — never to the immutable <c>spec.selector.matchLabels</c>.</param>
-    internal string Generate(Dictionary<string, string> properties, IReadOnlyDictionary<string, string> extraPodLabels)
+    internal string Generate(Dictionary<string, string> properties, IReadOnlyDictionary<string, string> extraPodLabels,
+        DeploymentLabelConfiguration labelConfiguration = null)
     {
         var deploymentName = KubernetesPropertyParser.GetProperty(properties, KubernetesProperties.DeploymentName);
         var namespaceName = KubernetesPropertyParser.GetNamespace(properties);
@@ -35,11 +34,12 @@ internal sealed class DeploymentResourceGenerator : IKubernetesResourceGenerator
             deploymentStrategy = KubernetesDeploymentStrategyValues.RollingUpdate;
 
         var deploymentAnnotations = KubernetesPropertyParser.ParseStringDictionaryProperty(properties, KubernetesProperties.DeploymentAnnotations);
-        var deploymentLabels = KubernetesPropertyParser.ParseStringDictionaryProperty(properties, KubernetesProperties.DeploymentLabels);
+        var deploymentLabels = labelConfiguration?.DeploymentLabels
+            ?? KubernetesPropertyParser.ParseStringDictionaryProperty(properties, KubernetesProperties.DeploymentLabels);
 
-        var selectorLabels = deploymentLabels.Count > 0
+        var selectorLabels = labelConfiguration?.MatchLabels ?? (deploymentLabels.Count > 0
             ? deploymentLabels
-            : new Dictionary<string, string> { [KubernetesLabelKeys.App] = deploymentName };
+            : new Dictionary<string, string> { [KubernetesLabelKeys.App] = deploymentName });
 
         var sb = new StringBuilder();
 
@@ -52,7 +52,13 @@ internal sealed class DeploymentResourceGenerator : IKubernetesResourceGenerator
             sb.AppendLine($"  namespace: {YamlSafeScalar.Escape(namespaceName)}");
 
         PodTemplateYamlBuilder.AppendDictionary(sb, "  annotations:", "    ", deploymentAnnotations);
-        PodTemplateYamlBuilder.AppendDictionary(sb, "  labels:", "    ", deploymentLabels);
+        if (labelConfiguration == null)
+            PodTemplateYamlBuilder.AppendDictionary(sb, "  labels:", "    ", deploymentLabels);
+        else if (deploymentLabels.Count > 0)
+        {
+            sb.AppendLine("  labels:");
+            DeploymentLabelConfiguration.AppendLabels(sb, "    ", deploymentLabels);
+        }
 
         sb.AppendLine("spec:");
         sb.AppendLine($"  replicas: {replicas}");
@@ -62,8 +68,11 @@ internal sealed class DeploymentResourceGenerator : IKubernetesResourceGenerator
         sb.AppendLine("  selector:");
         sb.AppendLine("    matchLabels:");
 
-        foreach (var kvp in selectorLabels)
-            KubernetesPropertyParser.AppendKeyValueIfNotNullOrWhiteSpace(sb, "      ", kvp.Key, kvp.Value);
+        if (labelConfiguration != null)
+            DeploymentLabelConfiguration.AppendLabels(sb, "      ", selectorLabels);
+        else
+            foreach (var kvp in selectorLabels)
+                KubernetesPropertyParser.AppendKeyValueIfNotNullOrWhiteSpace(sb, "      ", kvp.Key, kvp.Value);
 
         var k8sStrategyType = string.Equals(deploymentStrategy, KubernetesDeploymentStrategyValues.Recreate, StringComparison.OrdinalIgnoreCase)
             ? KubernetesDeploymentStrategyValues.Recreate
@@ -73,14 +82,15 @@ internal sealed class DeploymentResourceGenerator : IKubernetesResourceGenerator
         sb.AppendLine($"    type: {k8sStrategyType}");
         AppendRollingUpdateIfPresent(sb, k8sStrategyType, properties);
 
-        PodTemplateYamlBuilder.AppendPodTemplate(sb, properties, MergePodLabels(selectorLabels, extraPodLabels), "  ");
+        var podLabels = MergePodLabels(labelConfiguration?.PodLabels ?? selectorLabels, extraPodLabels);
+        PodTemplateYamlBuilder.AppendPodTemplate(sb, properties, podLabels, "  ", preserveEmptyLabels: labelConfiguration != null);
 
         return sb.ToString();
     }
 
-    private static Dictionary<string, string> MergePodLabels(Dictionary<string, string> selectorLabels, IReadOnlyDictionary<string, string> extraPodLabels)
+    private static Dictionary<string, string> MergePodLabels(Dictionary<string, string> labels, IReadOnlyDictionary<string, string> extraPodLabels)
     {
-        var podLabels = new Dictionary<string, string>(selectorLabels);
+        var podLabels = new Dictionary<string, string>(labels);
 
         foreach (var (key, value) in extraPodLabels)
             podLabels.TryAdd(key, value);

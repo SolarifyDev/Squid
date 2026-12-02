@@ -47,6 +47,7 @@ public class KubernetesContainersActionYamlGenerator : IActionYamlGenerator
         var errors = new List<string>();
 
         var blueGreen = _blueGreen.CanGenerate(properties);
+        DeploymentLabelConfiguration labels = null;
 
         if (blueGreen)
         {
@@ -65,14 +66,17 @@ public class KubernetesContainersActionYamlGenerator : IActionYamlGenerator
         {
             AddResource(result, "job.yaml", _job, properties, errors);
         }
-        else
+        else if (_deployment.CanGenerate(properties))
         {
-            AddResource(result, "deployment.yaml", _deployment, properties, errors);
+            labels = ResolveDeploymentLabels(properties);
+            result["deployment.yaml"] = Encoding.UTF8.GetBytes(_deployment.Generate(properties, new Dictionary<string, string>(), labels));
         }
 
         // Blue/Green embeds the Service in its script (it owns the slot selector); only report misconfiguration here.
         if (blueGreen)
             ReportIfMisconfigured("service.yaml", _service, properties, errors);
+        else if (labels != null && _service.CanGenerate(properties))
+            result["service.yaml"] = Encoding.UTF8.GetBytes(_service.Generate(properties, labels.MatchLabels));
         else
             AddResource(result, "service.yaml", _service, properties, errors);
         AddResource(result, "configmap.yaml", _configMap, properties, errors);
@@ -84,6 +88,18 @@ public class KubernetesContainersActionYamlGenerator : IActionYamlGenerator
             throw new ResourceGenerationException(errors);
 
         return Task.FromResult(result);
+    }
+
+    private static DeploymentLabelConfiguration ResolveDeploymentLabels(Dictionary<string, string> properties)
+    {
+        var name = KubernetesPropertyParser.GetProperty(properties, KubernetesProperties.DeploymentName);
+        var namespaceName = KubernetesPropertyParser.GetNamespace(properties);
+
+        try { return DeploymentLabelConfiguration.Resolve(properties, name, namespaceName); }
+        catch (FormatException ex)
+        {
+            throw new ResourceGenerationException([$"Cannot preserve the selector for Deployment '{namespaceName}/{name}': {ex.Message} For an existing Deployment, use its live spec.selector."]);
+        }
     }
 
     private static void NormalizeDeploymentName(DeploymentActionDto action, Dictionary<string, string> properties)

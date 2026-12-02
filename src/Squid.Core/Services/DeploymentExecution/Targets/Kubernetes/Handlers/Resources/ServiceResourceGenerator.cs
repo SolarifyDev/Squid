@@ -22,6 +22,9 @@ internal sealed class ServiceResourceGenerator : IKubernetesResourceGenerator
     }
 
     public string Generate(Dictionary<string, string> properties)
+        => Generate(properties, null);
+
+    internal string Generate(Dictionary<string, string> properties, IReadOnlyDictionary<string, string> deploymentSelector)
     {
         var serviceName = KubernetesPropertyParser.GetProperty(properties, KubernetesProperties.ServiceName);
 
@@ -32,9 +35,9 @@ internal sealed class ServiceResourceGenerator : IKubernetesResourceGenerator
         var deploymentName = KubernetesPropertyParser.GetProperty(properties, KubernetesProperties.DeploymentName);
         var deploymentLabels = KubernetesPropertyParser.ParseStringDictionaryProperty(properties, KubernetesProperties.DeploymentLabels);
 
-        var selectorLabels = deploymentLabels.Count > 0
+        var selectorLabels = deploymentSelector ?? (deploymentLabels.Count > 0
             ? deploymentLabels
-            : new Dictionary<string, string> { [KubernetesLabelKeys.App] = string.IsNullOrWhiteSpace(deploymentName) ? serviceName : deploymentName };
+            : new Dictionary<string, string> { [KubernetesLabelKeys.App] = string.IsNullOrWhiteSpace(deploymentName) ? serviceName : deploymentName });
 
         var serviceType = KubernetesPropertyParser.GetProperty(properties, KubernetesProperties.ServiceType);
 
@@ -73,8 +76,11 @@ internal sealed class ServiceResourceGenerator : IKubernetesResourceGenerator
             sb.AppendLine($"  clusterIP: {YamlSafeScalar.Escape(serviceClusterIp)}");
         sb.AppendLine("  selector:");
 
-        foreach (var kvp in selectorLabels)
-            KubernetesPropertyParser.AppendKeyValueIfNotNullOrWhiteSpace(sb, "    ", kvp.Key, kvp.Value);
+        if (deploymentSelector != null)
+            DeploymentLabelConfiguration.AppendLabels(sb, "    ", selectorLabels);
+        else
+            foreach (var kvp in selectorLabels)
+                KubernetesPropertyParser.AppendKeyValueIfNotNullOrWhiteSpace(sb, "    ", kvp.Key, kvp.Value);
 
         sb.AppendLine("  ports:");
 
