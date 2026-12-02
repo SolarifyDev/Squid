@@ -54,7 +54,7 @@ public class EnvironmentCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtur
         var read = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Get, canonical.Header("Location"));
 
         read.Status.ShouldBe(HttpStatusCode.OK);
-        read.Data!.ToJsonString().ShouldBe(canonical.Data!["environment"]!.ToJsonString());
+        ServerTimestamps.AtStoredPrecision(read.Data!).ShouldBe(ServerTimestamps.AtStoredPrecision(canonical.Data!["environment"]!));
     }
 
     [Theory]
