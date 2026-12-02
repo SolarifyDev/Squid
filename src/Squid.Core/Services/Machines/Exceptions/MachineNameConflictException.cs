@@ -1,3 +1,5 @@
+using Squid.Core.Services.Common.Exceptions;
+
 namespace Squid.Core.Services.Machines.Exceptions;
 
 /// <summary>
@@ -15,7 +17,7 @@ namespace Squid.Core.Services.Machines.Exceptions;
 /// confusing "trust rejected" handshake loop.
 /// </summary>
 public sealed class MachineNameConflictException(string machineName, int spaceId)
-    : InvalidOperationException($"A machine named \"{machineName}\" already exists in this space")
+    : InvalidOperationException($"A machine named \"{machineName}\" already exists in this space"), IResourceConflictException
 {
     public string MachineName { get; } = machineName;
 

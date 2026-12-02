@@ -1,7 +1,9 @@
+using Squid.Core.Services.Deployments.Environments.Exceptions;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Events.Deployments.Environment;
 using Squid.Message.Models.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Environment;
+using Squid.Message.Response;
 using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
 namespace Squid.Core.Services.Deployments.Environments;
@@ -15,6 +17,10 @@ public interface IEnvironmentService : IScopedDependency
     Task<EnvironmentDeletedEvent> DeleteEnvironmentsAsync(DeleteEnvironmentsCommand command, CancellationToken cancellationToken);
 
     Task<GetEnvironmentsResponse> GetEnvironmentsAsync(GetEnvironmentsRequest request, CancellationToken cancellationToken);
+
+    Task<ListEnvironmentsResponse> ListEnvironmentsAsync(ListEnvironmentsRequest request, CancellationToken cancellationToken);
+
+    Task<GetEnvironmentResponse> GetEnvironmentAsync(GetEnvironmentRequest request, CancellationToken cancellationToken);
 }
 
 public class EnvironmentService(IMapper mapper, IEnvironmentDataProvider environmentDataProvider)
@@ -39,9 +45,7 @@ public class EnvironmentService(IMapper mapper, IEnvironmentDataProvider environ
         var entity = environments.FirstOrDefault();
 
         if (entity == null)
-        {
-            throw new Exception("Environment not found");
-        }
+            throw new EnvironmentNotFoundException(command.Id);
 
         mapper.Map(command, entity);
 
@@ -83,5 +87,19 @@ public class EnvironmentService(IMapper mapper, IEnvironmentDataProvider environ
                 Environments = mapper.Map<List<EnvironmentDto>>(data)
             }
         };
+    }
+
+    public async Task<ListEnvironmentsResponse> ListEnvironmentsAsync(ListEnvironmentsRequest request, CancellationToken cancellationToken)
+    {
+        var page = await environmentDataProvider.GetEnvironmentPageAsync(request.SpaceId!.Value, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        return new ListEnvironmentsResponse { Data = new PagedResult<EnvironmentDto> { Items = mapper.Map<List<EnvironmentDto>>(page.Items), TotalCount = page.TotalCount } };
+    }
+
+    public async Task<GetEnvironmentResponse> GetEnvironmentAsync(GetEnvironmentRequest request, CancellationToken cancellationToken)
+    {
+        var environment = await environmentDataProvider.GetEnvironmentByIdInSpaceAsync(request.Id, request.SpaceId!.Value, cancellationToken).ConfigureAwait(false) ?? throw new EnvironmentNotFoundException(request.Id);
+
+        return new GetEnvironmentResponse { Data = mapper.Map<EnvironmentDto>(environment) };
     }
 }

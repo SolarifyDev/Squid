@@ -203,6 +203,23 @@ public class OpenApiFiltersTests
         operation.Responses.Values.ShouldAllBe(r => r.Content["application/json"].Schema.Reference.Id == "SquidResponse");
     }
 
+    [Theory]
+    [InlineData("api/v2/widgets/{id:int}", "201")]   // canonical create: its success is described as 201 with a Location
+    [InlineData(null, "200")]                        // canonical route that creates nothing
+    public void CreatedResponse_DescribesACanonicalCreatesSuccessAs201(string createdAtTemplate, string expectedSuccess)
+    {
+        var description = FakeApiDescriptions.Of("POST", "api/v2/widgets", metadata: new CanonicalRouteMetadata("Widgets_Create", createdAtTemplate));
+        var operation = FakeApiDescriptions.Operation();
+        var success = new OpenApiResponse { Content = new Dictionary<string, OpenApiMediaType> { ["application/json"] = new() { Schema = new OpenApiSchema() } } };
+
+        operation.Responses["200"] = success;
+        new CreatedResponseFilter().Apply(operation, FakeApiDescriptions.Context(description));
+
+        operation.Responses.Keys.ShouldBe([expectedSuccess]);
+        operation.Responses[expectedSuccess].ShouldBeSameAs(success);
+        operation.Responses[expectedSuccess].Headers.ContainsKey("Location").ShouldBe(createdAtTemplate != null);
+    }
+
     [Fact]
     public void EnumNames_NameEachValueOfAnIntegerEnum_InSchemaOrder()
     {

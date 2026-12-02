@@ -63,6 +63,10 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
         ["Missing project"] = ("YYYYY", (m, _) => m.RequestAsync<GetProjectRequest, GetProjectResponse>(new GetProjectRequest { SpaceId = 1, Id = 987654 })),
         ["Project group GA"] = ("YNYYN", (m, w) => m.SendAsync<DeleteProjectGroupsCommand, DeleteProjectGroupsResponse>(new DeleteProjectGroupsCommand { SpaceId = 1, Ids = [w.GroupA] })),
         ["Project group GB"] = ("YNYNN", (m, w) => m.SendAsync<DeleteProjectGroupsCommand, DeleteProjectGroupsResponse>(new DeleteProjectGroupsCommand { SpaceId = 1, Ids = [w.GroupB] })),
+        ["Read project group GA"] = ("YNYYN", (m, w) => m.RequestAsync<GetProjectGroupRequest, GetProjectGroupResponse>(new GetProjectGroupRequest { SpaceId = 1, Id = w.GroupA })),
+        ["Read project group GB"] = ("YNYNN", (m, w) => m.RequestAsync<GetProjectGroupRequest, GetProjectGroupResponse>(new GetProjectGroupRequest { SpaceId = 1, Id = w.GroupB })),
+        ["Read environment S"] = ("YYYYY", (m, w) => m.RequestAsync<GetEnvironmentRequest, GetEnvironmentResponse>(new GetEnvironmentRequest { SpaceId = 1, Id = w.Staging })),
+        ["Read environment P"] = ("YYNYN", (m, w) => m.RequestAsync<GetEnvironmentRequest, GetEnvironmentResponse>(new GetEnvironmentRequest { SpaceId = 1, Id = w.Production })),
         ["Environment S"] = ("YYYYY", (m, w) => m.SendAsync<DeleteEnvironmentsCommand, DeleteEnvironmentsResponse>(new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [w.Staging] })),
         ["Environment P"] = ("YYNYN", (m, w) => m.SendAsync<DeleteEnvironmentsCommand, DeleteEnvironmentsResponse>(new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [w.Production] })),
         ["Environments S and P"] = ("YYNYN", (m, w) => m.SendAsync<DeleteEnvironmentsCommand, DeleteEnvironmentsResponse>(new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [w.Staging, w.Production] })),
@@ -210,6 +214,16 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
         var tasks = await AsAsync(caller, m => m.RequestAsync<GetServerTaskListRequest, GetServerTaskListResponse>(new GetServerTaskListRequest { ProjectId = w.Project1, PageIndex = 1, PageSize = 50 }));
         var events = await AsAsync(caller, m => m.RequestAsync<GetEventsRequest, GetEventsResponse>(new GetEventsRequest { SpaceId = 1, Take = 50 }));
 
+        var canonicalProjects = await AsAsync(caller, m => m.RequestAsync<ListProjectsRequest, ListProjectsResponse>(new ListProjectsRequest { SpaceId = 1, Take = 50 }));
+        var canonicalGroups = await AsAsync(caller, m => m.RequestAsync<ListProjectGroupsRequest, ListProjectGroupsResponse>(new ListProjectGroupsRequest { SpaceId = 1, Take = 50 }));
+        var canonicalEnvironments = await AsAsync(caller, m => m.RequestAsync<ListEnvironmentsRequest, ListEnvironmentsResponse>(new ListEnvironmentsRequest { SpaceId = 1, Take = 50 }));
+
+        canonicalProjects.Data.Items.Select(p => p.Id).ShouldBe(expected.Projects, ignoreOrder: true);
+        canonicalProjects.Data.TotalCount.ShouldBe(expected.Projects.Length);
+        canonicalGroups.Data.Items.Select(g => g.Id).ShouldBe(expected.Groups, ignoreOrder: true);
+        canonicalGroups.Data.TotalCount.ShouldBe(expected.Groups.Length);
+        canonicalEnvironments.Data.Items.Select(e => e.Id).ShouldBe(expected.Environments, ignoreOrder: true);
+        canonicalEnvironments.Data.TotalCount.ShouldBe(expected.Environments.Length);
         projects.Data.Projects.Select(p => p.Id).ShouldBe(expected.Projects, ignoreOrder: true);
         projects.Data.Count.ShouldBe(expected.Projects.Length);
         groups.Data.ProjectGroups.Select(g => g.Id).ShouldBe(expected.Groups, ignoreOrder: true);
