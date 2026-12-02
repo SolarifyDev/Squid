@@ -48,32 +48,22 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] BoundButNotDerivable =
     [
-        "POST api/deployment-accounts/test: bound TestDeploymentAccountCommand, derived none",
-        "POST api/deployment-accounts/{accountId}/test: bound TestSavedDeploymentAccountCommand, derived none",
         "POST api/machines/register/kubernetes-agent: bound RegisterKubernetesAgentCommand, derived none",
         "POST api/machines/register/kubernetes-api: bound RegisterKubernetesApiCommand, derived none",
         "POST api/machines/register/openclaw: bound RegisterOpenClawCommand, derived none",
         "POST api/machines/register/ssh: bound RegisterSshCommand, derived none",
         "POST api/machines/register/tentacle-listening: bound RegisterTentacleListeningCommand, derived none",
         "POST api/machines/register/tentacle-polling: bound RegisterTentaclePollingCommand, derived none",
-        "POST api/machines/test-connection/kubernetes-api: bound TestKubernetesApiConnectionCommand, derived none",
-        "POST api/machines/{machineId}/test-connection/draft: bound TestMachineConnectionDraftCommand, derived none",
         "POST api/releases/delete: bound DeleteReleaseCommand, derived none",
         "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none",
-        "POST api/v2/deployment-accounts/connection-tests: bound TestDeploymentAccountCommand, derived none",
-        "POST api/v2/deployment-accounts/{accountId}/connection-tests: bound TestSavedDeploymentAccountCommand, derived none",
-        "POST api/v2/machines/connection-tests/kubernetes-api: bound TestKubernetesApiConnectionCommand, derived none",
-        "POST api/v2/machines/{machineId}/connection-tests/draft: bound TestMachineConnectionDraftCommand, derived none",
     ];
 
-    // Actions that bind no message and whose 200 response type no single handler produces (shared TestConnectionResponse) or that send no Mediator message at all.
+    // Actions that bind no message and whose 200 response type no single handler produces, or that send no Mediator message at all.
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] WithoutKnownMessage =
     [
         "GET api/server-configuration",
         "GET api/setup/status",
-        "POST api/machines/{machineId}/test-connection",
-        "POST api/v2/machines/{machineId}/connection-tests",
     ];
 
     private readonly ApiHostE2EFixture<OpenApiDocumentQualityE2ETests> _fixture;

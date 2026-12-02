@@ -51,10 +51,10 @@ public class DeploymentAccountController : ControllerBase
     /// <summary>Tests unsaved credentials (the create payload).</summary>
     [HttpPost("test")]
     [CanonicalRoute("POST", "connection-tests")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestDeploymentAccountResponse))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestUnsavedDeploymentAccountResponse))]
     public async Task<IActionResult> TestDeploymentAccountAsync([FromBody] TestDeploymentAccountCommand command, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestDeploymentAccountCommand, TestDeploymentAccountResponse>(command, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestDeploymentAccountCommand, TestUnsavedDeploymentAccountResponse>(command, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
@@ -62,12 +62,12 @@ public class DeploymentAccountController : ControllerBase
     /// <summary>Tests a saved account, with optional unsaved edits (the update payload) applied first.</summary>
     [HttpPost("{accountId:int}/test")]
     [CanonicalRoute("POST", "{accountId:int}/connection-tests")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestDeploymentAccountResponse))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestSavedDeploymentAccountResponse))]
     public async Task<IActionResult> TestSavedDeploymentAccountAsync([FromRoute] int accountId, [FromBody] TestSavedDeploymentAccountCommand command, CancellationToken ct)
     {
         command.AccountId = accountId;   // route value is authoritative over any body value
 
-        var response = await _mediator.SendAsync<TestSavedDeploymentAccountCommand, TestDeploymentAccountResponse>(command, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestSavedDeploymentAccountCommand, TestSavedDeploymentAccountResponse>(command, ct).ConfigureAwait(false);
 
         return Ok(response);
     }

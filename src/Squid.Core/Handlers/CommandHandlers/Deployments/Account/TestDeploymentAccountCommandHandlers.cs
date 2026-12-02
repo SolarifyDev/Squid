@@ -3,23 +3,23 @@ using Squid.Message.Commands.Deployments.Account;
 
 namespace Squid.Core.Handlers.CommandHandlers.Deployments.Account;
 
-public class TestDeploymentAccountCommandHandler(IAccountConnectionTester tester) : ICommandHandler<TestDeploymentAccountCommand, TestDeploymentAccountResponse>
+public class TestDeploymentAccountCommandHandler(IAccountConnectionTester tester) : ICommandHandler<TestDeploymentAccountCommand, TestUnsavedDeploymentAccountResponse>
 {
-    public async Task<TestDeploymentAccountResponse> Handle(IReceiveContext<TestDeploymentAccountCommand> context, CancellationToken cancellationToken)
+    public async Task<TestUnsavedDeploymentAccountResponse> Handle(IReceiveContext<TestDeploymentAccountCommand> context, CancellationToken cancellationToken)
     {
         var result = await tester.TestDraftAsync(context.Message, cancellationToken).ConfigureAwait(false);
 
-        return new TestDeploymentAccountResponse { Data = result };
+        return new TestUnsavedDeploymentAccountResponse { Data = result };
     }
 }
 
-public class TestSavedDeploymentAccountCommandHandler(IAccountConnectionTester tester) : ICommandHandler<TestSavedDeploymentAccountCommand, TestDeploymentAccountResponse>
+public class TestSavedDeploymentAccountCommandHandler(IAccountConnectionTester tester) : ICommandHandler<TestSavedDeploymentAccountCommand, TestSavedDeploymentAccountResponse>
 {
-    public async Task<TestDeploymentAccountResponse> Handle(IReceiveContext<TestSavedDeploymentAccountCommand> context, CancellationToken cancellationToken)
+    public async Task<TestSavedDeploymentAccountResponse> Handle(IReceiveContext<TestSavedDeploymentAccountCommand> context, CancellationToken cancellationToken)
     {
         var result = await tester.TestSavedAsync(context.Message, cancellationToken).ConfigureAwait(false);
 
-        return new TestDeploymentAccountResponse { Data = result };
+        return new TestSavedDeploymentAccountResponse { Data = result };
     }
 }
 

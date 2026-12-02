@@ -66,3 +66,17 @@ public class TestMachineConnectionCommand : ICommand, ISpaceScoped
 public class TestConnectionResponse : SquidResponse<ConnectionTestResult>
 {
 }
+
+// One response type per command, each the shared envelope with no members of its own: the JSON is the same, and every action's 200 type
+// names the one message that produces it.
+public class TestKubernetesApiConnectionResponse : TestConnectionResponse
+{
+}
+
+public class TestMachineConnectionDraftResponse : TestConnectionResponse
+{
+}
+
+public class TestMachineConnectionResponse : TestConnectionResponse
+{
+}

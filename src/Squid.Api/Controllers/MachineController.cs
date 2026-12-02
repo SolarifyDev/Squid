@@ -177,10 +177,10 @@ public class MachineController : ControllerBase
     /// <summary>Tests a brand-new, unsaved Kubernetes API target (the register payload): runs the real health check, records nothing.</summary>
     [HttpPost("test-connection/kubernetes-api")]
     [CanonicalRoute("POST", "connection-tests/kubernetes-api")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestKubernetesApiConnectionResponse))]
     public async Task<IActionResult> TestKubernetesApiConnectionAsync([FromBody] TestKubernetesApiConnectionCommand command, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestKubernetesApiConnectionCommand, TestConnectionResponse>(command, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestKubernetesApiConnectionCommand, TestKubernetesApiConnectionResponse>(command, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
@@ -188,10 +188,10 @@ public class MachineController : ControllerBase
     /// <summary>Tests unsaved edits of a saved Kubernetes API target (applied over it as saving would): runs the real health check, records nothing.</summary>
     [HttpPost("{machineId:int}/test-connection/draft")]
     [CanonicalRoute("POST", "{machineId:int}/connection-tests/draft")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestMachineConnectionDraftResponse))]
     public async Task<IActionResult> TestMachineConnectionDraftAsync([FromRoute] int machineId, [FromBody] TestMachineConnectionDraftCommand command, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestMachineConnectionDraftCommand, TestConnectionResponse>(command with { MachineId = machineId }, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestMachineConnectionDraftCommand, TestMachineConnectionDraftResponse>(command with { MachineId = machineId }, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
@@ -199,10 +199,10 @@ public class MachineController : ControllerBase
     /// <summary>Tests a saved target: its manual health check (recorded), with a plain-language cause.</summary>
     [HttpPost("{machineId:int}/test-connection")]
     [CanonicalRoute("POST", "{machineId:int}/connection-tests")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestMachineConnectionResponse))]
     public async Task<IActionResult> TestMachineConnectionAsync([FromRoute] int machineId, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestMachineConnectionCommand, TestConnectionResponse>(new TestMachineConnectionCommand { MachineId = machineId }, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestMachineConnectionCommand, TestMachineConnectionResponse>(new TestMachineConnectionCommand { MachineId = machineId }, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
