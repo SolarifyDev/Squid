@@ -413,6 +413,85 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         Status().ShouldContain("\"status\": \"SUCCESS\"");
     }
 
+    // ── Files the Tentacle (service user) reads after an upgrade: same owner/mode as before this change, on every path ──
+    // Regression: a root scope that skipped the chown left last-upgrade.json root:root 0600, so the Tentacle's status read
+    // failed with "Permission denied" (real-systemd E2E). Main's contract: the script (root scope: chown; service-user scope:
+    // already ours) leaves the file owned by the service user, mode 0600 (from mktemp), after EVERY write.
+
+    private string ChownLog() => File.Exists(Path.Combine(_root, "chown.log")) ? File.ReadAllText(Path.Combine(_root, "chown.log")) : "";
+
+    private void AssertStatusFileOwnedByServiceUser(string finalStatus)
+    {
+        var lines = ChownLog().Split('\n').Where(l => l.StartsWith($"chown squid-tentacle:squid-tentacle {_statusFile} ", StringComparison.Ordinal)).ToList();
+
+        lines.ShouldNotBeEmpty("root scope wrote last-upgrade.json (root-owned 0600) and never chowned it to the service user: the Tentacle cannot read the outcome");
+        lines.Last().ShouldContain($"\"status\": \"{finalStatus}\"", Case.Sensitive, "the LAST status written must be followed by a chown");
+        File.GetUnixFileMode(_statusFile).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite, "mktemp mode, unchanged from before this change");
+    }
+
+    [Fact]
+    public void RootScope_Success_LeavesTheStatusFileChownedToTheServiceUser()
+    {
+        SetHealth("ok");
+
+        RunPhaseB("apt", asRoot: true).ExitCode.ShouldBe(0);
+
+        AssertStatusFileOwnedByServiceUser("SUCCESS");
+    }
+
+    [Fact]
+    public void RootScope_VersionedSuccess_LeavesTheStatusFileChownedToTheServiceUser()
+    {
+        SetHealth("ok");
+        var old = NewVersionDir(Old);
+        Directory.CreateSymbolicLink(Path.Combine(_installDir, "current"), old);
+
+        RunPhaseB("tarball", versioned: true, extract: NewExtract(Target), oldVerTarget: old, asRoot: true).ExitCode.ShouldBe(0);
+
+        AssertStatusFileOwnedByServiceUser("SUCCESS");
+    }
+
+    [Fact]
+    public void RootScope_Rollback_LeavesTheStatusFileChownedToTheServiceUser()
+    {
+        SetHealth("flat-old-only");
+        NewFlatInstall(Old);
+
+        RunPhaseB("tarball", extract: NewExtract(Target), asRoot: true).ExitCode.ShouldNotBe(0);
+
+        AssertStatusFileOwnedByServiceUser("ROLLED_BACK");
+    }
+
+    [Fact]
+    public void RootScope_CriticalFailure_LeavesTheStatusFileChownedToTheServiceUser()
+    {
+        SetHealth("never");
+        NewFlatInstall(Old);
+
+        RunPhaseB("tarball", extract: NewExtract(Target), asRoot: true).ExitCode.ShouldBe(9);
+
+        AssertStatusFileOwnedByServiceUser("ROLLBACK_CRITICAL_FAILED");
+    }
+
+    [Fact]
+    public void HelperScope_FilesTheTentacleReads_AreOwnedByTheServiceUser_AndReadableAsBefore()
+    {
+        SetHealth("ok");
+
+        RunPhaseB("apt").ExitCode.ShouldBe(0);
+
+        // We ARE the service user in this scope: everything we write is ours. Modes must match the root scope's (status 0600 from mktemp;
+        // events + upgrade log world-readable, as the Tentacle's capabilities read needs).
+        File.GetUnixFileMode(_statusFile).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        ChownLog().ShouldNotContain(_statusFile, Case.Sensitive, "no chown is attempted (and none is granted) for a file the service user already owns");
+
+        var events = Path.Combine(_state, "upgrade-events.jsonl");
+        File.Exists(events).ShouldBeTrue();
+        (File.GetUnixFileMode(events) & UnixFileMode.OtherRead).ShouldBe(UnixFileMode.OtherRead);
+        (File.GetUnixFileMode(_log) & UnixFileMode.OtherRead).ShouldBe(UnixFileMode.OtherRead);
+        File.Exists(Path.Combine(_state, "upgrade.lock")).ShouldBeFalse("the lock file is Phase A's and is untouched by Phase B");
+    }
+
     // ── Static producer/consumer pins ───────────────────────────────────────
 
     [Fact]
@@ -448,7 +527,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
 
     // ── Harness ─────────────────────────────────────────────────────────────
 
-    private (int ExitCode, string Output) RunPhaseB(string method, bool versioned = false, string extract = "", string oldVerTarget = "", string snapshot = "", bool rootOwnedInstall = false, string tmpdir = null)
+    private (int ExitCode, string Output) RunPhaseB(string method, bool versioned = false, string extract = "", string oldVerTarget = "", string snapshot = "", bool rootOwnedInstall = false, string tmpdir = null, bool asRoot = false)
     {
         var script = RenderForTest(rootOwnedInstall);
         var path = Path.Combine(_root, "scoped.sh");
@@ -470,6 +549,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         psi.Environment["OLD_VERSION_RPM"] = $"{Old}-1";
         psi.Environment["STUB_DEB_VERSION"] = Old;
         if (tmpdir != null) psi.Environment["TMPDIR"] = tmpdir;
+        if (asRoot) psi.Environment["STUB_AS_ROOT"] = "1";
 
         using var p = Process.Start(psi)!;
         var stdout = p.StandardOutput.ReadToEndAsync();
@@ -548,7 +628,12 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         // A stand-in root scope: `id -u` reports 0 there. getent/chown/install are neutralised because the test user is not root.
         Stub("id", "[ \"$1\" = \"-u\" ] && [ -n \"${STUB_AS_ROOT:-}\" ] && { echo 0; exit 0; }; exec /usr/bin/id \"$@\"");
         Stub("getent", "exit 0");
-        Stub("chown", "exit 0");
+        // chown is recorded (not performed: the test user is not root) together with the status the file holds at that moment,
+        // so a test can prove the LAST status written was followed by a chown to the service user.
+        Stub("chown", $$"""
+            echo "chown $* status=$(grep -o '"status": "[A-Z_]*"' "{{_statusFile}}" 2>/dev/null | head -1)" >> "{{_root}}/chown.log"
+            exit 0
+            """);
         Stub("install", """
             args=(); skip=0
             for a in "$@"; do
@@ -627,6 +712,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
               ok) exit 0 ;;
               after-rollback) [ -e "{{_root}}/rolledback" ] ;;
               flat-old-only) grep -q "{{Old}}" "{{_installDir}}/Squid.Tentacle" ;;
+              never) exit 1 ;;
             esac
             """);
     }

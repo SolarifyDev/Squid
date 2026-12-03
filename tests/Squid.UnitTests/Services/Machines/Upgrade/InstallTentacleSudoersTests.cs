@@ -176,6 +176,24 @@ public sealed class InstallTentacleSudoersTests
     }
 
     [Fact]
+    public void UpgradeScriptTemplate_EveryPlaceholderIsSubstituted_AndTheSetIsPinned()
+    {
+        var template = File.ReadAllText(PrivilegeLayoutFiles.ResourcePath("upgrade-linux-tentacle.sh"));
+        var placeholders = Regex.Matches(template, @"\{\{([A-Z0-9_]+)\}\}").Select(m => m.Groups[1].Value).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToArray();
+
+        placeholders.ShouldBe(new[]
+        {
+            "DOWNLOAD_URL", "EXPECTED_SHA256", "HEALTHCHECK_RETRIES", "HEALTHCHECK_URL", "INSTALL_DIR", "INSTALL_METHODS", "PACKAGE_INSTALL_BODY",
+            "PACKAGE_INSTALL_HELPER", "SERVICE_NAME", "SERVICE_USER", "STATE_DIR", "SUDOERS_BODY", "TARGET_VERSION", "UPGRADE_PRIV_BODY", "UPGRADE_PRIV_HELPER"
+        });
+
+        var rendered = LinuxTentacleUpgradeStrategy.BuildScript("1.4.2");
+
+        foreach (var placeholder in placeholders)
+            rendered.ShouldNotContain("{{" + placeholder + "}}", customMessage: $"{{{{{placeholder}}}}} is never substituted: it would ship literally to every agent");
+    }
+
+    [Fact]
     public void InstallScript_Sudoers_HasNoBackticks_BecauseTheHeredocIsUnquoted()
     {
         // <<SUDOERS_EOF is unquoted so bash expands ${SERVICE_USER}; that mode also runs command

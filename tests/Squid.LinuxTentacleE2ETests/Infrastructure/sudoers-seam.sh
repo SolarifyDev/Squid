@@ -49,6 +49,11 @@ for bin in apt-get dnf yum systemd-run; do
     chmod 755 "/usr/bin/$bin"
 done
 
+# ── Producer: the installer's stale rollback-dir handling (a separate section of the installer) ──────
+# A service-owned rollback dir left by an older installer feeds a root dpkg: the helper layout must remove it.
+sed -n '/^# -- rollback dir layout/,/^# -- end rollback dir layout/p' /seam/install-tentacle.sh > /tmp/rollback-frag.sh
+PRIVILEGE_LAYOUT=helper STATE_DIR="$STATE" bash -eu /tmp/rollback-frag.sh
+
 # ── Producer: the installer's real sudoers + helper block ───────────────────
 sed -n '/^# -- Sudoers rule for the upgrade flow/,/^# Verify binary is runnable/p' /seam/install-tentacle.sh > /tmp/install-block.sh
 INSTALL_OUT=$(PRIVILEGE_LAYOUT=helper SERVICE_USER="$USER_NAME" STATE_DIR="$STATE" bash -euo pipefail /tmp/install-block.sh 2>&1)

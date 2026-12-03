@@ -150,10 +150,17 @@ STATUS_JSON
   # as the fallback for hosts where it is root-owned; its sudoers rule uses an
   # argument wildcard that sudo-rs rejects, so it cannot be the primary path.
   mv "$tmp" "$STATUS_FILE" 2>/dev/null || sudo mv "$tmp" "$STATUS_FILE" 2>/dev/null || { rm -f "$tmp"; return; }
-  # The unprivileged mv above already leaves the file owned by us; only the sudo-mv fallback
-  # (root-owned state dir, legacy hosts) can leave it root-owned. Never chown a file we own:
-  # hosts on the least-privilege layout have no chown rule, and chown follows symlinks.
-  [ -O "$STATUS_FILE" ] || sudo chown "$SERVICE_USER:$SERVICE_USER" "$STATUS_FILE" 2>/dev/null || true
+  # The Tentacle (service user) reads this file to report the upgrade outcome, so it must end up owned by
+  # the service user on EVERY path. In the root scope (legacy hosts) the file we just moved is root-owned
+  # (mktemp 0600 as root): chown it, exactly as before. In the service-user scope (helper layout) the mv
+  # already left it ours and there is no chown rule to lean on; only the sudo-mv fallback (root-owned
+  # state dir) can leave it root-owned there. The file is the one we just renamed into place, so the chown
+  # cannot be steered through a symlink.
+  if [ "$(id -u)" = "0" ]; then
+    chown "$SERVICE_USER:$SERVICE_USER" "$STATUS_FILE" 2>/dev/null || true
+  else
+    [ -O "$STATUS_FILE" ] || sudo chown "$SERVICE_USER:$SERVICE_USER" "$STATUS_FILE" 2>/dev/null || true
+  fi
 }
 
 # Captured once at script start so every write_status during this invocation

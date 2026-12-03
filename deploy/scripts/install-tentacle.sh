@@ -379,9 +379,8 @@ STATE_DIR="/var/lib/squid-tentacle"
 mkdir -p "$STATE_DIR"
 chmod 755 "$STATE_DIR"
 
+# -- rollback dir layout
 if [ "$PRIVILEGE_LAYOUT" = "helper" ]; then
-    if [ "$PRIVILEGE_LAYOUT" = "helper" ]; then
-    if [ "$PRIVILEGE_LAYOUT" = "helper" ]; then
     # Auto-rollback snapshots live in the ROOT-owned /var/lib/squid-tentacle-rollback,
     # created and filled only by the upgrade-priv helper (root downloads the
     # previous package from the signed repo and records its checksum). They must
@@ -396,18 +395,7 @@ else
     # that user; an upgrade by a capable server replaces it with the root-owned snapshot dir.
     mkdir -p "$STATE_DIR/rollback"
 fi
-else
-    # LEGACY layout (server predates the helper layout): Phase A's apt method writes the
-    # previous-version .deb here AS $SERVICE_USER, so the directory must be writable by
-    # that user; an upgrade by a capable server replaces it with the root-owned snapshot dir.
-    mkdir -p "$STATE_DIR/rollback"
-fi
-else
-    # LEGACY layout (server predates the helper layout): Phase A's apt method writes the
-    # previous-version .deb here AS $SERVICE_USER, so the directory must be writable by
-    # that user; an upgrade by a capable server replaces it with the root-owned snapshot dir.
-    mkdir -p "$STATE_DIR/rollback"
-fi
+# -- end rollback dir layout
 
 # Transfer ownership to the service user if one exists.
 if getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
