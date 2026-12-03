@@ -47,6 +47,15 @@ public sealed class RegistrationServerTrustTests : IDisposable
         Resolve(string.Empty).ShouldBeEmpty("adding a pin to an unpinned agent would reject a certificate it accepts today");
     }
 
+    [Fact]
+    public void PinnedAgent_DoesNotTrustAThumbprintTheServerRetired_OnRegistrationEither()
+    {
+        var trust = new ServerTrustSet(new ServerTrustStore(_dir));
+        trust.Apply(Next, Array.Empty<string>(), new[] { Old });
+
+        Resolve(Old).ShouldBe(new[] { Next });
+    }
+
     private IReadOnlyCollection<string> Resolve(string serverCertificate)
     {
         var client = new TentacleRegistrationClient(new TentacleSettings { ServerCertificate = serverCertificate, CertsPath = _dir }, "/api/register");

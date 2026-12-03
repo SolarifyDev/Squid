@@ -100,6 +100,46 @@ public sealed class ServerCertificateAnnouncementTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Retired_StaysRetired_AfterAListeningAgentRestarts_EvenThoughConfigStillNamesIt()
+    {
+        var dir = NewDir();
+        var first = StartListeningAgent(_oldCert.Thumbprint, new ServerTrustSet(new ServerTrustStore(dir)));
+        await NewServer(_oldCert).AnnounceToListeningAgent(first.ListeningPort, _agentCert.Thumbprint, Announce(_oldCert, next: _nextCert));
+        await NewServer(_nextCert).AnnounceToListeningAgent(first.ListeningPort, _agentCert.Thumbprint, new ServerCertificateAnnouncement { Current = _nextCert.Thumbprint, Retired = { _oldCert.Thumbprint } });
+        await first.DisposeAsync();
+        _disposables.Remove(first);
+
+        var restarted = StartListeningAgent(_oldCert.Thumbprint, new ServerTrustSet(new ServerTrustStore(dir)));
+
+        (await NewServer(_nextCert).CallListeningAgent(restarted.ListeningPort, _agentCert.Thumbprint, Long)).ShouldBe(ProcessState.Running);
+        await Should.ThrowAsync<Exception>(() => NewServer(_oldCert).CallListeningAgent(restarted.ListeningPort, _agentCert.Thumbprint, Short), "a restart must not bring a retired certificate back just because the config still lists it");
+    }
+
+    [Fact]
+    public async Task Retired_StaysRetired_AfterAPollingAgentRestarts_AndItPinsTheCurrentCertificate()
+    {
+        var dir = NewDir();
+        var server = NewServer(_oldCert);
+        var first = StartPollingAgent(server, _oldCert.Thumbprint, new ServerTrustSet(new ServerTrustStore(dir)));
+        await server.AnnounceToPollingAgent("sub-1", _agentCert.Thumbprint, Announce(_oldCert, next: _nextCert));
+        await server.Restart(_nextCert);
+        (await server.CallPollingAgent("sub-1", _agentCert.Thumbprint, Long)).ShouldBe(ProcessState.Running);
+        await server.AnnounceToPollingAgent("sub-1", _agentCert.Thumbprint, new ServerCertificateAnnouncement { Current = _nextCert.Thumbprint, Retired = { _oldCert.Thumbprint } });
+        await first.DisposeAsync();
+        _disposables.Remove(first);
+
+        var restarted = StartPollingAgent(server, _oldCert.Thumbprint, new ServerTrustSet(new ServerTrustStore(dir)), followEvery: TimeSpan.FromHours(1));
+
+        restarted.PollPins.ShouldBe(new[] { _nextCert.Thumbprint }, "the initial pin (the follower is effectively off) must not be the retired configured thumbprint");
+        (await CallUntilRunning(server)).ShouldBe(ProcessState.Running);
+        restarted.IsTrusted(_oldCert.Thumbprint).ShouldBeFalse();
+
+        await server.Restart(_oldCert);
+
+        await Should.ThrowAsync<Exception>(() => server.CallPollingAgent("sub-1", _agentCert.Thumbprint, Short), "the retired certificate must not be able to serve the restarted agent");
+    }
+
+    [Fact]
     public async Task Announcement_CannotRetireItsOwnCurrentCertificate()
     {
         var host = StartListeningAgent(_oldCert.Thumbprint, NewTrust());
@@ -231,6 +271,22 @@ public sealed class ServerCertificateAnnouncementTests : IAsyncLifetime
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────
 
+    // The replaced agent's last poll connection can swallow one request while it shuts down; the restarted agent answers the retry.
+    private async Task<ProcessState> CallUntilRunning(RotationServer server)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await server.CallPollingAgent("sub-1", _agentCert.Thumbprint, Long);
+            }
+            catch (Exception) when (attempt < 5)
+            {
+                await Task.Delay(500);
+            }
+        }
+    }
+
     private static ServerCertificateAnnouncement Announce(X509Certificate2 current, X509Certificate2 next) => new() { Current = current.Thumbprint, Next = { next.Thumbprint } };
 
     private RotationServer NewServer(X509Certificate2 cert)
@@ -243,11 +299,11 @@ public sealed class ServerCertificateAnnouncementTests : IAsyncLifetime
         return server;
     }
 
-    private TentacleHalibutHost StartPollingAgent(RotationServer server, string configuredThumbprint, ServerTrustSet trust)
+    private TentacleHalibutHost StartPollingAgent(RotationServer server, string configuredThumbprint, ServerTrustSet trust, TimeSpan? followEvery = null)
     {
         var host = NewHost(new TentacleSettings { ServerCommsUrl = server.Url.ToString() }, trust);
 
-        host.PinRecheckInterval = TimeSpan.FromMilliseconds(200);
+        host.PinRecheckInterval = followEvery ?? TimeSpan.FromMilliseconds(200);
         host.ProbeTimeout = TimeSpan.FromSeconds(2);
         host.StartPolling(configuredThumbprint, "sub-1");
 

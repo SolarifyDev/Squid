@@ -120,7 +120,9 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
         foreach (var thumbprint in _trust.Effective)
             _runtime.Trust(thumbprint);
 
-        var configuredPin = trusted.Count > 0 ? trusted[0] : serverThumbprint;
+        // First EFFECTIVE thumbprint, not first configured: a configured one the server retired must not be pinned after a restart.
+        // With nothing retired the two are the same value, so an agent that never rotated pins exactly what it always did.
+        var configuredPin = trusted.Count > 0 ? _trust.Effective[0] : serverThumbprint;
 
         var pollUri = ResolvePollUri(subscriptionId, subscriptionUri);
         var serverUrls = _settings.GetServerCommsUrls();

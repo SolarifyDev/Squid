@@ -12,10 +12,13 @@ public static class ServerThumbprintFormat
 
     public static bool IsValid(string value) => value != null && value.Trim().Length == Length && value.Trim().All(Uri.IsHexDigit);
 
-    public static IReadOnlyList<string> NormalizeAll(IEnumerable<string> values)
+    public static IReadOnlyList<string> NormalizeAll(IEnumerable<string> values) => Normalize(values).Take(MaxAnnounced).ToList();
+
+    /// <summary>Same normalisation without the per-announcement cap (the retired set accumulates across announcements).</summary>
+    public static IReadOnlyList<string> Normalize(IEnumerable<string> values)
     {
         if (values == null) return Array.Empty<string>();
 
-        return values.Where(IsValid).Select(v => v.Trim().ToUpperInvariant()).Distinct().Take(MaxAnnounced).ToList();
+        return values.Where(IsValid).Select(v => v.Trim().ToUpperInvariant()).Distinct().ToList();
     }
 }

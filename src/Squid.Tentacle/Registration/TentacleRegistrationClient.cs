@@ -257,7 +257,11 @@ public class TentacleRegistrationClient
 
         if (configured.Count == 0) return configured;
 
-        return configured.Concat(new ServerTrustStore(_settings.CertsPath).Load()).ToList();
+        var trust = new ServerTrustSet(new ServerTrustStore(_settings.CertsPath));
+
+        trust.SetConfigured(configured);
+
+        return trust.Effective;
     }
 
     private HttpMessageHandler BuildHandler()

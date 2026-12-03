@@ -1,23 +1,26 @@
+using Serilog;
+
 namespace Squid.Tentacle.Certificate;
 
 /// <summary>
 /// The server thumbprints an agent trusts, as one set: the CONFIGURED ones (what registration / config named, as before
-/// rotation existed) plus the ANNOUNCED ones (learned from the server over an already-trusted channel and persisted).
-/// Every consumer — the Halibut trust list, the polling pin, the registration TLS check and the capabilities report —
-/// reads <see cref="Effective"/>, so they cannot disagree about who the agent trusts.
+/// rotation existed) plus the ANNOUNCED ones (learned from the server over an already-trusted channel and persisted), minus
+/// the RETIRED ones (also persisted, so a restart does not trust a retired certificate again just because the configuration
+/// still names it). Every consumer — the Halibut trust list, the polling pin, the registration TLS check and the capabilities
+/// report — reads <see cref="Effective"/>, so they cannot disagree about who the agent trusts.
 /// </summary>
 public sealed class ServerTrustSet
 {
     private readonly object _gate = new();
     private readonly ServerTrustStore _store;
     private IReadOnlyList<string> _configured = Array.Empty<string>();
-    private IReadOnlyList<string> _announced;
+    private ServerTrustState _state;
     private bool _canFollowRotation = true;
 
     public ServerTrustSet(ServerTrustStore store)
     {
         _store = store ?? new ServerTrustStore(null);
-        _announced = _store.Load();
+        _state = _store.LoadState();
     }
 
     /// <summary>
@@ -29,22 +32,31 @@ public sealed class ServerTrustSet
 
     public IReadOnlyList<string> Configured { get { lock (_gate) return _configured; } }
 
-    public IReadOnlyList<string> Announced { get { lock (_gate) return _announced; } }
+    public IReadOnlyList<string> Announced { get { lock (_gate) return _state.Announced; } }
 
-    /// <summary>Configured first (so the first entry stays the primary pin), then announced ones not already present.</summary>
-    public IReadOnlyList<string> Effective { get { lock (_gate) return Union(_configured, _announced); } }
+    public IReadOnlyList<string> Retired { get { lock (_gate) return _state.Retired.ToList(); } }
+
+    /// <summary>
+    /// Configured first (so the first entry stays the primary pin), then announced ones not already present, without the retired
+    /// ones. It never comes out empty when something was trusted: if retiring would leave nothing, the agent keeps what it had.
+    /// </summary>
+    public IReadOnlyList<string> Effective { get { lock (_gate) return ComputeEffective(); } }
 
     public void SetConfigured(IEnumerable<string> thumbprints)
     {
         lock (_gate)
+        {
             _configured = Union(thumbprints ?? Array.Empty<string>(), Array.Empty<string>());
+
+            LogRetiredStillNamed();
+        }
     }
 
     /// <summary>
     /// Applies a server announcement: the server's current certificate and the ones it is rotating to become the announced
-    /// set (persisted), and any retired thumbprint stops being trusted. The current thumbprint is never retirable by the same
-    /// announcement, so an announcement cannot leave the agent trusting nothing the server presents. Returns whether anything changed;
-    /// an announcement without a valid current thumbprint changes nothing.
+    /// set (persisted), and any retired thumbprint stops being trusted, durably. The current thumbprint is never retirable by the
+    /// same announcement, so an announcement cannot leave the agent trusting nothing the server presents. Returns whether anything
+    /// changed; an announcement without a valid current thumbprint changes nothing.
     /// </summary>
     public bool Apply(string current, IEnumerable<string> next, IEnumerable<string> retired)
     {
@@ -52,21 +64,56 @@ public sealed class ServerTrustSet
 
         if (currentThumbprint == null) return false;
 
-        var retiredSet = ServerThumbprintFormat.NormalizeAll(retired).Where(r => r != currentThumbprint).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var announced = ServerThumbprintFormat.NormalizeAll(new[] { currentThumbprint }.Concat(next ?? Array.Empty<string>())).Where(a => !retiredSet.Contains(a)).ToList();
+        var retiredNow = ServerThumbprintFormat.NormalizeAll(retired).Where(r => r != currentThumbprint).ToList();
+        var announced = ServerThumbprintFormat.NormalizeAll(new[] { currentThumbprint }.Concat(next ?? Array.Empty<string>())).Where(a => !retiredNow.Contains(a)).ToList();
 
         lock (_gate)
         {
-            var remaining = _configured.Where(c => !retiredSet.Contains(c)).ToList();
-            var changed = !announced.SequenceEqual(_announced, StringComparer.OrdinalIgnoreCase) || remaining.Count != _configured.Count;
+            var updated = BuildUpdatedState(announced, retiredNow);
 
-            _configured = remaining;
-            _announced = announced;
+            if (updated.SameAs(_state)) return false;
 
-            if (changed) _store.Save(announced);
+            _state = updated;
+            _store.Save(_state);
 
-            return changed;
+            LogRetiredStillNamed();
+
+            return true;
         }
+    }
+
+    // Caller holds _gate.
+    private ServerTrustState BuildUpdatedState(List<string> announced, List<string> retiredNow)
+    {
+        var updated = _state.Clone();
+
+        updated.AnnouncedBy = new Dictionary<string, List<string>> { [ServerTrustState.LegacyKey] = announced };
+        updated.Retired = updated.Retired.Where(r => !announced.Contains(r, StringComparer.OrdinalIgnoreCase)).Concat(retiredNow).Distinct(StringComparer.OrdinalIgnoreCase).TakeLast(ServerTrustState.MaxRetired).ToList();
+
+        return updated;
+    }
+
+    // Caller holds _gate.
+    private List<string> ComputeEffective()
+    {
+        var candidates = Union(_configured, _state.Announced);
+        var kept = candidates.Where(c => !_state.IsRetired(c)).ToList();
+
+        return kept.Count > 0 ? kept : candidates;
+    }
+
+    // Caller holds _gate.
+    private void LogRetiredStillNamed()
+    {
+        var candidates = Union(_configured, _state.Announced);
+        var retired = candidates.Where(_state.IsRetired).ToList();
+
+        if (retired.Count == 0) return;
+
+        if (retired.Count == candidates.Count)
+            Log.Warning("Every server thumbprint this agent knows ({Count}) was retired by the server; keeping them so the agent is not left trusting nothing. Re-register or update ServerCertificate", retired.Count);
+        else
+            Log.Information("{Count} configured server thumbprint(s) were retired by the server and are not trusted", retired.Count);
     }
 
     private static List<string> Union(IEnumerable<string> first, IEnumerable<string> second)
