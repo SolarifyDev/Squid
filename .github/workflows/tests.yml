@@ -144,5 +144,15 @@ jobs:
       - name: Build
         run: dotnet build tests/Squid.IntegrationTests/Squid.IntegrationTests.csproj --configuration Release --no-restore
 
+      # Each test class runs against its own database with its own connection pool, and classes run in parallel, so the
+      # suite needs more than Postgres's default 100 connections ("53300: sorry, too many clients already"). A service
+      # container takes no server arguments, so raise the limit and restart it before the tests start.
+      - name: Raise Postgres max_connections
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_connections = 300"
+          docker restart ${{ job.services.postgres.id }}
+          for i in $(seq 1 30); do docker exec ${{ job.services.postgres.id }} pg_isready -U postgres && break; sleep 2; done
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -tAc "SHOW max_connections"
+
       - name: Run Squid.IntegrationTests
         run: dotnet test tests/Squid.IntegrationTests/Squid.IntegrationTests.csproj --configuration Release --no-build --verbosity normal
