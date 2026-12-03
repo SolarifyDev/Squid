@@ -70,10 +70,12 @@ public sealed class SensitiveVariableDispatchSeamTests
         var runner = new Mock<ILocalProcessRunner>();
 
         runner.Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>()))
-            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>>((_, args, dir, _, _, _, _) =>
+            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>>((_, args, dir, _, _, _, env) =>
             {
                 cipher = File.ReadAllBytes(Path.Combine(dir, "sensitiveVariables.json"));
-                password = File.ReadAllText(Directory.GetFiles(dir, "*.sh").Concat(Directory.GetFiles(dir, "*.ps1")).Single()).Split("--password=")[1].Split('"', ' ', '\r', '\n')[0];
+                // A server-local run delivers the password in the environment, never in the script or argv.
+                File.ReadAllText(Directory.GetFiles(dir, "*.sh").Concat(Directory.GetFiles(dir, "*.ps1")).Single()).ShouldNotContain(env["SQUID_CALAMARI_SENSITIVE_PASSWORD"]);
+                password = env["SQUID_CALAMARI_SENSITIVE_PASSWORD"];
             })
             .ReturnsAsync(new ScriptExecutionResult { Success = true });
 
