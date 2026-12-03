@@ -82,12 +82,8 @@ public partial class DeploymentService : IDeploymentService
     {
         Log.Information("Creating deployment for release {ReleaseId} to environment {EnvironmentId}", command.ReleaseId, command.EnvironmentId);
 
-        var specificMachineIds = NormalizeMachineIds(command.SpecificMachineIds);
-        var excludedMachineIds = NormalizeMachineIds(command.ExcludedMachineIds);
-        var skipActionIds = NormalizePositiveIds(command.SkipActionIds);
-        var queueTime = NormalizeUtc(command.QueueTime);
-        var queueTimeExpiry = NormalizeUtc(command.QueueTimeExpiry);
-        var deploymentRequestPayload = BuildDeploymentRequestPayload(command, queueTime, queueTimeExpiry, specificMachineIds, excludedMachineIds, skipActionIds);
+        var deploymentRequestPayload = BuildDeploymentRequestPayload(command);
+        var queueTime = deploymentRequestPayload.QueueTime;
 
         var preview = await PreviewInternalAsync(deploymentRequestPayload, DeploymentValidationStage.Create, cancellationToken).ConfigureAwait(false);
 
@@ -171,6 +167,11 @@ public partial class DeploymentService : IDeploymentService
             Deployment = _mapper.Map<DeploymentDto>(deployment)
         };
     }
+
+    // The checks CreateDeploymentAsync makes before it writes anything, on the very payload it would store; nothing is created.
+    public Task<DeploymentPreviewResult> PreviewCreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default) => PreviewInternalAsync(BuildDeploymentRequestPayload(command), DeploymentValidationStage.Create, cancellationToken);
+
+    private static DeploymentRequestPayload BuildDeploymentRequestPayload(CreateDeploymentCommand command) => BuildDeploymentRequestPayload(command, NormalizeUtc(command.QueueTime), NormalizeUtc(command.QueueTimeExpiry), NormalizeMachineIds(command.SpecificMachineIds), NormalizeMachineIds(command.ExcludedMachineIds), NormalizePositiveIds(command.SkipActionIds));
 
     private static HashSet<int> NormalizeMachineIds(IEnumerable<string> machineIds)
     {

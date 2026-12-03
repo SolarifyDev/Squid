@@ -1,6 +1,8 @@
 using System.Linq;
 using Squid.Core.Services.Plans;
 using Squid.Message.Attributes;
+using Squid.Message.Commands.Deployments.Variable;
+using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Models.Plans;
 
 namespace Squid.UnitTests.Services.Plans;
@@ -81,6 +83,74 @@ public class PlanDiffTests
     }
 
     [Fact]
+    public void AVariableSetSave_NeverShowsASensitiveValue_OnEitherSide_ButShowsAPlainOne()
+    {
+        var current = new VariableSetDto { Id = 3, Variables = [new VariableDto { Name = "Password", Value = "stored-secret", IsSensitive = true }, new VariableDto { Name = "Region", Value = "eu" }] };
+        var request = new UpdateVariableSetCommand { Id = 3, Variables = [new VariableModel { Name = "Password", Value = "hunter2", IsSensitive = true }, new VariableModel { Name = "Region", Value = "us" }] };
+
+        var change = PlanDiff.Compute(current, request, ["Id"], deletes: false).Changes.Single(c => c.Path == "/variables");
+
+        change.Requested!.Value.GetRawText().ShouldNotContain("hunter2");
+        change.Current!.Value.GetRawText().ShouldNotContain("stored-secret");
+        change.Requested.Value.GetRawText().ShouldContain("\"us\"");
+        change.Current.Value.GetRawText().ShouldContain("\"eu\"");
+    }
+
+    [Fact]
+    public void AChangeOnlyToSensitiveValues_IsListedAsSet_WithoutAnyValue()
+    {
+        var diff = PlanDiff.Compute(new Holder { Items = [new Item { Name = "a", Value = "old", IsSensitive = true }] }, new Holder { Items = [new Item { Name = "a", Value = "new", IsSensitive = true }] }, [], deletes: false);
+
+        var change = diff.Changes.ShouldHaveSingleItem();
+        (change.Path, change.IsSecret, change.Current, change.Requested).ShouldBe(("/items", true, null, null));
+    }
+
+    [Theory]
+    [InlineData("same")]
+    [InlineData("other")]
+    public void ASensitiveValueSent_IsListedAsSet_WhetherOrNotItEqualsTheStoredOne(string sent)
+    {
+        // Telling "unchanged" from "changed" would let a caller guess a stored secret one preview at a time.
+        var diff = PlanDiff.Compute(new Holder { Items = [new Item { Name = "a", Value = "same", IsSensitive = true }] }, new Holder { Items = [new Item { Name = "a", Value = sent, IsSensitive = true }] }, [], deletes: false);
+
+        var change = diff.Changes.ShouldHaveSingleItem();
+        (change.Path, change.IsSecret, change.Current, change.Requested).ShouldBe(("/items", true, null, null));
+    }
+
+    [Fact]
+    public void ASensitiveValueNotSent_IsNoChange()
+    {
+        var diff = PlanDiff.Compute(new Holder { Items = [new Item { Name = "a", Value = "same", IsSensitive = true }] }, new Holder { Items = [new Item { Name = "a", Value = "", IsSensitive = true }] }, [], deletes: false);
+
+        diff.Changes.Where(c => c.Current != null || c.Requested != null).SelectMany(c => new[] { c.Current?.GetRawText(), c.Requested?.GetRawText() }).ShouldAllBe(text => text == null || !text.Contains("same"));
+    }
+
+    [Fact]
+    public void ADelete_NeverListsASensitiveValue()
+    {
+        var current = new VariableSetDto { Id = 3, Variables = [new VariableDto { Name = "Password", Value = "stored-secret", IsSensitive = true }, new VariableDto { Name = "Region", Value = "eu" }] };
+
+        var diff = PlanDiff.Compute(current, new DeleteVariableSetCommand { Id = 3 }, ["Id"], deletes: true);
+
+        var variables = diff.Changes.Single(c => c.Path == "/variables").Current!.Value.GetRawText();
+        variables.ShouldNotContain("stored-secret");
+        variables.ShouldContain("\"eu\"");
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ASensitiveValueOfAnObject_IsListedAsSet_AndShownOnlyWhenNeitherSideIsSensitive(bool sensitive, bool shown)
+    {
+        var diff = PlanDiff.Compute(new Holder { Single = new Item { Value = "old", IsSensitive = sensitive } }, new Holder { Single = new Item { Value = "new", IsSensitive = sensitive } }, [], deletes: false);
+
+        var change = diff.Changes.ShouldHaveSingleItem();
+        change.Path.ShouldBe("/single/value");
+        change.IsSecret.ShouldBe(!shown);
+        (change.Requested?.GetRawText()).ShouldBe(shown ? "\"new\"" : null);
+    }
+
+    [Fact]
     public void Unavailable_SaysWhy()
     {
         var diff = PlanDiff.Unavailable(PlanDiffDto.ReadDenied);
@@ -136,6 +206,23 @@ public class PlanDiffTests
 
         [SecretField]
         public string Password { get; set; }
+    }
+
+    public sealed class Holder
+    {
+        public List<Item> Items { get; set; }
+
+        public Item Single { get; set; }
+    }
+
+    public sealed class Item
+    {
+        public string Name { get; set; }
+
+        [SecretWhen(nameof(IsSensitive))]
+        public string Value { get; set; }
+
+        public bool IsSensitive { get; set; }
     }
 
     public sealed class Child

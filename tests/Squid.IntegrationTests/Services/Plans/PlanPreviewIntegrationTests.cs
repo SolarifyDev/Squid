@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
@@ -10,8 +11,12 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Caching;
+using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Plans;
+using Squid.Core.Services.Plans.Previewers;
+using Squid.Message.Attributes;
 using Squid.Core.Services.Teams;
 using Squid.Core.Settings.Authentication;
 using Squid.IntegrationTests.Helpers;
@@ -19,13 +24,16 @@ using Squid.IntegrationTests.Services.Account;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Interruption;
+using Squid.Message.Commands.Deployments.Variable;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
+using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Deployments.Environment;
+using Squid.Message.Requests.Deployments.Variable;
 using Squid.Message.Requests.Plans;
 
 namespace Squid.IntegrationTests.Services.Plans;
@@ -35,6 +43,7 @@ namespace Squid.IntegrationTests.Services.Plans;
 /// real plan service, state stamps, permission checks and canonical reads. Only the binding from operation id to message is a fixture here (the
 /// API's binder needs the hosted route table; it is unit-tested and driven over HTTP in the E2E tier). The convergence check: previews of a
 /// create, an update, a delete and a deployment leave every row of every table exactly as it was and record no event and no idempotency key.
+/// The rich previews (a deployment's own checks, a variable set's scope references and protected environments) run on the same real services.
 /// </summary>
 public class PlanPreviewIntegrationTests : TestBase
 {
@@ -47,7 +56,9 @@ public class PlanPreviewIntegrationTests : TestBase
     {
     }
 
-    private sealed record World(int Environment, int Doomed, int Release, int Interruption);
+    private const string Secret = "plan-preview-secret-value";
+
+    private sealed record World(int Environment, int Doomed, int Release, int Interruption, int VariableSet, int Project, int Foreign, int Scoped);
 
     public enum Credential { Session, UserKey, AiAgentKey }
 
@@ -154,6 +165,221 @@ public class PlanPreviewIntegrationTests : TestBase
         (plan.Token == null).ShouldBe(refused);
     }
 
+    // ── Rich previews ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ADeploymentPreview_IsRich_WithTheStepsTargetsAndLifecycleOfTheRealPreview()
+    {
+        var world = await SeedAsync();
+
+        var deploy = (await PreviewAsync(Allowed, Binder(world), null, "deploy")).Operations.Single();
+
+        deploy.Outcome.ShouldBe(PlanOperationOutcome.Ready, string.Join("; ", deploy.Blockers.Select(b => b.Message)));
+        deploy.Completeness.ShouldBe(PreviewCompleteness.Rich);
+        deploy.Rich!.Value.GetProperty("canDeploy").GetBoolean().ShouldBeTrue();
+        deploy.Rich.Value.GetProperty("allowedEnvironmentIds").EnumerateArray().Select(e => e.GetInt32()).ShouldContain(world.Environment);
+        deploy.Rich.Value.GetProperty("steps").EnumerateArray().Select(s => s.GetProperty("stepName").GetString()).ShouldBe(["Say hello"]);
+    }
+
+    [Fact]
+    public async Task ADeploymentOfAReleaseThatDoesNotExist_IsBlockedUnderAStableCode_GetsNoToken_AndWritesNothing()
+    {
+        var world = await SeedAsync();
+        var before = await SnapshotAsync();
+
+        var plan = await PreviewAsync(Allowed, Binder(world), "missing-release-key", "deploy-missing", "deploy-outside-lifecycle");
+
+        (await SnapshotAsync()).ShouldBe(before);
+        plan.Operations.ShouldAllBe(o => o.Outcome == PlanOperationOutcome.Blocked && o.Completeness == PreviewCompleteness.Rich);
+        plan.Operations.Select(o => string.Join(",", o.Blockers.Select(b => b.Code))).ShouldBe([PlanIssueCodes.ReleaseNotFound, PlanIssueCodes.EnvironmentNotAllowedByLifecycle]);
+        plan.Token.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ACallerThePipelineRefuses_GetsNoRichPreview()
+    {
+        var world = await SeedAsync();
+
+        var deploy = (await PreviewAsync(Unprivileged, Binder(world), null, "deploy-missing")).Operations.Single();
+
+        deploy.Blockers.Select(b => b.Code).ShouldBe([PlanIssueCodes.PermissionDenied], "a previewer reads with the service's rights, so it runs only after the pipeline let the caller through");
+        deploy.Completeness.ShouldBe(PreviewCompleteness.Generic);
+        deploy.Rich.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AVariableScopeOfAnotherSpace_IsBlockedAtPreview_RevealsNothingAboutIt_AndWritesNothing()
+    {
+        var world = await SeedAsync();
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id = {world.Foreign}");
+        var before = await SnapshotAsync();
+
+        var plan = await PreviewAsync(Allowed, Binder(world), null, "scope-foreign", "create-scope-foreign");
+
+        (await SnapshotAsync()).ShouldBe(before);
+        plan.Operations.ShouldAllBe(o => o.Outcome == PlanOperationOutcome.Blocked && o.Completeness == PreviewCompleteness.Rich);
+        plan.Operations.Select(o => o.Blockers.Single().Code).ShouldBe([PlanIssueCodes.ReferencesOutsideSpace, PlanIssueCodes.ReferencesOutsideSpace]);
+        plan.Operations.ShouldAllBe(o => o.Blockers.Single().Message.Contains(world.Foreign.ToString()));
+        plan.Operations.SelectMany(o => o.RiskReasons).ShouldBeEmpty("an environment of another space is never looked up: whether it is protected, and its name, stay unknown");
+        JsonSerializer.Serialize(plan).ShouldNotContain("Foreign ");
+        plan.Token.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task APreviewerThatFails_BlocksOnlyItsOwnOperation_UnderAStableCode()
+    {
+        var world = await SeedAsync();
+        await ExecuteSqlAsync($"UPDATE release SET project_deployment_process_snapshot_id = 987654321 WHERE id = {world.Release}");
+
+        var plan = await PreviewAsync(Allowed, Binder(world), null, "deploy", "update");
+
+        var (deploy, update) = (plan.Operations[0], plan.Operations[1]);
+        deploy.Outcome.ShouldBe(PlanOperationOutcome.Blocked);
+        deploy.Blockers.Select(b => b.Code).ShouldBe([PlanIssueCodes.PreviewFailed]);
+        deploy.Blockers.Single().Message.ShouldNotContain("987654321", Case.Insensitive, "what failed stays in the server log");
+        deploy.Completeness.ShouldBe(PreviewCompleteness.Generic);
+        deploy.Rich.ShouldBeNull();
+        update.Outcome.ShouldBe(PlanOperationOutcome.Ready);
+        plan.Token.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AVariableSetSaveReadAtAnOlderVersion_IsAConflictAtPreview()
+    {
+        var world = await SeedAsync();
+
+        var plan = await PreviewAsync(Allowed, Binder(world), null, "secret-stale", "secret");
+
+        plan.Operations.Select(o => string.Join(",", o.Blockers.Select(b => b.Code))).ShouldBe([PlanIssueCodes.Conflict, ""]);
+    }
+
+    [Fact]
+    public async Task ASensitiveValue_NeverAppearsAnywhereInThePreview()
+    {
+        var world = await SeedAsync();
+
+        var plan = await PreviewAsync(Allowed, Binder(world), null, "secret");
+        var json = JsonSerializer.Serialize(plan);
+
+        json.ShouldNotContain(Secret);
+        json.ShouldNotContain("stored-secret-value");
+        plan.Operations.Single().Diff.Changes.Single(c => c.Path == "/variables").Requested!.Value.GetRawText().ShouldContain("\"visible-value\"");
+    }
+
+    [Fact]
+    public async Task TouchingAProtectedEnvironment_IsReportedAsARiskReason_WithoutActingOnIt()
+    {
+        var world = await SeedAsync();
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id IN ({world.Environment}, {world.Scoped})");
+        var before = await SnapshotAsync();
+
+        var plan = await PreviewAsync(Allowed, Binder(world), null, "deploy", "secret", "create-scope-protected", "update", "delete-variables");
+
+        (await SnapshotAsync()).ShouldBe(before);
+        plan.Operations.Select(o => string.Join(",", o.RiskReasons.Select(r => $"{r.Code}:{r.EnvironmentId}"))).ShouldBe([$"ProtectedEnvironment:{world.Environment}", $"ProtectedEnvironment:{world.Scoped}", $"ProtectedEnvironment:{world.Environment}", $"ProtectedEnvironment:{world.Environment}", $"ProtectedEnvironment:{world.Scoped}"]);
+        plan.Operations[0].RiskReasons.Single().EnvironmentName.ShouldStartWith("Staging");
+        plan.Operations[3].Completeness.ShouldBe(PreviewCompleteness.Generic, "a command without a previewer gets the reason from its resolved targets");
+        plan.Operations.Select(o => o.Outcome).ShouldAllBe(outcome => outcome == PlanOperationOutcome.Ready);
+        plan.Operations.Select(o => o.Risk).ShouldBe([ChangeRisk.High, ChangeRisk.Medium, ChangeRisk.Medium, ChangeRisk.Medium, ChangeRisk.High], "a preview reports the reason; the AI-agent risk gate is what raises the risk");
+        plan.Token.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task AnUnprotectedEnvironment_IsNoRiskReason()
+    {
+        var world = await SeedAsync();
+
+        var plan = await PreviewAsync(Allowed, Binder(world), null, "deploy", "secret");
+
+        plan.Operations.SelectMany(o => o.RiskReasons).ShouldBeEmpty();
+    }
+
+    // ── Guard: every environment reference of a previewed command ───────────
+
+    public static IEnumerable<object[]> PreviewedCommands() => typeof(IOperationPreviewer).Assembly.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IOperationPreviewer).IsAssignableFrom(t)).Select(t => new object[] { ((IOperationPreviewer)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)).MessageType });
+
+    /// <summary>
+    /// Every environment reference a previewed command can carry, wherever it sits (a <c>[ResourceScope(Environment)]</c> or <c>*EnvironmentId*</c>
+    /// property, or a variable scope), filled with a protected environment one at a time and previewed through the real plan service: each
+    /// must come back as a risk reason. A new previewer needs a base command here; a new reference no path reads fails.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PreviewedCommands))]
+    public async Task EveryEnvironmentReference_OfAPreviewedCommand_IsReportedWhenProtected(Type commandType)
+    {
+        var world = await SeedAsync();
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id = {world.Doomed}");
+
+        BaseCommands.ShouldContainKey(commandType, $"add a base command for the new previewer of {commandType.Name}");
+
+        foreach (var (slot, seed) in EnvironmentSlots(commandType, string.Empty))
+        {
+            var command = BaseCommands[commandType](world);
+            seed(command, world.Doomed);
+
+            var plan = await PreviewAsync(Allowed, new FixtureBinder(new() { ["guard"] = () => new BoundOperation(command, MethodOf(commandType), null, [], []) }), null, "guard");
+
+            plan.Operations.Single().RiskReasons.Select(r => r.EnvironmentId).ShouldContain(world.Doomed, $"{commandType.Name}{slot} names a protected environment the preview did not report");
+        }
+    }
+
+    private static readonly Dictionary<Type, Func<World, object>> BaseCommands = new()
+    {
+        [typeof(CreateDeploymentCommand)] = world => new CreateDeploymentCommand { ReleaseId = world.Release, EnvironmentId = world.Environment },
+        [typeof(CreateVariableSetCommand)] = world => new CreateVariableSetCommand { Name = "guard", OwnerId = world.Project, OwnerType = VariableSetOwnerType.Project },
+        [typeof(UpdateVariableSetCommand)] = world => new UpdateVariableSetCommand { Id = world.VariableSet, Name = "guard", OwnerId = world.Project, OwnerType = VariableSetOwnerType.Project },
+        [typeof(DeleteVariableSetCommand)] = world => new DeleteVariableSetCommand { Id = world.VariableSet }
+    };
+
+    private static string MethodOf(Type commandType) => commandType.Name.StartsWith("Create") ? "POST" : commandType.Name.StartsWith("Delete") ? "DELETE" : "PUT";
+
+    private static IEnumerable<(string Slot, Action<object, int> Seed)> EnvironmentSlots(Type type, string path)
+    {
+        foreach (var property in MessageScopeDeclarations.ScannableProperties(type))
+        {
+            var at = $"{path}/{property.Name}";
+            var model = MessageScopeDeclarations.ElementTypeOf(property.PropertyType) ?? property.PropertyType;
+
+            if (NamesAnEnvironment(property)) yield return (at, (target, id) => SetId(property, target, id));
+
+            if (MessageScopeDeclarations.ScannableProperties(model).Any(p => p.PropertyType == typeof(VariableScopeType))) yield return ($"{at}[Environment]", (target, id) => property.SetValue(target, Holding(property, EnvironmentScope(model, id))));
+            else if (MessageScopeDeclarations.IsMessageModel(model) && model != type)
+                foreach (var (slot, seed) in EnvironmentSlots(model, at)) yield return (slot, (target, id) => property.SetValue(target, Holding(property, Seeded(model, seed, id))));
+        }
+    }
+
+    private static bool NamesAnEnvironment(PropertyInfo property) => property.GetCustomAttributes<ResourceScopeAttribute>().Any(a => a.Kind == ResourceKind.Environment) || property.Name.Contains("EnvironmentId", StringComparison.Ordinal);
+
+    private static void SetId(PropertyInfo property, object target, int id) => property.SetValue(target, property.PropertyType == typeof(int) || property.PropertyType == typeof(int?) ? id : new List<int> { id });
+
+    private static object Seeded(Type model, Action<object, int> seed, int id)
+    {
+        var instance = Activator.CreateInstance(model)!;
+        seed(instance, id);
+
+        return instance;
+    }
+
+    private static object EnvironmentScope(Type model, int id)
+    {
+        var scope = Activator.CreateInstance(model)!;
+
+        model.GetProperties().Single(p => p.PropertyType == typeof(VariableScopeType)).SetValue(scope, VariableScopeType.Environment);
+        model.GetProperties().Single(p => p.PropertyType == typeof(string) && p.Name.EndsWith("Value")).SetValue(scope, id.ToString());
+
+        return scope;
+    }
+
+    private static object Holding(PropertyInfo property, object element)
+    {
+        if (MessageScopeDeclarations.ElementTypeOf(property.PropertyType) == null) return element;
+
+        var list = (System.Collections.IList)Activator.CreateInstance(property.PropertyType)!;
+        list.Add(element);
+
+        return list;
+    }
+
     // ── Fixture binder ──────────────────────────────────────────────────────
 
     private static FixtureBinder Binder(World world) => new(new Dictionary<string, Func<BoundOperation>>
@@ -163,8 +389,24 @@ public class PlanPreviewIntegrationTests : TestBase
         ["delete"] = () => new BoundOperation(new DeleteEnvironmentsCommand { Ids = [world.Doomed] }, "DELETE", typeof(DeleteEnvironmentsResponse), ["Ids"], [], Read(world.Doomed)),
         ["deploy"] = () => new BoundOperation(new CreateDeploymentCommand { ReleaseId = world.Release, EnvironmentId = world.Environment }, "POST", typeof(CreateDeploymentResponse), [], []),
         ["submit"] = () => new BoundOperation(new SubmitInterruptionCommand { InterruptionId = world.Interruption, Values = new() { ["Result"] = "Proceed" } }, "POST", typeof(SubmitInterruptionResponse), ["InterruptionId"], []),
-        ["protect"] = () => new BoundOperation(new UpdateEnvironmentProtectionCommand { Id = world.Environment, IsProtected = false }, "PUT", typeof(UpdateEnvironmentProtectionResponse), ["Id"], [])
+        ["protect"] = () => new BoundOperation(new UpdateEnvironmentProtectionCommand { Id = world.Environment, IsProtected = false }, "PUT", typeof(UpdateEnvironmentProtectionResponse), ["Id"], []),
+        ["deploy-missing"] = () => new BoundOperation(new CreateDeploymentCommand { ReleaseId = 987_654_321, EnvironmentId = world.Environment }, "POST", typeof(CreateDeploymentResponse), [], []),
+        ["deploy-outside-lifecycle"] = () => new BoundOperation(new CreateDeploymentCommand { ReleaseId = world.Release, EnvironmentId = world.Doomed }, "POST", typeof(CreateDeploymentResponse), [], []),
+        ["scope-foreign"] = () => SaveVariables(world, Variable("Region", "eu", world.Foreign)),
+        ["create-scope-foreign"] = () => CreateVariables(world, Variable("Region", "eu", world.Foreign)),
+        ["create-scope-protected"] = () => CreateVariables(world, Variable("Region", "eu", world.Environment)),
+        ["secret"] = () => SaveVariables(world, new VariableModel { Name = "Password", Value = Secret, IsSensitive = true }, Variable("Region", "visible-value", 0)),
+        ["secret-stale"] = () => SaveVariables(world, 0, new VariableModel { Name = "Password", Value = Secret, IsSensitive = true }),
+        ["delete-variables"] = () => new BoundOperation(new DeleteVariableSetCommand { Id = world.VariableSet }, "DELETE", typeof(DeleteVariableSetResponse), ["Id"], [])
     });
+
+    private static BoundOperation SaveVariables(World world, params VariableModel[] variables) => SaveVariables(world, null, variables);
+
+    private static BoundOperation SaveVariables(World world, int? version, params VariableModel[] variables) => new(new UpdateVariableSetCommand { Id = world.VariableSet, Name = "vars", OwnerId = world.Project, OwnerType = VariableSetOwnerType.Project, Variables = variables.ToList(), Version = version }, "PUT", typeof(UpdateVariableSetResponse), ["Id"], [], new BoundOperation(new GetVariableSetDetailRequest { Id = world.VariableSet }, "GET", typeof(GetVariableSetDetailResponse), ["Id"], []));
+
+    private static BoundOperation CreateVariables(World world, params VariableModel[] variables) => new(new CreateVariableSetCommand { Name = "new vars", OwnerId = world.Project, OwnerType = VariableSetOwnerType.Project, Variables = variables.ToList() }, "POST", typeof(CreateVariableSetResponse), [], []);
+
+    private static VariableModel Variable(string name, string value, int environmentId) => new() { Name = name, Value = value, Scopes = environmentId > 0 ? [new VariableScopeModel { ScopeType = VariableScopeType.Environment, ScopeValue = environmentId.ToString() }] : [] };
 
     private static BoundOperation Read(int environmentId) => new(new GetEnvironmentRequest { Id = environmentId }, "GET", typeof(GetEnvironmentResponse), ["Id"], []);
 
@@ -231,7 +473,7 @@ public class PlanPreviewIntegrationTests : TestBase
     {
         World world = null;
 
-        await Run<IRepository, IUnitOfWork, SquidDbContext>(async (repository, unitOfWork, db) =>
+        await Run<IRepository, IUnitOfWork, SquidDbContext, IDeploymentSnapshotService>(async (repository, unitOfWork, db, snapshots) =>
         {
             var builder = new TestDataBuilder(repository, unitOfWork);
             var suffix = Guid.NewGuid().ToString("N")[..8];
@@ -239,22 +481,51 @@ public class PlanPreviewIntegrationTests : TestBase
             var group = await builder.CreateProjectGroupAsync($"Group {suffix}");
             var environment = await builder.CreateEnvironmentAsync($"Staging {suffix}");
             var doomed = await builder.CreateEnvironmentAsync($"Doomed {suffix}");
-            var project = await builder.CreateProjectAsync(0, 0, group.Id, lifecycle.Id, $"Project {suffix}");
+            var foreign = await builder.CreateEnvironmentAsync($"Foreign {suffix}");
+            var scoped = await builder.CreateEnvironmentAsync($"Scoped {suffix}");
+            var process = await DeployableProcessAsync(builder);
+            var project = await builder.CreateProjectAsync(0, process.Id, group.Id, lifecycle.Id, $"Project {suffix}");
             var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == project.Id);
             var release = await builder.CreateReleaseAsync(project.Id, channel.Id, "1.0.0");
             var task = await builder.CreateServerTaskAsync();
             var deployment = await builder.CreateDeploymentAsync(project.Id, environment.Id, release.Id, task.Id, channel.Id);
             var interruption = new DeploymentInterruption { ServerTaskId = task.Id, DeploymentId = deployment.Id, InterruptionType = InterruptionType.ManualIntervention, StepName = "Approve", ActionName = "Approve", SpaceId = 1 };
+            var variableSet = await builder.CreateVariableSetAsync(VariableSetOwnerType.Project, project.Id);
+            var stored = await builder.CreateVariableAsync(variableSet.Id, "Password", "stored-secret-value", isSensitive: true);
 
+            var phase = new LifecyclePhase { LifecycleId = lifecycle.Id, Name = $"Phase {suffix}", SortOrder = 1 };
+
+            db.Set<LifecyclePhase>().Add(phase);
+            await db.SaveChangesAsync();
+            db.Set<LifecyclePhaseEnvironment>().Add(new LifecyclePhaseEnvironment { PhaseId = phase.Id, EnvironmentId = environment.Id, TargetType = LifecyclePhaseEnvironmentTargetType.Optional });
+
+            release.ProjectDeploymentProcessSnapshotId = (await snapshots.SnapshotProcessFromIdAsync(process.Id)).Id;
+            foreign.SpaceId = 2;
+            db.Update(release);
+            db.Update(foreign);
             db.Set<DeploymentInterruption>().Add(interruption);
+            db.Set<VariableScope>().Add(new VariableScope { VariableId = stored.Id, ScopeType = VariableScopeType.Environment, ScopeValue = scoped.Id.ToString() });
             await db.SaveChangesAsync();
 
-            world = new World(environment.Id, doomed.Id, release.Id, interruption.Id);
+            world = new World(environment.Id, doomed.Id, release.Id, interruption.Id, variableSet.Id, project.Id, foreign.Id, scoped.Id);
         });
 
         await GrantAsync();
 
         return world;
+    }
+
+    // One script step run on the server: deployable to an environment with no machines.
+    private static async Task<DeploymentProcess> DeployableProcessAsync(TestDataBuilder builder)
+    {
+        var process = await builder.CreateDeploymentProcessAsync();
+        var step = await builder.CreateDeploymentStepAsync(process.Id, 1, "Say hello");
+        var action = await builder.CreateDeploymentActionAsync(step.Id, 1, "Say hello", SpecialVariables.ActionTypes.Script);
+
+        await builder.CreateStepPropertiesAsync(step.Id, (SpecialVariables.Step.RunOnServer, "true"));
+        await builder.CreateActionPropertiesAsync(action.Id, (SpecialVariables.Action.ScriptBody, "echo hello"));
+
+        return process;
     }
 
     private async Task GrantAsync()
@@ -280,7 +551,7 @@ public class PlanPreviewIntegrationTests : TestBase
     /// Every row of every table, as text: a preview that wrote anything anywhere changes it. The one table left out is <c>server_replica</c>, which
     /// the replica heartbeat (a background timer of the container, not of any request) writes on its own schedule.
     /// </summary>
-    private async Task<Dictionary<string, string>> SnapshotAsync()
+    private async Task<SortedDictionary<string, string>> SnapshotAsync()
     {
         var tables = await QueryAsync("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'server_replica' ORDER BY table_name");
         var sql = string.Join(" UNION ALL ", tables.Select(t => $"SELECT '{t}', count(*)::text || ':' || md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) FROM \"{t}\" x"));
@@ -300,11 +571,11 @@ public class PlanPreviewIntegrationTests : TestBase
         return values;
     });
 
-    private Task<Dictionary<string, string>> QueryPairsAsync(string sql) => WithConnectionAsync(async connection =>
+    private Task<SortedDictionary<string, string>> QueryPairsAsync(string sql) => WithConnectionAsync(async connection =>
     {
         await using var command = new NpgsqlCommand(sql, connection);
         await using var reader = await command.ExecuteReaderAsync();
-        var values = new Dictionary<string, string>();
+        var values = new SortedDictionary<string, string>(StringComparer.Ordinal);
 
         while (await reader.ReadAsync()) values[reader.GetString(0)] = reader.GetString(1);
 
