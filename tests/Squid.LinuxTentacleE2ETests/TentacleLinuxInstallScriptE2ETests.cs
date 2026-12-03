@@ -281,6 +281,10 @@ public sealed class TentacleLinuxInstallScriptE2ETests
                           $"If 2: `Unknown option:` from arg parsing. " +
                           $"output tail (last 2k chars):\n{(output.Length > 2000 ? "..." + output.Substring(output.Length - 2000) : output)}");
 
+        // The mirror serves the real sha256 of the staged tarball, so the installer's checksum verification ran and matched.
+        output.ShouldContain("SHA256 verified",
+            customMessage: $"the happy path installs a tarball whose published .sha256 matches; the installer must say so. output tail:\n{(output.Length > 2000 ? "..." + output.Substring(output.Length - 2000) : output)}");
+
         // Operator-visible "Installation Complete" banner — pins the
         // .sh's success message contract.
         output.ShouldContain("Installation Complete",
@@ -329,6 +333,56 @@ public sealed class TentacleLinuxInstallScriptE2ETests
 
         Directory.Exists("/var/lib/squid-tentacle").ShouldBeTrue(
             customMessage: "/var/lib/squid-tentacle MUST exist after install (STATE_DIR — upgrade flow's last-upgrade.json + lock + events go here).");
+
+        ctx.MarkClean();
+    }
+
+    // ========================================================================
+    // Tarball checksum policy (same as the in-UI tarball upgrade / root helper):
+    // a published valid .sha256 MUST match; a missing one warns and proceeds.
+    // Tier: 🟢 H — real install-tentacle.sh, real bash/curl/sha256sum/tar, real mirror.
+    // ========================================================================
+
+    [Fact]
+    public void A1h_PublishedChecksumMismatch_ExitsSevenAndInstallsNothing()
+    {
+        if (!LinuxInstallScriptContext.IsAvailable) return;
+
+        using var ctx = new LinuxInstallScriptContext();
+
+        const string version = "1.6.0-badsum";
+        ctx.Mirror.StagePreBuiltArchive(ctx.BuildInstallTarGz(version));
+        ctx.Mirror.StageSha256Override(new string('a', 64) + "  squid-tentacle.tar.gz");
+
+        var (exitCode, output) = ctx.RunInstallScript(version);
+
+        exitCode.ShouldBe(7, customMessage: $"a published checksum that does not match MUST abort with exit 7. output tail:\n{(output.Length > 2000 ? "..." + output.Substring(output.Length - 2000) : output)}");
+        output.ShouldContain("SHA256 mismatch");
+        output.ShouldNotContain("Installation Complete");
+
+        Directory.Exists(ctx.InstallDir).ShouldBeFalse(
+            customMessage: $"{ctx.InstallDir} MUST NOT exist: a tarball that fails verification must never be extracted or installed.");
+
+        ctx.MarkClean();
+    }
+
+    [Fact]
+    public void A1h_NoPublishedChecksum_WarnsAndStillInstalls()
+    {
+        if (!LinuxInstallScriptContext.IsAvailable) return;
+
+        using var ctx = new LinuxInstallScriptContext();
+
+        const string version = "1.6.0-nosum";
+        ctx.Mirror.StagePreBuiltArchive(ctx.BuildInstallTarGz(version));
+        ctx.Mirror.SuppressSha256Companion();
+
+        var (exitCode, output) = ctx.RunInstallScript(version);
+
+        exitCode.ShouldBe(0, customMessage: $"a release that publishes no checksum must keep installing exactly as before. output tail:\n{(output.Length > 2000 ? "..." + output.Substring(output.Length - 2000) : output)}");
+        output.ShouldContain("accepting the download unverified");
+        output.ShouldContain("Installation Complete");
+        File.Exists(Path.Combine(ctx.InstallDir, "current", "Squid.Tentacle")).ShouldBeTrue();
 
         ctx.MarkClean();
     }
