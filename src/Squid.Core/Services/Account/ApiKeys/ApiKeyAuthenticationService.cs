@@ -89,7 +89,7 @@ public class ApiKeyAuthenticationService : IApiKeyAuthenticationService
 
         if (user == null) return null;
 
-        return new ApiKeyIdentityDto { KeyId = key.Id, KeyHint = key.KeyHint, ExpiresAt = key.ExpiresAt, User = user };
+        return new ApiKeyIdentityDto { KeyId = key.Id, KeyHint = key.KeyHint, ExpiresAt = key.ExpiresAt, Kind = key.Kind, User = user };
     }
 
     private async Task<ApiKeyAuthenticationResultDto> RejectDisabledOwnerAsync(ApiKeyIdentityDto identity, string keyHash, CancellationToken ct)

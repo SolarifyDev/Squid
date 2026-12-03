@@ -41,6 +41,27 @@ public sealed class ApiKeyAuthenticationHandlerTests
         result.Principal.FindFirstValue(SquidClaimTypes.ApiKeyId).ShouldBe("31");
     }
 
+    [Theory]
+    [InlineData(ApiKeyKind.User, "User")]
+    [InlineData(ApiKeyKind.Bootstrap, "Bootstrap")]
+    [InlineData(ApiKeyKind.AiAgent, "AiAgent")]
+    public async Task Authenticate_ResolvedKey_CarriesItsKindAsAClaim(ApiKeyKind kind, string expectedClaim)
+    {
+        var (handler, _) = MakeHandler(Authenticated(new ApiKeyIdentityDto { KeyId = 31, KeyHint = "API-H0G4", Kind = kind, User = Alice.User }));
+
+        await handler.InitializeAsync(NewScheme(), NewHttpContextWithApiKey("real-key"));
+        var result = await handler.AuthenticateAsync();
+
+        result.Principal.FindFirstValue(SquidClaimTypes.ApiKeyKind).ShouldBe(expectedClaim);
+    }
+
+    [Fact]
+    public void ApiKeyKindClaimType_IsPinned()
+    {
+        // Read back by the caller-origin accessor; renaming it silently turns every AI-agent key into an ordinary one.
+        SquidClaimTypes.ApiKeyKind.ShouldBe("squid:api_key_kind");
+    }
+
     [Fact]
     public async Task Authenticate_PassesThePresentedKeyToTheService()
     {

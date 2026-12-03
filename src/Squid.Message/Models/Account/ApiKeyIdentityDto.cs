@@ -1,3 +1,5 @@
+using Squid.Message.Enums.Account;
+
 namespace Squid.Message.Models.Account;
 
 /// <summary>
@@ -11,6 +13,8 @@ public class ApiKeyIdentityDto
     public string KeyHint { get; set; }
 
     public DateTimeOffset? ExpiresAt { get; set; }
+
+    public ApiKeyKind Kind { get; set; }
 
     public UserAccountDto User { get; set; }
 }

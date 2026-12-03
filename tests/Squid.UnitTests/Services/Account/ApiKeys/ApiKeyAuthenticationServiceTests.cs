@@ -86,6 +86,21 @@ public class ApiKeyAuthenticationServiceTests
         user.Id.ShouldBe(7);
     }
 
+    [Theory]
+    [InlineData(ApiKeyKind.User)]
+    [InlineData(ApiKeyKind.Bootstrap)]
+    [InlineData(ApiKeyKind.AiAgent)]
+    public async Task CacheMiss_TheIdentityCarriesTheKeysKind(ApiKeyKind kind)
+    {
+        GivenCacheMiss();
+        _rows.Add(new UserAccountApiKey { Id = 3, UserAccountId = 7, ApiKey = "placeholder", KeyHash = ApiKeyMaterial.Hash(RawKey), KeyHint = SampleApiKeys.CurrentHint, Kind = kind });
+
+        var result = await _sut.AuthenticateKeyAsync(RawKey);
+
+        result.Outcome.ShouldBe(ApiKeyAuthenticationOutcome.Authenticated);
+        result.Identity.Kind.ShouldBe(kind);
+    }
+
     [Fact]
     public async Task CacheMiss_PlaintextColumnMatch_WithoutHashMatch_IsNotEnough()
     {

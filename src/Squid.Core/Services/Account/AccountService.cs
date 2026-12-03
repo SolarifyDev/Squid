@@ -28,6 +28,8 @@ public interface IAccountService : IScopedDependency
     Task UpdateUserStatusAsync(int userId, bool isDisabled, int currentUserId, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, string description, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default);
+    /// <summary>Creates a key of <paramref name="kind"/>; the internal user's install-script keys are always bootstrap keys, whatever is asked for.</summary>
+    Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, ApiKeyKind kind, CancellationToken ct = default);
     /// <summary>Revokes key <paramref name="apiKeyId"/> of <paramref name="currentUserId"/>. Another user's key and a bootstrap key are reported as not found, exactly like an id that does not exist.</summary>
     Task DeleteApiKeyAsync(int apiKeyId, int currentUserId, CancellationToken ct = default);
     Task<List<ApiKeyDto>> GetApiKeysAsync(int userId, CancellationToken ct = default);
@@ -256,10 +258,15 @@ public class AccountService : IAccountService
         return CreateApiKeyAsync(userId, new CreateApiKeyCommand { Description = description }, ct);
     }
 
-    public async Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default)
+    public Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default)
+    {
+        return CreateApiKeyAsync(userId, command, ApiKeyKind.User, ct);
+    }
+
+    public async Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, ApiKeyKind kind, CancellationToken ct = default)
     {
         var rawKey = ApiKeyMaterial.Generate();
-        var entity = BuildApiKeyEntity(userId, command, rawKey);
+        var entity = BuildApiKeyEntity(userId, command, ApiKeyKinds.Resolve(userId, command.Description, kind), rawKey);
 
         await _repository.InsertAsync(entity, ct).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -341,11 +348,10 @@ public class AccountService : IAccountService
             await _cacheManager.RemoveAsync(cacheKey, new RedisCachingSetting(), ct).ConfigureAwait(false);
     }
 
-    private static UserAccountApiKey BuildApiKeyEntity(int userId, CreateApiKeyCommand command, string rawKey)
+    private static UserAccountApiKey BuildApiKeyEntity(int userId, CreateApiKeyCommand command, ApiKeyKind kind, string rawKey)
     {
         var now = DateTimeOffset.UtcNow;
         var keyHash = ApiKeyMaterial.Hash(rawKey);
-        var kind = ApiKeyKinds.Resolve(userId, command.Description);
 
         return new UserAccountApiKey
         {

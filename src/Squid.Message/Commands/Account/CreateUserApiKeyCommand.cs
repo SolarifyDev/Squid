@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
+using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
 using Squid.Message.Response;
 
@@ -26,6 +27,9 @@ public class CreateUserApiKeyCommand : ICommand, IUserScoped, IApiKeyLifetime
 
     /// <summary>Days from now until the key stops working. Leave this and <see cref="ExpiresAt"/> empty for a key that never expires; set at most one of them.</summary>
     public int? ExpiresInDays { get; set; }
+
+    /// <summary>Who the key is for: <see cref="ApiKeyKind.User"/> (the default when empty) or <see cref="ApiKeyKind.AiAgent"/>. Fixed once the key exists. A key created by an AI agent is always an AI-agent key, whatever is asked for here.</summary>
+    public ApiKeyKind? Kind { get; set; }
 }
 
 public class CreateUserApiKeyResponse : SquidResponse<CreateUserApiKeyResponseData>

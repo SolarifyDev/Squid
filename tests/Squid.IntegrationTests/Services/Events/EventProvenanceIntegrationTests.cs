@@ -7,6 +7,8 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
 using Squid.Message.Constants;
+using Squid.Message.Enums.Account;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Events;
@@ -22,6 +24,7 @@ namespace Squid.IntegrationTests.Services.Events;
 public class EventProvenanceIntegrationTests : TestBase
 {
     private const string MigrationScript = "20261129_record_event_api_key_id.sql";
+    private const string OriginMigrationScript = "20261203_add_event_origin.sql";
     private const int KeyOwnerId = 4711;
 
     public EventProvenanceIntegrationTests() : base("Events", "squid_it_event_provenance")
@@ -86,6 +89,54 @@ public class EventProvenanceIntegrationTests : TestBase
     }
 
     [Fact]
+    public async Task OriginMigration_AppliesToATableWithEvents_LeavingThemUnknown()
+    {
+        try
+        {
+            await ExecuteSqlAsync("ALTER TABLE event DROP COLUMN origin");
+            await InsertPreviousReleaseEventAsync(spaceId: 905);
+        }
+        finally
+        {
+            // Always re-applied, so a failure above cannot leave this class's database without the column.
+            await ExecuteSqlAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, DbUpRunner.ScriptFolder, OriginMigrationScript)));
+        }
+
+        await ExecuteSqlAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, DbUpRunner.ScriptFolder, OriginMigrationScript)));
+
+        (await ScalarAsync<long>("SELECT count(*) FROM event WHERE space_id = 905 AND origin IS NULL")).ShouldBe(1, "existing events stay unknown rather than being claimed as non-agent");
+        (await ScalarAsync<string>("SELECT is_nullable || ':' || data_type || ':' || coalesce(column_default, 'none') FROM information_schema.columns WHERE table_name = 'event' AND column_name = 'origin'")).ShouldBe("YES:smallint:none");
+    }
+
+    [Theory]
+    [InlineData(nameof(ApiKeyKind.AiAgent), CallerOrigin.AiAgentKey)]
+    [InlineData(nameof(ApiKeyKind.User), CallerOrigin.None)]
+    [InlineData(nameof(ApiKeyKind.Bootstrap), CallerOrigin.None)]
+    public async Task BothEmissionPaths_RecordTheCallerOrigin(string keyKind, CallerOrigin expected)
+    {
+        var spaceId = 910 + (int)Enum.Parse<ApiKeyKind>(keyKind);
+
+        await WithinApiKeyRequestAsync(keyId: 1, "agent/1.0", async () =>
+        {
+            await RecordThroughEventServiceAsync(spaceId);
+            await SaveDocumentAsync(spaceId);
+        }, keyKind);
+
+        (await ScalarAsync<long>($"SELECT count(*) FROM event WHERE space_id = {spaceId} AND origin = {(short)expected}")).ShouldBe(2, "one event from IEventService, one from the SaveChanges document audit");
+    }
+
+    [Fact]
+    public async Task OutsideAnHttpRequest_BothPathsRecordNoAgentOrigin()
+    {
+        const int spaceId = 906;
+
+        await RecordThroughEventServiceAsync(spaceId);
+        await SaveDocumentAsync(spaceId);
+
+        (await ScalarAsync<long>($"SELECT count(*) FROM event WHERE space_id = {spaceId} AND origin = {(short)CallerOrigin.None}")).ShouldBe(2);
+    }
+
+    [Fact]
     public async Task HostileUserAgent_IsStoredSanitizedAndCut_NeverFailingTheInsert()
     {
         const int spaceId = 903;
@@ -127,10 +178,10 @@ public class EventProvenanceIntegrationTests : TestBase
     private async Task<List<EventDto>> EventsAsync(int spaceId) => (await Run<IEventService, GetEventsResponseData>(events => events.GetEventsAsync(new GetEventsRequest { SpaceId = spaceId, Take = 100 }))).Events;
 
     /// <summary>Runs <paramref name="body"/> inside an ambient HTTP request authenticated the way the API-key handler authenticates one.</summary>
-    private async Task WithinApiKeyRequestAsync(int keyId, string userAgent, Func<Task> body)
+    private async Task WithinApiKeyRequestAsync(int keyId, string userAgent, Func<Task> body, string keyKind = null)
     {
         var accessor = CurrentScope.Resolve<IHttpContextAccessor>();
-        var context = new DefaultHttpContext { User = ApiKeyPrincipal(keyId) };
+        var context = new DefaultHttpContext { User = ApiKeyPrincipal(keyId, keyKind) };
         context.Request.Headers.UserAgent = userAgent;
 
         accessor.HttpContext = context;
@@ -145,7 +196,14 @@ public class EventProvenanceIntegrationTests : TestBase
         }
     }
 
-    private static ClaimsPrincipal ApiKeyPrincipal(int keyId) => new(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, KeyOwnerId.ToString()), new Claim(ClaimTypes.Name, "key-owner"), new Claim(SquidClaimTypes.ApiKeyId, keyId.ToString()) }, AuthenticationSchemeConstants.ApiKeyAuthenticationScheme));
+    private static ClaimsPrincipal ApiKeyPrincipal(int keyId, string keyKind)
+    {
+        var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, KeyOwnerId.ToString()), new(ClaimTypes.Name, "key-owner"), new(SquidClaimTypes.ApiKeyId, keyId.ToString()) };
+
+        if (keyKind != null) claims.Add(new Claim(SquidClaimTypes.ApiKeyKind, keyKind));
+
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, AuthenticationSchemeConstants.ApiKeyAuthenticationScheme));
+    }
 
     // The previous release's EF insert: every column except api_key_id.
     private Task InsertPreviousReleaseEventAsync(int spaceId) => ExecuteSqlAsync($"INSERT INTO event (category, references_json, space_id, user_id, username, established_with, user_agent, occurred) VALUES ({(int)EventCategory.DocumentCreated}, '{{}}', {spaceId}, 5, 'alice', 1, 'Mozilla/5.0', now())");
