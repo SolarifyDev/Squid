@@ -3,6 +3,7 @@ using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.Runbooks;
@@ -33,7 +34,8 @@ public class ServerTaskControlService(
     IInFlightScriptCanceller inFlightScriptCanceller = null,
     IAuthorizationService authorization = null,
     ICurrentUser currentUser = null,
-    IDeploymentLogWriter logWriter = null) : IServerTaskControlService
+    IDeploymentLogWriter logWriter = null,
+    IServerTaskLeaseKeeper leaseKeeper = null) : IServerTaskControlService
 {
     internal static readonly TimeSpan ForceCancelStuckGracePeriod = TimeSpan.FromSeconds(60);
 
@@ -285,11 +287,18 @@ public class ServerTaskControlService(
 
     private async Task CancelPausedTaskAsync(Persistence.Entities.Deployments.ServerTask task, CancellationToken ct)
     {
-        await serverTaskService.TransitionStateAsync(task.Id, TaskState.Paused, TaskState.Cancelled, ct).ConfigureAwait(false);
+        var owner = ServerTaskLeaseOwner.NewRun();
+        await serverTaskService.TransitionStateAsync(task.Id, TaskState.Paused, TaskState.Cancelling, owner, ct).ConfigureAwait(false);
+        await using var lease = leaseKeeper?.Start(task.Id, owner);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, lease?.LostToken ?? CancellationToken.None);
+        var leaseToken = cancellation.Token;
 
-        await interruptionService.CancelPendingInterruptionsAsync(task.Id, ct).ConfigureAwait(false);
-        await CancelInFlightScriptsAsync(task.Id, ct).ConfigureAwait(false);
-        await checkpointService.DeleteAsync(task.Id, ct).ConfigureAwait(false);
+        await interruptionService.CancelPendingInterruptionsAsync(task.Id, leaseToken).ConfigureAwait(false);
+        if (inFlightScriptCanceller != null && !await inFlightScriptCanceller.TryCancelAllAsync(task.Id, leaseToken).ConfigureAwait(false))
+            return;
+
+        await serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, leaseToken).ConfigureAwait(false);
+        await checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
 
         Log.Information("Cancelled paused task {TaskId}", task.Id);
     }

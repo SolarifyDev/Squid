@@ -49,14 +49,15 @@ public class V1ScriptAgentClient : IScriptAgentClient
     {
         var response = await _inner.CompleteScriptAsync(new CompleteScriptCommand(ticket, lastLogSequence)).ConfigureAwait(false);
 
-        return new AgentScriptCompletion(AgentCompleteOutcome.Completed, ToNeutral(response));
+        var status = ToNeutral(response);
+        return new AgentScriptCompletion(status.IsTerminal ? AgentCompleteOutcome.Completed : AgentCompleteOutcome.NotYetComplete, status);
     }
 
     public static AgentScriptStatus ToNeutral(ScriptStatusResponse response)
-        => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs, response.NextLogSequence);
+        => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs, response.NextLogSequence) { StopConfirmed = response.StopConfirmed };
 
     public static ScriptStatusResponse ToV1(AgentScriptStatus status)
-        => new(status.Ticket, ToV1(status.State), status.ExitCode, status.Logs, status.NextLogSequence);
+        => new(status.Ticket, ToV1(status.State), status.ExitCode, status.Logs, status.NextLogSequence) { StopConfirmed = status.StopConfirmed };
 
     private static AgentScriptState ToNeutral(ProcessState state) => state switch
     {

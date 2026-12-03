@@ -33,7 +33,7 @@ public class ServerTaskControlServiceCancelTests
     {
         var order = new List<string>();
         _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Paused });
-        _scriptCanceller.Setup(c => c.CancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).Returns(Task.CompletedTask);
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
         _checkpointService.Setup(c => c.DeleteAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("delete-checkpoint")).Returns(Task.CompletedTask);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
@@ -120,15 +120,20 @@ public class ServerTaskControlServiceCancelTests
         _jobClient.Verify(j => j.DeleteJob(It.IsAny<string>()), Times.Never);
     }
 
-    [Fact]
-    public async Task CancelPaused_TransitionsDirectlyToCancelled()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancelPaused_OnlyFinishesAfterTheAgentConfirms(bool confirmed)
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused };
         _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(confirmed);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
-        _serverTaskService.Verify(s => s.TransitionStateAsync(1, TaskState.Paused, TaskState.Cancelled, It.IsAny<CancellationToken>()), Times.Once);
+        _serverTaskService.Verify(s => s.TransitionStateAsync(1, TaskState.Paused, TaskState.Cancelling, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        _serverTaskService.Verify(s => s.TransitionStateAsync(1, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<string>(), It.IsAny<CancellationToken>()), confirmed ? Times.Once() : Times.Never());
+        _checkpointService.Verify(c => c.DeleteAsync(1, It.IsAny<CancellationToken>()), confirmed ? Times.Once() : Times.Never());
         _interruptionService.Verify(i => i.CancelPendingInterruptionsAsync(1, It.IsAny<CancellationToken>()), Times.Once);
     }
 

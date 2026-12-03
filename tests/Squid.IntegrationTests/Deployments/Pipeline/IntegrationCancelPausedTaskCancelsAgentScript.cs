@@ -120,11 +120,12 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
         await Run<IServerTaskControlService>(s => s.CancelTaskAsync(seeded.TaskId), agents.Register).ConfigureAwait(false);
 
         agents.V1.CancelCalls.ShouldBe(0);
-        await AssertStateAsync(seeded.TaskId, TaskState.Cancelled).ConfigureAwait(false);
+        await AssertStateAsync(seeded.TaskId, TaskState.Cancelling).ConfigureAwait(false);
+        (await CheckpointAsync(seeded).ConfigureAwait(false)).ShouldNotBeNull();
     }
 
     [Fact]
-    public async Task UnreachableAgent_DoesNotBlockTheCancel_TaskStillEndsCancelled_WithinABound()
+    public async Task UnreachableAgent_ReturnsWithinABoundAndPreservesCancellationStateAndCheckpoint()
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         var agents = new Agents();
@@ -135,8 +136,8 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
         await Run<IServerTaskControlService>(s => s.CancelTaskAsync(seeded.TaskId), agents.Register).ConfigureAwait(false);
 
         watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(30), "the cancel budget is bounded; the agent being down must not hold the cancel");
-        await AssertStateAsync(seeded.TaskId, TaskState.Cancelled).ConfigureAwait(false);
-        (await CheckpointAsync(seeded).ConfigureAwait(false)).ShouldBeNull();
+        await AssertStateAsync(seeded.TaskId, TaskState.Cancelling).ConfigureAwait(false);
+        (await CheckpointAsync(seeded).ConfigureAwait(false)).ShouldNotBeNull();
     }
 
     [Fact]
@@ -264,7 +265,7 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
 
             lock (CancelledTickets) CancelledTickets.Add(command.Ticket.TaskId);
 
-            return Task.FromResult(Resp(command.Ticket, ProcessState.Complete));
+            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0) { StopConfirmed = true });
         }
 
         private static ScriptStatusResponse Resp(ScriptTicket ticket, ProcessState state) => new(ticket, state, 0, new List<ProcessOutput>(), 0);
@@ -291,7 +292,7 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
 
             lock (CancelledTickets) CancelledTickets.Add(command.Ticket.TaskId);
 
-            return Task.FromResult(Resp(command.Ticket, ScriptStateV2.Completed));
+            return Task.FromResult(new ScriptStatusResponseV2(command.Ticket, ScriptStateV2.Completed, 0, new List<ProcessOutput>(), 0) { StopConfirmed = true });
         }
 
         public Task<CompleteScriptResponseV2> CompleteScriptAsync(CompleteScriptCommandV2 command)

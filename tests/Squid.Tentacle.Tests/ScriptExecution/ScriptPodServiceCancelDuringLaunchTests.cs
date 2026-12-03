@@ -52,7 +52,7 @@ public class ScriptPodServiceCancelDuringLaunchTests : IDisposable
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Returns((V1Pod pod, string ns) => pod);
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1PodList { Items = new List<V1Pod>() });
         _ops.Setup(o => o.ReadPodLog(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>())).Returns(() => new MemoryStream());
-        _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1Pod { Status = new V1PodStatus { Phase = "Running" } });
+        _ops.SetupTermination("Running");
     }
 
     [Fact]
@@ -103,10 +103,11 @@ public class ScriptPodServiceCancelDuringLaunchTests : IDisposable
         var (holder, queued) = StartHolderAndQueued(service);
         Task? releasing = null;
 
-        // Inside the V2 Cancel's claim (under the queued ticket's lock) the holder is released: the dequeue of the queued script must wait for the claim.
-        service.BeforeCancelCoreHookForTests = () =>
+        // The cancellation has claimed the queued ticket before the holder
+        // releases its mutex. The dequeue must defer to that claim.
+        service.AfterTicketClaimedHookForTests = () =>
         {
-            service.BeforeCancelCoreHookForTests = null;
+            service.AfterTicketClaimedHookForTests = null;
             releasing = StartAndWaitUntilFinishedOrBlocked(() => service.CancelScript(new CancelScriptCommandV2(holder.ScriptTicket, 0)));
         };
 

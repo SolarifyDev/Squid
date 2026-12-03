@@ -389,14 +389,14 @@ public sealed partial class ExecuteStepsPhase
                     new ScriptProgressReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptOutputChunk = lines }), sinkCt);
 
                 request.ShouldCancelRemoteScript = _ctx.ShouldCancelRemoteScript;
-                if (_ctx.RequireDispatchTicket)
+                if (_ctx.RequireDispatchTicket || _ctx.Lease != null)
                 {
                     request.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;
                     request.RetainTicketOnTimeout = true;
                 }
 
                 var execResult = await strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
-                stopUnconfirmed = request.RetainTicketOnTimeout && execResult.ExitCode == ScriptExitCodes.Timeout;
+                stopUnconfirmed = execResult.RemoteStopConfirmed == false && request.RetainTicketOnTimeout;
 
                 // P1-B.7: cross-reference output-variable values against the
                 // sensitive values that flowed INTO this script, so an agent that
@@ -455,6 +455,9 @@ public sealed partial class ExecuteStepsPhase
                 Log.Error(ex, "[Deploy] Action failed in step {StepName}", step.Name);
 
                 await lifecycle.EmitAsync(new ActionFailedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, Error = ex.Message }), ct).ConfigureAwait(false);
+
+                if (stopUnconfirmed && !step.IsRequired)
+                    throw new DeploymentSuspendedException(_ctx.ServerTaskId, "The agent could not confirm that the script stopped. The checkpoint is kept for recovery.");
 
                 if (step.IsRequired && _ctx.UseGuidedFailure)
                 {

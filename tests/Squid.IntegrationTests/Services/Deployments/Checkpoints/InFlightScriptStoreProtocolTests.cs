@@ -75,6 +75,29 @@ public class InFlightScriptStoreProtocolTests : TestBase
         (await GetProtocolAsync(taskId, Slot(11)).ConfigureAwait(false)).ShouldBe(ScriptProtocolVersion.V1);
     }
 
+    [Fact]
+    public async Task ASecondWorkerUpdatingASlot_CannotLoseItsTicketToAnOldWorker()
+    {
+        const int taskId = 710040;
+        var slot = Slot(11);
+        var endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD");
+        await EnsureRowAsync(taskId);
+        await Run<IInFlightScriptStore>(async workerA =>
+        {
+            await workerA.RecordEndpointDispatchAsync(taskId, slot, "original", ScriptProtocolVersion.V1, endpoint, null);
+            (await workerA.TryGetTicketAsync(taskId, slot)).ShouldBe("original");
+            await Run<IInFlightScriptStore>(workerB =>
+                workerB.RecordEndpointDispatchAsync(taskId, slot, "replacement", ScriptProtocolVersion.V2, endpoint, null));
+
+            await workerA.ClearIfCurrentAsync(taskId, slot, "original");
+            var current = (await workerA.ListAsync(taskId)).ShouldHaveSingleItem();
+            current.Ticket.ShouldBe("replacement");
+            current.Endpoint.ShouldBe(endpoint);
+            await workerA.ClearIfCurrentAsync(taskId, slot, "replacement");
+            (await workerA.ListAsync(taskId)).ShouldBeEmpty();
+        });
+    }
+
     private Task EnsureRowAsync(int taskId) => Run<IDeploymentCheckpointService>(svc => svc.EnsureExistsAsync(taskId, deploymentId: 1));
 
     private Task<string> GetTicketAsync(int taskId, DispatchSlot slot) => Run<IInFlightScriptStore, string>(s => s.TryGetTicketAsync(taskId, slot));

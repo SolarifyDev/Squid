@@ -154,8 +154,9 @@ public class LocalScriptServiceV2Tests : IDisposable
 
         status.State.ShouldBe(ScriptStateV2.UnknownTicket);
         status.HasExitCode().ShouldBeFalse();
-        cancel.State.ShouldBe(ScriptStateV2.UnknownTicket);
-        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.UnknownTicket);
+        cancel.State.ShouldBe(ScriptStateV2.Completed);
+        cancel.StopConfirmed.ShouldBeTrue();
+        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
     }
 
     [Fact]
@@ -341,8 +342,7 @@ public class LocalScriptServiceV2Tests : IDisposable
         first.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         second.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
-        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
-        complete.FinalStatus!.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
         cancelAfterRelease.State.ShouldBe(ScriptStateV2.Completed, "cancelling a released ticket returns its remembered final status");
         cancelAfterRelease.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
     }

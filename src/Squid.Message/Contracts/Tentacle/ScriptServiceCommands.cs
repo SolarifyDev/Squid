@@ -236,6 +236,9 @@ public class ScriptStatusResponse
     public ProcessState State { get; }
 
     public int ExitCode { get; }
+
+    /// <summary>The agent verified the script is stopped and fenced future starts of this ticket.</summary>
+    public bool StopConfirmed { get; set; }
 }
 
 [DebuggerDisplay("{Occurred} | {Source} | {Text}")]

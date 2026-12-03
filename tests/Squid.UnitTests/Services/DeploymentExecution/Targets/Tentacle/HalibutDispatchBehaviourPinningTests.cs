@@ -416,6 +416,11 @@ public class HalibutDispatchBehaviourPinningTests
             return Task.CompletedTask;
         }
 
+        public Task ClearIfCurrentAsync(int serverTaskId, DispatchSlot slot, string ticket, CancellationToken ct = default)
+            => _tickets.TryGetValue(slot, out var current) && current == ticket
+                ? ClearAsync(serverTaskId, slot, ct)
+                : Task.CompletedTask;
+
         public Task<string> TryGetTicketAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default)
         {
             serverTaskId.ShouldBe(ServerTaskId);

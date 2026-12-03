@@ -4,6 +4,7 @@ using Halibut;
 using Halibut.Diagnostics;
 using Halibut.ServiceModel;
 using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Tentacle.Core;
 
 namespace Squid.E2ETests.Infrastructure;
@@ -21,8 +22,9 @@ public partial class TentacleStub : IAsyncDisposable
         => new(serverThumbprint, serverPollingPort, kubeconfigPath);
 
     /// <summary>Creates a Listening-mode TentacleStub that accepts inbound connections from the Server.</summary>
-    public static TentacleStub CreateListening(int listeningPort, string kubeconfigPath = null)
-        => new(listeningPort, kubeconfigPath);
+    public static TentacleStub CreateListening(int listeningPort, string kubeconfigPath = null,
+        IScriptService service = null, Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null)
+        => new(listeningPort, kubeconfigPath, service, beforeStart, afterStart);
 
     // Polling mode constructor
     private TentacleStub(string serverThumbprint, int serverPollingPort, string kubeconfigPath)
@@ -47,7 +49,7 @@ public partial class TentacleStub : IAsyncDisposable
     }
 
     // Listening mode constructor
-    private TentacleStub(int listeningPort, string kubeconfigPath)
+    private TentacleStub(int listeningPort, string kubeconfigPath, IScriptService service, Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart)
     {
         SubscriptionId = Guid.NewGuid().ToString("N");
         ListeningPort = listeningPort;
@@ -55,7 +57,7 @@ public partial class TentacleStub : IAsyncDisposable
         var agentCert = CreateSelfSignedCert();
         Thumbprint = agentCert.Thumbprint;
 
-        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath);
+        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath, service, beforeStart, afterStart);
         _agentRuntime.Listen(listeningPort);
     }
 
@@ -70,16 +72,19 @@ public partial class TentacleStub : IAsyncDisposable
         await _agentRuntime.DisposeAsync().ConfigureAwait(false);
     }
 
-    private static HalibutRuntime BuildRuntime(X509Certificate2 agentCert, string kubeconfigPath)
+    private static HalibutRuntime BuildRuntime(X509Certificate2 agentCert, string kubeconfigPath,
+        IScriptService service = null, Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null)
     {
-        var scriptRunner = new ScriptRunner(kubeconfigPath);
-        var asyncAdapter = new AsyncScriptServiceAdapter(scriptRunner);
+        service ??= new ScriptRunner(kubeconfigPath);
+        var asyncAdapter = new AsyncScriptServiceAdapter(service, beforeStart, afterStart);
 
-        var capsService = new CapabilitiesService();
+        var capsService = new CapabilitiesService(metadata: null, advertiseScriptServiceV2: service is IScriptServiceV2);
         var asyncCapsAdapter = new AsyncCapabilitiesServiceAdapter(capsService);
 
         var serviceFactory = new DelegateServiceFactory();
         serviceFactory.Register<IScriptService, IScriptServiceAsync>(() => asyncAdapter);
+        if (service is IScriptServiceV2 v2)
+            serviceFactory.Register<IScriptServiceV2, IScriptServiceV2Async>(() => new AsyncScriptServiceV2Adapter(v2, beforeStart, afterStart));
         serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => asyncCapsAdapter);
 
         return new HalibutRuntimeBuilder()
@@ -119,22 +124,43 @@ public partial class TentacleStub : IAsyncDisposable
             => Task.FromResult(_inner.GetCapabilities(request));
     }
 
-    private sealed class AsyncScriptServiceAdapter : IScriptServiceAsync
+    private sealed class AsyncScriptServiceAdapter(IScriptService inner, Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart) : IScriptServiceAsync
     {
-        private readonly IScriptService _inner;
-
-        public AsyncScriptServiceAdapter(IScriptService inner) => _inner = inner;
-
-        public Task<ScriptStatusResponse> StartScriptAsync(StartScriptCommand command, CancellationToken ct)
-            => Task.FromResult(_inner.StartScript(command));
+        public async Task<ScriptStatusResponse> StartScriptAsync(StartScriptCommand command, CancellationToken ct)
+        {
+            if (beforeStart != null) await beforeStart(command.ScriptTicket);
+            var response = inner.StartScript(command);
+            afterStart?.Invoke(response.StopConfirmed);
+            return response;
+        }
 
         public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request, CancellationToken ct)
-            => Task.FromResult(_inner.GetStatus(request));
+            => Task.FromResult(inner.GetStatus(request));
 
         public Task<ScriptStatusResponse> CompleteScriptAsync(CompleteScriptCommand command, CancellationToken ct)
-            => Task.FromResult(_inner.CompleteScript(command));
+            => Task.FromResult(inner.CompleteScript(command));
 
         public Task<ScriptStatusResponse> CancelScriptAsync(CancelScriptCommand command, CancellationToken ct)
-            => Task.FromResult(_inner.CancelScript(command));
+            => Task.FromResult(inner.CancelScript(command));
+    }
+
+    private sealed class AsyncScriptServiceV2Adapter(IScriptServiceV2 inner, Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart) : IScriptServiceV2Async
+    {
+        public async Task<ScriptStatusResponseV2> StartScriptAsync(StartScriptCommandV2 command, CancellationToken ct)
+        {
+            if (beforeStart != null) await beforeStart(command.ScriptTicket);
+            var response = inner.StartScript(command);
+            afterStart?.Invoke(response.StopConfirmed);
+            return response;
+        }
+
+        public Task<ScriptStatusResponseV2> GetStatusAsync(ScriptStatusRequestV2 request, CancellationToken ct)
+            => Task.FromResult(inner.GetStatus(request));
+
+        public Task<ScriptStatusResponseV2> CancelScriptAsync(CancelScriptCommandV2 command, CancellationToken ct)
+            => Task.FromResult(inner.CancelScript(command));
+
+        public Task<CompleteScriptResponseV2> CompleteScriptAsync(CompleteScriptCommandV2 command, CancellationToken ct)
+            => Task.FromResult(inner.CompleteScript(command));
     }
 }

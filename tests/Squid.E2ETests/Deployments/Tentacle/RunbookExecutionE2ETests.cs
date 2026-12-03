@@ -1,6 +1,8 @@
 using System.Linq.Expressions;
 using System.Net;
+using System.Text.Json;
 using Autofac;
+using Halibut;
 using Mediator.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +16,7 @@ using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
@@ -24,9 +27,14 @@ using Squid.IntegrationTests.Base;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Constants;
+using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Runbook;
+using Squid.Message.Models.Deployments.Execution;
+using Squid.Tentacle.Core;
+using Squid.Tentacle.ScriptExecution;
 using Xunit;
 
 namespace Squid.E2ETests.Deployments.Tentacle;
@@ -336,9 +344,25 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         }
     }
 
-    [Fact]
-    public async Task Reaper_KeepsTicketAndSlotUntilItCanConfirmTheRemoteScriptStopped()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reaper_KeepsTicketAndSlotUntilItCanConfirmTheRemoteScriptStopped(bool useV2)
     {
+        if (OperatingSystem.IsWindows()) return;
+
+        var attempts = 0;
+        var backend = new LocalScriptService
+        {
+            StopProcessForTests = _ =>
+            {
+                Interlocked.Increment(ref attempts);
+                throw new IOException("Injected process stop failure");
+            }
+        };
+        var service = useV2 ? (IScriptService)backend : new BackendScriptServiceAdapter(backend);
+        await using var agent = fixture.StartListeningAgent(service);
+        var initialEndpoint = await ReadEndpointAsync();
         var runbook = await CreateRunbookAsync("Runbook lease loss");
         var marker = Path.Combine(Path.GetTempPath(), $"squid-runbook-{Guid.NewGuid():N}.pid");
         await SeedScriptAsync(runbook.ProcessId, $"echo $$ > '{marker}'; exec sleep 120");
@@ -352,14 +376,17 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         lease.LostToken.Returns(lost.Token);
         var keeper = Substitute.For<IServerTaskLeaseKeeper>();
         keeper.Start(run.TaskId, Arg.Any<string>()).Returns(lease);
-        var delivery = fixture.Run<IRunbookTaskExecutor, bool>(async executor =>
-        {
-            await executor.ProcessAsync(run.TaskId, CancellationToken.None);
-            return true;
-        }, builder => builder.RegisterInstance(keeper).As<IServerTaskLeaseKeeper>());
+        Task delivery = Task.CompletedTask;
 
         try
         {
+            await UseListeningAgentAsync(agent.ListeningPort.Value, agent.Thumbprint, useV2);
+            delivery = fixture.Run<IRunbookTaskExecutor, bool>(async executor =>
+            {
+                await executor.ProcessAsync(run.TaskId, CancellationToken.None);
+                return true;
+            }, builder => builder.RegisterInstance(keeper).As<IServerTaskLeaseKeeper>());
+
             using var started = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             while (!File.Exists(marker) || new FileInfo(marker).Length == 0)
                 await Task.Delay(50, started.Token);
@@ -369,14 +396,14 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
             await delivery.WaitAsync(TimeSpan.FromSeconds(10));
             var ticket = await fixture.Run<IInFlightScriptStore, InFlightScript>(async store =>
                 (await store.ListAsync(run.TaskId)).ShouldHaveSingleItem());
+            ticket.Protocol.ShouldBe(useV2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1);
             process.HasExited.ShouldBeFalse();
 
             await AgeLeaseAsync(run.TaskId);
-            var canceller = Substitute.For<IInFlightScriptCanceller>();
-            canceller.TryCancelAllAsync(run.TaskId, Arg.Any<CancellationToken>()).Returns(false);
-            var unconfirmed = await fixture.Run<IServerTaskLeaseReaperService, int>(reaper => reaper.ReapStaleAsync(),
-                builder => builder.RegisterInstance(canceller).As<IInFlightScriptCanceller>());
+            var unconfirmed = await fixture.Run<IServerTaskLeaseReaperService, int>(reaper => reaper.ReapStaleAsync());
             unconfirmed.ShouldBe(0);
+            Volatile.Read(ref attempts).ShouldBeGreaterThan(0);
+            process.HasExited.ShouldBeFalse();
             (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Executing);
             await fixture.Run<IInFlightScriptStore>(async store =>
                 (await store.ListAsync(run.TaskId)).ShouldHaveSingleItem().Ticket.ShouldBe(ticket.Ticket));
@@ -391,6 +418,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
             (await ReadTaskAsync(waiting.TaskId)).State.ShouldBe(TaskState.Pending);
             (await ReadTaskAsync(waiting.TaskId)).JobId.ShouldBe("wait-for-recovery");
 
+            backend.StopProcessForTests = null;
             await AgeLeaseAsync(run.TaskId);
             await fixture.Run<IServerTaskLeaseReaperService>(async reaper => (await reaper.ReapStaleAsync()).ShouldBe(1));
             using var stopped = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -405,6 +433,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         }
         finally
         {
+            backend.StopProcessForTests = null;
             await lost.CancelAsync();
             await delivery.WaitAsync(TimeSpan.FromSeconds(15));
             if ((await ReadTaskAsync(run.TaskId)).State == TaskState.Executing)
@@ -420,8 +449,101 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
                 if ((await ReadTaskAsync(waiting.TaskId)).State == TaskState.Cancelling)
                     await fixture.Run<IServerTaskDataProvider>(tasks => tasks.TransitionStateAsync(waiting.TaskId, TaskState.Cancelling, TaskState.Cancelled));
             }
+            await SwitchEndpointAsync(initialEndpoint);
             File.Delete(marker);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReaperCancelsADelayedStartAtItsRecordedEndpoint(bool useV2)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var entered = new TaskCompletionSource<ScriptTicket>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startReturned = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var originalBackend = new LocalScriptService();
+        var service = useV2 ? (IScriptService)originalBackend : new BackendScriptServiceAdapter(originalBackend);
+        await using var original = fixture.StartListeningAgent(service, async ticket =>
+        {
+            entered.TrySetResult(ticket);
+            await release.Task;
+        }, stopConfirmed => startReturned.TrySetResult(stopConfirmed));
+        await using var replacement = fixture.StartListeningAgent(new LocalScriptService());
+        var marker = Path.Combine(Path.GetTempPath(), $"squid-delayed-start-{Guid.NewGuid():N}");
+        var initialEndpoint = await ReadEndpointAsync();
+        Task delivery = Task.CompletedTask;
+        using var lost = new CancellationTokenSource();
+
+        try
+        {
+            await UseListeningAgentAsync(original.ListeningPort.Value, original.Thumbprint, useV2);
+
+            var runbook = await CreateRunbookAsync("Runbook delayed start");
+            await SeedScriptAsync(runbook.ProcessId, $"echo ran > '{marker}'");
+            await PublishAsync(runbook);
+            var (run, _) = await QueueAsync(runbook);
+
+            var keeper = Substitute.For<IServerTaskLeaseKeeper>();
+            var lease = Substitute.For<IServerTaskLease>();
+            lease.IsLost.Returns(_ => lost.IsCancellationRequested);
+            lease.LostToken.Returns(lost.Token);
+            keeper.Start(run.TaskId, Arg.Any<string>()).Returns(lease);
+            delivery = fixture.Run<IRunbookTaskExecutor, bool>(async executor =>
+            {
+                await executor.ProcessAsync(run.TaskId, CancellationToken.None);
+                return true;
+            }, builder => builder.RegisterInstance(keeper).As<IServerTaskLeaseKeeper>());
+
+            var ticket = await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            await fixture.Run<IInFlightScriptStore>(async store =>
+            {
+                var recorded = (await store.ListAsync(run.TaskId)).ShouldHaveSingleItem();
+                recorded.Protocol.ShouldBe(useV2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1);
+                recorded.Ticket.ShouldBe(ticket.TaskId);
+                recorded.Endpoint.Thumbprint.ShouldBe(original.Thumbprint);
+            });
+            await SwitchEndpointAsync(EndpointJson(replacement.ListeningPort.Value, replacement.Thumbprint));
+            await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
+            await AgeLeaseAsync(run.TaskId);
+            await fixture.Run<IServerTaskLeaseReaperService>(async reaper => (await reaper.ReapStaleAsync()).ShouldBe(1));
+
+            (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Cancelled);
+            await fixture.Run<IDeploymentCheckpointService>(async checkpoints => (await checkpoints.LoadAsync(run.TaskId)).ShouldBeNull());
+            originalBackend.GetStatus(new ScriptStatusRequestV2(ticket, 0)).StopConfirmed.ShouldBeTrue();
+            await lost.CancelAsync();
+            release.TrySetResult();
+            (await startReturned.Task.WaitAsync(TimeSpan.FromSeconds(20))).ShouldBeTrue();
+            await delivery.WaitAsync(TimeSpan.FromSeconds(20));
+            File.Exists(marker).ShouldBeFalse();
+        }
+        finally
+        {
+            await lost.CancelAsync();
+            release.TrySetResult();
+            await delivery.WaitAsync(TimeSpan.FromSeconds(20));
+            await SwitchEndpointAsync(initialEndpoint);
+            File.Delete(marker);
+        }
+    }
+
+    private Task<string> ReadEndpointAsync() => fixture.Run<SquidDbContext, string>(db => db.Set<Machine>()
+        .Where(machine => machine.Id == fixture.TentacleMachineId).Select(machine => machine.Endpoint).SingleAsync());
+
+    private Task SwitchEndpointAsync(string endpoint) => fixture.Run<SquidDbContext>(db => db.Set<Machine>()
+        .Where(machine => machine.Id == fixture.TentacleMachineId).ExecuteUpdateAsync(s => s.SetProperty(machine => machine.Endpoint, endpoint)));
+
+    private static string EndpointJson(int port, string thumbprint) =>
+        JsonSerializer.Serialize(new { CommunicationStyle = "TentacleListening", Uri = $"https://localhost:{port}/", Thumbprint = thumbprint });
+
+    private async Task UseListeningAgentAsync(int port, string thumbprint, bool useV2)
+    {
+        await SwitchEndpointAsync(EndpointJson(port, thumbprint));
+        var endpoint = new ServiceEndPoint($"https://localhost:{port}/", thumbprint, Halibut.Diagnostics.HalibutTimeoutsAndLimits.RecommendedValues());
+        await fixture.Run<IMachineCapabilitiesRefresher>(async refresher =>
+            (await refresher.RefreshFromAgentAsync(fixture.TentacleMachineId, endpoint, CancellationToken.None)).SupportsScriptServiceV2.ShouldBe(useV2));
     }
 
     private Task AgeLeaseAsync(int taskId) => fixture.Run<SquidDbContext>(db => db.Set<ServerTask>()

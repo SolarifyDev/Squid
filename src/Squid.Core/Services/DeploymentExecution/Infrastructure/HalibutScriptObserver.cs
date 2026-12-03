@@ -95,9 +95,8 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         var allLogs = new List<ProcessOutput>();
         var streamFailed = false;
 
-        // Live streaming is best-effort: on any sink failure we set streamFailed so the bulk persist
-        // at completion runs as a fallback, guaranteeing lines are never lost (at-least-once; the
-        // fallback may duplicate already-streamed lines, which is preferable to losing them).
+        // On a sink failure the bounded in-memory output can still be persisted at completion.
+        // The fallback may include previously committed lines.
         async Task StreamLinesAsync(IReadOnlyList<ScriptOutputLine> lines)
         {
             if (outputSink == null || lines == null || lines.Count == 0) return;
@@ -223,7 +222,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
                     {
                         Log.Warning("[Deploy] Script execution timeout ({TimeoutMinutes}m) on agent {MachineName}, cancelling",
                             scriptTimeout.TotalMinutes, machine.Name);
-                        await TryCancelScriptAsync(scriptClient, ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
+                        var stopped = await TryCancelScriptAsync(scriptClient, ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
 
                         var collectedLogLines = allLogs
                             .OrderBy(l => l.Occurred)
@@ -239,6 +238,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
                         {
                             Success = false,
                             ExitCode = ScriptExitCodes.Timeout,
+                            RemoteStopConfirmed = stopped,
                             LogLines = collectedLogLines,
                             OutputStreamed = streamed && !streamFailed
                         };
@@ -293,7 +293,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
 
                 if (completion.Outcome != AgentCompleteOutcome.NotYetComplete) break;
 
-                // The agent reported Completed and then "not yet complete" (V2 only): keep observing rather than trust either answer.
+                // A completion racing a cancel can report the ticket is still active.
                 statusResponse = completion.Final is { IsTerminal: false } stillGoing ? stillGoing : statusResponse with { State = AgentScriptState.Running };
                 StartLiveness();
                 await DelayBeforeNextPollAsync().ConfigureAwait(false);
@@ -498,16 +498,18 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         return TryCancelScriptAsync(scriptClient, ticket, lastLogSequence);
     }
 
-    private static async Task TryCancelScriptAsync(
+    private static async Task<bool> TryCancelScriptAsync(
         IScriptAgentClient scriptClient, ScriptTicket ticket, long lastLogSequence)
     {
         try
         {
-            await scriptClient.CancelAsync(ticket, lastLogSequence).ConfigureAwait(false);
+            var reply = await scriptClient.CancelAsync(ticket, lastLogSequence).ConfigureAwait(false);
+            return reply.State == AgentScriptState.Completed && reply.StopConfirmed;
         }
         catch (Exception ex)
         {
             Log.Error(ex, "[Deploy] Failed to cancel script with ticket {Ticket}", ticket.TaskId);
+            return false;
         }
     }
 }

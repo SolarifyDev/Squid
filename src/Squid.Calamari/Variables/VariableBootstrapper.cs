@@ -21,6 +21,12 @@ public static class VariableBootstrapper
                 continue;
 
             var envName = SanitizeName(name);
+            // The script body is already in the script file. Passing another
+            // copy as one environment entry can make execve fail for long scripts.
+            if (envName.Equals("Squid_Action_Script_ScriptBody", StringComparison.OrdinalIgnoreCase)
+                || envName.Equals("Octopus_Action_Script_ScriptBody", StringComparison.OrdinalIgnoreCase))
+                continue;
+
             var escapedValue = EscapeValue(value ?? string.Empty);
 
             sb.AppendLine($"export {envName}={escapedValue}");

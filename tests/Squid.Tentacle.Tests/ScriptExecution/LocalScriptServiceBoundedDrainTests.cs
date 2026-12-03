@@ -200,23 +200,25 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         service.StartScript(command);
         using var firstFlagged = new ManualResetEventSlim();
         using var releaseFirst = new ManualResetEventSlim();
-        using var secondAboutToLock = new ManualResetEventSlim();
 
-        // The first Cancel flags the script and parks before its kill; the second therefore skips IssueCancelV2, drains nothing yet (the script
-        // is still running), and only then does the script exit by itself leaving a child that holds its stdout: nothing has drained it.
+        // The first cancel owns the stop. The second must return without draining or confirming it.
         service.AfterCancelFlaggedHookForTests = () => { service.AfterCancelFlaggedHookForTests = null; firstFlagged.Set(); releaseFirst.Wait(TimeSpan.FromSeconds(20)); };
         var first = Task.Run(() => service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)));
         firstFlagged.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
-        service.AfterPreLockDrainHookForTests = () => { service.AfterPreLockDrainHookForTests = null; Thread.Sleep(1800); secondAboutToLock.Set(); };
-        var second = Task.Run(() => service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)));
-
-        secondAboutToLock.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
-        Thread.Sleep(300);
-        var (_, elapsed) = Timed(() => service.CompleteScript(new CompleteScriptCommandV2(sibling, 0)));
-        releaseFirst.Set();
-
-        elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1.5), "a Cancel must not drain the leaky script's output pipe while holding the shared ticket lock");
-        Task.WaitAll(new[] { first, second }, TimeSpan.FromSeconds(20)).ShouldBeTrue();
+        try
+        {
+            var (second, elapsed) = Timed(() => service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)));
+            second.State.ShouldBe(ScriptStateV2.Pending);
+            second.StopConfirmed.ShouldBeFalse();
+            elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1.5));
+            var (_, siblingElapsed) = Timed(() => service.CompleteScript(new CompleteScriptCommandV2(sibling, 0)));
+            siblingElapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1.5));
+        }
+        finally
+        {
+            releaseFirst.Set();
+        }
+        first.Wait(TimeSpan.FromSeconds(20)).ShouldBeTrue();
     }
 
     private StartScriptCommandV2 StartLeakyV2AndWaitForExit(LocalScriptService service)

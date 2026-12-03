@@ -17,6 +17,36 @@ namespace Squid.Calamari.Tests.Calamari.Variables;
 /// </summary>
 public class VariableBootstrapperTests
 {
+    [Theory]
+    [InlineData("Squid.Action.Script.ScriptBody")]
+    [InlineData("Octopus.Action.Script.ScriptBody")]
+    public async Task LongScriptBody_IsNotInheritedByExternalCommands(string property)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var body = "#" + new string('x', 140_000) + "\ntest \"$(/bin/echo squid)\" = \"$APP_NAME\"\n";
+        var script = VariableBootstrapper.GeneratePreamble(new Dictionary<string, string>
+        {
+            [property] = body,
+            ["APP_NAME"] = "squid"
+        });
+        script.ShouldNotContain(new string('x', 100));
+
+        var start = new System.Diagnostics.ProcessStartInfo("/bin/bash")
+        {
+            RedirectStandardInput = true,
+            StandardInputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.StandardInput.WriteAsync(script + body);
+        process.StandardInput.Close();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        process.ExitCode.ShouldBe(0, await stderr);
+    }
+
     [Fact]
     public void GeneratePreamble_ValidVariable_ExportsCorrectly()
     {

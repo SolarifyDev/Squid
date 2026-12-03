@@ -12,6 +12,7 @@ public partial class TentacleStub
     {
         private readonly string _kubeconfigPath;
         private readonly ConcurrentDictionary<string, RunningScript> _scripts = new();
+        private readonly ConcurrentDictionary<string, byte> _stopped = new();
 
         public ScriptRunner(string kubeconfigPath)
         {
@@ -104,7 +105,8 @@ public partial class TentacleStub
             if (!_scripts.TryRemove(command.Ticket.TaskId, out var running))
             {
                 return new ScriptStatusResponse(
-                    command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), 0);
+                    command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), 0)
+                { StopConfirmed = _stopped.ContainsKey(command.Ticket.TaskId) };
             }
 
             try
@@ -114,13 +116,16 @@ public partial class TentacleStub
             }
             catch { }
 
+            var stopped = running.Process.HasExited || running.Process.WaitForExit(TimeSpan.FromSeconds(5));
+            if (stopped) _stopped[command.Ticket.TaskId] = 0;
+
             var logs = DrainLogs(running, command.LastLogSequence);
 
             CleanupWorkDir(running.WorkDir);
             running.Process.Dispose();
 
             return new ScriptStatusResponse(
-                command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, logs, running.LogSequence);
+                command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, logs, running.LogSequence) { StopConfirmed = stopped };
         }
 
         private static void WriteScriptFile(string workDir, string scriptBody)

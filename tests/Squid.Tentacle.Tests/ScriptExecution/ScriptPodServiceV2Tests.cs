@@ -50,6 +50,7 @@ public class ScriptPodServiceV2Tests : IDisposable
 
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Returns((V1Pod pod, string ns) => pod);
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1PodList { Items = new List<V1Pod>() });
+        _ops.SetupTermination();
         SetupPodLogs("");
     }
 
@@ -100,14 +101,15 @@ public class ScriptPodServiceV2Tests : IDisposable
     }
 
     [Fact]
-    public void UnknownTicket_GetStatusCancelComplete_AreExplicit()
+    public void CancelOfAnUnknownTicket_FencesDelayedStartAcrossRestart()
     {
         var service = NewService();
         var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
 
         service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.UnknownTicket);
-        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).State.ShouldBe(ScriptStateV2.UnknownTicket);
         service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.UnknownTicket);
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).StopConfirmed.ShouldBeTrue();
+        NewService().GetStatus(new ScriptStatusRequestV2(ticket, 0)).StopConfirmed.ShouldBeTrue();
     }
 
     [Fact]
@@ -217,6 +219,52 @@ public class ScriptPodServiceV2Tests : IDisposable
         complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
         complete.FinalStatus!.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+    }
+
+    [Fact]
+    public void Cancel_AnAcceptedDeleteDoesNotReleaseTheMutexWhileThePodIsRunning()
+    {
+        var terminated = false;
+        _ops.SetupTermination(acknowledgeTermination: () => terminated);
+        var service = NewService();
+        var running = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "stop-proof");
+        var waiting = NewCommand("echo next", ScriptIsolationLevel.FullIsolation, "stop-proof");
+        service.StartScript(running).State.ShouldBe(ScriptStateV2.Running);
+        service.StartScript(waiting).State.ShouldBe(ScriptStateV2.Pending);
+
+        var v1 = service.CancelScript(new CancelScriptCommand(running.ScriptTicket, 0));
+        v1.State.ShouldBe(ProcessState.Pending);
+        v1.StopConfirmed.ShouldBeFalse();
+        var v2 = service.CancelScript(new CancelScriptCommandV2(running.ScriptTicket, 0));
+        v2.State.ShouldBe(ScriptStateV2.Pending);
+        v2.StopConfirmed.ShouldBeFalse();
+        service.CompleteScript(new CompleteScriptCommandV2(running.ScriptTicket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.NotYetComplete);
+        service.ActiveScripts.ContainsKey(running.ScriptTicket.TaskId).ShouldBeTrue();
+        service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeTrue();
+        service.PendingScripts.ContainsKey(waiting.ScriptTicket.TaskId).ShouldBeTrue();
+
+        terminated = true;
+        service.CancelScript(new CancelScriptCommandV2(running.ScriptTicket, 0)).StopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(waiting.ScriptTicket.TaskId).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Cancel_AfterAnUncertainCreate_FailsClosedWhenNoPodIsVisible()
+    {
+        var service = NewService();
+        var command = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "unknown-create");
+        _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Throws(new TimeoutException("create outcome unknown"));
+        service.StartScript(command).State.ShouldBe(ScriptStateV2.Pending);
+        service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)).StopConfirmed.ShouldBeFalse();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue();
+
+        var restarted = NewService();
+        var stop = restarted.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
+        stop.State.ShouldBe(ScriptStateV2.Pending);
+        stop.StopConfirmed.ShouldBeFalse();
+        restarted.StartScript(command).State.ShouldBe(ScriptStateV2.ResultLost);
+        _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]

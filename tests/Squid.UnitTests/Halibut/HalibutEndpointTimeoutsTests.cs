@@ -122,8 +122,8 @@ public sealed class HalibutEndpointTimeoutsTests
         var helper = File.ReadAllText(Path.Combine(srcRoot, allowed));
 
         helper.ShouldNotContain("RecommendedValues()", customMessage: "EndpointJsonHelper must use HalibutModule.BuildTimeoutsAndLimits(), not RecommendedValues().");
-        helper.Split("new ServiceEndPoint(").Length.ShouldBe(3, "expected exactly the polling + listening construction sites");
-        helper.Split("HalibutModule.BuildTimeoutsAndLimits()").Length.ShouldBe(3);
+        helper.Split("new ServiceEndPoint(").Length.ShouldBe(2, "polling, listening and recorded endpoints share one construction site");
+        helper.Split("HalibutModule.BuildTimeoutsAndLimits()").Length.ShouldBe(2);
     }
 
     private static void AssertEndpointMatches(ServiceEndPoint endpoint, HalibutTimeoutsAndLimits expected)

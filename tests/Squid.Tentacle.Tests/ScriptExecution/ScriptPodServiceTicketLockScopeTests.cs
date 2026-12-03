@@ -147,6 +147,8 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
         var slow = NewCommand();
         var probe = NewNeighbourProbe(service, operation, slow);
         service.StartScript(slow).State.ShouldBe(ScriptStateV2.Running);
+        _ops.Setup(o => o.ReadPodStatus(PodOf(slow), It.IsAny<string>()))
+            .Returns((string name, string _) => _ops.ReadScriptPod(name, "Running"));
         _ops.Setup(o => o.DeletePod(PodOf(slow), It.IsAny<string>(), It.IsAny<int?>())).Callback(probe.Check);
 
         var cancel = service.CancelScript(new CancelScriptCommandV2(slow.ScriptTicket, 0));
@@ -274,6 +276,7 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
     [Fact]
     public async Task Cancel_WhileThePodIsBeingCreated_WaitsForTheLaunch_ThenCancelsIt()
     {
+        _ops.SetupTermination();
         var service = NewService();
         var command = NewCommand();
         var parked = ParkPodCreate(PodOf(command));
@@ -399,7 +402,12 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
         var state = new V1ContainerState { Terminated = new V1ContainerStateTerminated { ExitCode = 0 } };
 
         _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Succeeded", ContainerStatuses = new List<V1ContainerStatus> { new() { Name = "script", State = state } } } });
+            .Returns((string name, string _) =>
+            {
+                var pod = _ops.ReadScriptPod(name, "Succeeded");
+                pod.Status.ContainerStatuses = new List<V1ContainerStatus> { new() { Name = "script", State = state } };
+                return pod;
+            });
     }
 
     // The next status read of this pod signals Entered, then parks until Release (what a slow-terminating pod looks like to Complete).

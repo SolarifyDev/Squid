@@ -45,12 +45,12 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
     }
 
     public async Task CancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
-        await CancelRecordedScriptsAsync(serverTaskId, confirmV1Stop: false, ct).ConfigureAwait(false);
+        await CancelRecordedScriptsAsync(serverTaskId, waitForStop: false, ct).ConfigureAwait(false);
 
     public Task<bool> TryCancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
-        CancelRecordedScriptsAsync(serverTaskId, confirmV1Stop: true, ct);
+        CancelRecordedScriptsAsync(serverTaskId, waitForStop: true, ct);
 
-    private async Task<bool> CancelRecordedScriptsAsync(int serverTaskId, bool confirmV1Stop, CancellationToken ct)
+    private async Task<bool> CancelRecordedScriptsAsync(int serverTaskId, bool waitForStop, CancellationToken ct)
     {
         var scripts = await ListScriptsAsync(serverTaskId, ct).ConfigureAwait(false);
 
@@ -59,9 +59,9 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
 
         Log.Information("[Cancel] Task {TaskId} has {Count} in-flight agent script(s); cancelling them before its checkpoint is released", serverTaskId, scripts.Count);
 
-        var endpoints = await ResolveEndpointsAsync(scripts, ct).ConfigureAwait(false);
+        var endpoints = waitForStop ? null : await ResolveEndpointsAsync(scripts, ct).ConfigureAwait(false);
 
-        var confirmed = await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, confirmV1Stop, ct))).ConfigureAwait(false);
+        var confirmed = await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, waitForStop, ct))).ConfigureAwait(false);
         return confirmed.All(stopped => stopped);
     }
 
@@ -80,11 +80,11 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
     }
 
     // One agent failing must not stop the others, nor the cancel itself.
-    private async Task<bool> CancelOneAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, bool confirmV1Stop, CancellationToken ct)
+    private async Task<bool> CancelOneAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, bool waitForStop, CancellationToken ct)
     {
         try
         {
-            return await CancelOnAgentAsync(serverTaskId, script, endpoints, confirmV1Stop, ct).ConfigureAwait(false);
+            return await CancelOnAgentAsync(serverTaskId, script, endpoints, waitForStop, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -93,7 +93,7 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         }
     }
 
-    private async Task<bool> CancelOnAgentAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, bool confirmV1Stop, CancellationToken ct)
+    private async Task<bool> CancelOnAgentAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, bool waitForStop, CancellationToken ct)
     {
         if (script.Protocol == null)
         {
@@ -101,17 +101,20 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
             return false;
         }
 
-        if (!endpoints.TryGetValue(script.Slot.MachineId, out var endpoint))
+        ServiceEndPoint endpoint;
+        if (script.Endpoint is { } pinned)
+            endpoint = EndpointJsonHelper.CreateHalibutEndpoint(pinned.Uri, pinned.Thumbprint);
+        else if (waitForStop || !endpoints.TryGetValue(script.Slot.MachineId, out endpoint))
         {
-            Log.Warning("[Cancel] Machine {MachineId} is unavailable; script {Ticket} cannot be cancelled", script.Slot.MachineId, script.Ticket);
+            Log.Warning("[Cancel] No original endpoint is recorded for script {Ticket} on machine {MachineId}; stop cannot be confirmed", script.Ticket, script.Slot.MachineId);
             return false;
         }
 
         var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time));
         var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
-        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, new ScriptTicket(script.Ticket)), ct, confirmV1Stop).ConfigureAwait(false);
+        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, new ScriptTicket(script.Ticket)), ct, waitForStop).ConfigureAwait(false);
 
-        var stopped = outcome.Status.IsTerminal;
+        var stopped = outcome.Status.State == AgentScriptState.Completed && outcome.Status.StopConfirmed;
         Log.Information("[Cancel] Script {Ticket} (protocol {Protocol}) on machine {MachineId} for task {TaskId} reported {State}", script.Ticket, outcome.Version, script.Slot.MachineId, serverTaskId, outcome.Status.State);
         return stopped;
     }
@@ -122,7 +125,7 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
     {
         var endpoints = new Dictionary<int, ServiceEndPoint>();
 
-        foreach (var machineId in scripts.Select(s => s.Slot.MachineId).Distinct())
+        foreach (var machineId in scripts.Where(s => s.Endpoint == null).Select(s => s.Slot.MachineId).Distinct())
         {
             var endpoint = await ResolveEndpointAsync(machineId, ct).ConfigureAwait(false);
 

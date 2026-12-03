@@ -34,6 +34,8 @@ public enum AgentScriptState
 /// <summary>One status answer from an agent, whichever protocol version produced it.</summary>
 public sealed record AgentScriptStatus(ScriptTicket Ticket, AgentScriptState State, int ExitCode, List<ProcessOutput> Logs, long NextLogSequence)
 {
+    public bool StopConfirmed { get; init; }
+
     /// <summary>True once polling cannot learn anything more: the script finished, or the agent says it never had / lost it.</summary>
     public bool IsTerminal => State is AgentScriptState.Completed or AgentScriptState.UnknownTicket or AgentScriptState.ResultLost;
 }

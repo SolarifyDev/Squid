@@ -39,7 +39,7 @@ internal static class ProtocolDowngrade
     /// ask: an agent that still advertises V2 (or does not answer) is given the rest of the deadline on the same V2 cancel, never a second one. Used by the
     /// in-flight canceller and by the observer's mid-run cancel, so both treat a downgraded agent alike. Any other failure propagates unchanged.
     /// </summary>
-    internal static async Task<CancelOutcome> CancelAsync(IScriptAgentSession session, ScriptSessionContext context, CancelTarget target, CancellationToken ct, bool confirmV1Stop = false)
+    internal static async Task<CancelOutcome> CancelAsync(IScriptAgentSession session, ScriptSessionContext context, CancelTarget target, CancellationToken ct, bool waitForStop = false)
     {
         var time = context.Downgrade?.Time ?? TimeProvider.System;
         var total = context.Retry.CancelBudget + (context.Downgrade?.Grace ?? HalibutInFlightScriptCanceller.DefaultCancelGrace);
@@ -55,17 +55,17 @@ internal static class ProtocolDowngrade
         try
         {
             var status = await v2Cancel.WaitAsync(v2Deadline.Token).ConfigureAwait(false);
-            return await ReadCancelOutcomeAsync(session, target.Ticket, status, confirmV1Stop, deadline.Token).ConfigureAwait(false);
+            return await ReadCancelOutcomeAsync(session, target.Ticket, status, waitForStop, deadline.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ShouldTryV1(session, context, ex, v2Deadline, deadline))
         {
             var withdrew = await AgentWithdrewV2Async(context.Downgrade.Refresher, target.MachineId, target.Endpoint, deadline.Token).ConfigureAwait(false);
 
-            if (withdrew) return await CancelOverV1Async(context, target, ex, deadline.Token, confirmV1Stop).ConfigureAwait(false);
+            if (withdrew) return await CancelOverV1Async(context, target, ex, deadline.Token, waitForStop).ConfigureAwait(false);
 
             // Still V2 (or no answer): the V2 cancel under way is the one to finish. A failed one rethrows its own failure, a slow one keeps the whole deadline.
             var status = await v2Cancel.WaitAsync(deadline.Token).ConfigureAwait(false);
-            return await ReadCancelOutcomeAsync(session, target.Ticket, status, confirmV1Stop, deadline.Token).ConfigureAwait(false);
+            return await ReadCancelOutcomeAsync(session, target.Ticket, status, waitForStop, deadline.Token).ConfigureAwait(false);
         }
     }
 
@@ -102,28 +102,26 @@ internal static class ProtocolDowngrade
         return IsPossibleMismatch(session.Version, ex) || (session.Version == ScriptProtocolVersion.V2 && shareSpent);
     }
 
-    private static async Task<CancelOutcome> CancelOverV1Async(ScriptSessionContext context, CancelTarget target, Exception v2Failure, CancellationToken deadline, bool confirmV1Stop)
+    private static async Task<CancelOutcome> CancelOverV1Async(ScriptSessionContext context, CancelTarget target, Exception v2Failure, CancellationToken deadline, bool waitForStop)
     {
         Log.Warning(v2Failure, "[Cancel] Agent of machine {MachineId} no longer advertises script service V2; cancelling V2 ticket {Ticket} over V1", target.MachineId, target.Ticket.TaskId);
 
         var v1 = context.Downgrade.Selector.ForVersion(ScriptProtocolVersion.V1).Open(target.Endpoint, context);
 
         var status = await v1.CancelAsync(target.Ticket).WaitAsync(deadline).ConfigureAwait(false);
-        return await ReadCancelOutcomeAsync(v1, target.Ticket, status, confirmV1Stop, deadline).ConfigureAwait(false);
+        return await ReadCancelOutcomeAsync(v1, target.Ticket, status, waitForStop, deadline).ConfigureAwait(false);
     }
 
-    private static async Task<CancelOutcome> ReadCancelOutcomeAsync(IScriptAgentSession session, ScriptTicket ticket, AgentScriptStatus status, bool confirmV1Stop, CancellationToken deadline)
+    private static async Task<CancelOutcome> ReadCancelOutcomeAsync(IScriptAgentSession session, ScriptTicket ticket, AgentScriptStatus status, bool waitForStop, CancellationToken deadline)
     {
-        // V1 can reply Complete when it hands cancellation off to a script that is still starting.
-        if (confirmV1Stop && session.Version == ScriptProtocolVersion.V1 && status.IsTerminal)
-            status = await ObserveFailure(session.ProbeAsync(ticket)).WaitAsync(deadline).ConfigureAwait(false);
-
-        if (confirmV1Stop)
+        if (waitForStop)
         {
+            // A pending cancel may have met a Start that then failed before publishing
+            // a process. Retry Cancel so the agent can persist a fence and acknowledge it.
             for (var attempt = 0; attempt < 10 && !status.IsTerminal; attempt++)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(250), deadline).ConfigureAwait(false);
-                status = await ObserveFailure(session.ProbeAsync(ticket)).WaitAsync(deadline).ConfigureAwait(false);
+                status = await ObserveFailure(session.CancelAsync(ticket)).WaitAsync(deadline).ConfigureAwait(false);
             }
         }
 

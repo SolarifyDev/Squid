@@ -48,7 +48,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Returns((V1Pod pod, string ns) => pod);
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1PodList { Items = new List<V1Pod>() });
         _ops.Setup(o => o.ReadPodLog(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>())).Returns(() => new MemoryStream());
-        _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1Pod { Status = new V1PodStatus { Phase = "Pending" } });
+        _ops.SetupTermination("Pending");
     }
 
     // ── (a) the pod monitor gives up on a pod stuck in Pending ──────────────
@@ -95,7 +95,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
     // ── (b) V2 Cancel of a live pod and of a queued script ──────────────────
 
     [Fact]
-    public void CancelV2_LivePod_TheCanceledResultIsPublishedBeforeTheTicketStopsBeingTracked_AndBeforeTheTeardown()
+    public void CancelV2_LivePod_TheCanceledResultIsPublishedAfterTerminationAndBeforeTheTicketStopsBeingTracked()
     {
         var service = NewService();
         var command = NewCommand();
@@ -108,7 +108,8 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
 
         seen.Count.ShouldBe(2);
-        seen.ShouldAllBe(s => s.State == ScriptStateV2.Completed && s.ExitCode == ScriptExitCodes.Canceled, "a status read during a Cancel must see Canceled, never lost or unknown");
+        seen[0].State.ShouldBe(ScriptStateV2.Pending, "the delete request does not confirm the process exited");
+        seen[1].StopConfirmed.ShouldBeTrue("the stopped result was published before the ticket was removed");
         ReadV2(service, command).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
     }
 

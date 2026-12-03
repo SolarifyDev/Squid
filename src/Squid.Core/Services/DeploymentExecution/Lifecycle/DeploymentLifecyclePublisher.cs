@@ -23,7 +23,8 @@ public sealed class DeploymentLifecyclePublisher : IDeploymentLifecycle
             {
                 await handler.HandleAsync(@event, ct).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            // The observer uses live-output failure to trigger its bulk fallback.
+            catch (Exception ex) when (@event is not ScriptProgressReceivedEvent)
             {
                 Log.Warning(ex, "[Deploy] Lifecycle handler {Handler} failed for event {Event}, continuing", handler.GetType().Name, @event.GetType().Name);
             }

@@ -9,6 +9,9 @@ public class ScriptExecutionResult
     public List<string> StderrLines { get; set; } = new();
     public int ExitCode { get; set; }
 
+    /// <summary>Whether a remote stop was confirmed when execution ended before normal completion.</summary>
+    public bool? RemoteStopConfirmed { get; set; }
+
     /// <summary>
     /// True when output was streamed live to the task log as the script ran. The bulk
     /// post-completion persistence is then skipped to avoid duplicating those lines. Defaults to

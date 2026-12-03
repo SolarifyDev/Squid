@@ -34,7 +34,7 @@ internal sealed class V2ScriptAgentClient : IScriptAgentClient
         => ToNeutral(await _inner.CompleteScriptAsync(new CompleteScriptCommandV2(ticket, lastLogSequence)).ConfigureAwait(false));
 
     internal static AgentScriptStatus ToNeutral(ScriptStatusResponseV2 response)
-        => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs ?? new List<ProcessOutput>(), response.NextLogSequence);
+        => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs ?? new List<ProcessOutput>(), response.NextLogSequence) { StopConfirmed = response.StopConfirmed };
 
     internal static AgentScriptCompletion ToNeutral(CompleteScriptResponseV2 response)
     {

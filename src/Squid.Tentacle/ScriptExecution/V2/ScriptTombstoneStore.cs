@@ -31,7 +31,7 @@ public sealed class ScriptTombstoneStore
     public const int DefaultMaxEntries = 10_000;
     public static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(5);
 
-    private static readonly Regex TicketIdWhitelist = new("^[a-zA-Z0-9_-]{1,64}$", RegexOptions.Compiled);
+    private static readonly Regex TicketIdWhitelist = new(@"\A[a-zA-Z0-9_-]{1,64}\z", RegexOptions.Compiled);
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly string _directory;
@@ -53,7 +53,48 @@ public sealed class ScriptTombstoneStore
 
     public static ScriptTombstoneStore ForWorkspace(string workspacePath) => new(Path.Combine(workspacePath, WorkspaceDirectoryName));
 
+    internal static bool IsValidTicketId(string? ticketId) => ticketId != null && TicketIdWhitelist.IsMatch(ticketId);
+
     public void Write(ScriptTombstone tombstone) => TryWrite(tombstone);
+
+    // A stop acknowledgement fences a Start independently of the result cache's
+    // eviction policy. One empty file per cancelled ticket, shared by V1 and V2.
+    public bool IsStartFenced(string ticketId) => HasMarker(ticketId, ".stopped");
+
+    public bool HasLaunchIntent(string ticketId) => HasMarker(ticketId, ".active");
+
+    public void RecordLaunchIntent(string ticketId) => WriteMarker(ticketId, ".active");
+
+    public void ClearLaunchIntent(string ticketId)
+    {
+        if (TicketIdWhitelist.IsMatch(ticketId) && Directory.Exists(_directory))
+            File.Delete(Path.Combine(_directory, ticketId + ".active"));
+    }
+
+    private bool HasMarker(string ticketId, string suffix)
+    {
+        if (!TicketIdWhitelist.IsMatch(ticketId)) return false;
+
+        try
+        {
+            File.GetAttributes(Path.Combine(_directory, ticketId + suffix));
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    public void FenceStart(string ticketId) => WriteMarker(ticketId, ".stopped");
+
+    private void WriteMarker(string ticketId, string suffix)
+    {
+        if (!TicketIdWhitelist.IsMatch(ticketId))
+            throw new ArgumentException("Invalid script ticket.", nameof(ticketId));
+
+        Directory.CreateDirectory(_directory);
+        using var marker = new FileStream(Path.Combine(_directory, ticketId + suffix), FileMode.OpenOrCreate, FileAccess.Write);
+        marker.Flush(flushToDisk: true);
+    }
 
     /// <summary>
     /// Writes the tombstone and reports whether it is durably on disk. Callers that are about to release the

@@ -118,6 +118,9 @@ public class ScriptStatusResponseV2
     public long NextLogSequence { get; }
 
     public bool HasExitCode() => State == ScriptStateV2.Completed;
+
+    /// <summary>The agent verified the script is stopped and fenced future starts of this ticket.</summary>
+    public bool StopConfirmed { get; set; }
 }
 
 public class CancelScriptCommandV2

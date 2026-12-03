@@ -54,7 +54,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Returns((V1Pod pod, string ns) => pod);
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1PodList { Items = new List<V1Pod>() });
         _ops.Setup(o => o.ReadPodLog(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>())).Returns(() => new MemoryStream());
-        _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1Pod { Status = new V1PodStatus { Phase = "Running" } });
+        _ops.SetupTermination("Running");
     }
 
     // ── a Start that ends up queued must not lose a Cancel that arrived during it ──
@@ -352,10 +352,8 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
         WasCreated(next).ShouldBeTrue("the launcher frees the mutex once its cancelled pod is gone");
     }
 
-    [Theory]
-    [InlineData("Cancel")]
-    [InlineData("Complete")]
-    public void CancelOrCompleteV1_OfAnUnknownTicket_ThatAStartLaunchesMeanwhile_LeavesTheNewLaunchItsMutex(string call)
+    [Fact]
+    public void CompleteV1_OfAnUnknownTicket_ThatAStartLaunchesMeanwhile_LeavesTheNewLaunchItsMutex()
     {
         var service = NewService();
         var command = NewCommand(ScriptIsolationLevel.FullIsolation, "onelaunch-mx");
@@ -368,8 +366,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
             service.StartScript(ScriptV2Mapping.ToV1(command)).State.ShouldBe(ProcessState.Running);
         };
 
-        if (call == "Cancel") service.CancelScript(new CancelScriptCommand(command.ScriptTicket, 0));
-        else service.CompleteScript(new CompleteScriptCommand(command.ScriptTicket, 0));
+        service.CompleteScript(new CompleteScriptCommand(command.ScriptTicket, 0));
 
         service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue("a call that took nothing owns no mutex: the running script keeps its isolation");
         service.StartScript(ScriptV2Mapping.ToV1(next)).State.ShouldBe(ProcessState.Pending);
@@ -429,7 +426,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
 
     private sealed record Park(ManualResetEventSlim Entered, ManualResetEventSlim Release);
 
-    private void SetupPodPhase(string phase) => _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1Pod { Status = new V1PodStatus { Phase = phase } });
+    private void SetupPodPhase(string phase) => _ops.SetupTermination(phase);
 
     // The pod has sat in Pending for 10 minutes: the pod monitor gives up on it.
     private void SetupStuckPendingPod(StartScriptCommandV2 command)

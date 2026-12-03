@@ -55,6 +55,7 @@ public class ScriptPodServiceTests : IDisposable
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new V1PodList { Items = new List<V1Pod>() });
 
+        _ops.SetupTermination();
     }
 
     [Fact]
@@ -488,7 +489,10 @@ public class ScriptPodServiceTests : IDisposable
         if (viaComplete)
             service.CompleteScript(new CompleteScriptCommand(ticket1, 0));
         else
+        {
+            _ops.SetupTermination();
             service.CancelScript(new CancelScriptCommand(ticket1, 0));
+        }
 
         service.PendingScripts.ShouldBeEmpty();
         service.ActiveScripts.ContainsKey(ticket2.TaskId).ShouldBeTrue();

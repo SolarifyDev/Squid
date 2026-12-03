@@ -164,7 +164,7 @@ public sealed partial class ExecuteStepsPhase(
             () => checkpointService.EnsureExistsAsync(_ctx.ServerTaskId, _ctx.Deployment?.Id, ct),
             "ensure the checkpoint row exists",
             "Resume-by-ticket is disabled for this run; a mid-script server restart will re-dispatch instead of re-attaching.",
-            ct, required: _ctx.RequireDispatchTicket).ConfigureAwait(false);
+            ct, required: _ctx.RequireDispatchTicket || _ctx.Lease != null).ConfigureAwait(false);
 
     /// <summary>
     /// Maximum attempts for <see cref="PersistCheckpointAsync"/> before

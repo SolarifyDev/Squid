@@ -46,22 +46,32 @@ public class HalibutInFlightScriptCancellerTests
     }
 
     [Theory]
-    [InlineData(ProcessState.Pending, false)]
-    [InlineData(ProcessState.Running, false)]
-    [InlineData(ProcessState.Complete, true)]
-    public async Task ConfirmedV1Cancellation_UsesActualTicketStatusAfterCancel(ProcessState state, bool stopped)
+    [InlineData(ScriptExitCodes.Canceled, false, false)]
+    [InlineData(ScriptExitCodes.UnknownResult, false, false)]
+    [InlineData(ScriptExitCodes.Canceled, true, true)]
+    public async Task OrdinaryCancellation_RequiresAnExplicitStopProof(int exitCode, bool confirmed, bool stopped)
     {
-        Recorded(new InFlightScript(new DispatchSlot(1, 10, 100), "v1-ticket", ScriptProtocolVersion.V1));
-        Machines(1);
+        Recorded(new InFlightScript(new DispatchSlot(1, 10, 100), "v1-ticket", ScriptProtocolVersion.V1)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD")
+        });
         var agent = new Mock<IAsyncScriptService>(MockBehavior.Strict);
-        var sequence = new MockSequence();
-        agent.InSequence(sequence).Setup(a => a.CancelScriptAsync(It.Is<CancelScriptCommand>(c => c.Ticket.TaskId == "v1-ticket")))
-            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0));
-        agent.Setup(a => a.GetStatusAsync(It.Is<ScriptStatusRequest>(q => q.Ticket.TaskId == "v1-ticket")))
-            .ReturnsAsync((ScriptStatusRequest q) => new ScriptStatusResponse(q.Ticket, state, 0, [], 0));
+        agent.Setup(a => a.CancelScriptAsync(It.Is<CancelScriptCommand>(c => c.Ticket.TaskId == "v1-ticket")))
+            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, exitCode, [], 0) { StopConfirmed = confirmed });
 
         (await Canceller(agent.Object, new FakeV2Agent(_events)).TryCancelAllAsync(TaskId)).ShouldBe(stopped);
-        agent.Verify(a => a.GetStatusAsync(It.IsAny<ScriptStatusRequest>()), stopped ? Times.Once() : Times.AtLeast(2));
+        _machines.Verify(m => m.GetMachinesByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task LegacyRecordWithoutEndpoint_CannotConfirmStopFromTheCurrentEndpoint()
+    {
+        Recorded(new InFlightScript(new DispatchSlot(1, 10, 100), "legacy-ticket", ScriptProtocolVersion.V1));
+        Machines(1);
+        var factories = new FakeClientFactories(new FakeV1Agent(_events), new FakeV2Agent(_events));
+
+        (await Canceller(factories).TryCancelAllAsync(TaskId)).ShouldBeFalse();
+        factories.V1Opened.ShouldBe(0);
     }
 
     // The recorded version wins over what the agent advertises now: a V2-recorded script is only addressable through V2.

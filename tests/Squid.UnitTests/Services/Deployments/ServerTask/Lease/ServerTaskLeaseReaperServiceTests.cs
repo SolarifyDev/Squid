@@ -21,6 +21,12 @@ public class ServerTaskLeaseReaperServiceTests
     private readonly Mock<IDeploymentCheckpointService> _checkpoints = new();
     private readonly Mock<IDeploymentInterruptionService> _interruptions = new();
     private readonly Mock<IInFlightScriptCanceller> _scriptCanceller = new();
+    private readonly Mock<IServerTaskLeaseKeeper> _keeper = new();
+
+    public ServerTaskLeaseReaperServiceTests()
+    {
+        _keeper.Setup(k => k.Start(It.IsAny<int>(), It.IsAny<string>())).Returns(Mock.Of<IServerTaskLease>());
+    }
 
     [Theory]
     [InlineData(TaskState.Executing, TaskState.Paused)]      // a crash must not discard progress: pause, checkpoint kept
@@ -58,7 +64,8 @@ public class ServerTaskLeaseReaperServiceTests
     {
         var task = new StaleServerTask(8, TaskState.Cancelling, "pod-a:1:x");
         Stale(task);
-        Recovers(task, TaskState.Cancelled, 1);
+        ClaimCancelling(task.Id);
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(task.Id, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         (await Service().ReapStaleAsync()).ShouldBe(1);
 
@@ -150,8 +157,8 @@ public class ServerTaskLeaseReaperServiceTests
         var order = new List<string>();
         var task = new StaleServerTask(8, TaskState.Cancelling, "pod-a:1:x");
         Stale(task);
-        Recovers(task, TaskState.Cancelled, 1);
-        _scriptCanceller.Setup(c => c.CancelAllAsync(8, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).Returns(Task.CompletedTask);
+        ClaimCancelling(task.Id);
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
         _checkpoints.Setup(c => c.DeleteAsync(8, It.IsAny<CancellationToken>())).Callback(() => order.Add("delete-checkpoint")).Returns(Task.CompletedTask);
 
         await Service().ReapStaleAsync();
@@ -229,5 +236,8 @@ public class ServerTaskLeaseReaperServiceTests
         => _leases.Setup(l => l.RecoverAsync(task, to, StaleAfter, It.IsAny<CancellationToken>())).ReturnsAsync(rows);
 
     private ServerTaskLeaseReaperService Service()
-        => new(_leases.Object, _taskService.Object, _checkpoints.Object, _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object);
+        => new(_leases.Object, _taskService.Object, _checkpoints.Object, _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object, keeper: _keeper.Object);
+
+    private void ClaimCancelling(int taskId)
+        => _leases.Setup(l => l.ClaimRunningAsync(taskId, It.IsAny<string>(), StaleAfter, It.IsAny<CancellationToken>())).ReturnsAsync(1);
 }

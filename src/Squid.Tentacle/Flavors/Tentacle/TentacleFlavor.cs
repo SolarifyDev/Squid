@@ -34,7 +34,7 @@ public sealed class TentacleFlavor : ITentacleFlavor
 
         var registrar = ResolveRegistrar(communicationMode, tentacleSettings, context.ForceRegistration);
 
-        var backend = new LocalScriptService();
+        var backend = LocalScriptService.ForWorkspace(tentacleSettings.WorkspacePath);
 
         return new TentacleFlavorRuntime
         {
