@@ -202,7 +202,19 @@ public sealed class RegisterCommand : ITentacleCommand
             Log.Warning(ex, "Could not update instance registry (non-fatal — config still persisted directly)");
         }
 
+        PersistSettings(instance, settings, subscriptionId, serverThumbprint);
+    }
+
+    /// <summary>
+    /// Merges the effective settings into the instance's config file and forgets the server thumbprints learned from a
+    /// previous server when this registration names a different one (<c>register --force</c> against another server).
+    /// </summary>
+    internal static void PersistSettings(InstanceRecord instance, Configuration.TentacleSettings settings, string subscriptionId, string serverThumbprint)
+    {
         var file = new TentacleConfigFile(instance.ConfigPath);
+        var serverCertificate = string.IsNullOrWhiteSpace(settings.ServerCertificate) ? serverThumbprint : settings.ServerCertificate;
+
+        new ServerTrustStore(settings.CertsPath).ClearIfServerChanged(ServerCertificateValidator.ParseThumbprints(serverCertificate));
 
         var updates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -210,7 +222,7 @@ public sealed class RegisterCommand : ITentacleCommand
             ["Tentacle:ServerUrl"] = settings.ServerUrl,
             ["Tentacle:ServerCommsUrl"] = settings.ServerCommsUrl,
             ["Tentacle:ServerCommsAddresses"] = settings.ServerCommsAddresses,
-            ["Tentacle:ServerCertificate"] = string.IsNullOrWhiteSpace(settings.ServerCertificate) ? serverThumbprint : settings.ServerCertificate,
+            ["Tentacle:ServerCertificate"] = serverCertificate,
             ["Tentacle:MachineName"] = settings.MachineName,
             ["Tentacle:Roles"] = settings.Roles,
             ["Tentacle:Environments"] = settings.Environments,

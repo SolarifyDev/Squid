@@ -118,6 +118,38 @@ public sealed class ServerCertificateRotationInProcessTests : IAsyncLifetime
         result.Healthy.ShouldBeFalse("an old agent never learns the next certificate, so it must not accept it: this is why promotion waits for every agent to confirm");
     }
 
+    // ── Polling through an HTTP proxy: it cannot probe, so it must not be reported as ready ──────────────
+
+    [Fact]
+    public async Task ProxiedPollingAgent_KeepsWorking_ButIsReportedUnsupported_SoPromotionIsBlocked()
+    {
+        var server = NewServer(_oldCert);
+        var proxy = new ConnectProxy();
+        _disposables.Add(proxy);
+        var factory = new CountingFactory(server.Runtime);
+        StartPollingAgent(server, _oldCert.Thumbprint, NewTrust(), new ProxySettings { Host = "127.0.0.1", Port = proxy.Port });
+
+        var result = await HealthCheck(server, Identity(_oldCert, next: _nextCert), factory);
+
+        result.Healthy.ShouldBeTrue("polling through the proxy keeps working: " + result.Detail);
+        proxy.Tunnels.ShouldBeGreaterThan(0, "the agent really did poll through the proxy");
+        factory.AnnounceClients.ShouldBe(0, "an agent that cannot follow a switch is never sent a next certificate");
+        ServerCertificateRotationPolicy.Classify(Identity(_oldCert, next: _nextCert), _cache.TryGet(1)).ShouldBe(ServerCertificateRotationState.Unsupported);
+    }
+
+    [Fact]
+    public async Task DirectPollingAgent_StillAdvertisesTheService_AndIsAnnouncedTo()
+    {
+        var server = NewServer(_oldCert);
+        var trust = NewTrust();
+        StartPollingAgent(server, _oldCert.Thumbprint, trust);
+
+        (await HealthCheck(server, Identity(_oldCert, next: _nextCert))).Healthy.ShouldBeTrue();
+
+        trust.Effective.ShouldBe(new[] { _oldCert.Thumbprint, _nextCert.Thumbprint });
+        ServerCertificateRotationPolicy.Classify(Identity(_oldCert, next: _nextCert), _cache.TryGet(1)).ShouldNotBe(ServerCertificateRotationState.Unsupported, "an agent that can follow a switch advertises the service");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────
 
     private async Task<HealthCheckResult> HealthCheck(InProcessServer server, IServerCertificateIdentity identity, IServerCertificateClientFactory announceFactory = null, TimeSpan? timeout = null)
@@ -148,9 +180,9 @@ public sealed class ServerCertificateRotationInProcessTests : IAsyncLifetime
         return server;
     }
 
-    private TentacleHalibutHost StartPollingAgent(InProcessServer server, string configuredThumbprint, ServerTrustSet trust)
+    private TentacleHalibutHost StartPollingAgent(InProcessServer server, string configuredThumbprint, ServerTrustSet trust, ProxySettings proxy = null)
     {
-        var host = new TentacleHalibutHost(_agentCert, new NoopScriptService(), new TentacleSettings { ServerCommsUrl = server.Url }, new CapabilitiesService(metadata: null, advertiseScriptServiceV2: false, trust), serverTrust: trust);
+        var host = new TentacleHalibutHost(_agentCert, new NoopScriptService(), new TentacleSettings { ServerCommsUrl = server.Url, Proxy = proxy ?? new ProxySettings() }, new CapabilitiesService(metadata: null, advertiseScriptServiceV2: false, trust), serverTrust: trust);
 
         host.PinRecheckInterval = TimeSpan.FromMilliseconds(200);
         host.ProbeTimeout = TimeSpan.FromSeconds(2);
@@ -256,6 +288,83 @@ public sealed class ServerCertificateRotationInProcessTests : IAsyncLifetime
             listener.Stop();
 
             return port;
+        }
+    }
+
+    // A minimal HTTP CONNECT proxy: enough for Halibut's proxied polling, and counts the tunnels it opened.
+    private sealed class ConnectProxy : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private int _tunnels;
+
+        public ConnectProxy()
+        {
+            _listener.Start();
+            _ = Task.Run(AcceptLoop);
+        }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public int Tunnels => _tunnels;
+
+        private async Task AcceptLoop()
+        {
+            try
+            {
+                while (!_stop.IsCancellationRequested)
+                {
+                    var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+
+                    _ = Task.Run(() => Tunnel(client));
+                }
+            }
+            catch (Exception) when (_stop.IsCancellationRequested)
+            {
+            }
+        }
+
+        private async Task Tunnel(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                {
+                    var stream = client.GetStream();
+                    var target = (await ReadHeaders(stream)).Split(' ')[1].Split(':');
+
+                    using var upstream = new TcpClient();
+                    await upstream.ConnectAsync(target[0], int.Parse(target[1]), _stop.Token);
+                    await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection established\r\n\r\n"), _stop.Token);
+                    Interlocked.Increment(ref _tunnels);
+
+                    var upstreamStream = upstream.GetStream();
+
+                    await Task.WhenAny(stream.CopyToAsync(upstreamStream, _stop.Token), upstreamStream.CopyToAsync(stream, _stop.Token));
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private async Task<string> ReadHeaders(NetworkStream stream)
+        {
+            var text = new System.Text.StringBuilder();
+            var one = new byte[1];
+
+            while (!text.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one, _stop.Token) == 1)
+                text.Append((char)one[0]);
+
+            return text.ToString();
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+
+            return ValueTask.CompletedTask;
         }
     }
 
