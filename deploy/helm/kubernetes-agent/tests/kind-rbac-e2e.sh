@@ -91,6 +91,12 @@ can yes "$SCRIPT_SA" create secrets -n team-a
 can no "$SCRIPT_SA" create deployments.apps -n team-b
 can no "$SCRIPT_SA" list secrets -n kube-system
 can no "$SCRIPT_SA" create namespaces
+# The nfs-watchdog sidecar runs in the release namespace (not in targetNamespaces): it must be able to delete
+# pods there, but the script SA must not gain broader power in that namespace.
+can yes "$SCRIPT_SA" delete pods -n "$NS"
+can yes "$SCRIPT_SA" create events -n "$NS"
+can no "$SCRIPT_SA" get secrets -n "$NS"
+can no "$SCRIPT_SA" create deployments.apps -n "$NS"
 can no "$SCRIPT_SA" '*' '*' --all-namespaces
 if kubectl get clusterrole "$REL-kubernetes-agent-script" >/dev/null 2>&1; then fail "script ClusterRole should be gone in namespaced mode"; fi
 kubectl get rolebinding "$REL-kubernetes-agent-script" -n team-a >/dev/null || fail "script RoleBinding missing in team-a"

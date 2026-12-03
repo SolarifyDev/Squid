@@ -74,20 +74,34 @@ doc_absent RoleBinding r-kubernetes-agent-script
 
 case_ "namespaced mode, no targetNamespaces: one Role+RoleBinding in the release namespace, no cluster pair" --set scriptPod.rbac.useNamespacedRoles=true
 [ "$(namespaces_of Role r-kubernetes-agent-script)" = "squid " ] || fail "script Role namespaces: $(namespaces_of Role r-kubernetes-agent-script)"
-[ "$(namespaces_of RoleBinding r-kubernetes-agent-script)" = "squid " ] || fail "script RoleBinding namespaces"
+# The watchdog binding also names the script ServiceAccount as its subject, hence the second "squid".
+[ "$(namespaces_of RoleBinding r-kubernetes-agent-script)" = "squid squid " ] || fail "script RoleBinding namespaces: $(namespaces_of RoleBinding r-kubernetes-agent-script)"
 doc_has RoleBinding r-kubernetes-agent-script "kind: Role"
 doc_absent ClusterRole r-kubernetes-agent-script
 doc_absent ClusterRoleBinding r-kubernetes-agent-script
 doc_lacks Role r-kubernetes-agent-script "nonResourceURLs"
+doc_has Role r-kubernetes-agent-script-watchdog 'verbs: ["delete"]'
+
+case_ "default: no watchdog Role (the cluster-wide grant already covers it)"
+doc_absent Role r-kubernetes-agent-script-watchdog
+doc_absent RoleBinding r-kubernetes-agent-script-watchdog
 
 case_ "namespaced mode with targetNamespaces: one Role+RoleBinding per namespace (deduplicated), subject stays in the release namespace" \
   --set scriptPod.rbac.useNamespacedRoles=true --set 'scriptPod.rbac.targetNamespaces={app-a,app-b,app-a}'
 [ "$(namespaces_of Role r-kubernetes-agent-script)" = "app-a app-b " ] || fail "Role namespaces: $(namespaces_of Role r-kubernetes-agent-script)"
-[ "$(namespaces_of RoleBinding r-kubernetes-agent-script)" = "app-a app-b " ] || fail "RoleBinding namespaces: $(namespaces_of RoleBinding r-kubernetes-agent-script)"
+[ "$(namespaces_of RoleBinding r-kubernetes-agent-script)" = "app-a app-b squid " ] || fail "RoleBinding namespaces: $(namespaces_of RoleBinding r-kubernetes-agent-script)"
 doc_has RoleBinding r-kubernetes-agent-script "name: r-kubernetes-agent-script"
 doc_has RoleBinding r-kubernetes-agent-script "namespace: squid"
 doc_lacks Role r-kubernetes-agent-script "nonResourceURLs"
 doc_has Role r-kubernetes-agent-script "- '*'"
+# The release namespace is not in targetNamespaces, yet script pods (and their watchdog sidecar) run there.
+[ "$(namespaces_of Role r-kubernetes-agent-script-watchdog)" = "squid " ] || fail "watchdog Role must be in the release namespace: $(namespaces_of Role r-kubernetes-agent-script-watchdog)"
+[ "$(namespaces_of RoleBinding r-kubernetes-agent-script-watchdog)" = "squid " ] || fail "watchdog RoleBinding must be in the release namespace"
+doc_has Role r-kubernetes-agent-script-watchdog 'resources: ["pods"]'
+doc_has Role r-kubernetes-agent-script-watchdog 'verbs: ["delete"]'
+doc_lacks Role r-kubernetes-agent-script-watchdog "'*'"
+doc_has RoleBinding r-kubernetes-agent-script-watchdog "name: r-kubernetes-agent-script-watchdog"
+doc_has RoleBinding r-kubernetes-agent-script-watchdog "namespace: squid"
 
 case_ "namespaced mode honours custom rules and still drops nonResourceURLs" \
   --set scriptPod.rbac.useNamespacedRoles=true --set 'scriptPod.rbac.targetNamespaces={app-a}' \

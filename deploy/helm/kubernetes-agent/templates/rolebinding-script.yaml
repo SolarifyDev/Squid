@@ -17,4 +17,20 @@ subjects:
   name: {{ include "kubernetes-agent.script-sa-name" $ }}
   namespace: {{ $.Release.Namespace }}
 {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kubernetes-agent.fullname" . }}-script-watchdog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubernetes-agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kubernetes-agent.fullname" . }}-script-watchdog
+subjects:
+- kind: ServiceAccount
+  name: {{ include "kubernetes-agent.script-sa-name" . }}
+  namespace: {{ .Release.Namespace }}
 {{- end }}
