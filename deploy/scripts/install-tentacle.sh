@@ -10,6 +10,7 @@ VERSION="${TENTACLE_VERSION:-latest}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/squid-tentacle}"
 DOWNLOAD_BASE="${DOWNLOAD_BASE:-https://github.com/SolarifyDev/Squid/releases}"
 SERVER_URL="${SQUID_SERVER_URL:-}"
+PRIVILEGE_LAYOUT_ARG=""
 
 # Parse args
 while [[ $# -gt 0 ]]; do
@@ -17,6 +18,7 @@ while [[ $# -gt 0 ]]; do
         --version) VERSION="$2"; shift 2 ;;
         --install-dir) INSTALL_DIR="$2"; shift 2 ;;
         --server) SERVER_URL="$2"; shift 2 ;;
+        --privilege-layout) PRIVILEGE_LAYOUT_ARG="$2"; shift 2 ;;
         *) echo "Unknown option: $1"; exit 1 ;;
     esac
 done
@@ -34,22 +36,36 @@ PRIVILEGE_CAPABILITY="privilege-helper-upgrade"
 # The helper layout's upgrade scope drops the service user's supplementary groups with setpriv (util-linux): without
 # it the layout cannot be used safely, so such a host keeps the legacy layout, which still upgrades.
 have_setpriv() { command -v setpriv >/dev/null 2>&1; }
+# The install command a Squid server generates passes --privilege-layout helper: that server KNOWS it drives the helper
+# layout, so there is nothing to ask (and the probe below, an HTTPS request, fails silently against a self-signed server
+# certificate, which would leave such a host on the legacy layout). An explicit value skips the probe; absent = probe.
 select_privilege_layout() {
     PRIVILEGE_LAYOUT="legacy"
-    [ -n "${SERVER_URL:-}" ] || return 0
-    command -v curl >/dev/null 2>&1 || return 0
+    case "${PRIVILEGE_LAYOUT_ARG:-}" in
+        ''|helper|legacy) ;;
+        *) echo "Error: --privilege-layout must be 'helper' or 'legacy' (got '${PRIVILEGE_LAYOUT_ARG}')"; exit 1 ;;
+    esac
+    [ "${PRIVILEGE_LAYOUT_ARG:-}" != "legacy" ] || return 0
 
     if ! have_setpriv; then
         echo "Note: setpriv (util-linux) not found; keeping the legacy sudoers layout."
         return 0
     fi
 
+    if [ "${PRIVILEGE_LAYOUT_ARG:-}" = "helper" ]; then
+        PRIVILEGE_LAYOUT="helper"
+        return 0
+    fi
+
+    [ -n "${SERVER_URL:-}" ] || return 0
+    command -v curl >/dev/null 2>&1 || return 0
+
     if curl -fsS --max-time 10 "${SERVER_URL%/}/api/setup/status" 2>/dev/null | grep -q "\"${PRIVILEGE_CAPABILITY}\""; then
         PRIVILEGE_LAYOUT="helper"
     fi
 }
 select_privilege_layout
-echo "Privilege layout: ${PRIVILEGE_LAYOUT}$([ "$PRIVILEGE_LAYOUT" = legacy ] && echo ' (pass --server <url> of a current Squid server for the least-privilege layout)')"
+echo "Privilege layout: ${PRIVILEGE_LAYOUT}$([ "$PRIVILEGE_LAYOUT" = legacy ] && [ -z "$PRIVILEGE_LAYOUT_ARG" ] && echo ' (pass --server <url> of a current Squid server for the least-privilege layout)')"
 # -- end privilege layout selection --------------------------------------------
 
 # Detect architecture
