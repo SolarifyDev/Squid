@@ -40,7 +40,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         };
 
         ApplyEnvironment(psi, environmentVariables);
-        ApplyRunnerUser(psi, workDir, environmentVariables);
+        var ranAsRunner = ApplyRunnerUser(psi, workDir, environmentVariables);
 
         using var process = new Process { StartInfo = psi };
 
@@ -99,6 +99,9 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
 
         var exitCode = process.ExitCode;
 
+        if (RunnerPermissionHint.Applies(ranAsRunner, exitCode, logLines))
+            logLines.Add(RunnerPermissionHint.Message);
+
         Log.Information("[Deploy] Local process exited with code {ExitCode}", exitCode);
 
         return new ScriptExecutionResult
@@ -122,11 +125,11 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
     }
 
     // As the unprivileged account, when there is one that works: the script then cannot read the server's /proc/<pid>/environ or its secret files.
-    private void ApplyRunnerUser(ProcessStartInfo psi, string workDir, Dictionary<string, string> environmentVariables)
+    private bool ApplyRunnerUser(ProcessStartInfo psi, string workDir, Dictionary<string, string> environmentVariables)
     {
         var identity = _runnerIdentity();
 
-        if (identity == null) return;
+        if (identity == null) return false;
 
         ScriptRunnerUser.Chown(workDir, identity);
 
@@ -138,6 +141,8 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
 
             psi.Environment[name] = name == "HOME" ? identity.Home : identity.UserName;
         }
+
+        return true;
     }
 
     private static void TryKillProcess(Process process)
