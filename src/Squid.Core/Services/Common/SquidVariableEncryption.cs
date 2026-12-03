@@ -106,6 +106,20 @@ public class SquidVariableEncryption
         };
     }
 
+    /// <summary>
+    /// Format-explicit encrypt — the receiver-aware path. The caller (see <c>SensitiveVariableFormatPolicy</c>)
+    /// has already decided V1 vs V2 from what the receiving side is known to accept.
+    /// </summary>
+    public byte[] Encrypt(string plaintext, SensitiveVariableFormat format)
+    {
+        return format switch
+        {
+            SensitiveVariableFormat.V2 => EncryptV2(plaintext),
+            SensitiveVariableFormat.V1 => EncryptV1(plaintext),
+            _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unrecognised SensitiveVariableFormat"),
+        };
+    }
+
     private byte[] EncryptV1WithWarning(string plaintext)
     {
         // This is the LEGACY path. Emit a structured warning so the operator knows
