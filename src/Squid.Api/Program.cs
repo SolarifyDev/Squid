@@ -9,7 +9,6 @@ using Squid.Core.Settings.System;
 using Squid.Core.Setup;
 using Squid.Core.Setup.Configuration;
 using Squid.Core.Setup.Embedded;
-using Squid.Core.Setup.Secrets;
 
 namespace Squid.Api;
 
@@ -36,15 +35,9 @@ public class Program
 
             await embedded.StartConfiguredAsync(new EmbeddedServicesSetting(configuration), CancellationToken.None);
 
-            var connectionString = new SquidConnectionString(configuration).Value;
+            new DbUpRunner(new SquidConnectionString(configuration).Value).Run();
 
-            new DbUpRunner(connectionString).Run();
-
-            var secrets = PublishedSecretReplacer.Resolve(configuration, connectionString, IsDevelopmentEnvironment());
-
-            configuration = new ConfigurationBuilder().AddConfiguration(configuration).AddInMemoryCollection(secrets).Build();
-
-            var webHost = CreateHostBuilder(args, configuration, secrets).Build();
+            var webHost = CreateHostBuilder(args, configuration).ReplacePublishedSecrets(configuration).Build();
 
             Log.Information("Starting api host ({ApplicationContext})...", application);
 
@@ -87,13 +80,11 @@ public class Program
         return logger.CreateLogger();
     }
 
-    private static bool IsDevelopmentEnvironment() => new[] { "ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT" }.Any(v => string.Equals(Environment.GetEnvironmentVariable(v), Environments.Development, StringComparison.OrdinalIgnoreCase));
-
-    internal static IHostBuilder CreateHostBuilder(string[] args, IConfiguration configuration, IReadOnlyDictionary<string, string> secrets = null) =>
+    internal static IHostBuilder CreateHostBuilder(string[] args, IConfiguration configuration) =>
         Host.CreateDefaultBuilder(args)
             .UseSerilog()
             .ConfigureLogging(l => l.AddSerilog(Log.Logger))
-            .ConfigureAppConfiguration(c => c.AddDataDirectoryFile().AddInMemoryCollection(secrets ?? new Dictionary<string, string>()))
+            .ConfigureAppConfiguration(c => c.AddDataDirectoryFile())
             .UseServiceProviderFactory(new AutofacServiceProviderFactory())
             .ConfigureContainer<ContainerBuilder>(builder =>
             {

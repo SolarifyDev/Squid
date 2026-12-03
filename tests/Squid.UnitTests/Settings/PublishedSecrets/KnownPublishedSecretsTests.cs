@@ -62,11 +62,14 @@ public sealed class KnownPublishedSecretsTests
     {
         var source = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Squid.Api", "Program.cs"));
 
-        source.ShouldContain("PublishedSecretReplacer.Resolve(configuration, connectionString, IsDevelopmentEnvironment())");
-        source.ShouldContain("AddConfiguration(configuration).AddInMemoryCollection(secrets)");
-        source.ShouldContain("c.AddDataDirectoryFile().AddInMemoryCollection(secrets ?? new Dictionary<string, string>())", customMessage: "the host builds its own configuration, so the replacement must be layered onto it too");
-        source.IndexOf("PublishedSecretReplacer.Resolve", StringComparison.Ordinal).ShouldBeGreaterThan(source.IndexOf(".Run();", StringComparison.Ordinal), "the replacement lives in the database, so it runs after the schema is migrated");
-        source.IndexOf("PublishedSecretReplacer.Resolve", StringComparison.Ordinal).ShouldBeLessThan(source.IndexOf("CreateHostBuilder(args, configuration, secrets)", StringComparison.Ordinal));
+        source.ShouldContain("CreateHostBuilder(args, configuration).ReplacePublishedSecrets(configuration).Build()", customMessage: "the replacement must be registered on the host that is built");
+        source.IndexOf("ReplacePublishedSecrets(", StringComparison.Ordinal).ShouldBeGreaterThan(source.IndexOf(".Run();", StringComparison.Ordinal), "the replacement lives in the database, so it runs after the schema is migrated");
+
+        var host = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Squid.Api", "Setup", "PublishedSecretHost.cs"));
+
+        host.ShouldContain("PublishedSecretReplacer.Resolve(effective, new SquidConnectionString(effective).Value, context.HostingEnvironment.IsDevelopment())");
+        host.ShouldContain("builder.AddInMemoryCollection(replacements)");
+        host.ShouldContain("moduleConfiguration[replacement.Key] = replacement.Value");
     }
 
     private static PublishedSecret Jwt() => KnownPublishedSecrets.All.Single(s => s.SettingPath == KnownPublishedSecrets.JwtSymmetricKeyPath);
