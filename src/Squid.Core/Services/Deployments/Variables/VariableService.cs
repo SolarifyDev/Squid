@@ -114,7 +114,7 @@ public class VariableService : IVariableService
     }
 
     // Read under the set's lock: a save based on an older version would delete and re-insert over another writer's variables.
-    private static void EnsureVersionUnchanged(VariableSet variableSet, int? expectedVersion)
+    internal static void EnsureVersionUnchanged(VariableSet variableSet, int? expectedVersion)
     {
         if (expectedVersion is { } expected && expected != variableSet.Version)
             throw new VariableSetVersionConflictException(variableSet.Id, expected, variableSet.Version);

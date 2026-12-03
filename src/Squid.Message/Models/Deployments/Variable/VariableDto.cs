@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Squid.Message.Attributes;
 using Squid.Message.Enums;
 
 namespace Squid.Message.Models.Deployments.Variable;
@@ -56,6 +57,7 @@ public class VariableDto
 
     public string Name { get; set; }
 
+    [SecretWhen(nameof(IsSensitive))]
     public string Value { get; set; }
 
     public string Description { get; set; }

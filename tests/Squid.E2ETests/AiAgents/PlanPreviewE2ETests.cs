@@ -8,6 +8,7 @@ using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Deployments.Snapshots;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
 using Squid.Message.Enums.Account;
@@ -21,6 +22,8 @@ namespace Squid.E2ETests.AiAgents;
 /// database, by a caller holding a real built-in role (JWT, User key, AiAgent key). Operation ids are the ones the canonical OpenAPI document publishes. Previews of a create,
 /// an update, a delete and a deployment answer what each would do, write no row of any table, and issue a token; what cannot be planned is a
 /// blocker with a stable code, a malformed plan is a 400, references to an earlier result are deferred, and an AI agent previewing a human-only command is told so before it tries.
+/// A deployment and a variable-set save get rich previews from their real services: a missing release, an environment the lifecycle refuses
+/// and a variable scoped to another space's environment are blockers, a sensitive value never comes back, and a protected environment is a risk reason.
 /// </summary>
 [Trait("Category", "AiAgentE2E")]
 public class PlanPreviewE2ETests : IClassFixture<ApiHostE2EFixture<PlanPreviewE2ETests>>, IAsyncLifetime
@@ -43,7 +46,7 @@ public class PlanPreviewE2ETests : IClassFixture<ApiHostE2EFixture<PlanPreviewE2
     {
         _owner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
         _world = await DeliverySeed.CreateAsync(_fixture, $"plan-{Guid.NewGuid():N}"[..20]);
-        _releaseId = await InsertAsync(new Release { Version = "1.0.0", ProjectId = _world.ProjectId, ChannelId = _world.ChannelId, SpaceId = 1, LastModifiedDate = DateTimeOffset.UtcNow }, r => r.Id);
+        _releaseId = await DeployableReleaseAsync(_world);
         _doomedId = await InsertAsync(new Squid.Core.Persistence.Entities.Deployments.Environment { Name = $"doomed-{Guid.NewGuid():N}", Slug = $"doomed-{Guid.NewGuid():N}", SpaceId = 1 }, e => e.Id);
     }
 
@@ -143,6 +146,57 @@ public class PlanPreviewE2ETests : IClassFixture<ApiHostE2EFixture<PlanPreviewE2
         (answer.Data["token"] == null).ShouldBe(refused);
     }
 
+    // ── Rich previews ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ADeploymentPreview_IsRich_AndAReleaseThatDoesNotExistIsABlockerUnderAStableCode()
+    {
+        var missing = new { @ref = "missing", operationId = "Deployment_CreateDeployment", body = new { releaseId = 987_654_321, environmentId = _world.EnvironmentId } };
+        var outside = new { @ref = "outside", operationId = "Deployment_CreateDeployment", body = new { releaseId = _releaseId, environmentId = _doomedId } };
+        var before = await SnapshotAsync();
+
+        var answer = await PlanAsync(Credential.Jwt, Deploy("deploy"), missing, outside);
+        var operations = answer.Data!["operations"]!.AsArray();
+
+        (await SnapshotAsync()).ShouldBe(before, "a rich preview reads only");
+        Outcomes(answer).ShouldBe(["deploy:Ready", "missing:Blocked", "outside:Blocked"], answer.Raw);
+        operations.Select(o => o!["completeness"]!.GetValue<int>()).ShouldBe([2, 2, 2]);
+        operations.Select(o => string.Join(",", o!["blockers"]!.AsArray().Select(b => b!["code"]!.GetValue<string>()))).ShouldBe(["", "ReleaseNotFound", "EnvironmentNotAllowedByLifecycle"]);
+        operations[0]!["rich"]!["canDeploy"]!.GetValue<bool>().ShouldBeTrue();
+        answer.Data["token"].ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AVariableSetSave_HidesSensitiveValues_BlocksAScopeOfAnotherSpace_AndReportsAProtectedEnvironment()
+    {
+        var world = await DeliverySeed.CreateAsync(_fixture, $"plan-vars-{Guid.NewGuid():N}"[..20]);
+        var variableSetId = await _fixture.Run<SquidDbContext, int>(db => db.Set<Project>().Where(p => p.Id == world.ProjectId).Select(p => p.VariableSetId).SingleAsync());
+        var foreignId = await InsertAsync(new Squid.Core.Persistence.Entities.Deployments.Environment { Name = $"foreign-{Guid.NewGuid():N}", Slug = $"foreign-{Guid.NewGuid():N}", SpaceId = 2 }, e => e.Id);
+        var secret = $"e2e-secret-{Guid.NewGuid():N}";
+
+        (await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, $"/api/v2/environments/{world.EnvironmentId}/protection", new { isProtected = true })).Status.ShouldBe(HttpStatusCode.OK);
+        var before = await SnapshotAsync();
+
+        var answer = await PlanAsync(Credential.Jwt, SaveVariables("protected", world, variableSetId, secret, world.EnvironmentId), SaveVariables("foreign", world, variableSetId, secret, foreignId));
+        var operations = answer.Data!["operations"]!.AsArray();
+
+        (await SnapshotAsync()).ShouldBe(before);
+        Outcomes(answer).ShouldBe(["protected:Ready", "foreign:Blocked"], answer.Raw);
+        answer.Raw.ShouldNotContain(secret, customMessage: "a sensitive variable's value must never come back in a preview");
+        operations.Select(o => o!["completeness"]!.GetValue<int>()).ShouldBe([2, 2]);
+        operations[0]!["riskReasons"]!.AsArray().Select(r => $"{r!["code"]!.GetValue<string>()}:{r["environmentId"]!.GetValue<int>()}").ShouldBe([$"ProtectedEnvironment:{world.EnvironmentId}"]);
+        operations[0]!["risk"]!.GetValue<int>().ShouldBe(2, "the preview reports the reason; it does not raise the risk");
+        operations[1]!["blockers"]!.AsArray().Select(b => b!["code"]!.GetValue<string>()).ShouldBe(["ReferencesOutsideSpace"]);
+    }
+
+    private static object SaveVariables(string reference, DeliveryWorld world, int variableSetId, string secret, int environmentId) => new
+    {
+        @ref = reference,
+        operationId = "VariableSet_UpdateVariableSet",
+        routeValues = new { id = variableSetId },
+        body = new { name = "vars", ownerId = world.ProjectId, ownerType = 1, variables = new object[] { new { name = "Password", value = secret, isSensitive = true }, new { name = "Region", value = "eu", scopes = new[] { new { scopeType = 1, scopeValue = environmentId.ToString() } } } } }
+    };
+
     // ── Operations ──────────────────────────────────────────────────────────
 
     private static object Create(string reference) => new { @ref = reference, operationId = "Environment_CreateEnvironment", body = new { name = $"{reference}-{Guid.NewGuid():N}", slug = $"{reference}-{Guid.NewGuid():N}" } };
@@ -172,6 +226,21 @@ public class PlanPreviewE2ETests : IClassFixture<ApiHostE2EFixture<PlanPreviewE2
 
     // ── Database ────────────────────────────────────────────────────────────
 
+    // A release of the project's deployment process as it is now (an empty process deploys anywhere its lifecycle allows).
+    private async Task<int> DeployableReleaseAsync(DeliveryWorld world)
+    {
+        var snapshotId = 0;
+
+        await _fixture.Run<SquidDbContext, IDeploymentSnapshotService>(async (db, snapshots) =>
+        {
+            var processId = await db.Set<Project>().Where(p => p.Id == world.ProjectId).Select(p => p.DeploymentProcessId).SingleAsync();
+
+            snapshotId = (await snapshots.SnapshotProcessFromIdAsync(processId)).Id;
+        });
+
+        return await InsertAsync(new Release { Version = "1.0.0", ProjectId = world.ProjectId, ChannelId = world.ChannelId, ProjectDeploymentProcessSnapshotId = snapshotId, SpaceId = 1, LastModifiedDate = DateTimeOffset.UtcNow }, r => r.Id);
+    }
+
     private async Task<int> InsertAsync<T>(T entity, Func<T, int> id) where T : class, Squid.Core.Persistence.Entities.IEntity
     {
         await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
@@ -184,7 +253,7 @@ public class PlanPreviewE2ETests : IClassFixture<ApiHostE2EFixture<PlanPreviewE2
     }
 
     /// <summary>Every row of every table but the replica heartbeat's (a background timer writes it), as text.</summary>
-    private Task<Dictionary<string, string>> SnapshotAsync() => _fixture.Run<SquidDbContext, Dictionary<string, string>>(async db =>
+    private Task<SortedDictionary<string, string>> SnapshotAsync() => _fixture.Run<SquidDbContext, SortedDictionary<string, string>>(async db =>
     {
         await using var connection = new NpgsqlConnection(db.Database.GetConnectionString());
         await connection.OpenAsync();
@@ -195,7 +264,7 @@ public class PlanPreviewE2ETests : IClassFixture<ApiHostE2EFixture<PlanPreviewE2
         await using (var reader = await list.ExecuteReaderAsync())
             while (await reader.ReadAsync()) tables.Add(reader.GetString(0));
 
-        var snapshot = new Dictionary<string, string>();
+        var snapshot = new SortedDictionary<string, string>(StringComparer.Ordinal);
 
         await using (var rows = new NpgsqlCommand(string.Join(" UNION ALL ", tables.Select(t => $"SELECT '{t}', count(*)::text || ':' || md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) FROM \"{t}\" x")), connection))
         await using (var reader = await rows.ExecuteReaderAsync())

@@ -6,6 +6,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Messaging;
 using Squid.Core.Services.Plans.Exceptions;
+using Squid.Core.Services.Plans.Previewers;
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
@@ -34,6 +35,8 @@ public partial class PlanService
             await ResolveTargetsAsync(op, ct).ConfigureAwait(false);
             await CheckPermissionsAsync(op, ct).ConfigureAwait(false);
             await DiffAsync(op, ct).ConfigureAwait(false);
+            await PreviewRichAsync(op, ct).ConfigureAwait(false);
+            await ReportProtectedEnvironmentsAsync(op, ct).ConfigureAwait(false);
         }
         catch (PlanOperationRejectedException rejected)
         {
@@ -104,7 +107,9 @@ public partial class PlanService
     {
         var failure = await SendMarkedAsync(op.Bound, ct).ConfigureAwait(false);
 
-        if (failure is DryRunHaltException) return;
+        op.Halted = failure is DryRunHaltException;
+
+        if (op.Halted) return;
 
         if (failure == null)
             throw new InvalidOperationException($"{op.Preview.Message} reached its handler during a preview: the dry-run step is missing from the pipe");
@@ -221,6 +226,42 @@ public partial class PlanService
 
             return (null, PlanDiffDto.ReadFailed);
         }
+    }
+
+    // ── Rich preview ────────────────────────────────────────────────────────
+
+    // Only after every check of the pipeline passed: a previewer reads with the service's rights, so a caller the pipeline refused learns nothing
+    // from it. A previewer that fails blocks its own operation only; the other operations of the plan preview as usual.
+    private async Task PreviewRichAsync(OperationContext op, CancellationToken ct)
+    {
+        if (!op.Halted || PreviewerOf(op.Bound.Message.GetType()) is not { } previewer) return;
+
+        try
+        {
+            op.EnvironmentIds.AddRange(await previewer.PreviewAsync(op.Bound.Message, op.Preview, ct).ConfigureAwait(false));
+            op.Preview.Completeness = PreviewCompleteness.Rich;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warning(ex, "The rich preview of {Message} failed; the operation is blocked", op.Preview.Message);
+
+            op.Preview.Rich = null;
+            op.Preview.Blockers.Add(PlanIssues.PreviewFailed(op.Preview.Message));
+        }
+    }
+
+    private IOperationPreviewer PreviewerOf(Type messageType) => previewers.SingleOrDefault(p => p.MessageType == messageType);
+
+    // ── Protected environments ──────────────────────────────────────────────
+
+    // Every operation the pipeline let through, previewer or not: the environments its targets name or sit in, and those its previewer found.
+    private async Task ReportProtectedEnvironmentsAsync(OperationContext op, CancellationToken ct)
+    {
+        if (!op.Halted) return;
+
+        var ids = ProtectedEnvironmentReasons.EnvironmentIdsOf(op.Preview.Targets, _ctx.SpaceId).Concat(op.EnvironmentIds);
+
+        op.Preview.RiskReasons.AddRange(await protectedEnvironments.OfAsync(_ctx.SpaceId, ids, ct).ConfigureAwait(false));
     }
 
     private static object DataOf(object response) => response is SquidResponse ? response.GetType().GetProperty(nameof(SquidResponse<object>.Data))?.GetValue(response) : null;

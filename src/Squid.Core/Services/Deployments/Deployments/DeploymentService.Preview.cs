@@ -30,7 +30,7 @@ public partial class DeploymentService
 
         if (release == null)
         {
-            blockingReasons.Add($"Release {context.ReleaseId} not found.");
+            blockingReasons.Add(DeploymentPreviewReasons.ReleaseNotFound(context.ReleaseId));
             return FinalizePreview(result, blockingReasons);
         }
 
@@ -39,7 +39,7 @@ public partial class DeploymentService
 
         if (environment == null)
         {
-            blockingReasons.Add($"Environment {context.EnvironmentId} not found.");
+            blockingReasons.Add(DeploymentPreviewReasons.EnvironmentNotFound(context.EnvironmentId));
             return FinalizePreview(result, blockingReasons);
         }
 
@@ -303,12 +303,7 @@ public partial class DeploymentService
             if (progression.AllowedEnvironmentIds.Contains(context.EnvironmentId))
                 return;
 
-            var allowedText = progression.AllowedEnvironmentIds.Count == 0
-                ? "<none>"
-                : string.Join(", ", progression.AllowedEnvironmentIds);
-
-            blockingReasons.Add(
-                $"Environment {context.EnvironmentId} is not allowed by lifecycle {lifecycle.Id} progression. Allowed: {allowedText}.");
+            blockingReasons.Add(DeploymentPreviewReasons.EnvironmentNotAllowed(context.EnvironmentId, lifecycle.Id, progression.AllowedEnvironmentIds));
         }
         catch (Exception ex)
         {

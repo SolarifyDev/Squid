@@ -44,6 +44,16 @@ public static class PlanIssueCodes
     public const string InvalidReference = "InvalidReference";
 
     public const string UnresolvedReference = "UnresolvedReference";
+
+    public const string ReleaseNotFound = "ReleaseNotFound";
+
+    public const string EnvironmentNotFound = "EnvironmentNotFound";
+
+    public const string EnvironmentNotAllowedByLifecycle = "EnvironmentNotAllowedByLifecycle";
+
+    public const string DeploymentBlocked = "DeploymentBlocked";
+
+    public const string PreviewFailed = "PreviewFailed";
 }
 
 /// <summary>
@@ -60,6 +70,9 @@ public static class PlanIssues
 
         return (issues.Where(i => !i.Deferred).Select(i => i.Issue).ToList(), issues.Where(i => i.Deferred).Select(i => i.Issue).ToList());
     }
+
+    /// <summary>The blocker of an operation whose own checks could not run. What failed stays in the server log: it may name internals.</summary>
+    public static PlanIssueDto PreviewFailed(string message) => new() { Code = PlanIssueCodes.PreviewFailed, Message = $"The checks of {message} could not run; it cannot be planned until they can. The server log has the details." };
 
     private static PlanIssueDto Single(Exception exception) => new() { Code = CodeOf(exception), ErrorKind = ErrorKindOf(exception), Message = exception.Message };
 

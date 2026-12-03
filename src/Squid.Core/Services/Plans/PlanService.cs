@@ -2,6 +2,7 @@ using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Plans.Previewers;
 using Squid.Core.Settings.Plans;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Plans;
@@ -12,10 +13,11 @@ namespace Squid.Core.Services.Plans;
 /// Previews a plan. Each operation is bound to its message, marked for a dry run and sent through the whole pipe as the caller and as a
 /// submitted call, so the AI-agent gate checks it like a top-level call (space, authorization, validation, the gate, idempotency): the dry-run
 /// step stops it right before its handler, so nothing runs and the unit of work saves nothing. What refused it becomes a blocker; its targets,
-/// the permissions it needs and, for an update or delete, the diff against the current resource are read without writing. A plan without
-/// blockers gets a token binding the caller, the request and the current state.
+/// the permissions it needs and, for an update or delete, the diff against the current resource are read without writing. An operation that
+/// passed the pipeline and has an <see cref="Previewers.IOperationPreviewer"/> also gets its command's own read-only checks (a rich preview).
+/// A plan without blockers gets a token binding the caller, the request and the current state.
 /// </summary>
-public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting) : IPlanService
+public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting, IEnumerable<IOperationPreviewer> previewers, IProtectedEnvironmentReasons protectedEnvironments) : IPlanService
 {
     public async Task<PlanDto> PreviewAsync(CreatePlanRequest request, CancellationToken ct)
     {

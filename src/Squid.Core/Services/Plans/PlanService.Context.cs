@@ -24,5 +24,11 @@ public partial class PlanService
         public PlanOperationDto Operation { get; init; }
         public PlanOperationPreviewDto Preview { get; init; }
         public BoundOperation Bound { get; set; }
+
+        /// <summary>The dry-run step stopped the message right before its handler: every check of the pipeline passed.</summary>
+        public bool Halted { get; set; }
+
+        /// <summary>Environments the operation touches that its targets do not name (found by its previewer).</summary>
+        public List<int> EnvironmentIds { get; } = [];
     }
 }
