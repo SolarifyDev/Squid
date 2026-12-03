@@ -35,6 +35,8 @@ public partial class MachineRegistrationService
             ResourceReferences = command.ResourceReferences
         };
 
+        Security.EndpointSecretFields.RestoreMasked(endpoint, null);
+
         // Encrypt the inline tokens at rest before they land in the endpoint JSON column. Idempotent + read-both;
         // without a protector (tests) they are stored as-is.
         if (_protector != null) Security.EndpointSecretFields.Protect(endpoint, _protector);

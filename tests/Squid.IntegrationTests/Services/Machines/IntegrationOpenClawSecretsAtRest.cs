@@ -117,7 +117,7 @@ public class IntegrationOpenClawSecretsAtRest : TestBase
         {
             var dto = (await Run<IMachineService, GetMachineResponse>(s => s.GetMachineAsync(new GetMachineRequest { Id = id, SpaceId = 1 }, CancellationToken.None))).Data;
 
-            dto.Endpoint.ShouldNotContain("Token", Case.Insensitive);
+            JsonSerializer.Deserialize<OpenClawEndpointDto>(dto.Endpoint).InlineGatewayToken.ShouldBe("********");
             dto.Endpoint.ShouldNotContain("-9");
             dto.Endpoint.ShouldNotContain(Envelope);
             dto.Endpoint.ShouldContain("BaseUrl");

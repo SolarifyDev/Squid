@@ -29,7 +29,17 @@ public partial class MachineRegistrationService
         };
     }
 
-    internal static KubernetesApiEndpointDto BuildKubernetesApiEndpoint(IKubernetesApiConnectionSettings command) => new()
+    // A new endpoint has nothing stored: a masked secret echoed back by a client is no secret at all.
+    internal static KubernetesApiEndpointDto BuildKubernetesApiEndpoint(IKubernetesApiConnectionSettings command)
+    {
+        var endpoint = NewKubernetesApiEndpoint(command);
+
+        Security.EndpointSecretFields.RestoreMasked(endpoint, null);
+
+        return endpoint;
+    }
+
+    private static KubernetesApiEndpointDto NewKubernetesApiEndpoint(IKubernetesApiConnectionSettings command) => new()
     {
         ClusterUrl = command.ClusterUrl,
         Namespace = command.Namespace,

@@ -221,7 +221,8 @@ public sealed class OpenClawSecretsAtRestTests
 
         foreach (var endpointJson in new[] { single.Data.Endpoint, updated.Data.Endpoint })
         {
-            endpointJson.ShouldNotContain("Token", Case.Insensitive);
+            JsonSerializer.Deserialize<OpenClawEndpointDto>(endpointJson).InlineGatewayToken.ShouldBe(EndpointSecretFields.MaskedValue);
+            JsonSerializer.Deserialize<OpenClawEndpointDto>(endpointJson).InlineHooksToken.ShouldBe(EndpointSecretFields.MaskedValue);
             endpointJson.ShouldNotContain("legacy-gw");
             endpointJson.ShouldNotContain(Envelope);
             endpointJson.ShouldContain("BaseUrl");
@@ -247,13 +248,14 @@ public sealed class OpenClawSecretsAtRestTests
     }
 
     [Fact]
-    public void Mask_RemovesSecretsCaseInsensitively_AndNestedOnes()
+    public void Mask_ReplacesStoredSecretsCaseInsensitively_AndNestedOnes()
     {
         var json = """{"CommunicationStyle":"KubernetesApi","ClusterUrl":"https://k","Proxy":{"Host":"p","password":"proxy-secret"}}""";
 
         var masked = EndpointSecretFields.Mask(json, typeof(KubernetesApiEndpointDto));
 
         masked.ShouldNotContain("proxy-secret");
+        masked.ShouldContain("\"password\":\"********\"");
         masked.ShouldContain("ClusterUrl");
         masked.ShouldContain("\"Host\":\"p\"");
     }
@@ -265,6 +267,14 @@ public sealed class OpenClawSecretsAtRestTests
 
         EndpointSecretFields.Mask(json, typeof(OpenClawEndpointDto)).ShouldBe(json);
         EndpointSecretFields.Mask(json, null).ShouldBe(json);
+    }
+
+    [Fact]
+    public void Mask_AnEmptyOrAbsentSecret_StaysEmptyOrAbsent_SoNotSetIsObservable()
+    {
+        var json = """{"CommunicationStyle":"OpenClaw","InlineGatewayToken":"","InlineHooksToken":null}""";
+
+        EndpointSecretFields.Mask(json, typeof(OpenClawEndpointDto)).ShouldBe(json);
     }
 
     [Fact]
