@@ -27,6 +27,22 @@ tentacle:
       memory: "512Mi"
       cpu: "500m"
 
+  # RBAC of the Tentacle pod itself (the agent, not the script pods it launches).
+  # Everything the Tentacle touches lives in its OWN namespace (script pods are always created there:
+  # the workspace PVC, ServiceAccount and image-pull secrets are namespace-scoped), so by default it gets a
+  # Role in the release namespace plus a ClusterRole limited to reading that one namespace object.
+  # Set clusterWide: true to restore the previous behaviour (cluster-wide create/get/list/update/delete on
+  # pods, secrets and configmaps); nothing in this release needs it.
+  rbac:
+    clusterWide: false
+
+  # Container security context of the Tentacle container. The image still runs as root (no USER in
+  # Dockerfile.Tentacle; it writes the workspace volume and /root/.dotnet), so runAsNonRoot is NOT set.
+  # allowPrivilegeEscalation=false only blocks setuid/file-capability escalation, which the agent never
+  # uses. Set to null to render no securityContext.
+  securityContext:
+    allowPrivilegeEscalation: false
+
   healthCheckPort: 8080
   # Host the in-pod health-check server binds. "+" = all interfaces so kubelet's
   # httpGet liveness/readiness probes can reach it. (The tentacle binary defaults
@@ -52,17 +68,23 @@ scriptPod:
   # Image used by the ephemeral pod the K8s tentacle creates to execute deploy
   # scripts (kubectl apply / helm upgrade / bash). NOT the application image.
   #
-  # Default is intentionally tag-only for backward compat; ScriptPodImageValidator
-  # runs in Warn mode by default and emits a structured Serilog warning at every
-  # pod creation. For production hardening:
-  #   1. Pin a digest:    image: bitnami/kubectl@sha256:<64-hex>
-  #      (get with `docker inspect --format='{{index .RepoDigests 0}}' bitnami/kubectl:1.29`)
-  #   2. Set env var:     SQUID_SCRIPT_POD_IMAGE_ENFORCEMENT=strict
-  #      so the agent refuses to create pods with unpinned images at startup.
-  # See: src/Squid.Tentacle/Kubernetes/ScriptPodImageValidator.cs +
-  # ~/.claude/CLAUDE.md §"Hardening Three-Mode Enforcement".
-  image: bitnami/kubectl:latest
+  # Pinned to an immutable digest (multi-arch index, kubectl 1.37.3 at the time of pinning) so a registry
+  # compromise or tag repoint cannot swap the image; ScriptPodImageValidator accepts it silently in every
+  # mode, including strict. Docker Hub keeps only a rolling "latest" for bitnami/kubectl (versioned tags
+  # moved to the unmaintained bitnamilegacy org), so the tag is kept next to the digest for readability only:
+  # the kubelet pulls by digest. Bump the digest deliberately, never by editing the tag.
+  #
+  # Override with your own image: image: myregistry/kubectl@sha256:<64-hex>  (a tag-only value still works
+  # but logs a Warn at every pod creation; SQUID_SCRIPT_POD_IMAGE_ENFORCEMENT=strict refuses it).
+  # See: src/Squid.Tentacle/Kubernetes/ScriptPodImageValidator.cs
+  image: bitnami/kubectl:latest@sha256:2e3118eead7cc4090a4a682f39b6532e8788955b3560e24694255d5bf6760e07
   serviceAccount: ""
+  # false (default): script pods mount the shared workspace volume at /squid/work, so the files the
+  # Tentacle staged for a ticket are there with no copy. Trade-off: every script pod can read every other
+  # ticket's work directory on that volume.
+  # true: the shared volume is mounted separately and /squid/work is a private 1Gi emptyDir, so scripts
+  # cannot see other tickets' files, but the workspace is size-capped and not shared. Left false because
+  # flipping it changes how running deployments see their files; opt in per install.
   isolateWorkspace: false
   cpuRequest: "25m"
   memoryRequest: "100Mi"
@@ -82,6 +104,21 @@ scriptPod:
     annotations: {}
     labels: {}
 
+  # Script pod RBAC. This is the deployment agent's power: the default grants */*/* cluster-wide
+  # (ClusterRole + ClusterRoleBinding) so deployments can create anything anywhere. That is intentional
+  # and unchanged; narrow it with one of:
+  #
+  #   1. Namespaced mode:  useNamespacedRoles: true
+  #                        targetNamespaces: [app-a, app-b]   (empty = the release namespace only)
+  #      A Role + RoleBinding is created in each listed namespace instead of the cluster-wide pair. The
+  #      namespaces must already exist. Cluster-scoped objects (Namespace, CRD, ClusterRole, PersistentVolume)
+  #      and namespaces outside the list are NOT deployable in this mode, and a step's "create namespace"
+  #      preamble fails unless the namespace exists. nonResourceURLs rules are dropped automatically
+  #      because a Role cannot hold them.
+  #   2. Custom rules:     override clusterRole.rules (used by both the ClusterRole and the namespaced Roles).
+  #
+  # Switching an existing install between modes deletes the old binding and creates the new one in the
+  # same upgrade; nothing is renamed in place.
   rbac:
     useNamespacedRoles: false
     targetNamespaces: []
@@ -114,6 +151,8 @@ workspace:
       pullPolicy: IfNotPresent
     backingVolume:
       storageClassName: ""
+    # The NFS server container is privileged (it mounts and exports a filesystem) and runs as root, so no
+    # runAsNonRoot / allowPrivilegeEscalation=false here: either would stop the pod from starting.
     resources:
       requests:
         memory: "50Mi"
@@ -128,6 +167,10 @@ watchdog:
     repository: squidcd/squid-watchdog
     tag: ""
     pullPolicy: IfNotPresent
+  # The watchdog image runs as root and only reads the workspace mount; allowPrivilegeEscalation=false is
+  # safe, runAsNonRoot is not set (the mount may be root-owned). Set to null to render no securityContext.
+  securityContext:
+    allowPrivilegeEscalation: false
   loopSeconds: ""
   initialBackoffSeconds: ""
   timeoutSeconds: ""

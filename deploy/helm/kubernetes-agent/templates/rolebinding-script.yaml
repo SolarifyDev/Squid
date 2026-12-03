@@ -1,9 +1,5 @@
 {{- if .Values.scriptPod.rbac.useNamespacedRoles }}
-{{- $namespaces := .Values.scriptPod.rbac.targetNamespaces }}
-{{- if not $namespaces }}
-{{- $namespaces = list .Release.Namespace }}
-{{- end }}
-{{- range $ns := $namespaces }}
+{{- range $ns := include "kubernetes-agent.script-role-namespaces" . | fromJsonArray }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

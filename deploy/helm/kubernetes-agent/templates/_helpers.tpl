@@ -84,3 +84,63 @@ Storage mode detection — External NFS (user-provided NFS server)
 {{- define "kubernetes-agent.useExternalNfs" -}}
 {{- if and (not (include "kubernetes-agent.useCustomPvc" .)) .Values.workspace.nfs.server -}}true{{- end -}}
 {{- end -}}
+
+{{/*
+Tentacle pod rules that act on namespaced resources. Every one of them targets the release namespace only:
+script pods, their secrets/configmaps, the pod disruption budget, events and the pod-log reads all use
+Kubernetes__TentacleNamespace (the pod's own namespace). Shared by the Role (default) and by the legacy
+cluster-wide ClusterRole (tentacle.rbac.clusterWide=true) so both grant exactly the same verbs.
+*/}}
+{{- define "kubernetes-agent.tentacle-namespaced-rules" -}}
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["create", "get", "list", "watch", "delete"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods/status"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["list", "watch"]
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["create", "get", "list", "update", "delete"]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["create", "get", "list", "update", "delete"]
+- apiGroups: ["policy"]
+  resources: ["poddisruptionbudgets"]
+  verbs: ["get", "create"]
+{{- end -}}
+
+{{/*
+Namespaces the namespaced script-pod Roles are created in: targetNamespaces, de-duplicated, or the release
+namespace when none are given. Returned as JSON (include can only return strings).
+*/}}
+{{- define "kubernetes-agent.script-role-namespaces" -}}
+{{- $namespaces := .Values.scriptPod.rbac.targetNamespaces | default list | uniq -}}
+{{- if not $namespaces }}{{- $namespaces = list .Release.Namespace }}{{- end -}}
+{{- toJson $namespaces -}}
+{{- end -}}
+
+{{/*
+Script-pod rules for a namespaced Role. A Role cannot carry nonResourceURLs rules (the API server rejects the
+whole Role), and the default rule set has one for the cluster-wide ClusterRole, so they are dropped here.
+*/}}
+{{- define "kubernetes-agent.script-role-rules" -}}
+{{- $rules := list -}}
+{{- range .Values.scriptPod.rbac.clusterRole.rules -}}
+{{- if not (hasKey . "nonResourceURLs") }}{{- $rules = append $rules . -}}{{- end -}}
+{{- end -}}
+{{- toYaml $rules -}}
+{{- end -}}
+
+{{/*
+"true" when the Tentacle keeps its legacy cluster-wide RBAC. dig keeps the chart rendering for an upgrade
+whose values predate tentacle.rbac (e.g. helm upgrade --reuse-values from an old release).
+*/}}
+{{- define "kubernetes-agent.tentacle-cluster-wide" -}}
+{{- if dig "rbac" "clusterWide" false .Values.tentacle -}}true{{- end -}}
+{{- end -}}
