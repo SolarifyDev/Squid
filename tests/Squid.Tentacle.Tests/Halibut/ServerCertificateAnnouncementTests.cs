@@ -159,6 +159,33 @@ public sealed class ServerCertificateAnnouncementTests : IAsyncLifetime
     }
 
     [Fact]
+    public void Capabilities_AgentThatCannotFollowARotation_DoesNotAdvertiseTheService()
+    {
+        var trust = new ServerTrustSet(null);
+        trust.SetConfigured(new[] { "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" });
+        trust.CanFollowRotation = false;
+
+        var response = new CapabilitiesService(metadata: null, advertiseScriptServiceV2: false, trust).GetCapabilities(new CapabilitiesRequest());
+
+        response.SupportedServices.ShouldNotContain(ServerCertificateCapabilities.V1, "advertising it would let the server count this agent as ready and strand it on promotion");
+        response.SupportedServices.ShouldContain("IScriptService/v1");
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void PollingAgent_ThroughAProxy_CannotFollowARotation_ButADirectOneCan(bool viaProxy, bool expectedCanFollow)
+    {
+        var trust = NewTrust();
+        var settings = new TentacleSettings { ServerCommsUrl = "https://localhost:1/", Proxy = viaProxy ? new ProxySettings { Host = "127.0.0.1", Port = 1 } : new ProxySettings() };
+        var host = NewHost(settings, trust);
+
+        host.StartPolling(_oldCert.Thumbprint, "sub-1");
+
+        trust.CanFollowRotation.ShouldBe(expectedCanFollow);
+    }
+
+    [Fact]
     public void WireContract_StringsArePinned()
     {
         ServerCertificateCapabilities.V1.ShouldBe("IServerCertificateService/v1");

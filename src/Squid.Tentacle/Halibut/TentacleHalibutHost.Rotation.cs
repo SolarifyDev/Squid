@@ -94,7 +94,7 @@ public partial class TentacleHalibutHost
     private void StartPinFollower()
     {
         if (_halibutProxy != null)
-            Log.Information("Polling goes through a proxy, so the agent cannot check which server certificate is presented; it stays pinned to its configured server thumbprint");
+            Log.Information("Polling goes through a proxy, so the agent cannot check which server certificate is presented; it stays pinned to its configured server thumbprint and does not advertise server-certificate rotation, so the server reports it as unsupported and will not promote a new certificate until it is moved off the proxy or re-registered");
 
         _ = Task.Run(() => FollowServerCertificateAsync(_pollCts.Token));
     }

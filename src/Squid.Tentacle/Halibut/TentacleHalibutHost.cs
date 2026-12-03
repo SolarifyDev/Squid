@@ -147,6 +147,7 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
 
         _pollUri = pollUri;
         _halibutProxy = halibutProxy;
+        _trust.CanFollowRotation = halibutProxy == null;
         _connectionCount = connectionCount;
 
         foreach (var serverUrl in serverUrls)

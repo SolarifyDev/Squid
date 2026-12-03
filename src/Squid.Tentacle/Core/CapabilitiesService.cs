@@ -139,7 +139,7 @@ public class CapabilitiesService : ICapabilitiesService
         if (_advertiseScriptServiceV2)
             services.Add(ScriptServiceCapabilities.V2);
 
-        if (_serverTrust != null)
+        if (_serverTrust is { CanFollowRotation: true })
             services.Add(ServerCertificateCapabilities.V1);
 
         return services;

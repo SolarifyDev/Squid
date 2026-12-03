@@ -12,12 +12,20 @@ public sealed class ServerTrustSet
     private readonly ServerTrustStore _store;
     private IReadOnlyList<string> _configured = Array.Empty<string>();
     private IReadOnlyList<string> _announced;
+    private bool _canFollowRotation = true;
 
     public ServerTrustSet(ServerTrustStore store)
     {
         _store = store ?? new ServerTrustStore(null);
         _announced = _store.Load();
     }
+
+    /// <summary>
+    /// Whether this agent can follow a server certificate switch. A polling agent that reaches its server through a proxy cannot
+    /// probe which certificate is presented, so it stays on its configured pin and must not be reported as ready for a rotation:
+    /// the capabilities report then leaves out the rotation service and the server shows it as unsupported (blocking promotion).
+    /// </summary>
+    public bool CanFollowRotation { get { lock (_gate) return _canFollowRotation; } set { lock (_gate) _canFollowRotation = value; } }
 
     public IReadOnlyList<string> Configured { get { lock (_gate) return _configured; } }
 
