@@ -246,13 +246,21 @@ scenario_isolation() {
     [[ "$(docker exec "$name" stat -c %a /app/appsettings.json)" == "600" ]] || fail "isolation: /app/appsettings.json is not owner-only"
 
     log "isolation: the account, as an operator would see it"
-    docker exec "$name" runuser -u squid-runner -- cat /proc/1/environ >/dev/null 2>&1 && fail "isolation: squid-runner can read /proc/1/environ"
-    docker exec "$name" runuser -u squid-runner -- cat /app/appsettings.json >/dev/null 2>&1 && fail "isolation: squid-runner can read /app/appsettings.json"
+    [[ "$(docker exec "$name" runuser -u squid-runner -- id -un 2>&1)" == "squid-runner" ]] || fail "isolation: cannot start a process as squid-runner (runuser missing, or the account is broken); the denials below would prove nothing"
+    docker exec "$name" cat /proc/1/environ >/dev/null 2>&1 || fail "isolation: root cannot read /proc/1/environ, so the denial for squid-runner would prove nothing"
+    docker exec "$name" cat /app/appsettings.json >/dev/null 2>&1 || fail "isolation: root cannot read /app/appsettings.json, so the denial for squid-runner would prove nothing"
+    local denied
+    denied="$(docker exec "$name" runuser -u squid-runner -- cat /proc/1/environ 2>&1 || true)"
+    [[ "$denied" == *"Permission denied"* ]] || fail "isolation: squid-runner was not refused /proc/1/environ: $denied"
+    denied="$(docker exec "$name" runuser -u squid-runner -- cat /app/appsettings.json 2>&1 || true)"
+    [[ "$denied" == *"Permission denied"* ]] || fail "isolation: squid-runner was not refused /app/appsettings.json: $denied"
 
     log "isolation: through the server's own LocalProcessRunner"
     docker cp "$REPO_ROOT/deploy/docker/squid/runner-isolation-check.csx" "$name:/tmp/runner-isolation-check.csx"
-    out="$(docker exec "$name" dotnet-script /tmp/runner-isolation-check.csx 2>&1)" || fail "isolation: the check could not run: $out"
-    echo "$out" | grep '^RESULT' | sed 's/^/    /'
+    local status=0
+    out="$(docker exec "$name" dotnet-script /tmp/runner-isolation-check.csx 2>&1)" || status=$?
+    echo "$out" | sed 's/^/    csx: /'
+    [[ "$status" == "0" ]] || fail "isolation: the check could not run (dotnet-script exit $status); its output is printed above"
 
     local expected
     for expected in user=squid-runner home=/home/squid-runner groups-include-root=no umask=0022 proc1-environ=denied appsettings=denied own-env-secret=hidden operator-var=op-value workdir=writable mktemp=ok home-write=ok \

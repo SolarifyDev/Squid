@@ -3,11 +3,15 @@
 //
 // It drives the server's own LocalProcessRunner (the code every server-local script goes through) with a probe script and prints one RESULT line per fact.
 // The runner starts the script however the server would: as the unprivileged squid-runner account when the image has it and it works.
+//
+// Squid.Core is loaded and called by reflection on purpose: dotnet-script compiles the script before it runs, and a compile-time reference to Squid.Core (and the
+// framework assemblies its signatures name) is exactly what failed in CI. Only BCL types are named here, so nothing depends on how dotnet-script resolves `#r`.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Threading;
-using Squid.Core.Services.DeploymentExecution.Infrastructure;
+using System.Threading.Tasks;
 
 AppDomain.CurrentDomain.AssemblyResolve += (_, args) =>
 {
@@ -43,9 +47,21 @@ Directory.CreateDirectory(workDir);
 var scriptPath = Path.Combine(workDir, "probe.sh");
 File.WriteAllText(scriptPath, Probe.Replace("\r", ""));
 
-var result = await new LocalProcessRunner().RunAsync("bash", "\"" + scriptPath + "\"", workDir, CancellationToken.None, TimeSpan.FromMinutes(2));
+var core = Assembly.LoadFrom("/app/Squid.Core.dll");
+var runnerType = core.GetType("Squid.Core.Services.DeploymentExecution.Infrastructure.LocalProcessRunner", throwOnError: true);
+var runner = Activator.CreateInstance(runnerType, new object[] { null });
 
-foreach (var line in result.LogLines) Console.WriteLine(line);
+// RunAsync(string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout, SensitiveValueMasker masker, Dictionary<string,string> environmentVariables)
+var runAsync = runnerType.GetMethod("RunAsync", BindingFlags.Public | BindingFlags.Instance);
+var task = (Task)runAsync.Invoke(runner, new object[] { "bash", "\"" + scriptPath + "\"", workDir, CancellationToken.None, (TimeSpan?)TimeSpan.FromMinutes(2), null, null });
 
-Console.WriteLine("RESULT exit=" + result.ExitCode);
+await task;
+
+var result = task.GetType().GetProperty("Result").GetValue(task);
+var logLines = (IEnumerable<string>)result.GetType().GetProperty("LogLines").GetValue(result);
+var exitCode = (int)result.GetType().GetProperty("ExitCode").GetValue(result);
+
+foreach (var line in logLines) Console.WriteLine(line);
+
+Console.WriteLine("RESULT exit=" + exitCode);
 Directory.Delete(workDir, true);
