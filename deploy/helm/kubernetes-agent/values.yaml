@@ -119,7 +119,16 @@ scriptPod:
   #      and namespaces outside the list are NOT deployable in this mode, and a step's "create namespace"
   #      preamble fails unless the namespace exists. nonResourceURLs rules are dropped automatically
   #      because a Role cannot hold them.
+  #      The release namespace additionally always gets a minimal "-script-watchdog" Role (delete pods,
+  #      create events) because script pods run there and their nfs-watchdog sidecar deletes its own pod when
+  #      the NFS mount goes stale; it does not grant the full rules unless the namespace is also listed.
   #   2. Custom rules:     override clusterRole.rules (used by both the ClusterRole and the namespaced Roles).
+  #
+  # Secret exposure: with the default cluster-wide grant every script pod can read every Secret in the
+  # agent namespace, including the per-job sensitive-variable key Secrets. That key Secret protects against
+  # volume-level readers (anything that can only read the shared workspace), NOT against other scripts. For
+  # script-to-script isolation use namespaced mode (so the release namespace is not readable via the full
+  # rules) together with isolateWorkspace: true.
   #
   # Switching an existing install between modes deletes the old binding and creates the new one in the
   # same upgrade; nothing is renamed in place.
