@@ -14,4 +14,7 @@ public sealed record SetupStatus
 
     /// <summary>Non-empty when the data directory sits in an anonymous Docker volume (lost on container re-creation).</summary>
     public string DataVolumeWarning { get; init; }
+
+    /// <summary>Capabilities of this server (see <see cref="ServerCapabilities"/>); absent on servers that predate them.</summary>
+    public IReadOnlyList<string> Capabilities { get; init; } = Array.Empty<string>();
 }

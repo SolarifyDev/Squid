@@ -620,9 +620,32 @@ public sealed class TentacleLinuxInstallScriptE2ETests
         // Fixture default is CREATE_USER=no (smaller pollution surface
         // for most install tests); this test exercises the real
         // production path that depends on the system user existing.
+        // The helper-only sudoers layout is written only for a server that advertises the capability: stand one up
+        // (the real production capability name; an older server would get the legacy layout, see
+        // InstallTentaclePrivilegeLayoutSelectionTests).
+        using var capableServer = new System.Net.HttpListener();
+        var serverPort = new Random().Next(20000, 40000);
+        capableServer.Prefixes.Add($"http://127.0.0.1:{serverPort}/");
+        capableServer.Start();
+        _ = Task.Run(async () =>
+        {
+            while (capableServer.IsListening)
+            {
+                try
+                {
+                    var c = await capableServer.GetContextAsync();
+                    var body = System.Text.Encoding.UTF8.GetBytes("{\"required\":false,\"capabilities\":[\"privilege-helper-upgrade\"]}");
+                    await c.Response.OutputStream.WriteAsync(body);
+                    c.Response.Close();
+                }
+                catch { return; }
+            }
+        });
+
         var (exitCode, output) = ctx.RunInstallScript(version, extraEnv: new Dictionary<string, string>
         {
-            ["CREATE_USER"] = "yes"
+            ["CREATE_USER"] = "yes",
+            ["SQUID_SERVER_URL"] = $"http://127.0.0.1:{serverPort}"
         });
 
         exitCode.ShouldBe(0,

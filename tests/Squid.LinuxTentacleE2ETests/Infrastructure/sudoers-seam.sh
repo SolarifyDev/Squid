@@ -51,7 +51,7 @@ done
 
 # ── Producer: the installer's real sudoers + helper block ───────────────────
 sed -n '/^# -- Sudoers rule for the upgrade flow/,/^# Verify binary is runnable/p' /seam/install-tentacle.sh > /tmp/install-block.sh
-INSTALL_OUT=$(SERVICE_USER="$USER_NAME" STATE_DIR="$STATE" bash -euo pipefail /tmp/install-block.sh 2>&1)
+INSTALL_OUT=$(PRIVILEGE_LAYOUT=helper SERVICE_USER="$USER_NAME" STATE_DIR="$STATE" bash -euo pipefail /tmp/install-block.sh 2>&1)
 INSTALL_RC=$?
 echo "$INSTALL_OUT" | sed 's/^/[installer] /'
 result installer_rc "$INSTALL_RC"
@@ -133,5 +133,11 @@ rm -f "$STATE/last-upgrade.json"
 as_user "STATUS_DIR=$STATE; STATUS_FILE=$STATE/last-upgrade.json; SERVICE_USER=$USER_NAME; TARGET_VERSION=1.9.9; STARTED_AT=now; . /tmp/write-status.sh; write_status IN_PROGRESS seam" | sed 's/^/[status] /'
 result status_written "$(grep -c '"status": "IN_PROGRESS"' "$STATE/last-upgrade.json" 2>/dev/null || echo 0)"
 result status_owner "$(stat -c '%U' "$STATE/last-upgrade.json" 2>/dev/null)"
+
+# ── Legacy layout (server that predates the helper layout): still accepted by THIS sudo, grants the old rules ──
+LEGACY_OUT=$(PRIVILEGE_LAYOUT=legacy SERVICE_USER="$USER_NAME" STATE_DIR="$STATE" bash -euo pipefail /tmp/install-block.sh 2>&1)
+result legacy_layout_rc "$?"
+result legacy_layout_installed "$(echo "$LEGACY_OUT" | grep -c '^Installed upgrade sudoers rule (')"
+result legacy_layout_scope_rule "$(grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -c 'systemd-run')"
 
 echo "SEAM_DONE"

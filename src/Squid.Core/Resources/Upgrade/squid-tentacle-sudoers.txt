@@ -11,11 +11,15 @@
 # (which rejects any wildcard inside a command argument). A helper rule is a
 # bare path - both treat it as "any arguments"; the helper does the check.
 #
-# COMPATIBILITY: this layout needs a Squid server released after 1.9.12 (the one
-# whose upgrade script calls the upgrade-priv helper). An OLDER server asks for
-# 'sudo systemd-run ...', which is deliberately not granted here: its upgrade
-# fails at the scope hand-off with 'systemd-run --scope failed to launch'. Upgrade
-# the Squid server first; nothing on this host needs to change.
+# COMPATIBILITY: this layout needs a Squid server whose upgrade script calls the
+# upgrade-priv helper; such a server advertises the capability
+# 'privilege-helper-upgrade' on its anonymous GET /api/setup/status. The
+# installer only writes this file after seeing that capability (install-tentacle.sh
+# --server URL); otherwise it writes the older layout, which the first in-UI
+# upgrade by a capable server rewrites to this one. An OLDER server pointed at a
+# host that already has this file asks for 'sudo systemd-run ...', which is
+# deliberately not granted: its upgrade fails at the scope hand-off with
+# 'systemd-run --scope failed to launch'. Upgrade the Squid server first.
 #
 # IMPORTANT: sudo matches command paths by string equality, NOT symlink
 # resolution, so the usrmerge-ambiguous system tools are listed under both

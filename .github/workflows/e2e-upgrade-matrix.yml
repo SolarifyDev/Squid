@@ -143,8 +143,17 @@ jobs:
       - name: Copy install-tentacle.sh from PR
         run: docker cp deploy/scripts/install-tentacle.sh squid-test-${{ matrix.distro }}:/root/install-tentacle.sh
 
+      # The helper-only sudoers layout is written only for a server that advertises the capability
+      # (install-tentacle.sh --server / SQUID_SERVER_URL); serve the real capability JSON to the container.
+      - name: Start fake Squid server advertising the privilege-helper capability
+        run: |
+          mkdir -p /tmp/fake-squid/api/setup
+          printf '{"required":false,"capabilities":["privilege-helper-upgrade"]}' > /tmp/fake-squid/api/setup/status
+          nohup python3 -m http.server 18099 --bind 172.17.0.1 --directory /tmp/fake-squid >/tmp/fake-squid.log 2>&1 &
+          sleep 2
+
       - name: Run install-tentacle.sh
-        run: docker exec squid-test-${{ matrix.distro }} bash /root/install-tentacle.sh
+        run: docker exec -e SQUID_SERVER_URL=http://172.17.0.1:18099 squid-test-${{ matrix.distro }} bash /root/install-tentacle.sh
 
       - name: Verify installer side effects
         run: |

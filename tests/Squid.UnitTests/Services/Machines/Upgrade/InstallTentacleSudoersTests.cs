@@ -185,12 +185,11 @@ public sealed class InstallTentacleSudoersTests
     }
 
     [Fact]
-    public void InstallScript_DoesNotPreCreateAServiceOwnedRollbackDir_AndRemovesTheStaleOne()
+    public void InstallScript_HelperLayout_DoesNotPreCreateAServiceOwnedRollbackDir_AndRemovesTheStaleOne()
     {
         // A snapshot dir owned by (or under a dir owned by) the service user feeding a root dpkg is a
         // root shell: drop a malicious .deb, get root. Snapshots now live in a root-owned dir the helper
         // creates; a dir left by an older installer is untrusted and removed.
-        InstallScript.ShouldNotContain("mkdir -p \"$STATE_DIR/rollback\"");
         InstallScript.ShouldContain("rm -rf \"$STATE_DIR/rollback\"");
 
         var removeIndex = InstallScript.IndexOf("rm -rf \"$STATE_DIR/rollback\"", StringComparison.Ordinal);

@@ -184,7 +184,7 @@ public sealed class LinuxInstallScriptContext : IDisposable
         };
 
         psi.ArgumentList.Add("-n");
-        psi.ArgumentList.Add("--preserve-env=INSTALL_DIR,DOWNLOAD_BASE,NO_PKG_INSTALL,CREATE_USER,SQUID_BASE_URL,TENTACLE_VERSION");
+        psi.ArgumentList.Add("--preserve-env=INSTALL_DIR,DOWNLOAD_BASE,NO_PKG_INSTALL,CREATE_USER,SQUID_BASE_URL,TENTACLE_VERSION,SQUID_SERVER_URL");
         psi.ArgumentList.Add("bash");
         psi.ArgumentList.Add(InstallScriptPath);
         psi.ArgumentList.Add("--version");

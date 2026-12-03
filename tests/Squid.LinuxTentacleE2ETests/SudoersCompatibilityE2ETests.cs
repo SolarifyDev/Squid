@@ -139,6 +139,11 @@ public sealed class SudoersCompatibilityE2ETests
         R("status_written").ShouldBe("1", Diag("write_status must write last-upgrade.json as the service user (plain mv first)"));
         R("status_owner").ShouldBe("squid-tentacle", Diag("last-upgrade.json must stay owned by the service user"));
 
+        // Legacy layout (older server): must still install under this sudo (CORE+LEGACY, or CORE alone on sudo-rs).
+        R("legacy_layout_rc").ShouldBe("0", Diag("the legacy layout must install on every sudo"));
+        R("legacy_layout_installed").ShouldBe("1", Diag("legacy layout must pass visudo (core+legacy, or core on sudo-rs)"));
+        R("legacy_layout_scope_rule").ShouldBe("1", Diag("the legacy layout grants the systemd-run scope rule an older server's upgrade script needs"));
+
         ctx.MarkClean();
     }
 
