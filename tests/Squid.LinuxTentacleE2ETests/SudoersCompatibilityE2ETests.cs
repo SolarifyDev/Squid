@@ -156,11 +156,11 @@ public sealed class SudoersCompatibilityE2ETests
         // config dir (or a root-owned legacy file); nothing the service user owns can steer it. The curl stand-in records URL and proxy.
         const string github = "https://github.com/SolarifyDev/Squid/releases/download/1.9.9/";
         R("release_default_rc").ShouldBe("2", Diag("with no config the root download targets the default release host (the stand-in curl fails it, exit 2)"));
-        R("release_default_url").ShouldStartWith(github, Diag("default release URL"));
-        R("release_conf_url").ShouldStartWith("https://mirror.example.com/squid/releases/1.9.9/", Diag("the mirror in the root-only config dir must be used by the root download"));
+        R("release_default_url").ShouldStartWith(github, customMessage: Diag("default release URL"));
+        R("release_conf_url").ShouldStartWith("https://mirror.example.com/squid/releases/1.9.9/", customMessage: Diag("the mirror in the root-only config dir must be used by the root download"));
         R("release_conf_proxy").ShouldBe("https_proxy=http://proxy.example.com:3128", Diag("the Tentacle's proxy from the root-only config dir must reach root's curl (and nothing else in the file)"));
-        R("release_legacy_service_owned_url").ShouldStartWith(github, Diag("a mirror file the SERVICE USER owns must be ignored: it would let any deployment script steer root's download"));
-        R("release_legacy_root_owned_url").ShouldStartWith("https://legacy-mirror.example.com/releases/1.9.9/", Diag("a root-owned legacy mirror file must keep working (existing air-gapped hosts)"));
+        R("release_legacy_service_owned_url").ShouldStartWith(github, customMessage: Diag("a mirror file the SERVICE USER owns must be ignored: it would let any deployment script steer root's download"));
+        R("release_legacy_root_owned_url").ShouldStartWith("https://legacy-mirror.example.com/releases/1.9.9/", customMessage: Diag("a root-owned legacy mirror file must keep working (existing air-gapped hosts)"));
         R("release_conf_group_writable_rc").ShouldBe("66", Diag("a config dir that group/others can write must be refused"));
         R("release_conf_group_writable_url").ShouldBe("", Diag("nothing may be downloaded from a config dir that is not root-only"));
         R("release_conf_service_owned_rc").ShouldBe("66", Diag("a config dir owned by the service user must be refused"));
