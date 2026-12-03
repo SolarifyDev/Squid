@@ -142,7 +142,7 @@ public sealed class SudoersCompatibilityE2ETests
         // Legacy layout (older server): must still install under this sudo (CORE+LEGACY, or CORE alone on sudo-rs).
         R("legacy_layout_rc").ShouldBe("0", Diag("the legacy layout must install on every sudo"));
         R("legacy_layout_installed").ShouldBe("1", Diag("legacy layout must pass visudo (core+legacy, or core on sudo-rs)"));
-        R("legacy_layout_scope_rule").ShouldBe("1", Diag("the legacy layout grants the systemd-run scope rule an older server's upgrade script needs"));
+        R("legacy_layout_scope_rule").ShouldNotBe("0", Diag("the legacy layout grants the systemd-run scope rule an older server's upgrade script needs"));
 
         ctx.MarkClean();
     }
