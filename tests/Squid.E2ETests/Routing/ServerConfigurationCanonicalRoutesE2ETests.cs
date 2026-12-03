@@ -90,5 +90,34 @@ public class ServerConfigurationCanonicalRoutesE2ETests : IClassFixture<ApiHostE
         canonical.Body!["msg"]!.GetValue<string>().ShouldBe("Success");
     }
 
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task CertificateRotation_AnAdministrator_SeesTheStatus_WithNoRotationInProgress(Credential credential)
+    {
+        var answer = await _admin.SendAsync(_fixture.Client, credential, HttpMethod.Get, $"{Base}/certificate-rotation", spaceId: null);
+
+        answer.Status.ShouldBe(HttpStatusCode.OK);
+        answer.Data!["nextThumbprint"].ShouldBeNull("no SelfCert:Next is configured in the test host");
+        answer.Data!["readyToPromote"]!.GetValue<bool>().ShouldBeFalse();
+        answer.Data!["machines"]!.AsArray().ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task CertificateRotation_APersonWithNoRole_IsDenied()
+    {
+        var answer = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/certificate-rotation", spaceId: null);
+
+        answer.Status.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task CertificateRotation_AnAnonymousCaller_Answers401()
+    {
+        using var response = await _fixture.Client.GetAsync($"{Base}/certificate-rotation");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
     private static string UniqueName(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 }

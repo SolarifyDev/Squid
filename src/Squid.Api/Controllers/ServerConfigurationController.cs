@@ -38,6 +38,15 @@ public class ServerConfigurationController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "certificate-rotation")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerCertificateRotationResponse))]
+    public async Task<IActionResult> GetServerCertificateRotationAsync(CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetServerCertificateRotationRequest, GetServerCertificateRotationResponse>(new GetServerCertificateRotationRequest(), cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     private static ServerConfigurationResponse ToLegacyResponse(ServerConfigurationDto configuration) => new()
     {
         ServerUrl = configuration.ServerUrl,
