@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 
 namespace Squid.Core.Jobs.RecurringJobs;
@@ -15,13 +16,18 @@ public sealed class ProjectTriggerRecurringJob(IProjectTriggerDueScanner scanner
 
     private async Task ProcessRunsAsync(int batchSize)
     {
-        try
+        var started = Stopwatch.GetTimestamp();
+        int executed, dispatched;
+        do
         {
-            await worker.ExecutePendingAsync(batchSize).ConfigureAwait(false);
-        }
-        finally
-        {
-            await worker.DispatchPendingAsync(batchSize).ConfigureAwait(false);
-        }
+            try
+            {
+                executed = await worker.ExecutePendingAsync(batchSize).ConfigureAwait(false);
+            }
+            finally
+            {
+                dispatched = await worker.DispatchPendingAsync(batchSize).ConfigureAwait(false);
+            }
+        } while ((executed == batchSize || dispatched == batchSize) && Stopwatch.GetElapsedTime(started) < TimeSpan.FromMinutes(1));
     }
 }

@@ -16,6 +16,10 @@ public interface ITriggerActionDataProvider : IScopedDependency
 
     Task<bool> ReleaseExistsAsync(int spaceId, int projectId, int releaseId, int? channelId, CancellationToken ct);
 
+    Task<int?> GetLatestReleaseIdAsync(int spaceId, int projectId, int channelId, CancellationToken ct);
+
+    Task<bool> IsFirstPhaseEnvironmentAsync(int spaceId, int projectId, int channelId, int environmentId, CancellationToken ct);
+
     Task<int> CountEnvironmentsAsync(int spaceId, int[] environmentIds, CancellationToken ct);
 
     Task<List<TriggerActionMachine>> GetEnabledMachinesAsync(int spaceId, int[] machineIds, CancellationToken ct);
@@ -74,6 +78,28 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
                          select release.Id;
 
         return await candidates.AnyAsync(ct).ConfigureAwait(false);
+    }
+
+    public Task<int?> GetLatestReleaseIdAsync(int spaceId, int projectId, int channelId, CancellationToken ct)
+    {
+        return _repository.QueryNoTracking<Release>(r => r.SpaceId == spaceId && r.ProjectId == projectId && r.ChannelId == channelId)
+            .OrderByDescending(r => r.CreatedDate).ThenByDescending(r => r.Id)
+            .Select(r => (int?)r.Id).FirstOrDefaultAsync(ct);
+    }
+
+    public Task<bool> IsFirstPhaseEnvironmentAsync(int spaceId, int projectId, int channelId, int environmentId, CancellationToken ct)
+    {
+        var firstPhase = from project in _repository.QueryNoTracking<Project>(p => p.Id == projectId && p.SpaceId == spaceId)
+                         join channel in _repository.QueryNoTracking<Channel>(c => c.Id == channelId && c.SpaceId == spaceId)
+                             on project.Id equals channel.ProjectId
+                         join lifecycle in _repository.QueryNoTracking<Lifecycle>(l => l.SpaceId == spaceId)
+                             on (channel.LifecycleId ?? project.LifecycleId) equals lifecycle.Id
+                         join phase in _repository.QueryNoTracking<LifecyclePhase>() on lifecycle.Id equals phase.LifecycleId
+                         orderby phase.SortOrder, phase.Id
+                         select phase.Id;
+
+        return _repository.QueryNoTracking<LifecyclePhaseEnvironment>(e => e.EnvironmentId == environmentId)
+            .AnyAsync(e => firstPhase.Take(1).Contains(e.PhaseId), ct);
     }
 
     public async Task<int> CountEnvironmentsAsync(int spaceId, int[] environmentIds, CancellationToken ct)

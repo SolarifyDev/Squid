@@ -258,6 +258,37 @@ public class TriggerBusinessActionsTests() : TestBase("trigger-actions", "squid_
     }
 
     [Fact]
+    public async Task ScheduledReleaseSelectionUsesTheChannelAndItsEffectiveFirstPhase()
+    {
+        var seed = await SeedProjectAsync();
+        await using var scope = CurrentScope.BeginLifetimeScope();
+        var db = scope.Resolve<SquidDbContext>();
+        var data = scope.Resolve<ITriggerActionDataProvider>();
+        var builder = new TestDataBuilder(scope.Resolve<IRepository>(), db);
+        var channel = await db.Set<Channel>().SingleAsync(c => c.Id == seed.ChannelId);
+        channel.LifecycleId = null;
+        await db.SaveChangesAsync();
+
+        var otherLifecycle = await builder.CreateLifecycleAsync("Blue lifecycle");
+        var blue = await builder.CreateChannelAsync(seed.ProjectId, otherLifecycle.Id, "Blue");
+        var blueEnvironment = await builder.CreateEnvironmentAsync("Blue test");
+        await builder.CreateLifecyclePhaseAsync(otherLifecycle.Id, blueEnvironment.Id);
+
+        (await data.IsFirstPhaseEnvironmentAsync(1, seed.ProjectId, seed.ChannelId, seed.EnvironmentId, default)).ShouldBeTrue();
+        (await data.IsFirstPhaseEnvironmentAsync(1, seed.ProjectId, blue.Id, seed.EnvironmentId, default)).ShouldBeFalse();
+        (await data.IsFirstPhaseEnvironmentAsync(1, seed.ProjectId, blue.Id, blueEnvironment.Id, default)).ShouldBeTrue();
+        (await data.IsFirstPhaseEnvironmentAsync(2, seed.ProjectId, blue.Id, blueEnvironment.Id, default)).ShouldBeFalse();
+
+        await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "2.0");
+        var newest = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0");
+        await builder.CreateReleaseAsync(seed.ProjectId, blue.Id, "3.0");
+        var instant = DateTimeOffset.UtcNow;
+        await db.Set<Release>().Where(r => r.ProjectId == seed.ProjectId).ExecuteUpdateAsync(set => set.SetProperty(r => r.CreatedDate, instant));
+        (await data.GetLatestReleaseIdAsync(1, seed.ProjectId, seed.ChannelId, default)).ShouldBe(newest.Id);
+        (await data.GetLatestReleaseIdAsync(2, seed.ProjectId, seed.ChannelId, default)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task SuccessfulHistory_FiltersScopeChannelAndTargetRunsAndOrdersCompletionTiesDeterministically()
     {
         var seed = await SeedProjectAsync();

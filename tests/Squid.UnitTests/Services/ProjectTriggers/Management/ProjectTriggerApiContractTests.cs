@@ -51,6 +51,7 @@ public class ProjectTriggerApiContractTests
             "GET /{triggerId:int}",
             "GET /{triggerId:int}/history",
             "GET /types",
+            "GET /time-zones",
             "POST /",
             "PUT /{triggerId:int}",
             "POST /{triggerId:int}/enable",

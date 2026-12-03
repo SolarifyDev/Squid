@@ -107,7 +107,7 @@ public class LifecycleProgressionEvaluator(
 
             result.Phases.Add(status);
 
-            if (isComplete)
+            if (isComplete && lastCompletedPhaseIndex == i - 1)
                 lastCompletedPhaseIndex = i;
 
             allPriorEnvironmentIds.UnionWith(allPhaseEnvIds);

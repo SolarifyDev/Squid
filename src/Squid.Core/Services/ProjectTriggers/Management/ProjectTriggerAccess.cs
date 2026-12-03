@@ -3,6 +3,7 @@ using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -95,8 +96,13 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
         if (resources.SourceEnvironmentId is int source)
             await EnsureHistoryReadAsync(userId, project, source, ct).ConfigureAwait(false);
 
-        // AutoDeploy derives its baseline from the destination environment's own successful deployment history.
-        if (definition.ActionType == ProjectTriggerActions.AutoDeploy)
+        if (definition.TriggerType == ProjectTriggerTypes.Scheduled && definition.ActionType == ProjectTriggerActions.DeployLatestReleaseToEnvironment)
+            await EnsurePermissionAsync(userId, project, Permission.ReleaseView, null, ct).ConfigureAwait(false);
+
+        var compareDestination = definition.TriggerType == ProjectTriggerTypes.Scheduled
+            && definition.ActionType is ProjectTriggerActions.DeployLatestRelease or ProjectTriggerActions.DeployLatestReleaseToEnvironment
+            && ScheduledDeploymentTriggerHandler.ReadConfiguration(definition.ConfigurationJson).ShouldRedeploy != true;
+        if (definition.ActionType == ProjectTriggerActions.AutoDeploy || compareDestination)
         {
             foreach (var baseline in resources.Destinations.Where(id => id != resources.SourceEnvironmentId))
                 await EnsureHistoryReadAsync(userId, project, baseline, ct).ConfigureAwait(false);
