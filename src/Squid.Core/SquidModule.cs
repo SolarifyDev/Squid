@@ -193,6 +193,11 @@ public class SquidModule : Module
             .As<IStartable>()
             .SingleInstance();
 
+        // Decides (and logs) whether server-local scripts start as the unprivileged squid-runner account.
+        builder.RegisterType<Squid.Core.Services.DeploymentExecution.Infrastructure.ScriptRunnerIsolationStartup>()
+            .As<IStartable>()
+            .SingleInstance();
+
         // Removes this server's cached copies of Octopus import session files once the session was cleaned up (on whichever server).
         builder.RegisterType<Squid.Core.Services.OctopusImport.SessionFiles.OctopusImportLocalCacheSweeper>()
             .As<IStartable>()
