@@ -1,0 +1,79 @@
+name: Kubernetes Agent Helm Chart
+
+# Render tests for every documented value combination (incl. both script-pod RBAC modes and an upgrade from
+# the previous chart), then the chart installed, upgraded and exercised on Kind: the Tentacle's narrowed RBAC,
+# the legacy cluster-wide toggle, namespaced script-pod roles and the default script-pod image are asked of a
+# real API server. No other workflow installs this chart (K8s Pipeline E2E drives Squid deployments against
+# Kind, not the agent chart), so a change to its RBAC is only proven here.
+on:
+  pull_request:
+    paths:
+      - 'deploy/helm/kubernetes-agent/**'
+      # What the Tentacle calls the Kubernetes API with decides which RBAC it needs; keep the two in step.
+      - 'src/Squid.Tentacle/Kubernetes/**'
+      - 'src/Squid.Tentacle/ScriptExecution/ScriptPodService*.cs'
+      - '.github/workflows/kubernetes-agent-chart.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  template:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.1.1
+
+      - name: Fetch the previous chart (base branch)
+        run: |
+          BASE="${{ github.base_ref || 'main' }}"
+          git fetch --no-tags --depth=1 origin "$BASE"
+          mkdir -p "$RUNNER_TEMP/previous"
+          git archive FETCH_HEAD deploy/helm/kubernetes-agent | tar -x -C "$RUNNER_TEMP/previous"
+
+      - name: Render tests
+        run: deploy/helm/kubernetes-agent/tests/template-test.sh "$RUNNER_TEMP/previous/deploy/helm/kubernetes-agent"
+
+  kind-rbac-e2e:
+    runs-on: ubuntu-latest
+    needs: template
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.1.1
+
+      - name: Create Kind cluster
+        uses: helm/kind-action@v1.10.0
+        with:
+          cluster_name: squid-agent-chart
+
+      - name: Fetch the previous chart (base branch)
+        run: |
+          BASE="${{ github.base_ref || 'main' }}"
+          git fetch --no-tags --depth=1 origin "$BASE"
+          mkdir -p "$RUNNER_TEMP/previous"
+          git archive FETCH_HEAD deploy/helm/kubernetes-agent | tar -x -C "$RUNNER_TEMP/previous"
+
+      - name: Chart RBAC E2E on Kind
+        run: bash deploy/helm/kubernetes-agent/tests/kind-rbac-e2e.sh "$RUNNER_TEMP/previous/deploy/helm/kubernetes-agent"
+
+      - name: Cluster diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get role,rolebinding,clusterrole,clusterrolebinding -A | grep -i kubernetes-agent || true
+          helm list -A || true
+          kubectl get pods -A || true
