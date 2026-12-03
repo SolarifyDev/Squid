@@ -282,7 +282,7 @@ public sealed class AptUpgradeMethodTests
         snippet.ShouldContain($"sudo -n \"{LinuxPackageInstallHelper.FilePath}\" apt \"1.4.0\"",
             customMessage: "the helper is called non-interactively with exactly (apt, target version)");
         snippet.IndexOf($"[ -x \"{LinuxPackageInstallHelper.FilePath}\" ]", StringComparison.Ordinal)
-            .ShouldBeLessThan(snippet.IndexOf("sudo -n", StringComparison.Ordinal), "guard must precede the helper call");
+            .ShouldBeLessThan(snippet.IndexOf($"sudo -n \"{LinuxPackageInstallHelper.FilePath}\"", StringComparison.Ordinal), "guard must precede the helper call");
     }
 
     [Fact]

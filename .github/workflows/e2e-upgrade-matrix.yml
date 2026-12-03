@@ -42,8 +42,10 @@ on:
       - 'deploy/scripts/e2e-upgrade-test.sh'
       - 'deploy/packaging/**'
       - 'src/Squid.Core/Resources/Upgrade/upgrade-linux-tentacle.sh'
+      - 'src/Squid.Core/Resources/Upgrade/squid-tentacle-*'
       - 'src/Squid.Core/Services/Machines/Upgrade/Methods/**'
       - 'tests/Squid.LinuxTentacleE2ETests/SudoersCompatibilityE2ETests.cs'
+      - 'tests/Squid.LinuxTentacleE2ETests/LeastPrivilegeScopeE2ETests.cs'
       - 'tests/Squid.LinuxTentacleE2ETests/Infrastructure/sudoers-seam.sh'
       - '.github/workflows/e2e-upgrade-matrix.yml'
   workflow_dispatch:
@@ -172,6 +174,17 @@ jobs:
           docker exec squid-test-${{ matrix.distro }} \
             grep -qx 'squid-tentacle ALL=(root) NOPASSWD: /usr/libexec/squid-tentacle/package-install' /etc/sudoers.d/squid-tentacle-upgrade \
             || (echo "::error::squid-tentacle user has no bare-path package-install helper sudoers rule"; exit 1)
+
+          # Least privilege: the upgrade-priv helper is granted as a bare path, and the file holds NO
+          # generic escalation (every deployment script runs as this user): no systemd-run, no wildcard.
+          docker exec squid-test-${{ matrix.distro }} \
+            grep -qx 'squid-tentacle ALL=(root) NOPASSWD: /usr/libexec/squid-tentacle/upgrade-priv' /etc/sudoers.d/squid-tentacle-upgrade \
+            || (echo "::error::squid-tentacle user has no bare-path upgrade-priv helper sudoers rule"; exit 1)
+          if docker exec squid-test-${{ matrix.distro }} sh -c "grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -E 'systemd-run|\*'"; then
+            echo "::error::sudoers grants systemd-run or contains a wildcard rule: a root shell for any deployment script"; exit 1
+          fi
+          OWN=$(docker exec squid-test-${{ matrix.distro }} stat -c '%U:%G:%a' /usr/libexec/squid-tentacle/upgrade-priv)
+          [ "$OWN" = "root:root:755" ] || { echo "::error::upgrade-priv is $OWN, expected root:root:755"; exit 1; }
 
           # Where sudo CAN run, additionally prove sudo itself enumerates the rule. Never
           # silently skipped — an unavailable sudo is reported so the weaker coverage is visible.

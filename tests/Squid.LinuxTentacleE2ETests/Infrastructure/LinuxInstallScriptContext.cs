@@ -253,6 +253,7 @@ public sealed class LinuxInstallScriptContext : IDisposable
         // mid-test).
         TrySudoRm("/etc/squid-tentacle");
         TrySudoRm("/var/lib/squid-tentacle");
+        TrySudoRm("/var/lib/squid-tentacle-rollback");
         TrySudoRm("/usr/local/bin/squid-tentacle");
         TrySudoRm("/etc/apt/sources.list.d/squid.list");
         TrySudoRm("/etc/apt/keyrings/squid.gpg");

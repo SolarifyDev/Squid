@@ -764,9 +764,12 @@ public sealed class TentacleLinuxInstallScriptE2ETests
                           $"If absent: heredoc didn't expand SERVICE_USER, OR template regressed. " +
                           $"Content (first 500 chars):\n{sudoersContent.Substring(0, Math.Min(500, sudoersContent.Length))}");
 
-        sudoersContent.ShouldContain("/usr/bin/systemd-run --scope",
-            customMessage: "sudoers file MUST contain the scope-detach rule (the SINGLE hard privilege the upgrade flow needs). " +
-                          "If absent: upgrade-linux-tentacle.sh's `sudo systemd-run --scope` will prompt for password.");
+        // The grant must NOT contain generic escalations: every deployment script runs as this user, so
+        // `sudo systemd-run ... *`, wildcard apt/dpkg/dnf/mv/chown rules are a root shell for any script.
+        var ruleLines = sudoersContent.Split('\n').Where(l => !l.TrimStart().StartsWith('#') && l.Contains("NOPASSWD:")).ToList();
+
+        ruleLines.Any(l => l.Contains("systemd-run")).ShouldBeFalse("sudoers must not grant systemd-run (runs any command as root)");
+        ruleLines.Any(l => l.Contains('*')).ShouldBeFalse("sudoers must contain no wildcard rule (a glob also matches an extra argument such as a local .deb)");
 
         // ── Package-install helper (1.9.9) ─────────────────────────────────
         // The runner's default sudo is sudo-rs (ubuntu-latest = 26.04), which
@@ -785,8 +788,16 @@ public sealed class TentacleLinuxInstallScriptE2ETests
 
         LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", helperPath, "apt", "1.6.0").ShouldBe(0,
             customMessage: "host sudo MUST let the service user run the helper — check `sudo -u squid-tentacle sudo -n -l " + helperPath + " apt 1.6.0` manually.");
-        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", "/usr/bin/systemd-run", "--scope", "--collect", "--quiet", "/bin/true").ShouldBe(0,
-            customMessage: "host sudo MUST let the service user enter the upgrade scope — check `sudo -u squid-tentacle sudo -n -l /usr/bin/systemd-run --scope --collect --quiet /bin/true` manually.");
+        const string privHelperPath = "/usr/libexec/squid-tentacle/upgrade-priv";
+
+        sudoersContent.ShouldContain($"squid-tentacle ALL=(root) NOPASSWD: {privHelperPath}\n",
+            customMessage: "sudoers MUST grant the upgrade-priv helper as a bare path (no arguments, no '*').");
+        LinuxInstallScriptContext.SudoFileOwnership(privHelperPath).ShouldBe("root:root:755",
+            customMessage: "the upgrade-priv helper MUST be root-owned 0755.");
+        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", privHelperPath, "ping").ShouldBe(0,
+            customMessage: "host sudo MUST let the service user run the upgrade-priv helper — check `sudo -u squid-tentacle sudo -n -l " + privHelperPath + " ping` manually.");
+        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", "/usr/bin/systemd-run", "--scope", "--collect", "--quiet", "/bin/true").ShouldNotBe(0,
+            customMessage: "host sudo MUST NOT let the service user run systemd-run: that is a root shell for every deployment script.");
 
         output.ShouldNotContain("Warning: sudo does not grant",
             customMessage: "the installer's post-install sudo self-check flagged a rule that parses but never matches on this host.");

@@ -1,0 +1,38 @@
+using System.IO;
+
+namespace Squid.UnitTests.Services.Machines.Upgrade;
+
+/// <summary>
+/// Rewrites the production <c>upgrade-priv</c> text so it can run as an ordinary user against temp dirs:
+/// only the path constants and the "owned by root" test change; every validator, branch and exec'd argv is
+/// the production text. Each rewrite asserts it applied exactly once, so a helper edit that moves one of
+/// these lines fails loudly instead of silently testing something else.
+/// </summary>
+internal static class PrivHelperSandbox
+{
+    public sealed record Paths(string Stubs, string Snapshots, string Log, string BinDir, string Dropins, string Tmp, string Opt);
+
+    public static string Transform(string text, Paths p)
+    {
+        text = Rewrite(text, "SAFE_PATH=/usr/sbin:/usr/bin:/sbin:/bin\n", $"SAFE_PATH={p.Stubs}:/usr/sbin:/usr/bin:/sbin:/bin:/opt/homebrew/bin\n");
+        text = Rewrite(text, "SNAPSHOT_DIR=/var/lib/squid-tentacle-rollback\n", $"SNAPSHOT_DIR={p.Snapshots}\n");
+        text = Rewrite(text, "LOG_FILE=/var/log/squid-tentacle-upgrade.log\n", $"LOG_FILE={p.Log}\n");
+        text = Rewrite(text, "BIN_LINK=/usr/local/bin/squid-tentacle\n", $"BIN_LINK={Path.Combine(p.BinDir, "squid-tentacle")}\n");
+        text = Rewrite(text, "DROPIN_ROOT=/etc/systemd/system\n", $"DROPIN_ROOT={p.Dropins}\n");
+        text = Rewrite(text, "TMP_ROOT=/tmp\n", $"TMP_ROOT={p.Tmp}\n");
+        text = Rewrite(text, "OPT_ROOT=/opt\n", $"OPT_ROOT={p.Opt}\n");
+
+        // The test user is not root: "owned by root" means "owned by me" here, and install cannot chown to root.
+        text = Rewrite(text, "owned_by_root() { [ -n \"$(find \"$1\" -maxdepth 0 -user 0 2>/dev/null)\" ]; }", "owned_by_root() { [ -n \"$(find \"$1\" -maxdepth 0 -user \"$(id -u)\" 2>/dev/null)\" ]; }");
+        text = Rewrite(text, "install -d -o 0 -g 0 -m 0755", "install -d -m 0755");
+
+        return text;
+    }
+
+    private static string Rewrite(string text, string old, string replacement)
+    {
+        (text.Split(old).Length - 1).ShouldBe(1, $"the helper text no longer contains exactly one '{old.Trim()}': update the test transform together with the helper");
+
+        return text.Replace(old, replacement, StringComparison.Ordinal);
+    }
+}

@@ -27,6 +27,7 @@ export PATH="$SEAM_PATH"
 USER_NAME=squid-tentacle
 STATE=/var/lib/squid-tentacle
 HELPER=/usr/libexec/squid-tentacle/package-install
+PRIV=/usr/libexec/squid-tentacle/upgrade-priv
 STUB_LOG=/tmp/pkg-stub.log
 
 result() { echo "RESULT $1=$2"; }
@@ -54,11 +55,15 @@ INSTALL_OUT=$(SERVICE_USER="$USER_NAME" STATE_DIR="$STATE" bash -euo pipefail /t
 INSTALL_RC=$?
 echo "$INSTALL_OUT" | sed 's/^/[installer] /'
 result installer_rc "$INSTALL_RC"
-result installed_block "$(echo "$INSTALL_OUT" | sed -n 's/^Installed upgrade sudoers rule (\(.*\)):.*/\1/p')"
+result installed_sudoers "$(echo "$INSTALL_OUT" | grep -c '^Installed upgrade sudoers rule: ')"
 result helper_stat "$(stat -c '%U:%G:%a' "$HELPER" 2>/dev/null)"
+result priv_stat "$(stat -c '%U:%G:%a' "$PRIV" 2>/dev/null)"
 result helper_dir_stat "$(stat -c '%U:%G:%a' "$(dirname "$HELPER")" 2>/dev/null)"
-result installer_warned_scope "$(echo "$INSTALL_OUT" | grep -c "does not grant '/usr/bin/systemd-run")"
 result installer_warned_helper "$(echo "$INSTALL_OUT" | grep -c "does not grant '$HELPER")"
+result installer_warned_priv "$(echo "$INSTALL_OUT" | grep -c "does not grant '$PRIV")"
+result stale_rollback_removed "$([ -d "$STATE/rollback" ] && echo 0 || echo 1)"
+result sudoers_has_wildcard "$(grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -c '\*')"
+result sudoers_has_systemd_run "$(grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -c 'systemd-run')"
 
 as_user() { timeout 60 su -s /bin/bash "$USER_NAME" -c "export PATH='$SEAM_PATH'; $1" </dev/null 2>&1; }
 
@@ -92,7 +97,31 @@ probe extra_arg      "sudo -n $HELPER apt 1.0 /tmp/evil.deb"
 probe unknown_mgr    "sudo -n $HELPER rpm 1.0"
 probe other_package  "sudo -n /usr/bin/apt-get install -y evil"
 probe scope          "sudo -n /usr/bin/systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-1 --setenv=A='x y' bash /tmp/scoped.sh"
+probe scope_shell    "sudo -n /usr/bin/systemd-run --scope --collect --quiet /bin/sh -c 'id > /tmp/pwned'"
+probe local_deb      "sudo -n /usr/bin/apt-get install -y --allow-downgrades squid-tentacle=1.0 /tmp/evil.deb"
+probe local_rpm      "sudo -n /usr/bin/dnf install -y squid-tentacle-1.0 /tmp/evil.rpm"
+probe rpm_downgrade  "sudo -n /usr/bin/dnf downgrade -y squid-tentacle-1.0 /tmp/evil.rpm"
+probe dpkg_snapshot  "sudo -n /usr/bin/dpkg -i --force-downgrade $STATE/rollback/squid-tentacle_x.deb"
+probe chown_status   "sudo -n /bin/chown squid-tentacle:squid-tentacle $STATE/last-upgrade.json"
+probe mv_wildcard    "sudo -n /usr/bin/mv /tmp/squid-upgrade-status.x /etc/passwd"
 probe helper_tamper  "printf x >> $HELPER"
+probe priv_tamper    "printf x >> $PRIV"
+
+# ── upgrade-priv under REAL sudo: hostile arguments are refused, the scope runs AS the caller ──────
+probe priv_ping            "sudo -n $PRIV ping"
+probe priv_bad_unit        "sudo -n $PRIV service restart sshd"
+probe priv_bad_action      "sudo -n $PRIV service kill squid-tentacle"
+probe priv_bad_verb        "sudo -n $PRIV bash -c id"
+probe priv_scope_bad_path  "sudo -n $PRIV scope-run squid-upgrade-1 /tmp/evil.sh"
+probe priv_scope_traversal "sudo -n $PRIV scope-run squid-upgrade-1 /tmp/../etc/squid-upgrade-scoped-1-2.sh"
+probe priv_flat_outside    "sudo -n $PRIV flat-swap /etc /tmp/squid-tentacle-upgrade-x/extract"
+probe priv_snapshot_evil   "sudo -n $PRIV snapshot-apt '1.0 /tmp/evil.deb'"
+probe priv_rollback_evil   "sudo -n $PRIV rollback-apt ../../tmp/evil"
+: > "$STUB_LOG"
+as_user "printf '#!/bin/bash\n' > /tmp/squid-upgrade-scoped-1-2.sh"
+probe priv_scope_ok        "sudo -n $PRIV scope-run squid-upgrade-1.9.9-1 /tmp/squid-upgrade-scoped-1-2.sh"
+result priv_scope_uid "$(sed -n 's/.*--uid=\([0-9]*\).*/\1/p' "$STUB_LOG" | head -1)"
+result service_uid "$(id -u "$USER_NAME")"
 
 # ── write_status() from the real upgrade script, as the service user ───────
 # The function body holds a heredoc whose JSON has a '}' at column 0, so end at

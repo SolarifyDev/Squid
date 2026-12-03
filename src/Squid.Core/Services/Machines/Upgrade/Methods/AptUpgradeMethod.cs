@@ -32,10 +32,12 @@ namespace Squid.Core.Services.Machines.Upgrade.Methods;
 public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
 {
     /// <summary>
-    /// Directory where the pre-upgrade rollback snapshot .deb is stored.
-    /// Owned by the service user; pre-created by install-tentacle.sh as
-    /// part of the state dir provisioning. Mirror constant on the Phase B
-    /// failure-rollback path — both must reference the same string.
+    /// LEGACY snapshot directory: owned by the service user, written by a curl that runs as that
+    /// user. Only hosts that still have the pre-fix sudoers use it (and only until their first
+    /// upgrade under this server moves them to the least-privilege layout, which deletes it): a
+    /// root <c>dpkg -i</c> over a file the service user can replace is a root shell. Hosts with
+    /// <see cref="LinuxUpgradePrivHelper.FilePath"/> take the snapshot as root into
+    /// <see cref="LinuxUpgradePrivHelper.RollbackSnapshotDir"/> instead.
     /// </summary>
     public const string RollbackSnapshotDir = "/var/lib/squid-tentacle/rollback";
 
@@ -170,7 +172,19 @@ public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
                      # snapshot URL or file path — mirrors safe_version() in the
                      # main script's Phase B rollback path.
                      SQUID_UPGRADE_ROLLBACK_SNAPSHOT=""
-                     if [ "$OLD_VERSION_APT" != "<none>" ] \
+                     if [ -x "{{LinuxUpgradePrivHelper.FilePath}}" ]; then
+                       # Least-privilege host: ROOT takes the snapshot from the signed Squid repo into a
+                       # root-owned dir and records its sha256; the rollback applies only that verified
+                       # file. (The version above is already sanitized; the helper validates it again.)
+                       if [ "$OLD_VERSION_APT" != "<none>" ]; then
+                         if SNAPSHOT_OUT=$(sudo -n "{{LinuxUpgradePrivHelper.FilePath}}" snapshot-apt "$OLD_VERSION_APT" 2>&1); then
+                           SQUID_UPGRADE_ROLLBACK_SNAPSHOT=$(printf '%s\n' "$SNAPSHOT_OUT" | sed -n 's/^snapshot=//p' | tail -n 1)
+                           echo "[upgrade-method:apt] Rollback snapshot saved to $SQUID_UPGRADE_ROLLBACK_SNAPSHOT (root-owned, checksummed)"
+                         else
+                           echo "[upgrade-method:apt] WARNING: snapshot unavailable — auto-rollback unavailable for this upgrade (will fall back to manual instruction on failure)"
+                         fi
+                       fi
+                     elif [ "$OLD_VERSION_APT" != "<none>" ] \
                           && printf '%s' "$OLD_VERSION_APT" | grep -qE '^[a-zA-Z0-9._~+-]+$'; then
                        ARCH_DEB=$(dpkg --print-architecture 2>/dev/null || echo amd64)
                        GH_BASE_URL="${SQUID_GITHUB_RELEASE_BASE_URL:-https://github.com/SolarifyDev/Squid/releases/download}"
