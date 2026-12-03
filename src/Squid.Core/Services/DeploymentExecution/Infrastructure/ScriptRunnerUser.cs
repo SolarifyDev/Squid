@@ -16,7 +16,7 @@ public static class ScriptRunnerUser
 {
     public const string UserName = "squid-runner";
 
-    private static readonly DecisionCache Cache = new(Detect, () => DateTime.UtcNow, ProbeRetryInterval);
+    private static readonly DecisionCache Cache = NewCache(Detect, () => DateTime.UtcNow, AppContext.BaseDirectory);
 
     /// <summary>How long a failed probe keeps scripts on the server's own account before the account is probed again.</summary>
     public static readonly TimeSpan ProbeRetryInterval = TimeSpan.FromMinutes(1);
@@ -33,8 +33,18 @@ public static class ScriptRunnerUser
         return decision;
     }
 
+    /// <summary>The production cache: the first decision that yields an identity, at startup or after a failed first probe recovers, also makes the configuration files in <paramref name="configurationDirectory"/> owner-only.</summary>
+    internal static DecisionCache NewCache(Func<Decision> decide, Func<DateTime> now, string configurationDirectory)
+        => new(decide, now, ProbeRetryInterval, _ => HardenConfigurationFilesSafely(configurationDirectory));
+
+    private static void HardenConfigurationFilesSafely(string directory)
+    {
+        try { HardenConfigurationFiles(directory); }
+        catch (Exception ex) { Log.Warning(ex, "Could not make the configuration files in {Directory} owner-only", directory); }
+    }
+
     /// <summary>What the system looks like does not change while the server runs, so a decision is made once. A failed probe is the exception: it may have been a blip (a slow start under load), and keeping isolation off until restart would be silent, so it is retried after <see cref="ProbeRetryInterval"/>.</summary>
-    internal sealed class DecisionCache(Func<Decision> decide, Func<DateTime> now, TimeSpan retryAfter)
+    internal sealed class DecisionCache(Func<Decision> decide, Func<DateTime> now, TimeSpan retryAfter, Action<RunnerIdentity> onIdentity = null)
     {
         private readonly object _lock = new();
         private Decision _decision;
@@ -48,6 +58,8 @@ public static class ScriptRunnerUser
                 {
                     _decision = decide();
                     _retryAt = now() + retryAfter;
+
+                    if (_decision.Identity != null) onIdentity?.Invoke(_decision.Identity);
                 }
 
                 return _decision.Identity;

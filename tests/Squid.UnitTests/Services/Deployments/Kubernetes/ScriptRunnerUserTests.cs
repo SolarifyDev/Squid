@@ -216,6 +216,91 @@ public sealed class ScriptRunnerUserTests
         }
     }
 
+    // === Hardening follows the first decision that yields an identity, not only the startup one ===
+
+    [Fact]
+    public void ProductionCache_FirstProbeFails_ConfigStaysAsIs_ThenHardensWhenALaterProbeSucceeds()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "squid-harden-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+
+        try
+        {
+            var settings = Write(dir, "appsettings.json", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            var now = DateTime.UtcNow;
+            var healthy = false;
+
+            var cache = ScriptRunnerUser.NewCache(() => healthy ? new ScriptRunnerUser.Decision(Identity, "on", false) : new ScriptRunnerUser.Decision(null, "probe timed out", true, Retry: true), () => now, dir);
+
+            cache.Get().ShouldBeNull();
+            File.GetUnixFileMode(settings).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead, "no isolation yet: nothing is hardened, nothing that works today changes");
+
+            healthy = true;
+            now = now.AddSeconds(61);
+
+            cache.Get().ShouldBe(Identity);
+            File.GetUnixFileMode(settings).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite, "the late success must harden the configuration, or isolation is on with the secrets still readable");
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void ProductionCache_HardensOnTheFirstDecision_AndNeverForADecisionWithoutAnIdentity()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "squid-harden-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+
+        try
+        {
+            var settings = Write(dir, "appsettings.json", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.OtherRead);
+
+            ScriptRunnerUser.NewCache(() => new ScriptRunnerUser.Decision(null, "no account", true), () => DateTime.UtcNow, dir).Get().ShouldBeNull();
+            File.GetUnixFileMode(settings).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.OtherRead);
+
+            ScriptRunnerUser.NewCache(() => new ScriptRunnerUser.Decision(Identity, "on", false), () => DateTime.UtcNow, dir).Get().ShouldBe(Identity);
+            File.GetUnixFileMode(settings).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Cache_RunsTheIdentityHookOnce_NotOnEveryGet()
+    {
+        var calls = 0;
+        var cache = new ScriptRunnerUser.DecisionCache(() => new ScriptRunnerUser.Decision(Identity, "on", false), () => DateTime.UtcNow, TimeSpan.FromMinutes(1), _ => calls++);
+
+        cache.Get();
+        cache.Get();
+        cache.Get();
+
+        calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public void ProductionCache_ABrokenConfigurationDirectory_DoesNotBreakTheDecision()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "squid-harden-missing-" + Guid.NewGuid().ToString("N"));
+
+        ScriptRunnerUser.NewCache(() => new ScriptRunnerUser.Decision(Identity, "on", false), () => DateTime.UtcNow, missing).Get().ShouldBe(Identity);
+    }
+
+    // Seam: the process-wide cache that LocalProcessRunner and the startup both read is the one with the hardening hook; a plain cache would pass every test above.
+    [Fact]
+    public void TheProcessWideCache_IsBuiltWithTheHardeningHook()
+    {
+        var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+        var cache = typeof(ScriptRunnerUser).GetField("Cache", flags)!.GetValue(null)!;
+        var hook = cache.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Single(f => f.FieldType == typeof(Action<RunnerIdentity>)).GetValue(cache);
+
+        hook.ShouldNotBeNull();
+    }
+
     private static string Write(string dir, string name, UnixFileMode mode)
     {
         var path = Path.Combine(dir, name);
