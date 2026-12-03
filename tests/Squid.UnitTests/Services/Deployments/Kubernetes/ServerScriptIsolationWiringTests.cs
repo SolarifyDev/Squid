@@ -128,6 +128,21 @@ public sealed class ServerScriptIsolationWiringTests : IDisposable
     }
 
     [Fact]
+    public void RunnerIsolationStartup_IsRegistered_ToRunAtStartup()
+    {
+        var builder = new ContainerBuilder();
+
+        typeof(SquidModule).GetMethod("RegisterDataSeeders", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, new object[] { builder });
+        builder.RegisterInstance(new Squid.Core.Settings.Scripts.ScriptEnvironmentSetting());
+
+        using var container = builder.Build(Autofac.Builder.ContainerBuildOptions.IgnoreStartableComponents);
+
+        var registration = container.ComponentRegistry.Registrations.Single(r => r.Activator.LimitType == typeof(ScriptRunnerIsolationStartup));
+
+        registration.Services.OfType<Autofac.Core.TypedService>().Select(s => s.ServiceType).ShouldContain(typeof(IStartable));
+    }
+
+    [Fact]
     public void StartupLog_ReportsDroppedNames_NeverValues()
     {
         var inherited = new List<KeyValuePair<string, string>> { new("PATH", "/bin"), new("Security__X", Planted), new("OPERATOR_VAR", Planted) };

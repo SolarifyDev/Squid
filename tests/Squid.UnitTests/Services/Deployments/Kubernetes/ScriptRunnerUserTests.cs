@@ -1,0 +1,257 @@
+using System;
+using System.IO;
+using System.Linq;
+using Microsoft.Extensions.Configuration;
+using Squid.Core.Services.DeploymentExecution.Infrastructure;
+using Squid.Core.Settings.Scripts;
+using Squid.UnitTests.Support;
+
+namespace Squid.UnitTests.Services.Deployments.Kubernetes;
+
+/// <summary>
+/// The switch to the unprivileged account is made only when it is safe, and otherwise scripts run exactly as before. The decision is pure and tested with the system's
+/// facts passed in; what needs root and a container (the real switch) is asserted inside the built image by deploy/docker/squid/e2e-test.sh.
+/// </summary>
+[Collection(GlobalStateSerialisedCollection.Name)]
+public sealed class ScriptRunnerUserTests
+{
+    private const string Passwd = "root:x:0:0:root:/root:/bin/bash\nsquid-runner:x:990:990::/home/squid-runner:/usr/sbin/nologin\npostgres:x:999:999::/var/lib/postgresql:/bin/bash\n";
+
+    private static readonly RunnerIdentity Identity = new("squid-runner", 990, 990, "/home/squid-runner");
+
+    // === The decision ===
+
+    [Fact]
+    public void Decide_RootOnLinux_AccountExists_ProbeOk_SwitchesAndIsQuiet()
+    {
+        var decision = ScriptRunnerUser.Decide(true, true, Passwd, _ => null);
+
+        decision.Identity.ShouldBe(Identity);
+        decision.Warn.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void Decide_NotLinux_OrNotRoot_NeverSwitches_AndDoesNotProbe(bool linux, bool root)
+    {
+        var probed = false;
+
+        var decision = ScriptRunnerUser.Decide(linux, root, Passwd, _ => { probed = true; return null; });
+
+        decision.Identity.ShouldBeNull();
+        decision.Warn.ShouldBeFalse("a dev machine or a non-root container has nothing to warn about");
+        probed.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData("root:x:0:0:root:/root:/bin/bash\n")]
+    [InlineData("squid-runner:x:0:0::/root:/bin/sh\n")]
+    [InlineData("squid-runner:x:notanumber:990::/home/x:/bin/sh\n")]
+    [InlineData("squid-runner:x:990\n")]
+    public void Decide_RootButNoUsableAccount_FallsBack_WithAWarning_AndDoesNotProbe(string passwd)
+    {
+        var probed = false;
+
+        var decision = ScriptRunnerUser.Decide(true, true, passwd, _ => { probed = true; return null; });
+
+        decision.Identity.ShouldBeNull();
+        decision.Warn.ShouldBeTrue();
+        decision.Reason.ShouldContain("squid-runner");
+        probed.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Decide_ProbeFails_FallsBack_WithAWarningThatSaysWhy()
+    {
+        var decision = ScriptRunnerUser.Decide(true, true, Passwd, _ => "cannot enter /root/.dotnet/tools on PATH");
+
+        decision.Identity.ShouldBeNull();
+        decision.Warn.ShouldBeTrue();
+        decision.Reason.ShouldContain("cannot enter /root/.dotnet/tools on PATH");
+    }
+
+    [Fact]
+    public void FindAccount_ReadsIdsAndHome_FromTheRightLine()
+    {
+        ScriptRunnerUser.FindAccount(Passwd, "squid-runner").ShouldBe(Identity);
+        ScriptRunnerUser.FindAccount(Passwd, "postgres").ShouldBe(new RunnerIdentity("postgres", 999, 999, "/var/lib/postgresql"));
+        ScriptRunnerUser.FindAccount(Passwd, "nobody").ShouldBeNull();
+    }
+
+    [Fact]
+    public void UserName_IsPinned() => ScriptRunnerUser.UserName.ShouldBe("squid-runner");
+
+    // === The image and the code name the same account ===
+
+    [Fact]
+    public void DockerfileApi_CreatesTheAccountTheCodeLooksFor_AndKeepsToolsOutOfRoot()
+    {
+        var dockerfile = File.ReadAllText(Path.Combine(RepoRoot(), "Dockerfile.Api"));
+
+        dockerfile.ShouldContain($"useradd --system --uid 990 --gid 990 --create-home --home-dir /home/{ScriptRunnerUser.UserName}");
+        dockerfile.ShouldContain("dotnet tool install --tool-path /opt/dotnet-tools dotnet-script");
+        dockerfile.ShouldNotContain("/root/.dotnet/tools", Case.Sensitive, "the runner account cannot enter /root, so a tool there would stop working for it");
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "Dockerfile.Api"))) dir = dir.Parent;
+
+        return dir?.FullName ?? throw new InvalidOperationException("Dockerfile.Api not found above the test output");
+    }
+
+    // === Files ===
+
+    [Fact]
+    public void Chown_WalksTheTree_AndSurvivesALinkOutOfIt()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "squid-chown-" + Guid.NewGuid().ToString("N"));
+        var outside = Path.Combine(Path.GetTempPath(), "squid-chown-outside-" + Guid.NewGuid().ToString("N"));
+
+        Directory.CreateDirectory(Path.Combine(root, "a", "b"));
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(root, "a", "b", "f.txt"), "x");
+        File.WriteAllText(Path.Combine(outside, "o.txt"), "x");
+        Directory.CreateSymbolicLink(Path.Combine(root, "link"), outside);
+
+        try
+        {
+            var self = CurrentUser();
+
+            Should.NotThrow(() => ScriptRunnerUser.Chown(root, self));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+            Directory.Delete(outside, true);
+        }
+    }
+
+    [Fact]
+    public void HardenConfigurationFiles_MakesAppsettingsOwnerOnly_AndLeavesOtherFilesAlone()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "squid-harden-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+
+        try
+        {
+            var plain = Write(dir, "appsettings.json", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            var env = Write(dir, "appsettings.Production.json", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupWrite);
+            var other = Write(dir, "other.json", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.OtherRead);
+
+            ScriptRunnerUser.HardenConfigurationFiles(dir);
+
+            File.GetUnixFileMode(plain).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.GetUnixFileMode(env).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.GetUnixFileMode(other).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.OtherRead);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    private static string Write(string dir, string name, UnixFileMode mode)
+    {
+        var path = Path.Combine(dir, name);
+
+        File.WriteAllText(path, "{}");
+        File.SetUnixFileMode(path, mode);
+
+        return path;
+    }
+
+    private static RunnerIdentity CurrentUser() => new(Environment.UserName, (uint)Id("-u"), (uint)Id("-g"), "/tmp");
+
+    private static int Id(string flag)
+    {
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("id", flag) { RedirectStandardOutput = true })!;
+        var text = p.StandardOutput.ReadToEnd();
+
+        p.WaitForExit();
+
+        return int.Parse(text.Trim());
+    }
+
+    // === The runner applies the identity ===
+
+    [Fact]
+    public async Task Runner_WithoutAnAccount_RunsAsBefore_HomeUntouched()
+    {
+        var runner = new LocalProcessRunner(null, () => null);
+
+        var result = await runner.RunAsync("bash", "-c \"echo home=$HOME\"", Path.GetTempPath(), CancellationToken.None);
+
+        result.LogLines.ShouldContain($"home={Environment.GetEnvironmentVariable("HOME")}");
+    }
+
+    [Fact]
+    public async Task Runner_WithAnAccount_StartsAsIt_WithItsHome_AndOwnsTheWorkDir()
+    {
+        var self = CurrentUser() with { Home = "/tmp/squid-fake-runner-home" };
+        var runner = new LocalProcessRunner(null, () => self);
+        var dir = Path.Combine(Path.GetTempPath(), "squid-seam-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+
+        try
+        {
+            var result = await runner.RunAsync("bash", "-c \"echo home=$HOME user=$USER logname=$LOGNAME\"", dir, CancellationToken.None);
+
+            result.Success.ShouldBeTrue(string.Join('\n', result.LogLines));
+            result.LogLines.ShouldContain($"home=/tmp/squid-fake-runner-home user={self.UserName} logname={self.UserName}");
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task Runner_WithAnAccount_ACallerHomeWins()
+    {
+        var self = CurrentUser() with { Home = "/tmp/squid-fake-runner-home" };
+        var runner = new LocalProcessRunner(null, () => self);
+
+        var dir = Path.Combine(Path.GetTempPath(), "squid-seam-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+
+        try
+        {
+            var result = await runner.RunAsync("bash", "-c \"echo home=$HOME\"", dir, CancellationToken.None, environmentVariables: new Dictionary<string, string> { ["HOME"] = "/caller" });
+
+            result.LogLines.ShouldContain("home=/caller");
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task Runner_OptOutSetting_NeverAsksForTheAccount()
+    {
+        var asked = false;
+        var runner = new LocalProcessRunner(new ScriptEnvironmentSetting { RunAsRunnerUser = false }, () => { asked = true; return Identity; });
+
+        var result = await runner.RunAsync("bash", "-c \"echo ok\"", Path.GetTempPath(), CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        asked.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Setting_RunAsRunnerUser_DefaultsOn_AndBindsFromConfiguration()
+    {
+        new ScriptEnvironmentSetting().RunAsRunnerUser.ShouldBeTrue();
+        new ScriptEnvironmentSetting(new ConfigurationBuilder().Build()).RunAsRunnerUser.ShouldBeTrue();
+
+        var off = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["ScriptEnvironment:RunAsRunnerUser"] = "false" }).Build();
+
+        new ScriptEnvironmentSetting(off).RunAsRunnerUser.ShouldBeFalse();
+    }
+}
