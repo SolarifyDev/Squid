@@ -1,4 +1,5 @@
 using System.Text;
+using Squid.Core.Services.Common;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.Files;
@@ -70,7 +71,7 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
         await File.WriteAllBytesAsync(variablePath, payload.VariableBytes, ct).ConfigureAwait(false);
         await File.WriteAllBytesAsync(sensitivePath, payload.SensitiveBytes, ct).ConfigureAwait(false);
 
-        var scriptBody = payload.FillTemplate(packagePath, variablePath, sensitivePath);
+        var scriptBody = payload.FillTemplate(packagePath, variablePath, sensitivePath, passwordViaEnvironment: true);
 
         var (executable, args, scriptFileName) = BuildCalamariInvocation(syntax);
         var scriptPath = Path.Combine(workDir, scriptFileName);
@@ -78,7 +79,7 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
 
         Log.Information("[Deploy] Executing packaged YAML deployment locally in {WorkDir}", workDir);
 
-        return await _processRunner.RunAsync(executable, args.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, request.Timeout, request.Masker).ConfigureAwait(false);
+        return await _processRunner.RunAsync(executable, args.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, request.Timeout, request.Masker, payload.PasswordEnvironment()).ConfigureAwait(false);
     }
 
     private async Task<ScriptExecutionResult> ExecuteScriptLocallyAsync(
@@ -152,9 +153,12 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
         }
     }
 
+    // Scripts run as another account and must enter their own work directory, so the root they pass through is traversable (x) but cannot be listed or written by them.
+    private const UnixFileMode ScriptWorkRoot = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+
     private static string CreateWorkDirectory()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "squid-exec", Guid.NewGuid().ToString("N"));
+        var dir = Path.Combine(ServerPrivateDirectory.Resolve("squid-exec", ScriptWorkRoot), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         return dir;
     }

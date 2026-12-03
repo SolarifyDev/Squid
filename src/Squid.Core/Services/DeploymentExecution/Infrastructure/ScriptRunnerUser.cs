@@ -11,12 +11,18 @@ public sealed record RunnerIdentity(string UserName, uint Uid, uint Gid, string 
 /// (<c>/proc/&lt;pid&gt;/environ</c>) or its secret files. The switch is made only when it is safe: the server is root on Linux, the account exists, and a probe started as that
 /// account can write its home and enter every directory on PATH (so the tools the server finds, kubectl, helm, aws, pwsh, dotnet-script, can be run). Otherwise
 /// scripts run exactly as they always did and one warning says why. Decided once per process.
+/// <para>
+/// What this does NOT isolate, by design: every server-local script runs as the same account, so concurrent scripts can read each other's <c>/proc/&lt;pid&gt;/environ</c> and
+/// work directories (a per-script account would need a pool of accounts the image does not have). Secrets are therefore kept out of argv and files where a tool allows
+/// it (see <c>CalamariPayload.PasswordEnvironment</c>), but a secret one script holds is visible to another running at the same time. And a Kubernetes service-account token
+/// mounted into the pod stays readable by the runner, because the UsePodServiceAccount auth mode needs it to talk to the cluster.
+/// </para>
 /// </summary>
 public static class ScriptRunnerUser
 {
     public const string UserName = "squid-runner";
 
-    private static readonly DecisionCache Cache = new(Detect, () => DateTime.UtcNow, ProbeRetryInterval);
+    private static readonly DecisionCache Cache = NewCache(Detect, () => DateTime.UtcNow, AppContext.BaseDirectory);
 
     /// <summary>How long a failed probe keeps scripts on the server's own account before the account is probed again.</summary>
     public static readonly TimeSpan ProbeRetryInterval = TimeSpan.FromMinutes(1);
@@ -33,8 +39,18 @@ public static class ScriptRunnerUser
         return decision;
     }
 
+    /// <summary>The production cache: the first decision that yields an identity, at startup or after a failed first probe recovers, also makes the configuration files in <paramref name="configurationDirectory"/> owner-only.</summary>
+    internal static DecisionCache NewCache(Func<Decision> decide, Func<DateTime> now, string configurationDirectory)
+        => new(decide, now, ProbeRetryInterval, _ => HardenConfigurationFilesSafely(configurationDirectory));
+
+    private static void HardenConfigurationFilesSafely(string directory)
+    {
+        try { HardenConfigurationFiles(directory); }
+        catch (Exception ex) { Log.Warning(ex, "Could not make the configuration files in {Directory} owner-only", directory); }
+    }
+
     /// <summary>What the system looks like does not change while the server runs, so a decision is made once. A failed probe is the exception: it may have been a blip (a slow start under load), and keeping isolation off until restart would be silent, so it is retried after <see cref="ProbeRetryInterval"/>.</summary>
-    internal sealed class DecisionCache(Func<Decision> decide, Func<DateTime> now, TimeSpan retryAfter)
+    internal sealed class DecisionCache(Func<Decision> decide, Func<DateTime> now, TimeSpan retryAfter, Action<RunnerIdentity> onIdentity = null)
     {
         private readonly object _lock = new();
         private Decision _decision;
@@ -48,6 +64,8 @@ public static class ScriptRunnerUser
                 {
                     _decision = decide();
                     _retryAt = now() + retryAfter;
+
+                    if (_decision.Identity != null) onIdentity?.Invoke(_decision.Identity);
                 }
 
                 return _decision.Identity;

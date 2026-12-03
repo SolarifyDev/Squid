@@ -64,4 +64,20 @@ var exitCode = (int)result.GetType().GetProperty("ExitCode").GetValue(result);
 foreach (var line in logLines) Console.WriteLine(line);
 
 Console.WriteLine("RESULT exit=" + exitCode);
+
+// A folder squid-runner pre-created where the server expects a private root (a real second uid, which a unit test cannot make) must not be used, and the root the server
+// picks instead must be closed to the runner.
+var squat = Path.Combine(Path.GetTempPath(), "squid-e2e-squat");
+var made = System.Diagnostics.Process.Start("runuser", new[] { "-u", "squid-runner", "--", "mkdir", squat });
+made.WaitForExit();
+
+var resolve = core.GetType("Squid.Core.Services.Common.ServerPrivateDirectory", throwOnError: true).GetMethod("Resolve", BindingFlags.Public | BindingFlags.Static);
+var resolved = (string)resolve.Invoke(null, new object[] { "squid-e2e-squat", Enum.ToObject(resolve.GetParameters()[1].ParameterType, 448) });
+
+Console.WriteLine("RESULT squatted-private-root=" + (made.ExitCode == 0 && resolved != squat && Directory.Exists(resolved) ? "refused" : "USED:" + resolved));
+
+var listed = System.Diagnostics.Process.Start("runuser", new[] { "-u", "squid-runner", "--", "ls", resolved });
+listed.WaitForExit();
+
+Console.WriteLine("RESULT private-root-listing=" + (listed.ExitCode != 0 ? "denied" : "READABLE"));
 Directory.Delete(workDir, true);

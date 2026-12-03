@@ -143,7 +143,7 @@ public class BuiltInPackageIntegrationTests : TestBase, IDisposable
 
     private string[] BlobFiles() => Directory.Exists(_root) ? Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Where(f => !f.Contains(".squid-tmp")).ToArray() : [];
 
-    private static string[] StagedUploads() => Directory.GetFiles(Path.GetTempPath(), "squid-builtin-push-*");
+    private static string[] StagedUploads() => Directory.GetFiles(Squid.Core.Services.Common.ServerPrivateDirectory.Resolve("squid-builtin-push"), "*.upload");
 
     // === feed provisioning ===
 
