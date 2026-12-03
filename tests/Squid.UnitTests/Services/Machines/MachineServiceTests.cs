@@ -301,6 +301,22 @@ public class MachineServiceTests
         _trustDistributor.Verify(t => t.ReconfigureAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task UpdateMachine_ReEnablingMachine_ReconfiguresTrust_AfterPersisting()
+    {
+        var machine = new Machine { Id = 1, Name = "agent-1", IsDisabled = true };
+        _machineDataProvider.Setup(p => p.GetMachinesByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(machine);
+
+        var callOrder = new List<string>();
+        _machineDataProvider.Setup(p => p.UpdateMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("persist")).Returns(Task.CompletedTask);
+        _trustDistributor.Setup(t => t.ReconfigureAsync(It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("reconfigure")).Returns(Task.CompletedTask);
+
+        await _service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = 1, IsDisabled = false }, CancellationToken.None);
+
+        machine.IsDisabled.ShouldBeFalse();
+        callOrder.ShouldBe(new[] { "persist", "reconfigure" });
+    }
+
     // ========================================================================
     // UpdateMachineAsync — Endpoint Fields
     // ========================================================================
