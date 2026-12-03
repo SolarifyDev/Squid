@@ -1,12 +1,20 @@
 using System.Diagnostics;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Settings.Scripts;
 using Squid.Message.Constants;
 
 namespace Squid.Core.Services.DeploymentExecution.Infrastructure;
 
 public sealed class LocalProcessRunner : ILocalProcessRunner
 {
+    private readonly ScriptEnvironmentPolicy _environmentPolicy;
+
+    public LocalProcessRunner(ScriptEnvironmentSetting environmentSetting = null)
+    {
+        _environmentPolicy = new ScriptEnvironmentPolicy(environmentSetting);
+    }
+
     public async Task<ScriptExecutionResult> RunAsync(
         string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null)
     {
@@ -25,11 +33,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
             CreateNoWindow = true
         };
 
-        if (environmentVariables != null)
-        {
-            foreach (var (key, value) in environmentVariables)
-                psi.Environment[key] = value;
-        }
+        ApplyEnvironment(psi, environmentVariables);
 
         using var process = new Process { StartInfo = psi };
 
@@ -97,6 +101,17 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
             StderrLines = stderrLines,
             ExitCode = exitCode
         };
+    }
+
+    // The child gets an allow-listed copy of the server's environment, not all of it: the server's database, Redis, key and certificate settings live there.
+    private void ApplyEnvironment(ProcessStartInfo psi, Dictionary<string, string> environmentVariables)
+    {
+        var environment = _environmentPolicy.Build(ScriptEnvironmentPolicy.CurrentProcessEnvironment(), environmentVariables);
+
+        psi.Environment.Clear();
+
+        foreach (var (key, value) in environment)
+            psi.Environment[key] = value;
     }
 
     private static void TryKillProcess(Process process)
