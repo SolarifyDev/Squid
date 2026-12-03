@@ -171,8 +171,8 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
     public void PhaseA_HasAHelperLayoutBranch_BeforeTheLegacySystemdRunBranch()
     {
         var script = LinuxTentacleUpgradeStrategy.BuildScript(Target);
-        var helperBranch = script.IndexOf("exec sudo -n \"$UPGRADE_PRIV_HELPER\" scope-run \"squid-upgrade-$TARGET_VERSION-$$\" \"$SCOPED_SCRIPT\"", StringComparison.Ordinal);
-        var legacyBranch = script.IndexOf("exec sudo systemd-run --scope --collect --quiet", StringComparison.Ordinal);
+        var helperBranch = script.IndexOf("\n    sudo -n \"$UPGRADE_PRIV_HELPER\" scope-run \"squid-upgrade-$TARGET_VERSION-$$\" \"$SCOPED_SCRIPT\"", StringComparison.Ordinal);
+        var legacyBranch = script.IndexOf("\n  sudo systemd-run --scope --collect --quiet", StringComparison.Ordinal);
         var probe = script.IndexOf("sudo -n \"$UPGRADE_PRIV_HELPER\" ping", StringComparison.Ordinal);
 
         probe.ShouldBeGreaterThan(-1, "the layout is decided by asking sudo itself (never a password prompt: -n)");
@@ -426,6 +426,62 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         File.Exists(_pkgHelper).ShouldBeFalse();
         File.ReadAllText(_log).ShouldContain("setpriv", Case.Sensitive);
         Status().ShouldContain("\"status\": \"SUCCESS\"");
+    }
+
+    // ── A refused scope hand-off reports FAILED at once (an exec'd shell is gone and could never write it) ──────────────────
+
+    private string StatusCalls() => File.Exists(Path.Combine(_root, "status-calls.log")) ? File.ReadAllText(Path.Combine(_root, "status-calls.log")) : "";
+
+    /// <summary>RED on the exec form: sudo/the helper refuses, the shell no longer exists, nothing is written and the status stays IN_PROGRESS.</summary>
+    [Fact]
+    public void HelperLayout_WhenScopeRunIsRefused_WritesFailedImmediately()
+    {
+        SetHealth("ok");
+        File.WriteAllText(_helper, PrivHelperSandbox.Transform(PrivilegeLayoutFiles.UpgradePrivResource, SandboxPaths(), setpriv: false));
+
+        var r = RunPhaseA();
+
+        r.ExitCode.ShouldBe(13, r.Output);
+        StatusCalls().ShouldContain("FAILED upgrade-priv scope-run failed to launch", Case.Sensitive);
+        Status().ShouldNotContain("SUCCESS");
+    }
+
+    [Fact]
+    public void LegacyHost_WhenTheSudoScopeIsRefused_WritesFailedImmediately()
+    {
+        SetHealth("ok");
+        File.WriteAllText(_sudoersFile, $"squid-tentacle ALL=(root) NOPASSWD: /bin/mkdir -p {_state}\n");
+        File.Delete(_helper);
+
+        var r = RunPhaseA();
+
+        r.ExitCode.ShouldBe(13, r.Output);
+        StatusCalls().ShouldContain("FAILED systemd-run --scope failed to launch", Case.Sensitive);
+    }
+
+    /// <summary>The scope's own outcome passes through untouched: a scope that reported a terminal status is not overwritten with FAILED.</summary>
+    [Fact]
+    public void WhenTheScopeRanAndReportedItsOwnOutcome_ThatExitCodeIsKeptAndNoFailedIsWritten()
+    {
+        SetHealth("never");
+
+        var r = RunPhaseA();
+
+        r.ExitCode.ShouldNotBe(0, r.Output);
+        r.ExitCode.ShouldNotBe(13, r.Output);
+        StatusCalls().ShouldNotContain("FAILED", Case.Sensitive);
+        Status().ShouldNotContain("IN_PROGRESS");
+    }
+
+    [Fact]
+    public void ScopeHandoff_IsNotAnExec_AndKeepsTheStageDirForTheScope()
+    {
+        var script = LinuxTentacleUpgradeStrategy.BuildScript(Target);
+
+        System.Text.RegularExpressions.Regex.IsMatch(script, @"(?m)^\s*exec sudo").ShouldBeFalse("after an exec the shell is gone and a refused hand-off can never write FAILED");
+        script.ShouldContain("|| scope_rc=$?\n    finish_scope_handoff \"$scope_rc\" \"upgrade-priv scope-run\"", customMessage: "set -e would end the script before a bare $? is read");
+        script.ShouldContain("|| scope_rc=$?\n  finish_scope_handoff \"$scope_rc\" \"systemd-run --scope\"");
+        script.IndexOf("trap - EXIT", StringComparison.Ordinal).ShouldBeGreaterThan(-1, "an exec never ran the stage-cleanup trap; the non-exec hand-off must not run it either: Phase B extracts from the stage dir");
     }
 
     [Fact]
@@ -1190,6 +1246,9 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
     /// </summary>
     private (int ExitCode, string Output) RunPhaseA()
     {
+        // Phase A wrote IN_PROGRESS ("Selecting upgrade method") before the hand-off; the harness stubs write_status, so put it there.
+        File.WriteAllText(_statusFile, "{\n  \"status\": \"IN_PROGRESS\"\n}\n");
+
         var script = RenderForTest();
         var start = script.IndexOf("  SCOPED_SCRIPT=\"/tmp/squid-upgrade-scoped-", StringComparison.Ordinal);
         var end = script.IndexOf("# ══════════════════════════════════════════════════════════════════════════════\n# PHASE B", StringComparison.Ordinal);
@@ -1210,7 +1269,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
             INSTALL_METHOD=apt; OLD_VERSION_APT={{Old}}; OLD_VERSION_RPM=""; IS_VERSIONED=0; OLD_VER_TARGET=""
             UPGRADE_PRIV_HELPER="{{_helper}}"; PACKAGE_INSTALL_HELPER="{{_pkgHelper}}"
             SQUID_UPGRADE_ROLLBACK_SNAPSHOT=""
-            write_status() { :; }
+            write_status() { echo "$*" >> "{{_root}}/status-calls.log"; }
             emit_event() { :; }
             if true; then
             {{segment}}

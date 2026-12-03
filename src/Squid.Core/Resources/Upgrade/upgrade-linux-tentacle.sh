@@ -575,6 +575,26 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
     SQUID_UPGRADE_PROXY_ENV="${SQUID_UPGRADE_PROXY_ENV:+$SQUID_UPGRADE_PROXY_ENV }$proxy_var=$proxy_value"
   done
 
+  # The scope hand-off is NOT an `exec` any more: after an exec the shell is gone, so a hand-off that sudo or the helper REFUSED
+  # (exit status 1/64/65/66/69, nothing ran) could never write FAILED and the status stayed IN_PROGRESS until the server's
+  # timeout. The shell now waits for the scope, which is exactly as long-lived as the exec'd sudo was. `trap - EXIT` keeps what
+  # the exec kept: the stage dir is the scope's (Phase B extracts from it), so this shell must not delete it on the way out.
+  # The scope's own exit status is passed through. A non-zero status that left the status file at IN_PROGRESS means the scope
+  # never reported (refused, or died before writing a terminal status): that is the FAILED we write here.
+  finish_scope_handoff() {
+    local rc="$1" what="$2"
+
+    [ "$rc" != "0" ] || exit 0
+
+    if grep -q '"status": "IN_PROGRESS"' "$STATUS_FILE" 2>/dev/null; then
+      echo "::error:: Failed to spawn scope for upgrade handoff ($what exited $rc)."
+      write_status "FAILED" "$what failed to launch (exit $rc)"
+      exit 13
+    fi
+
+    exit "$rc"
+  }
+
   # Privilege layout of THIS host. Hosts on the least-privilege layout (installer 1.10+, or refreshed
   # by an earlier in-UI upgrade) grant the service user only root-owned helpers: the scope then runs AS
   # THE SERVICE USER and every root operation goes through the upgrade-priv helper. Older hosts still
@@ -599,16 +619,17 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
 
     echo "Detaching to systemd scope for service restart (logs continue in /var/log/squid-tentacle-upgrade.log)..."
     emit_event A scope-exec "Detaching to systemd scope for service restart"
-    exec sudo -n "$UPGRADE_PRIV_HELPER" scope-run "squid-upgrade-$TARGET_VERSION-$$" "$SCOPED_SCRIPT" || {
-      echo "::error:: Failed to spawn scope for upgrade handoff."
-      write_status "FAILED" "upgrade-priv scope-run failed to launch"
-      exit 13
-    }
+    trap - EXIT
+    scope_rc=0
+    sudo -n "$UPGRADE_PRIV_HELPER" scope-run "squid-upgrade-$TARGET_VERSION-$$" "$SCOPED_SCRIPT" || scope_rc=$?
+    finish_scope_handoff "$scope_rc" "upgrade-priv scope-run"
   fi
 
   echo "Detaching to systemd scope for service restart (logs continue in /var/log/squid-tentacle-upgrade.log)..."
   emit_event A scope-exec "Detaching to systemd scope for service restart"
-  exec sudo systemd-run --scope --collect --quiet \
+  trap - EXIT
+  scope_rc=0
+  sudo systemd-run --scope --collect --quiet \
     --unit="squid-upgrade-$TARGET_VERSION-$$" \
     --setenv=SQUID_UPGRADE_SCOPED=1 \
     --setenv=SQUID_UPGRADE_STARTED_AT="$STARTED_AT" \
@@ -632,11 +653,8 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
     --setenv=OLD_VER_TARGET="$OLD_VER_TARGET" \
     --setenv=SQUID_UPGRADE_KEEP_VERSIONS="${SQUID_UPGRADE_KEEP_VERSIONS:-3}" \
     --setenv=SQUID_UPGRADE_PROXY_ENV="$SQUID_UPGRADE_PROXY_ENV" \
-    bash "$SCOPED_SCRIPT" || {
-      echo "::error:: Failed to spawn scope for upgrade handoff."
-      write_status "FAILED" "systemd-run --scope failed to launch"
-      exit 13
-    }
+    bash "$SCOPED_SCRIPT" || scope_rc=$?
+  finish_scope_handoff "$scope_rc" "systemd-run --scope"
 fi
 
 # ══════════════════════════════════════════════════════════════════════════════
