@@ -286,6 +286,15 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
     private async Task RecordDispatchAsync(DispatchContext dispatch, DispatchSlot slot, CancellationToken ct)
     {
+        if (dispatch.Request.RequiredDispatchLeaseOwner is { } owner)
+        {
+            if (_inFlightStore == null)
+                throw new InvalidOperationException("Dispatch requires a durable script ticket store.");
+
+            await _inFlightStore.RecordOwnedDispatchAsync(dispatch.Request.ServerTaskId, slot, dispatch.Spec.Ticket.TaskId, dispatch.Session.Version, owner, ct).ConfigureAwait(false);
+            return;
+        }
+
         if (_inFlightStore != null)
             await _inFlightStore.RecordDispatchedAsync(dispatch.Request.ServerTaskId, slot, dispatch.Spec.Ticket.TaskId, dispatch.Session.Version, ct).ConfigureAwait(false);
     }

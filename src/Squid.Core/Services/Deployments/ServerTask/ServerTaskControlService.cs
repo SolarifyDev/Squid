@@ -1,4 +1,5 @@
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
@@ -31,7 +32,8 @@ public class ServerTaskControlService(
     ISquidBackgroundJobClient backgroundJobClient,
     IInFlightScriptCanceller inFlightScriptCanceller = null,
     IAuthorizationService authorization = null,
-    ICurrentUser currentUser = null) : IServerTaskControlService
+    ICurrentUser currentUser = null,
+    IDeploymentLogWriter logWriter = null) : IServerTaskControlService
 {
     internal static readonly TimeSpan ForceCancelStuckGracePeriod = TimeSpan.FromSeconds(60);
 
@@ -164,6 +166,7 @@ public class ServerTaskControlService(
                 currentUser?.Id, task.Id, (long)age.TotalSeconds);
             await serverTaskDataProvider.SetErrorMessageAsync(task.Id, "The Runbook was force-cancelled. The remote script outcome is unknown.",
                 CancellationToken.None).ConfigureAwait(false);
+            if (logWriter != null) await logWriter.TryCloseRunningNodesAsync(task.Id).ConfigureAwait(false);
             return;
         }
 

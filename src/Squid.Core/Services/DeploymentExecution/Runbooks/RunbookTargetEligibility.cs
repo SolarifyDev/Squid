@@ -11,6 +11,13 @@ namespace Squid.Core.Services.DeploymentExecution.Runbooks;
 
 internal static class RunbookTargetEligibility
 {
+    public static IEnumerable<(DeploymentStepSnapshotDataDto Step, DeploymentActionSnapshotDataDto Action)> GetEnabledActions(
+        DeploymentProcessSnapshotDataDto process) => process.StepSnapshots
+        .Where(step => !step.IsDisabled)
+        .OrderBy(step => step.StepOrder)
+        .SelectMany(step => step.ActionSnapshots.Where(action => !action.IsDisabled)
+            .OrderBy(action => action.ActionOrder).Select(action => (step, action)));
+
     public static IEnumerable<Machine> FindTargets(
         IEnumerable<Machine> machines,
         int spaceId,

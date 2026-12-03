@@ -33,11 +33,11 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         var releaseVersion = string.IsNullOrWhiteSpace(Ctx.Release?.Version) ? "Unknown" : Ctx.Release.Version;
         var environmentName = string.IsNullOrWhiteSpace(Ctx.Environment?.Name) ? $"Environment {Ctx.Deployment?.EnvironmentId}" : Ctx.Environment.Name;
 
-        var nodeName = $"Deploy {projectName} release {releaseVersion} to {environmentName}";
+        var nodeName = Ctx.TaskDisplayName ?? $"Deploy {projectName} release {releaseVersion} to {environmentName}";
         var node = await CreateActivityNodeAsync(null, nodeName, DeploymentActivityLogNodeType.Task, DeploymentActivityLogNodeStatus.Running, 0, ct).ConfigureAwait(false);
         _taskNodeId = node?.Id;
 
-        await LogInfoAsync($"Deploying {projectName} release {releaseVersion} to {environmentName}", SystemSource, ct).ConfigureAwait(false);
+        await LogInfoAsync(Ctx.TaskDisplayName ?? $"Deploying {projectName} release {releaseVersion} to {environmentName}", SystemSource, ct).ConfigureAwait(false);
     }
 
     protected override async Task OnDeploymentResumingAsync(DeploymentEventContext ctx, CancellationToken ct)
@@ -85,7 +85,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     protected override async Task OnDeploymentSucceededAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
-        await LogInfoAsync("Deployment completed successfully", SystemSource, ct).ConfigureAwait(false);
+        await LogInfoAsync(Ctx.TaskDisplayName == null ? "Deployment completed successfully" : "Task completed successfully", SystemSource, ct).ConfigureAwait(false);
         await FlushLogWriterAsync(ct).ConfigureAwait(false);
         await UpdateActivityNodeStatusAsync(_taskNodeId, DeploymentActivityLogNodeStatus.Success, ct).ConfigureAwait(false);
     }
@@ -436,7 +436,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     protected override async Task OnDeploymentCancelledAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
-        await LogWarningAsync("Deployment was cancelled", SystemSource, ct).ConfigureAwait(false);
+        await LogWarningAsync(Ctx.TaskDisplayName == null ? "Deployment was cancelled" : "Task was cancelled", SystemSource, ct).ConfigureAwait(false);
         await FlushLogWriterAsync(ct).ConfigureAwait(false);
         await UpdateActivityNodeStatusAsync(_taskNodeId, DeploymentActivityLogNodeStatus.Failed, ct).ConfigureAwait(false);
     }

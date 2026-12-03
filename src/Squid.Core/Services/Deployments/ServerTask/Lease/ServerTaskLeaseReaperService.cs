@@ -1,4 +1,5 @@
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.Runbooks;
@@ -37,13 +38,14 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
     private readonly ServerTaskLeaseOptions _options;
     private readonly IServerTaskLeaseKeeper _keeper;
     private readonly IRunbookRunDataProvider _runs;
+    private readonly IDeploymentLogWriter _logWriter;
 
-    public ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskSetting setting, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null)
-        : this(leases, serverTaskService, checkpointService, interruptionService, ServerTaskLeaseOptions.From(setting), scriptCanceller, controlService, keeper, runs)
+    public ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskSetting setting, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null, IDeploymentLogWriter logWriter = null)
+        : this(leases, serverTaskService, checkpointService, interruptionService, ServerTaskLeaseOptions.From(setting), scriptCanceller, controlService, keeper, runs, logWriter)
     {
     }
 
-    internal ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskLeaseOptions options, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null)
+    internal ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskLeaseOptions options, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null, IDeploymentLogWriter logWriter = null)
     {
         _controlService = controlService;
         _leases = leases;
@@ -54,6 +56,7 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         _options = options;
         _keeper = keeper;
         _runs = runs;
+        _logWriter = logWriter;
     }
 
     public async Task<int> ReapStaleAsync(CancellationToken ct = default)
@@ -122,6 +125,7 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
             await _serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, completion.Token).ConfigureAwait(false);
 
         await _checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
+        if (_logWriter != null) await _logWriter.TryCloseRunningNodesAsync(task.Id).ConfigureAwait(false);
         return true;
     }
 

@@ -1,6 +1,8 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using TaskState = Squid.Core.Services.Deployments.ServerTask.TaskState;
 using Squid.Message.Models.Deployments.Execution;
+using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.Core.Services.Deployments.Checkpoints;
 
@@ -68,6 +70,9 @@ public interface IInFlightScriptStore : IScopedDependency
     /// </summary>
     Task RecordDispatchedAsync(int serverTaskId, DispatchSlot slot, string scriptTicket, ScriptProtocolVersion protocol, CancellationToken cancellationToken = default);
 
+    Task RecordOwnedDispatchAsync(int serverTaskId, DispatchSlot slot, string scriptTicket, ScriptProtocolVersion protocol, string leaseOwner, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This script ticket store cannot record dispatches under a lease.");
+
     /// <summary>
     /// The protocol version the slot's recorded script was dispatched with. A record written before version
     /// negotiation existed is <see cref="ScriptProtocolVersion.V1"/>; <see langword="null"/> means the store holds
@@ -116,6 +121,28 @@ public sealed class InFlightScriptStore(IRepository repository, IScopedDbGate db
 
     public Task RecordDispatchedAsync(int serverTaskId, DispatchSlot slot, string scriptTicket, ScriptProtocolVersion protocol, CancellationToken cancellationToken = default)
         => MutateAsync(serverTaskId, current => InFlightScriptMap.Add(current, slot, scriptTicket, protocol), cancellationToken);
+
+    public Task RecordOwnedDispatchAsync(int serverTaskId, DispatchSlot slot, string scriptTicket, ScriptProtocolVersion protocol, string leaseOwner, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(leaseOwner);
+        return _dbGate.RunAsync(async () =>
+        {
+            // Renew under a row lock so a concurrent reaper or cancellation cannot change
+            // ownership/state between the lease check and the durable ticket write.
+            await using var transaction = await repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            var renewed = await repository.ExecuteUpdateAsync<ServerTaskEntity>(
+                task => task.Id == serverTaskId && task.State == TaskState.Executing && task.LeaseOwner == leaseOwner,
+                setters => setters.SetProperty(task => task.LeaseRenewedAt, task => DateTimeOffset.UtcNow),
+                cancellationToken).ConfigureAwait(false);
+
+            if (renewed != 1)
+                throw new InvalidOperationException($"Task {serverTaskId} no longer holds the dispatch lease. The script was not dispatched.");
+
+            await MutateStripedAsync(serverTaskId, current => InFlightScriptMap.Add(current, slot, scriptTicket, protocol),
+                cancellationToken, required: true).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
+    }
 
     public Task ClearAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default)
         => MutateAsync(serverTaskId, current => InFlightScriptMap.Remove(current, slot), cancellationToken);
@@ -180,7 +207,7 @@ public sealed class InFlightScriptStore(IRepository repository, IScopedDbGate db
     private Task MutateAsync(int serverTaskId, Func<string, string> mutate, CancellationToken cancellationToken)
         => _dbGate.RunAsync(() => MutateStripedAsync(serverTaskId, mutate, cancellationToken), cancellationToken);
 
-    private async Task MutateStripedAsync(int serverTaskId, Func<string, string> mutate, CancellationToken cancellationToken)
+    private async Task MutateStripedAsync(int serverTaskId, Func<string, string> mutate, CancellationToken cancellationToken, bool required = false)
     {
         var gate = LockFor(serverTaskId);
 
@@ -193,16 +220,22 @@ public sealed class InFlightScriptStore(IRepository repository, IScopedDbGate db
 
             if (row == null)
             {
+                if (required)
+                    throw new InvalidOperationException($"No checkpoint exists for task {serverTaskId}. The script was not dispatched.");
+
                 Log.Debug("[Deploy] No checkpoint row for task {ServerTaskId} while recording in-flight script — skipping (resume will re-dispatch).", serverTaskId);
                 return;
             }
 
             var updated = mutate(row.InFlightScriptsJson ?? "[]");
 
-            await repository.ExecuteUpdateAsync<DeploymentExecutionCheckpoint>(
+            var written = await repository.ExecuteUpdateAsync<DeploymentExecutionCheckpoint>(
                 c => c.ServerTaskId == serverTaskId,
                 s => s.SetProperty(c => c.InFlightScriptsJson, updated),
                 cancellationToken).ConfigureAwait(false);
+
+            if (required && written != 1)
+                throw new InvalidOperationException($"No checkpoint exists for task {serverTaskId}. The script was not dispatched.");
         }
         finally
         {

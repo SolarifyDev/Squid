@@ -124,6 +124,27 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
                 .SetProperty(n => n.LastModifiedDate, DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
     }
 
+    // The task is already terminal. Reconcile interrupted activity without changing completed steps or actions.
+    public async Task TryCloseRunningNodesAsync(int taskId)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await using var db = CreateContext();
+            var endedAt = DateTimeOffset.UtcNow;
+            await db.Set<ActivityLog>()
+                .Where(node => node.ServerTaskId == taskId && node.Status == DeploymentActivityLogNodeStatus.Running)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(node => node.Status, DeploymentActivityLogNodeStatus.Failed)
+                    .SetProperty(node => node.EndedAt, endedAt)
+                    .SetProperty(node => node.LastModifiedDate, endedAt), timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to close the activity log for terminal task {TaskId}", taskId);
+        }
+    }
+
     public Task AddLogAsync(int taskId, long sequenceNumber, ServerTaskLogCategory category, string message, string source, long? activityNodeId = null, DateTimeOffset? occurredAt = null, CancellationToken ct = default)
     {
         var log = new ServerTaskLog

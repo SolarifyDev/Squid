@@ -588,11 +588,7 @@ public class RunbookService(
         Persistence.Entities.Deployments.Environment environment,
         List<Machine> machines)
     {
-        var actions = process.StepSnapshots
-            .Where(step => !step.IsDisabled)
-            .SelectMany(step => step.ActionSnapshots.Where(action => !action.IsDisabled)
-                .Select(action => (Step: step, Action: action)))
-            .ToList();
+        var actions = RunbookTargetEligibility.GetEnabledActions(process).ToList();
 
         return actions.Count > 0 && actions.All(pair => RunbookTargetEligibility
             .FindTargets(machines, environment.SpaceId, environment.Id, pair.Step, pair.Action)
