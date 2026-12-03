@@ -701,6 +701,8 @@ release_base_url() {
 # none is published the download is accepted with a warning.
 # Exits: 0 done; 2 download failed; 3 bad archive; 7 checksum mismatch; 9 swap failed AND restore failed;
 # 10 nothing changed; 11 swap failed and the previous install was restored. The old install is untouched on 2/3/7/10.
+cleanup_work() { rm -rf "$work"; }
+
 verb_flat_install_release() {
     [ "$#" -eq 2 ] || usage
     require_caller
@@ -718,7 +720,7 @@ verb_flat_install_release() {
     install -d -o 0 -g 0 -m 0700 "$WORK_ROOT"
     owned_by_root "$WORK_ROOT" || die 66 "work root is not root-owned"
     work=$(mktemp -d "$WORK_ROOT/release.XXXXXX") || die 10 "cannot create a work dir"
-    trap 'rm -rf "$work"' EXIT
+    trap cleanup_work EXIT
     echo "upgrade-priv: downloading $url" >&2
     curl -fsSL --connect-timeout 15 --max-time 300 --retry 3 --retry-delay 5 -o "$work/archive.tar.gz" "$url" || die 2 "download failed: $url (the existing install is untouched; for a mirror put its base URL in $ETC_DIR/download-base-url)"
     expected=$(curl -fsSL --max-time 10 "$url.sha256" 2>/dev/null | awk '{print $1}' | tr -d '[:space:]' || true)
