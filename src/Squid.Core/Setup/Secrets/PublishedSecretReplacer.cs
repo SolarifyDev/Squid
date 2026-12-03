@@ -1,3 +1,4 @@
+using Squid.Core.Services.Security;
 using Squid.Core.Settings.PublishedSecrets;
 
 namespace Squid.Core.Setup.Secrets;
@@ -13,14 +14,15 @@ public static class PublishedSecretReplacer
     public static IReadOnlyDictionary<string, string> Resolve(IConfiguration configuration, string connectionString, bool isDevelopment)
     {
         var replacements = new Dictionary<string, string>();
+        var protector = ServerSecretProtection.TryCreate(configuration);
 
         foreach (var secret in KnownPublishedSecrets.All)
-            AddReplacement(replacements, secret, configuration[secret.SettingPath], connectionString, isDevelopment);
+            AddReplacement(replacements, secret, configuration[secret.SettingPath], connectionString, isDevelopment, protector);
 
         return replacements;
     }
 
-    private static void AddReplacement(Dictionary<string, string> replacements, PublishedSecret secret, string configured, string connectionString, bool isDevelopment)
+    private static void AddReplacement(Dictionary<string, string> replacements, PublishedSecret secret, string configured, string connectionString, bool isDevelopment, IAtRestSecretProtector protector)
     {
         if (!secret.NeedsReplacement(configured)) return;
 
@@ -30,7 +32,7 @@ public static class PublishedSecretReplacer
             return;
         }
 
-        replacements[secret.SettingPath] = ServerSecretStore.GetOrCreate(connectionString, secret.SettingPath, () => RandomSecret.Base64(secret.GeneratedBytes));
+        replacements[secret.SettingPath] = ServerSecretStore.GetOrCreate(connectionString, secret.SettingPath, () => RandomSecret.Base64(secret.GeneratedBytes), protector);
 
         WarnReplaced(secret, configured);
     }
