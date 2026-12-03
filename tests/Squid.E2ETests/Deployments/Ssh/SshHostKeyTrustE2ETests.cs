@@ -28,7 +28,8 @@ namespace Squid.E2ETests.Deployments.Ssh;
 /// Soft-skips when Docker is unavailable, like its siblings. Runs in the e2e-k8s-pipeline workflow (Category=E2E).
 /// </summary>
 [Trait("Category", "E2E")]
-public class SshHostKeyTrustE2ETests : IClassFixture<SshDeployPackageE2EFixture>
+[Collection(SshDeployPackageE2ECollection.Name)]
+public class SshHostKeyTrustE2ETests
 {
     private readonly SshDeployPackageE2EFixture _fixture;
 
