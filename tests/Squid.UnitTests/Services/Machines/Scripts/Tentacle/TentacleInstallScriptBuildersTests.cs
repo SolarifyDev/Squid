@@ -118,6 +118,20 @@ public class TentacleInstallScriptBuildersTests
     // LinuxBinaryScriptBuilder
     // ========================================================================
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Binary_Step1_PointsTheInstallerAtThisServer_SoItCanChooseTheHelperSudoersLayout(bool listening)
+    {
+        // install-tentacle.sh asks {server}/api/setup/status for the privilege-helper-upgrade capability and writes the
+        // root-escalation-free sudoers layout only when the server advertises it. Without --server it falls back to the
+        // legacy layout, so the generated command must name the same server the register step uses.
+        var script = new LinuxBinaryScriptBuilder().Build(listening ? ListeningContext() : PollingContext());
+
+        script.Content.Split('\n').ShouldContain("curl -fsSL https://raw.githubusercontent.com/SolarifyDev/Squid/main/deploy/scripts/install-tentacle.sh | sudo bash -s -- --server \"https://squid:7078\"");
+        System.Text.RegularExpressions.Regex.Matches(script.Content, "--server \"https://squid:7078\"").Count.ShouldBe(2, "the installer and the register step name the same server");
+    }
+
     [Fact]
     public void Binary_Listening_IncludesServerCertAndListeningArgs()
     {

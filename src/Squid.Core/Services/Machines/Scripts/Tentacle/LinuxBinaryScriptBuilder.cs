@@ -15,7 +15,8 @@ public sealed class LinuxBinaryScriptBuilder : TentacleInstallScriptBuilderBase
         var lines = new List<string>
         {
             "# Step 1: Install Tentacle",
-            "curl -fsSL https://raw.githubusercontent.com/SolarifyDev/Squid/main/deploy/scripts/install-tentacle.sh | sudo bash",
+            // --server lets the installer ask this server whether it can drive the root-escalation-free sudoers layout.
+            $"curl -fsSL https://raw.githubusercontent.com/SolarifyDev/Squid/main/deploy/scripts/install-tentacle.sh | sudo bash -s -- --server \"{command.ServerUrl}\"",
             "",
             "# Step 2: Register with server"
         };
