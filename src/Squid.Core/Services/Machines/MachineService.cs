@@ -432,6 +432,7 @@ public class MachineService : IMachineService
         e.Host = c.Host ?? e.Host;
         e.Port = c.Port ?? e.Port;
         e.Fingerprint = c.Fingerprint ?? e.Fingerprint;
+        if (c.Fingerprint != null) e.LearnedFingerprint = null;   // the operator touched the fingerprint: what was learned is forgotten and re-learned
         e.RemoteWorkingDirectory = c.RemoteWorkingDirectory ?? e.RemoteWorkingDirectory;
         e.ProxyType = c.ProxyType ?? e.ProxyType;
         e.ProxyHost = c.ProxyHost ?? e.ProxyHost;
