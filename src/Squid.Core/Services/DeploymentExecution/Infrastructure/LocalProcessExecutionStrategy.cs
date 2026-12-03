@@ -1,4 +1,5 @@
 using System.Text;
+using Squid.Core.Services.Common;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.Files;
@@ -152,9 +153,12 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
         }
     }
 
+    // Scripts run as another account and must enter their own work directory, so the root they pass through is traversable (x) but cannot be listed or written by them.
+    private const UnixFileMode ScriptWorkRoot = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+
     private static string CreateWorkDirectory()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "squid-exec", Guid.NewGuid().ToString("N"));
+        var dir = Path.Combine(ServerPrivateDirectory.Resolve("squid-exec", ScriptWorkRoot), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         return dir;
     }
