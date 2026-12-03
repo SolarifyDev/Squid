@@ -6,6 +6,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.Machines;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Account;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Enums;
@@ -258,7 +259,8 @@ public class IntegrationKubernetesApiTargetEdit : TestBase
         var endpoint = EndpointOf(await LoadAsync(id));
         endpoint.ClusterUrl.ShouldBe("https://kube2.example:6443");
         endpoint.Proxy.Port.ShouldBe("8080");
-        endpoint.Proxy.Password.ShouldBe("proxy-secret-42");
+        endpoint.Proxy.Password.ShouldNotBe("proxy-secret-42", "the proxy password is stored encrypted at rest");
+        (await Run<IAtRestSecretProtector, string>(p => p.UnprotectAsync(endpoint.Proxy.Password, EndpointSecretFields.KdfScope))).ShouldBe("proxy-secret-42", "a blank password on edit keeps the stored one");
 
         var modified = await Run<IRepository, Event>(r => r.QueryNoTracking<Event>(e => e.MachineId == id && e.Category == EventCategory.DocumentModified).OrderByDescending(e => e.Id).FirstAsync());
         var changes = JsonSerializer.Deserialize<DocumentEventReferences>(modified.ReferencesJson).Changes;

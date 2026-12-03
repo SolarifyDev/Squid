@@ -103,6 +103,169 @@ public class PublishedSecretReplacerIntegrationTests : TestBase
         Resolve(Configured(null), await ConnectionAsync(), isDevelopment: true)[SettingPath].ShouldNotBeNullOrWhiteSpace();
     }
 
+    // ── at rest: with a usable master key the stored row is the envelope ───
+
+    private const string Envelope = "SQUID_ENCRYPTED_V2:";
+
+    private static string MasterKey(byte seed) => Convert.ToBase64String(Enumerable.Range(0, 32).Select(i => (byte)(i + seed)).ToArray());
+
+    private static IConfiguration WithMasterKey(string masterKey, string jwt = KnownPublishedSecrets.PublishedJwtSymmetricKey) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { [SettingPath] = jwt, ["Security:VariableEncryption:MasterKey"] = masterKey }).Build();
+
+    private Task<string> StoredAsync() => ScalarAsync($"SELECT value FROM server_secret WHERE name = '{SettingPath}'");
+
+    private static string Open(string stored, string masterKey) => ServerSecretProtection.TryCreate(WithMasterKey(masterKey)).Unprotect(stored, ServerSecretStore.KdfScope);
+
+    [Fact]
+    public async Task WithAMasterKey_TheNewKeyIsStoredAsTheEnvelope_AndNeverAsPlaintext()
+    {
+        var key = Resolve(WithMasterKey(MasterKey(1)), await ConnectionAsync(), false)[SettingPath];
+
+        var stored = await StoredAsync();
+
+        stored.ShouldStartWith(Envelope);
+        stored.ShouldNotContain(key);
+        Open(stored, MasterKey(1)).ShouldBe(key);
+        key.ShouldNotStartWith(Envelope);
+    }
+
+    [Fact]
+    public async Task WithAMasterKey_ARestartKeepsTheSameKey_AndTheSameRow()
+    {
+        var connection = await ConnectionAsync();
+
+        var first = Resolve(WithMasterKey(MasterKey(1)), connection, false)[SettingPath];
+        var storedFirst = await StoredAsync();
+        var afterRestart = Resolve(WithMasterKey(MasterKey(1)), connection, false)[SettingPath];
+
+        afterRestart.ShouldBe(first);
+        (await StoredAsync()).ShouldBe(storedFirst);
+    }
+
+    [Fact]
+    public async Task LegacyPlaintextRow_IsStillRead_AndSealedInPlaceWithTheSameValue()
+    {
+        await ExecuteAsync($"INSERT INTO server_secret (name, value) VALUES ('{SettingPath}', 'legacy-plaintext-jwt-key')");
+
+        var key = Resolve(WithMasterKey(MasterKey(1)), await ConnectionAsync(), false)[SettingPath];
+
+        key.ShouldBe("legacy-plaintext-jwt-key", customMessage: "sessions signed with the stored key must stay valid");
+        (await StoredAsync()).ShouldStartWith(Envelope);
+        Open(await StoredAsync(), MasterKey(1)).ShouldBe("legacy-plaintext-jwt-key");
+    }
+
+    [Fact]
+    public async Task LegacyPlaintextRow_WithoutAMasterKey_IsLeftExactlyAsItWas()
+    {
+        await ExecuteAsync($"INSERT INTO server_secret (name, value) VALUES ('{SettingPath}', 'legacy-plaintext-jwt-key')");
+
+        Resolve(Published(), await ConnectionAsync(), false)[SettingPath].ShouldBe("legacy-plaintext-jwt-key");
+        (await StoredAsync()).ShouldBe("legacy-plaintext-jwt-key");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("not-base64!!")]
+    [InlineData("AAAA")]
+    [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")]
+    public async Task AnUnusableMasterKey_KeepsTheKeyPlaintext_AndStartupDoesNotThrow(string masterKey)
+    {
+        var key = Resolve(WithMasterKey(masterKey), await ConnectionAsync(), false)[SettingPath];
+
+        (await StoredAsync()).ShouldBe(key);
+    }
+
+    [Fact]
+    public async Task ReplicasRacingOnAFreshTable_WithAMasterKey_ConvergeOnOneProtectedKey()
+    {
+        var connection = await ConnectionAsync();
+
+        var keys = await Task.WhenAll(Enumerable.Range(0, 24).Select(_ => Task.Run(() => Resolve(WithMasterKey(MasterKey(1)), connection, false)[SettingPath])));
+
+        keys.Distinct().Count().ShouldBe(1);
+        (await ScalarAsync("SELECT count(*) FROM server_secret")).ShouldBe("1");
+        Open(await StoredAsync(), MasterKey(1)).ShouldBe(keys[0]);
+    }
+
+    [Fact]
+    public async Task ReplicasRacingOnALegacyPlaintextRow_AllGetTheStoredKey_AndOneEnvelopeWins()
+    {
+        await ExecuteAsync($"INSERT INTO server_secret (name, value) VALUES ('{SettingPath}', 'legacy-plaintext-jwt-key')");
+        var connection = await ConnectionAsync();
+
+        var keys = await Task.WhenAll(Enumerable.Range(0, 24).Select(_ => Task.Run(() => Resolve(WithMasterKey(MasterKey(1)), connection, false)[SettingPath])));
+
+        keys.ShouldAllBe(k => k == "legacy-plaintext-jwt-key");
+        Open(await StoredAsync(), MasterKey(1)).ShouldBe("legacy-plaintext-jwt-key");
+    }
+
+    [Fact]
+    public async Task WithAMasterKey_TheNewKeyIsNeverWrittenAsPlaintext_NotEvenForAMoment()
+    {
+        await ExecuteAsync("CREATE TABLE insert_audit (value text); CREATE FUNCTION audit_insert() RETURNS trigger AS $$ BEGIN INSERT INTO insert_audit VALUES (NEW.value); RETURN NEW; END $$ LANGUAGE plpgsql; CREATE TRIGGER audit AFTER INSERT OR UPDATE ON server_secret FOR EACH ROW EXECUTE FUNCTION audit_insert()");
+
+        Resolve(WithMasterKey(MasterKey(1)), await ConnectionAsync(), false);
+
+        (await ScalarAsync("SELECT count(*) FROM insert_audit")).ShouldBe("1");
+        (await ScalarAsync("SELECT count(*) FROM insert_audit WHERE value NOT LIKE 'SQUID_ENCRYPTED_V2:%'")).ShouldBe("0");
+    }
+
+    [Fact]
+    public async Task SealingALegacyRow_NeverOverwritesAnEnvelopeAnotherReplicaWroteFirst()
+    {
+        await ExecuteAsync($"INSERT INTO server_secret (name, value) VALUES ('{SettingPath}', 'legacy-plaintext-jwt-key')");
+        var real = ServerSecretProtection.TryCreate(WithMasterKey(MasterKey(1)));
+        var otherReplicasEnvelope = real.Protect("legacy-plaintext-jwt-key", ServerSecretStore.KdfScope);
+        var protector = new ProtectorThatLetsAnotherReplicaWinTheSeal(real, () => ExecuteAsync($"UPDATE server_secret SET value = '{otherReplicasEnvelope}'").GetAwaiter().GetResult());
+
+        var key = ServerSecretStore.GetOrCreate(await ConnectionAsync(), SettingPath, () => "unused-proposal", protector);
+
+        key.ShouldBe("legacy-plaintext-jwt-key");
+        (await StoredAsync()).ShouldBe(otherReplicasEnvelope, customMessage: "the swap must only replace the plaintext it read");
+    }
+
+    private sealed class ProtectorThatLetsAnotherReplicaWinTheSeal(Squid.Core.Services.Security.IAtRestSecretProtector inner, Action otherReplicaSeals) : Squid.Core.Services.Security.IAtRestSecretProtector
+    {
+        private int _calls;
+
+        // Call 1 seals the proposal for the insert; call 2 is the seal of the plaintext row just read.
+        public string Protect(string value, int kdfScope)
+        {
+            if (++_calls == 2) otherReplicaSeals();
+
+            return inner.Protect(value, kdfScope);
+        }
+
+        public Task<string> UnprotectAsync(string value, int kdfScope) => inner.UnprotectAsync(value, kdfScope);
+
+        public string Unprotect(string value, int kdfScope) => inner.Unprotect(value, kdfScope);
+    }
+
+    [Fact]
+    public async Task AChangedMasterKey_ReplacesTheUnreadableRow_InsteadOfFailingStartup()
+    {
+        var connection = await ConnectionAsync();
+        var oldKey = Resolve(WithMasterKey(MasterKey(1)), connection, false)[SettingPath];
+
+        var newKey = Resolve(WithMasterKey(MasterKey(9)), connection, false)[SettingPath];
+
+        newKey.ShouldNotBe(oldKey);
+        Open(await StoredAsync(), MasterKey(9)).ShouldBe(newKey);
+        Resolve(WithMasterKey(MasterKey(9)), connection, false)[SettingPath].ShouldBe(newKey);
+    }
+
+    [Fact]
+    public async Task ARemovedMasterKey_ReplacesTheEnvelope_InsteadOfFailingStartup()
+    {
+        var connection = await ConnectionAsync();
+        Resolve(WithMasterKey(MasterKey(1)), connection, false);
+
+        var key = Resolve(Published(), connection, false)[SettingPath];
+
+        key.ShouldNotStartWith(Envelope);
+        (await StoredAsync()).ShouldBe(key);
+    }
+
     private static IReadOnlyDictionary<string, string> Resolve(IConfiguration configuration, string connectionString, bool isDevelopment) => PublishedSecretReplacer.Resolve(configuration, connectionString, isDevelopment);
 
     private static IConfiguration Published() => Configured(KnownPublishedSecrets.PublishedJwtSymmetricKey);

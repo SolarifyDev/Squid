@@ -353,7 +353,7 @@ public class MachineService : IMachineService
     {
         machine.Endpoint = style switch
         {
-            CommunicationStyle.KubernetesApi => MergeKubernetesApi(machine.Endpoint, c),
+            CommunicationStyle.KubernetesApi => MergeKubernetesApi(machine.Endpoint, c, _protector),
             CommunicationStyle.KubernetesAgent => MergeKubernetesAgent(machine.Endpoint, c),
             CommunicationStyle.OpenClaw => MergeOpenClaw(machine.Endpoint, c),
             CommunicationStyle.Ssh => MergeSsh(machine.Endpoint, c),
@@ -363,7 +363,7 @@ public class MachineService : IMachineService
         };
     }
 
-    internal static string MergeKubernetesApi(string json, UpdateMachineCommand c)
+    internal static string MergeKubernetesApi(string json, UpdateMachineCommand c, Security.IAtRestSecretProtector protector = null)
     {
         var e = Deserialise<KubernetesApiEndpointDto>(json);
         e.ClusterUrl = c.ClusterUrl ?? e.ClusterUrl;
@@ -376,6 +376,10 @@ public class MachineService : IMachineService
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
 
         Security.EndpointSecretFields.RestoreMasked(e, Deserialise<KubernetesApiEndpointDto>(json));
+
+        // Idempotent: a plaintext from the command (or a legacy plaintext row) is encrypted, a stored envelope passes through.
+        // A connection test applies a draft without a protector and never persists it.
+        if (protector != null) Security.EndpointSecretFields.Protect(e, protector);
 
         return JsonSerializer.Serialize(e);
     }
@@ -446,7 +450,7 @@ public class MachineService : IMachineService
         // Encrypt the merged proxy password at rest. Protect is idempotent: a plaintext from the command
         // is encrypted; an unchanged value carried from the existing (already-encrypted) endpoint passes
         // through untouched. Without a protector (tests), the value is stored as-is.
-        if (_protector != null) e.ProxyPassword = _protector.Protect(e.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope);
+        if (_protector != null) Security.EndpointSecretFields.Protect(e, _protector);
 
         return JsonSerializer.Serialize(e);
     }
