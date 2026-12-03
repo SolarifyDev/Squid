@@ -31,7 +31,6 @@ public sealed class ScriptTombstoneStore
     public const int DefaultMaxEntries = 10_000;
     public static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(5);
 
-    private static readonly Regex TicketIdWhitelist = new("^[a-zA-Z0-9_-]{1,64}$", RegexOptions.Compiled);
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly string _directory;
@@ -62,7 +61,7 @@ public sealed class ScriptTombstoneStore
     /// </summary>
     public bool TryWrite(ScriptTombstone tombstone)
     {
-        if (!TicketIdWhitelist.IsMatch(tombstone.TicketId)) return false;
+        if (!TicketIdValidator.IsValid(tombstone.TicketId)) return false;
 
         try
         {
@@ -82,7 +81,7 @@ public sealed class ScriptTombstoneStore
 
     public ScriptTombstone? TryRead(string ticketId)
     {
-        if (!TicketIdWhitelist.IsMatch(ticketId)) return null;
+        if (!TicketIdValidator.IsValid(ticketId)) return null;
 
         var path = PathFor(ticketId);
 

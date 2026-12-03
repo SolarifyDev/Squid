@@ -163,7 +163,7 @@ public class ScriptRecoveryService
     {
         var ctx = new ScriptPodContext(state.TicketId, state.PodName, workDir, state.EosMarkerToken);
         ctx.LastLogTimestamp = state.LastLogTimestamp;
-        ctx.SensitiveValues = SensitiveVariableDecryptor.ExtractSensitiveValues(workDir);
+        ctx.SensitiveValues = service.RecoverSensitiveValues(workDir, state.TicketId, state.PodName);
 
         var mutexHandle = TryReacquireMutex(state, mutex);
 
