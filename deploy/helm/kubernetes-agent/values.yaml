@@ -32,7 +32,9 @@ tentacle:
   # the workspace PVC, ServiceAccount and image-pull secrets are namespace-scoped), so by default it gets a
   # Role in the release namespace plus a ClusterRole limited to reading that one namespace object.
   # Set clusterWide: true to restore the previous behaviour (cluster-wide create/get/list/update/delete on
-  # pods, secrets and configmaps); nothing in this release needs it.
+  # pods, secrets and configmaps). REQUIRED when running a Tentacle image older than March 2026 (before
+  # commit 9ef99322, which created script pods in the deployment's target namespace): those agents create
+  # pods and secrets outside the release namespace and are Forbidden without it. Current images do not need it.
   rbac:
     clusterWide: false
 
@@ -68,16 +70,18 @@ scriptPod:
   # Image used by the ephemeral pod the K8s tentacle creates to execute deploy
   # scripts (kubectl apply / helm upgrade / bash). NOT the application image.
   #
-  # Pinned to an immutable digest (multi-arch index, kubectl 1.37.3 at the time of pinning) so a registry
-  # compromise or tag repoint cannot swap the image; ScriptPodImageValidator accepts it silently in every
-  # mode, including strict. Docker Hub keeps only a rolling "latest" for bitnami/kubectl (versioned tags
-  # moved to the unmaintained bitnamilegacy org), so the tag is kept next to the digest for readability only:
-  # the kubelet pulls by digest. Bump the digest deliberately, never by editing the tag.
+  # Default stays the tag-only bitnami/kubectl:latest so installs keep working with no change: Docker Hub
+  # keeps only a rolling "latest" for this repo, and a digest of it can stop being served. ScriptPodImageValidator
+  # runs in Warn mode by default and logs a warning at every pod creation for a tag-only image.
   #
-  # Override with your own image: image: myregistry/kubectl@sha256:<64-hex>  (a tag-only value still works
-  # but logs a Warn at every pod creation; SQUID_SCRIPT_POD_IMAGE_ENFORCEMENT=strict refuses it).
-  # See: src/Squid.Tentacle/Kubernetes/ScriptPodImageValidator.cs
-  image: bitnami/kubectl:latest@sha256:2e3118eead7cc4090a4a682f39b6532e8788955b3560e24694255d5bf6760e07
+  # RECOMMENDED for production: pin your own digest (ideally one mirrored into a registry you control):
+  #   image: myregistry.example.com/kubectl@sha256:<64-hex>
+  # Find the digest of an image you have pulled with
+  #   docker inspect --format='{{index .RepoDigests 0}}' bitnami/kubectl:latest
+  # or without pulling:  crane digest bitnami/kubectl:latest   (or: docker buildx imagetools inspect <image>)
+  # A pinned image passes the validator silently in every mode; SQUID_SCRIPT_POD_IMAGE_ENFORCEMENT=strict
+  # then refuses any tag-only image. See: src/Squid.Tentacle/Kubernetes/ScriptPodImageValidator.cs
+  image: bitnami/kubectl:latest
   serviceAccount: ""
   # false (default): script pods mount the shared workspace volume at /squid/work, so the files the
   # Tentacle staged for a ticket are there with no copy. Trade-off: every script pod can read every other

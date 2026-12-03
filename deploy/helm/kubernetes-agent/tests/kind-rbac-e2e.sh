@@ -68,12 +68,12 @@ kubectl --as="$TENTACLE_SA" create secret generic probe-secret -n "$NS" --from-l
 kubectl --as="$TENTACLE_SA" delete secret probe-secret -n "$NS" >/dev/null || fail "tentacle could not delete a secret in its own namespace"
 if kubectl --as="$TENTACLE_SA" create secret generic probe-secret -n team-a --from-literal=k=v 2>/dev/null; then fail "tentacle created a secret in another namespace"; fi
 
-step "script pods keep the default cluster-wide grant (deployments can create anything), with the pinned image"
+step "script pods keep the default cluster-wide grant (deployments can create anything), with the default image"
 can yes "$SCRIPT_SA" '*' '*' --all-namespaces
 IMAGE="$(helm template "$REL" "$CHART" -n "$NS" | grep -o '"ScriptPodImage": "[^"]*"' | head -1 | cut -d'"' -f4)"
-[[ "$IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || fail "default script pod image is not digest-pinned: $IMAGE"
+[ "$IMAGE" = "bitnami/kubectl:latest" ] || fail "default script pod image changed: $IMAGE"
 kubectl run script-probe -n "$NS" --image="$IMAGE" --restart=Never --overrides="{\"spec\":{\"serviceAccountName\":\"$REL-kubernetes-agent-script\"}}" -- get namespaces -o name >/dev/null
-kubectl wait pod/script-probe -n "$NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=240s || { kubectl describe pod script-probe -n "$NS"; fail "pinned script pod image did not run kubectl as the script ServiceAccount"; }
+kubectl wait pod/script-probe -n "$NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=240s || { kubectl describe pod script-probe -n "$NS"; fail "default script pod image did not run kubectl as the script ServiceAccount"; }
 kubectl logs script-probe -n "$NS" | grep -q "namespace/kube-system" || fail "script pod could not list namespaces cluster-wide"
 kubectl delete pod script-probe -n "$NS" >/dev/null
 

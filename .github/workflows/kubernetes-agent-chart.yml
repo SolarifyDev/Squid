@@ -2,7 +2,7 @@ name: Kubernetes Agent Helm Chart
 
 # Render tests for every documented value combination (incl. both script-pod RBAC modes and an upgrade from
 # the previous chart), then the chart installed, upgraded and exercised on Kind: the Tentacle's narrowed RBAC,
-# the legacy cluster-wide toggle, namespaced script-pod roles and the pinned script-pod image are asked of a
+# the legacy cluster-wide toggle, namespaced script-pod roles and the default script-pod image are asked of a
 # real API server. No other workflow installs this chart (K8s Pipeline E2E drives Squid deployments against
 # Kind, not the agent chart), so a change to its RBAC is only proven here.
 on:

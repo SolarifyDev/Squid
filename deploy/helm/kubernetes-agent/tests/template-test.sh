@@ -98,10 +98,16 @@ doc_lacks Role r-kubernetes-agent-script "healthz"
 doc_absent ClusterRole r-kubernetes-agent-script
 
 # ── Images ───────────────────────────────────────────────────────────────────
-case_ "default script pod image is pinned to a sha256 digest (accepted by ScriptPodImageValidator in every mode)"
-grep -qE '"ScriptPodImage": "[^"@]+(:[^"@]+)?@sha256:[0-9a-f]{64}"' <<< "$OUT" || fail "script pod image not digest-pinned in the config"
-grep -qE 'Kubernetes__ScriptPodImage' <<< "$OUT" || fail "deployment must set Kubernetes__ScriptPodImage"
-lacks 'bitnami/kubectl:latest"'
+case_ "default script pod image is exactly today's tag-only bitnami/kubectl:latest (no digest that Docker Hub could stop serving)"
+has '"ScriptPodImage": "bitnami/kubectl:latest",'
+has 'value: "bitnami/kubectl:latest"'
+lacks "@sha256:"
+
+PINNED="registry.example.com/kubectl@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+case_ "a digest-pinned override renders in both the config and the pod env (the validator accepts it silently)" --set scriptPod.image="$PINNED"
+has "\"ScriptPodImage\": \"$PINNED\","
+has "value: \"$PINNED\""
+lacks "bitnami/kubectl"
 
 case_ "explicit script pod image override still wins (tag-only keeps working, warns at runtime)" --set scriptPod.image=registry.example.com/kubectl:1.30
 has 'value: "registry.example.com/kubectl:1.30"'
