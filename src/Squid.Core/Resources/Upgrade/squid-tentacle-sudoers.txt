@@ -11,6 +11,12 @@
 # (which rejects any wildcard inside a command argument). A helper rule is a
 # bare path - both treat it as "any arguments"; the helper does the check.
 #
+# COMPATIBILITY: this layout needs a Squid server released after 1.9.12 (the one
+# whose upgrade script calls the upgrade-priv helper). An OLDER server asks for
+# 'sudo systemd-run ...', which is deliberately not granted here: its upgrade
+# fails at the scope hand-off with 'systemd-run --scope failed to launch'. Upgrade
+# the Squid server first; nothing on this host needs to change.
+#
 # IMPORTANT: sudo matches command paths by string equality, NOT symlink
 # resolution, so the usrmerge-ambiguous system tools are listed under both
 # /bin and /usr/bin.

@@ -10,7 +10,7 @@ namespace Squid.UnitTests.Services.Machines.Upgrade;
 /// </summary>
 internal static class PrivHelperSandbox
 {
-    public sealed record Paths(string Stubs, string Snapshots, string Log, string BinDir, string Dropins, string Tmp, string Opt);
+    public sealed record Paths(string Stubs, string Snapshots, string Log, string BinDir, string Dropins, string Tmp, string Opt, string Work, string Etc, string ProxyEnv);
 
     public static string Transform(string text, Paths p)
     {
@@ -21,10 +21,14 @@ internal static class PrivHelperSandbox
         text = Rewrite(text, "DROPIN_ROOT=/etc/systemd/system\n", $"DROPIN_ROOT={p.Dropins}\n");
         text = Rewrite(text, "TMP_ROOT=/tmp\n", $"TMP_ROOT={p.Tmp}\n");
         text = Rewrite(text, "OPT_ROOT=/opt\n", $"OPT_ROOT={p.Opt}\n");
+        text = Rewrite(text, "WORK_ROOT=/var/lib/squid-tentacle-work\n", $"WORK_ROOT={p.Work}\n");
+        text = Rewrite(text, "ETC_DIR=/etc/squid-tentacle\n", $"ETC_DIR={p.Etc}\n");
+        text = Rewrite(text, "PROXY_ENV_FILE=/etc/environment\n", $"PROXY_ENV_FILE={p.ProxyEnv}\n");
 
         // The test user is not root: "owned by root" means "owned by me" here, and install cannot chown to root.
         text = Rewrite(text, "owned_by_root() { [ -n \"$(find \"$1\" -maxdepth 0 -user 0 2>/dev/null)\" ]; }", "owned_by_root() { [ -n \"$(find \"$1\" -maxdepth 0 -user \"$(id -u)\" 2>/dev/null)\" ]; }");
         text = Rewrite(text, "install -d -o 0 -g 0 -m 0755", "install -d -m 0755");
+        text = Rewrite(text, "install -d -o 0 -g 0 -m 0700", "install -d -m 0700");
 
         return text;
     }

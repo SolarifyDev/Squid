@@ -13,12 +13,12 @@
 #   upgrade-priv service daemon-reload
 #   upgrade-priv graceful-dropin UNIT
 #   upgrade-priv prepare-log
-#   upgrade-priv flat-swap DIR EXTRACT | flat-restore DIR | flat-discard DIR | link-bin DIR
+#   upgrade-priv flat-begin DIR | flat-install-release DIR VERSION | flat-restore DIR | flat-discard DIR | link-bin DIR
 #   upgrade-priv snapshot-apt VERSION | rollback-apt VERSION | snapshot-discard
 #   upgrade-priv rollback-pkg dnf|yum VERSION-RELEASE
 #
 # Exit codes: 64 usage, 65 rejected argument, 66 caller not permitted,
-# 9/10/11 flat-swap outcomes (see flat-swap).
+# 2/3/7/9/10/11 flat install outcomes (see flat-begin / flat-install-release).
 set -eu
 SAFE_PATH=/usr/sbin:/usr/bin:/sbin:/bin
 PATH=$SAFE_PATH
@@ -31,6 +31,10 @@ BIN_LINK=/usr/local/bin/squid-tentacle
 DROPIN_ROOT=/etc/systemd/system
 TMP_ROOT=/tmp
 OPT_ROOT=/opt
+WORK_ROOT=/var/lib/squid-tentacle-work
+ETC_DIR=/etc/squid-tentacle
+PROXY_ENV_FILE=/etc/environment
+DEFAULT_RELEASE_BASE=https://github.com/SolarifyDev/Squid/releases/download
 
 die() { code=$1; shift; echo "upgrade-priv: $*" >&2; exit "$code"; }
 usage() { die 64 "usage: see the header of this helper"; }
@@ -77,15 +81,14 @@ valid_install_path() {
 plain_dir_owned_by_caller() { [ -d "$1" ] && [ ! -L "$1" ] && owned_by_caller "$1"; }
 is_tentacle_tree() { plain_dir_owned_by_caller "$1" && [ -f "$1/Squid.Tentacle" ] && [ ! -L "$1/Squid.Tentacle" ]; }
 
+# A tree root already owns (a package-managed install) is as trustworthy as one the caller owns for the
+# purposes of moving it aside or putting it back: the caller gains nothing it did not already have.
+owned_by_caller_or_root() { owned_by_caller "$1" || owned_by_root "$1"; }
+is_trusted_tree() { [ -d "$1" ] && [ ! -L "$1" ] && owned_by_caller_or_root "$1" && [ -f "$1/Squid.Tentacle" ] && [ ! -L "$1/Squid.Tentacle" ]; }
+
 need_install_dir() {
     valid_install_path "$1" || die 65 "rejected install dir"
     is_tentacle_tree "$1" || die 66 "install dir is not a Tentacle install owned by the caller"
-}
-
-need_extract_dir() {
-    case "$1" in "$TMP_ROOT"/squid-tentacle-upgrade-*/extract) ;; *) die 65 "rejected extract dir" ;; esac
-    case "${1#"$TMP_ROOT"/squid-tentacle-upgrade-}" in */*/*|*..*|*[!A-Za-z0-9/]*) die 65 "rejected extract dir" ;; esac
-    is_tentacle_tree "$1" || die 66 "extract dir is not a Tentacle tree owned by the caller"
 }
 
 verb_scope_run() {
@@ -148,21 +151,98 @@ verb_prepare_log() {
     chmod 0644 "$LOG_FILE"
 }
 
-# flat-swap DIR EXTRACT: move DIR aside to DIR.bak and put EXTRACT at DIR.
-# Exits: 0 done; 10 backup failed (nothing changed); 11 install failed and
-# the previous install was restored; 9 install failed AND restore failed.
-verb_flat_swap() {
-    [ "$#" -eq 2 ] || usage
+# flat-begin DIR: for an install dir the CALLER owns (the standard layout). Only the part that needs the
+# root-owned parent (/opt) happens here: DIR moves aside to DIR.bak and an empty caller-owned DIR takes its
+# place; the caller then fills it with its own extract. No caller-supplied path (so no dependence on the
+# caller's TMPDIR) and no caller bytes ever land in a root-owned dir.
+# Exits: 0 done; 10 nothing changed; 9 could not even put the old install back.
+verb_flat_begin() {
+    [ "$#" -eq 1 ] || usage
     require_caller
     need_install_dir "$1"
-    need_extract_dir "$2"
     bak=$1.bak
     if [ -e "$bak" ] || [ -L "$bak" ]; then
-        is_tentacle_tree "$bak" || die 66 "stale backup is not a Tentacle tree owned by the caller"
+        is_trusted_tree "$bak" || die 66 "stale backup is not a Tentacle tree owned by the caller or root"
         rm -rf "$bak"
     fi
     mv "$1" "$bak" || exit 10
-    if mv "$2" "$1"; then exit 0; fi
+    if mkdir "$1" && chown "$CALLER_UID:$CALLER_GID" "$1" && chmod 0755 "$1"; then exit 0; fi
+    rm -rf "$1"
+    mv "$bak" "$1" || exit 9
+    exit 10
+}
+
+proxy_from_system() {
+    [ -f "$PROXY_ENV_FILE" ] || return 0
+    while IFS='=' read -r key value; do
+        case "$key" in http_proxy|https_proxy|HTTP_PROXY|HTTPS_PROXY|no_proxy|NO_PROXY|all_proxy|ALL_PROXY) ;; *) continue ;; esac
+        value=${value#\"}; value=${value%\"}; value=${value#\'}; value=${value%\'}
+        case "$value" in ''|*[!A-Za-z0-9._:/@,%-]*) continue ;; esac
+        export "$key=$value"
+    done < "$PROXY_ENV_FILE"
+}
+
+release_base_url() {
+    base=$DEFAULT_RELEASE_BASE
+    if [ -f "$ETC_DIR/download-base-url" ] && [ ! -L "$ETC_DIR/download-base-url" ] && owned_by_root "$ETC_DIR/download-base-url"; then
+        line=$(head -n 1 "$ETC_DIR/download-base-url")
+        case "$line" in https://*|http://*) ;; *) die 65 "rejected download-base-url" ;; esac
+        case "$line" in *[!A-Za-z0-9._:/-]*) die 65 "rejected download-base-url" ;; esac
+        base=${line%/}
+    fi
+    printf '%s\n' "$base"
+}
+
+# flat-install-release DIR VERSION: for a ROOT-owned install dir (apt/rpm-managed host falling back to a
+# tarball upgrade). Root itself downloads the exact release tarball for the validated VERSION from the same
+# release URL the upgrade script uses (a root-owned /etc/squid-tentacle/download-base-url replaces the base
+# for mirrors; proxy variables come from /etc/environment), verifies the published .sha256 companion,
+# extracts into a root-owned work dir and swaps. The service user supplies a version string, never bytes.
+# Checksum policy is exactly the script's today: a published companion that parses MUST match (exit 7); when
+# none is published the download is accepted with a warning.
+# Exits: 0 done; 2 download failed; 3 bad archive; 7 checksum mismatch; 9 swap failed AND restore failed;
+# 10 nothing changed; 11 swap failed and the previous install was restored. The old install is untouched on 2/3/7/10.
+verb_flat_install_release() {
+    [ "$#" -eq 2 ] || usage
+    require_caller
+    valid_install_path "$1" || die 65 "rejected install dir"
+    valid_version "$2" || die 65 "rejected version"
+    [ -d "$1" ] && [ ! -L "$1" ] && owned_by_root "$1" && [ -f "$1/Squid.Tentacle" ] || die 66 "install dir is not a root-owned Tentacle install (use flat-begin)"
+    case "$(uname -m)" in
+        x86_64) rid=linux-x64 ;;
+        aarch64|arm64) rid=linux-arm64 ;;
+        *) die 2 "unsupported architecture" ;;
+    esac
+    proxy_from_system
+    url="$(release_base_url)/$2/squid-tentacle-$2-$rid.tar.gz"
+    [ ! -L "$WORK_ROOT" ] || die 66 "work root is a symlink"
+    install -d -o 0 -g 0 -m 0700 "$WORK_ROOT"
+    owned_by_root "$WORK_ROOT" || die 66 "work root is not root-owned"
+    work=$(mktemp -d "$WORK_ROOT/release.XXXXXX") || die 10 "cannot create a work dir"
+    trap 'rm -rf "$work"' EXIT
+    echo "upgrade-priv: downloading $url" >&2
+    curl -fsSL --connect-timeout 15 --max-time 300 --retry 3 --retry-delay 5 -o "$work/archive.tar.gz" "$url" || die 2 "download failed: $url (the existing install is untouched; for a mirror put its base URL in $ETC_DIR/download-base-url)"
+    expected=$(curl -fsSL --max-time 10 "$url.sha256" 2>/dev/null | awk '{print $1}' | tr -d '[:space:]' || true)
+    case "$expected" in *[!0-9a-fA-F]*) expected='' ;; esac
+    [ "${#expected}" -eq 64 ] || expected=''
+    if [ -n "$expected" ]; then
+        actual=$(sha256sum "$work/archive.tar.gz" | awk '{print $1}')
+        [ "$(printf '%s' "$actual" | tr 'A-F' 'a-f')" = "$(printf '%s' "$expected" | tr 'A-F' 'a-f')" ] || die 7 "SHA256 mismatch (expected $expected, got $actual); the existing install is untouched"
+    else
+        echo "upgrade-priv: warning: no valid $url.sha256 published; accepting the download unverified (same as the tarball upgrade)" >&2
+    fi
+    mkdir "$work/extract"
+    tar xzf "$work/archive.tar.gz" -C "$work/extract" --no-same-owner || die 3 "cannot extract the archive; the existing install is untouched"
+    [ -f "$work/extract/Squid.Tentacle" ] && [ ! -L "$work/extract/Squid.Tentacle" ] || die 3 "archive has no Squid.Tentacle; the existing install is untouched"
+    chmod 0755 "$work/extract/Squid.Tentacle"
+    ln -sf Squid.Tentacle "$work/extract/squid-tentacle"
+    bak=$1.bak
+    if [ -e "$bak" ] || [ -L "$bak" ]; then
+        is_trusted_tree "$bak" || die 66 "stale backup is not a Tentacle tree owned by the caller or root"
+        rm -rf "$bak"
+    fi
+    mv "$1" "$bak" || exit 10
+    if mv "$work/extract" "$1"; then exit 0; fi
     mv "$bak" "$1" || exit 9
     exit 11
 }
@@ -171,9 +251,9 @@ verb_flat_restore() {
     [ "$#" -eq 1 ] || usage
     require_caller
     valid_install_path "$1" || die 65 "rejected install dir"
-    is_tentacle_tree "$1.bak" || die 66 "no restorable backup owned by the caller"
+    is_trusted_tree "$1.bak" || die 66 "no restorable backup owned by the caller or root"
     if [ -e "$1" ] || [ -L "$1" ]; then
-        plain_dir_owned_by_caller "$1" || die 66 "install dir is not owned by the caller"
+        [ -d "$1" ] && [ ! -L "$1" ] && owned_by_caller_or_root "$1" || die 66 "install dir is not owned by the caller or root"
         rm -rf "$1"
     fi
     mv "$1.bak" "$1"
@@ -183,14 +263,15 @@ verb_flat_discard() {
     [ "$#" -eq 1 ] || usage
     require_caller
     valid_install_path "$1" || die 65 "rejected install dir"
-    is_tentacle_tree "$1.bak" || die 66 "no discardable backup owned by the caller"
+    is_trusted_tree "$1.bak" || die 66 "no discardable backup owned by the caller or root"
     rm -rf "$1.bak"
 }
 
 verb_link_bin() {
     [ "$#" -eq 1 ] || usage
     require_caller
-    need_install_dir "$1"
+    valid_install_path "$1" || die 65 "rejected install dir"
+    is_trusted_tree "$1" || die 66 "install dir is not a Tentacle install owned by the caller or root"
     [ -e "$1/squid-tentacle" ] || die 66 "install dir has no squid-tentacle entry"
     if [ -e "$BIN_LINK" ] && [ ! -L "$BIN_LINK" ]; then die 66 "$BIN_LINK is not a symlink; leaving it alone"; fi
     ln -sf "$1/squid-tentacle" "$BIN_LINK"
@@ -269,7 +350,8 @@ case "$VERB" in
     service) verb_service "$@" ;;
     graceful-dropin) verb_graceful_dropin "$@" ;;
     prepare-log) verb_prepare_log "$@" ;;
-    flat-swap) verb_flat_swap "$@" ;;
+    flat-begin) verb_flat_begin "$@" ;;
+    flat-install-release) verb_flat_install_release "$@" ;;
     flat-restore) verb_flat_restore "$@" ;;
     flat-discard) verb_flat_discard "$@" ;;
     link-bin) verb_link_bin "$@" ;;

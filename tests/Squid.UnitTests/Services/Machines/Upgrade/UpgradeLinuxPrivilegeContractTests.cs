@@ -49,7 +49,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
 
         File.WriteAllText(_calls, "");
         File.WriteAllText(_denied, "");
-        File.WriteAllText(_helper, PrivHelperSandbox.Transform(PrivilegeLayoutFiles.UpgradePrivResource, new PrivHelperSandbox.Paths(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt)));
+        File.WriteAllText(_helper, PrivHelperSandbox.Transform(PrivilegeLayoutFiles.UpgradePrivResource, SandboxPaths()));
         File.SetUnixFileMode(_helper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         File.WriteAllText(_sudoersFile, InstalledSudoers());
         WriteStubs();
@@ -192,6 +192,111 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         }
     }
 
+    // ── Root-owned flat install (apt-installed host falling back to a tarball) and a foreign TMPDIR ──────────────────
+
+    private void ServeRelease(string version, bool corruptChecksum = false, bool publishChecksum = true, bool publishTarball = true)
+    {
+        var src = Path.Combine(_root, "served-src");
+        Directory.CreateDirectory(src);
+        Exe(Path.Combine(src, "Squid.Tentacle"), version);
+
+        var tgz = Path.Combine(_root, "served.tgz");
+
+        if (!publishTarball) return;
+
+        using (var tar = Process.Start(new ProcessStartInfo("tar", $"czf \"{tgz}\" -C \"{src}\" .") { UseShellExecute = false })!) tar.WaitForExit();
+
+        if (!publishChecksum) return;
+
+        var hash = corruptChecksum ? new string('0', 64) : Run("shasum", $"-a 256 \"{tgz}\"").Split(' ')[0];
+        File.WriteAllText(Path.Combine(_root, "served.sha256"), hash + "  served.tgz\n");
+    }
+
+    [Fact]
+    public void RootOwnedFlatInstall_IsUpgradedByRootDownloadingTheReleaseItself()
+    {
+        SetHealth("ok");
+        NewFlatInstall(Old);
+        ServeRelease(Target);
+
+        var r = RunPhaseB("tarball", extract: NewExtract("SERVICE-USER-CONTROLLED"), rootOwnedInstall: true);
+
+        r.ExitCode.ShouldBe(0, r.Output);
+        NoDenied();
+        File.ReadAllText(Path.Combine(_installDir, "Squid.Tentacle")).ShouldContain(Target);
+        File.ReadAllText(Path.Combine(_installDir, "Squid.Tentacle")).ShouldNotContain("SERVICE-USER-CONTROLLED", Case.Sensitive, "root must never install the service user's extract into a root-owned dir");
+        File.ReadAllText(Path.Combine(_root, "curl.log")).ShouldContain($"/{Target}/squid-tentacle-{Target}-", Case.Sensitive);
+        Directory.Exists(_installDir + ".bak").ShouldBeFalse("flat-discard removed the root-owned backup after success");
+        Status().ShouldContain("\"status\": \"SUCCESS\"");
+    }
+
+    [Fact]
+    public void RootOwnedFlatInstall_ChecksumMismatch_IsRejected_AndTheOldInstallKeepsRunning()
+    {
+        SetHealth("ok");
+        NewFlatInstall(Old);
+        ServeRelease(Target, corruptChecksum: true);
+
+        var r = RunPhaseB("tarball", extract: NewExtract(Target), rootOwnedInstall: true);
+
+        r.ExitCode.ShouldBe(7, r.Output);
+        NoDenied();
+        File.ReadAllText(Path.Combine(_installDir, "Squid.Tentacle")).ShouldContain(Old);
+        Status().ShouldContain("\"status\": \"FAILED\"");
+        Status().ShouldContain("SHA256 mismatch");
+        Calls().ShouldNotContain("systemctl restart", Case.Sensitive, "a rejected download must never reach the service restart");
+    }
+
+    [Fact]
+    public void RootOwnedFlatInstall_DownloadFailure_LeavesTheOldInstallRunning_AndReportsClearly()
+    {
+        SetHealth("ok");
+        NewFlatInstall(Old);
+
+        var r = RunPhaseB("tarball", extract: NewExtract(Target), rootOwnedInstall: true);
+
+        r.ExitCode.ShouldBe(2, r.Output);
+        NoDenied();
+        File.ReadAllText(Path.Combine(_installDir, "Squid.Tentacle")).ShouldContain(Old);
+        Directory.Exists(_installDir + ".bak").ShouldBeFalse();
+        Status().ShouldContain("Download failed");
+        Status().ShouldContain("download-base-url", Case.Sensitive);
+        Calls().ShouldNotContain("systemctl restart", Case.Sensitive);
+    }
+
+    [Fact]
+    public void FlatInstall_WorksWhenTheCallersTmpdirIsNotSlashTmp()
+    {
+        SetHealth("ok");
+        NewFlatInstall(Old);
+        var elsewhere = Mk("somewhere-else");
+        var extract = Path.Combine(elsewhere, "squid-tentacle-upgrade-ZzZ999", "extract");
+        Directory.CreateDirectory(extract);
+        Exe(Path.Combine(extract, "Squid.Tentacle"), Target);
+
+        var r = RunPhaseB("tarball", extract: extract, tmpdir: elsewhere);
+
+        r.ExitCode.ShouldBe(0, r.Output);
+        NoDenied();
+        File.ReadAllText(Path.Combine(_installDir, "Squid.Tentacle")).ShouldContain(Target);
+        Status().ShouldContain("\"status\": \"SUCCESS\"");
+    }
+
+    [Fact]
+    public void RootOwnedFlatInstall_UnhealthyAfterRestart_RollsBackToTheRootOwnedBackup()
+    {
+        SetHealth("flat-old-only");
+        NewFlatInstall(Old);
+        ServeRelease(Target);
+
+        var r = RunPhaseB("tarball", extract: NewExtract(Target), rootOwnedInstall: true);
+
+        r.ExitCode.ShouldNotBe(0, r.Output);
+        NoDenied();
+        File.ReadAllText(Path.Combine(_installDir, "Squid.Tentacle")).ShouldContain(Old);
+        Status().ShouldContain("\"status\": \"ROLLED_BACK\"");
+    }
+
     // ── The vulnerability, reproduced and closed with the same sudo matcher ─────────────────────────────
 
     /// <summary>
@@ -264,7 +369,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         // 3) The NEXT upgrade of the same host takes the helper branch under the NEW sudoers, with no legacy rule left to lean on.
         //    (The refresh wrote the production helper text, whose /tmp, /opt, ... constants point outside the sandbox: re-apply the
         //    path-only test transform to the file the refresh produced.)
-        File.WriteAllText(_helper, PrivHelperSandbox.Transform(File.ReadAllText(_helper), new PrivHelperSandbox.Paths(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt)));
+        File.WriteAllText(_helper, PrivHelperSandbox.Transform(File.ReadAllText(_helper), SandboxPaths()));
         File.WriteAllText(_calls, "");
         File.Delete(_statusFile);
 
@@ -320,7 +425,8 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         var callPattern = $@"(?:run_priv|\$UPGRADE_PRIV_HELPER""|{System.Text.RegularExpressions.Regex.Escape(LinuxUpgradePrivHelper.FilePath)}"") ([a-z]+(?:-[a-z]+)*)";
         var verbs = System.Text.RegularExpressions.Regex.Matches(script + apt, callPattern).Select(m => m.Groups[1].Value).Distinct().ToList();
 
-        verbs.ShouldContain("flat-swap");
+        verbs.ShouldContain("flat-begin");
+        verbs.ShouldContain("flat-install-release");
         verbs.ShouldContain("snapshot-apt");
         verbs.ShouldContain("scope-run");
 
@@ -342,9 +448,9 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
 
     // ── Harness ─────────────────────────────────────────────────────────────
 
-    private (int ExitCode, string Output) RunPhaseB(string method, bool versioned = false, string extract = "", string oldVerTarget = "", string snapshot = "")
+    private (int ExitCode, string Output) RunPhaseB(string method, bool versioned = false, string extract = "", string oldVerTarget = "", string snapshot = "", bool rootOwnedInstall = false, string tmpdir = null)
     {
-        var script = RenderForTest();
+        var script = RenderForTest(rootOwnedInstall);
         var path = Path.Combine(_root, "scoped.sh");
         File.WriteAllText(path, script);
 
@@ -363,6 +469,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         psi.Environment["OLD_VERSION_APT"] = Old;
         psi.Environment["OLD_VERSION_RPM"] = $"{Old}-1";
         psi.Environment["STUB_DEB_VERSION"] = Old;
+        if (tmpdir != null) psi.Environment["TMPDIR"] = tmpdir;
 
         using var p = Process.Start(psi)!;
         var stdout = p.StandardOutput.ReadToEndAsync();
@@ -377,9 +484,15 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         return (p.ExitCode, stdout.Result + stderr.Result);
     }
 
-    private string RenderForTest()
+    private PrivHelperSandbox.Paths SandboxPaths() => new(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt, Path.Combine(_root, "work"), Path.Combine(_root, "etc"), Path.Combine(_root, "environment"));
+
+    /// <param name="rootOwnedInstall">The test user cannot create a root-owned dir, so the script's "is the install dir ours?" test
+    /// is forced to false to take the root-owned branch; the helper side is unchanged production text.</param>
+    private string RenderForTest(bool rootOwnedInstall = false)
     {
         var script = LinuxTentacleUpgradeStrategy.BuildScript(Target);
+
+        if (rootOwnedInstall) script = Once(script, "if [ -O \"$INSTALL_DIR\" ]; then\n    run_priv flat-begin", "if false; then\n    run_priv flat-begin");
 
         script = Once(script, "INSTALL_DIR=\"/opt/squid-tentacle\"", $"INSTALL_DIR=\"{_installDir}\"");
         script = Once(script, "STATUS_DIR=\"/var/lib/squid-tentacle\"", $"STATUS_DIR=\"{_state}\"");
@@ -497,7 +610,18 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
             """);
 
         // curl: the healthz probe. Mode decided per scenario by SetHealth().
+        // Also stands in for the release host: the root helper's tarball + .sha256 downloads are served from files.
         Stub("curl", $$"""
+            url=""; out=""; prev=""
+            for a in "$@"; do
+              case "$prev" in -o) out="$a" ;; esac
+              case "$a" in http*) url="$a" ;; esac
+              prev="$a"
+            done
+            case "$url" in
+              *squid-tentacle-*.sha256) echo "$url" >> "{{_root}}/curl.log"; [ -f "{{_root}}/served.sha256" ] && cat "{{_root}}/served.sha256" || exit 22; exit 0 ;;
+              *squid-tentacle-*.tar.gz) echo "$url" >> "{{_root}}/curl.log"; [ -f "{{_root}}/served.tgz" ] && cp "{{_root}}/served.tgz" "$out" || exit 22; exit 0 ;;
+            esac
             mode=$(cat "{{_root}}/health-mode")
             case "$mode" in
               ok) exit 0 ;;

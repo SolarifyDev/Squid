@@ -125,7 +125,7 @@ public sealed class SudoersCompatibilityE2ETests
         // upgrade-priv under real sudo.
         R("priv_ping").ShouldBe("0", Diag("sudo must grant upgrade-priv (bare path)"));
 
-        foreach (var probe in new[] { "priv_bad_unit", "priv_bad_action", "priv_bad_verb", "priv_scope_bad_path", "priv_scope_traversal", "priv_flat_outside", "priv_snapshot_evil", "priv_rollback_evil" })
+        foreach (var probe in new[] { "priv_bad_unit", "priv_bad_action", "priv_bad_verb", "priv_scope_bad_path", "priv_scope_traversal", "priv_flat_outside", "priv_release_outside", "priv_release_evil", "priv_snapshot_evil", "priv_rollback_evil" })
         {
             R(probe).ShouldBeOneOf(["64", "65", "66"], Diag($"upgrade-priv must refuse '{probe}'"));
             R($"{probe}_ran").ShouldBe("0", Diag($"'{probe}' must never reach systemctl/systemd-run/apt/dpkg"));

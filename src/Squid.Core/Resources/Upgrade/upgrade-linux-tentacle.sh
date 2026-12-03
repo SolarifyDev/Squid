@@ -787,16 +787,40 @@ if [ "$IS_VERSIONED" = "1" ]; then
     fi
   fi
 elif [ "$INSTALL_METHOD" = "tarball" ] && [ "$PHASE_B_AS_ROOT" != "1" ]; then
-  # Least-privilege host: only the part that needs the root-owned parent (/opt) goes through the helper
-  # (move the install dir aside, move the extract into place; the helper only touches a Tentacle tree
-  # owned by us). Everything else happens as the service user on the now service-owned tree.
+  # Least-privilege host: only the part that needs the root-owned parent (/opt) goes through the helper, and
+  # root never installs bytes the service user controls into a root-owned dir.
+  #   service-owned install dir (install-tentacle.sh layout): flat-begin moves it aside and leaves an empty
+  #     service-owned dir that we fill from our own extract (nothing path-dependent: any TMPDIR works).
+  #   root-owned install dir (apt/rpm-managed host falling back to a tarball): flat-install-release has ROOT
+  #     download + verify + extract the release for this exact version itself.
   chmod +x "$EXTRACT/Squid.Tentacle"
   [ -f "$EXTRACT/squid-calamari" ] && chmod +x "$EXTRACT/squid-calamari"
 
-  if run_priv flat-swap "$INSTALL_DIR" "$EXTRACT"; then SWAP_RC=0; else SWAP_RC=$?; fi
+  SWAP_RC=0
+  if [ -O "$INSTALL_DIR" ]; then
+    run_priv flat-begin "$INSTALL_DIR" || SWAP_RC=$?
+    if [ "$SWAP_RC" = "0" ] && ! cp -a "$EXTRACT"/. "$INSTALL_DIR"/; then
+      run_priv flat-restore "$INSTALL_DIR" || true
+      SWAP_RC=11
+    fi
+  else
+    run_priv flat-install-release "$INSTALL_DIR" "$TARGET_VERSION" || SWAP_RC=$?
+  fi
 
   case "$SWAP_RC" in
     0) ;;
+    2)
+      echo "::error:: Root could not download the release tarball for $TARGET_VERSION (see the upgrade-priv message above). The current install is untouched."
+      write_status "FAILED" "Download failed (root-owned install dir: the upgrade helper downloads the release itself; for a mirror put its base URL in /etc/squid-tentacle/download-base-url)"
+      exit 2 ;;
+    3)
+      echo "::error:: The downloaded archive is not a valid Tentacle release. The current install is untouched."
+      write_status "FAILED" "Missing binary after extraction"
+      exit 3 ;;
+    7)
+      echo "::error:: SHA256 mismatch on the release tarball downloaded by the upgrade helper. The current install is untouched."
+      write_status "FAILED" "SHA256 mismatch"
+      exit 7 ;;
     9)
       echo "::error:: CRITICAL: install move failed AND emergency restore ALSO failed — agent binaryless"
       write_status "ROLLBACK_CRITICAL_FAILED" "Install move failed AND emergency restore failed — agent is binaryless"
@@ -811,7 +835,9 @@ elif [ "$INSTALL_METHOD" = "tarball" ] && [ "$PHASE_B_AS_ROOT" != "1" ]; then
       exit 10 ;;
   esac
 
-  ln -sf "$INSTALL_DIR/Squid.Tentacle" "$INSTALL_DIR/squid-tentacle"
+  if [ -O "$INSTALL_DIR" ]; then
+    ln -sf "$INSTALL_DIR/Squid.Tentacle" "$INSTALL_DIR/squid-tentacle"
+  fi
   run_priv link-bin "$INSTALL_DIR" 2>/dev/null || true
 elif [ "$INSTALL_METHOD" = "tarball" ]; then
   if [ -d "$BAK_DIR" ]; then sudo rm -rf "$BAK_DIR"; fi

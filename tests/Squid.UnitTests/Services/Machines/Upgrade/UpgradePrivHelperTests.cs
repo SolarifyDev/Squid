@@ -195,18 +195,17 @@ public sealed class UpgradePrivHelperTests : IDisposable
         Calls().ShouldBe("");
     }
 
-    // ── flat install swap (/opt is root-owned, so this is the only part that needs root) ───────────────
+    // ── flat install (/opt is root-owned, so only the parent-dir part needs root) ────────────────────────
 
     [Fact]
-    public void FlatSwap_MovesTheInstallAsideAndTheExtractIntoPlace_ThenRestoreAndDiscardWork()
+    public void FlatBegin_MovesTheInstallAside_LeavesAnEmptyCallerOwnedDir_ThenRestoreAndDiscardWork()
     {
         if (IsRoot) return;
 
         var dir = NewInstall("squid-tentacle", "old");
-        var extract = NewExtract("new");
 
-        Helper("flat-swap", dir, extract).ExitCode.ShouldBe(0);
-        File.ReadAllText(Path.Combine(dir, "Squid.Tentacle")).ShouldBe("new");
+        Helper("flat-begin", dir).ExitCode.ShouldBe(0);
+        Directory.GetFileSystemEntries(dir).ShouldBeEmpty("the caller fills it with ITS OWN extract; root never copies caller bytes");
         File.ReadAllText(Path.Combine(dir + ".bak", "Squid.Tentacle")).ShouldBe("old");
 
         Helper("flat-restore", dir).ExitCode.ShouldBe(0);
@@ -232,21 +231,21 @@ public sealed class UpgradePrivHelperTests : IDisposable
     [InlineData("relative/path")]
     [InlineData("/etc")]
     [InlineData("/usr/lib/systemd")]
-    public void FlatSwap_RejectsDirectoriesOutsideOneOptComponent(string dirArg)
+    public void FlatVerbs_RejectDirectoriesOutsideOneOptComponent(string dirArg)
     {
         if (IsRoot) return;
 
-        var extract = NewExtract("new");
         var dir = dirArg.Replace("OPT", _opt, StringComparison.Ordinal);
 
-        Helper("flat-swap", dir, extract).ExitCode.ShouldBeOneOf(65, 66);
+        Helper("flat-begin", dir).ExitCode.ShouldBeOneOf(65, 66);
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBeOneOf(65, 66);
         Helper("flat-restore", dir).ExitCode.ShouldBeOneOf(65, 66);
         Helper("flat-discard", dir).ExitCode.ShouldBeOneOf(65, 66);
-        Directory.Exists(extract).ShouldBeTrue("a rejected swap must not move the extract");
+        Calls().ShouldBe("", "a rejected dir must never reach curl");
     }
 
     [Fact]
-    public void FlatSwap_RefusesADirThatIsNotATentacleInstall_ASymlink_OrAForeignExtract()
+    public void FlatBegin_RefusesADirThatIsNotATentacleInstall_OrASymlink_AndExtraArguments()
     {
         if (IsRoot) return;
 
@@ -254,37 +253,215 @@ public sealed class UpgradePrivHelperTests : IDisposable
         Directory.CreateDirectory(other);
         File.WriteAllText(Path.Combine(other, "data"), "precious");
 
-        var extract = NewExtract("new");
-
-        Helper("flat-swap", other, extract).ExitCode.ShouldBe(66, "no Squid.Tentacle marker: not ours to replace");
+        Helper("flat-begin", other).ExitCode.ShouldBe(66, "no Squid.Tentacle marker: not ours to replace");
         File.ReadAllText(Path.Combine(other, "data")).ShouldBe("precious");
 
         var real = NewInstall("real-install", "x");
         var link = Path.Combine(_opt, "link-install");
         Directory.CreateSymbolicLink(link, real);
-        Helper("flat-swap", link, extract).ExitCode.ShouldBe(66, "a symlinked install dir would redirect root's mv");
-
-        Helper("flat-swap", real, "/etc").ExitCode.ShouldBe(65);
-        Helper("flat-swap", real, _tmp + "/squid-tentacle-upgrade-abc/extract/../../..").ExitCode.ShouldBe(65);
-        Helper("flat-swap", real, _tmp + "/squid-tentacle-upgrade-abc/other").ExitCode.ShouldBe(65);
-        Helper("flat-swap", real, _tmp + "/not-upgrade/extract").ExitCode.ShouldBe(65);
+        Helper("flat-begin", link).ExitCode.ShouldBe(66, "a symlinked install dir would redirect root's mv");
+        Helper("flat-begin", real, "/tmp/extract").ExitCode.ShouldBe(64, "the helper takes no caller path any more");
         File.ReadAllText(Path.Combine(real, "Squid.Tentacle")).ShouldBe("x");
     }
 
     [Fact]
-    public void FlatSwap_DoesNotDeleteAStaleBackupThatIsNotATentacleTree()
+    public void FlatBegin_DoesNotDeleteAStaleBackupThatIsNotATentacleTree()
     {
         if (IsRoot) return;
 
         var dir = NewInstall("squid-tentacle", "old");
         Directory.CreateDirectory(dir + ".bak");
         File.WriteAllText(Path.Combine(dir + ".bak", "precious"), "keep");
-        var extract = NewExtract("new");
 
-        Helper("flat-swap", dir, extract).ExitCode.ShouldBe(66);
+        Helper("flat-begin", dir).ExitCode.ShouldBe(66);
 
         File.ReadAllText(Path.Combine(dir + ".bak", "precious")).ShouldBe("keep");
         File.ReadAllText(Path.Combine(dir, "Squid.Tentacle")).ShouldBe("old");
+    }
+
+    // ── flat-install-release: ROOT downloads the release itself for a root-owned install dir ────────────
+
+    private static string ExpectedRid => Run("uname", "-m").Trim() is "x86_64" ? "linux-x64" : "linux-arm64";
+
+    private string ServeRelease(string marker, bool withChecksum = true, bool corruptChecksum = false, bool withMarkerFile = true)
+    {
+        var src = Path.Combine(_root, "served-src");
+        Directory.CreateDirectory(src);
+        if (withMarkerFile) File.WriteAllText(Path.Combine(src, "Squid.Tentacle"), marker); else File.WriteAllText(Path.Combine(src, "other"), marker);
+
+        var tgz = Path.Combine(_root, "served.tgz");
+        Run("tar", $"czf {tgz} -C {src} .");
+        File.WriteAllText(Path.Combine(_root, "served.sha256"), "");
+        if (!withChecksum) File.Delete(Path.Combine(_root, "served.sha256"));
+        else File.WriteAllText(Path.Combine(_root, "served.sha256"), (corruptChecksum ? new string('0', 64) : Run("shasum", $"-a 256 {tgz}").Split(' ')[0]) + "  served.tgz\n");
+
+        return tgz;
+    }
+
+    private void StubCurl(string body = null) => WriteStub("curl", body ?? $$"""
+        echo "curl $* proxy=${https_proxy:-} tmpdir=${TMPDIR:-}" >> '{{_calls}}'
+        url=""; out=""; prev=""
+        for a in "$@"; do
+          case "$prev" in -o) out="$a" ;; esac
+          case "$a" in http*) url="$a" ;; esac
+          prev="$a"
+        done
+        case "$url" in
+          *.sha256) [ -f '{{_root}}/served.sha256' ] && cat '{{_root}}/served.sha256' || exit 22 ;;
+          *) [ -f '{{_root}}/served.tgz' ] && cp '{{_root}}/served.tgz' "$out" || exit 22 ;;
+        esac
+        """);
+
+    [Fact]
+    public void FlatInstallRelease_RootDownloadsTheExactVersion_VerifiesTheChecksum_AndSwaps()
+    {
+        if (IsRoot) return;
+
+        var dir = NewInstall("squid-tentacle", "old");
+        ServeRelease("new-release");
+        StubCurl();
+
+        var r = Helper("flat-install-release", dir, "1.4.2");
+
+        r.ExitCode.ShouldBe(0, r.Stderr);
+        File.ReadAllText(Path.Combine(dir, "Squid.Tentacle")).ShouldBe("new-release");
+        File.ReadAllText(Path.Combine(dir + ".bak", "Squid.Tentacle")).ShouldBe("old", "the previous install stays restorable");
+        new FileInfo(Path.Combine(dir, "squid-tentacle")).LinkTarget.ShouldBe("Squid.Tentacle");
+        Calls().ShouldContain($"https://github.com/SolarifyDev/Squid/releases/download/1.4.2/squid-tentacle-1.4.2-{ExpectedRid}.tar.gz", Case.Sensitive);
+        Calls().ShouldContain(".tar.gz.sha256", Case.Sensitive);
+        Directory.GetDirectories(Path.Combine(_root, "work")).ShouldBeEmpty("the root work dir is cleaned up");
+    }
+
+    [Fact]
+    public void FlatInstallRelease_DoesNotDependOnTheCallersTmpdir()
+    {
+        if (IsRoot) return;
+
+        var dir = NewInstall("squid-tentacle", "old");
+        ServeRelease("new-release");
+        StubCurl();
+
+        var r = HelperEnv(new() { ["TMPDIR"] = "/nonexistent/elsewhere" }, "flat-install-release", dir, "1.4.2");
+
+        r.ExitCode.ShouldBe(0, r.Stderr);
+        File.ReadAllText(Path.Combine(dir, "Squid.Tentacle")).ShouldBe("new-release");
+    }
+
+    [Fact]
+    public void FlatInstallRelease_UsesTheRootOwnedMirrorFile_AndRejectsAMalformedOne()
+    {
+        if (IsRoot) return;
+
+        var dir = NewInstall("squid-tentacle", "old");
+        ServeRelease("new-release");
+        StubCurl();
+        Directory.CreateDirectory(Path.Combine(_root, "etc"));
+        var mirror = Path.Combine(_root, "etc", "download-base-url");
+
+        File.WriteAllText(mirror, "https://mirror.example.internal/squid/\n");
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+        Calls().ShouldContain($"https://mirror.example.internal/squid/1.4.2/squid-tentacle-1.4.2-{ExpectedRid}.tar.gz", Case.Sensitive);
+
+        foreach (var bad in new[] { "file:///etc/passwd", "https://evil.example/x;id", "https://evil.example/ x", "ftp://evil.example/" })
+        {
+            File.WriteAllText(mirror, bad + "\n");
+            Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(65, bad);
+        }
+    }
+
+    [Fact]
+    public void FlatInstallRelease_RejectsAChecksumMismatch_AndLeavesTheInstallUntouched()
+    {
+        if (IsRoot) return;
+
+        var dir = NewInstall("squid-tentacle", "old");
+        ServeRelease("tampered", corruptChecksum: true);
+        StubCurl();
+
+        var r = Helper("flat-install-release", dir, "1.4.2");
+
+        r.ExitCode.ShouldBe(7);
+        r.Stderr.ShouldContain("SHA256 mismatch");
+        File.ReadAllText(Path.Combine(dir, "Squid.Tentacle")).ShouldBe("old");
+        Directory.Exists(dir + ".bak").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void FlatInstallRelease_WithNoPublishedChecksum_AcceptsTheDownloadWithAWarning_LikeTheTarballUpgradeToday()
+    {
+        if (IsRoot) return;
+
+        var dir = NewInstall("squid-tentacle", "old");
+        ServeRelease("new-release", withChecksum: false);
+        StubCurl();
+
+        var r = Helper("flat-install-release", dir, "1.4.2");
+
+        r.ExitCode.ShouldBe(0, r.Stderr);
+        r.Stderr.ShouldContain("no valid");
+        File.ReadAllText(Path.Combine(dir, "Squid.Tentacle")).ShouldBe("new-release");
+    }
+
+    [Fact]
+    public void FlatInstallRelease_DownloadFailure_LeavesTheInstallUntouched_AndSaysWhatToDo()
+    {
+        if (IsRoot) return;
+
+        var dir = NewInstall("squid-tentacle", "old");
+        StubCurl("exit 22");
+
+        var r = Helper("flat-install-release", dir, "1.4.2");
+
+        r.ExitCode.ShouldBe(2);
+        r.Stderr.ShouldContain("download failed");
+        r.Stderr.ShouldContain("download-base-url");
+        File.ReadAllText(Path.Combine(dir, "Squid.Tentacle")).ShouldBe("old");
+        Directory.Exists(dir + ".bak").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void FlatInstallRelease_ArchiveWithoutTheBinary_IsRejected_AndLeavesTheInstallUntouched()
+    {
+        if (IsRoot) return;
+
+        var dir = NewInstall("squid-tentacle", "old");
+        ServeRelease("junk", withMarkerFile: false);
+        StubCurl();
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(3);
+        File.ReadAllText(Path.Combine(dir, "Squid.Tentacle")).ShouldBe("old");
+    }
+
+    [Theory]
+    [InlineData("1.4.2 /tmp/evil")]
+    [InlineData("../../etc")]
+    [InlineData("1.4.2;id")]
+    [InlineData("")]
+    [InlineData("v1")]
+    public void FlatInstallRelease_RejectsHostileVersions_WithoutDownloading(string version)
+    {
+        if (IsRoot) return;
+
+        var dir = NewInstall("squid-tentacle", "old");
+        StubCurl();
+
+        Helper("flat-install-release", dir, version).ExitCode.ShouldBe(65);
+        Calls().ShouldBe("");
+    }
+
+    [Fact]
+    public void FlatInstallRelease_PassesOnlyWellFormedSystemProxySettings()
+    {
+        if (IsRoot) return;
+
+        var dir = NewInstall("squid-tentacle", "old");
+        ServeRelease("new-release");
+        StubCurl();
+        File.WriteAllText(Path.Combine(_root, "environment"), "PATH=/usr/bin\nhttps_proxy=\"http://proxy.corp:3128\"\nhttp_proxy=http://x;id\n");
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+
+        Calls().ShouldContain("proxy=http://proxy.corp:3128", Case.Sensitive);
     }
 
     [Fact]
@@ -492,7 +669,9 @@ public sealed class UpgradePrivHelperTests : IDisposable
 
     private string Mk(string name) => Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
 
-    private string TransformForTest(string text) => PrivHelperSandbox.Transform(text, new PrivHelperSandbox.Paths(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt));
+    private string TransformForTest(string text) => PrivHelperSandbox.Transform(text, SandboxPaths());
+
+    private PrivHelperSandbox.Paths SandboxPaths() => new(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt, Path.Combine(_root, "work"), Path.Combine(_root, "etc"), Path.Combine(_root, "environment"));
 
     private string NewScopedScript()
     {
