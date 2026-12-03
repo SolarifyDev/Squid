@@ -12,7 +12,8 @@ internal static class PrivHelperSandbox
 {
     public sealed record Paths(string Stubs, string Snapshots, string Log, string BinDir, string Dropins, string Tmp, string Opt, string Work, string Etc, string ProxyEnv);
 
-    public static string Transform(string text, Paths p)
+    /// <param name="setpriv">Whether the (test) host has setpriv: decides the helper's privilege-drop mechanism deterministically, whatever the dev/CI machine has installed.</param>
+    public static string Transform(string text, Paths p, bool setpriv = false)
     {
         text = Rewrite(text, "SAFE_PATH=/usr/sbin:/usr/bin:/sbin:/bin\n", $"SAFE_PATH={p.Stubs}:/usr/sbin:/usr/bin:/sbin:/bin:/opt/homebrew/bin\n");
         text = Rewrite(text, "SNAPSHOT_DIR=/var/lib/squid-tentacle-rollback\n", $"SNAPSHOT_DIR={p.Snapshots}\n");
@@ -26,7 +27,8 @@ internal static class PrivHelperSandbox
         text = Rewrite(text, "PROXY_ENV_FILE=/etc/environment\n", $"PROXY_ENV_FILE={p.ProxyEnv}\n");
 
         // The test user is not root: "owned by root" means "owned by me" here, and install cannot chown to root.
-        text = Rewrite(text, "owned_by_root() { [ -n \"$(find \"$1\" -maxdepth 0 -user 0 2>/dev/null)\" ]; }", "owned_by_root() { [ -n \"$(find \"$1\" -maxdepth 0 -user \"$(id -u)\" 2>/dev/null)\" ]; }");
+        text = Rewrite(text, "owned_by_root() { [ \"$(owner_uid \"$1\")\" = 0 ]; }", "owned_by_root() { [ \"$(owner_uid \"$1\")\" = \"$(id -u)\" ]; }");
+        text = Rewrite(text, "have_setpriv() { command -v setpriv >/dev/null 2>&1; }", setpriv ? "have_setpriv() { return 0; }" : "have_setpriv() { return 1; }");
         text = Rewrite(text, "install -d -o 0 -g 0 -m 0755", "install -d -m 0755");
         text = Rewrite(text, "install -d -o 0 -g 0 -m 0700", "install -d -m 0700");
 

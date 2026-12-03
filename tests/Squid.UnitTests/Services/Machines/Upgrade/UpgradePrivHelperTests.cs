@@ -147,6 +147,57 @@ public sealed class UpgradePrivHelperTests : IDisposable
         Calls().ShouldBe($"systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 --uid={_uid} --gid={_gid} /bin/bash {script}");
     }
 
+    /// <summary>
+    /// RHEL 8 / Rocky 8 (systemd 239, sudo 1.9.5) must be able to upgrade on the helper layout. The privilege drop therefore
+    /// does not depend on how much of <c>systemd-run --scope --uid/--gid</c> an old systemd supports: where setpriv exists
+    /// (util-linux 2.24+, every supported distro) the scope's command is <c>setpriv --reuid --regid --init-groups</c>.
+    /// </summary>
+    [Fact]
+    public void ScopeRun_WithSetpriv_DropsToTheCallerInsideTheScope_NeverToRoot()
+    {
+        if (IsRoot) return;
+
+        File.WriteAllText(_helper, PrivHelperSandbox.Transform(PrivilegeLayoutFiles.UpgradePrivResource, SandboxPaths(), setpriv: true));
+        var script = NewScopedScript();
+
+        Helper("scope-run", "squid-upgrade-1.9.9-4242", script).ExitCode.ShouldBe(0);
+
+        Calls().ShouldBe($"systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 setpriv --reuid={_uid} --regid={_gid} --init-groups /bin/bash {script}");
+        Calls().ShouldNotContain("--reuid=0", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ScopeRun_WhenTheScriptIsNotTheCallers_NamesTheActualOwner_AndRunsNothing()
+    {
+        if (IsRoot) return;
+
+        var script = NewScopedScript();
+        var r = HelperSudo("1234", "5678", "scope-run", "squid-upgrade-1.9.9-4242", script);
+
+        r.ExitCode.ShouldBe(66);
+        r.Stderr.ShouldContain($"owned by uid '{_uid}', not the caller (1234)");
+        Calls().ShouldBe("");
+    }
+
+    [Fact]
+    public void ScopeRun_MissingScript_SaysSo()
+    {
+        if (IsRoot) return;
+
+        var r = Helper("scope-run", "squid-upgrade-1.9.9-4242", Path.Combine(_tmp, "squid-upgrade-scoped-1-2.sh"));
+
+        r.ExitCode.ShouldBe(66);
+        r.Stderr.ShouldContain("does not exist or is not a regular file");
+    }
+
+    [Fact]
+    public void HelperText_OwnershipDoesNotDependOnFindUserParsing()
+    {
+        // Ownership comes from `ls -ldn`: the helper ran into findutils differences between distro releases (RHEL 8 ships 4.6).
+        PrivilegeLayoutFiles.UpgradePrivResource.ShouldNotContain("-user ");
+        PrivilegeLayoutFiles.UpgradePrivResource.ShouldContain("ls -ldn");
+    }
+
     [Fact]
     public void ScopeRun_UidComesFromSudo_NotFromTheCallersArguments()
     {

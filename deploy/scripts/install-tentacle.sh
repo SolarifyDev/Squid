@@ -586,8 +586,19 @@ require_caller() {
     [ "$CALLER_UID" != 0 ] || die 66 "refusing to act for root"
 }
 
-owned_by_caller() { [ -n "$(find "$1" -maxdepth 0 -user "$CALLER_UID" 2>/dev/null)" ]; }
-owned_by_root() { [ -n "$(find "$1" -maxdepth 0 -user 0 2>/dev/null)" ]; }
+# Numeric owner of a path, from ls (portable: no dependency on find, whose user matching differs between
+# findutils releases). Empty when the path does not exist.
+owner_uid() {
+    set -- $(ls -ldn -- "$1" 2>/dev/null)
+    printf '%s' "${3:-}"
+}
+
+owned_by_caller() { [ "$(owner_uid "$1")" = "$CALLER_UID" ]; }
+owned_by_root() { [ "$(owner_uid "$1")" = 0 ]; }
+
+# setpriv (util-linux 2.24+: every supported distro including RHEL 8 / systemd 239) drops to the caller
+# itself, so the scope does not depend on how old systemd's `systemd-run --scope --uid` support is.
+have_setpriv() { command -v setpriv >/dev/null 2>&1; }
 
 # Version = the full package version (rpm: VERSION-RELEASE): starts with a
 # digit, only [A-Za-z0-9._+~-], so it can never be a second package, a path
@@ -637,9 +648,15 @@ verb_scope_run() {
     [ "${#1}" -le 96 ] || die 65 "rejected unit name"
     case "$2" in "$TMP_ROOT"/squid-upgrade-scoped-*.sh) ;; *) die 65 "rejected script path" ;; esac
     case "${2#"$TMP_ROOT"/squid-upgrade-scoped-}" in */*|*[!0-9.a-z-]*) die 65 "rejected script path" ;; esac
-    [ -f "$2" ] && [ ! -L "$2" ] && owned_by_caller "$2" || die 66 "script is not a regular file owned by the caller"
+    [ -f "$2" ] || die 66 "script does not exist or is not a regular file: $2"
+    [ ! -L "$2" ] || die 66 "script is a symlink: $2"
+    owned_by_caller "$2" || die 66 "script is owned by uid '$(owner_uid "$2")', not the caller ($CALLER_UID): $2"
     # The scope runs AS THE CALLER: this verb only detaches the caller's own
-    # script from the tentacle cgroup, it never runs anything as root.
+    # script from the tentacle cgroup, it never runs anything as root. If the
+    # privilege drop fails the command fails: nothing falls back to root.
+    if have_setpriv; then
+        exec systemd-run --scope --collect --quiet "--unit=$1" setpriv "--reuid=$CALLER_UID" "--regid=$CALLER_GID" --init-groups /bin/bash "$2"
+    fi
     exec systemd-run --scope --collect --quiet "--unit=$1" "--uid=$CALLER_UID" "--gid=$CALLER_GID" /bin/bash "$2"
 }
 
