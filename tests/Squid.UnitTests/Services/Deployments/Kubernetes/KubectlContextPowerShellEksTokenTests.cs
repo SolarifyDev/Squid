@@ -93,7 +93,8 @@ public class KubectlContextPowerShellEksTokenTests
         run.Calls.ShouldContain("aws-input {\"ExternalId\": \"ps-endpoint-external-id\"}", run.Diagnostics());
         run.Calls.ShouldNotContain(c => c.Contains("--external-id"), run.Diagnostics());
         run.Calls.Single(c => c.StartsWith("kubectl config set-credentials")).ShouldBe("kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__");
-        run.Calls.ShouldNotContain(c => c.Contains("assumed-secret") || c.Contains("assumed-session"), "the assumed role's keys reach the kubeconfig file, never an argument");
+        // "aws-env" lines record the AWS CLI's environment (how an assumed identity is normally handed on), not its arguments.
+        run.Calls.Where(c => !c.StartsWith("aws-env ")).ShouldNotContain(c => c.Contains("assumed-secret") || c.Contains("assumed-session"), "the assumed role's keys reach the kubeconfig file, never an argument");
         run.Stdout.ShouldNotContain("EKS token:");
     }
 
