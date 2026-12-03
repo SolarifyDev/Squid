@@ -24,6 +24,7 @@ public static class SwaggerExtensions
             c.OperationFilter<MessageFilter>();
             c.OperationFilter<PermissionsFilter>();
             c.OperationFilter<SpaceScopeFilter>();
+            c.OperationFilter<IdempotencyKeyFilter>();
             c.OperationFilter<PagingOperationFilter>();
             c.OperationFilter<ErrorResponsesFilter>();
             c.OperationFilter<CreatedResponseFilter>();

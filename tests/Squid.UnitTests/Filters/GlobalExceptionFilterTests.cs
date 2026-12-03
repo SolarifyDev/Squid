@@ -203,6 +203,24 @@ public class GlobalExceptionFilterTests
         response.Msg.ShouldBe(expectedMessage);
     }
 
+    public static TheoryData<Exception, HttpStatusCode, string, string> IdempotencyFailures => new()
+    {
+        { new Squid.Core.Services.Idempotency.Exceptions.IdempotencyKeyInvalidException(), HttpStatusCode.BadRequest, "IdempotencyKeyInvalid", null },
+        { new Squid.Core.Services.Idempotency.Exceptions.IdempotencyKeyReusedException("CreateEnvironmentCommand"), HttpStatusCode.UnprocessableEntity, "IdempotencyKeyReused", null },
+        { new Squid.Core.Services.Idempotency.Exceptions.IdempotentRequestInFlightException("CreateEnvironmentCommand"), HttpStatusCode.Conflict, "IdempotentRequestInFlight", "1" },
+    };
+
+    [Theory]
+    [MemberData(nameof(IdempotencyFailures))]
+    public void IdempotencyFailures_MapToTheirStatus_ErrorKind_AndRetryAfter(Exception exception, HttpStatusCode code, string errorKind, string retryAfter)
+    {
+        var context = Execute(exception);
+
+        AssertEnvelope(context, code, exception.Message);
+        Response(context).ErrorKind.ShouldBe(errorKind);
+        (string.IsNullOrEmpty(context.HttpContext.Response.Headers.RetryAfter) ? null : context.HttpContext.Response.Headers.RetryAfter.ToString()).ShouldBe(retryAfter);
+    }
+
     [Fact]
     public void ImportedReadOnly_409()
     {

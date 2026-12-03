@@ -35,5 +35,5 @@ public class CreateUserApiKeyResponse : SquidResponse<CreateUserApiKeyResponseDa
 /// <summary>The created key as every canonical key list shows it, plus the raw key: the only time it is ever returned.</summary>
 public class CreateUserApiKeyResponseData : ApiKeySummaryDto
 {
-    public string ApiKey { get; set; }
+    [SecretField] public string ApiKey { get; set; }
 }

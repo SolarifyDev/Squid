@@ -12,6 +12,7 @@ using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
+using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
@@ -105,6 +106,9 @@ public class GlobalExceptionFilter : IExceptionFilter
             BootstrapApiKeyNotRevocableException => HttpStatusCode.Conflict,
             TargetTagNotFoundException => HttpStatusCode.NotFound,
             ReferencesOutsideSpaceException => HttpStatusCode.BadRequest,
+            IdempotencyKeyInvalidException => HttpStatusCode.BadRequest,
+            IdempotencyKeyReusedException => HttpStatusCode.UnprocessableEntity,
+            IdempotentRequestInFlightException => HttpStatusCode.Conflict,
             _ => HttpStatusCode.InternalServerError
         };
 
@@ -120,8 +124,10 @@ public class GlobalExceptionFilter : IExceptionFilter
         {
             Code = statusCode,
             Msg = message,
-            ErrorKind = OctopusImportErrorKinds.Of(context.Exception)
+            ErrorKind = OctopusImportErrorKinds.Of(context.Exception) ?? IdempotencyErrorKind(context.Exception)
         };
+
+        if (context.Exception is IdempotentRequestInFlightException) context.HttpContext.Response.Headers.RetryAfter = IdempotentRequestInFlightException.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         // PR 2 (1.7.0): when the failure is a permission denial, enrich the
         // response with the missing permission name + the built-in roles that
@@ -140,6 +146,14 @@ public class GlobalExceptionFilter : IExceptionFilter
         context.Result = new OkObjectResult(response);
         context.ExceptionHandled = true;
     }
+
+    private static string IdempotencyErrorKind(Exception exception) => exception switch
+    {
+        IdempotencyKeyInvalidException => IdempotencyKeyInvalidException.ErrorKind,
+        IdempotencyKeyReusedException => IdempotencyKeyReusedException.ErrorKind,
+        IdempotentRequestInFlightException => IdempotentRequestInFlightException.ErrorKind,
+        _ => null
+    };
 
     private static void EnrichForPermissionDenial(SquidResponse response, PermissionDeniedException ex)
     {
