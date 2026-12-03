@@ -58,10 +58,6 @@ owner_uid() {
 owned_by_caller() { [ "$(owner_uid "$1")" = "$CALLER_UID" ]; }
 owned_by_root() { [ "$(owner_uid "$1")" = 0 ]; }
 
-# setpriv (util-linux 2.24+: every supported distro including RHEL 8 / systemd 239) drops to the caller
-# itself, so the scope does not depend on how old systemd's `systemd-run --scope --uid` support is.
-have_setpriv() { command -v setpriv >/dev/null 2>&1; }
-
 # Version = the full package version (rpm: VERSION-RELEASE): starts with a
 # digit, only [A-Za-z0-9._+~-], so it can never be a second package, a path
 # or a package-manager option.
@@ -116,9 +112,6 @@ verb_scope_run() {
     # The scope runs AS THE CALLER: this verb only detaches the caller's own
     # script from the tentacle cgroup, it never runs anything as root. If the
     # privilege drop fails the command fails: nothing falls back to root.
-    if have_setpriv; then
-        exec systemd-run --scope --collect --quiet "--unit=$1" setpriv "--reuid=$CALLER_UID" "--regid=$CALLER_GID" --init-groups /bin/bash "$2"
-    fi
     exec systemd-run --scope --collect --quiet "--unit=$1" "--uid=$CALLER_UID" "--gid=$CALLER_GID" /bin/bash "$2"
 }
 

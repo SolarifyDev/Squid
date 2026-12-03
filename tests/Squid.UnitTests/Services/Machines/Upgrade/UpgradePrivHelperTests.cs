@@ -41,7 +41,21 @@ public sealed class UpgradePrivHelperTests : IDisposable
         _calls = Path.Combine(_root, "calls.log");
         File.WriteAllText(_calls, "");
 
-        foreach (var tool in new[] { "systemctl", "systemd-run", "apt-get", "dpkg", "dnf", "yum" }) WriteStub(tool, $"echo \"{tool} $*\" >> '{_calls}'");
+        foreach (var tool in new[] { "systemctl", "apt-get", "dpkg", "dnf", "yum" }) WriteStub(tool, $"echo \"{tool} $*\" >> '{_calls}'");
+
+        // systemd-run stand-in with the real scope grammar: unknown options fail, --uid/--gid/--unit are consumed, the command runs.
+        WriteStub("systemd-run", $$"""
+            echo "systemd-run $*" >> '{{_calls}}'
+            while [ "$#" -gt 0 ]; do
+              case "$1" in
+                --scope|--collect|--quiet|--unit=*|--uid=*|--gid=*|--setenv=*) shift ;;
+                -*) echo "systemd-run: unrecognized option '$1'" >&2; exit 1 ;;
+                *) break ;;
+              esac
+            done
+            [ "$#" -gt 0 ] || { echo "systemd-run: no command" >&2; exit 1; }
+            exec "$@"
+            """);
 
         // dpkg-deb -f FILE Field: Package is fixed, Version comes from the stub environment.
         WriteStub("dpkg-deb", "case \"$3\" in Package) echo squid-tentacle ;; Version) echo \"${STUB_DEB_VERSION:-0}\" ;; esac");
@@ -148,22 +162,24 @@ public sealed class UpgradePrivHelperTests : IDisposable
     }
 
     /// <summary>
-    /// RHEL 8 / Rocky 8 (systemd 239, sudo 1.9.5) must be able to upgrade on the helper layout. The privilege drop therefore
-    /// does not depend on how much of <c>systemd-run --scope --uid/--gid</c> an old systemd supports: where setpriv exists
-    /// (util-linux 2.24+, every supported distro) the scope's command is <c>setpriv --reuid --regid --init-groups</c>.
+    /// The seam that went wrong once: the scoped command must actually RUN and leave its result where the reader looks. The stand-in
+    /// systemd-run accepts exactly the option grammar a real systemd-run does for a scope (an unknown option is an error, the
+    /// --uid/--gid/--unit options are consumed by systemd-run itself) and then executes the command that follows, so a changed argv
+    /// shape (a different drop mechanism, an option real systemd rejects) fails here and not only on a real host.
     /// </summary>
     [Fact]
-    public void ScopeRun_WithSetpriv_DropsToTheCallerInsideTheScope_NeverToRoot()
+    public void ScopeRun_TheScopedScriptReallyRuns_AndWritesItsResultWhereTheReaderLooks()
     {
         if (IsRoot) return;
 
-        File.WriteAllText(_helper, PrivHelperSandbox.Transform(PrivilegeLayoutFiles.UpgradePrivResource, SandboxPaths(), setpriv: true));
         var script = NewScopedScript();
+        var marker = Path.Combine(_root, "scope-result");
+        File.WriteAllText(script, $"#!/bin/bash\nid -u > '{marker}'\n");
 
         Helper("scope-run", "squid-upgrade-1.9.9-4242", script).ExitCode.ShouldBe(0);
 
-        Calls().ShouldBe($"systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 setpriv --reuid={_uid} --regid={_gid} --init-groups /bin/bash {script}");
-        Calls().ShouldNotContain("--reuid=0", Case.Sensitive);
+        File.ReadAllText(marker).Trim().ShouldBe(_uid);
+        Calls().ShouldStartWith("systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 --uid=");
     }
 
     [Fact]

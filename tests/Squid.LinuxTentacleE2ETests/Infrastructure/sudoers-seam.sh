@@ -125,9 +125,33 @@ probe priv_release_evil    "sudo -n $PRIV flat-install-release /opt/squid-tentac
 probe priv_snapshot_evil   "sudo -n $PRIV snapshot-apt '1.0 /tmp/evil.deb'"
 probe priv_rollback_evil   "sudo -n $PRIV rollback-apt ../../tmp/evil"
 : > "$STUB_LOG"
-as_user "printf '#!/bin/bash\n' > /tmp/squid-upgrade-scoped-1-2.sh"
+# The stand-in systemd-run accepts the real scope option grammar, then EXECUTES the command it is given as the
+# requested --uid (what a real scope does), so the scoped script's own `id -u` is what the probe reads back.
+rm -f /usr/bin/systemd-run
+cat > /usr/bin/systemd-run <<'RUN_EOF'
+#!/bin/bash
+printf "systemd-run" >> /tmp/pkg-stub.log
+for a in "$@"; do printf "[%s]" "$a" >> /tmp/pkg-stub.log; done
+echo >> /tmp/pkg-stub.log
+uid=""; gid=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --scope|--collect|--quiet|--unit=*|--setenv=*) shift ;;
+    --uid=*) uid="${1#--uid=}"; shift ;;
+    --gid=*) gid="${1#--gid=}"; shift ;;
+    -*) echo "systemd-run: unrecognized option '$1'" >&2; exit 1 ;;
+    *) break ;;
+  esac
+done
+[ -n "$uid" ] || { echo "systemd-run: refusing to run the scope as root" >&2; exit 1; }
+exec su -s /bin/bash "$(id -nu "$uid")" -c "$(printf '%q ' "$@")"
+RUN_EOF
+chmod 755 /usr/bin/systemd-run
+as_user "printf '#!/bin/bash\nid -u > /tmp/squid-scope-result\n' > /tmp/squid-upgrade-scoped-1-2.sh; chmod 755 /tmp/squid-upgrade-scoped-1-2.sh"
+rm -f /tmp/squid-scope-result
 probe priv_scope_ok        "sudo -n $PRIV scope-run squid-upgrade-1.9.9-1 /tmp/squid-upgrade-scoped-1-2.sh"
-result priv_scope_uid "$(sed -n 's/.*--uid=\([0-9]*\).*/\1/p' "$STUB_LOG" | head -1)"
+result priv_scope_argv "$(tr '\n' '|' < "$STUB_LOG")"
+result priv_scope_uid "$(cat /tmp/squid-scope-result 2>/dev/null)"
 result service_uid "$(id -u "$USER_NAME")"
 
 # ── write_status() from the real upgrade script, as the service user ───────

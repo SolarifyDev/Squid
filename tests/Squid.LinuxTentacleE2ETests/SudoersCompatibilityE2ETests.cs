@@ -132,6 +132,8 @@ public sealed class SudoersCompatibilityE2ETests
         }
 
         R("priv_scope_ok").ShouldBe("0", Diag("a scope-run for the caller's own scoped script must succeed"));
+        System.Text.RegularExpressions.Regex.IsMatch(R("priv_scope_argv"), @"^systemd-run\[--scope\]\[--collect\]\[--quiet\]\[--unit=squid-upgrade-1\.9\.9-1\]\[--uid=\d+\]\[--gid=\d+\]\[/bin/bash\]\[/tmp/squid-upgrade-scoped-1-2\.sh\]\|$")
+            .ShouldBeTrue(Diag($"systemd-run must receive exactly the scope argv real systemd 239+ accepts, got: {R("priv_scope_argv")}"));
         R("priv_scope_uid").ShouldBe(R("service_uid"), Diag("the scope must run AS THE SERVICE USER, never root: this is what replaced 'sudo systemd-run *'"));
         R("priv_scope_uid").ShouldNotBe("0", Diag("a root scope is a root shell for any deployment script"));
 
