@@ -80,6 +80,72 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
         SelectLayout(url).ShouldBe(expectedLayout);
     }
 
+    /// <summary>The helper layout's scope drops the groups with setpriv: a host without it must keep the legacy layout, which still upgrades.</summary>
+    [Fact]
+    public void Installer_WithoutSetpriv_KeepsTheLegacyLayout_EvenForACapableServer()
+    {
+        using var server = new FakeServer((200, RealNewServerAnswer()));
+
+        SelectLayout(server.Url, setpriv: false).ShouldBe("legacy");
+        server.Requests.ShouldBeEmpty("no point asking the server: the answer cannot change the outcome");
+    }
+
+    // ── --privilege-layout: the generating server states the layout, so the installer's HTTPS probe is not needed ────────
+
+    /// <summary>RED before: the HTTPS probe fails silently against a self-signed certificate (unreachable here) and the host stays legacy.</summary>
+    [Theory]
+    [InlineData("unreachable")]
+    [InlineData("no-server-given")]
+    [InlineData("old-server")]
+    public void Installer_ExplicitHelperLayout_IsUsedWithoutAskingTheServer(string server)
+    {
+        using var fake = new FakeServer((200, "{\"required\":false}"));
+        var url = server switch { "unreachable" => $"http://127.0.0.1:{FreePort()}", "no-server-given" => "", _ => fake.Url };
+
+        SelectLayout(url, explicitLayout: "helper").ShouldBe("helper");
+        fake.Requests.ShouldBeEmpty("an explicit layout skips the probe");
+    }
+
+    [Fact]
+    public void Installer_ExplicitLegacyLayout_IsHonoured_EvenForACapableServer()
+    {
+        using var server = new FakeServer((200, RealNewServerAnswer()));
+
+        SelectLayout(server.Url, explicitLayout: "legacy").ShouldBe("legacy");
+        server.Requests.ShouldBeEmpty();
+    }
+
+    /// <summary>Explicit does not override the setpriv requirement: a layout that cannot run is never written.</summary>
+    [Fact]
+    public void Installer_ExplicitHelperLayout_StillNeedsSetpriv()
+    {
+        SelectLayout("", setpriv: false, explicitLayout: "helper").ShouldBe("legacy");
+    }
+
+    [Theory]
+    [InlineData("HELPER")]
+    [InlineData("auto")]
+    [InlineData("helper;id")]
+    public void Installer_RejectsAnUnknownLayoutValue(string value)
+    {
+        var (exitCode, layout) = RunSelect("", true, value);
+
+        exitCode.ShouldBe(1);
+        layout.ShouldBe("", "the installer must stop before it writes anything");
+    }
+
+    [Fact]
+    public void Installer_ParsesTheOption_AndAbsentStillMeansProbe()
+    {
+        PrivilegeLayoutFiles.InstallScript.ShouldContain("--privilege-layout) PRIVILEGE_LAYOUT_ARG=\"$2\"; shift 2 ;;");
+        PrivilegeLayoutFiles.InstallScript.ShouldContain("PRIVILEGE_LAYOUT_ARG=\"\"\n");
+
+        using var server = new FakeServer((200, RealNewServerAnswer()));
+
+        SelectLayout(server.Url).ShouldBe("helper");
+        server.Requests.ShouldBe(new[] { "/api/setup/status" });
+    }
+
     [Fact]
     public void Installer_AsksTheAnonymousStatusRoute_WithoutCredentials()
     {
@@ -95,7 +161,7 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
     public void Installer_BothLayoutsAreWritten_LegacyBranchIsTheOldGrant_HelperBranchIsTheSsot()
     {
         var script = PrivilegeLayoutFiles.InstallScript;
-        var helperIf = script.IndexOf("if [ \"$PRIVILEGE_LAYOUT\" = \"helper\" ]; then\n    install_root_helper \"$UPGRADE_PRIV_HELPER\"", StringComparison.Ordinal);
+        var helperIf = script.IndexOf("if [ \"$PRIVILEGE_LAYOUT\" = \"helper\" ]; then\n    rm -f \"$PACKAGE_INSTALL_HELPER\"\n    install_root_helper \"$UPGRADE_PRIV_HELPER\"", StringComparison.Ordinal);
         var legacyElse = script.IndexOf("    else\n    # LEGACY layout: byte-for-byte", StringComparison.Ordinal);
         var privHeredoc = script.IndexOf("<<'PRIV_EOF'", StringComparison.Ordinal);
         var coreHeredoc = script.IndexOf("<<SUDOERS_CORE_EOF", StringComparison.Ordinal);
@@ -124,7 +190,16 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
 
     // ── harness ─────────────────────────────────────────────────────────────
 
-    private static string SelectLayout(string serverUrl)
+    private const string HaveSetpriv = "have_setpriv() { command -v setpriv >/dev/null 2>&1; }";
+
+    private static string SelectLayout(string serverUrl, bool setpriv = true, string explicitLayout = "")
+    {
+        var (_, layout) = RunSelect(serverUrl, setpriv, explicitLayout);
+
+        return layout;
+    }
+
+    private static (int ExitCode, string Layout) RunSelect(string serverUrl, bool setpriv, string explicitLayout)
     {
         var script = PrivilegeLayoutFiles.InstallScript;
         var start = script.IndexOf(BeginMarker, StringComparison.Ordinal);
@@ -134,17 +209,24 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
         end.ShouldBeGreaterThan(start);
 
         var fragment = script[start..end];
+
+        // Hermetic: whether the machine running the tests has setpriv must not decide the outcome.
+        fragment.ShouldContain(HaveSetpriv);
+        fragment = fragment.Replace(HaveSetpriv, setpriv ? "have_setpriv() { return 0; }" : "have_setpriv() { return 1; }", StringComparison.Ordinal);
         var psi = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add($"{fragment}\necho LAYOUT=$PRIVILEGE_LAYOUT");
         psi.Environment["SERVER_URL"] = serverUrl;
+        psi.Environment["PRIVILEGE_LAYOUT_ARG"] = explicitLayout;
 
         using var p = Process.Start(psi)!;
         var stdout = p.StandardOutput.ReadToEndAsync();
         p.StandardError.ReadToEnd();
         p.WaitForExit(TimeSpan.FromSeconds(60)).ShouldBeTrue();
 
-        return stdout.Result.Split('\n').Last(l => l.StartsWith("LAYOUT=", StringComparison.Ordinal))["LAYOUT=".Length..].Trim();
+        var line = stdout.Result.Split('\n').LastOrDefault(l => l.StartsWith("LAYOUT=", StringComparison.Ordinal));
+
+        return (p.ExitCode, line == null ? "" : line["LAYOUT=".Length..].Trim());
     }
 
     private static int FreePort()

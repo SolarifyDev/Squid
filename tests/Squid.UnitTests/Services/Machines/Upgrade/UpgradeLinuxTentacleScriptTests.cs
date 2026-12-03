@@ -340,7 +340,7 @@ public sealed class UpgradeLinuxTentacleScriptTests
         // incident: ANY `systemctl stop|start|restart squid-tentacle` before
         // the scope-detach exec is a self-kill. The detach point MUST come
         // before any service-manipulation command.
-        var scopeExecIdx = RenderedScript.IndexOf("\n  exec sudo systemd-run --scope --collect", StringComparison.Ordinal);
+        var scopeExecIdx = RenderedScript.IndexOf("\n  sudo systemd-run --scope --collect", StringComparison.Ordinal);
         scopeExecIdx.ShouldBeGreaterThan(-1, "scope exec boundary must be present");
 
         var preScope = RenderedScript.Substring(0, scopeExecIdx);
@@ -1154,10 +1154,10 @@ public sealed class UpgradeLinuxTentacleScriptTests
         RenderedScript.ShouldContain($"\"$PWD/{Squid.Tentacle.ScriptExecution.LocalScriptService.DrainExemptMarkerFileName}\"");
 
         var marker = RenderedScript.IndexOf(": > \"$PWD/.squid-drain-exempt\"", StringComparison.Ordinal);
-        var exec = RenderedScript.IndexOf("\n  exec sudo systemd-run --scope --collect", StringComparison.Ordinal);
+        var exec = RenderedScript.IndexOf("\n  sudo systemd-run --scope --collect", StringComparison.Ordinal);
 
         marker.ShouldBeGreaterThan(0);
-        exec.ShouldBeGreaterThan(marker, "the marker must exist before exec replaces the tracked process with sudo");
+        exec.ShouldBeGreaterThan(marker, "the marker must exist before the shell hands over to the scope (the tracked process then waits on sudo)");
     }
 
     [Fact]

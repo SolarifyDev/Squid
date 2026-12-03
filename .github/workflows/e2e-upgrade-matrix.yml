@@ -15,8 +15,9 @@
 #        - binary in place at /usr/local/bin/squid-tentacle
 #        - APT repo / RPM repo file written (distro-appropriate)
 #        - sudoers rule installed + passes visudo -c
-#        - root-owned package-install helper granted by sudoers, and a REAL
-#          apt/dnf run through it (reinstall of the version just installed)
+#        - root-owned upgrade-priv helper granted by sudoers (and NO standalone
+#          package-install helper), and a REAL apt/dnf run through its
+#          package-install verb (reinstall of the version just installed)
 #   5. Teardown.
 #
 # The sudoers-compat job additionally runs the real installer block against
@@ -132,8 +133,11 @@ jobs:
             # CONFLICTS with the curl package ("conflicting requests", dnf exits non-zero)
             # even though it already provides /usr/bin/curl. Allowing the swap keeps the
             # step working on both those images and on Fedora, which ships full curl.
+            # util-linux provides setpriv, which the helper layout's upgrade scope needs to drop the supplementary groups. The
+            # minimal Fedora image ships only util-linux-core (no setpriv): the installer then keeps the LEGACY layout (which still
+            # upgrades) and this job's helper-layout assertions would not apply. A real host without setpriv takes the same path.
             docker exec squid-test-${{ matrix.distro }} bash -c \
-              'dnf install -y -q --allowerasing curl sudo gnupg2 ca-certificates procps-ng which'
+              'dnf install -y -q --allowerasing curl sudo gnupg2 ca-certificates procps-ng which util-linux'
           fi
 
       # Staged under /root, NOT /tmp: systemd 256+ (Fedora 41) activates tmp.mount, so /tmp
@@ -186,7 +190,8 @@ jobs:
           docker exec squid-test-${{ matrix.distro }} test -f /etc/sudoers.d/squid-tentacle-upgrade
           docker exec squid-test-${{ matrix.distro }} visudo -c -f /etc/sudoers.d/squid-tentacle-upgrade
 
-          # Assertion 4: the rule actually grants squid-tentacle the package-install helper.
+          # Assertion 4: the rule actually grants squid-tentacle the upgrade-priv helper (whose package-install verb is the
+          # ONLY package-installation path of this layout; the standalone package-install helper is neither installed nor granted).
           # Asserted on the sudoers file rather than via `sudo -U`, because `sudo -U <user> -l`
           # runs PAM account management for the TARGET user, and the RHEL-family init images
           # cannot satisfy it ("PAM account management error: Authentication service cannot
@@ -194,9 +199,12 @@ jobs:
           # is a container limitation, not a product defect: the file is already proven valid
           # sudoers syntax by assertion 3's visudo -c, and this pins that it grants the right
           # user a package-manager command.
-          docker exec squid-test-${{ matrix.distro }} \
-            grep -qx 'squid-tentacle ALL=(root) NOPASSWD: /usr/libexec/squid-tentacle/package-install' /etc/sudoers.d/squid-tentacle-upgrade \
-            || (echo "::error::squid-tentacle user has no bare-path package-install helper sudoers rule"; exit 1)
+          if docker exec squid-test-${{ matrix.distro }} grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -q 'package-install'; then
+            echo "::error::sudoers still grants the standalone package-install helper: an OLD server would install the new package and then fail to restart"; exit 1
+          fi
+          if docker exec squid-test-${{ matrix.distro }} test -e /usr/libexec/squid-tentacle/package-install; then
+            echo "::error::the helper layout must not install the standalone package-install helper"; exit 1
+          fi
 
           # Least privilege: the upgrade-priv helper is granted as a bare path, and the file holds NO
           # generic escalation (every deployment script runs as this user): no systemd-run, no wildcard.
@@ -212,16 +220,16 @@ jobs:
           # Where sudo CAN run, additionally prove sudo itself enumerates the rule. Never
           # silently skipped — an unavailable sudo is reported so the weaker coverage is visible.
           if docker exec squid-test-${{ matrix.distro }} sudo -U squid-tentacle -nl 2>/dev/null \
-               | grep -q "package-install"; then
+               | grep -q "upgrade-priv"; then
             echo "sudo -U enumerated the rule (full verification)"
           else
             echo "::notice::sudo -U could not run in this container (PAM); relied on the sudoers-file assertion only"
           fi
 
-      - name: Verify package-install helper drives the real package manager
+      - name: Verify the upgrade-priv package-install verb drives the real package manager
         run: |
           C=squid-test-${{ matrix.distro }}
-          HELPER=/usr/libexec/squid-tentacle/package-install
+          HELPER=/usr/libexec/squid-tentacle/upgrade-priv
 
           # Root-owned 0755, in a root-owned dir: a helper the service user could
           # rewrite would be a root shell.
@@ -230,8 +238,8 @@ jobs:
             [ "$OWN" = "root:root:755" ] || { echo "::error::$p is $OWN, expected root:root:755"; exit 1; }
           done
 
-          # Reinstall the version the installer just put down, through the helper,
-          # against the real Squid repo: proves the helper's exact apt/dnf argv.
+          # Reinstall the version the installer just put down, through the verb,
+          # against the real Squid repo: proves the verb's exact apt/dnf argv.
           if [ "${{ matrix.pkg_mgr }}" = "apt" ]; then
             V=$(docker exec $C dpkg-query -W -f='${Version}' squid-tentacle); M=apt
           else
@@ -242,17 +250,44 @@ jobs:
           # As the service user through the host's own sudo where PAM allows it
           # (the RHEL-family init images cannot satisfy sudo's PAM account check,
           # see assertion 4); otherwise as root, reported so the gap is visible.
-          if docker exec $C su -s /bin/sh squid-tentacle -c "sudo -n -l $HELPER $M $V" >/dev/null 2>&1; then
-            docker exec $C su -s /bin/sh squid-tentacle -c "sudo -n $HELPER $M $V"
+          if docker exec $C su -s /bin/sh squid-tentacle -c "sudo -n -l $HELPER package-install $M $V" >/dev/null 2>&1; then
+            docker exec $C su -s /bin/sh squid-tentacle -c "sudo -n $HELPER package-install $M $V"
           else
             [ "${{ matrix.pkg_mgr }}" = "apt" ] && { echo "::error::sudo does not grant $HELPER to squid-tentacle"; exit 1; }
             echo "::notice::sudo could not run as squid-tentacle in this container (PAM); ran the helper as root"
-            docker exec $C "$HELPER" $M "$V"
+            docker exec $C "$HELPER" package-install $M "$V"
           fi
 
-          # The helper refuses anything but (manager, strict version).
-          RC=0; docker exec $C "$HELPER" $M "1.0 /tmp/evil.pkg" || RC=$?
+          # The verb refuses anything but (manager, strict version).
+          RC=0; docker exec $C "$HELPER" package-install $M "1.0 /tmp/evil.pkg" || RC=$?
           [ "$RC" = "65" ] || { echo "::error::helper accepted an injected version (exit $RC, expected 65)"; exit 1; }
+
+      # Real systemd of each distro (el9 252, Debian 12 252, Ubuntu 22.04 249 / 20.04 245 ...): the scope that upgrade-priv
+      # opens must run with the service user's uid, gid AND NO supplementary group. `systemd-run --scope --uid/--gid` keeps
+      # the caller's groups (root's, gid 0) on systemd 239-252, which is why the helper drops with setpriv instead. Run as
+      # root with SUDO_UID/SUDO_GID set (what sudo provides) because the RHEL-family init images cannot satisfy sudo's PAM
+      # account check; the sudo boundary itself is proven by sudoers-compat below.
+      - name: Verify scope-run drops uid, gid and supplementary groups under real systemd
+        if: matrix.init != 'none'
+        run: |
+          C=squid-test-${{ matrix.distro }}
+          PRIV=/usr/libexec/squid-tentacle/upgrade-priv
+          SU=$(docker exec $C id -u squid-tentacle); SG=$(docker exec $C id -g squid-tentacle)
+          docker exec $C bash -c 'printf "#!/bin/bash\nid -u > /tmp/sq-uid\nid -g > /tmp/sq-gid\nid -G > /tmp/sq-groups\n" > /tmp/squid-upgrade-scoped-ci-1.sh; printf "#!/bin/bash\nid -G > /tmp/sq-old-groups\n" > /tmp/squid-upgrade-scoped-ci-2.sh; chown squid-tentacle:squid-tentacle /tmp/squid-upgrade-scoped-ci-*.sh; chmod 755 /tmp/squid-upgrade-scoped-ci-*.sh; rm -f /tmp/sq-*'
+          if ! docker exec $C systemd-run --scope --quiet true 2>/dev/null; then
+            echo "::warning::systemd-run --scope cannot create a scope in this container; scope-run is proven on the real-systemd runner by LeastPrivilegeScopeE2ETests"; exit 0
+          fi
+          docker exec -e SUDO_UID=$SU -e SUDO_GID=$SG $C $PRIV scope-run squid-upgrade-ci-$RANDOM /tmp/squid-upgrade-scoped-ci-1.sh
+          for i in $(seq 1 30); do docker exec $C test -s /tmp/sq-groups && break; sleep 1; done
+          GOT_UID=$(docker exec $C cat /tmp/sq-uid); GOT_GID=$(docker exec $C cat /tmp/sq-gid); GOT_GROUPS=$(docker exec $C cat /tmp/sq-groups)
+          echo "scope ran as uid=$GOT_UID gid=$GOT_GID groups='$GOT_GROUPS' (service user is $SU:$SG)"
+          [ "$GOT_UID" = "$SU" ] || { echo "::error::scope uid is $GOT_UID, expected the service user $SU"; exit 1; }
+          [ "$GOT_GID" = "$SG" ] || { echo "::error::scope gid is $GOT_GID, expected $SG"; exit 1; }
+          [ "$GOT_GROUPS" = "$SG" ] || { echo "::error::scope holds supplementary groups '$GOT_GROUPS' (expected only $SG): root's groups leaked into the scope"; exit 1; }
+
+          # Informational control: what the OLD form (systemd-run --uid/--gid) left in the groups on THIS systemd.
+          docker exec $C systemd-run --scope --quiet --uid=$SU --gid=$SG bash /tmp/squid-upgrade-scoped-ci-2.sh || true
+          echo "::notice::old 'systemd-run --scope --uid/--gid' form on $(docker exec $C systemctl --version | head -1): groups='$(docker exec $C cat /tmp/sq-old-groups 2>/dev/null)'"
 
       - name: Teardown
         if: always()

@@ -75,6 +75,9 @@ HEALTHCHECK_RETRIES={{HEALTHCHECK_RETRIES}}
 # constants LinuxPackageInstallHelper.FilePath / LinuxUpgradePrivHelper.FilePath.
 PACKAGE_INSTALL_HELPER="{{PACKAGE_INSTALL_HELPER}}"
 UPGRADE_PRIV_HELPER="{{UPGRADE_PRIV_HELPER}}"
+# The server's tarball mirror when it is not the default ("" = the default): the root-run refresh persists it for the
+# root-owned tarball download (see persist_upgrade_config), which cannot see this script's variables.
+DOWNLOAD_BASE_URL_OVERRIDE="{{DOWNLOAD_BASE_URL_OVERRIDE}}"
 
 # State directory — server-substituted from LinuxTentacleUpgradeStrategy.
 # Default `/var/lib/squid-tentacle` matches what install-tentacle.sh
@@ -563,6 +566,35 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
   cp "$0" "$SCOPED_SCRIPT"
   chmod +x "$SCOPED_SCRIPT"
 
+  # The Tentacle's own proxy settings, validated (a safe charset, known names only), travel to the root scope of a legacy host so the
+  # refresh can persist them: sudo scrubs the environment, and the root-owned tarball download needs the same proxy this agent uses.
+  SQUID_UPGRADE_PROXY_ENV=""
+  for proxy_var in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY all_proxy ALL_PROXY; do
+    proxy_value="${!proxy_var-}"
+    case "$proxy_value" in ''|*[!A-Za-z0-9._:/@,%-]*) continue ;; esac
+    SQUID_UPGRADE_PROXY_ENV="${SQUID_UPGRADE_PROXY_ENV:+$SQUID_UPGRADE_PROXY_ENV }$proxy_var=$proxy_value"
+  done
+
+  # The scope hand-off is NOT an `exec` any more: after an exec the shell is gone, so a hand-off that sudo or the helper REFUSED
+  # (exit status 1/64/65/66/69, nothing ran) could never write FAILED and the status stayed IN_PROGRESS until the server's
+  # timeout. The shell now waits for the scope, which is exactly as long-lived as the exec'd sudo was. `trap - EXIT` keeps what
+  # the exec kept: the stage dir is the scope's (Phase B extracts from it), so this shell must not delete it on the way out.
+  # The scope's own exit status is passed through. A non-zero status that left the status file at IN_PROGRESS means the scope
+  # never reported (refused, or died before writing a terminal status): that is the FAILED we write here.
+  finish_scope_handoff() {
+    local rc="$1" what="$2"
+
+    [ "$rc" != "0" ] || exit 0
+
+    if grep -q '"status": "IN_PROGRESS"' "$STATUS_FILE" 2>/dev/null; then
+      echo "::error:: Failed to spawn scope for upgrade handoff ($what exited $rc)."
+      write_status "FAILED" "$what failed to launch (exit $rc)"
+      exit 13
+    fi
+
+    exit "$rc"
+  }
+
   # Privilege layout of THIS host. Hosts on the least-privilege layout (installer 1.10+, or refreshed
   # by an earlier in-UI upgrade) grant the service user only root-owned helpers: the scope then runs AS
   # THE SERVICE USER and every root operation goes through the upgrade-priv helper. Older hosts still
@@ -587,16 +619,17 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
 
     echo "Detaching to systemd scope for service restart (logs continue in /var/log/squid-tentacle-upgrade.log)..."
     emit_event A scope-exec "Detaching to systemd scope for service restart"
-    exec sudo -n "$UPGRADE_PRIV_HELPER" scope-run "squid-upgrade-$TARGET_VERSION-$$" "$SCOPED_SCRIPT" || {
-      echo "::error:: Failed to spawn scope for upgrade handoff."
-      write_status "FAILED" "upgrade-priv scope-run failed to launch"
-      exit 13
-    }
+    trap - EXIT
+    scope_rc=0
+    sudo -n "$UPGRADE_PRIV_HELPER" scope-run "squid-upgrade-$TARGET_VERSION-$$" "$SCOPED_SCRIPT" || scope_rc=$?
+    finish_scope_handoff "$scope_rc" "upgrade-priv scope-run"
   fi
 
   echo "Detaching to systemd scope for service restart (logs continue in /var/log/squid-tentacle-upgrade.log)..."
   emit_event A scope-exec "Detaching to systemd scope for service restart"
-  exec sudo systemd-run --scope --collect --quiet \
+  trap - EXIT
+  scope_rc=0
+  sudo systemd-run --scope --collect --quiet \
     --unit="squid-upgrade-$TARGET_VERSION-$$" \
     --setenv=SQUID_UPGRADE_SCOPED=1 \
     --setenv=SQUID_UPGRADE_STARTED_AT="$STARTED_AT" \
@@ -619,11 +652,9 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
     --setenv=IS_VERSIONED="$IS_VERSIONED" \
     --setenv=OLD_VER_TARGET="$OLD_VER_TARGET" \
     --setenv=SQUID_UPGRADE_KEEP_VERSIONS="${SQUID_UPGRADE_KEEP_VERSIONS:-3}" \
-    bash "$SCOPED_SCRIPT" || {
-      echo "::error:: Failed to spawn scope for upgrade handoff."
-      write_status "FAILED" "systemd-run --scope failed to launch"
-      exit 13
-    }
+    --setenv=SQUID_UPGRADE_PROXY_ENV="$SQUID_UPGRADE_PROXY_ENV" \
+    bash "$SCOPED_SCRIPT" || scope_rc=$?
+  finish_scope_handoff "$scope_rc" "systemd-run --scope"
 fi
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -663,38 +694,92 @@ BAK_DIR="${INSTALL_DIR}.bak"
 # ── Privilege layout refresh (legacy hosts only) ──────────────────────────────
 # Hosts installed before the least-privilege layout carry a sudoers file that lets the service user run
 # `systemd-run ... *` (any command as root) and wildcard apt/dpkg/dnf/mv rules, and a service-owned
-# rollback dir feeding a root dpkg. This upgrade is the last one that needs them: as root, write the two
-# helpers and the wildcard-free sudoers file (all three byte-identical to the installer's, pinned by
+# rollback dir feeding a root dpkg. This upgrade is the last one that needs them: as root, write the
+# upgrade-priv helper and the wildcard-free sudoers file (both byte-identical to the installer's, pinned by
 # tests), verify sudo really grants the helper before keeping the new file, drop the untrusted legacy
-# rollback dir, and re-take the apt rollback snapshot as root from the signed repo. Best effort: on any
-# failure the old layout simply stays and the next upgrade retries.
+# rollback dir and the standalone package-install helper (package installation is now granted only through
+# the upgrade-priv verb), and re-take the apt rollback snapshot as root from the signed repo. Best effort:
+# on any failure the old layout simply stays and the next upgrade retries.
 install_root_file() {
   install -d -o 0 -g 0 -m 0755 "$(dirname "$1")" && cat > "$1.tmp" && chown 0:0 "$1.tmp" && chmod 0755 "$1.tmp" && mv -f "$1.tmp" "$1"
 }
 
+# The helper layout's scope drops the service user's supplementary groups with setpriv (util-linux). A host
+# without it keeps the legacy layout, which still upgrades.
+have_setpriv() { command -v setpriv >/dev/null 2>&1; }
+
+# Writes, ROOT-ONLY, what the root-run tarball download of the upgrade-priv helper cannot learn by itself: the server's mirror and the
+# Tentacle's proxy. The dir is root-owned and not writable by anyone else (unlike /etc/squid-tentacle, which the service user owns), so
+# nothing the service user does can steer root's download. Values are validated exactly as the helper validates them, so a value it
+# would reject is never persisted. Best effort: nothing here can fail the upgrade.
+write_conf_file() {
+  printf '%s\n' "$2" > "$1.tmp" && chown 0:0 "$1.tmp" && chmod 0644 "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
+persist_upgrade_config() {
+  local conf_dir="/etc/squid-tentacle-upgrade"
+  local base="${DOWNLOAD_BASE_URL_OVERRIDE%/}"
+  local proxy_lines="" token key value
+
+  case "$base" in https://*|http://*) ;; *) base="" ;; esac
+  case "$base" in *[!A-Za-z0-9._:/-]*) base="" ;; esac
+
+  for token in ${SQUID_UPGRADE_PROXY_ENV:-}; do
+    key=${token%%=*}
+    value=${token#*=}
+    case "$key" in http_proxy|https_proxy|HTTP_PROXY|HTTPS_PROXY|no_proxy|NO_PROXY|all_proxy|ALL_PROXY) ;; *) continue ;; esac
+    case "$value" in ''|*[!A-Za-z0-9._:/@,%-]*) continue ;; esac
+    proxy_lines="${proxy_lines}${key}=${value}"$'\n'
+  done
+
+  [ -n "$base$proxy_lines" ] || return 0
+
+  install -d -o 0 -g 0 -m 0755 "$conf_dir" && chown 0:0 "$conf_dir" && chmod 0755 "$conf_dir" || return 0
+  [ -z "$base" ] || write_conf_file "$conf_dir/download-base-url" "$base" || true
+  [ -z "$proxy_lines" ] || write_conf_file "$conf_dir/proxy.env" "${proxy_lines%$'\n'}" || true
+}
+
+# Undo what a refresh that did not complete wrote: the upgrade-priv helper it installed must not stay behind next to the
+# sudoers file the host is back to (the apt/dnf paths decide by what sudo grants, but a stray root helper is still noise
+# nobody asked for). A helper that was there BEFORE the refresh is put back byte for byte.
+restore_pre_refresh_helper() {
+  local priv_backup="$UPGRADE_PRIV_HELPER.pre-refresh"
+
+  if [ -e "$priv_backup" ]; then mv -f "$priv_backup" "$UPGRADE_PRIV_HELPER"; else rm -f "$UPGRADE_PRIV_HELPER"; fi
+}
+
+# Returns 0 ONLY when the host really was moved. Every other outcome (a missing prerequisite included) returns 1 and
+# leaves the host exactly as it was: the caller announces a refresh and replaces the apt rollback snapshot only on 0.
 refresh_privilege_layout() {
   local sudoers_file="/etc/sudoers.d/squid-tentacle-upgrade"
   local backup="$sudoers_file.pre-refresh"
+  local priv_backup="$UPGRADE_PRIV_HELPER.pre-refresh"
 
-  getent passwd "$SERVICE_USER" >/dev/null 2>&1 || return 0
-  [ -d /etc/sudoers.d ] && command -v visudo >/dev/null 2>&1 || return 0
+  if ! have_setpriv; then
+    echo "::warning:: setpriv (util-linux) not found: keeping the legacy sudoers layout (the least-privilege scope needs it to drop root's groups)."
+    return 1
+  fi
 
-  install_root_file "$PACKAGE_INSTALL_HELPER" <<'SQUID_PACKAGE_INSTALL_EOF'
-{{PACKAGE_INSTALL_BODY}}
-SQUID_PACKAGE_INSTALL_EOF
+  getent passwd "$SERVICE_USER" >/dev/null 2>&1 || return 1
+  [ -d /etc/sudoers.d ] && command -v visudo >/dev/null 2>&1 || return 1
+
+  [ ! -e "$UPGRADE_PRIV_HELPER" ] || cp -p "$UPGRADE_PRIV_HELPER" "$priv_backup"
   install_root_file "$UPGRADE_PRIV_HELPER" <<'SQUID_UPGRADE_PRIV_EOF'
 {{UPGRADE_PRIV_BODY}}
 SQUID_UPGRADE_PRIV_EOF
+  [ "$?" = "0" ] || { restore_pre_refresh_helper; return 1; }
 
   cat > "$sudoers_file.new" <<'SQUID_SUDOERS_EOF'
 {{SUDOERS_BODY}}
 SQUID_SUDOERS_EOF
+  [ "$?" = "0" ] || { rm -f "$sudoers_file.new"; restore_pre_refresh_helper; return 1; }
   sed -i.sed-bak -e "s|\${SERVICE_USER}|$SERVICE_USER|g" -e "s|\${STATE_DIR}|$STATUS_DIR|g" \
-    -e "s|\${PACKAGE_INSTALL_HELPER}|$PACKAGE_INSTALL_HELPER|g" -e "s|\${UPGRADE_PRIV_HELPER}|$UPGRADE_PRIV_HELPER|g" "$sudoers_file.new"
+    -e "s|\${UPGRADE_PRIV_HELPER}|$UPGRADE_PRIV_HELPER|g" "$sudoers_file.new"
   rm -f "$sudoers_file.new.sed-bak"
 
   if ! visudo -c -f "$sudoers_file.new" >/dev/null 2>&1; then
     rm -f "$sudoers_file.new"
+    restore_pre_refresh_helper
     return 1
   fi
 
@@ -705,10 +790,13 @@ SQUID_SUDOERS_EOF
   # visudo proves the file parses, not that sudo grants the helper: ask sudo as the service user.
   if ! su -s /bin/sh "$SERVICE_USER" -c "sudo -n $UPGRADE_PRIV_HELPER ping" </dev/null >/dev/null 2>&1; then
     if [ -f "$backup" ]; then mv -f "$backup" "$sudoers_file"; else rm -f "$sudoers_file"; fi
+    restore_pre_refresh_helper
     return 1
   fi
 
-  rm -f "$backup"
+  rm -f "$backup" "$priv_backup"
+  rm -f "$PACKAGE_INSTALL_HELPER"
+  persist_upgrade_config || true
   rm -rf "$STATUS_DIR/rollback"
 }
 

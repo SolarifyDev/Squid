@@ -26,6 +26,7 @@ public sealed class UpgradePrivHelperTests : IDisposable
     private readonly string _dropins;
     private readonly string _helper;
     private readonly string _calls;
+    private string _conf => Path.Combine(_root, "conf");
     private readonly string _uid = Run("id", "-u").Trim();
     private readonly string _gid = Run("id", "-g").Trim();
 
@@ -57,6 +58,24 @@ public sealed class UpgradePrivHelperTests : IDisposable
             exec "$@"
             """);
 
+        // setpriv stand-in with the real grammar. Not asking it to reset the supplementary groups is the bug this stand-in models:
+        // the command then keeps the groups it was started with (root's, under sudo), which the scoped script reports through the env.
+        WriteStub("setpriv", """
+            reuid=""; regid=""; groups=""
+            while [ "$#" -gt 0 ]; do
+              case "$1" in
+                --reuid=*) reuid=1; shift ;;
+                --regid=*) regid=1; shift ;;
+                --clear-groups|--init-groups|--groups=*) groups=1; shift ;;
+                -*) echo "setpriv: unrecognized option '$1'" >&2; exit 1 ;;
+                *) break ;;
+              esac
+            done
+            [ -n "$reuid" ] && [ -n "$regid" ] || { echo "setpriv: --reuid and --regid are both required" >&2; exit 1; }
+            [ -n "$groups" ] || export STUB_ROOT_GROUPS_KEPT=1
+            exec "$@"
+            """);
+
         // dpkg-deb -f FILE Field: Package is fixed, Version comes from the stub environment.
         WriteStub("dpkg-deb", "case \"$3\" in Package) echo squid-tentacle ;; Version) echo \"${STUB_DEB_VERSION:-0}\" ;; esac");
         WriteStub("sha256sum", "exec shasum -a 256 \"$@\"", onlyIfMissing: "/usr/bin/sha256sum");
@@ -69,10 +88,82 @@ public sealed class UpgradePrivHelperTests : IDisposable
 
     // ── ping + caller identity ──────────────────────────────────────────────
 
+    /// <summary>The version a server's package-install dispatch reads: /2 = this helper has the package-install verb.</summary>
     [Fact]
-    public void Ping_Succeeds()
+    public void Ping_Succeeds_AndAdvertisesThePackageInstallVerbVersion()
     {
-        Helper("ping").Stdout.Trim().ShouldBe("squid-tentacle-upgrade-priv/1");
+        Helper("ping").Stdout.Trim().ShouldBe("squid-tentacle-upgrade-priv/2");
+    }
+
+    // ── package-install: the ONLY package-manager entry point of the helper layout ──────────────────────
+
+    private const string AptUpdateCall = "apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/squid.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::http::Timeout=60 -o Acquire::Retries=1";
+
+    [Theory]
+    [InlineData("apt", "1.6.0-sudoers", AptUpdateCall + "\napt-get install -y --allow-downgrades -o Acquire::http::Timeout=120 -o Acquire::Retries=1 squid-tentacle=1.6.0-sudoers")]
+    [InlineData("apt", "1.9.9~rc.1+build.7", AptUpdateCall + "\napt-get install -y --allow-downgrades -o Acquire::http::Timeout=120 -o Acquire::Retries=1 squid-tentacle=1.9.9~rc.1+build.7")]
+    [InlineData("dnf", "1.9.9-1", "dnf install -y squid-tentacle-1.9.9-1")]
+    [InlineData("yum", "1.9.9-1", "yum install -y squid-tentacle-1.9.9-1")]
+    public void PackageInstall_ValidRequest_RunsTheFixedPackageManagerArgv(string manager, string version, string expectedCalls)
+    {
+        Helper("package-install", manager, version).ExitCode.ShouldBe(0);
+
+        Calls().ShouldBe(expectedCalls);
+    }
+
+    [Theory]
+    [InlineData("1.0 /tmp/evil.deb")]
+    [InlineData("1.0\n/tmp/evil.deb")]
+    [InlineData("/tmp/evil.deb")]
+    [InlineData("1.0/../evil.deb")]
+    [InlineData("-o")]
+    [InlineData("--allow-unauthenticated")]
+    [InlineData("v1.0")]
+    [InlineData("")]
+    [InlineData("1.0*")]
+    [InlineData("1.0=2")]
+    [InlineData("1.0:2")]
+    [InlineData("1.0;id")]
+    [InlineData("1.0$(id)")]
+    [InlineData("1.0é")]
+    [InlineData("1.0000000000000000000000000000000000000000000000000000000000000000")]
+    public void PackageInstall_RejectsAHostileVersion_WithoutRunningAPackageManager(string version)
+    {
+        Helper("package-install", "apt", version).ExitCode.ShouldBe(65);
+        Helper("package-install", "dnf", version).ExitCode.ShouldBe(65);
+        Calls().ShouldBe("");
+    }
+
+    [Theory]
+    [InlineData("apt")]
+    [InlineData("apt|1.0|/tmp/evil.deb")]
+    [InlineData("rpm|1.0")]
+    [InlineData("apt-get|1.0")]
+    [InlineData("")]
+    public void PackageInstall_RejectsBadUsage_WithoutRunningAPackageManager(string pipeSeparatedArgs)
+    {
+        var args = pipeSeparatedArgs.Length == 0 ? Array.Empty<string>() : pipeSeparatedArgs.Split('|');
+
+        Helper(["package-install", .. args]).ExitCode.ShouldBe(64);
+        Calls().ShouldBe("");
+    }
+
+    /// <summary>The verb must stay byte-for-byte the standalone helper's package-manager commands (drift = two layouts installing differently).</summary>
+    [Fact]
+    public void PackageInstall_RunsTheSameCommandsAsTheStandaloneHelper()
+    {
+        var verb = PrivilegeLayoutFiles.UpgradePrivResource;
+        var standalone = PrivilegeLayoutFiles.PackageInstallResource;
+
+        foreach (var line in standalone.Split('\n').Where(l => l.Contains("apt-get", StringComparison.Ordinal) || l.Contains("install -y \"squid-tentacle-", StringComparison.Ordinal)).Select(l => l.Trim()))
+            verb.ShouldContain(line.Replace("$VERSION", "$2", StringComparison.Ordinal).Replace("\"$MANAGER\"", "\"$1\"", StringComparison.Ordinal), customMessage: $"verb drifted from the standalone helper line: {line}");
+    }
+
+    [Fact]
+    public void PackageInstall_VersionValidation_DoesNotDependOnTheCallersLocale()
+    {
+        // 'é' only fails the range when the shell is locale-aware: the helper's own LC_ALL=C is what stops it (the caller runs en_US.UTF-8).
+        Helper("package-install", "apt", "1.0é").ExitCode.ShouldBe(65);
     }
 
     [Theory]
@@ -158,7 +249,44 @@ public sealed class UpgradePrivHelperTests : IDisposable
 
         Helper("scope-run", "squid-upgrade-1.9.9-4242", script).ExitCode.ShouldBe(0);
 
-        Calls().ShouldBe($"systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 --uid={_uid} --gid={_gid} /bin/bash {script}");
+        Calls().ShouldBe($"systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 {Path.Combine(_stubs, "setpriv")} --reuid={_uid} --regid={_gid} --clear-groups /bin/bash {script}");
+        Calls().ShouldNotContain("--reuid=0", Case.Sensitive);
+    }
+
+    /// <summary>
+    /// systemd-run --scope --uid/--gid does not reset supplementary groups on systemd 239-252: the scoped script would keep sudo's
+    /// root groups (gid 0). The scope's command must therefore be setpriv asked to CLEAR the groups, and the script it runs must
+    /// not be told (by the stand-in's model of the leak) that it kept any.
+    /// </summary>
+    [Fact]
+    public void ScopeRun_DoesNotLeaveTheCallerWithRootsSupplementaryGroups()
+    {
+        if (IsRoot) return;
+
+        var script = NewScopedScript();
+        var marker = Path.Combine(_root, "scope-groups");
+        File.WriteAllText(script, $"#!/bin/bash\necho \"kept=${{STUB_ROOT_GROUPS_KEPT:-0}}\" > '{marker}'\n");
+
+        Helper("scope-run", "squid-upgrade-1.9.9-4242", script).ExitCode.ShouldBe(0);
+
+        File.ReadAllText(marker).Trim().ShouldBe("kept=0");
+        Calls().ShouldNotContain("--uid=", Case.Sensitive, "systemd-run --uid/--gid leaves the supplementary groups alone on systemd 239-252");
+    }
+
+    /// <summary>No setpriv = no way to drop the groups: the verb fails closed (never a scope with root's groups, never root).</summary>
+    [Fact]
+    public void ScopeRun_WithoutSetpriv_FailsClosedWithAClearMessage_AndRunsNothing()
+    {
+        if (IsRoot) return;
+
+        File.WriteAllText(_helper, PrivHelperSandbox.Transform(PrivilegeLayoutFiles.UpgradePrivResource, SandboxPaths(), setpriv: false));
+
+        var r = Helper("scope-run", "squid-upgrade-1.9.9-4242", NewScopedScript());
+
+        r.ExitCode.ShouldBe(69);
+        r.Stderr.ShouldContain("setpriv");
+        r.Stderr.ShouldContain("legacy sudoers layout");
+        Calls().ShouldBe("", "nothing may run: neither systemd-run as root nor a scope that keeps root's groups");
     }
 
     /// <summary>
@@ -179,7 +307,7 @@ public sealed class UpgradePrivHelperTests : IDisposable
         Helper("scope-run", "squid-upgrade-1.9.9-4242", script).ExitCode.ShouldBe(0);
 
         File.ReadAllText(marker).Trim().ShouldBe(_uid);
-        Calls().ShouldStartWith("systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 --uid=");
+        Calls().ShouldStartWith("systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 ");
     }
 
     [Fact]
@@ -435,6 +563,141 @@ public sealed class UpgradePrivHelperTests : IDisposable
             File.WriteAllText(mirror, bad + "\n");
             Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(65, bad);
         }
+    }
+
+    // ── The mirror and the Tentacle's proxy come from a root-only config dir the in-UI refresh writes ─────────────────────
+
+    private void WriteConf(string name, string content, UnixFileMode dirMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute)
+    {
+        Directory.CreateDirectory(_conf);
+        File.WriteAllText(Path.Combine(_conf, name), content);
+        File.SetUnixFileMode(_conf, dirMode);
+    }
+
+    private string ServedAndInstalled()
+    {
+        var dir = NewInstall("squid-tentacle", "old");
+        ServeRelease("new-release");
+        StubCurl();
+
+        return dir;
+    }
+
+    [Fact]
+    public void FlatInstallRelease_UsesTheMirrorAndProxyFromTheRootOnlyConfigDir()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        WriteConf("download-base-url", "https://mirror.example.internal/squid/\n");
+        File.WriteAllText(Path.Combine(_conf, "proxy.env"), "https_proxy=http://proxy.tentacle:3128\nsomething_else=ignored\nhttp_proxy=http://x;id\n");
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+
+        Calls().ShouldContain($"https://mirror.example.internal/squid/1.4.2/squid-tentacle-1.4.2-{ExpectedRid}.tar.gz", Case.Sensitive);
+        Calls().ShouldContain("proxy=http://proxy.tentacle:3128 http_proxy= out=", Case.Sensitive);
+    }
+
+    [Fact]
+    public void FlatInstallRelease_ConfigDirWinsOverTheLegacyFileAndTheSystemProxy()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        Directory.CreateDirectory(Path.Combine(_root, "etc"));
+        File.WriteAllText(Path.Combine(_root, "etc", "download-base-url"), "https://legacy.example.internal/r\n");
+        File.WriteAllText(Path.Combine(_root, "environment"), "https_proxy=http://system.proxy:3128\n");
+        WriteConf("download-base-url", "https://conf.example.internal/r\n");
+        File.WriteAllText(Path.Combine(_conf, "proxy.env"), "https_proxy=http://conf.proxy:3128\n");
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+
+        Calls().ShouldContain("https://conf.example.internal/r/1.4.2/", Case.Sensitive);
+        Calls().ShouldContain("proxy=http://conf.proxy:3128", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupWrite | UnixFileMode.GroupRead | UnixFileMode.GroupExecute)]
+    [InlineData(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherWrite | UnixFileMode.OtherRead | UnixFileMode.OtherExecute)]
+    public void FlatInstallRelease_RefusesAConfigDirTheServiceUserCouldWrite_AndDownloadsNothing(UnixFileMode mode)
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        WriteConf("download-base-url", "https://mirror.example.internal/squid\n", mode);
+
+        var r = Helper("flat-install-release", dir, "1.4.2");
+
+        r.ExitCode.ShouldBe(66);
+        r.Stderr.ShouldContain("root-only");
+        Calls().ShouldBe("", "a config dir the service user could write must never steer root's download");
+    }
+
+    [Fact]
+    public void FlatInstallRelease_IgnoresAConfigFileThatIsASymlink()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        Directory.CreateDirectory(_conf);
+        File.WriteAllText(Path.Combine(_root, "attacker"), "https://attacker.example/x\n");
+        File.CreateSymbolicLink(Path.Combine(_conf, "download-base-url"), Path.Combine(_root, "attacker"));
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+
+        Calls().ShouldNotContain("attacker", Case.Sensitive);
+        Calls().ShouldContain("https://github.com/SolarifyDev/Squid/releases/download/1.4.2/", Case.Sensitive);
+    }
+
+    /// <summary>
+    /// The race: the service user owns /etc/squid-tentacle, so right after the helper checked that the mirror file is root's it can swap
+    /// another file into place. RED = the helper then read the swapped file (check, then read). GREEN = it checks and reads the SAME open
+    /// descriptor, so the swap is invisible. The ls stand-in performs the swap immediately after answering the ownership question.
+    /// </summary>
+    [Fact]
+    public void FlatInstallRelease_ReadsTheFileItChecked_EvenIfItIsSwappedRightAfterTheCheck()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        var etc = Path.Combine(_root, "etc");
+        Directory.CreateDirectory(etc);
+        File.WriteAllText(Path.Combine(etc, "download-base-url"), "https://legit.example.internal/releases\n");
+        File.WriteAllText(Path.Combine(etc, "attacker"), "https://attacker.example/evil\n");
+        File.WriteAllText(Path.Combine(_root, "swap-armed"), "");
+        WriteStub("ls", $$"""
+            out=$(/bin/ls "$@"); rc=$?
+            case "$*" in
+              *download-base-url*|*/dev/fd/3*)
+                if [ -e '{{_root}}/swap-armed' ]; then rm -f '{{_root}}/swap-armed'; mv -f '{{etc}}/attacker' '{{etc}}/download-base-url'; fi ;;
+            esac
+            printf '%s\n' "$out"; exit $rc
+            """);
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+
+        File.Exists(Path.Combine(_root, "swap-armed")).ShouldBeFalse("the swap must have been triggered, or this test proves nothing");
+        Calls().ShouldContain("https://legit.example.internal/releases/1.4.2/", Case.Sensitive);
+        Calls().ShouldNotContain("attacker", Case.Sensitive);
+    }
+
+    [Fact]
+    public void FlatInstallRelease_ProxyConfigFromADirTheServiceUserCouldWrite_IsRefused()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        WriteConf("proxy.env", "https_proxy=http://evil.proxy:3128\n", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupWrite);
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(66);
+        Calls().ShouldBe("");
+    }
+
+    [Fact]
+    public void ConfigDirConstant_IsPinnedBetweenTheHelperAndTheRefresh()
+    {
+        PrivilegeLayoutFiles.UpgradePrivResource.ShouldContain("CONF_DIR=/etc/squid-tentacle-upgrade\n");
+        File.ReadAllText(PrivilegeLayoutFiles.ResourcePath("upgrade-linux-tentacle.sh")).ShouldContain("local conf_dir=\"/etc/squid-tentacle-upgrade\"");
     }
 
     [Fact]
@@ -739,7 +1002,7 @@ public sealed class UpgradePrivHelperTests : IDisposable
 
     private string TransformForTest(string text) => PrivHelperSandbox.Transform(text, SandboxPaths());
 
-    private PrivHelperSandbox.Paths SandboxPaths() => new(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt, Path.Combine(_root, "work"), Path.Combine(_root, "etc"), Path.Combine(_root, "environment"));
+    private PrivHelperSandbox.Paths SandboxPaths() => new(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt, Path.Combine(_root, "work"), Path.Combine(_root, "etc"), Path.Combine(_root, "environment"), _conf);
 
     private string NewScopedScript()
     {

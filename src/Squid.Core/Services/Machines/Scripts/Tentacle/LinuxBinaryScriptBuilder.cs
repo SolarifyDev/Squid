@@ -15,8 +15,10 @@ public sealed class LinuxBinaryScriptBuilder : TentacleInstallScriptBuilderBase
         var lines = new List<string>
         {
             "# Step 1: Install Tentacle",
-            // --server lets the installer ask this server whether it can drive the root-escalation-free sudoers layout.
-            $"curl -fsSL https://raw.githubusercontent.com/SolarifyDev/Squid/main/deploy/scripts/install-tentacle.sh | sudo bash -s -- --server \"{command.ServerUrl}\"",
+            // This server drives the root-escalation-free sudoers layout, so it says so: --privilege-layout helper skips the installer's own
+            // probe of {server}/api/setup/status (an HTTPS request that fails silently against a self-signed server certificate and would leave
+            // the host on the legacy layout). --server stays for the installer's other uses of the server address.
+            $"curl -fsSL https://raw.githubusercontent.com/SolarifyDev/Squid/main/deploy/scripts/install-tentacle.sh | sudo bash -s -- --server \"{command.ServerUrl}\" --privilege-layout helper",
             "",
             "# Step 2: Register with server"
         };

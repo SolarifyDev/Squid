@@ -77,8 +77,9 @@ public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
         //   -o APT::Get::List-Cleanup=0          (don't prune other lists)
         //   -o Acquire::http::Timeout=60         (fail fast on wedged networks)
         //   -o Acquire::Retries=1                (single retry, not default 3)
-        // 1.9.9+ hosts run these through LinuxPackageInstallHelper (same flags,
-        // baked into the helper); older hosts keep the exact legacy invocation
+        // Hosts on the least-privilege layout run these through the upgrade-priv
+        // package-install verb, 1.9.9+ hosts through LinuxPackageInstallHelper (same
+        // flags, baked into each); older hosts keep the exact legacy invocation
         // below, which their argument-wildcard sudoers rules match.
         return $$"""
                  if [ "$INSTALL_OK" != "1" ]; then
@@ -155,6 +156,8 @@ public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
                        OLD_VERSION_APT="<none>"
                      fi
 
+                     {{LinuxPackageInstallDispatch.RenderSelect()}}
+
                      # ── C1 (1.6.0): pre-upgrade snapshot for auto-rollback ─────────
                      # Download the CURRENT version's .deb from GitHub Releases so
                      # Phase B can `dpkg -i --force-downgrade` it on health-check
@@ -172,7 +175,7 @@ public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
                      # snapshot URL or file path — mirrors safe_version() in the
                      # main script's Phase B rollback path.
                      SQUID_UPGRADE_ROLLBACK_SNAPSHOT=""
-                     if [ -x "{{LinuxUpgradePrivHelper.FilePath}}" ]; then
+                     if [ -n "$PRIV_PING" ]; then
                        # Least-privilege host: ROOT takes the snapshot from the signed Squid repo into a
                        # root-owned dir and records its sha256; the rollback applies only that verified
                        # file. (The version above is already sanitized; the helper validates it again.)
@@ -215,11 +218,21 @@ public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
                      # alone is enough to suppress interactive prompts for our squid-tentacle
                      # package (it has no debconf questions); DEBIAN_FRONTEND=noninteractive
                      # was belt-and-suspenders we can safely drop.
-                     # 1.9.9+ installs ship a root-owned helper granted by a wildcard-free
-                     # sudoers rule (sudo-rs rejects argument wildcards). Older installs
-                     # only have the legacy argument-wildcard rules, so their exact
-                     # commands below stay unchanged.
-                     if [ -x "{{LinuxPackageInstallHelper.FilePath}}" ]; then
+                     # How the install is granted was decided above by asking sudo (PKG_INSTALL_VIA):
+                     #   priv   - the upgrade-priv helper layout: its package-install verb.
+                     #   helper - 1.9.9+ installs: the standalone root-owned helper granted by a
+                     #            wildcard-free sudoers rule (sudo-rs rejects argument wildcards).
+                     #   (none) - older installs only have the legacy argument-wildcard rules, so
+                     #            their exact commands below stay unchanged.
+                     if [ "$PKG_INSTALL_VIA" = "priv" ]; then
+                       if sudo -n "{{LinuxUpgradePrivHelper.FilePath}}" package-install apt "{{targetVersion}}"; then
+                         INSTALL_OK=1
+                         INSTALL_METHOD=apt
+                         echo "[upgrade-method:apt] Installed squid-tentacle={{targetVersion}} via apt (upgrade-priv package-install)"
+                       else
+                         echo "[upgrade-method:apt] upgrade-priv package-install failed (exit $?); falling through to next method"
+                       fi
+                     elif [ "$PKG_INSTALL_VIA" = "helper" ]; then
                        if sudo -n "{{LinuxPackageInstallHelper.FilePath}}" apt "{{targetVersion}}"; then
                          INSTALL_OK=1
                          INSTALL_METHOD=apt

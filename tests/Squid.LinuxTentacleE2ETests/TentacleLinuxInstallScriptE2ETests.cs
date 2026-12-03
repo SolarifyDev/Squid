@@ -848,23 +848,20 @@ public sealed class TentacleLinuxInstallScriptE2ETests
         ruleLines.Any(l => l.Contains("systemd-run")).ShouldBeFalse("sudoers must not grant systemd-run (runs any command as root)");
         ruleLines.Any(l => l.Contains('*')).ShouldBeFalse("sudoers must contain no wildcard rule (a glob also matches an extra argument such as a local .deb)");
 
-        // ── Package-install helper (1.9.9) ─────────────────────────────────
-        // The runner's default sudo is sudo-rs (ubuntu-latest = 26.04), which
-        // rejects argument wildcards: before 1.9.9 visudo rejected the WHOLE
-        // file here and this test was red. The helper + CORE block must now
-        // install, and sudo itself must grant both privileges the server uses.
-        const string helperPath = "/usr/libexec/squid-tentacle/package-install";
+        // ── Helper layout: package installation only through upgrade-priv ───────────────
+        // The runner's default sudo is sudo-rs (ubuntu-latest = 26.04), which rejects argument wildcards, so the
+        // grant is a bare path. In the helper layout the ONLY package-installation path is the upgrade-priv helper's
+        // package-install verb: a standalone package-install helper is neither installed nor granted, because an
+        // older Squid server that only knows it would install the new package and then fail to restart the host.
+        const string standaloneHelperPath = "/usr/libexec/squid-tentacle/package-install";
 
-        sudoersContent.ShouldContain($"squid-tentacle ALL=(root) NOPASSWD: {helperPath}\n",
-            customMessage: "sudoers MUST grant the package-install helper as a bare path (no arguments, no '*').");
-
-        LinuxInstallScriptContext.SudoFileOwnership(helperPath).ShouldBe("root:root:755",
-            customMessage: "the helper MUST be root-owned 0755 — a helper the service user can rewrite is a root shell.");
+        sudoersContent.ShouldNotContain(standaloneHelperPath,
+            customMessage: "the helper layout must NOT grant the standalone package-install helper (see the comment above).");
+        LinuxInstallScriptContext.SudoFileExists(standaloneHelperPath).ShouldBeFalse(
+            customMessage: "the helper layout must not install the standalone package-install helper.");
         LinuxInstallScriptContext.SudoFileOwnership("/usr/libexec/squid-tentacle").ShouldBe("root:root:755",
-            customMessage: "the helper's directory MUST be root-owned so the service user cannot swap the helper out.");
+            customMessage: "the helpers' directory MUST be root-owned so the service user cannot swap a helper out.");
 
-        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", helperPath, "apt", "1.6.0").ShouldBe(0,
-            customMessage: "host sudo MUST let the service user run the helper — check `sudo -u squid-tentacle sudo -n -l " + helperPath + " apt 1.6.0` manually.");
         const string privHelperPath = "/usr/libexec/squid-tentacle/upgrade-priv";
 
         sudoersContent.ShouldContain($"squid-tentacle ALL=(root) NOPASSWD: {privHelperPath}\n",
@@ -873,6 +870,8 @@ public sealed class TentacleLinuxInstallScriptE2ETests
             customMessage: "the upgrade-priv helper MUST be root-owned 0755.");
         LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", privHelperPath, "ping").ShouldBe(0,
             customMessage: "host sudo MUST let the service user run the upgrade-priv helper — check `sudo -u squid-tentacle sudo -n -l " + privHelperPath + " ping` manually.");
+        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", privHelperPath, "package-install", "apt", "1.6.0").ShouldBe(0,
+            customMessage: "host sudo MUST let the service user run the package-install verb — check `sudo -u squid-tentacle sudo -n -l " + privHelperPath + " package-install apt 1.6.0` manually.");
         LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", "/usr/bin/systemd-run", "--scope", "--collect", "--quiet", "/bin/true").ShouldNotBe(0,
             customMessage: "host sudo MUST NOT let the service user run systemd-run: that is a root shell for every deployment script.");
 
