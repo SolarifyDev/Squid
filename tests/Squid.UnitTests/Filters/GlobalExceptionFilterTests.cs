@@ -239,6 +239,38 @@ public class GlobalExceptionFilterTests
         Response(context).Msg.ShouldNotContain("SubmitInterruptionCommand");
     }
 
+    public static TheoryData<Exception, HttpStatusCode, string> PlanRefusals => new()
+    {
+        { new Squid.Core.Services.Plans.Exceptions.PlanTokenInvalidException(), HttpStatusCode.BadRequest, "PlanTokenInvalid" },
+        { new Squid.Core.Services.Plans.Exceptions.PlanExpiredException(DateTimeOffset.UnixEpoch), HttpStatusCode.Conflict, "PlanExpired" },
+        { new Squid.Core.Services.Plans.Exceptions.PlanRequestMismatchException(), HttpStatusCode.UnprocessableEntity, "PlanRequestMismatch" },
+        { new Squid.Core.Services.Plans.Exceptions.PlanDriftedException(), HttpStatusCode.Conflict, "PlanDrifted" },
+        { new Squid.Core.Services.Plans.Exceptions.PlanApplyInProgressException("abc"), HttpStatusCode.Conflict, "PlanApplyInProgress" },
+    };
+
+    [Theory]
+    [MemberData(nameof(PlanRefusals))]
+    public void PlanRefusals_MapToTheirStatus_AndStableErrorKind(Exception exception, HttpStatusCode code, string errorKind)
+    {
+        var context = Execute(exception);
+
+        AssertEnvelope(context, code, exception.Message);
+        Response(context).ErrorKind.ShouldBe(errorKind);
+    }
+
+    [Fact]
+    public void ConfirmationRequired_Is409_AndCarriesThePlanSummaryAsData()
+    {
+        var confirmation = new Squid.Message.Models.Plans.PlanConfirmationDto { PlanId = "plan-1", Risk = Squid.Message.Enums.ChangeRisk.High, Operations = [new() { Ref = "drop", OperationId = "Environment_DeleteEnvironments", Summary = "Delete environments." }] };
+
+        var context = Execute(new Squid.Core.Services.Plans.Exceptions.PlanConfirmationRequiredException(confirmation));
+
+        var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse<Squid.Message.Models.Plans.PlanConfirmationDto>>();
+        response.Code.ShouldBe(HttpStatusCode.Conflict);
+        response.ErrorKind.ShouldBe("ConfirmationRequired");
+        response.Data.ShouldBeSameAs(confirmation);
+    }
+
     [Fact]
     public void ImportedReadOnly_409()
     {

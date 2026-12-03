@@ -34,6 +34,7 @@ public static class EventCategoryRegistry
         [EventCategory.DeploymentTimedOut] = new("Deployment timed out", "Deploy to {Environment} timed out for {Release}"),
 
         [EventCategory.EnvironmentProtectionChanged] = new("Environment protection changed", "Protection of {Document} was changed"),
+        [EventCategory.AgentPlanApplied] = new("Plan applied", "A previewed plan was applied"),
 
         [EventCategory.ImportedOctopusEvent] = new("Imported Octopus event", "Octopus event imported for {Release} to {Environment}")
     };

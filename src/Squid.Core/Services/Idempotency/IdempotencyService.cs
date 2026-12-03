@@ -12,7 +12,7 @@ public sealed class IdempotencyService(IAgentCallContext callContext, Idempotenc
 {
     public async Task<IdempotencyTicket> BeginAsync(object command, CancellationToken ct)
     {
-        if (callContext.Credentials?.IdempotencyKey is not { } key) return null;
+        if (callContext.CredentialsFor(command)?.IdempotencyKey is not { } key) return null;
 
         EnsureValidKey(key);
 
@@ -20,15 +20,16 @@ public sealed class IdempotencyService(IAgentCallContext callContext, Idempotenc
 
         var reservation = await store.ReserveAsync(claim, setting.LockTimeout, ct).ConfigureAwait(false);
 
-        return Admit(claim, reservation);
+        return Admit(command, claim, reservation);
     }
 
-    // Saved here rather than by the unit-of-work step around this one: a failed save then reaches AbandonAsync and gives the key back.
+    // Saved here rather than by the unit-of-work step around this one: a failed save then reaches AbandonAsync and gives the key back. Saved
+    // whatever the call's token says: the handler already returned, so a client that disconnects now must not cost it its key.
     public async Task CompleteAsync(IdempotencyTicket ticket, object response, CancellationToken ct)
     {
         store.Complete(ticket.RecordId, IdempotencyJson.TypeName(response?.GetType()), IdempotencyJson.SerializeResponse(response));
 
-        await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+        await unitOfWork.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
 
         unitOfWork.ShouldSaveChanges = false;
     }
@@ -37,7 +38,7 @@ public sealed class IdempotencyService(IAgentCallContext callContext, Idempotenc
     {
         try
         {
-            await store.ReleaseAsync(ticket.RecordId, CancellationToken.None).ConfigureAwait(false);
+            await store.ReleaseAsync(ticket, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -53,17 +54,17 @@ public sealed class IdempotencyService(IAgentCallContext callContext, Idempotenc
             throw new IdempotencyKeyInvalidException();
     }
 
-    private IdempotencyTicket Admit(IdempotencyClaim claim, IdempotencyReservation reservation) => reservation.Outcome switch
+    private IdempotencyTicket Admit(object command, IdempotencyClaim claim, IdempotencyReservation reservation) => reservation.Outcome switch
     {
-        IdempotencyReservationOutcome.Acquired => new IdempotencyTicket(reservation.RecordId),
-        IdempotencyReservationOutcome.Replay => throw Replay(reservation),
+        IdempotencyReservationOutcome.Acquired => new IdempotencyTicket(reservation.RecordId, reservation.LockedUntil, reservation.TakenOverFrom),
+        IdempotencyReservationOutcome.Replay => throw Replay(command, reservation),
         IdempotencyReservationOutcome.Reused => throw new IdempotencyKeyReusedException(claim.MessageType),
         _ => throw new IdempotentRequestInFlightException(claim.MessageType)
     };
 
-    private IdempotentReplayException Replay(IdempotencyReservation reservation)
+    private IdempotentReplayException Replay(object command, IdempotencyReservation reservation)
     {
-        callContext.MarkReplayed();
+        callContext.MarkReplayed(command);
 
         return new IdempotentReplayException(IdempotencyJson.DeserializeResponse(reservation.ResponseJson, IdempotencyJson.ResolveType(reservation.ResponseType)));
     }

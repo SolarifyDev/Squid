@@ -90,13 +90,46 @@ public class HttpAgentCallContextTests
     }
 
     [Fact]
+    public void ADeclaredMessage_CarriesOnlyItsOwnCredentials_NeverTheHeaderOfTheCallAroundIt()
+    {
+        var context = new HttpAgentCallContext(Accessor(Http("apply-key")));
+        var driver = new object();
+        var keyed = new object();
+        var keyless = new object();
+
+        context.Submit(keyed, new Squid.Message.Models.AiAgents.AgentCallCredentials("plan:abc:0"));
+        context.Submit(keyless);
+
+        context.CredentialsFor(driver).IdempotencyKey.ShouldBe("apply-key", "an undeclared message carries what the caller sent");
+        context.CredentialsFor(keyed).IdempotencyKey.ShouldBe("plan:abc:0");
+        context.CredentialsFor(keyless).ShouldBeNull("a plan's operation must never consume the key of the apply call");
+
+        context.Exit(keyed);
+
+        context.CredentialsFor(keyed).IdempotencyKey.ShouldBe("apply-key", "the declaration is gone once the operation exited");
+    }
+
+    [Fact]
     public void MarkReplayed_SetsTheReplayHeader()
     {
         var http = Http(null);
 
-        new HttpAgentCallContext(Accessor(http)).MarkReplayed();
+        new HttpAgentCallContext(Accessor(http)).MarkReplayed(new object());
 
         http.Response.Headers["Idempotent-Replayed"].ToString().ShouldBe("true");
+    }
+
+    [Fact]
+    public void MarkReplayed_ForAnOperationADriverDeclared_LeavesTheCallUnmarked()
+    {
+        var http = Http(null);
+        var context = new HttpAgentCallContext(Accessor(http));
+        var operation = new object();
+
+        context.Submit(operation, new Squid.Message.Models.AiAgents.AgentCallCredentials("plan:p:0"));
+        context.MarkReplayed(operation);
+
+        http.Response.Headers.ContainsKey("Idempotent-Replayed").ShouldBeFalse("a resumed plan's operation answering its first result does not make the apply a replay");
     }
 
     private static DefaultHttpContext Http(string key)

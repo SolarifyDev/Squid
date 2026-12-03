@@ -1,6 +1,8 @@
+using Squid.Core.Persistence.Db;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans.Previewers;
 using Squid.Core.Settings.Plans;
@@ -15,9 +17,10 @@ namespace Squid.Core.Services.Plans;
 /// step stops it right before its handler, so nothing runs and the unit of work saves nothing. What refused it becomes a blocker; its targets,
 /// the permissions it needs and, for an update or delete, the diff against the current resource are read without writing. An operation that
 /// passed the pipeline and has an <see cref="Previewers.IOperationPreviewer"/> also gets its command's own read-only checks (a rich preview).
-/// A plan without blockers gets a token binding the caller, the request and the current state.
+/// A plan without blockers gets a token binding the caller, the request and the current state. Applying checks that token and runs the same
+/// operations for real, each as a submitted call of its own (PlanService.Apply.cs).
 /// </summary>
-public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting, IEnumerable<IOperationPreviewer> previewers, IProtectedEnvironmentReasons protectedEnvironments) : IPlanService
+public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting, IEnumerable<IOperationPreviewer> previewers, IProtectedEnvironmentReasons protectedEnvironments, IAppliedPlans appliedPlans, IRepository repository, IUnitOfWork unitOfWork, IEventService events) : IPlanService
 {
     public async Task<PlanDto> PreviewAsync(CreatePlanRequest request, CancellationToken ct)
     {

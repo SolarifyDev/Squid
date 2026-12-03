@@ -67,6 +67,47 @@ public class PlanReferencesTests
         PlanReferences.IsAbout([new PlanReferenceSite("/child/count", "a", "/n"), new PlanReferenceSite("/scopes/0/value", "a", "/v")], propertyName).ShouldBe(about);
     }
 
+    [Fact]
+    public void Resolve_ReplacesEveryReferenceByWhatItsPointerFindsInTheEarlierResult_TextFieldsTakingTheLiteralText()
+    {
+        var results = new Dictionary<string, JsonNode> { ["a"] = JsonNode.Parse("""{"id":42,"name":"orders","list":[{"v":7}],"on":true}""") };
+        var operation = Operation("""{"id":{"$ref":"a","path":"/id"},"name":{"$ref":"a","path":"/id"},"tags":[{"$ref":"a","path":"/list/0/v"},"kept"],"child":{"count":{"$ref":"a","path":"/list/0/v"}},"enabled":{"$ref":"a","path":"/on"}}""", ("id", """{"$ref":"a","path":"/id"}"""), ("name", "\"literal\""));
+
+        var resolved = PlanReferences.Resolve(operation, typeof(Target), results);
+
+        resolved.Body!.Value.GetRawText().ShouldBe("""{"id":42,"name":"42","tags":["7","kept"],"child":{"count":7},"enabled":true}""");
+        resolved.RouteValues["id"].GetRawText().ShouldBe("42");
+        resolved.RouteValues["name"].GetString().ShouldBe("literal");
+        PlanReferences.Find(resolved).ShouldBeEmpty("nothing is left to resolve");
+        (resolved.Ref, resolved.OperationId).ShouldBe(("op", "X"));
+    }
+
+    [Theory]
+    [InlineData("missing", "/id")]       // the operation it names has no result
+    [InlineData("a", "/nope")]           // nothing at the path
+    [InlineData("a", "/list/5")]         // past the end of an array
+    [InlineData("a", "/name/x")]         // into a scalar
+    public void Resolve_RefusesAReferenceThatFindsNothing(string reference, string path)
+    {
+        var results = new Dictionary<string, JsonNode> { ["a"] = JsonNode.Parse("""{"id":42,"name":"orders","list":[{"v":7}]}""") };
+        var operation = Operation($$$"""{"id":{"$ref":"{{{reference}}}","path":"{{{path}}}"}}""");
+
+        var resolve = () => PlanReferences.Resolve(operation, typeof(Target), results);
+
+        resolve.ShouldThrow<Squid.Core.Services.Plans.Exceptions.PlanOperationRejectedException>().Issues.ShouldHaveSingleItem().Code.ShouldBe(PlanIssueCodes.InvalidReference);
+    }
+
+    [Theory]
+    [InlineData("", """{"a/b":{"~x":[1,2]}}""")]
+    [InlineData("/a~1b", """{"~x":[1,2]}""")]
+    [InlineData("/a~1b/~0x/1", "2")]
+    public void TryFind_FollowsRfc6901Pointers(string pointer, string expected)
+    {
+        PlanReferences.TryFind(JsonNode.Parse("""{"a/b":{"~x":[1,2]}}"""), pointer, out var found).ShouldBeTrue();
+
+        found!.ToJsonString().ShouldBe(expected);
+    }
+
     private static PlanOperationDto Operation(string body, params (string Name, string Value)[] routeValues) => new() { Ref = "op", OperationId = "X", Body = JsonDocument.Parse(body).RootElement, RouteValues = routeValues.ToDictionary(r => r.Name, r => JsonDocument.Parse(r.Value).RootElement) };
 
     public sealed class Target

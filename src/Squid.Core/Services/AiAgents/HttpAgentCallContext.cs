@@ -14,7 +14,7 @@ public sealed class HttpAgentCallContext(IHttpContextAccessor httpContextAccesso
     private static readonly object OwnerItemKey = new();
 
     private readonly Dictionary<object, bool> _inFlight = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<object> _declared = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<object, AgentCallCredentials> _declared = new(ReferenceEqualityComparer.Instance);
     private Lazy<AgentCallCredentials> _credentials;
 
     public AgentCallCredentials Credentials => (_credentials ??= new Lazy<AgentCallCredentials>(() => ReadCredentials(httpContextAccessor?.HttpContext))).Value;
@@ -25,16 +25,26 @@ public sealed class HttpAgentCallContext(IHttpContextAccessor httpContextAccesso
         {
             if (_inFlight.TryGetValue(message, out var submitted)) return submitted;
 
-            submitted = _inFlight.Count == 0 || _declared.Contains(message);
+            submitted = _inFlight.Count == 0 || _declared.ContainsKey(message);
             _inFlight[message] = submitted;
 
             return submitted;
         }
     }
 
-    public void Submit(object message)
+    public void Submit(object message, AgentCallCredentials credentials = null)
     {
-        lock (_inFlight) _declared.Add(message);
+        lock (_inFlight) _declared[message] = credentials;
+    }
+
+    public AgentCallCredentials CredentialsFor(object message)
+    {
+        lock (_inFlight)
+        {
+            if (_declared.TryGetValue(message, out var declared)) return declared;
+        }
+
+        return Credentials;
     }
 
     public void Exit(object message)
@@ -46,8 +56,13 @@ public sealed class HttpAgentCallContext(IHttpContextAccessor httpContextAccesso
         }
     }
 
-    public void MarkReplayed()
+    public void MarkReplayed(object message)
     {
+        lock (_inFlight)
+        {
+            if (_declared.ContainsKey(message)) return;
+        }
+
         if (httpContextAccessor?.HttpContext is { } context) context.Response.Headers[IdempotencyHeaders.Replayed] = "true";
     }
 
