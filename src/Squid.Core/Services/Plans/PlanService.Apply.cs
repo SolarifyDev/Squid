@@ -5,6 +5,7 @@ using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Messaging;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Message.Commands.Plans;
+using Squid.Message.Enums;
 using Squid.Message.Enums.Events;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.AiAgents;
@@ -47,6 +48,7 @@ public partial class PlanService
         BindAsPreviewed();
         await FindEarlierApplyAsync(ct).ConfigureAwait(false);
         await EnsureStateUnchangedAsync(ct).ConfigureAwait(false);
+        await RecomputeRiskAsync(ct).ConfigureAwait(false);
         await EnsureConfirmedAsync(command, ct).ConfigureAwait(false);
         await TakeTokenAsync(ct).ConfigureAwait(false);
 
@@ -145,9 +147,26 @@ public partial class PlanService
 
     private static IEnumerable<(Squid.Message.Enums.ResourceKind Kind, int Id)> NamedBy(object message) => MessageScopeDeclarations.For(message.GetType()).SelectMany(declaration => MessageScopeDeclarations.ReadIds(declaration, message).Select(id => (declaration.Kind, id)));
 
+    // The risk the token was issued with can rise for an AI agent after the preview without any resource the plan names changing: an environment
+    // a target sits in, or a variable is scoped to, became protected. The operations are summarised again as the confirmation would show them;
+    // a plan already High cannot rise, and protection weighs nothing for anyone else, so neither is summarised.
+    private async Task RecomputeRiskAsync(CancellationToken ct)
+    {
+        _ctx.Risk = _ctx.Token.Risk;
+
+        if (!origin.IsAiAgent || _ctx.Token.Risk == ChangeRisk.High) return;
+
+        var summaries = await SummariesAsync(ct).ConfigureAwait(false);
+
+        _ctx.Risk = summaries.Select(s => OperationRisk(s.Risk, s.RiskReasons)).Append(_ctx.Token.Risk).Max();
+    }
+
+    // A plan whose risk rose to High since the preview needs a person's confirmation like one previewed High: it is never applied at the lower risk.
+    private bool ConfirmationRequired => _ctx.Token.RequiresConfirmation || RequiresConfirmation(_ctx.Risk);
+
     private async Task EnsureConfirmedAsync(ApplyPlanCommand command, CancellationToken ct)
     {
-        if (!_ctx.Token.RequiresConfirmation || IsConfirmed(command)) return;
+        if (!ConfirmationRequired || IsConfirmed(command)) return;
 
         throw new PlanConfirmationRequiredException(await BuildConfirmationAsync(ct).ConfigureAwait(false));
     }
@@ -168,11 +187,21 @@ public partial class PlanService
     // What a person confirms is computed here, from the server's own view of the resources, never from anything the client describes.
     private async Task<PlanConfirmationDto> BuildConfirmationAsync(CancellationToken ct)
     {
-        var operations = new List<PlanOperationSummaryDto>();
+        var operations = await SummariesAsync(ct).ConfigureAwait(false);
 
-        for (var index = 0; index < _ctx.Operations.Count; index++) operations.Add(await SummarizeAsync(index, ct).ConfigureAwait(false));
+        return new PlanConfirmationDto { PlanId = _ctx.Token.Id, Risk = _ctx.Risk, ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(_ctx.Token.ExpiresAt), Operations = operations };
+    }
 
-        return new PlanConfirmationDto { PlanId = _ctx.Token.Id, Risk = _ctx.Token.Risk, ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(_ctx.Token.ExpiresAt), Operations = operations };
+    // Summarised once per apply: recomputing the risk and building the confirmation read the same summaries.
+    private async Task<List<PlanOperationSummaryDto>> SummariesAsync(CancellationToken ct)
+    {
+        if (_ctx.Summaries != null) return _ctx.Summaries;
+
+        var summaries = new List<PlanOperationSummaryDto>();
+
+        for (var index = 0; index < _ctx.Operations.Count; index++) summaries.Add(await SummarizeAsync(index, ct).ConfigureAwait(false));
+
+        return _ctx.Summaries = summaries;
     }
 
     // The operation previewed again as the caller, as the preview did: dry-run through the pipe (the rich preview and the protected-environment
@@ -223,7 +252,10 @@ public partial class PlanService
         try
         {
             var bound = BindResolved(index);
-            var response = await SendSubmittedAsync(bound, new AgentCallCredentials(OperationIdempotencyKey(_ctx.Token.Id, index)), ct).ConfigureAwait(false);
+
+            await EnsureResolvedRiskConfirmedAsync(index, bound, ct).ConfigureAwait(false);
+
+            var response = await SendSubmittedAsync(bound, new AgentCallCredentials(OperationIdempotencyKey(_ctx.Token.Id, index), _ctx.Token.Id), ct).ConfigureAwait(false);
 
             return Applied(index, EnsureSucceeded(response));
         }
@@ -237,6 +269,19 @@ public partial class PlanService
         }
     }
 
+    // An operation that referred to an earlier result was previewed with a placeholder there, so an environment it reaches through that result
+    // (a protected one included) was not in the plan's risk. Once resolved, an AI agent's operation that touches a protected environment runs only
+    // in a plan a person confirmed as High; otherwise it stops here with ConfirmationRequired, and the plan with it.
+    private async Task EnsureResolvedRiskConfirmedAsync(int index, BoundOperation bound, CancellationToken ct)
+    {
+        if (!origin.IsAiAgent || _ctx.Risk == ChangeRisk.High || _ctx.Previewed[index].References.Count == 0) return;
+
+        var reasons = await protectedEnvironments.OfMessageAsync([_ctx.SpaceId], bound.Message, ct).ConfigureAwait(false);
+
+        if (reasons.Count > 0)
+            throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, $"Once its references resolved, this operation touches protected environment {reasons[0].EnvironmentName}; preview the plan again and have a person confirm it");
+    }
+
     private BoundOperation BindResolved(int index)
     {
         var resolved = PlanReferences.Resolve(_ctx.Operations[index], _ctx.Previewed[index].Message.GetType(), _ctx.Results);
@@ -247,7 +292,8 @@ public partial class PlanService
         return bound;
     }
 
-    // Declared submitted with its own key, so the gate, idempotency and validation treat it as a call of its own, not as part of the apply call.
+    // Declared submitted with its own key, so the gate, idempotency and validation treat it as a call of its own, not as part of the apply call;
+    // and with the plan's id, which tells the AI-agent risk gate its risk was confirmed by this plan (a client can never set it).
     private async Task<object> SendSubmittedAsync(BoundOperation bound, AgentCallCredentials credentials, CancellationToken ct)
     {
         callContext.Submit(bound.Message, credentials);
@@ -365,8 +411,8 @@ public partial class PlanService
     {
         PlanId = _ctx.Token.Id,
         Status = result.Status.ToString(),
-        Risk = _ctx.Token.Risk.ToString(),
-        ConfirmationRequired = _ctx.Token.RequiresConfirmation,
+        Risk = _ctx.Risk.ToString(),
+        ConfirmationRequired = ConfirmationRequired,
         ConfirmationMethod = string.IsNullOrWhiteSpace(command.ConfirmationMethod) ? null : command.ConfirmationMethod,
         Origin = origin.Current.ToString(),
         Resumed = _ctx.Resuming,

@@ -225,7 +225,28 @@ public class GlobalExceptionFilterTests
     {
         { new Squid.Core.Services.AiAgents.Exceptions.HumanOnlyOperationException("SubmitInterruptionCommand"), "HumanOnlyOperation" },
         { new Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException("SubmitInterruptionCommand"), "InteractiveSessionRequired" },
+        { new Squid.Core.Services.AiAgents.Exceptions.AiAgentAccessDisabledException(1), "AiAgentAccessDisabled" },
+        { new Squid.Core.Services.AiAgents.Exceptions.AiAgentWritesDisabledException(1, "SubmitInterruptionCommand"), "AiAgentWritesDisabled" },
+        { new Squid.Core.Services.AiAgents.Exceptions.NotAvailableToAiAgentsException("SubmitInterruptionCommand"), "NotAvailableToAiAgents" },
     };
+
+    public static TheoryData<Exception, string> AgentPreconditions => new()
+    {
+        { new Squid.Core.Services.AiAgents.Exceptions.PlanRequiredException("CreateDeploymentCommand", Squid.Message.Enums.ChangeRisk.High), "PlanRequired" },
+        { new Squid.Core.Services.AiAgents.Exceptions.IdempotencyKeyRequiredException("CreateDeploymentCommand"), "IdempotencyKeyRequired" },
+    };
+
+    [Theory]
+    [MemberData(nameof(AgentPreconditions))]
+    public void AgentPreconditions_Map428_WithTheirErrorKind_AndTellWhatToDo(Exception exception, string errorKind)
+    {
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.PreconditionRequired, exception.Message);
+        Response(context).ErrorKind.ShouldBe(errorKind);
+        Response(context).Msg.ShouldNotContain("CreateDeploymentCommand");
+        Response(context).Msg.ShouldContain(errorKind == "PlanRequired" ? "api/v2/plans" : "Idempotency-Key");
+    }
 
     [Theory]
     [MemberData(nameof(AgentGateRefusals))]

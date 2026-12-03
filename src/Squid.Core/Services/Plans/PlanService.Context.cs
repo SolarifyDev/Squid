@@ -29,6 +29,8 @@ public partial class PlanService
         public DateTime? HeldLock { get; set; }
         public bool Superseded { get; set; }
         public List<BoundOperation> Previewed { get; } = [];
+        public ChangeRisk Risk { get; set; }
+        public List<PlanOperationSummaryDto> Summaries { get; set; }
         public Dictionary<string, JsonNode> Results { get; } = new(StringComparer.Ordinal);
         public List<PlanOperationResultDto> OperationResults { get; } = [];
     }

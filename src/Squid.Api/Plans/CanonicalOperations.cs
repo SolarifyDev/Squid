@@ -23,6 +23,12 @@ public sealed partial class CanonicalOperations(IApiDescriptionGroupCollectionPr
 
     public CanonicalOperation Find(string operationId) => _all.Value.FirstOrDefault(o => string.Equals(o.OperationId, operationId, StringComparison.Ordinal));
 
+    /// <summary>Every canonical operation of the route table.</summary>
+    public IReadOnlyList<CanonicalOperation> All => _all.Value;
+
+    /// <summary>A canonical operation that binds <paramref name="messageType"/> from a request, as the operation binder needs; null when there is none.</summary>
+    public CanonicalOperation BindableFrom(Type messageType) => _all.Value.FirstOrDefault(o => o.MessageType == messageType && !o.Derived);
+
     /// <summary>The canonical GET of the same template that binds a read message; null when there is none.</summary>
     public CanonicalOperation ReadOf(CanonicalOperation operation) => _all.Value.FirstOrDefault(o => o.HttpMethod == HttpMethods.Get && o.Template == operation.Template && o.MessageType is { } type && !o.Derived && typeof(IRequest).IsAssignableFrom(type));
 

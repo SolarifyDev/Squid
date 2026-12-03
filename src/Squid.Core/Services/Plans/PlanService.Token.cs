@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.WebUtilities;
+using Squid.Core.Services.AiAgents;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
@@ -36,7 +37,10 @@ public partial class PlanService
 
     // A High plan is confirmed by a person in the AI agent's own harness before it is applied; nothing here waits for it.
     // A command that declares no tier counts as High: the guard on every command should make that impossible, and unknown must not mean safe.
-    private ChangeRisk PlanRisk() => _ctx.Previews.Select(p => p.Risk ?? ChangeRisk.High).DefaultIfEmpty(ChangeRisk.Low).Max();
+    private ChangeRisk PlanRisk() => _ctx.Previews.Select(p => OperationRisk(p.Risk, p.RiskReasons)).DefaultIfEmpty(ChangeRisk.Low).Max();
+
+    // For an AI agent an operation that touches a protected environment weighs High whatever it declares; for anyone else protection changes nothing.
+    private ChangeRisk OperationRisk(ChangeRisk? declared, IReadOnlyCollection<PlanRiskReasonDto> reasons) => AgentRiskPolicy.EffectiveRisk(declared, origin.IsAiAgent && reasons.Count > 0);
 
     private static bool RequiresConfirmation(ChangeRisk risk) => risk == ChangeRisk.High;
 

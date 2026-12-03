@@ -85,14 +85,26 @@ public class AgentGateIntegrationTests : TestBase
         (await RecordsAsync()).ShouldBe(1L);
     }
 
+    // Minting a key is High: an AI agent gets one only through a plan a person confirmed (AgentRiskGateIntegrationTests covers what it may send directly).
     [Fact]
-    public async Task AiAgent_StillSendsItsOtherCommands_AndTheirKeyIsHonoured()
+    public async Task AiAgent_SendingAHighCommandDirectly_NeedsAPlan_AndReservesNoKey()
     {
         var userId = await CreateUserAsync();
-        var agent = Request(Caller.AiAgentKey, userId);
 
-        var first = await SendAsync(agent, "agent-key", new CreateApiKeyCommand { Description = "agent" });
-        var replayed = await SendAsync(Request(Caller.AiAgentKey, userId), "agent-key", new CreateApiKeyCommand { Description = "agent" });
+        await Should.ThrowAsync<PlanRequiredException>(() => SendAsync(Request(Caller.AiAgentKey, userId), "agent-key", new CreateApiKeyCommand { Description = "agent" }));
+
+        (await RecordsAsync()).ShouldBe(0L);
+    }
+
+    [Theory]
+    [InlineData(Caller.Session)]
+    [InlineData(Caller.UserKey)]
+    public async Task APerson_StillSendsTheHighCommandDirectly_AndItsKeyIsHonoured(Caller caller)
+    {
+        var userId = await CreateUserAsync();
+
+        var first = await SendAsync(Request(caller, userId), "person-key", new CreateApiKeyCommand { Description = "person" });
+        var replayed = await SendAsync(Request(caller, userId), "person-key", new CreateApiKeyCommand { Description = "person" });
 
         first.Data.ApiKey.ShouldNotBeNullOrEmpty();
         replayed.Data.Id.ShouldBe(first.Data.Id);
@@ -107,6 +119,7 @@ public class AgentGateIntegrationTests : TestBase
         builder.RegisterInstance(new RecordingCacheManager()).As<ICacheManager>();
         builder.RegisterInstance(new Moq.Mock<IUserTokenService>().Object).As<IUserTokenService>();
     }
+
 
     private static ChangePasswordCommand ChangeOwnPassword(int userId) => new() { UserId = userId, CurrentPassword = OriginalPassword, NewPassword = NewPassword };
 

@@ -10,6 +10,7 @@ namespace Squid.Message.Requests.Spaces;
 [MessageSummary("Get the managers of a space.")]
 public class GetSpaceManagersRequest : IRequest
 {
+    [LocatesSpace]
     public int SpaceId { get; set; }
 }
 

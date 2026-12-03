@@ -10,6 +10,7 @@ namespace Squid.Message.Requests.Spaces;
 [MessageSummary("Get a space.")]
 public class GetSpaceRequest : IRequest
 {
+    [LocatesSpace]
     public int Id { get; set; }
 }
 

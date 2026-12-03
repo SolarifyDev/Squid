@@ -11,6 +11,7 @@ namespace Squid.Message.Commands.Spaces;
 [ChangeRisk(ChangeRisk.High)]
 public class UpdateSpaceCommand : ICommand
 {
+    [LocatesSpace]
     public int Id { get; set; }
     public string Name { get; set; }
     public string Slug { get; set; }

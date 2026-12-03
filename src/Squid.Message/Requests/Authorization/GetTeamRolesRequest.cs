@@ -11,6 +11,7 @@ namespace Squid.Message.Requests.Authorization;
 public class GetTeamRolesRequest : IRequest
 {
     [ResourceScopeExempt("the request names no space, so only system-level roles grant it; a team is read here the way every team is listed")]
+    [LocatesSpace(ResourceKind.Team)]
     public int TeamId { get; set; }
 }
 

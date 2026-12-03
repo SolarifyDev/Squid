@@ -126,6 +126,7 @@ public class MessageScopeGuardTests
         "TestPackageStoreCommand",
         "TestPackageStoreSettingsCommand",
         "UpdatePackageStoreCommand",
+        "UpdateSpaceAgentPolicyCommand",
         "UpdateSpaceCommand",
         "UpdateUserRoleCommand",
         "UpdateUserStatusCommand",

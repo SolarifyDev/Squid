@@ -78,7 +78,7 @@ public class OperationPreviewerTests
     }
 
     [Fact]
-    public void TheEnvironmentsOfTargets_AreTheEnvironmentsNamedAndThoseResourcesSitIn_OfThePlansSpaceOnly()
+    public void TheTargetsOfAnOperation_GiveTheResourcesItNames_TheEnvironmentsTheySitIn_AndTheSpacesToLookThemUpIn()
     {
         var targets = new List<PlanTargetDto>
         {
@@ -89,7 +89,10 @@ public class OperationPreviewerTests
             new() { Kind = ResourceKind.Environment, Id = 7, Found = false }
         };
 
-        ProtectedEnvironmentReasons.EnvironmentIdsOf(targets, 1).ShouldBe([3, 4], ignoreOrder: true);
+        // Every found target counts, whatever space the caller named: the lookup is then limited to the spaces the targets are in.
+        ProtectedEnvironmentReasons.PlacementsOf(targets).ShouldBe([4, 6], ignoreOrder: true);
+        ProtectedEnvironmentReasons.ReferencesOf(new object(), targets).ShouldBe([(ResourceKind.Environment, 3), (ResourceKind.Machine, 9), (ResourceKind.Environment, 5), (ResourceKind.Machine, 10)], ignoreOrder: true);
+        ProtectedEnvironmentReasons.SpacesOf(targets).Distinct().ShouldBe([1, 2], ignoreOrder: true);
     }
 
     // ── Seam ────────────────────────────────────────────────────────────────

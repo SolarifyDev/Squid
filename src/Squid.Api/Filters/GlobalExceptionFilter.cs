@@ -115,6 +115,12 @@ public class GlobalExceptionFilter : IExceptionFilter
             IdempotentRequestInFlightException => HttpStatusCode.Conflict,
             HumanOnlyOperationException => HttpStatusCode.Forbidden,
             InteractiveSessionRequiredException => HttpStatusCode.Forbidden,
+            AiAgentAccessDisabledException => HttpStatusCode.Forbidden,
+            AiAgentWritesDisabledException => HttpStatusCode.Forbidden,
+            NotAvailableToAiAgentsException => HttpStatusCode.Forbidden,
+            AiAgentSpaceUnresolvedException => HttpStatusCode.Forbidden,
+            PlanRequiredException => HttpStatusCode.PreconditionRequired,
+            IdempotencyKeyRequiredException => HttpStatusCode.PreconditionRequired,
             PlanTokenInvalidException => HttpStatusCode.BadRequest,
             PlanExpiredException => HttpStatusCode.Conflict,
             PlanRequestMismatchException => HttpStatusCode.UnprocessableEntity,
@@ -184,6 +190,12 @@ public class GlobalExceptionFilter : IExceptionFilter
     {
         HumanOnlyOperationException => HumanOnlyOperationException.ErrorKind,
         InteractiveSessionRequiredException => InteractiveSessionRequiredException.ErrorKind,
+        AiAgentAccessDisabledException => AiAgentAccessDisabledException.ErrorKind,
+        AiAgentWritesDisabledException => AiAgentWritesDisabledException.ErrorKind,
+        NotAvailableToAiAgentsException => NotAvailableToAiAgentsException.ErrorKind,
+        AiAgentSpaceUnresolvedException => AiAgentSpaceUnresolvedException.ErrorKind,
+        PlanRequiredException => PlanRequiredException.ErrorKind,
+        IdempotencyKeyRequiredException => IdempotencyKeyRequiredException.ErrorKind,
         _ => null
     };
 

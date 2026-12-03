@@ -10,24 +10,23 @@ namespace Squid.Core.Middlewares.AgentGate;
 /// Decides who may send the submitted message, after authorization, space and validation have passed and before idempotency (a refused call
 /// must not reserve its key) and the handler. Only the message the caller submitted is gated (<see cref="IAgentCallContext.Enter"/>); a message
 /// its handler sends in turn belongs to the call already admitted. Refuses a <c>[HumanOnly]</c> command from an AI agent and an
-/// <c>[InteractiveSessionOnly]</c> command from anyone but a person signed in interactively; nothing else changes for any caller.
+/// <c>[InteractiveSessionOnly]</c> command from anyone but a person signed in interactively, then lets <see cref="IAgentRiskGate"/> decide an
+/// AI agent's message by the space's agent policy and its risk. Nothing else changes for any other caller.
 /// </summary>
-public class AgentGateSpecification<TContext>(IAgentCallContext callContext, ICallerOriginAccessor callerOrigin) : IPipeSpecification<TContext> where TContext : IContext<IMessage>
+public class AgentGateSpecification<TContext>(IAgentCallContext callContext, ICallerOriginAccessor callerOrigin, IAgentRiskGate riskGate) : IPipeSpecification<TContext> where TContext : IContext<IMessage>
 {
     public bool ShouldExecute(TContext context, CancellationToken cancellationToken) => true;
 
-    public Task BeforeExecute(TContext context, CancellationToken cancellationToken)
+    public async Task BeforeExecute(TContext context, CancellationToken cancellationToken)
     {
-        if (!callContext.Enter(context.Message)) return Task.CompletedTask;
+        if (!callContext.Enter(context.Message)) return;
 
         var messageType = context.Message.GetType();
 
         EnsureNotHumanOnlyForAiAgent(messageType);
         EnsureInteractiveSessionWhenRequired(messageType);
 
-        // The space's AgentAccess and the risk tiers of AI-agent writes are decided here next, once the space policy exists.
-
-        return Task.CompletedTask;
+        await riskGate.EnsureAllowedAsync(context.Message, cancellationToken).ConfigureAwait(false);
     }
 
     public Task Execute(TContext context, CancellationToken cancellationToken) => Task.CompletedTask;

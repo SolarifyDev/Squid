@@ -35,6 +35,7 @@ public static class EventCategoryRegistry
 
         [EventCategory.EnvironmentProtectionChanged] = new("Environment protection changed", "Protection of {Document} was changed"),
         [EventCategory.AgentPlanApplied] = new("Plan applied", "A previewed plan was applied"),
+        [EventCategory.SpaceAgentPolicyChanged] = new("AI agent policy changed", "What AI agents may do in the space was changed"),
 
         [EventCategory.ImportedOctopusEvent] = new("Imported Octopus event", "Octopus event imported for {Release} to {Environment}")
     };

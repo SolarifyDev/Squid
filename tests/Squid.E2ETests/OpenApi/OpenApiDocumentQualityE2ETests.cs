@@ -322,10 +322,11 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     // Measured when introduced: v1 461,661 bytes / 200 operations (2,288 per operation beyond the overhead), v2 29,859 bytes / 11 operations
     // (2,351). The allowances leave about 14% (v1) and 28% (v2, few operations yet) headroom; doubling every operation's size overshoots both.
     // Message summaries and x-squid-risk add about 66 bytes per operation: v1 2,188 → 2,254, v2 2,974 → 3,041 (184 operations), past the
-    // v2 allowance of 3,000; v2 is raised to 3,300 (about 8% headroom), v1 keeps 2,600.
+    // v2 allowance of 3,000; v2 is raised to 3,300 (about 8% headroom), v1 keeps 2,600. x-squid-agent on every operation, and a 428 response on
+    // every canonical command, bring v1 to 2,677 and v2 to 3,511 per operation: v1 is raised to 2,900 and v2 to 3,800 (about 8% headroom each).
     [Theory]
-    [InlineData(OpenApiDocuments.Full, 2_600)]
-    [InlineData(OpenApiDocuments.Canonical, 3_300)]
+    [InlineData(OpenApiDocuments.Full, 2_900)]
+    [InlineData(OpenApiDocuments.Canonical, 3_800)]
     public async Task Document_StaysWithinItsSizeBudget(string documentName, int allowancePerOperation)
     {
         var json = await OpenApiHttp.ReadDocumentJsonAsync(_fixture, documentName);
