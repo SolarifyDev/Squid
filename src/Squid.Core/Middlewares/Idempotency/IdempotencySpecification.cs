@@ -3,6 +3,7 @@ using Mediator.Net.Pipeline;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Idempotency.Exceptions;
+using Squid.Core.Services.Plans;
 using Squid.Message.Models.Idempotency;
 
 namespace Squid.Core.Middlewares.Idempotency;
@@ -12,14 +13,15 @@ namespace Squid.Core.Middlewares.Idempotency;
 /// Every message is entered into <see cref="IAgentCallContext"/> so a message sent from inside a handler is known to be nested: only the
 /// submitted command reserves the key. A replay stops the pipe before the handler with <see cref="IdempotentReplayException"/>, which this step
 /// catches itself and turns into the stored response, so the steps around it complete normally and nothing reaches the exception filter.
+/// A message marked for a dry run (<see cref="IDryRunScope"/>) never reserves its key: it stops before its handler, so nothing would complete it.
 /// </summary>
-public class IdempotencySpecification<TContext>(IAgentCallContext callContext, IIdempotencyService idempotency) : IPipeSpecification<TContext> where TContext : IContext<IMessage>
+public class IdempotencySpecification<TContext>(IAgentCallContext callContext, IIdempotencyService idempotency, IDryRunScope dryRun = null) : IPipeSpecification<TContext> where TContext : IContext<IMessage>
 {
     public bool ShouldExecute(TContext context, CancellationToken cancellationToken) => true;
 
     public async Task BeforeExecute(TContext context, CancellationToken cancellationToken)
     {
-        if (!callContext.Enter(context.Message) || context.Message is not ICommand) return;
+        if (!callContext.Enter(context.Message) || context.Message is not ICommand || dryRun?.IsMarked(context.Message) == true) return;
 
         var ticket = await idempotency.BeginAsync(context.Message, cancellationToken).ConfigureAwait(false);
 

@@ -82,13 +82,26 @@ public class MediatorPipelineBehaviourTests
         log.ShouldBe(["step.before", "step.before", "handler", "step.after", "step.after"]);
     }
 
+    // The dry run relies on this: a failure of a message sent from a handler reaches only that handler, which may catch it and answer normally.
+    [Fact]
+    public async Task FailureOfAMessageSentFromAHandler_CaughtByThatHandler_LetsTheOuterPipeFinishNormally()
+    {
+        var log = new List<string>();
+        var mediator = Build(log, new RecordingStep("step", log) { ThrowBeforeOn = typeof(PingCommand) });
+
+        var response = await mediator.SendAsync<CatchingOuterCommand, PingResponse>(new CatchingOuterCommand());
+
+        response.Text.ShouldBe("caught");
+        log.ShouldBe(["step.before", "step.before", "step.exception", "step.after"]);
+    }
+
     private static IMediator Build(List<string> log, params RecordingStep[] steps)
     {
         PingCommandHandler.Log = log;
 
         var builder = new MediatorBuilder();
 
-        builder.RegisterHandlers(new List<MessageBinding> { new(typeof(PingCommand), typeof(PingCommandHandler)), new(typeof(OuterCommand), typeof(OuterCommandHandler)) });
+        builder.RegisterHandlers(new List<MessageBinding> { new(typeof(PingCommand), typeof(PingCommandHandler)), new(typeof(OuterCommand), typeof(OuterCommandHandler)), new(typeof(CatchingOuterCommand), typeof(CatchingOuterCommandHandler)) });
         builder.ConfigureGlobalReceivePipe(c => { foreach (var step in steps) c.AddPipeSpecification(step); });
 
         return builder.Build();
@@ -129,11 +142,34 @@ public class MediatorPipelineBehaviourTests
         }
     }
 
+    public sealed class CatchingOuterCommand : ICommand
+    {
+    }
+
+    public sealed class CatchingOuterCommandHandler : ICommandHandler<CatchingOuterCommand, PingResponse>
+    {
+        public async Task<PingResponse> Handle(IReceiveContext<CatchingOuterCommand> context, CancellationToken cancellationToken)
+        {
+            context.TryGetService<IMediator>(out var mediator);
+
+            try
+            {
+                return await mediator.SendAsync<PingCommand, PingResponse>(new PingCommand(), cancellationToken);
+            }
+            catch (StepFailedException)
+            {
+                return new PingResponse { Text = "caught" };
+            }
+        }
+    }
+
     private sealed class StepFailedException() : Exception("step failed");
 
     private sealed class RecordingStep(string name, List<string> log) : IPipeSpecification<IReceiveContext<IMessage>>
     {
         public bool ThrowBefore { get; init; }
+
+        public Type ThrowBeforeOn { get; init; }
 
         public PingResponse AnswerWith { get; init; }
 
@@ -147,7 +183,7 @@ public class MediatorPipelineBehaviourTests
         {
             log.Add($"{name}.before");
 
-            if (ThrowBefore) throw new StepFailedException();
+            if (ThrowBefore || ThrowBeforeOn?.IsInstanceOfType(context.Message) == true) throw new StepFailedException();
 
             return Task.CompletedTask;
         }

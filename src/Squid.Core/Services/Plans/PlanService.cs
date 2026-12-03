@@ -1,0 +1,55 @@
+using Squid.Core.Services.AiAgents;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Identity;
+using Squid.Core.Settings.Plans;
+using Squid.Message.Models.Plans;
+using Squid.Message.Requests.Plans;
+
+namespace Squid.Core.Services.Plans;
+
+/// <summary>
+/// Previews a plan. Each operation is bound to its message, marked for a dry run and sent through the whole pipe as the caller and as a
+/// submitted call, so the AI-agent gate checks it like a top-level call (space, authorization, validation, the gate, idempotency): the dry-run
+/// step stops it right before its handler, so nothing runs and the unit of work saves nothing. What refused it becomes a blocker; its targets,
+/// the permissions it needs and, for an update or delete, the diff against the current resource are read without writing. A plan without
+/// blockers gets a token binding the caller, the request and the current state.
+/// </summary>
+public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting) : IPlanService
+{
+    public async Task<PlanDto> PreviewAsync(CreatePlanRequest request, CancellationToken ct)
+    {
+        _ctx = BuildContext(request);
+
+        await PreviewOperationsAsync(ct).ConfigureAwait(false);
+        await FingerprintStateAsync(ct).ConfigureAwait(false);
+
+        return BuildPlan();
+    }
+
+    private static PlanContext BuildContext(CreatePlanRequest request) => new() { SpaceId = request.SpaceId ?? 0, Operations = request.Operations ?? [], Now = DateTimeOffset.UtcNow };
+
+    private async Task PreviewOperationsAsync(CancellationToken ct)
+    {
+        var earlierRefs = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var operation in _ctx.Operations)
+        {
+            var op = new OperationContext { Operation = operation, Preview = new PlanOperationPreviewDto { Ref = operation.Ref, OperationId = operation.OperationId } };
+
+            _ctx.Previews.Add(op.Preview);
+
+            await PreviewOperationAsync(op, earlierRefs, ct).ConfigureAwait(false);
+
+            if (!string.IsNullOrEmpty(operation.Ref)) earlierRefs.Add(operation.Ref);
+        }
+    }
+
+    private PlanDto BuildPlan()
+    {
+        var risk = PlanRisk();
+        var token = IssueToken(risk);
+
+        return new PlanDto { Token = token?.Text, ExpiresAt = token?.ExpiresAt, Risk = risk, RequiresConfirmation = RequiresConfirmation(risk), StateFingerprint = _ctx.StateFingerprint, Operations = _ctx.Previews };
+    }
+}

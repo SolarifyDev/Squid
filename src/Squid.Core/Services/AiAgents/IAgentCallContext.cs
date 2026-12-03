@@ -5,18 +5,25 @@ namespace Squid.Core.Services.AiAgents;
 /// <summary>
 /// The call a caller submitted, as opposed to the messages its handler sends in turn. Every message entering the pipe is
 /// <see cref="Enter">entered</see> and <see cref="Exit">exited</see>; a message is submitted when it enters while no other message of the
-/// same scope is in flight. Only a submitted message carries the <see cref="Credentials"/> the caller sent; a nested one belongs to the
-/// submitted call around it and must not consume or check them.
+/// same scope is in flight, or when it was declared submitted with <see cref="Submit"/>. Only a submitted message carries the
+/// <see cref="Credentials"/> the caller sent; a nested one belongs to the submitted call around it and must not consume or check them.
 /// </summary>
 public interface IAgentCallContext : IScopedDependency
 {
     /// <summary>What the caller sent with the call (the <c>Idempotency-Key</c> header); null outside an HTTP request, in a scope other than the request's own, or when nothing was sent.</summary>
     AgentCallCredentials Credentials { get; }
 
+    /// <summary>
+    /// Declares <paramref name="message"/> submitted before it is sent, for a driver that sends a caller's operations from inside its own handler (a
+    /// plan's preview or apply): when it enters, it is submitted even though the driver's message is in flight, so it is gated as a top-level call.
+    /// Exiting it (or exiting it without it ever entering) clears the declaration.
+    /// </summary>
+    void Submit(object message);
+
     /// <summary>Records that <paramref name="message"/> is in flight and answers whether it is submitted. Entering the same instance again gives the same answer.</summary>
     bool Enter(object message);
 
-    /// <summary>Records that <paramref name="message"/> is no longer in flight. Exiting a message that is not in flight does nothing.</summary>
+    /// <summary>Records that <paramref name="message"/> is no longer in flight, and clears its <see cref="Submit"/> declaration. Exiting a message that is not in flight does nothing else.</summary>
     void Exit(object message);
 
     /// <summary>Marks the call's answer as the replay of an earlier call with the same key; over HTTP the response carries <c>Idempotent-Replayed: true</c>.</summary>

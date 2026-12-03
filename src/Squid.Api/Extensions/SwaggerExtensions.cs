@@ -1,4 +1,6 @@
 ﻿using Squid.Api.OpenApi;
+using Squid.Api.Plans;
+using Squid.Core.Services.Plans;
 
 namespace Squid.Api.Extensions;
 
@@ -9,6 +11,8 @@ public static class SwaggerExtensions
         services.AddSingleton<OpenApiDocumentCache>();
         services.AddSingleton(_ => MediatorMessageCatalog.FromHandlers(typeof(SquidModule).Assembly));
         services.AddSingleton<OperationMessages>();
+        services.AddSingleton<CanonicalOperations>();
+        services.AddScoped<IOperationBinder, OperationBinder>();
         services.AddSwaggerGen(c =>
         {
             foreach (var name in OpenApiDocuments.Names) c.SwaggerDoc(name, OpenApiDocuments.Info(name));

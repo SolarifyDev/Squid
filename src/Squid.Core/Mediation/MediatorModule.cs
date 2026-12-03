@@ -1,5 +1,6 @@
 using Squid.Core.Middlewares.AgentGate;
 using Squid.Core.Middlewares.Authorization;
+using Squid.Core.Middlewares.DryRun;
 using Squid.Core.Middlewares.Idempotency;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Middlewares.UnifyResponse;
@@ -33,6 +34,7 @@ public class MediatorModule : Module
             // Anything that may refuse a call goes before idempotency: a refused call must not reserve its key.
             c.UseAgentGate();
             c.UseIdempotency();
+            c.UseDryRun();
         });
 
         builder.RegisterMediator(mediatorBuilder);

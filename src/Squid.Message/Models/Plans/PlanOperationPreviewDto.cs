@@ -1,0 +1,34 @@
+using Squid.Message.Enums;
+using Squid.Message.Enums.Plans;
+
+namespace Squid.Message.Models.Plans;
+
+/// <summary>
+/// The preview of one operation: what it does (<see cref="Summary"/>, the message's declared <see cref="Risk"/>), what it acts on
+/// (<see cref="Targets"/>), the permissions it needs, whatever would refuse it (<see cref="Blockers"/>), the checks that wait for an earlier
+/// result (<see cref="Deferred"/>) and, for an update or delete, the <see cref="Diff"/> against the resource as it is now.
+/// </summary>
+public class PlanOperationPreviewDto
+{
+    public string Ref { get; set; }
+
+    public string OperationId { get; set; }
+
+    public string Message { get; set; }
+
+    public string Summary { get; set; }
+
+    public ChangeRisk? Risk { get; set; }
+
+    public PlanOperationOutcome Outcome { get; set; }
+
+    public List<PlanIssueDto> Blockers { get; set; } = [];
+
+    public List<PlanIssueDto> Deferred { get; set; } = [];
+
+    public List<PlanPermissionCheckDto> Permissions { get; set; } = [];
+
+    public List<PlanTargetDto> Targets { get; set; } = [];
+
+    public PlanDiffDto Diff { get; set; }
+}
