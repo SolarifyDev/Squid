@@ -28,7 +28,7 @@ public class KubectlContextPowerShellSecretArgvTests
     public static IEnumerable<object[]> Modes() => new[] { "token", "token-awkward", "token-control", "token-utf8", "basic", "aws-static", "aws-static+ep", "aws-role", "aws-role+ep" }.Select(m => new object[] { m });
 
     private const string UserScript = """
-        Write-Host "KUBECONFIG-MODE=$([System.IO.File]::GetUnixFileMode($env:KUBECONFIG))"
+        Write-Host "KUBECONFIG-MODE=$([int][System.IO.File]::GetUnixFileMode($env:KUBECONFIG))"
         Write-Host "PLACEHOLDER-LEFT=$((Get-Content -Raw $env:KUBECONFIG).Contains('__SQUID_SECRET_'))"
         Write-Host "USER-SCRIPT-RAN"
         & kubectl config view --raw -o json
@@ -62,7 +62,8 @@ public class KubectlContextPowerShellSecretArgvTests
         AssertExternalIdsReachedTheAwsCliThroughItsInputFile(run, mode);
 
         // (c) owner-only, and the placeholder is gone.
-        run.Stdout.ShouldContain("KUBECONFIG-MODE=UserRead, UserWrite", Case.Sensitive, run.Diagnostics());
+        // 384 = 0600 (UserRead | UserWrite); printed as a number because pwsh versions order the flag names differently.
+        run.Stdout.ShouldContain($"KUBECONFIG-MODE={(int)(UnixFileMode.UserRead | UnixFileMode.UserWrite)}", Case.Sensitive, run.Diagnostics());
         run.Stdout.ShouldContain("PLACEHOLDER-LEFT=False", Case.Sensitive, run.Diagnostics());
         Directory.GetFiles(Path.GetTempPath(), "aws-assume-*").ShouldBeEmpty("the AWS CLI input file holding the external id must be removed");
     }

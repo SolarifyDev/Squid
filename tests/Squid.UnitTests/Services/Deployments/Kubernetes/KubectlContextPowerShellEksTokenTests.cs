@@ -86,8 +86,12 @@ public class KubectlContextPowerShellEksTokenTests
         await run.RunPowerShellAsync(Render(Template.Context, RoleAccount(EksWithEndpointRole), "Write-Host done", credentialPlugin: null));
 
         run.ExitCode.ShouldBe(0, run.Diagnostics());
-        run.Calls.ShouldContain("aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id ps-external-id", run.Diagnostics());
-        run.Calls.ShouldContain("aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --external-id ps-endpoint-external-id", run.Diagnostics());
+        // The external id reaches the AWS CLI through a 0600 --cli-input-json file, never on the command line.
+        run.Calls.ShouldContain(c => c.StartsWith("aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --cli-input-json file://"), run.Diagnostics());
+        run.Calls.ShouldContain("aws-input {\"ExternalId\": \"ps-external-id\"}", run.Diagnostics());
+        run.Calls.ShouldContain(c => c.StartsWith("aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --cli-input-json file://"), run.Diagnostics());
+        run.Calls.ShouldContain("aws-input {\"ExternalId\": \"ps-endpoint-external-id\"}", run.Diagnostics());
+        run.Calls.ShouldNotContain(c => c.Contains("--external-id"), run.Diagnostics());
         run.Calls.Single(c => c.StartsWith("kubectl config set-credentials")).ShouldBe("kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session");
         run.Stdout.ShouldNotContain("EKS token:");
     }
