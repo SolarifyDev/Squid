@@ -188,6 +188,11 @@ public class SquidModule : Module
             .As<IStartable>()
             .SingleInstance();
 
+        // Names the environment variables a server-local script does not inherit (see ScriptEnvironmentPolicy).
+        builder.RegisterType<Squid.Core.Services.DeploymentExecution.Infrastructure.ScriptEnvironmentStartupLog>()
+            .As<IStartable>()
+            .SingleInstance();
+
         // Removes this server's cached copies of Octopus import session files once the session was cleaned up (on whichever server).
         builder.RegisterType<Squid.Core.Services.OctopusImport.SessionFiles.OctopusImportLocalCacheSweeper>()
             .As<IStartable>()
