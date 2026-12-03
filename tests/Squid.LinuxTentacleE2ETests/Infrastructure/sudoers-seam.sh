@@ -125,34 +125,55 @@ probe priv_release_evil    "sudo -n $PRIV flat-install-release /opt/squid-tentac
 probe priv_snapshot_evil   "sudo -n $PRIV snapshot-apt '1.0 /tmp/evil.deb'"
 probe priv_rollback_evil   "sudo -n $PRIV rollback-apt ../../tmp/evil"
 : > "$STUB_LOG"
-# The stand-in systemd-run accepts the real scope option grammar, then EXECUTES the command it is given as the
-# requested --uid (what a real scope does), so the scoped script's own `id -u` is what the probe reads back.
+# The stand-in systemd-run accepts the real scope option grammar and then EXECUTES the command it is given AS ROOT,
+# exactly what a real `systemd-run --scope` does for the root caller: the privilege drop is therefore done by the
+# REAL setpriv of this distro (util-linux 2.32 on RHEL 8 ... current), and the scoped script's own id output is what
+# the probe reads back. --uid/--gid are refused: the helper must not rely on them (they leave the supplementary
+# groups alone on systemd 239-252).
 rm -f /usr/bin/systemd-run
 cat > /usr/bin/systemd-run <<'RUN_EOF'
 #!/bin/bash
 printf "systemd-run" >> /tmp/pkg-stub.log
 for a in "$@"; do printf "[%s]" "$a" >> /tmp/pkg-stub.log; done
 echo >> /tmp/pkg-stub.log
-uid=""; gid=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --scope|--collect|--quiet|--unit=*|--setenv=*) shift ;;
-    --uid=*) uid="${1#--uid=}"; shift ;;
-    --gid=*) gid="${1#--gid=}"; shift ;;
+    --uid=*|--gid=*) echo "systemd-run: --uid/--gid keep the supplementary groups on systemd 239-252: not used" >&2; exit 1 ;;
     -*) echo "systemd-run: unrecognized option '$1'" >&2; exit 1 ;;
     *) break ;;
   esac
 done
-[ -n "$uid" ] || { echo "systemd-run: refusing to run the scope as root" >&2; exit 1; }
-exec su -s /bin/bash "$(id -nu "$uid")" -c "$(printf '%q ' "$@")"
+[ "$#" -gt 0 ] || { echo "systemd-run: no command" >&2; exit 1; }
+exec "$@"
 RUN_EOF
 chmod 755 /usr/bin/systemd-run
-as_user "printf '#!/bin/bash\nid -u > /tmp/squid-scope-result\n' > /tmp/squid-upgrade-scoped-1-2.sh; chmod 755 /tmp/squid-upgrade-scoped-1-2.sh"
-rm -f /tmp/squid-scope-result
+SCOPED_BODY='#!/bin/bash\nid -u > /tmp/squid-scope-result\nid -g > /tmp/squid-scope-gid\nid -G > /tmp/squid-scope-groups\n'
+as_user "printf '$SCOPED_BODY' > /tmp/squid-upgrade-scoped-1-2.sh; chmod 755 /tmp/squid-upgrade-scoped-1-2.sh"
+rm -f /tmp/squid-scope-result /tmp/squid-scope-gid /tmp/squid-scope-groups
 probe priv_scope_ok        "sudo -n $PRIV scope-run squid-upgrade-1.9.9-1 /tmp/squid-upgrade-scoped-1-2.sh"
 result priv_scope_argv "$(tr '\n' '|' < "$STUB_LOG")"
 result priv_scope_uid "$(cat /tmp/squid-scope-result 2>/dev/null)"
+result priv_scope_gid "$(cat /tmp/squid-scope-gid 2>/dev/null)"
+result priv_scope_groups "$(cat /tmp/squid-scope-groups 2>/dev/null)"
 result service_uid "$(id -u "$USER_NAME")"
+result service_gid "$(id -g "$USER_NAME")"
+
+# Control: the SAME real setpriv asked for uid/gid only (no group reset) is the old behaviour. It must show root's
+# group (0) in `id -G`, which proves the probe above can actually see a leak. A setpriv that refuses the form
+# without a group option reports 'refused' (no information, not a failure).
+rm -f /tmp/squid-control-groups
+if setpriv "--reuid=$(id -u "$USER_NAME")" "--regid=$(id -g "$USER_NAME")" /bin/bash -c 'id -G > /tmp/squid-control-groups' 2>/dev/null; then
+    case " $(cat /tmp/squid-control-groups 2>/dev/null) " in *" 0 "*) result control_groups_without_clear leaks_root_group ;; *) result control_groups_without_clear clean ;; esac
+else
+    result control_groups_without_clear refused
+fi
+
+# No setpriv = no group reset possible: the verb must fail closed (69), run nothing, and never fall back to root.
+SETPRIV_BIN="$(command -v setpriv)"
+mv "$SETPRIV_BIN" "$SETPRIV_BIN.away"
+probe priv_scope_no_setpriv "sudo -n $PRIV scope-run squid-upgrade-1.9.9-1 /tmp/squid-upgrade-scoped-1-2.sh"
+mv "$SETPRIV_BIN.away" "$SETPRIV_BIN"
 
 # ── write_status() from the real upgrade script, as the service user ───────
 # The function body holds a heredoc whose JSON has a '}' at column 0, so end at

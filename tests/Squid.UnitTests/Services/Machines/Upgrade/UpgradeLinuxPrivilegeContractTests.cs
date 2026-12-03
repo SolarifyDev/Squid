@@ -27,6 +27,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
     private readonly string _root = Directory.CreateTempSubdirectory("squid-contract-").FullName;
     private readonly string _stubs, _opt, _tmp, _snap, _state, _bin, _dropins;
     private readonly string _log, _calls, _denied, _helper, _pkgHelper, _installDir, _statusFile, _sudoersFile;
+    private bool _hostHasSetpriv = true;
 
     public UpgradeLinuxPrivilegeContractTests()
     {
@@ -377,7 +378,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
 
         second.ExitCode.ShouldBe(0, second.Output);
         NoDenied();
-        Calls().ShouldContain("--uid=", Case.Sensitive);
+        Calls().ShouldContain("--reuid=", Case.Sensitive);
         Calls().ShouldNotContain("--setenv", Case.Sensitive);
         Status().ShouldContain("\"status\": \"SUCCESS\"");
     }
@@ -399,6 +400,29 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         File.ReadAllText(_log).ShouldContain("Could not move this host", Case.Sensitive);
     }
 
+    /// <summary>
+    /// The helper layout's scope needs setpriv to drop root's supplementary groups. A legacy host without it must NOT be moved
+    /// onto a layout that cannot run: it keeps its sudoers byte-for-byte, gets no helpers, and this very upgrade still succeeds.
+    /// </summary>
+    [Fact]
+    public void LegacyHost_WithoutSetpriv_KeepsTheLegacyLayout_AndStillUpgrades()
+    {
+        SetHealth("ok");
+        _hostHasSetpriv = false;
+        var legacy = LegacySudoers();
+        File.WriteAllText(_sudoersFile, legacy);
+        File.Delete(_helper);
+
+        var r = RunPhaseA();
+
+        r.ExitCode.ShouldBe(0, r.Output);
+        File.ReadAllText(_sudoersFile).ShouldBe(legacy);
+        File.Exists(_helper).ShouldBeFalse("no helper may be installed on a host that cannot run it");
+        File.Exists(_pkgHelper).ShouldBeFalse();
+        File.ReadAllText(_log).ShouldContain("setpriv", Case.Sensitive);
+        Status().ShouldContain("\"status\": \"SUCCESS\"");
+    }
+
     [Fact]
     public void LeastPrivilegeHost_PhaseA_DetachesThroughTheHelper_AndTheExportedEnvironmentIsEnoughForPhaseB()
     {
@@ -408,7 +432,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
 
         r.ExitCode.ShouldBe(0, r.Output);
         NoDenied();
-        Calls().ShouldContain($"--uid={Run("id", "-u")} --gid={Run("id", "-g")} /bin/bash ", Case.Sensitive);
+        Calls().ShouldContain($"--reuid={Run("id", "-u")} --regid={Run("id", "-g")} --clear-groups /bin/bash ", Case.Sensitive);
         Calls().ShouldNotContain("--setenv", Case.Sensitive);
         Status().ShouldContain("\"status\": \"SUCCESS\"");
     }
@@ -583,6 +607,13 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         script = Once(script, "local sudoers_file=\"/etc/sudoers.d/squid-tentacle-upgrade\"", $"local sudoers_file=\"{_sudoersFile}\"");
         script = Once(script, "[ -d /etc/sudoers.d ] && command -v visudo", $"[ -d {_root} ] && command -v visudo");
 
+        // The script's OWN probe is replaced; the second occurrence is inside the embedded helper text refresh writes, which must stay byte-exact.
+        const string probe = "have_setpriv() { command -v setpriv >/dev/null 2>&1; }";
+        var own = script.IndexOf(probe, StringComparison.Ordinal);
+
+        own.ShouldBeGreaterThan(-1);
+        script = script[..own] + (_hostHasSetpriv ? "have_setpriv() { return 0; }" : "have_setpriv() { return 1; }") + script[(own + probe.Length)..];
+
         return script;
     }
 
@@ -650,14 +681,17 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
             exec /bin/sh -c "$5"
             """);
 
-        // systemd-run --scope ... [--uid=U] [--setenv=K=V]... bash SCRIPT: a stand-in scope. Root unless a uid is requested.
+        // The helper resolves setpriv on the sandbox PATH (the stand-in scope below drops privileges itself, by --reuid).
+        Stub("setpriv", "exec \"$@\"");
+
+        // systemd-run --scope ... [setpriv --reuid=U --regid=G --clear-groups] [--setenv=K=V]... bash SCRIPT: a stand-in scope. Root unless a setpriv drop is requested.
         Stub("systemd-run", $$"""
             echo "systemd-run $*" >> "{{_calls}}"
             envs=(); as_root=1; script=""
             for a in "$@"; do
               case "$a" in
                 --setenv=*) envs+=("${a#--setenv=}") ;;
-                --uid=*) as_root="" ;;
+                --reuid=*) as_root="" ;;
                 --*) ;;
                 *) script="$a" ;;
               esac

@@ -80,6 +80,16 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
         SelectLayout(url).ShouldBe(expectedLayout);
     }
 
+    /// <summary>The helper layout's scope drops the groups with setpriv: a host without it must keep the legacy layout, which still upgrades.</summary>
+    [Fact]
+    public void Installer_WithoutSetpriv_KeepsTheLegacyLayout_EvenForACapableServer()
+    {
+        using var server = new FakeServer((200, RealNewServerAnswer()));
+
+        SelectLayout(server.Url, setpriv: false).ShouldBe("legacy");
+        server.Requests.ShouldBeEmpty("no point asking the server: the answer cannot change the outcome");
+    }
+
     [Fact]
     public void Installer_AsksTheAnonymousStatusRoute_WithoutCredentials()
     {
@@ -124,7 +134,9 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
 
     // ── harness ─────────────────────────────────────────────────────────────
 
-    private static string SelectLayout(string serverUrl)
+    private const string HaveSetpriv = "have_setpriv() { command -v setpriv >/dev/null 2>&1; }";
+
+    private static string SelectLayout(string serverUrl, bool setpriv = true)
     {
         var script = PrivilegeLayoutFiles.InstallScript;
         var start = script.IndexOf(BeginMarker, StringComparison.Ordinal);
@@ -134,6 +146,10 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
         end.ShouldBeGreaterThan(start);
 
         var fragment = script[start..end];
+
+        // Hermetic: whether the machine running the tests has setpriv must not decide the outcome.
+        fragment.ShouldContain(HaveSetpriv);
+        fragment = fragment.Replace(HaveSetpriv, setpriv ? "have_setpriv() { return 0; }" : "have_setpriv() { return 1; }", StringComparison.Ordinal);
         var psi = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add($"{fragment}\necho LAYOUT=$PRIVILEGE_LAYOUT");

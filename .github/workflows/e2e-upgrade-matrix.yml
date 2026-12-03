@@ -254,6 +254,33 @@ jobs:
           RC=0; docker exec $C "$HELPER" $M "1.0 /tmp/evil.pkg" || RC=$?
           [ "$RC" = "65" ] || { echo "::error::helper accepted an injected version (exit $RC, expected 65)"; exit 1; }
 
+      # Real systemd of each distro (el9 252, Debian 12 252, Ubuntu 22.04 249 / 20.04 245 ...): the scope that upgrade-priv
+      # opens must run with the service user's uid, gid AND NO supplementary group. `systemd-run --scope --uid/--gid` keeps
+      # the caller's groups (root's, gid 0) on systemd 239-252, which is why the helper drops with setpriv instead. Run as
+      # root with SUDO_UID/SUDO_GID set (what sudo provides) because the RHEL-family init images cannot satisfy sudo's PAM
+      # account check; the sudo boundary itself is proven by sudoers-compat below.
+      - name: Verify scope-run drops uid, gid and supplementary groups under real systemd
+        if: matrix.init != 'none'
+        run: |
+          C=squid-test-${{ matrix.distro }}
+          PRIV=/usr/libexec/squid-tentacle/upgrade-priv
+          SU=$(docker exec $C id -u squid-tentacle); SG=$(docker exec $C id -g squid-tentacle)
+          docker exec $C bash -c 'printf "#!/bin/bash\nid -u > /tmp/sq-uid\nid -g > /tmp/sq-gid\nid -G > /tmp/sq-groups\n" > /tmp/squid-upgrade-scoped-ci-1.sh; printf "#!/bin/bash\nid -G > /tmp/sq-old-groups\n" > /tmp/squid-upgrade-scoped-ci-2.sh; chown squid-tentacle:squid-tentacle /tmp/squid-upgrade-scoped-ci-*.sh; chmod 755 /tmp/squid-upgrade-scoped-ci-*.sh; rm -f /tmp/sq-*'
+          if ! docker exec $C systemd-run --scope --quiet true 2>/dev/null; then
+            echo "::warning::systemd-run --scope cannot create a scope in this container; scope-run is proven on the real-systemd runner by LeastPrivilegeScopeE2ETests"; exit 0
+          fi
+          docker exec -e SUDO_UID=$SU -e SUDO_GID=$SG $C $PRIV scope-run squid-upgrade-ci-$RANDOM /tmp/squid-upgrade-scoped-ci-1.sh
+          for i in $(seq 1 30); do docker exec $C test -s /tmp/sq-groups && break; sleep 1; done
+          GOT_UID=$(docker exec $C cat /tmp/sq-uid); GOT_GID=$(docker exec $C cat /tmp/sq-gid); GOT_GROUPS=$(docker exec $C cat /tmp/sq-groups)
+          echo "scope ran as uid=$GOT_UID gid=$GOT_GID groups='$GOT_GROUPS' (service user is $SU:$SG)"
+          [ "$GOT_UID" = "$SU" ] || { echo "::error::scope uid is $GOT_UID, expected the service user $SU"; exit 1; }
+          [ "$GOT_GID" = "$SG" ] || { echo "::error::scope gid is $GOT_GID, expected $SG"; exit 1; }
+          [ "$GOT_GROUPS" = "$SG" ] || { echo "::error::scope holds supplementary groups '$GOT_GROUPS' (expected only $SG): root's groups leaked into the scope"; exit 1; }
+
+          # Informational control: what the OLD form (systemd-run --uid/--gid) left in the groups on THIS systemd.
+          docker exec $C systemd-run --scope --quiet --uid=$SU --gid=$SG bash /tmp/squid-upgrade-scoped-ci-2.sh || true
+          echo "::notice::old 'systemd-run --scope --uid/--gid' form on $(docker exec $C systemctl --version | head -1): groups='$(docker exec $C cat /tmp/sq-old-groups 2>/dev/null)'"
+
       - name: Teardown
         if: always()
         run: docker rm -f squid-test-${{ matrix.distro }} || true

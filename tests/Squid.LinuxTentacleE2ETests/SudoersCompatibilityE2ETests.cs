@@ -132,10 +132,23 @@ public sealed class SudoersCompatibilityE2ETests
         }
 
         R("priv_scope_ok").ShouldBe("0", Diag("a scope-run for the caller's own scoped script must succeed"));
-        System.Text.RegularExpressions.Regex.IsMatch(R("priv_scope_argv"), @"^systemd-run\[--scope\]\[--collect\]\[--quiet\]\[--unit=squid-upgrade-1\.9\.9-1\]\[--uid=\d+\]\[--gid=\d+\]\[/bin/bash\]\[/tmp/squid-upgrade-scoped-1-2\.sh\]\|$")
-            .ShouldBeTrue(Diag($"systemd-run must receive exactly the scope argv real systemd 239+ accepts, got: {R("priv_scope_argv")}"));
+        System.Text.RegularExpressions.Regex.IsMatch(R("priv_scope_argv"), @"^systemd-run\[--scope\]\[--collect\]\[--quiet\]\[--unit=squid-upgrade-1\.9\.9-1\]\[/(usr/)?s?bin/setpriv\]\[--reuid=\d+\]\[--regid=\d+\]\[--clear-groups\]\[/bin/bash\]\[/tmp/squid-upgrade-scoped-1-2\.sh\]\|$")
+            .ShouldBeTrue(Diag($"systemd-run must receive exactly the scope argv real systemd 239+ accepts (setpriv does the drop), got: {R("priv_scope_argv")}"));
         R("priv_scope_uid").ShouldBe(R("service_uid"), Diag("the scope must run AS THE SERVICE USER, never root: this is what replaced 'sudo systemd-run *'"));
         R("priv_scope_uid").ShouldNotBe("0", Diag("a root scope is a root shell for any deployment script"));
+
+        // The scoped script's OWN id output, produced by this distro's REAL setpriv: uid, gid and every supplementary group.
+        R("priv_scope_gid").ShouldBe(R("service_gid"), Diag("the scope must run with the service user's primary group"));
+        R("priv_scope_gid").ShouldNotBe("0", Diag("a gid-0 scope can read root-group files"));
+        R("priv_scope_groups").Split(' ', StringSplitOptions.RemoveEmptyEntries).ShouldNotContain("0", Diag($"the scope kept root's supplementary group (gid 0): `id -G` printed '{R("priv_scope_groups")}'. systemd-run --uid/--gid does not reset groups on systemd 239-252"));
+        R("priv_scope_groups").ShouldBe(R("service_gid"), Diag("the scope must hold NO supplementary group at all, only the service user's primary gid"));
+
+        // The probe is sensitive: the same real setpriv without a group option (the old behaviour) keeps gid 0 (or refuses the form).
+        R("control_groups_without_clear").ShouldBeOneOf(["leaks_root_group", "refused"], Diag("control: without --clear-groups the root group must be visible, otherwise this test could not detect the leak"));
+
+        // No setpriv on the host: fail closed (never a root scope, never root's groups), nothing ran.
+        R("priv_scope_no_setpriv").ShouldBe("69", Diag("scope-run without setpriv must fail closed with exit 69"));
+        R("priv_scope_no_setpriv_ran").ShouldBe("0", Diag("nothing may run when the group drop is impossible"));
 
         // write_status(): status file lands without needing any sudo rule.
         R("status_written").ShouldBe("1", Diag("write_status must write last-upgrade.json as the service user (plain mv first)"));

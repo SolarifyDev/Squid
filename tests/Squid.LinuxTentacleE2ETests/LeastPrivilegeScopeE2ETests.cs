@@ -45,6 +45,19 @@ public sealed class LeastPrivilegeScopeE2ETests
         recorded.ShouldBe(ctx.UserUid, "the scoped script must run as the service user's uid. Root here means the scope is a root shell for any deployment script.");
         recorded.ShouldNotBe("0");
 
+        // gid AND every supplementary group, as the scoped script itself sees them (`id -g`, `id -G`). systemd-run --uid/--gid keeps the
+        // caller's groups on systemd 239-252 (RHEL 8/9, Ubuntu 20.04/22.04, Debian 12): a leaked gid 0 reads /etc/sudoers and friends.
+        var gid = ctx.WaitForFile(ctx.GidMarker);
+        var groups = ctx.WaitForFile(ctx.GroupsMarker);
+
+        gid.ShouldBe(ctx.UserGid, "the scope must run with the service user's primary group");
+        gid.ShouldNotBe("0");
+        groups.Split(' ', StringSplitOptions.RemoveEmptyEntries).ShouldNotContain("0", $"the scope kept root's supplementary group: `id -G` printed '{groups}'");
+        groups.ShouldBe(ctx.UserGid, $"the scope must hold no supplementary group, only the primary gid; `id -G` printed '{groups}'");
+
+        // What that means in practice: a root-group-only file is NOT readable from the scope (the real consequence of a leaked gid 0).
+        ctx.RootGroupSecretReadable().ShouldBeFalse("the scoped script read a file only root's group may read");
+
         // The old escalation: a generic scope as root. Must be denied by the real sudo, and run nothing.
         File.Delete(ctx.Marker2);
         var escalation = ctx.AsUser($"sudo -n /usr/bin/systemd-run --scope --collect --quiet /bin/sh -c 'id -u > {ctx.Marker2}'");
@@ -96,6 +109,11 @@ public sealed class LeastPrivilegeScopeE2ETests
         public string SudoersFile => $"/etc/sudoers.d/squid-e2e-{Id}";
         public string Marker => $"/tmp/squid-e2e-scope-{Id}.uid";
         public string Marker2 => $"/tmp/squid-e2e-escalation-{Id}.uid";
+        public string GidMarker => $"/tmp/squid-e2e-scope-{Id}.gid";
+        public string GroupsMarker => $"/tmp/squid-e2e-scope-{Id}.groups";
+        public string SecretFile => $"/tmp/squid-e2e-rootgroup-{Id}.secret";
+        public string SecretProbeMarker => $"/tmp/squid-e2e-secretprobe-{Id}.result";
+        public string UserGid { get; private set; } = "";
         public string ScopedScript => $"/tmp/squid-upgrade-scoped-{Environment.ProcessId}-{Id}.sh";
         public string UserUid { get; private set; } = "";
 
@@ -103,6 +121,7 @@ public sealed class LeastPrivilegeScopeE2ETests
         {
             Run("useradd", "-r", "-M", "-s", "/usr/sbin/nologin", User);
             UserUid = Run("id", "-u", User).Output.Trim();
+            UserGid = Run("id", "-g", User).Output.Trim();
 
             var helperText = File.ReadAllText(LocateResource("squid-tentacle-upgrade-priv.sh"));
             var staged = Path.Combine(Path.GetTempPath(), $"squid-e2e-priv-{Id}");
@@ -124,20 +143,32 @@ public sealed class LeastPrivilegeScopeE2ETests
             File.Delete(sudoersStaged);
 
             // The service user's own scoped script (what Phase A writes as the service user).
-            File.WriteAllText(ScopedScript, $"#!/bin/bash\nid -u > {Marker}\n");
+            // A file only root's group (gid 0) can read, probed from inside the scope: the leaked-group consequence, not just its id output.
+            File.WriteAllText(SecretFile, "root-group-only");
+            Run("chown", "root:root", SecretFile);
+            Run("chmod", "0640", SecretFile);
+
+            File.WriteAllText(ScopedScript, $"#!/bin/bash\nid -u > {Marker}\nid -g > {GidMarker}\nid -G > {GroupsMarker}\nif cat {SecretFile} >/dev/null 2>&1; then echo readable > {SecretProbeMarker}; else echo denied > {SecretProbeMarker}; fi\n");
             Run("chown", $"{User}:{User}", ScopedScript);
             Run("chmod", "0755", ScopedScript);
-            File.WriteAllText(Marker, "");
-            Run("chmod", "0666", Marker);
+            foreach (var marker in new[] { Marker, GidMarker, GroupsMarker, SecretProbeMarker })
+            {
+                File.WriteAllText(marker, "");
+                Run("chmod", "0666", marker);
+            }
         }
 
         public (int ExitCode, string Output) AsUser(string command) => Exec("sudo", "-n", "-u", User, "-H", "bash", "-c", command);
 
-        public string WaitForMarker()
+        public string WaitForMarker() => WaitForFile(Marker);
+
+        public bool RootGroupSecretReadable() => WaitForFile(SecretProbeMarker) == "readable";
+
+        public string WaitForFile(string path)
         {
             for (var i = 0; i < 60; i++)
             {
-                var text = File.Exists(Marker) ? File.ReadAllText(Marker).Trim() : "";
+                var text = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
 
                 if (text.Length > 0) return text;
 
@@ -153,7 +184,7 @@ public sealed class LeastPrivilegeScopeE2ETests
         {
             _ = _clean;
 
-            foreach (var path in new[] { SudoersFile, Helper, ScopedScript, Marker, Marker2 }) Exec("sudo", "-n", "rm", "-f", path);
+            foreach (var path in new[] { SudoersFile, Helper, ScopedScript, Marker, Marker2, GidMarker, GroupsMarker, SecretFile, SecretProbeMarker }) Exec("sudo", "-n", "rm", "-f", path);
 
             Exec("sudo", "-n", "rmdir", HelperDir);
             Exec("sudo", "-n", "userdel", User);

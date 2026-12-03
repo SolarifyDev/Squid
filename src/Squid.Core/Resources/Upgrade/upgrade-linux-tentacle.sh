@@ -672,9 +672,18 @@ install_root_file() {
   install -d -o 0 -g 0 -m 0755 "$(dirname "$1")" && cat > "$1.tmp" && chown 0:0 "$1.tmp" && chmod 0755 "$1.tmp" && mv -f "$1.tmp" "$1"
 }
 
+# The helper layout's scope drops the service user's supplementary groups with setpriv (util-linux). A host
+# without it keeps the legacy layout, which still upgrades.
+have_setpriv() { command -v setpriv >/dev/null 2>&1; }
+
 refresh_privilege_layout() {
   local sudoers_file="/etc/sudoers.d/squid-tentacle-upgrade"
   local backup="$sudoers_file.pre-refresh"
+
+  if ! have_setpriv; then
+    echo "::warning:: setpriv (util-linux) not found: keeping the legacy sudoers layout (the least-privilege scope needs it to drop root's groups)."
+    return 1
+  fi
 
   getent passwd "$SERVICE_USER" >/dev/null 2>&1 || return 0
   [ -d /etc/sudoers.d ] && command -v visudo >/dev/null 2>&1 || return 0

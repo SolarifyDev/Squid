@@ -17,7 +17,7 @@
 #   upgrade-priv snapshot-apt VERSION | rollback-apt VERSION | snapshot-discard
 #   upgrade-priv rollback-pkg dnf|yum VERSION-RELEASE
 #
-# Exit codes: 64 usage, 65 rejected argument, 66 caller not permitted,
+# Exit codes: 64 usage, 65 rejected argument, 66 caller not permitted, 69 required tool missing,
 # 2/3/7/9/10/11 flat install outcomes (see flat-begin / flat-install-release).
 set -eu
 SAFE_PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -57,6 +57,11 @@ owner_uid() {
 
 owned_by_caller() { [ "$(owner_uid "$1")" = "$CALLER_UID" ]; }
 owned_by_root() { [ "$(owner_uid "$1")" = 0 ]; }
+
+# setpriv (util-linux 2.24+, on every supported distro including RHEL 8) is how the scope drops to the caller.
+# systemd-run --scope --uid/--gid does NOT reset the supplementary groups on systemd 239-252 (RHEL 8/9, Ubuntu
+# 20.04/22.04, Debian 12): the script would keep sudo's root groups (gid 0) and could read root-group files.
+have_setpriv() { command -v setpriv >/dev/null 2>&1; }
 
 # Version = the full package version (rpm: VERSION-RELEASE): starts with a
 # digit, only [A-Za-z0-9._+~-], so it can never be a second package, a path
@@ -110,9 +115,12 @@ verb_scope_run() {
     [ ! -L "$2" ] || die 66 "script is a symlink: $2"
     owned_by_caller "$2" || die 66 "script is owned by uid '$(owner_uid "$2")', not the caller ($CALLER_UID): $2"
     # The scope runs AS THE CALLER: this verb only detaches the caller's own
-    # script from the tentacle cgroup, it never runs anything as root. If the
-    # privilege drop fails the command fails: nothing falls back to root.
-    exec systemd-run --scope --collect --quiet "--unit=$1" "--uid=$CALLER_UID" "--gid=$CALLER_GID" /bin/bash "$2"
+    # script from the tentacle cgroup, it never runs anything as root. setpriv
+    # drops uid, gid AND the supplementary groups inside the scope. If it is
+    # missing or the drop fails the command fails: nothing falls back to root
+    # or to root's groups.
+    have_setpriv || die 69 "setpriv (util-linux) is required to drop the caller's supplementary groups inside the scope and was not found; this host must keep the legacy sudoers layout"
+    exec systemd-run --scope --collect --quiet "--unit=$1" "$(command -v setpriv)" "--reuid=$CALLER_UID" "--regid=$CALLER_GID" --clear-groups /bin/bash "$2"
 }
 
 verb_service() {

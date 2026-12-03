@@ -57,6 +57,24 @@ public sealed class UpgradePrivHelperTests : IDisposable
             exec "$@"
             """);
 
+        // setpriv stand-in with the real grammar. Not asking it to reset the supplementary groups is the bug this stand-in models:
+        // the command then keeps the groups it was started with (root's, under sudo), which the scoped script reports through the env.
+        WriteStub("setpriv", """
+            reuid=""; regid=""; groups=""
+            while [ "$#" -gt 0 ]; do
+              case "$1" in
+                --reuid=*) reuid=1; shift ;;
+                --regid=*) regid=1; shift ;;
+                --clear-groups|--init-groups|--groups=*) groups=1; shift ;;
+                -*) echo "setpriv: unrecognized option '$1'" >&2; exit 1 ;;
+                *) break ;;
+              esac
+            done
+            [ -n "$reuid" ] && [ -n "$regid" ] || { echo "setpriv: --reuid and --regid are both required" >&2; exit 1; }
+            [ -n "$groups" ] || export STUB_ROOT_GROUPS_KEPT=1
+            exec "$@"
+            """);
+
         // dpkg-deb -f FILE Field: Package is fixed, Version comes from the stub environment.
         WriteStub("dpkg-deb", "case \"$3\" in Package) echo squid-tentacle ;; Version) echo \"${STUB_DEB_VERSION:-0}\" ;; esac");
         WriteStub("sha256sum", "exec shasum -a 256 \"$@\"", onlyIfMissing: "/usr/bin/sha256sum");
@@ -158,7 +176,44 @@ public sealed class UpgradePrivHelperTests : IDisposable
 
         Helper("scope-run", "squid-upgrade-1.9.9-4242", script).ExitCode.ShouldBe(0);
 
-        Calls().ShouldBe($"systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 --uid={_uid} --gid={_gid} /bin/bash {script}");
+        Calls().ShouldBe($"systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 {Path.Combine(_stubs, "setpriv")} --reuid={_uid} --regid={_gid} --clear-groups /bin/bash {script}");
+        Calls().ShouldNotContain("--reuid=0", Case.Sensitive);
+    }
+
+    /// <summary>
+    /// systemd-run --scope --uid/--gid does not reset supplementary groups on systemd 239-252: the scoped script would keep sudo's
+    /// root groups (gid 0). The scope's command must therefore be setpriv asked to CLEAR the groups, and the script it runs must
+    /// not be told (by the stand-in's model of the leak) that it kept any.
+    /// </summary>
+    [Fact]
+    public void ScopeRun_DoesNotLeaveTheCallerWithRootsSupplementaryGroups()
+    {
+        if (IsRoot) return;
+
+        var script = NewScopedScript();
+        var marker = Path.Combine(_root, "scope-groups");
+        File.WriteAllText(script, $"#!/bin/bash\necho \"kept=${{STUB_ROOT_GROUPS_KEPT:-0}}\" > '{marker}'\n");
+
+        Helper("scope-run", "squid-upgrade-1.9.9-4242", script).ExitCode.ShouldBe(0);
+
+        File.ReadAllText(marker).Trim().ShouldBe("kept=0");
+        Calls().ShouldNotContain("--uid=", Case.Sensitive, "systemd-run --uid/--gid leaves the supplementary groups alone on systemd 239-252");
+    }
+
+    /// <summary>No setpriv = no way to drop the groups: the verb fails closed (never a scope with root's groups, never root).</summary>
+    [Fact]
+    public void ScopeRun_WithoutSetpriv_FailsClosedWithAClearMessage_AndRunsNothing()
+    {
+        if (IsRoot) return;
+
+        File.WriteAllText(_helper, PrivHelperSandbox.Transform(PrivilegeLayoutFiles.UpgradePrivResource, SandboxPaths(), setpriv: false));
+
+        var r = Helper("scope-run", "squid-upgrade-1.9.9-4242", NewScopedScript());
+
+        r.ExitCode.ShouldBe(69);
+        r.Stderr.ShouldContain("setpriv");
+        r.Stderr.ShouldContain("legacy sudoers layout");
+        Calls().ShouldBe("", "nothing may run: neither systemd-run as root nor a scope that keeps root's groups");
     }
 
     /// <summary>
@@ -179,7 +234,7 @@ public sealed class UpgradePrivHelperTests : IDisposable
         Helper("scope-run", "squid-upgrade-1.9.9-4242", script).ExitCode.ShouldBe(0);
 
         File.ReadAllText(marker).Trim().ShouldBe(_uid);
-        Calls().ShouldStartWith("systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 --uid=");
+        Calls().ShouldStartWith("systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-4242 ");
     }
 
     [Fact]
