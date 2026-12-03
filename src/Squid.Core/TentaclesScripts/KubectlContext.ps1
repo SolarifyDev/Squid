@@ -206,6 +206,45 @@ try {
     $script:awsRoleChain = @()
     $script:awsRoleSecretVars = @()
 
+    # Secrets never ride on a command line: the arguments of a running process are visible to every other process on
+    # the host. kubectl is given a placeholder where a secret belongs and writes the kubeconfig exactly as before; the
+    # secret is then written over the placeholder in the kubeconfig by this script, the same as KubectlContext.sh.
+    $script:kubeconfigSecrets = @()
+
+    # $Value as a double-quoted YAML (and JSON) scalar.
+    function ConvertTo-YamlDoubleQuoted([string]$Value) {
+        $quoted = New-Object System.Text.StringBuilder
+        [void]$quoted.Append('"')
+        foreach ($ch in $Value.ToCharArray()) {
+            $code = [int]$ch
+            if ($code -eq 34) { [void]$quoted.Append('\"') }
+            elseif ($code -eq 92) { [void]$quoted.Append('\\') }
+            elseif ($code -lt 32 -or $code -eq 127) { [void]$quoted.Append(('\u{0:X4}' -f $code)) }
+            else { [void]$quoted.Append($ch) }
+        }
+        [void]$quoted.Append('"')
+        return $quoted.ToString()
+    }
+
+    # The argument for kubectl: $FixedPart is its fixed part (--token=), $Secret the secret, which is kept for
+    # Set-KubeconfigSecrets and replaced by a placeholder. An empty secret is not a secret: it stays as it was.
+    function Add-KubeconfigSecret([string]$FixedPart, [string]$Secret) {
+        if ([string]::IsNullOrEmpty($Secret)) { return $FixedPart }
+        $script:kubeconfigSecrets += $Secret
+        return $FixedPart + "__SQUID_SECRET_" + $script:kubeconfigSecrets.Count + "__"
+    }
+
+    function Set-KubeconfigSecrets {
+        for ($i = 1; $i -le $script:kubeconfigSecrets.Count; $i++) {
+            $placeholder = "__SQUID_SECRET_" + $i + "__"
+            $content = [System.IO.File]::ReadAllText($kubeconfigPath)
+            if (-not $content.Contains($placeholder)) { throw "kubectl did not write the credentials into the kubeconfig" }
+            $quoted = ConvertTo-YamlDoubleQuoted $script:kubeconfigSecrets[$i - 1]
+            [System.IO.File]::WriteAllText($kubeconfigPath, $content.Replace($placeholder, $quoted))
+        }
+        $script:kubeconfigSecrets = @()
+    }
+
     # Assume an IAM role with the current credentials. squid-calamari assumes it every time it signs a token, so the
     # token never outlives the role session; the AWS CLI path assumes it once here and exports the session credentials.
     function Invoke-AwsRoleAssumption([string]$RoleArn, [string]$Duration, [string]$ExternalId, [string]$Failure) {
@@ -223,9 +262,19 @@ try {
         }
         $assumeArgs = @("sts", "assume-role", "--role-arn", $RoleArn, "--role-session-name", "squid-deploy")
         if ($Duration -ne "") { $assumeArgs += @("--duration-seconds", $Duration) }
-        if ($ExternalId -ne "") { $assumeArgs += @("--external-id", $ExternalId) }
-        $assumedJson = & aws @assumeArgs
-        if ($LASTEXITCODE -ne 0) { throw $Failure }
+        # The external id is a secret: the AWS CLI reads it from a file only its owner can read (--cli-input-json), not from its arguments.
+        $assumeInput = $null
+        if ($ExternalId -ne "") {
+            $assumeInput = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "aws-assume-$([Guid]::NewGuid().ToString('N'))")
+            [System.IO.File]::WriteAllText($assumeInput, "")
+            if (-not $IsWindows) { & chmod 600 $assumeInput }
+            $quotedExternalId = ConvertTo-YamlDoubleQuoted $ExternalId
+            [System.IO.File]::WriteAllText($assumeInput, '{"ExternalId": ' + $quotedExternalId + '}')
+            $assumeArgs += @("--cli-input-json", "file://$assumeInput")
+        }
+        try { $assumedJson = & aws @assumeArgs; $assumeExit = $LASTEXITCODE }
+        finally { if ($assumeInput) { Remove-Item -Force $assumeInput -ErrorAction SilentlyContinue } }
+        if ($assumeExit -ne 0) { throw $Failure }
         $assumed = $assumedJson | ConvertFrom-Json
         $env:AWS_ACCESS_KEY_ID = $assumed.Credentials.AccessKeyId
         $env:AWS_SECRET_ACCESS_KEY = $assumed.Credentials.SecretAccessKey
@@ -275,11 +324,16 @@ try {
         if ($kubeCredentialPlugin) {
             $execArgs += "--exec-env=SQUID_KUBE_CREDENTIAL_FILE=$(Write-KubeCredentialFile)"
         } else {
-            if ($env:AWS_ACCESS_KEY_ID) { $execArgs += @("--exec-env=AWS_ACCESS_KEY_ID=$($env:AWS_ACCESS_KEY_ID)", "--exec-env=AWS_SECRET_ACCESS_KEY=$($env:AWS_SECRET_ACCESS_KEY)", "--exec-env=AWS_SESSION_TOKEN=$($env:AWS_SESSION_TOKEN)") }
+            if ($env:AWS_ACCESS_KEY_ID) {
+                $execArgs += Add-KubeconfigSecret "--exec-env=AWS_ACCESS_KEY_ID=" $env:AWS_ACCESS_KEY_ID
+                $execArgs += Add-KubeconfigSecret "--exec-env=AWS_SECRET_ACCESS_KEY=" $env:AWS_SECRET_ACCESS_KEY
+                $execArgs += Add-KubeconfigSecret "--exec-env=AWS_SESSION_TOKEN=" $env:AWS_SESSION_TOKEN
+            }
             if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $execArgs += @("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)", "--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)") }
         }
         & $kubectlExe @execArgs
         if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+        Set-KubeconfigSecrets
     }
 
     # Set credentials based on account type
@@ -289,8 +343,10 @@ try {
             [System.IO.File]::WriteAllText($credFile, (B64D "{{Token}}"))
             $token = [System.IO.File]::ReadAllText($credFile).Trim()
             Require-Input $token "the token of $AUTH_IDENTITY is empty. Edit the account and paste a valid bearer (service account) token."
-            & $kubectlExe config set-credentials $userName --token="$token"
+            $tokenArg = Add-KubeconfigSecret "--token=" $token
+            & $kubectlExe config set-credentials $userName $tokenArg
             if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+            Set-KubeconfigSecrets
         }
         "UsernamePassword" {
             $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-pass-$([Guid]::NewGuid().ToString('N'))")
@@ -299,8 +355,10 @@ try {
             $authPassword = [System.IO.File]::ReadAllText($credFile).Trim()
             Require-Input $authUsername "the username of $AUTH_IDENTITY is empty. Edit the account and enter the username."
             Require-Input $authPassword "the password of $AUTH_IDENTITY is empty. Edit the account and enter the password."
-            & $kubectlExe config set-credentials $userName --username="$authUsername" --password="$authPassword"
+            $passwordArg = Add-KubeconfigSecret "--password=" $authPassword
+            & $kubectlExe config set-credentials $userName --username="$authUsername" $passwordArg
             if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+            Set-KubeconfigSecrets
         }
         "ClientCertificate" {
             $clientCert = B64D "{{ClientCertificateData}}"
@@ -360,6 +418,10 @@ try {
                 if ([string]::IsNullOrEmpty($azureKey)) {
                     Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
                 }
+                # Known exposure: `az login` accepts the client secret / federated token only as an argument (-p, --federated-token);
+                    # it has no environment, file or stdin form (Microsoft Learn: "Sign in with Azure CLI using a service principal").
+                    # While it runs, the secret is in its command line. A server that ships squid-calamari never gets here: it signs
+                    # in natively (Get-AksCredentialsNatively) with the secret in a 0600 file.
                 & az login --service-principal -u $AZURE_CLIENT_ID -p "$azureKey" --tenant $AZURE_TENANT_ID
                 if ($LASTEXITCODE -ne 0) { throw "az login failed" }
                 Get-AksCredentials
@@ -374,6 +436,10 @@ try {
                 $env:AZURE_CONFIG_DIR = $azureConfigDir
                 $azureOidcToken = B64D "{{AzureOidcToken}}"
                 Require-Input $azureOidcToken "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
+                # Known exposure: `az login` accepts the client secret / federated token only as an argument (-p, --federated-token);
+                    # it has no environment, file or stdin form (Microsoft Learn: "Sign in with Azure CLI using a service principal").
+                    # While it runs, the secret is in its command line. A server that ships squid-calamari never gets here: it signs
+                    # in natively (Get-AksCredentialsNatively) with the secret in a 0600 file.
                 & az login --service-principal --federated-token $azureOidcToken -u $AZURE_CLIENT_ID --tenant $AZURE_TENANT_ID
                 if ($LASTEXITCODE -ne 0) { throw "az login (OIDC) failed" }
                 Get-AksCredentials

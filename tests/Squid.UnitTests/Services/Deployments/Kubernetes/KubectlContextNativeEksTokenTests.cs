@@ -501,7 +501,8 @@ public class KubectlContextNativeEksTokenTests
         run.Stdout.ShouldNotContain("EKS token:");
         run.WorkDirectory.ShouldSatisfyAllConditions(d => Directory.GetFiles(d, "kube-cred-*").ShouldBeEmpty());
 
-        if (mode == "role") run.Calls.ShouldContain(c => c.StartsWith($"aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id {ExternalId}"), run.Diagnostics());
+        if (mode == "role") run.Calls.ShouldContain(c => c.StartsWith("aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --cli-input-json file://"), run.Diagnostics());
+        if (mode == "role") run.Calls.ShouldContain($"aws-input {{\"ExternalId\": \"{ExternalId}\"}}", run.Diagnostics());
         if (endpointRole) run.Calls.ShouldContain(c => c.StartsWith("aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy"), run.Diagnostics());
     }
 

@@ -182,7 +182,10 @@ public class KubectlContextAwsBehaviourTests
 
         run.ExitCode.ShouldBe(0, run.Diagnostics());
         var setCredentials = run.Calls.Single(c => c.StartsWith("kubectl config set-credentials squid-user"));
-        setCredentials.ShouldContain("--exec-env=AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE --exec-env=AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI --exec-env=AWS_SESSION_TOKEN=");
+        // The keys reach the kubeconfig, never kubectl's arguments (KubectlContextSecretArgvTests reads them back with real kubectl).
+        setCredentials.ShouldContain("--exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=");
+        setCredentials.ShouldNotContain("AKIAIOSFODNN7EXAMPLE");
+        setCredentials.ShouldNotContain("wJalrXUtnFEMI");
         setCredentials.ShouldNotContain("ambient");
 
         if (template == Template.Context)
@@ -203,7 +206,7 @@ public class KubectlContextAwsBehaviourTests
 
         run.ExitCode.ShouldBe(0, run.Diagnostics());
         run.Calls.ShouldContain(c => c.StartsWith("aws sts assume-role --role-arn arn:aws:iam::1:role/deployer"));
-        run.Calls.Single(c => c.StartsWith("kubectl config set-credentials")).ShouldContain("--exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session");
+        run.Calls.Single(c => c.StartsWith("kubectl config set-credentials")).ShouldContain("--exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__");
     }
 
     [Fact]
@@ -279,7 +282,8 @@ public class KubectlContextAwsBehaviourTests
     // statement by statement against what the executed bash tests above prove.
     [Theory]
     [InlineData("Remove-Item Env:AWS_SESSION_TOKEN, Env:AWS_PROFILE, Env:AWS_DEFAULT_PROFILE -ErrorAction SilentlyContinue")]
-    [InlineData("\"--exec-env=AWS_ACCESS_KEY_ID=$($env:AWS_ACCESS_KEY_ID)\", \"--exec-env=AWS_SECRET_ACCESS_KEY=$($env:AWS_SECRET_ACCESS_KEY)\", \"--exec-env=AWS_SESSION_TOKEN=$($env:AWS_SESSION_TOKEN)\"")]
+    [InlineData("$execArgs += Add-KubeconfigSecret \"--exec-env=AWS_ACCESS_KEY_ID=\" $env:AWS_ACCESS_KEY_ID\n                $execArgs += Add-KubeconfigSecret \"--exec-env=AWS_SECRET_ACCESS_KEY=\" $env:AWS_SECRET_ACCESS_KEY\n                $execArgs += Add-KubeconfigSecret \"--exec-env=AWS_SESSION_TOKEN=\" $env:AWS_SESSION_TOKEN")]
+    [InlineData("$assumeArgs += @(\"--cli-input-json\", \"file://$assumeInput\")")]
     [InlineData("\"--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)\", \"--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)\"")]
     [InlineData("function Set-AwsExecCredentials([string[]]$ExtraArgs = @()) {\n        Invoke-EndpointRoleAssumption")]
     [InlineData("if ($awsRegionNote) { Write-Host \"  $awsRegionNote\" }")]
