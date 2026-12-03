@@ -136,7 +136,7 @@ public class IdempotencyServiceTests
         var response = replay.Response.ShouldBeOfType<CreateApiKeyResponse>();
         response.Data.Id.ShouldBe(5);
         response.Data.Description.ShouldBe("ci");
-        _callContext.Verify(c => c.MarkReplayed(), Times.Once);
+        _callContext.Verify(c => c.MarkReplayed(It.IsAny<object>()), Times.Once);
     }
 
     [Fact]
@@ -156,13 +156,24 @@ public class IdempotencyServiceTests
     }
 
     [Fact]
+    public async Task Complete_SavesEvenWhenTheCallerHasGoneAway_SinceTheHandlerAlreadyRan()
+    {
+        using var disconnected = new CancellationTokenSource();
+        disconnected.Cancel();
+
+        await Service().CompleteAsync(new IdempotencyTicket(11), new CreateApiKeyResponse(), disconnected.Token);
+
+        _unitOfWork.Verify(u => u.SaveChangesAsync(CancellationToken.None), Times.Once, "a client disconnect after the handler committed must not cost the call its key");
+    }
+
+    [Fact]
     public async Task Abandon_ReleasesTheRecord_AndNeverThrows()
     {
-        _store.Setup(s => s.ReleaseAsync(11, It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("database down"));
+        _store.Setup(s => s.ReleaseAsync(new IdempotencyTicket(11, null, null), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("database down"));
 
         await Service().AbandonAsync(new IdempotencyTicket(11));
 
-        _store.Verify(s => s.ReleaseAsync(11, CancellationToken.None), Times.Once);
+        _store.Verify(s => s.ReleaseAsync(new IdempotencyTicket(11, null, null), CancellationToken.None), Times.Once);
     }
 
     [Fact]
@@ -175,7 +186,7 @@ public class IdempotencyServiceTests
 
     private IdempotencyService Service() => new(_callContext.Object, new IdempotencyClaims(_currentUser.Object, _provenance.Object, new IdempotencyRequestHash(new JwtSymmetricKeySetting(Configuration()))), _store.Object, _unitOfWork.Object, _setting);
 
-    private void WithKey(string key) => _callContext.Setup(c => c.Credentials).Returns(new AgentCallCredentials(key));
+    private void WithKey(string key) => _callContext.Setup(c => c.CredentialsFor(It.IsAny<object>())).Returns(new AgentCallCredentials(key));
 
     private void Reserves(IdempotencyReservation reservation) => _store.Setup(s => s.ReserveAsync(It.IsAny<IdempotencyClaim>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(reservation);
 

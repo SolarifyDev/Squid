@@ -1,4 +1,5 @@
 using Squid.Api.Routing;
+using Squid.Message.Commands.Plans;
 using Squid.Message.Requests.Plans;
 
 namespace Squid.Api.Controllers;
@@ -20,6 +21,15 @@ public class PlanController : ControllerBase
     public async Task<IActionResult> CreatePlanAsync([FromBody] CreatePlanRequest request, CancellationToken cancellationToken)
     {
         var response = await _mediator.RequestAsync<CreatePlanRequest, CreatePlanResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "apply")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ApplyPlanResponse))]
+    public async Task<IActionResult> ApplyPlanAsync([FromBody] ApplyPlanCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<ApplyPlanCommand, ApplyPlanResponse>(command, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }

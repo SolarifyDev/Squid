@@ -165,6 +165,29 @@ public class IdempotencyIntegrationTests : TestBase
     }
 
     [Fact]
+    public async Task AnOriginalThatFailsAfterItsRecordWasTakenOver_LeavesItToTheSuccessor_WhichCompletesAndReplays()
+    {
+        var claim = Claim("slow-original");
+        var original = await ReserveAsync(claim, TimeSpan.FromSeconds(-1));
+        var middle = await ReserveAsync(claim, TimeSpan.FromSeconds(-1));
+        var successor = await ReserveAsync(claim, TimeSpan.FromMinutes(5));
+
+        await ReleaseAsync(original);
+        await ReleaseAsync(middle);
+        await Run<IIdempotencyStore, IUnitOfWork>(async (store, unitOfWork) =>
+        {
+            store.Complete(successor.RecordId, "Test.Response", """{"answer":42}""");
+            await unitOfWork.SaveChangesAsync();
+        });
+        var retried = await ReserveAsync(claim, TimeSpan.FromMinutes(5));
+
+        (middle.Outcome, successor.Outcome).ShouldBe((IdempotencyReservationOutcome.Acquired, IdempotencyReservationOutcome.Acquired));
+        (middle.TakenOverFrom, successor.TakenOverFrom).ShouldBe((original.LockedUntil, middle.LockedUntil), "each took the record over from the one before it");
+        retried.Outcome.ShouldBe(IdempotencyReservationOutcome.Replay, "neither failed predecessor removed or reopened the record its successor holds");
+        retried.ResponseJson.ShouldContain("42");
+    }
+
+    [Fact]
     public async Task Purge_DeletesRecordsOlderThanTheRetention_AndKeepsTheRest()
     {
         await ReserveAsync(Claim("old"), TimeSpan.FromMinutes(5));
@@ -187,6 +210,8 @@ public class IdempotencyIntegrationTests : TestBase
     }
 
     private static IdempotencyClaim Claim(string key) => new(UserId: 900, ApiKeyId: 0, SpaceId: 1, MessageType: "Test.Command", Key: key, RequestHash: new string('a', 64));
+
+    private Task ReleaseAsync(IdempotencyReservation reservation) => Run<IIdempotencyStore>(store => store.ReleaseAsync(new IdempotencyTicket(reservation.RecordId, reservation.LockedUntil, reservation.TakenOverFrom), CancellationToken.None));
 
     private Task<IdempotencyReservation> ReserveAsync(IdempotencyClaim claim, TimeSpan lockTimeout) => Run<IIdempotencyStore, IdempotencyReservation>(store => store.ReserveAsync(claim, lockTimeout, CancellationToken.None));
 

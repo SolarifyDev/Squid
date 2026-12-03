@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using Squid.Message.Enums;
-using Squid.Message.Enums.AiAgents;
 
 namespace Squid.Message.Models.Plans;
 
@@ -25,9 +24,6 @@ public sealed class PlanTokenPayload
     /// <summary>The API key the plan was made with; null for a signed-in session.</summary>
     [JsonPropertyName("key")]
     public int? ApiKeyId { get; init; }
-
-    [JsonPropertyName("org")]
-    public CallerOrigin Origin { get; init; }
 
     /// <summary>The space the plan works in; 0 for none.</summary>
     [JsonPropertyName("sp")]

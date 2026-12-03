@@ -14,16 +14,22 @@ public partial class PlanService
 
     private async Task FingerprintStateAsync(CancellationToken ct)
     {
+        _ctx.Stamped = await StampAsync(_ctx.Named, ct).ConfigureAwait(false);
+        _ctx.StateFingerprint = StateFingerprint.Of(_ctx.Stamped);
+    }
+
+    private async Task<List<StampedResource>> StampAsync(IEnumerable<(ResourceKind Kind, int Id)> named, CancellationToken ct)
+    {
         var resources = new List<StampedResource>();
 
-        foreach (var kind in _ctx.Named.GroupBy(n => n.Kind))
+        foreach (var kind in named.Distinct().GroupBy(n => n.Kind))
         {
             var stamped = await stamps.StampAsync(kind.Key, kind.Select(n => n.Id).ToList(), ct).ConfigureAwait(false);
 
             resources.AddRange(stamped.Select(s => new StampedResource(kind.Key, s.Key, s.Value)));
         }
 
-        _ctx.StateFingerprint = StateFingerprint.Of(resources);
+        return resources;
     }
 
     // ── Risk and token ──────────────────────────────────────────────────────
@@ -49,7 +55,6 @@ public partial class PlanService
         Id = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(16)),
         UserId = userId,
         ApiKeyId = provenance.Current.ApiKeyId,
-        Origin = origin.Current,
         SpaceId = _ctx.SpaceId,
         RequestHash = requestHash.Of(_ctx.SpaceId, _ctx.Operations),
         StateFingerprint = _ctx.StateFingerprint,

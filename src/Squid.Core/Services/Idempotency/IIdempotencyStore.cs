@@ -15,8 +15,11 @@ public interface IIdempotencyStore : IScopedDependency
     /// <summary>Marks the record completed with the (already masked) response, on the scope's unit of work: it is written by the next save.</summary>
     void Complete(long recordId, string responseType, string responseJson);
 
-    /// <summary>Deletes a record still in progress, so a retry runs the command again.</summary>
-    Task ReleaseAsync(long recordId, CancellationToken ct);
+    /// <summary>
+    /// Lets go of a record still in progress that <paramref name="ticket"/> holds, so a retry runs the command again: deletes it, or gives it back
+    /// to the call it was taken over from. Does nothing once another call took the record over from this one.
+    /// </summary>
+    Task ReleaseAsync(IdempotencyTicket ticket, CancellationToken ct);
 
     /// <summary>Deletes every record created more than <paramref name="retention"/> ago; answers how many.</summary>
     Task<int> PurgeAsync(TimeSpan retention, CancellationToken ct);

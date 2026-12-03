@@ -55,6 +55,64 @@ public static class PlanReferences
         };
     }
 
+    /// <summary>
+    /// A copy of <paramref name="operation"/> (whose body binds as <paramref name="messageType"/>) with every reference replaced by the value its
+    /// JSON pointer finds in the result of the earlier operation it names (<paramref name="results"/>, by ref). A value bound into a text field is
+    /// taken as its literal text (an id 42 becomes "42"), as a route value always is. Refuses a reference whose result or path is not there.
+    /// </summary>
+    public static PlanOperationDto Resolve(PlanOperationDto operation, Type messageType, IReadOnlyDictionary<string, JsonNode> results)
+    {
+        var routeValues = operation.RouteValues?.ToDictionary(p => p.Key, p => JsonSerializer.SerializeToElement(Resolved(JsonSerializer.SerializeToNode(p.Value), null, results)));
+        var body = operation.Body is { ValueKind: JsonValueKind.Object } given ? JsonSerializer.SerializeToElement(Resolved(JsonNode.Parse(given.GetRawText()), messageType, results)) : operation.Body;
+
+        return new PlanOperationDto { Ref = operation.Ref, OperationId = operation.OperationId, RouteValues = routeValues, Body = body };
+    }
+
+    /// <summary>What the RFC 6901 JSON <paramref name="pointer"/> finds in <paramref name="node"/>; false when nothing is there.</summary>
+    public static bool TryFind(JsonNode node, string pointer, out JsonNode found)
+    {
+        found = node;
+
+        foreach (var segment in pointer.Split('/').Skip(1).Select(Unescape))
+        {
+            found = found switch
+            {
+                JsonObject obj when obj.TryGetPropertyValue(segment, out var child) => child,
+                JsonArray array when int.TryParse(segment, out var index) && index >= 0 && index < array.Count => array[index],
+                _ => null
+            };
+
+            if (found == null) return false;
+        }
+
+        return found != null;
+    }
+
+    private static JsonNode Resolved(JsonNode node, Type type, IReadOnlyDictionary<string, JsonNode> results)
+    {
+        if (TryReference(node, out var reference, out var path)) return AsFieldValue(Lookup(reference, path, results), type);
+
+        return node switch
+        {
+            JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Resolved(p.Value, PropertyType(type, p.Key), results)))),
+            JsonArray array => new JsonArray(array.Select(item => Resolved(item, ElementType(type), results)).ToArray()),
+            _ => node?.DeepClone()
+        };
+    }
+
+    private static JsonNode Lookup(string reference, string path, IReadOnlyDictionary<string, JsonNode> results)
+    {
+        if (reference != null && path != null && results.TryGetValue(reference, out var result) && TryFind(result, path, out var found)) return found.DeepClone();
+
+        throw new Exceptions.PlanOperationRejectedException(PlanIssueCodes.InvalidReference, $"The reference to '{reference}' at '{path}' finds nothing in that operation's result");
+    }
+
+    private static JsonNode AsFieldValue(JsonNode value, Type type) => IsText(type) && value is JsonValue { } scalar && scalar.GetValueKind() != JsonValueKind.String ? JsonValue.Create(scalar.ToJsonString()) : value;
+
+    private static bool IsText(Type type) => type != null && (Nullable.GetUnderlyingType(type) ?? type) == typeof(string);
+
+    private static string Unescape(string segment) => segment.Replace("~1", "/").Replace("~0", "~");
+
     /// <summary>The text a route value that is a reference binds as, for a property of <paramref name="type"/>.</summary>
     public static string RoutePlaceholder(Type type) => Placeholder(type)?.ToJsonString().Trim('"') ?? string.Empty;
 

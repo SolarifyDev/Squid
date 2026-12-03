@@ -1,0 +1,185 @@
+using System.Linq;
+using System.Text.Json;
+using Mediator.Net;
+using Microsoft.Extensions.Configuration;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Services.AiAgents;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Events;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.Plans;
+using Squid.Core.Services.Plans.Exceptions;
+using Squid.Core.Settings.Authentication;
+using Squid.Core.Settings.Plans;
+using Squid.Message.Commands.Deployments.Environment;
+using Squid.Message.Commands.Plans;
+using Squid.Message.Enums;
+using Squid.Message.Enums.Plans;
+using Squid.Message.Models.Events;
+using Squid.Message.Models.Plans;
+
+namespace Squid.UnitTests.Services.Plans;
+
+/// <summary>
+/// The apply loop of <see cref="PlanService"/> with a real token codec and request hash, and every store faked: how an operation's failure, a
+/// cancellation of the call and a plan applying a plan end, and that the outcome is recorded whatever happened once the token was taken.
+/// </summary>
+public class PlanApplyRunTests
+{
+    private const int UserId = 7;
+
+    private static readonly DateTime Lock = new(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc);
+
+    private readonly Mock<IMediator> _mediator = new();
+    private readonly Mock<IAppliedPlans> _applied = new();
+    private readonly Mock<IEventService> _events = new();
+    private readonly Mock<IUnitOfWork> _unitOfWork = new();
+    private readonly PlanRequestHash _requestHash = new(JwtKey());
+    private readonly PlanTokenCodec _tokens = new(JwtKey());
+    private readonly List<PlanOperationDto> _operations = [Operation("a"), Operation("b"), Operation("c")];
+
+    private PlanService _service;
+
+    public PlanApplyRunTests()
+    {
+        _applied.Setup(a => a.TryTakeAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>())).ReturnsAsync(Lock);
+        _applied.Setup(a => a.HoldAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync(Lock);
+        _applied.Setup(a => a.FinishAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _service = Service();
+    }
+
+    [Fact]
+    public async Task ATimeoutInsideAnOperation_FailsThatOperation_ItIsNotACancellationOfTheCall()
+    {
+        Sends(_ => Created(), _ => throw new TaskCanceledException("the HTTP client timed out"));
+
+        var result = await _service.ApplyAsync(Command(), CancellationToken.None);
+
+        result.Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
+        result.Operations.Select(o => o.Status).ShouldBe([PlanOperationStatus.Applied, PlanOperationStatus.Failed, PlanOperationStatus.NotRun]);
+        RecordedStatus().ShouldBe("PartiallyApplied");
+    }
+
+    [Fact]
+    public async Task ACancelledCall_StopsThePlan_YetRecordsItAsInterrupted_AndLetsGoOfTheToken()
+    {
+        using var cancellation = new CancellationTokenSource();
+        Sends(_ => Created(), _ => { cancellation.Cancel(); throw new OperationCanceledException(cancellation.Token); });
+
+        await Should.ThrowAsync<OperationCanceledException>(() => _service.ApplyAsync(Command(), cancellation.Token));
+
+        RecordedStatus().ShouldBe("Interrupted");
+        _events.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), CancellationToken.None), Times.Once);
+        _unitOfWork.Verify(u => u.SaveChangesAsync(CancellationToken.None), Times.Once, "the call saves nothing when it throws, so the event is saved here");
+        _applied.Verify(a => a.FinishAsync(It.IsAny<PlanTokenPayload>(), Lock, CancellationToken.None), Times.Once);
+    }
+
+    [Fact]
+    public async Task AnApplyThatLostTheTokenToAResumer_Stops_SaysSoInItsEvent_AndLeavesTheTokenAlone()
+    {
+        Sends(_ => Created());
+        _applied.SetupSequence(a => a.HoldAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync(Lock).ReturnsAsync((DateTime?)null);
+
+        var result = await _service.ApplyAsync(Command(), CancellationToken.None);
+
+        result.Status.ShouldBe(PlanApplyStatus.Interrupted);
+        result.Operations.Select(o => o.Status).ShouldBe([PlanOperationStatus.Applied, PlanOperationStatus.NotRun, PlanOperationStatus.NotRun]);
+        Recorded().Superseded.ShouldBeTrue();
+        _applied.Verify(a => a.FinishAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AnEventStoreThatFails_DoesNotFailAFinishedPlan_AndTheTokenIsStillLetGo()
+    {
+        Sends(_ => Created());
+        _events.Setup(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("event store down"));
+
+        var result = await _service.ApplyAsync(Command(), CancellationToken.None);
+
+        result.Status.ShouldBe(PlanApplyStatus.Applied);
+        _applied.Verify(a => a.FinishAsync(It.IsAny<PlanTokenPayload>(), Lock, CancellationToken.None), Times.Once);
+    }
+
+    [Fact]
+    public async Task AnEventStoreThatFails_NeverReplacesWhatStoppedThePlan()
+    {
+        using var cancellation = new CancellationTokenSource();
+        Sends(_ => { cancellation.Cancel(); throw new OperationCanceledException(cancellation.Token); });
+        _events.Setup(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("event store down"));
+        _applied.Setup(a => a.FinishAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("database down"));
+
+        await Should.ThrowAsync<OperationCanceledException>(() => _service.ApplyAsync(Command(), cancellation.Token));
+
+        _applied.Verify(a => a.FinishAsync(It.IsAny<PlanTokenPayload>(), Lock, CancellationToken.None), Times.Once, "letting go of the token is tried even after the event failed");
+    }
+
+    [Fact]
+    public async Task AnOperationThatAppliesAPlan_IsRefused_AndThePlanAroundItCarriesOn()
+    {
+        Sends(_ => throw new InvalidOperationException("never sent"));
+        _mediator.Setup(m => m.SendAsync<ApplyPlanCommand, ApplyPlanResponse>(It.IsAny<ApplyPlanCommand>(), It.IsAny<CancellationToken>())).Returns<ApplyPlanCommand, CancellationToken>(async (nested, ct) => new ApplyPlanResponse { Data = await _service.ApplyAsync(nested, ct) });
+        _service = Service(new FixedBinder(o => o.OperationId == "nested" ? new BoundOperation(new ApplyPlanCommand { Token = "x", Operations = [Operation("z")] }, "POST", typeof(ApplyPlanResponse), [], []) : Bound()));
+        _operations.Insert(0, new PlanOperationDto { Ref = "n", OperationId = "nested" });
+
+        var result = await _service.ApplyAsync(Command(), CancellationToken.None);
+
+        result.Operations[0].Status.ShouldBe(PlanOperationStatus.Failed);
+        result.Operations[0].Errors.ShouldHaveSingleItem().Message.ShouldBe(new PlanNestedApplyException().Message);
+        result.PlanId.ShouldBe(_tokens.Read(Command().Token, DateTimeOffset.UtcNow).Id, "the outer plan's context survives the refused one");
+        _events.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ATokenAnotherApplyHolds_IsRefusedAsInProgress_BeforeAnythingRuns()
+    {
+        _applied.Setup(a => a.FindAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<CancellationToken>())).ReturnsAsync(new AppliedPlan([], new HashSet<int>()));
+        _applied.Setup(a => a.TryResumeAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<CancellationToken>())).ReturnsAsync((DateTime?)null);
+
+        await Should.ThrowAsync<PlanApplyInProgressException>(() => _service.ApplyAsync(Command(), CancellationToken.None));
+
+        _mediator.VerifyNoOtherCalls();
+        _events.VerifyNoOtherCalls();
+    }
+
+    // ── Fixture ─────────────────────────────────────────────────────────────
+
+    private void Sends(params Func<CreateEnvironmentCommand, CreateEnvironmentResponse>[] answers)
+    {
+        var call = 0;
+
+        _mediator.Setup(m => m.SendAsync<CreateEnvironmentCommand, CreateEnvironmentResponse>(It.IsAny<CreateEnvironmentCommand>(), It.IsAny<CancellationToken>())).Returns<CreateEnvironmentCommand, CancellationToken>((command, _) => Task.FromResult(answers[Math.Min(call++, answers.Length - 1)](command)));
+    }
+
+    private static CreateEnvironmentResponse Created() => new() { Data = new CreateEnvironmentResponseData() };
+
+    private string RecordedStatus() => Recorded().Status;
+
+    private PlanAppliedEventReferences Recorded() => _events.Invocations.Select(i => i.Arguments[0]).OfType<RecordEventRequest>().Select(r => (PlanAppliedEventReferences)r.References).ShouldHaveSingleItem();
+
+    private ApplyPlanCommand Command() => new() { SpaceId = 1, Operations = _operations, Token = _tokens.Issue(Payload()) };
+
+    private PlanTokenPayload Payload() => new() { Id = "plan-1", UserId = UserId, SpaceId = 1, RequestHash = _requestHash.Of(1, _operations), StateFingerprint = StateFingerprint.Of([]), Risk = ChangeRisk.Low, Operations = _operations.Count, IssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds() };
+
+    private static PlanOperationDto Operation(string reference) => new() { Ref = reference, OperationId = "Environment_Create", Body = JsonSerializer.SerializeToElement(new { name = reference }) };
+
+    private static BoundOperation Bound() => new(new CreateEnvironmentCommand { Name = "x", SpaceId = 1 }, "POST", typeof(CreateEnvironmentResponse), [], []);
+
+    private PlanService Service(IOperationBinder binder = null)
+    {
+        var user = new Mock<ICurrentUser>();
+        var provenance = new Mock<IRequestProvenanceAccessor>();
+
+        user.Setup(u => u.Id).Returns(UserId);
+        provenance.Setup(p => p.Current).Returns(new RequestProvenance(Squid.Message.Enums.Events.EventIdentityEstablishedWith.SessionCookie, null, null));
+
+        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, Mock.Of<ICallerOriginAccessor>(), Mock.Of<IResourceStateStamps>(), _requestHash, _tokens, new PlanSetting(), [], Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object);
+    }
+
+    private static JwtSymmetricKeySetting JwtKey() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "plan-apply-run-tests" }).Build());
+
+    private sealed class FixedBinder(Func<PlanOperationDto, BoundOperation> bind) : IOperationBinder
+    {
+        public BoundOperation Bind(PlanOperationDto operation) => bind(operation);
+    }
+}

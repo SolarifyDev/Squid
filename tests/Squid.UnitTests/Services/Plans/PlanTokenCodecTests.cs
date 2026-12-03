@@ -28,6 +28,15 @@ public class PlanTokenCodecTests
     }
 
     [Fact]
+    public void ATokenIssuedWithTheDroppedOriginField_StillReads()
+    {
+        // Issued before "org" was dropped from the payload (it was never checked): such a token stays valid until it expires.
+        const string withOrigin = "sqp1.eyJ2IjoxLCJqdGkiOiJqdGktMSIsInN1YiI6Nywia2V5IjoxMiwib3JnIjoxLCJzcCI6MywicmgiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwic2YiOiJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwicmlzayI6MiwiY25mIjpmYWxzZSwibiI6MiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDA5MDB9.OupcPEWF6TjmMscB67O_YgpZvAptJDZpmo6_NuKktNE";
+
+        _codec.Read(withOrigin, Now).Id.ShouldBe("jti-1");
+    }
+
+    [Fact]
     public void EveryDerivedKey_HasItsOwnPurpose()
     {
         new[] { PlanTokenCodec.KeyInfo, PlanRequestHash.KeyInfo, IdempotencyRequestHash.KeyInfo }.Distinct().Count().ShouldBe(3);
@@ -39,7 +48,7 @@ public class PlanTokenCodecTests
     {
         var token = _codec.Issue(Payload());
 
-        token.ShouldBe("sqp1.eyJ2IjoxLCJqdGkiOiJqdGktMSIsInN1YiI6Nywia2V5IjoxMiwib3JnIjoxLCJzcCI6MywicmgiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwic2YiOiJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwicmlzayI6MiwiY25mIjpmYWxzZSwibiI6MiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDA5MDB9.OupcPEWF6TjmMscB67O_YgpZvAptJDZpmo6_NuKktNE", customMessage: "re-pin only for a deliberate format change (new prefix and key info)");
+        token.ShouldBe("sqp1.eyJ2IjoxLCJqdGkiOiJqdGktMSIsInN1YiI6Nywia2V5IjoxMiwic3AiOjMsInJoIjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsInNmIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsInJpc2siOjIsImNuZiI6ZmFsc2UsIm4iOjIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwOTAwfQ.upwxp1sDOw4d5cEgw-tHRKEqrOV67MgtSfSx9gK0lbw", customMessage: "re-pin only for a deliberate format change (new prefix and key info)");
     }
 
     [Fact]
@@ -55,7 +64,7 @@ public class PlanTokenCodecTests
     {
         var json = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(_codec.Issue(Payload()).Split('.')[1]));
 
-        json.ShouldStartWith("{\"v\":1,\"jti\":\"jti-1\",\"sub\":7,\"key\":12,\"org\":1,\"sp\":3,\"rh\":");
+        json.ShouldStartWith("{\"v\":1,\"jti\":\"jti-1\",\"sub\":7,\"key\":12,\"sp\":3,\"rh\":");
     }
 
     [Theory]
@@ -124,7 +133,6 @@ public class PlanTokenCodecTests
         Id = "jti-1",
         UserId = 7,
         ApiKeyId = 12,
-        Origin = CallerOrigin.AiAgentKey,
         SpaceId = 3,
         RequestHash = new string('a', 64),
         StateFingerprint = new string('b', 64),

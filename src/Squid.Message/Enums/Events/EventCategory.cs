@@ -30,6 +30,7 @@ public enum EventCategory : short
     // ── AI agent governance ──────────────────────────────────────────────────
     // 20-23 are kept for the approval events of planned AI agent changes.
     EnvironmentProtectionChanged = 24,
+    AgentPlanApplied = 25,
 
     // ── Imported history ─────────────────────────────────────────────────────
     // An Octopus event with no matching Squid category; its original Octopus

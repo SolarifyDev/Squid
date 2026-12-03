@@ -24,6 +24,8 @@ using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Services.TargetTags.Exceptions;
 using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Core.Services.Packages.Versioning.Exceptions;
+using Squid.Core.Services.Plans.Exceptions;
+using Squid.Message.Models.Plans;
 using Squid.Message.Response;
 
 namespace Squid.Api.Filters;
@@ -113,6 +115,12 @@ public class GlobalExceptionFilter : IExceptionFilter
             IdempotentRequestInFlightException => HttpStatusCode.Conflict,
             HumanOnlyOperationException => HttpStatusCode.Forbidden,
             InteractiveSessionRequiredException => HttpStatusCode.Forbidden,
+            PlanTokenInvalidException => HttpStatusCode.BadRequest,
+            PlanExpiredException => HttpStatusCode.Conflict,
+            PlanRequestMismatchException => HttpStatusCode.UnprocessableEntity,
+            PlanDriftedException => HttpStatusCode.Conflict,
+            PlanConfirmationRequiredException => HttpStatusCode.Conflict,
+            PlanApplyInProgressException => HttpStatusCode.Conflict,
             _ => HttpStatusCode.InternalServerError
         };
 
@@ -124,14 +132,15 @@ public class GlobalExceptionFilter : IExceptionFilter
             ? $"{context.Exception.Message} → {context.Exception.InnerException.Message}"
             : context.Exception.Message;
 
-        var response = new SquidResponse
-        {
-            Code = statusCode,
-            Msg = message,
-            ErrorKind = OctopusImportErrorKinds.Of(context.Exception) ?? IdempotencyErrorKind(context.Exception) ?? AgentGateErrorKind(context.Exception)
-        };
+        var response = ResponseFor(context.Exception);
+
+        response.Code = statusCode;
+        response.Msg = message;
+        response.ErrorKind = OctopusImportErrorKinds.Of(context.Exception) ?? IdempotencyErrorKind(context.Exception) ?? AgentGateErrorKind(context.Exception) ?? PlanErrorKind(context.Exception);
 
         if (context.Exception is IdempotentRequestInFlightException) context.HttpContext.Response.Headers.RetryAfter = IdempotentRequestInFlightException.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        if (context.Exception is PlanApplyInProgressException) context.HttpContext.Response.Headers.RetryAfter = PlanApplyInProgressException.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         // PR 2 (1.7.0): when the failure is a permission denial, enrich the
         // response with the missing permission name + the built-in roles that
@@ -175,6 +184,20 @@ public class GlobalExceptionFilter : IExceptionFilter
     {
         HumanOnlyOperationException => HumanOnlyOperationException.ErrorKind,
         InteractiveSessionRequiredException => InteractiveSessionRequiredException.ErrorKind,
+        _ => null
+    };
+
+    // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
+    private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();
+
+    private static string PlanErrorKind(Exception exception) => exception switch
+    {
+        PlanTokenInvalidException => PlanTokenInvalidException.ErrorKind,
+        PlanExpiredException => PlanExpiredException.ErrorKind,
+        PlanRequestMismatchException => PlanRequestMismatchException.ErrorKind,
+        PlanDriftedException => PlanDriftedException.ErrorKind,
+        PlanConfirmationRequiredException => PlanConfirmationRequiredException.ErrorKind,
+        PlanApplyInProgressException => PlanApplyInProgressException.ErrorKind,
         _ => null
     };
 
