@@ -18,7 +18,7 @@ public class LoginResponse : SquidResponse<LoginResponseData>
 
 public class LoginResponseData
 {
-    public string AccessToken { get; set; }
+    [SecretField] public string AccessToken { get; set; }
 
     public DateTime ExpiresAtUtc { get; set; }
 

@@ -13,6 +13,7 @@ using Microsoft.OpenApi.Models;
 using Shouldly;
 using Squid.Api.OpenApi;
 using Squid.Api.Routing;
+using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Messaging;
 using Squid.E2ETests.Infrastructure;
 using Squid.Message.Attributes;
@@ -220,13 +221,27 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         }
     }
 
+    [Fact]
+    public async Task CommandOperations_DocumentTheOptionalIdempotencyKey_AndReadsDoNot()
+    {
+        var document = await ReadAsync(OpenApiDocuments.Full);
+
+        foreach (var endpoint in _fixture.ControllerEndpoints().Where(e => MessageOf(e) != null))
+        {
+            var header = OperationOf(document, endpoint).Parameters.SingleOrDefault(p => p.In == ParameterLocation.Header && p.Name == IdempotencyHeaders.Key);
+
+            (header != null).ShouldBe(typeof(ICommand).IsAssignableFrom(MessageOf(endpoint)), KeyOf(endpoint));
+            header?.Required.ShouldBeFalse(KeyOf(endpoint));
+        }
+    }
+
     [Theory]
     [InlineData(OpenApiDocuments.Full)]
     [InlineData(OpenApiDocuments.Canonical)]
     public async Task Descriptions_AreOnlyTheGeneratedOnes_NeverSourceComments(string documentName)
     {
         var document = await ReadAsync(documentName);
-        var allowed = new HashSet<string> { SpaceScopeFilter.HeaderDescription, PagingSchema.SkipDescription, PagingSchema.TakeDescription };
+        var allowed = new HashSet<string> { SpaceScopeFilter.HeaderDescription, IdempotencyHeaders.KeyDescription, PagingSchema.SkipDescription, PagingSchema.TakeDescription };
 
         Descriptions(document).Where(d => !string.IsNullOrEmpty(d) && !allowed.Contains(d)).Distinct().ShouldBeEmpty("operation, parameter and schema descriptions are generated; source XML comments are not published");
     }

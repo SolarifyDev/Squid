@@ -1,4 +1,5 @@
 using Squid.Core.Middlewares.Authorization;
+using Squid.Core.Middlewares.Idempotency;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Middlewares.UnifyResponse;
 using Squid.Core.Middlewares.UnitOfWork;
@@ -28,6 +29,8 @@ public class MediatorModule : Module
             c.UseUnitOfWork();
             c.UseUnifyResponse();
             c.UseMessageValidator();
+            // Anything that may refuse a call (the AI-agent gate) goes here, before idempotency: a refused call must not reserve its key.
+            c.UseIdempotency();
         });
 
         builder.RegisterMediator(mediatorBuilder);

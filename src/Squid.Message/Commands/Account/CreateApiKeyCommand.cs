@@ -24,6 +24,6 @@ public class CreateApiKeyResponse : SquidResponse<CreateApiKeyResponseData>
 public class CreateApiKeyResponseData
 {
     public int Id { get; set; }
-    public string ApiKey { get; set; }
+    [SecretField] public string ApiKey { get; set; }
     public string Description { get; set; }
 }

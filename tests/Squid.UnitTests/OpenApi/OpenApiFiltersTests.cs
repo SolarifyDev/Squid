@@ -71,6 +71,29 @@ public class OpenApiFiltersTests
         operation.Parameters.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(typeof(UnguardedMessage), true)]
+    [InlineData(typeof(SpaceOnlyMessage), false)]
+    public void IdempotencyKey_IsAnOptionalHeader_OnCommandsOnly(Type message, bool documented)
+    {
+        var operation = Apply(new IdempotencyKeyFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("POST", "api/widgets", message));
+        var header = operation.Parameters.SingleOrDefault(p => p.Name == "Idempotency-Key");
+
+        (header != null).ShouldBe(documented);
+
+        if (!documented) return;
+
+        header.In.ShouldBe(ParameterLocation.Header);
+        header.Required.ShouldBeFalse();
+        header.Schema.MaxLength.ShouldBe(128);
+    }
+
+    [Fact]
+    public void IdempotencyKey_IsAbsent_WhenTheActionBindsNoMessage()
+    {
+        Apply(new IdempotencyKeyFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("POST", "api/widgets")).Parameters.ShouldBeEmpty();
+    }
+
     [Fact]
     public void Message_IsTheBoundOne_OrTheOneWhoseHandlerProducesTheDeclaredResponse()
     {
