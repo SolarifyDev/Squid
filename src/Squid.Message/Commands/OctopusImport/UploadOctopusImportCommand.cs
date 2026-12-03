@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.OctopusImport;
 [RequiresPermission(Permission.ProjectCreate)]
 [SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes")]
 [MessageSummary("Upload an Octopus export file to start an import session.")]
+[NotPlannable("its body is an uploaded export file, which a plan cannot hash and send again")]
 [ChangeRisk(ChangeRisk.Medium)]
 public class UploadOctopusImportCommand : ICommand, ISpaceScoped
 {

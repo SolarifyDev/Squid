@@ -23,6 +23,39 @@ public class HttpAgentCallContextTests
         context.Enter(new object()).ShouldBeTrue();
     }
 
+    [Fact]
+    public void AMessageDeclaredSubmitted_IsSubmittedWhileAnotherIsInFlight_AndExitingItClearsTheDeclaration()
+    {
+        var context = new HttpAgentCallContext();
+        var driver = new object();
+        var operation = new object();
+        var undeclared = new object();
+
+        context.Enter(driver).ShouldBeTrue();
+        context.Submit(operation);
+
+        context.Enter(operation).ShouldBeTrue("a plan driver's operation is gated like a top-level call");
+        context.Enter(undeclared).ShouldBeFalse("only the declared instance is submitted");
+
+        context.Exit(operation);
+
+        context.Enter(operation).ShouldBeFalse("the declaration is gone once the operation exited");
+    }
+
+    [Fact]
+    public void ADeclarationThatNeverEntered_IsClearedByExit()
+    {
+        var context = new HttpAgentCallContext();
+        var driver = new object();
+        var operation = new object();
+
+        context.Enter(driver);
+        context.Submit(operation);
+        context.Exit(operation);
+
+        context.Enter(operation).ShouldBeFalse();
+    }
+
     [Theory]
     [InlineData(null, null)]
     [InlineData("retry-1", "retry-1")]

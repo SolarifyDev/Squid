@@ -14,8 +14,6 @@ public sealed class IdempotencyRequestHash(JwtSymmetricKeySetting jwtKey) : ISin
 {
     public const string KeyInfo = "squid:idempotency-request-hash:v1";
 
-    private const int JwtKeyMinimumBytes = 256 / 8;
-
     private readonly Lazy<byte[]> _key = new(() => DeriveKey(jwtKey?.Value));
 
     public string Of(object message)
@@ -25,14 +23,5 @@ public sealed class IdempotencyRequestHash(JwtSymmetricKeySetting jwtKey) : ISin
         return Convert.ToHexString(HMACSHA256.HashData(_key.Value, payload)).ToLowerInvariant();
     }
 
-    // The JWT key is padded the way UserTokenService pads it before signing.
-    public static byte[] DeriveKey(string jwtKey)
-    {
-        if (string.IsNullOrEmpty(jwtKey))
-            throw new InvalidOperationException("Authentication:Jwt:SymmetricKey is not configured");
-
-        var ikm = Encoding.UTF8.GetBytes(jwtKey.PadRight(JwtKeyMinimumBytes, '\0'));
-
-        return HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, 32, salt: null, info: Encoding.UTF8.GetBytes(KeyInfo));
-    }
+    public static byte[] DeriveKey(string jwtKey) => JwtDerivedKey.Derive(jwtKey, KeyInfo);
 }

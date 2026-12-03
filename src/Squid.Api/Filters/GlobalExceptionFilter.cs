@@ -3,6 +3,7 @@ using FluentValidation;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Serilog;
 using Squid.Api.Routing;
+using Squid.Core.Middlewares.DryRun;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
@@ -117,7 +118,7 @@ public class GlobalExceptionFilter : IExceptionFilter
 
         statusCode = ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, statusCode));
 
-        Log.Error(context.Exception, "Unhandled exception on {Method} {Path}", context.HttpContext.Request.Method, context.HttpContext.Request.Path);
+        LogException(context);
 
         var message = context.Exception.InnerException != null
             ? $"{context.Exception.Message} → {context.Exception.InnerException.Message}"
@@ -148,6 +149,18 @@ public class GlobalExceptionFilter : IExceptionFilter
 
         context.Result = new OkObjectResult(response);
         context.ExceptionHandled = true;
+    }
+
+    // A dry run is stopped and caught by whoever sent it; one that gets here is a bug (500), but not a failure of the request to log as an error.
+    private static void LogException(ExceptionContext context)
+    {
+        if (context.Exception is DryRunHaltException)
+        {
+            Log.Warning("A dry run reached the exception filter on {Method} {Path}: {Message}", context.HttpContext.Request.Method, context.HttpContext.Request.Path, context.Exception.Message);
+            return;
+        }
+
+        Log.Error(context.Exception, "Unhandled exception on {Method} {Path}", context.HttpContext.Request.Method, context.HttpContext.Request.Path);
     }
 
     private static string IdempotencyErrorKind(Exception exception) => exception switch

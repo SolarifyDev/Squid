@@ -3,6 +3,7 @@ using Squid.Core.Middlewares.Idempotency;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Idempotency.Exceptions;
+using Squid.Core.Services.Plans;
 using Squid.Message.Models.Idempotency;
 
 namespace Squid.UnitTests.Middlewares;
@@ -57,6 +58,21 @@ public class IdempotencySpecificationTests
         await _step.AfterExecute(outer, CancellationToken.None);
 
         _service.Verify(s => s.BeginAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CommandMarkedForADryRun_NeverReservesTheKey_EvenWhenSubmitted()
+    {
+        var dryRun = new DryRunScope();
+        var step = new IdempotencySpecification<IReceiveContext<IMessage>>(_callContext, _service.Object, dryRun);
+        var context = Context(new TestCommand());
+        dryRun.Mark(context.Message);
+
+        await step.BeforeExecute(context, CancellationToken.None);
+        await step.AfterExecute(context, CancellationToken.None);
+
+        _service.Verify(s => s.BeginAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+        _callContext.Enter(new TestCommand()).ShouldBeTrue("the dry-run command was entered and exited like any other");
     }
 
     [Fact]

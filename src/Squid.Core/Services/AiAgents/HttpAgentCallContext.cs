@@ -14,6 +14,7 @@ public sealed class HttpAgentCallContext(IHttpContextAccessor httpContextAccesso
     private static readonly object OwnerItemKey = new();
 
     private readonly Dictionary<object, bool> _inFlight = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<object> _declared = new(ReferenceEqualityComparer.Instance);
     private Lazy<AgentCallCredentials> _credentials;
 
     public AgentCallCredentials Credentials => (_credentials ??= new Lazy<AgentCallCredentials>(() => ReadCredentials(httpContextAccessor?.HttpContext))).Value;
@@ -24,16 +25,25 @@ public sealed class HttpAgentCallContext(IHttpContextAccessor httpContextAccesso
         {
             if (_inFlight.TryGetValue(message, out var submitted)) return submitted;
 
-            submitted = _inFlight.Count == 0;
+            submitted = _inFlight.Count == 0 || _declared.Contains(message);
             _inFlight[message] = submitted;
 
             return submitted;
         }
     }
 
+    public void Submit(object message)
+    {
+        lock (_inFlight) _declared.Add(message);
+    }
+
     public void Exit(object message)
     {
-        lock (_inFlight) _inFlight.Remove(message);
+        lock (_inFlight)
+        {
+            _inFlight.Remove(message);
+            _declared.Remove(message);
+        }
     }
 
     public void MarkReplayed()

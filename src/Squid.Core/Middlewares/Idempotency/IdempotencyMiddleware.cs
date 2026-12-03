@@ -1,6 +1,7 @@
 using Mediator.Net.Pipeline;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Idempotency;
+using Squid.Core.Services.Plans;
 
 namespace Squid.Core.Middlewares.Idempotency;
 
@@ -13,7 +14,8 @@ public static class IdempotencyMiddleware
 
         var callContext = configurator.DependencyScope.Resolve<IAgentCallContext>();
         var idempotency = configurator.DependencyScope.Resolve<IIdempotencyService>();
+        var dryRun = configurator.DependencyScope.Resolve<IDryRunScope>();
 
-        configurator.AddPipeSpecification(new IdempotencySpecification<TContext>(callContext, idempotency));
+        configurator.AddPipeSpecification(new IdempotencySpecification<TContext>(callContext, idempotency, dryRun));
     }
 }
