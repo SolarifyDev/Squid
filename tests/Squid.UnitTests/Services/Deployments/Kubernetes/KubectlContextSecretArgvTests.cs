@@ -27,7 +27,7 @@ public class KubectlContextSecretArgvTests
     private const string AccountExternalId = "ext-account-S11-LEAK";
     private const string EndpointExternalId = "ext-endpoint-S11-LEAK";
 
-    public static IEnumerable<object[]> Cases() => new[] { "token", "token-awkward", "token-control", "basic", "aws-static", "aws-static+ep", "aws-role", "aws-role+ep" }.SelectMany(m => new[] { new object[] { m, Template.Context }, new object[] { m, Template.Setup } });
+    public static IEnumerable<object[]> Cases() => new[] { "token", "token-awkward", "token-control", "token-utf8", "basic", "aws-static", "aws-static+ep", "aws-role", "aws-role+ep" }.SelectMany(m => new[] { new object[] { m, Template.Context }, new object[] { m, Template.Setup } });
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -51,26 +51,27 @@ public class KubectlContextSecretArgvTests
     }
 
     // The AWS CLI still gets each external id, from the file named in --cli-input-json (the stub logs what that file held).
-    private static void AssertExternalIdsReachedTheAwsCliThroughItsInputFile(KubectlContextScriptHarness run, string mode)
+    internal static void AssertExternalIdsReachedTheAwsCliThroughItsInputFile(KubectlContextScriptHarness run, string mode)
     {
         if (mode.StartsWith("aws-role")) run.Calls.ShouldContain($"aws-input {{\"ExternalId\": \"{AccountExternalId}\"}}", run.Diagnostics());
         if (mode.EndsWith("+ep")) run.Calls.ShouldContain($"aws-input {{\"ExternalId\": \"{EndpointExternalId}\"}}", run.Diagnostics());
     }
 
     // The stubs also log what they saw besides their arguments (environment, the --cli-input-json file's content): not argv.
-    private static bool IsArgv(string call) => !call.StartsWith("aws-input ") && !call.StartsWith("aws-env ");
+    internal static bool IsArgv(string call) => !call.StartsWith("aws-input ") && !call.StartsWith("aws-env ");
 
-    private static string[] SecretsOf(string mode) => mode switch
+    internal static string[] SecretsOf(string mode) => mode switch
     {
         "token" => new[] { Token },
         "token-awkward" => new[] { AwkwardToken },
         "token-control" => new[] { "line1", "line2" },
+        "token-utf8" => new[] { Utf8Token },
         "basic" => new[] { Password },
         _ => new[] { SecretKey, AccessKey, AccountExternalId, EndpointExternalId, "assumed-secret", "assumed-session", "ASIAASSUMED" }.Where(s => Reachable(mode, s)).ToArray()
     };
 
     // Which of the AWS secrets a mode involves (the stub aws answers assume-role with the assumed-* values).
-    private static bool Reachable(string mode, string secret) => secret switch
+    internal static bool Reachable(string mode, string secret) => secret switch
     {
         AccountExternalId => mode.StartsWith("aws-role"),
         EndpointExternalId => mode.EndsWith("+ep"),
@@ -78,13 +79,16 @@ public class KubectlContextSecretArgvTests
         _ => true
     };
 
+    // Non-ASCII text: accents, CJK and an emoji (a surrogate pair in UTF-16), with a & and backslash for bash 5.2's replacement rules.
+    private const string Utf8Token = "t\u00f6k-\u00f1-\u65e5\u672c\u8a9e-\U0001F600-&-\\-end";
+
     // A newline in the middle, a tab, a carriage return and control characters: all must survive as one token.
     // (DEL is not included: kubectl itself cannot write a kubeconfig holding one, before or after this change.)
     private const string ControlToken = "line1\nline2\t\r\u0001\u001b-end";
 
     private const string AwkwardToken = "a\"b\\c&d$e`f 'g' #h: {i}";
 
-    private static ScriptContext ContextFor(string mode)
+    internal static ScriptContext ContextFor(string mode)
     {
         var eks = new KubernetesApiAwsEksConfig { ClusterName = "prod", Region = "us-east-1" };
 
@@ -97,6 +101,7 @@ public class KubectlContextSecretArgvTests
             "token" => Context(AccountType.Token, new TokenCredentials { Token = Token }),
             "token-awkward" => Context(AccountType.Token, new TokenCredentials { Token = AwkwardToken }),
             "token-control" => Context(AccountType.Token, new TokenCredentials { Token = ControlToken }),
+            "token-utf8" => Context(AccountType.Token, new TokenCredentials { Token = Utf8Token }),
             "basic" => Context(AccountType.UsernamePassword, new UsernamePasswordCredentials { Username = "admin", Password = Password }),
             "aws-static" => Context(AccountType.AmazonWebServicesAccount, new AwsCredentials { AccessKey = AccessKey, SecretKey = SecretKey }, aws),
             _ => Context(AccountType.AmazonWebServicesRoleAccount, new AwsRoleCredentials { AccessKey = AccessKey, SecretKey = SecretKey, RoleArn = "arn:aws:iam::111122223333:role/deployer", SessionDuration = "1800", ExternalId = AccountExternalId }, aws)
@@ -104,17 +109,18 @@ public class KubectlContextSecretArgvTests
     }
 
     // What the kubeconfig's user must hold, as the old `kubectl config set-credentials ... --token=...` wrote it.
-    private static string ExpectedUser(string mode) => mode switch
+    internal static string ExpectedUser(string mode) => mode switch
     {
         "token" => $"token={Token}",
         "token-awkward" => $"token={AwkwardToken}",
         "token-control" => $"token={ControlToken}",
+        "token-utf8" => $"token={Utf8Token}",
         "basic" => $"username=admin;password={Password}",
         "aws-static" or "aws-static+ep" => $"env=AWS_ACCESS_KEY_ID:{(mode.EndsWith("+ep") ? "ASIAASSUMED" : AccessKey)},AWS_SECRET_ACCESS_KEY:{(mode.EndsWith("+ep") ? "assumed-secret" : SecretKey)},AWS_SESSION_TOKEN:{(mode.EndsWith("+ep") ? "assumed-session" : "")}",
         _ => "env=AWS_ACCESS_KEY_ID:ASIAASSUMED,AWS_SECRET_ACCESS_KEY:assumed-secret,AWS_SESSION_TOKEN:assumed-session"
     };
 
-    private static string KubeconfigUser(KubectlContextScriptHarness run, Template template)
+    internal static string KubeconfigUser(KubectlContextScriptHarness run, Template template)
     {
         var json = template == Template.Context ? run.Stdout[run.Stdout.IndexOf('{')..] : ReadSetupKubeconfig(run);
         var user = JsonDocument.Parse(json).RootElement.GetProperty("users")[0].GetProperty("user");
@@ -127,7 +133,7 @@ public class KubectlContextSecretArgvTests
 
     // The old scripts handed the secrets to `kubectl config set-credentials` as arguments. Run exactly that with real kubectl: the
     // user it writes must be, field for field, the user the new scripts leave in the kubeconfig.
-    private static void AssertSameUserAsTheOldArgvFlow(KubectlContextScriptHarness run, Template template, string mode)
+    internal static void AssertSameUserAsTheOldArgvFlow(KubectlContextScriptHarness run, Template template, string mode)
     {
         var oldArgs = OldFlowArguments(mode);
 
@@ -146,7 +152,7 @@ public class KubectlContextSecretArgvTests
     }
 
     // kubectl writes an exec user's env from a map, in a different order on every run: compare it as a set.
-    private static JsonNode SortedEnv(JsonNode user)
+    internal static JsonNode SortedEnv(JsonNode user)
     {
         var copy = JsonNode.Parse(user.ToJsonString())!;
 
@@ -156,17 +162,18 @@ public class KubectlContextSecretArgvTests
         return copy;
     }
 
-    private static string[] OldFlowArguments(string mode) => mode switch
+    internal static string[] OldFlowArguments(string mode) => mode switch
     {
         "token" => new[] { $"--token={Token}" },
         "token-awkward" => new[] { $"--token={AwkwardToken}" },
         "token-control" => new[] { $"--token={ControlToken}" },
+        "token-utf8" => new[] { $"--token={Utf8Token}" },
         "basic" => new[] { "--username=admin", $"--password={Password}" },
         "aws-static" => new[] { "--exec-api-version=client.authentication.k8s.io/v1beta1", "--exec-command=aws", "--exec-arg=eks", "--exec-arg=get-token", "--exec-arg=--cluster-name", "--exec-arg=prod", "--exec-arg=--region", "--exec-arg=us-east-1", $"--exec-env=AWS_ACCESS_KEY_ID={AccessKey}", $"--exec-env=AWS_SECRET_ACCESS_KEY={SecretKey}", "--exec-env=AWS_SESSION_TOKEN=" },
         _ => null
     };
 
-    private static string RunKubectl(string kubectl, string kubeconfig, IEnumerable<string> arguments)
+    internal static string RunKubectl(string kubectl, string kubeconfig, IEnumerable<string> arguments)
     {
         var start = new System.Diagnostics.ProcessStartInfo(kubectl) { RedirectStandardOutput = true, UseShellExecute = false };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
@@ -180,7 +187,7 @@ public class KubectlContextSecretArgvTests
     }
 
     // The Setup template leaves the kubeconfig for the user script: ask real kubectl for it as JSON.
-    private static string ReadSetupKubeconfig(KubectlContextScriptHarness run)
+    internal static string ReadSetupKubeconfig(KubectlContextScriptHarness run)
     {
         var path = run.Stdout.Split('\n').Single(l => l.StartsWith("SQUID_KUBECONFIG=")).Substring("SQUID_KUBECONFIG=".Length).Replace("<work>", run.WorkDirectory);
         var start = new System.Diagnostics.ProcessStartInfo(run.StubEnvironment["STUB_REAL_KUBECTL"], "config view --raw -o json") { RedirectStandardOutput = true, UseShellExecute = false };

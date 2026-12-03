@@ -437,7 +437,9 @@ KUBECONFIG_SECRET_VALUES=()
 
 # Sets YAML_QUOTED to $1 as a double-quoted YAML (and JSON) scalar.
 yaml_double_quote() {
-    local v="$1" i c
+    local v="$1" i c patsub=0
+    # Bash 5.2 reads an unquoted & (and a backslash before it) in a replacement as "the matched text": switch that off here.
+    if shopt -q patsub_replacement 2>/dev/null; then patsub=1; shopt -u patsub_replacement; fi
     v="${v//\\/\\\\}"
     v="${v//\"/\\\"}"
     v="${v//$'\n'/\\n}"
@@ -452,6 +454,7 @@ yaml_double_quote() {
             ;;
     esac
     YAML_QUOTED="\"$v\""
+    if [ "$patsub" = 1 ]; then shopt -s patsub_replacement; fi
 }
 
 # Sets SECRET_ARG to the argument for kubectl: $1 is its fixed part (--token=), $2 the secret, which is kept for
