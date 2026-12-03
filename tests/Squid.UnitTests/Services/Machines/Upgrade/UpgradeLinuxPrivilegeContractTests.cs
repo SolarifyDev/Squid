@@ -28,6 +28,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
     private readonly string _stubs, _opt, _tmp, _snap, _state, _bin, _dropins;
     private readonly string _log, _calls, _denied, _helper, _pkgHelper, _installDir, _statusFile, _sudoersFile;
     private bool _hostHasSetpriv = true;
+    private string _sudoersPrerequisites;
 
     public UpgradeLinuxPrivilegeContractTests()
     {
@@ -517,6 +518,91 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         File.Exists(Path.Combine(_state, "upgrade.lock")).ShouldBeFalse("the lock file is Phase A's and is untouched by Phase B");
     }
 
+    // ── A refresh that does not complete leaves the host exactly as it was ───────────────────────────────────────
+
+    private string Events() => File.Exists(Path.Combine(_state, "upgrade-events.jsonl")) ? File.ReadAllText(Path.Combine(_state, "upgrade-events.jsonl")) : "";
+
+    /// <summary>
+    /// The refresh installs the helper BEFORE it can ask sudo whether the new grant works. When the check fails the old sudoers
+    /// comes back; the helper must go too, and the host's working apt/dnf path (the standalone helper its old sudoers grants) must
+    /// still install the next upgrade. RED = the helper stays behind and the next server call chooses the path by file existence.
+    /// </summary>
+    [Theory]
+    [InlineData("grant-not-verified")]
+    [InlineData("visudo-rejects-the-file")]
+    public void LegacyHost_WhenTheRefreshFails_LeavesNoHelperBehind_AndTheOldAptPathStillWorks(string failure)
+    {
+        SetHealth("ok");
+        var legacy = LegacySudoers();
+        File.WriteAllText(_sudoersFile, legacy);
+        File.Delete(_helper);
+        InstallStandalonePackageHelper();
+        var standalone = File.ReadAllText(_pkgHelper);
+        File.WriteAllText(Path.Combine(_root, failure == "grant-not-verified" ? "su-fails" : "visudo-fails"), "");
+
+        var r = RunPhaseA();
+
+        r.ExitCode.ShouldBe(0, "a refresh failure must never fail the upgrade itself\n" + r.Output);
+        File.ReadAllText(_sudoersFile).ShouldBe(legacy);
+        File.Exists(_helper).ShouldBeFalse("the helper the failed refresh installed must not stay behind");
+        File.Exists(_helper + ".pre-refresh").ShouldBeFalse();
+        File.ReadAllText(_pkgHelper).ShouldBe(standalone, "the standalone helper the old sudoers grants must be untouched");
+        Events().ShouldContain("privilege-layout-skipped", Case.Sensitive);
+        Events().ShouldNotContain("privilege-layout-refreshed", Case.Sensitive);
+
+        // The NEXT upgrade (a fresh server call, as the working host would get it): installs through the still-granted standalone helper.
+        File.WriteAllText(_calls, "");
+        var next = RunSnippet(new AptUpgradeMethod().RenderDetectAndInstall(Target));
+
+        Installed(next.Output).ShouldBeTrue(next.Output);
+        NoDenied();
+        Calls().ShouldEndWith(AptInstallCall);
+        next.Output.ShouldContain("(package-install helper)", Case.Sensitive);
+    }
+
+    [Fact]
+    public void LegacyHost_WhenTheRefreshFails_AHelperThatWasThereBeforeIsPutBackByteForByte()
+    {
+        SetHealth("ok");
+        var legacy = LegacySudoers();
+        File.WriteAllText(_sudoersFile, legacy);
+        File.WriteAllText(_helper, "#!/bin/sh\n# a helper that was already on the host\n");
+        File.SetUnixFileMode(_helper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.WriteAllText(Path.Combine(_root, "su-fails"), "");
+
+        var r = RunPhaseA();
+
+        r.ExitCode.ShouldBe(0, r.Output);
+        File.ReadAllText(_helper).ShouldBe("#!/bin/sh\n# a helper that was already on the host\n");
+        File.Exists(_helper + ".pre-refresh").ShouldBeFalse();
+        File.ReadAllText(_sudoersFile).ShouldBe(legacy);
+    }
+
+    /// <summary>
+    /// RED on the earlier code: with no /etc/sudoers.d or no visudo the refresh returned 0, so the upgrade announced
+    /// "privilege-layout-refreshed" for a host it never moved and replaced the apt rollback snapshot.
+    /// </summary>
+    [Theory]
+    [InlineData("[ -d {ROOT}/no-such-sudoers-dir ] && command -v visudo")]
+    [InlineData("[ -d {ROOT} ] && command -v visudo-is-not-installed")]
+    public void LegacyHost_WithoutSudoersDirOrVisudo_ReportsTheRefreshAsSkipped_NotAsDone(string prerequisites)
+    {
+        SetHealth("ok");
+        _sudoersPrerequisites = prerequisites.Replace("{ROOT}", _root, StringComparison.Ordinal);
+        var legacy = LegacySudoers();
+        File.WriteAllText(_sudoersFile, legacy);
+        File.Delete(_helper);
+
+        var r = RunPhaseA();
+
+        r.ExitCode.ShouldBe(0, r.Output);
+        Events().ShouldContain("privilege-layout-skipped", Case.Sensitive);
+        Events().ShouldNotContain("privilege-layout-refreshed", Case.Sensitive);
+        File.Exists(_helper).ShouldBeFalse("nothing may be installed when the refresh cannot run");
+        File.ReadAllText(_sudoersFile).ShouldBe(legacy);
+        File.ReadAllText(_log).ShouldContain("Could not move this host", Case.Sensitive);
+    }
+
     // ── Package installation in Phase A: through the upgrade-priv verb, never by the existence of a helper FILE ────────────
 
     private const string ProductionPkgHelper = "/usr/libexec/squid-tentacle/package-install";
@@ -802,7 +888,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         script = Once(script, "HEALTHCHECK_RETRIES=90\n", "HEALTHCHECK_RETRIES=2\n");
         script = Once(script, $"PACKAGE_INSTALL_HELPER=\"{LinuxPackageInstallHelper.FilePath}\"", $"PACKAGE_INSTALL_HELPER=\"{_pkgHelper}\"");
         script = Once(script, "local sudoers_file=\"/etc/sudoers.d/squid-tentacle-upgrade\"", $"local sudoers_file=\"{_sudoersFile}\"");
-        script = Once(script, "[ -d /etc/sudoers.d ] && command -v visudo", $"[ -d {_root} ] && command -v visudo");
+        script = Once(script, "[ -d /etc/sudoers.d ] && command -v visudo", _sudoersPrerequisites ?? $"[ -d {_root} ] && command -v visudo");
 
         // The script's OWN probe is replaced; the second occurrence is inside the embedded helper text refresh writes, which must stay byte-exact.
         const string probe = "have_setpriv() { command -v setpriv >/dev/null 2>&1; }";
@@ -868,6 +954,11 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         // A stand-in root scope: `id -u` reports 0 there. getent/chown/install are neutralised because the test user is not root.
         Stub("id", "[ \"$1\" = \"-u\" ] && [ -n \"${STUB_AS_ROOT:-}\" ] && { echo 0; exit 0; }; exec /usr/bin/id \"$@\"");
         Stub("getent", "exit 0");
+        Stub("visudo", $$"""
+            [ -e "{{_root}}/visudo-fails" ] && exit 1
+            for real in /usr/sbin/visudo /usr/bin/visudo /sbin/visudo /opt/homebrew/sbin/visudo; do [ -x "$real" ] && exec "$real" "$@"; done
+            exit 0
+            """);
         // chown is recorded (not performed: the test user is not root) together with the status the file holds at that moment,
         // so a test can prove the LAST status written was followed by a chown to the service user.
         Stub("chown", $$"""

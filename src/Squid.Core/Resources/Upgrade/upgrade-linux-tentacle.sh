@@ -677,31 +677,47 @@ install_root_file() {
 # without it keeps the legacy layout, which still upgrades.
 have_setpriv() { command -v setpriv >/dev/null 2>&1; }
 
+# Undo what a refresh that did not complete wrote: the upgrade-priv helper it installed must not stay behind next to the
+# sudoers file the host is back to (the apt/dnf paths decide by what sudo grants, but a stray root helper is still noise
+# nobody asked for). A helper that was there BEFORE the refresh is put back byte for byte.
+restore_pre_refresh_helper() {
+  local priv_backup="$UPGRADE_PRIV_HELPER.pre-refresh"
+
+  if [ -e "$priv_backup" ]; then mv -f "$priv_backup" "$UPGRADE_PRIV_HELPER"; else rm -f "$UPGRADE_PRIV_HELPER"; fi
+}
+
+# Returns 0 ONLY when the host really was moved. Every other outcome (a missing prerequisite included) returns 1 and
+# leaves the host exactly as it was: the caller announces a refresh and replaces the apt rollback snapshot only on 0.
 refresh_privilege_layout() {
   local sudoers_file="/etc/sudoers.d/squid-tentacle-upgrade"
   local backup="$sudoers_file.pre-refresh"
+  local priv_backup="$UPGRADE_PRIV_HELPER.pre-refresh"
 
   if ! have_setpriv; then
     echo "::warning:: setpriv (util-linux) not found: keeping the legacy sudoers layout (the least-privilege scope needs it to drop root's groups)."
     return 1
   fi
 
-  getent passwd "$SERVICE_USER" >/dev/null 2>&1 || return 0
-  [ -d /etc/sudoers.d ] && command -v visudo >/dev/null 2>&1 || return 0
+  getent passwd "$SERVICE_USER" >/dev/null 2>&1 || return 1
+  [ -d /etc/sudoers.d ] && command -v visudo >/dev/null 2>&1 || return 1
 
+  [ ! -e "$UPGRADE_PRIV_HELPER" ] || cp -p "$UPGRADE_PRIV_HELPER" "$priv_backup"
   install_root_file "$UPGRADE_PRIV_HELPER" <<'SQUID_UPGRADE_PRIV_EOF'
 {{UPGRADE_PRIV_BODY}}
 SQUID_UPGRADE_PRIV_EOF
+  [ "$?" = "0" ] || { restore_pre_refresh_helper; return 1; }
 
   cat > "$sudoers_file.new" <<'SQUID_SUDOERS_EOF'
 {{SUDOERS_BODY}}
 SQUID_SUDOERS_EOF
+  [ "$?" = "0" ] || { rm -f "$sudoers_file.new"; restore_pre_refresh_helper; return 1; }
   sed -i.sed-bak -e "s|\${SERVICE_USER}|$SERVICE_USER|g" -e "s|\${STATE_DIR}|$STATUS_DIR|g" \
     -e "s|\${UPGRADE_PRIV_HELPER}|$UPGRADE_PRIV_HELPER|g" "$sudoers_file.new"
   rm -f "$sudoers_file.new.sed-bak"
 
   if ! visudo -c -f "$sudoers_file.new" >/dev/null 2>&1; then
     rm -f "$sudoers_file.new"
+    restore_pre_refresh_helper
     return 1
   fi
 
@@ -712,10 +728,11 @@ SQUID_SUDOERS_EOF
   # visudo proves the file parses, not that sudo grants the helper: ask sudo as the service user.
   if ! su -s /bin/sh "$SERVICE_USER" -c "sudo -n $UPGRADE_PRIV_HELPER ping" </dev/null >/dev/null 2>&1; then
     if [ -f "$backup" ]; then mv -f "$backup" "$sudoers_file"; else rm -f "$sudoers_file"; fi
+    restore_pre_refresh_helper
     return 1
   fi
 
-  rm -f "$backup"
+  rm -f "$backup" "$priv_backup"
   rm -f "$PACKAGE_INSTALL_HELPER"
   rm -rf "$STATUS_DIR/rollback"
 }
