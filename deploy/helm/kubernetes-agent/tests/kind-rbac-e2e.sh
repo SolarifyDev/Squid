@@ -47,9 +47,11 @@ upgrade
 kubectl get role "$REL-kubernetes-agent-tentacle" -n "$NS" >/dev/null || fail "tentacle Role missing after upgrade"
 
 step "Tentacle can still do everything it does in its own namespace"
-for resource in pods secrets configmaps poddisruptionbudgets; do
+for resource in pods secrets configmaps; do
   for verb in create get list delete; do can yes "$TENTACLE_SA" "$verb" "$resource" -n "$NS"; done
 done
+# The agent only reads and creates its PodDisruptionBudget (PodDisruptionBudgetManager), as the previous chart granted.
+for verb in get create; do can yes "$TENTACLE_SA" "$verb" poddisruptionbudgets -n "$NS"; done
 can yes "$TENTACLE_SA" get pods/log -n "$NS"
 can yes "$TENTACLE_SA" list events -n "$NS"
 can yes "$TENTACLE_SA" watch pods -n "$NS"
