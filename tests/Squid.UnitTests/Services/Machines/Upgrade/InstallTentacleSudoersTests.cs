@@ -29,7 +29,7 @@ public sealed class InstallTentacleSudoersTests
 
     private static readonly string InstallScript = PrivilegeLayoutFiles.InstallScript;
 
-    /// <summary>The only commands the service user may ever be granted, apart from the two helpers.</summary>
+    /// <summary>The only commands the service user may ever be granted, apart from the upgrade-priv helper.</summary>
     private static readonly string[] AllowedFixedCommands =
     {
         "/bin/mkdir -p /var/lib/squid-tentacle",
@@ -77,13 +77,13 @@ public sealed class InstallTentacleSudoersTests
     }
 
     [Fact]
-    public void InstallerSudoers_GrantsOnlyTheTwoHelpersAndFixedArgumentCommands()
+    public void InstallerSudoers_GrantsOnlyTheUpgradePrivHelperAndFixedArgumentCommands()
     {
         AssertLeastPrivilege(InstallerSudoersRendered());
     }
 
     [Fact]
-    public void SudoersResource_GrantsOnlyTheTwoHelpersAndFixedArgumentCommands()
+    public void SudoersResource_GrantsOnlyTheUpgradePrivHelperAndFixedArgumentCommands()
     {
         // The server embeds this text to move older hosts onto the layout during an in-UI upgrade.
         AssertLeastPrivilege(PrivilegeLayoutFiles.RenderSudoers(PrivilegeLayoutFiles.SudoersResource));
@@ -110,14 +110,43 @@ public sealed class InstallTentacleSudoersTests
     }
 
     [Fact]
-    public void InstallScript_PackageInstallAndUpgradePrivRules_AreBarePathsWithoutArguments()
+    public void InstallScript_UpgradePrivRule_IsABarePathWithoutArguments()
     {
         // No arguments listed = any arguments, on classic sudo AND sudo-rs; the helper validates them
         // itself. 'helper *' would silently never match on sudo-rs < 0.2.13 (it reads '*' literally).
         var lines = PrivilegeLayoutFiles.ExtractHeredoc(InstallScript, PrivilegeLayoutFiles.SudoersDelimiter).Split('\n');
 
-        lines.ShouldContain("${SERVICE_USER} ALL=(root) NOPASSWD: ${PACKAGE_INSTALL_HELPER}");
         lines.ShouldContain("${SERVICE_USER} ALL=(root) NOPASSWD: ${UPGRADE_PRIV_HELPER}");
+    }
+
+    /// <summary>
+    /// An OLD server (1.9.9-1.9.12) calls the standalone package-install helper and then asks for sudo systemd-run. If the
+    /// helper layout still granted the helper, such a server would install the NEW package, then fail at the scope hand-off:
+    /// new binary on disk, service not restarted, status IN_PROGRESS. Package installation is therefore granted only through
+    /// the upgrade-priv verb, which an old server does not call: it fails before changing anything.
+    /// </summary>
+    [Fact]
+    public void HelperLayoutSudoers_DoesNotGrantTheStandalonePackageInstallHelper()
+    {
+        var installer = PrivilegeLayoutFiles.ExtractHeredoc(InstallScript, PrivilegeLayoutFiles.SudoersDelimiter);
+
+        foreach (var text in new[] { installer, PrivilegeLayoutFiles.SudoersResource })
+        {
+            PrivilegeLayoutFiles.RuleCommands(PrivilegeLayoutFiles.RenderSudoers(text)).ShouldNotContain(LinuxPackageInstallHelper.FilePath);
+            text.ShouldNotContain("PACKAGE_INSTALL_HELPER}", customMessage: "no rule or comment may reintroduce the standalone helper grant");
+        }
+    }
+
+    [Fact]
+    public void InstallScript_HelperLayout_InstallsNoStandaloneHelper_AndRemovesAStaleOne_WhileTheLegacyLayoutStillInstallsIt()
+    {
+        var helperBranch = InstallScript.IndexOf("if [ \"$PRIVILEGE_LAYOUT\" = \"helper\" ]; then\n    rm -f \"$PACKAGE_INSTALL_HELPER\"", StringComparison.Ordinal);
+        var legacyBranch = InstallScript.IndexOf("    else\n    # LEGACY layout: byte-for-byte", StringComparison.Ordinal);
+        var standaloneHeredoc = InstallScript.IndexOf("<<'HELPER_EOF'", StringComparison.Ordinal);
+
+        helperBranch.ShouldBeGreaterThan(-1, "a stale standalone helper from an older helper-layout install is removed (it is no longer granted)");
+        legacyBranch.ShouldBeGreaterThan(helperBranch);
+        standaloneHeredoc.ShouldBeGreaterThan(legacyBranch, "the standalone helper is installed only for the legacy layout, whose sudoers grants it to an older server");
     }
 
     [Fact]
@@ -160,7 +189,6 @@ public sealed class InstallTentacleSudoersTests
     public void ServerEmbeddedResources_AreTheSameBytesAsTheFilesInTheRepo()
     {
         LinuxUpgradePrivHelper.UpgradePrivBody.ShouldBe(PrivilegeLayoutFiles.UpgradePrivResource);
-        LinuxUpgradePrivHelper.PackageInstallBody.ShouldBe(PrivilegeLayoutFiles.PackageInstallResource);
         LinuxUpgradePrivHelper.SudoersBody.ShouldBe(PrivilegeLayoutFiles.SudoersResource);
     }
 
@@ -170,7 +198,7 @@ public sealed class InstallTentacleSudoersTests
         var script = LinuxTentacleUpgradeStrategy.BuildScript("1.4.2");
 
         script.ShouldContain("<<'SQUID_UPGRADE_PRIV_EOF'\n" + PrivilegeLayoutFiles.UpgradePrivResource + "SQUID_UPGRADE_PRIV_EOF\n");
-        script.ShouldContain("<<'SQUID_PACKAGE_INSTALL_EOF'\n" + PrivilegeLayoutFiles.PackageInstallResource + "SQUID_PACKAGE_INSTALL_EOF\n");
+        script.ShouldNotContain("SQUID_PACKAGE_INSTALL_EOF", customMessage: "the refresh must not write a standalone package-install helper: package installation is granted only through the upgrade-priv verb");
         script.ShouldContain("<<'SQUID_SUDOERS_EOF'\n" + PrivilegeLayoutFiles.SudoersResource + "SQUID_SUDOERS_EOF\n");
         Regex.IsMatch(script, @"\{\{[A-Z_]+\}\}").ShouldBeFalse("an unreplaced {{PLACEHOLDER}} would ship literally to every agent");
     }
@@ -183,7 +211,7 @@ public sealed class InstallTentacleSudoersTests
 
         placeholders.ShouldBe(new[]
         {
-            "DOWNLOAD_URL", "EXPECTED_SHA256", "HEALTHCHECK_RETRIES", "HEALTHCHECK_URL", "INSTALL_DIR", "INSTALL_METHODS", "PACKAGE_INSTALL_BODY",
+            "DOWNLOAD_URL", "EXPECTED_SHA256", "HEALTHCHECK_RETRIES", "HEALTHCHECK_URL", "INSTALL_DIR", "INSTALL_METHODS",
             "PACKAGE_INSTALL_HELPER", "SERVICE_NAME", "SERVICE_USER", "STATE_DIR", "SUDOERS_BODY", "TARGET_VERSION", "UPGRADE_PRIV_BODY", "UPGRADE_PRIV_HELPER"
         });
 
@@ -219,10 +247,10 @@ public sealed class InstallTentacleSudoersTests
     }
 
     [Fact]
-    public void InstallScript_ValidatesWithVisudo_BeforeInstalling_AndProbesBothHelpersAsTheServiceUser()
+    public void InstallScript_ValidatesWithVisudo_BeforeInstalling_AndProbesTheGrantsAsTheServiceUser()
     {
         InstallScript.ShouldContain("if VISUDO_OUTPUT=$(visudo -c -f \"${SUDOERS_FILE}.tmp\" 2>&1); then");
-        InstallScript.ShouldContain("probe_sudo_grant \"$PACKAGE_INSTALL_HELPER apt 1.0.0\"");
+        InstallScript.ShouldContain("probe_sudo_grant \"$UPGRADE_PRIV_HELPER package-install apt 1.0.0\"");
         InstallScript.ShouldContain("probe_sudo_grant \"$UPGRADE_PRIV_HELPER ping\"");
         InstallScript.ShouldContain("sudo -n -l $1", customMessage: "the probe must be non-interactive: a prompt would hang the installer");
     }
@@ -240,13 +268,13 @@ public sealed class InstallTentacleSudoersTests
             command.ShouldNotContain("*", customMessage: $"rule '{command}' has a wildcard: a glob also matches extra arguments (a local .deb, a second path) and sudo-rs rejects the whole file");
             command.ShouldNotContain("=", customMessage: $"rule '{command}' has '=' in its arguments — sudo-rs 0.2.5 rejects it");
 
-            var isHelper = command == LinuxPackageInstallHelper.FilePath || command == LinuxUpgradePrivHelper.FilePath;
+            var isHelper = command == LinuxUpgradePrivHelper.FilePath;
             var isFixed = AllowedFixedCommands.Contains(command);
 
-            (isHelper || isFixed).ShouldBeTrue($"rule '{command}' is neither a root-owned helper (bare path) nor one of the fixed-argument commands {string.Join(" | ", AllowedFixedCommands)}. Any other grant (systemd-run, apt-get, dpkg, dnf, yum, mv, chown, tee, sh, ...) is a generic root escalation for every deployment script.");
+            (isHelper || isFixed).ShouldBeTrue($"rule '{command}' is neither the root-owned upgrade-priv helper (bare path) nor one of the fixed-argument commands {string.Join(" | ", AllowedFixedCommands)}. Any other grant (systemd-run, apt-get, dpkg, dnf, yum, mv, chown, tee, sh, ...) is a generic root escalation for every deployment script.");
         }
 
-        commands.ShouldContain(LinuxPackageInstallHelper.FilePath);
+        commands.ShouldNotContain(LinuxPackageInstallHelper.FilePath, "package installation is granted only through the upgrade-priv verb");
         commands.ShouldContain(LinuxUpgradePrivHelper.FilePath);
     }
 

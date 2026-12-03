@@ -481,7 +481,6 @@ public sealed class LinuxTentacleUpgradeStrategy : IMachineUpgradeStrategy, IUpg
             .Replace("{{PACKAGE_INSTALL_HELPER}}", LinuxPackageInstallHelper.FilePath, StringComparison.Ordinal)
             .Replace("{{UPGRADE_PRIV_HELPER}}", LinuxUpgradePrivHelper.FilePath, StringComparison.Ordinal)
             .Replace("{{INSTALL_METHODS}}", installMethodsBlock, StringComparison.Ordinal)
-            .Replace("{{PACKAGE_INSTALL_BODY}}", LinuxUpgradePrivHelper.ForHeredoc(LinuxUpgradePrivHelper.PackageInstallBody), StringComparison.Ordinal)
             .Replace("{{UPGRADE_PRIV_BODY}}", LinuxUpgradePrivHelper.ForHeredoc(LinuxUpgradePrivHelper.UpgradePrivBody), StringComparison.Ordinal)
             .Replace("{{SUDOERS_BODY}}", LinuxUpgradePrivHelper.ForHeredoc(LinuxUpgradePrivHelper.SudoersBody), StringComparison.Ordinal);
     }

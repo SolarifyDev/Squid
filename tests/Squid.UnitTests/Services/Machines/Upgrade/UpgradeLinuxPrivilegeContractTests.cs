@@ -349,6 +349,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         File.Delete(_helper);
         Directory.CreateDirectory(Path.Combine(_state, "rollback"));
         File.WriteAllText(Path.Combine(_state, "rollback", "squid-tentacle_9.9.9_amd64.deb"), "planted by a deployment script");
+        InstallStandalonePackageHelper();
 
         // 1) Phase A on the OLD host: no helper => the legacy `sudo systemd-run ... *` branch, which the old rule grants.
         var first = RunPhaseA();
@@ -361,7 +362,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
 
         // 2) The root scope moved the host onto the new layout: helpers byte-exact, sudoers wildcard-free and granting the helper.
         File.ReadAllText(_helper).ShouldBe(PrivilegeLayoutFiles.UpgradePrivResource);
-        File.ReadAllText(_pkgHelper).ShouldBe(PrivilegeLayoutFiles.PackageInstallResource);
+        File.Exists(_pkgHelper).ShouldBeFalse("the standalone package-install helper is no longer granted, so the refresh removes it: package installation goes through the upgrade-priv verb");
         File.ReadAllText(_sudoersFile).ShouldBe(InstalledSudoers());
         PrivilegeLayoutFiles.RuleCommands(File.ReadAllText(_sudoersFile)).Any(c => c.Contains("systemd-run") || c.Contains('*')).ShouldBeFalse("no generic-escalation or wildcard rule may survive the refresh");
         Directory.Exists(Path.Combine(_state, "rollback")).ShouldBeFalse("the service-owned rollback dir (feeding a root dpkg) is removed");
@@ -516,6 +517,202 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         File.Exists(Path.Combine(_state, "upgrade.lock")).ShouldBeFalse("the lock file is Phase A's and is untouched by Phase B");
     }
 
+    // ── Package installation in Phase A: through the upgrade-priv verb, never by the existence of a helper FILE ────────────
+
+    private const string ProductionPkgHelper = "/usr/libexec/squid-tentacle/package-install";
+
+    /// <summary>The standalone helper as a legacy / earlier-helper-layout host has it, with its PATH pointed at the recording stubs.</summary>
+    private void InstallStandalonePackageHelper()
+    {
+        File.WriteAllText(_pkgHelper, PrivilegeLayoutFiles.PackageInstallResource.Replace("SAFE_PATH=/usr/sbin:/usr/bin:/sbin:/bin\n", $"SAFE_PATH={_stubs}:/usr/sbin:/usr/bin:/sbin:/bin\n", StringComparison.Ordinal));
+        File.SetUnixFileMode(_pkgHelper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    private (int ExitCode, string Output) RunSnippet(string snippet)
+    {
+        var aptList = Path.Combine(_root, "squid.list");
+        var yumRepo = Path.Combine(_root, "squid-tentacle.repo");
+        File.WriteAllText(aptList, "");
+        File.WriteAllText(yumRepo, "");
+
+        snippet = snippet
+            .Replace("/etc/apt/sources.list.d/squid.list", aptList, StringComparison.Ordinal)
+            .Replace("/etc/yum.repos.d/squid-tentacle.repo", yumRepo, StringComparison.Ordinal)
+            .Replace("command -v fuser >/dev/null 2>&1", "false", StringComparison.Ordinal)
+            .Replace(LinuxUpgradePrivHelper.FilePath, _helper, StringComparison.Ordinal)
+            .Replace(ProductionPkgHelper, _pkgHelper, StringComparison.Ordinal);
+
+        var path = Path.Combine(_root, "snippet.sh");
+        File.WriteAllText(path, snippet);
+
+        var psi = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = _root };
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add($"set -euo pipefail; INSTALL_OK=0; INSTALL_METHOD=''; OLD_VERSION_APT=''; OLD_VERSION_RPM=''; . '{path}'; echo SNIPPET_INSTALL_OK=$INSTALL_OK");
+        psi.Environment["PATH"] = _stubs + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+
+        if (!p.WaitForExit(TimeSpan.FromSeconds(60)))
+        {
+            p.Kill(true);
+            Assert.Fail("the snippet did not finish within 60s (a sudo prompt?)\n" + stdout.Result + stderr.Result);
+        }
+
+        return (p.ExitCode, stdout.Result + stderr.Result);
+    }
+
+    private static bool Installed(string output) => output.Contains("SNIPPET_INSTALL_OK=1", StringComparison.Ordinal);
+
+    private const string AptInstallCall = "apt-get install -y --allow-downgrades -o Acquire::http::Timeout=120 -o Acquire::Retries=1 squid-tentacle=" + Target;
+
+    [Fact]
+    public void AptSnippet_OnTheNewLayout_InstallsThroughTheUpgradePrivVerb_AndAsksSudoForNothingElse()
+    {
+        var r = RunSnippet(new AptUpgradeMethod().RenderDetectAndInstall(Target));
+
+        r.ExitCode.ShouldBe(0, r.Output);
+        Installed(r.Output).ShouldBeTrue(r.Output);
+        NoDenied();
+        Calls().ShouldEndWith(AptInstallCall);
+        r.Output.ShouldContain("upgrade-priv package-install", Case.Sensitive);
+    }
+
+    [Fact]
+    public void YumSnippet_OnTheNewLayout_InstallsThroughTheUpgradePrivVerb_AndAsksSudoForNothingElse()
+    {
+        var r = RunSnippet(new YumUpgradeMethod().RenderDetectAndInstall(Target));
+
+        r.ExitCode.ShouldBe(0, r.Output);
+        Installed(r.Output).ShouldBeTrue(r.Output);
+        NoDenied();
+        Calls().ShouldBe($"dnf install -y squid-tentacle-{Target}-1");
+    }
+
+    /// <summary>1.9.9-1.9.12 installers: the standalone helper is granted, there is no upgrade-priv helper. The server keeps using it.</summary>
+    [Theory]
+    [InlineData("apt")]
+    [InlineData("yum")]
+    public void Snippet_OnAHostWhoseSudoersGrantsOnlyTheStandaloneHelper_StillUsesIt(string method)
+    {
+        File.WriteAllText(_sudoersFile, LegacySudoers());
+        File.Delete(_helper);
+        InstallStandalonePackageHelper();
+
+        var r = RunSnippet(method == "apt" ? new AptUpgradeMethod().RenderDetectAndInstall(Target) : new YumUpgradeMethod().RenderDetectAndInstall(Target));
+
+        Installed(r.Output).ShouldBeTrue(r.Output);
+        NoDenied();
+        r.Output.ShouldContain("package-install helper", Case.Sensitive);
+    }
+
+    /// <summary>A host whose upgrade-priv helper predates the package-install verb (ping /1) but whose sudoers still grants the standalone helper.</summary>
+    [Fact]
+    public void AptSnippet_WithAnUpgradePrivThatLacksThePackageInstallVerb_FallsBackToTheGrantedStandaloneHelper()
+    {
+        File.WriteAllText(_helper, File.ReadAllText(_helper).Replace("squid-tentacle-upgrade-priv/2", "squid-tentacle-upgrade-priv/1", StringComparison.Ordinal));
+        File.WriteAllText(_sudoersFile, $"squid-tentacle ALL=(root) NOPASSWD: {_helper}\nsquid-tentacle ALL=(root) NOPASSWD: {_pkgHelper}\n");
+        InstallStandalonePackageHelper();
+
+        var r = RunSnippet(new AptUpgradeMethod().RenderDetectAndInstall(Target));
+
+        Installed(r.Output).ShouldBeTrue(r.Output);
+        NoDenied();
+        r.Output.ShouldContain("(package-install helper)", Case.Sensitive);
+    }
+
+    /// <summary>
+    /// A helper FILE that sudo does not grant must never be called: after a failed layout refresh the old sudoers is back but the
+    /// files could still be on disk, and a call to an ungranted helper loses the apt/dnf path that still works.
+    /// </summary>
+    [Theory]
+    [InlineData("apt")]
+    [InlineData("yum")]
+    public void Snippet_NeverCallsAHelperFileThatSudoDoesNotGrant(string method)
+    {
+        File.WriteAllText(_sudoersFile, $"squid-tentacle ALL=(root) NOPASSWD: /bin/mkdir -p {_state}\n");
+        InstallStandalonePackageHelper();
+
+        var r = RunSnippet(method == "apt" ? new AptUpgradeMethod().RenderDetectAndInstall(Target) : new YumUpgradeMethod().RenderDetectAndInstall(Target));
+
+        var denied = File.ReadAllText(_denied);
+
+        denied.ShouldNotContain(_pkgHelper, Case.Sensitive, "the standalone helper file exists but is not granted: it must not be called");
+        denied.ShouldNotContain("package-install", Case.Sensitive);
+        Calls().ShouldBe("", "nothing may reach a package manager when nothing is granted");
+        Installed(r.Output).ShouldBeFalse();
+    }
+
+    // The 1.9.9-1.9.12 server's install block, verbatim (AptUpgradeMethod / YumUpgradeMethod at e8c00c50): it knows only the standalone helper and the raw wildcard commands.
+    private const string OldServerAptBlock = """
+        if [ -x "/usr/libexec/squid-tentacle/package-install" ]; then
+          if sudo -n "/usr/libexec/squid-tentacle/package-install" apt "1.4.2"; then
+            INSTALL_OK=1
+          fi
+        else
+          if sudo apt-get update -qq \
+                 -o Dir::Etc::sourcelist=sources.list.d/squid.list \
+                 -o Dir::Etc::sourceparts=- \
+                 -o APT::Get::List-Cleanup=0 \
+                 -o Acquire::http::Timeout=60 \
+                 -o Acquire::Retries=1 \
+              && sudo apt-get install -y --allow-downgrades \
+                     -o Acquire::http::Timeout=120 \
+                     -o Acquire::Retries=1 \
+                     "squid-tentacle=1.4.2"; then
+            INSTALL_OK=1
+          fi
+        fi
+        """;
+
+    private const string OldServerYumBlock = """
+        if [ -x "/usr/libexec/squid-tentacle/package-install" ]; then
+          if sudo -n "/usr/libexec/squid-tentacle/package-install" dnf "1.4.2-1"; then
+            INSTALL_OK=1
+          fi
+        else
+          if sudo dnf install -y "squid-tentacle-1.4.2-1"; then
+            INSTALL_OK=1
+          fi
+        fi
+        """;
+
+    /// <summary>
+    /// The reported hazard. An OLD server asks for the standalone package-install helper and, once it "worked", for sudo systemd-run
+    /// (which the helper layout never grants). If the layout still granted the helper, the old server installs the NEW package and
+    /// then fails at the scope hand-off: new binary on disk, service not restarted, status IN_PROGRESS. RED = the earlier layout
+    /// (helper granted) lets the old install block run; GREEN = the layout fails it BEFORE any package manager runs.
+    /// </summary>
+    [Theory]
+    [InlineData("apt", true, false)]
+    [InlineData("yum", true, false)]
+    [InlineData("apt", false, false)]
+    [InlineData("yum", false, false)]
+    [InlineData("apt", false, true)]
+    [InlineData("yum", false, true)]
+    public void OldServer_AgainstTheHelperLayout_InstallsThePackageOnlyIfTheLayoutStillGrantsTheStandaloneHelper(string method, bool earlierLayoutGrantsStandaloneHelper, bool staleHelperFileOnDisk)
+    {
+        File.WriteAllText(_sudoersFile, earlierLayoutGrantsStandaloneHelper ? $"squid-tentacle ALL=(root) NOPASSWD: {_pkgHelper}\nsquid-tentacle ALL=(root) NOPASSWD: {_helper}\n" : InstalledSudoers());
+
+        if (earlierLayoutGrantsStandaloneHelper || staleHelperFileOnDisk) InstallStandalonePackageHelper();
+
+        var r = RunSnippet(method == "apt" ? OldServerAptBlock : OldServerYumBlock);
+
+        if (earlierLayoutGrantsStandaloneHelper)
+        {
+            Installed(r.Output).ShouldBeTrue("reproduced: an old server installs the new package through the still-granted helper\n" + r.Output);
+            Calls().ShouldContain(method == "apt" ? "apt-get install" : "dnf install", Case.Sensitive);
+        }
+        else
+        {
+            Installed(r.Output).ShouldBeFalse(r.Output);
+            Calls().ShouldBe("", "an old server must fail BEFORE any package manager runs: nothing on disk changes");
+            // The command the old block asked for was refused by sudo: the raw wildcard command, or the stale helper FILE it found (a file is no grant).
+            File.ReadAllText(_denied).ShouldContain(staleHelperFileOnDisk ? _pkgHelper : method == "apt" ? "apt-get update" : "dnf install", Case.Sensitive);
+        }
+    }
+
     // ── Static producer/consumer pins ───────────────────────────────────────
 
     [Fact]
@@ -631,6 +828,18 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         // required". Inside a stand-in root scope (STUB_AS_ROOT) sudo is a pass-through, as it is for real root.
         Stub("sudo", $$"""
             [ "${1:-}" = "-n" ] && shift
+            if [ "${1:-}" = "-l" ]; then
+              # sudo -n -l CMD: exit 0 when the sudoers file grants CMD (any arguments for a bare-path rule), 1 otherwise; a probe is never a denial.
+              shift
+              [ -n "${STUB_AS_ROOT:-}" ] && exit 0
+              probed=$(command -v "$1" 2>/dev/null || echo "$1")
+              [ -e "$probed" ] || exit 1
+              while IFS= read -r line; do
+                case "$line" in *"NOPASSWD: "*) ;; *) continue ;; esac
+                [ "${line#*NOPASSWD: }" = "$probed" ] && exit 0
+              done < "{{_sudoersFile}}"
+              exit 1
+            fi
             first="$1"
             resolved=$(command -v "$1" 2>/dev/null || echo "$1")
             shift
@@ -717,6 +926,9 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         Stub("sleep", "exit 0");
         Stub("dpkg", $"echo \"dpkg $*\" >> \"{_calls}\"; echo rolled > \"{_root}/rolledback\"");
         Stub("dnf", $"echo \"dnf $*\" >> \"{_calls}\"; echo rolled > \"{_root}/rolledback\"");
+        Stub("yum", $"echo \"yum $*\" >> \"{_calls}\"");
+        Stub("apt-get", $"echo \"apt-get $*\" >> \"{_calls}\"");
+        Stub("dpkg-query", "exit 1");
         Stub("dpkg-deb", "case \"$3\" in Package) echo squid-tentacle ;; Version) echo \"${STUB_DEB_VERSION:-0}\" ;; esac");
         Stub("sha256sum", "exec shasum -a 256 \"$@\"", onlyIfMissing: "/usr/bin/sha256sum");
 
@@ -761,8 +973,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
     }
 
     private string InstalledSudoers() => PrivilegeLayoutFiles.RenderSudoers(PrivilegeLayoutFiles.SudoersResource, "squid-tentacle", _state)
-        .Replace(LinuxUpgradePrivHelper.FilePath, _helper, StringComparison.Ordinal)
-        .Replace(LinuxPackageInstallHelper.FilePath, _pkgHelper, StringComparison.Ordinal);
+        .Replace(LinuxUpgradePrivHelper.FilePath, _helper, StringComparison.Ordinal);
 
     /// <summary>The pre-fix grant (abridged to the rules the upgrade used), for this sandbox's tool paths and state dir.</summary>
     private string LegacySudoers() =>

@@ -61,7 +61,7 @@ INSTALL_RC=$?
 echo "$INSTALL_OUT" | sed 's/^/[installer] /'
 result installer_rc "$INSTALL_RC"
 result installed_sudoers "$(echo "$INSTALL_OUT" | grep -c '^Installed upgrade sudoers rule: ')"
-result helper_stat "$(stat -c '%U:%G:%a' "$HELPER" 2>/dev/null)"
+result helper_present "$([ -e "$HELPER" ] && echo 1 || echo 0)"
 result priv_stat "$(stat -c '%U:%G:%a' "$PRIV" 2>/dev/null)"
 result helper_dir_stat "$(stat -c '%U:%G:%a' "$(dirname "$HELPER")" 2>/dev/null)"
 result installer_warned_helper "$(echo "$INSTALL_OUT" | grep -c "does not grant '$HELPER")"
@@ -84,22 +84,29 @@ run_snippet() {
 run_snippet /seam/apt-snippet.sh new_apt
 run_snippet /seam/yum-snippet.sh new_yum
 
-# Old server against this install = the same snippets with the helper absent
-# (the server only takes the helper path when [ -x helper ]), so the legacy
-# commands, byte-identical to pre-1.9.9 servers, are what reach sudo.
-mv "$HELPER" "$HELPER.away"
-run_snippet /seam/apt-snippet.sh legacy_apt
-run_snippet /seam/yum-snippet.sh legacy_yum
-mv "$HELPER.away" "$HELPER"
+# Old server (1.9.9 - 1.9.12) against this install: its FROZEN install blocks. They name the standalone package-install helper
+# (not granted by this layout) or the legacy wildcard commands (granted nowhere): each must be DENIED before any package manager
+# runs, so an old server fails BEFORE changing anything on disk instead of installing the new package and then failing to restart.
+run_snippet /seam/old-server-apt-install.sh old_apt
+run_snippet /seam/old-server-yum-install.sh old_yum
+
+# A stale standalone-helper FILE (left by an older install) must not change that: sudo's grant decides, not the file. The stand-in
+# records if it is ever executed.
+install -d -o root -g root -m 0755 "$(dirname "$HELPER")"
+printf '#!/bin/sh\necho EXECUTED-STALE-HELPER >> %s\n' "$STUB_LOG" > "$HELPER"; chmod 755 "$HELPER"
+run_snippet /seam/old-server-apt-install.sh old_apt_stale_helper
+run_snippet /seam/old-server-yum-install.sh old_yum_stale_helper
+rm -f "$HELPER"
 
 # ── Least privilege ──────────────────────────────────────────────────────────
 probe() { : > "$STUB_LOG"; as_user "$2; echo PROBE_RC=\$?" | tee /tmp/probe.out | sed 's/^/[probe] /'; result "$1" "$(sed -n 's/^PROBE_RC=//p' /tmp/probe.out)"; result "$1_ran" "$(wc -l < "$STUB_LOG" | tr -d ' ')"; }
-probe inject_space   "sudo -n $HELPER apt '1.0 /tmp/evil.deb'"
-probe inject_newline "sudo -n $HELPER apt \"\$(printf '1.0\n/tmp/evil.deb')\""
-probe inject_path    "sudo -n $HELPER apt /tmp/evil.deb"
-probe inject_option  "sudo -n $HELPER apt -o"
-probe extra_arg      "sudo -n $HELPER apt 1.0 /tmp/evil.deb"
-probe unknown_mgr    "sudo -n $HELPER rpm 1.0"
+probe inject_space   "sudo -n $PRIV package-install apt '1.0 /tmp/evil.deb'"
+probe inject_newline "sudo -n $PRIV package-install apt \"\$(printf '1.0\n/tmp/evil.deb')\""
+probe inject_path    "sudo -n $PRIV package-install apt /tmp/evil.deb"
+probe inject_option  "sudo -n $PRIV package-install apt -o"
+probe extra_arg      "sudo -n $PRIV package-install apt 1.0 /tmp/evil.deb"
+probe unknown_mgr    "sudo -n $PRIV package-install rpm 1.0"
+probe standalone_helper_denied "sudo -n $HELPER apt 1.0.0"
 probe other_package  "sudo -n /usr/bin/apt-get install -y evil"
 probe scope          "sudo -n /usr/bin/systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-1 --setenv=A='x y' bash /tmp/scoped.sh"
 probe scope_shell    "sudo -n /usr/bin/systemd-run --scope --collect --quiet /bin/sh -c 'id > /tmp/pwned'"
@@ -189,5 +196,11 @@ LEGACY_OUT=$(PRIVILEGE_LAYOUT=legacy SERVICE_USER="$USER_NAME" STATE_DIR="$STATE
 result legacy_layout_rc "$?"
 result legacy_layout_installed "$(echo "$LEGACY_OUT" | grep -c '^Installed upgrade sudoers rule (')"
 result legacy_layout_scope_rule "$(grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -c 'systemd-run')"
+result legacy_layout_helper_installed "$([ -x "$HELPER" ] && echo 1 || echo 0)"
+
+# Control: the layout that DOES grant the standalone helper lets the frozen old-server block install the package (that is the
+# hazard window the helper layout closes), which proves the old_apt/old_yum results above are a real denial and not a broken block.
+run_snippet /seam/old-server-apt-install.sh legacy_layout_old_apt
+run_snippet /seam/old-server-yum-install.sh legacy_layout_old_yum
 
 echo "SEAM_DONE"

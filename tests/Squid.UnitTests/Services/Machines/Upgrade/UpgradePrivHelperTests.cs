@@ -87,10 +87,82 @@ public sealed class UpgradePrivHelperTests : IDisposable
 
     // ── ping + caller identity ──────────────────────────────────────────────
 
+    /// <summary>The version a server's package-install dispatch reads: /2 = this helper has the package-install verb.</summary>
     [Fact]
-    public void Ping_Succeeds()
+    public void Ping_Succeeds_AndAdvertisesThePackageInstallVerbVersion()
     {
-        Helper("ping").Stdout.Trim().ShouldBe("squid-tentacle-upgrade-priv/1");
+        Helper("ping").Stdout.Trim().ShouldBe("squid-tentacle-upgrade-priv/2");
+    }
+
+    // ── package-install: the ONLY package-manager entry point of the helper layout ──────────────────────
+
+    private const string AptUpdateCall = "apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/squid.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::http::Timeout=60 -o Acquire::Retries=1";
+
+    [Theory]
+    [InlineData("apt", "1.6.0-sudoers", AptUpdateCall + "\napt-get install -y --allow-downgrades -o Acquire::http::Timeout=120 -o Acquire::Retries=1 squid-tentacle=1.6.0-sudoers")]
+    [InlineData("apt", "1.9.9~rc.1+build.7", AptUpdateCall + "\napt-get install -y --allow-downgrades -o Acquire::http::Timeout=120 -o Acquire::Retries=1 squid-tentacle=1.9.9~rc.1+build.7")]
+    [InlineData("dnf", "1.9.9-1", "dnf install -y squid-tentacle-1.9.9-1")]
+    [InlineData("yum", "1.9.9-1", "yum install -y squid-tentacle-1.9.9-1")]
+    public void PackageInstall_ValidRequest_RunsTheFixedPackageManagerArgv(string manager, string version, string expectedCalls)
+    {
+        Helper("package-install", manager, version).ExitCode.ShouldBe(0);
+
+        Calls().ShouldBe(expectedCalls);
+    }
+
+    [Theory]
+    [InlineData("1.0 /tmp/evil.deb")]
+    [InlineData("1.0\n/tmp/evil.deb")]
+    [InlineData("/tmp/evil.deb")]
+    [InlineData("1.0/../evil.deb")]
+    [InlineData("-o")]
+    [InlineData("--allow-unauthenticated")]
+    [InlineData("v1.0")]
+    [InlineData("")]
+    [InlineData("1.0*")]
+    [InlineData("1.0=2")]
+    [InlineData("1.0:2")]
+    [InlineData("1.0;id")]
+    [InlineData("1.0$(id)")]
+    [InlineData("1.0é")]
+    [InlineData("1.0000000000000000000000000000000000000000000000000000000000000000")]
+    public void PackageInstall_RejectsAHostileVersion_WithoutRunningAPackageManager(string version)
+    {
+        Helper("package-install", "apt", version).ExitCode.ShouldBe(65);
+        Helper("package-install", "dnf", version).ExitCode.ShouldBe(65);
+        Calls().ShouldBe("");
+    }
+
+    [Theory]
+    [InlineData("apt")]
+    [InlineData("apt|1.0|/tmp/evil.deb")]
+    [InlineData("rpm|1.0")]
+    [InlineData("apt-get|1.0")]
+    [InlineData("")]
+    public void PackageInstall_RejectsBadUsage_WithoutRunningAPackageManager(string pipeSeparatedArgs)
+    {
+        var args = pipeSeparatedArgs.Length == 0 ? Array.Empty<string>() : pipeSeparatedArgs.Split('|');
+
+        Helper(["package-install", .. args]).ExitCode.ShouldBe(64);
+        Calls().ShouldBe("");
+    }
+
+    /// <summary>The verb must stay byte-for-byte the standalone helper's package-manager commands (drift = two layouts installing differently).</summary>
+    [Fact]
+    public void PackageInstall_RunsTheSameCommandsAsTheStandaloneHelper()
+    {
+        var verb = PrivilegeLayoutFiles.UpgradePrivResource;
+        var standalone = PrivilegeLayoutFiles.PackageInstallResource;
+
+        foreach (var line in standalone.Split('\n').Where(l => l.Contains("apt-get", StringComparison.Ordinal) || l.Contains("install -y \"squid-tentacle-", StringComparison.Ordinal)).Select(l => l.Trim()))
+            verb.ShouldContain(line.Replace("$VERSION", "$2", StringComparison.Ordinal).Replace("\"$MANAGER\"", "\"$1\"", StringComparison.Ordinal), customMessage: $"verb drifted from the standalone helper line: {line}");
+    }
+
+    [Fact]
+    public void PackageInstall_VersionValidation_DoesNotDependOnTheCallersLocale()
+    {
+        // 'é' only fails the range when the shell is locale-aware: the helper's own LC_ALL=C is what stops it (the caller runs en_US.UTF-8).
+        Helper("package-install", "apt", "1.0é").ExitCode.ShouldBe(65);
     }
 
     [Theory]

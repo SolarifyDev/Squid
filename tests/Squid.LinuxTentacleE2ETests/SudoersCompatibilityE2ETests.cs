@@ -16,7 +16,7 @@ namespace Squid.LinuxTentacleE2ETests;
 /// <para>Each case is a throwaway container: classic sudo 1.8.31 / 1.9.5p2 /
 /// 1.9.15p5 / 1.9.17p2 and sudo-rs 0.2.13 (Ubuntu 26.04 default) / 0.2.5
 /// (Debian 13 opt-in). The grant is wildcard-free (sudo-rs rejects wildcards in
-/// arguments) and is ONLY two bare-path helpers plus fixed-argument mkdir/fuser:
+/// arguments) and is ONLY the bare-path upgrade-priv helper plus fixed-argument mkdir/fuser:
 /// every generic escalation the old file granted (<c>systemd-run ... *</c>,
 /// wildcard apt/dpkg/dnf/mv/chown rules) must be denied by the real sudo.</para>
 ///
@@ -86,37 +86,39 @@ public sealed class SudoersCompatibilityE2ETests
 
         R("installer_rc").ShouldBe("0", Diag("the installer's sudoers block must not abort the install"));
         R("installed_sudoers").ShouldBe("1", Diag("the wildcard-free sudoers file must pass this host's visudo on EVERY sudo implementation (no CORE/LEGACY split any more)"));
-        R("helper_stat").ShouldBe("root:root:755", Diag("the package-install helper must be root-owned and not writable by the service user"));
+        R("helper_present").ShouldBe("0", Diag("the helper layout installs NO standalone package-install helper and grants none: package installation goes only through upgrade-priv, so an old server fails before it changes anything"));
         R("priv_stat").ShouldBe("root:root:755", Diag("the upgrade-priv helper must be root-owned and not writable by the service user"));
         R("helper_dir_stat").ShouldBe("root:root:755", Diag("the helpers' directory must be root-owned so the service user cannot swap a helper"));
-        R("installer_warned_helper").ShouldBe("0", Diag("the bare-path package-install rule must match on every sudo"));
-        R("installer_warned_priv").ShouldBe("0", Diag("the bare-path upgrade-priv rule must match on every sudo"));
+        R("installer_warned_helper").ShouldBe("0", Diag("the installer must not probe a standalone helper in the helper layout"));
+        R("installer_warned_priv").ShouldBe("0", Diag("the bare-path upgrade-priv rule must match on every sudo, for both ping and package-install"));
         R("stale_rollback_removed").ShouldBe("1", Diag("a service-owned rollback dir left by an older installer feeds a root dpkg and must be removed"));
         R("sudoers_has_wildcard").ShouldBe("0", Diag("no rule of the installed file may contain a wildcard"));
         R("sudoers_has_systemd_run").ShouldBe("0", Diag("sudo systemd-run is a generic root escalation for every deployment script"));
 
-        // New server: the helper path works on every sudo, with the exact argv.
-        R("new_apt").ShouldBe("1", Diag("server-rendered apt snippet must install through the helper"));
-        R("new_apt_argv").ShouldBe(ExpectedAptArgv, Diag("helper must run exactly the targeted apt-get update + pinned install"));
-        R("new_yum").ShouldBe("1", Diag("server-rendered yum snippet must install through the helper"));
-        R("new_yum_argv").ShouldBe(ExpectedDnfArgv, Diag("helper must run exactly 'dnf install -y squid-tentacle-V-R'"));
+        // New server: the upgrade-priv package-install verb works on every sudo, with the exact argv.
+        R("new_apt").ShouldBe("1", Diag("server-rendered apt snippet must install through the upgrade-priv package-install verb"));
+        R("new_apt_argv").ShouldBe(ExpectedAptArgv, Diag("the verb must run exactly the targeted apt-get update + pinned install"));
+        R("new_yum").ShouldBe("1", Diag("server-rendered yum snippet must install through the upgrade-priv package-install verb"));
+        R("new_yum_argv").ShouldBe(ExpectedDnfArgv, Diag("the verb must run exactly 'dnf install -y squid-tentacle-V-R'"));
 
-        // Old server (no helper call): its wildcard commands are no longer granted anywhere. They must be DENIED
-        // (never prompt/hang) and must not reach a package manager.
-        R("legacy_apt").ShouldBe("0", Diag("legacy apt wildcard commands must be denied, not hang"));
-        R("legacy_apt_argv").ShouldBe("", Diag("legacy apt argv must not run"));
-        R("legacy_yum").ShouldBe("0", Diag("legacy dnf wildcard command must be denied, not hang"));
-        R("legacy_yum_argv").ShouldBe("", Diag("legacy dnf argv must not run"));
+        // Old server (1.9.9 - 1.9.12, FROZEN install blocks) against this layout: it names the standalone helper or the legacy wildcard
+        // commands, neither is granted. Each must be DENIED (never prompt/hang) and no package manager may run: the old server fails
+        // BEFORE changing anything on disk, instead of installing the new package and then failing at the scope hand-off.
+        foreach (var old in new[] { "old_apt", "old_yum", "old_apt_stale_helper", "old_yum_stale_helper" })
+        {
+            R(old).ShouldBe("0", Diag($"{old}: an old server's install block must be denied by this layout"));
+            R($"{old}_argv").ShouldBe("", Diag($"{old}: nothing may reach a package manager (and a stale helper file must not be executed): the host must be untouched"));
+        }
 
         // Least privilege: the helpers refuse anything but their fixed shapes.
         foreach (var (probe, rc) in new[] { ("inject_space", "65"), ("inject_newline", "65"), ("inject_path", "65"), ("inject_option", "65"), ("extra_arg", "64"), ("unknown_mgr", "64") })
         {
-            R(probe).ShouldBe(rc, Diag($"helper must reject '{probe}' with exit {rc}"));
+            R(probe).ShouldBe(rc, Diag($"the package-install verb must reject '{probe}' with exit {rc}"));
             R($"{probe}_ran").ShouldBe("0", Diag($"'{probe}' must never reach a package manager"));
         }
 
         // The escalations the old file granted: denied by the REAL sudo, nothing ran.
-        foreach (var probe in new[] { "other_package", "scope", "scope_shell", "local_deb", "local_rpm", "rpm_downgrade", "dpkg_snapshot", "chown_status", "mv_wildcard", "helper_tamper", "priv_tamper" })
+        foreach (var probe in new[] { "standalone_helper_denied", "other_package", "scope", "scope_shell", "local_deb", "local_rpm", "rpm_downgrade", "dpkg_snapshot", "chown_status", "mv_wildcard", "helper_tamper", "priv_tamper" })
         {
             R(probe).ShouldNotBe("0", Diag($"the service user must be denied '{probe}'"));
             R($"{probe}_ran").ShouldBe("0", Diag($"'{probe}' must never run anything privileged"));
@@ -158,6 +160,12 @@ public sealed class SudoersCompatibilityE2ETests
         R("legacy_layout_rc").ShouldBe("0", Diag("the legacy layout must install on every sudo"));
         R("legacy_layout_installed").ShouldBe("1", Diag("legacy layout must pass visudo (core+legacy, or core on sudo-rs)"));
         R("legacy_layout_scope_rule").ShouldNotBe("0", Diag("the legacy layout grants the systemd-run scope rule an older server's upgrade script needs"));
+        R("legacy_layout_helper_installed").ShouldBe("1", Diag("the legacy layout still installs the standalone helper its sudoers grants (older servers use it)"));
+
+        // Control: the legacy layout DOES grant what the frozen old blocks ask for, so they install there. This is what proves the
+        // old_* denials above are real denials by the helper layout and not a broken block.
+        R("legacy_layout_old_apt").ShouldBe("1", Diag("control: the frozen old apt block must install under the layout that grants the standalone helper"));
+        R("legacy_layout_old_yum").ShouldBe("1", Diag("control: the frozen old dnf block must install under the layout that grants the standalone helper"));
 
         ctx.MarkClean();
     }
@@ -252,6 +260,8 @@ public sealed class SudoersCompatibilityE2ETests
             File.Copy(Path.Combine(repoRoot, "deploy", "scripts", "install-tentacle.sh"), Path.Combine(_workDir, "install-tentacle.sh"));
             File.Copy(Path.Combine(repoRoot, "src", "Squid.Core", "Resources", "Upgrade", "upgrade-linux-tentacle.sh"), Path.Combine(_workDir, "upgrade-linux-tentacle.sh"));
             File.Copy(Path.Combine(repoRoot, "tests", "Squid.LinuxTentacleE2ETests", "Infrastructure", "sudoers-seam.sh"), Path.Combine(_workDir, "sudoers-seam.sh"));
+            File.Copy(Path.Combine(repoRoot, "tests", "Squid.LinuxTentacleE2ETests", "Infrastructure", "old-server-apt-install.sh"), Path.Combine(_workDir, "old-server-apt-install.sh"));
+            File.Copy(Path.Combine(repoRoot, "tests", "Squid.LinuxTentacleE2ETests", "Infrastructure", "old-server-yum-install.sh"), Path.Combine(_workDir, "old-server-yum-install.sh"));
             File.WriteAllText(Path.Combine(_workDir, "apt-snippet.sh"), new AptUpgradeMethod().RenderDetectAndInstall(TargetVersion));
             File.WriteAllText(Path.Combine(_workDir, "yum-snippet.sh"), new YumUpgradeMethod().RenderDetectAndInstall(TargetVersion));
         }

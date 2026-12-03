@@ -7,7 +7,8 @@
 # caller-supplied code or accepts a caller-supplied path outside the shapes
 # below.
 #
-#   upgrade-priv ping
+#   upgrade-priv ping                      prints squid-tentacle-upgrade-priv/N; N >= 2 has the package-install verb
+#   upgrade-priv package-install apt|dnf|yum VERSION   install the squid-tentacle package of exactly that version
 #   upgrade-priv scope-run UNIT SCRIPT     run SCRIPT in a transient scope AS THE CALLER (no escalation)
 #   upgrade-priv service stop|start|restart|reset-failed UNIT
 #   upgrade-priv service daemon-reload
@@ -121,6 +122,26 @@ verb_scope_run() {
     # or to root's groups.
     have_setpriv || die 69 "setpriv (util-linux) is required to drop the caller's supplementary groups inside the scope and was not found; this host must keep the legacy sudoers layout"
     exec systemd-run --scope --collect --quiet "--unit=$1" "$(command -v setpriv)" "--reuid=$CALLER_UID" "--regid=$CALLER_GID" --clear-groups /bin/bash "$2"
+}
+
+# package-install apt|dnf|yum VERSION: the ONLY package-manager entry point of the helper layout (there is deliberately no
+# separately granted package-install helper: an older Squid server that only knows that helper must fail BEFORE it changes
+# anything on disk). VERSION is the full package version (rpm: VERSION-RELEASE); valid_version admits only
+# [A-Za-z0-9._+~-] starting with a digit, so it can never smuggle in a second package, a local .deb/.rpm path or a
+# package-manager option. The commands are byte-for-byte the standalone package-install helper's (pinned by tests).
+verb_package_install() {
+    [ "$#" -eq 2 ] || usage
+    valid_version "$2" || die 65 "rejected version"
+    case "$1" in
+        apt)
+            env -i PATH="$SAFE_PATH" apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/squid.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::http::Timeout=60 -o Acquire::Retries=1
+            exec env -i PATH="$SAFE_PATH" DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades -o Acquire::http::Timeout=120 -o Acquire::Retries=1 "squid-tentacle=$2"
+            ;;
+        dnf|yum)
+            exec env -i PATH="$SAFE_PATH" "$1" install -y "squid-tentacle-$2"
+            ;;
+        *) usage ;;
+    esac
 }
 
 verb_service() {
@@ -365,7 +386,8 @@ verb_rollback_pkg() {
 VERB=$1
 shift
 case "$VERB" in
-    ping) echo "squid-tentacle-upgrade-priv/1" ;;
+    ping) echo "squid-tentacle-upgrade-priv/2" ;;
+    package-install) verb_package_install "$@" ;;
     scope-run) verb_scope_run "$@" ;;
     service) verb_service "$@" ;;
     graceful-dropin) verb_graceful_dropin "$@" ;;

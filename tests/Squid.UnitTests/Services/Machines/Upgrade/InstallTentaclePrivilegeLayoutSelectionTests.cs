@@ -105,7 +105,7 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
     public void Installer_BothLayoutsAreWritten_LegacyBranchIsTheOldGrant_HelperBranchIsTheSsot()
     {
         var script = PrivilegeLayoutFiles.InstallScript;
-        var helperIf = script.IndexOf("if [ \"$PRIVILEGE_LAYOUT\" = \"helper\" ]; then\n    install_root_helper \"$UPGRADE_PRIV_HELPER\"", StringComparison.Ordinal);
+        var helperIf = script.IndexOf("if [ \"$PRIVILEGE_LAYOUT\" = \"helper\" ]; then\n    rm -f \"$PACKAGE_INSTALL_HELPER\"\n    install_root_helper \"$UPGRADE_PRIV_HELPER\"", StringComparison.Ordinal);
         var legacyElse = script.IndexOf("    else\n    # LEGACY layout: byte-for-byte", StringComparison.Ordinal);
         var privHeredoc = script.IndexOf("<<'PRIV_EOF'", StringComparison.Ordinal);
         var coreHeredoc = script.IndexOf("<<SUDOERS_CORE_EOF", StringComparison.Ordinal);

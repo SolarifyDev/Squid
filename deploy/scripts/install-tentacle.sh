@@ -500,13 +500,15 @@ fi
 # deployment script. Whatever that user may sudo is therefore a root shell for
 # any deployment script. Two layouts exist (see "Privilege layout selection"):
 #
-#   helper  - the grant is ONLY two root-owned helpers that validate their own
-#             arguments (plus fixed-argument mkdir/fuser):
-#               package-install  apt|dnf|yum + a strictly validated version
-#               upgrade-priv     fixed verbs: detach the caller's own script into
-#                                a systemd scope (it runs AS the service user),
-#                                restart the unit, swap/replace the install dir,
-#                                root-owned checksummed rollback snapshot, log
+#   helper  - the grant is ONLY the root-owned upgrade-priv helper, which
+#             validates its own arguments (plus fixed-argument mkdir/fuser). Its
+#             fixed verbs: install the package (package-install: apt|dnf|yum + a
+#             strictly validated version), detach the caller's own script into a
+#             systemd scope (it runs AS the service user), restart the unit,
+#             swap/replace the install dir, root-owned checksummed rollback
+#             snapshot, log. There is deliberately NO separately granted
+#             package-install helper: an older Squid server only knows that one,
+#             and must fail before it changes anything on the host.
 #             No wildcard rule (sudo-rs rejects wildcards in arguments).
 #   legacy  - the transitional pre-helper grant, written ONLY when the Squid
 #             server this host will talk to cannot drive the helpers (an older
@@ -538,42 +540,10 @@ install_root_helper() {
 }
 
 if getent passwd "$SERVICE_USER" >/dev/null 2>&1 && [ -d /etc/sudoers.d ]; then
-    install_root_helper "$PACKAGE_INSTALL_HELPER" <<'HELPER_EOF'
-#!/bin/sh
-# squid-tentacle package-install helper. Installed by install-tentacle.sh,
-# root-owned 0755. The in-UI upgrade runs it through sudo as the service
-# user, so it is the ONLY package-manager entry point that user has:
-#   package-install apt|dnf|yum VERSION
-# VERSION is the full package version (rpm: VERSION-RELEASE). It must start
-# with a digit and contain only [A-Za-z0-9._+~-]: no spaces, newlines, '/',
-# '=', ':' or globs, so it can never smuggle in a second package, a local
-# .deb/.rpm path or a package-manager option.
-set -eu
-SAFE_PATH=/usr/sbin:/usr/bin:/sbin:/bin
-PATH=$SAFE_PATH
-LC_ALL=C
-export PATH LC_ALL
-usage() { echo "usage: package-install apt|dnf|yum VERSION" >&2; exit 64; }
-[ "$#" -eq 2 ] || usage
-MANAGER=$1
-VERSION=$2
-case "$VERSION" in
-    ''|[!0-9]*|*[!A-Za-z0-9._+~-]*) echo "package-install: rejected version" >&2; exit 65 ;;
-esac
-[ "${#VERSION}" -le 64 ] || { echo "package-install: rejected version (too long)" >&2; exit 65; }
-case "$MANAGER" in
-    apt)
-        env -i PATH="$SAFE_PATH" apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/squid.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::http::Timeout=60 -o Acquire::Retries=1
-        exec env -i PATH="$SAFE_PATH" DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades -o Acquire::http::Timeout=120 -o Acquire::Retries=1 "squid-tentacle=$VERSION"
-        ;;
-    dnf|yum)
-        exec env -i PATH="$SAFE_PATH" "$MANAGER" install -y "squid-tentacle-$VERSION"
-        ;;
-    *) usage ;;
-esac
-HELPER_EOF
-
+    # Package installation is granted ONLY through the upgrade-priv helper in the helper layout: a standalone
+    # helper left by an older install is no longer granted, and is removed.
     if [ "$PRIVILEGE_LAYOUT" = "helper" ]; then
+    rm -f "$PACKAGE_INSTALL_HELPER"
     install_root_helper "$UPGRADE_PRIV_HELPER" <<'PRIV_EOF'
 #!/bin/sh
 # squid-tentacle upgrade-priv helper. Installed by install-tentacle.sh (and
@@ -584,7 +554,8 @@ HELPER_EOF
 # caller-supplied code or accepts a caller-supplied path outside the shapes
 # below.
 #
-#   upgrade-priv ping
+#   upgrade-priv ping                      prints squid-tentacle-upgrade-priv/N; N >= 2 has the package-install verb
+#   upgrade-priv package-install apt|dnf|yum VERSION   install the squid-tentacle package of exactly that version
 #   upgrade-priv scope-run UNIT SCRIPT     run SCRIPT in a transient scope AS THE CALLER (no escalation)
 #   upgrade-priv service stop|start|restart|reset-failed UNIT
 #   upgrade-priv service daemon-reload
@@ -698,6 +669,26 @@ verb_scope_run() {
     # or to root's groups.
     have_setpriv || die 69 "setpriv (util-linux) is required to drop the caller's supplementary groups inside the scope and was not found; this host must keep the legacy sudoers layout"
     exec systemd-run --scope --collect --quiet "--unit=$1" "$(command -v setpriv)" "--reuid=$CALLER_UID" "--regid=$CALLER_GID" --clear-groups /bin/bash "$2"
+}
+
+# package-install apt|dnf|yum VERSION: the ONLY package-manager entry point of the helper layout (there is deliberately no
+# separately granted package-install helper: an older Squid server that only knows that helper must fail BEFORE it changes
+# anything on disk). VERSION is the full package version (rpm: VERSION-RELEASE); valid_version admits only
+# [A-Za-z0-9._+~-] starting with a digit, so it can never smuggle in a second package, a local .deb/.rpm path or a
+# package-manager option. The commands are byte-for-byte the standalone package-install helper's (pinned by tests).
+verb_package_install() {
+    [ "$#" -eq 2 ] || usage
+    valid_version "$2" || die 65 "rejected version"
+    case "$1" in
+        apt)
+            env -i PATH="$SAFE_PATH" apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/squid.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::http::Timeout=60 -o Acquire::Retries=1
+            exec env -i PATH="$SAFE_PATH" DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades -o Acquire::http::Timeout=120 -o Acquire::Retries=1 "squid-tentacle=$2"
+            ;;
+        dnf|yum)
+            exec env -i PATH="$SAFE_PATH" "$1" install -y "squid-tentacle-$2"
+            ;;
+        *) usage ;;
+    esac
 }
 
 verb_service() {
@@ -942,7 +933,8 @@ verb_rollback_pkg() {
 VERB=$1
 shift
 case "$VERB" in
-    ping) echo "squid-tentacle-upgrade-priv/1" ;;
+    ping) echo "squid-tentacle-upgrade-priv/2" ;;
+    package-install) verb_package_install "$@" ;;
     scope-run) verb_scope_run "$@" ;;
     service) verb_service "$@" ;;
     graceful-dropin) verb_graceful_dropin "$@" ;;
@@ -965,8 +957,8 @@ PRIV_EOF
 # Auto-generated by install-tentacle.sh (refreshed by the in-UI upgrade).
 # Remove this file to disable in-UI upgrades (they will fail on sudo, not hang).
 #
-# Least privilege: the service user is granted ONLY root-owned helpers that
-# validate their own arguments, plus a few fixed-argument commands. There is
+# Least privilege: the service user is granted ONLY the root-owned upgrade-priv
+# helper, which validates its own arguments, plus a few fixed-argument commands. There is
 # deliberately NO wildcard rule and NO generic escalation (systemd-run, apt-get,
 # dpkg, dnf, mv, chown ...): every deployment script runs as the service user,
 # so anything it can sudo is a root shell for any deployment script.
@@ -981,9 +973,10 @@ PRIV_EOF
 # installer only writes this file after seeing that capability (install-tentacle.sh
 # --server URL); otherwise it writes the older layout, which the first in-UI
 # upgrade by a capable server rewrites to this one. An OLDER server pointed at a
-# host that already has this file asks for 'sudo systemd-run ...', which is
-# deliberately not granted: its upgrade fails at the scope hand-off with
-# 'systemd-run --scope failed to launch'. Upgrade the Squid server first.
+# host that already has this file asks for the standalone package-install helper
+# and for 'sudo systemd-run ...'. Neither is granted, so its upgrade fails at its
+# very first privileged step, BEFORE anything on the host has changed (it cannot
+# install the new package and then fail to restart). Upgrade the Squid server first.
 #
 # IMPORTANT: sudo matches command paths by string equality, NOT symlink
 # resolution, so the usrmerge-ambiguous system tools are listed under both
@@ -994,20 +987,19 @@ PRIV_EOF
 # substitution on any backtick pair, even inside comments - never use
 # backticks in this file.
 
-# (1) Package install - root-owned helper, accepts only (apt|dnf|yum, version).
-${SERVICE_USER} ALL=(root) NOPASSWD: ${PACKAGE_INSTALL_HELPER}
-
-# (2) Upgrade privileges - root-owned helper with fixed verbs: detach the
-# caller's own script into a systemd scope (it runs as the caller, not root),
-# restart the tentacle unit, swap a service-owned install dir, take and apply
-# a root-owned rollback snapshot, write the upgrade log.
+# (1) Upgrade privileges - root-owned helper with fixed verbs: install the
+# squid-tentacle package (package-install, accepts only apt|dnf|yum and a strict
+# version), detach the caller's own script into a systemd scope (it runs as the
+# caller, not root), restart the tentacle unit, swap a service-owned install dir,
+# take and apply a root-owned rollback snapshot, write the upgrade log. Package
+# installation is deliberately reachable ONLY through this helper.
 ${SERVICE_USER} ALL=(root) NOPASSWD: ${UPGRADE_PRIV_HELPER}
 
-# (3) State dir creation - fixed arguments, nothing to inject.
+# (2) State dir creation - fixed arguments, nothing to inject.
 ${SERVICE_USER} ALL=(root) NOPASSWD: /bin/mkdir -p ${STATE_DIR}
 ${SERVICE_USER} ALL=(root) NOPASSWD: /usr/bin/mkdir -p ${STATE_DIR}
 
-# (4) dpkg lock probing - fuser needs root to read the lock fd.
+# (3) dpkg lock probing - fuser needs root to read the lock fd.
 ${SERVICE_USER} ALL=(root) NOPASSWD: /bin/fuser /var/lib/dpkg/lock-frontend
 ${SERVICE_USER} ALL=(root) NOPASSWD: /usr/bin/fuser /var/lib/dpkg/lock-frontend
 SUDOERS_EOF
@@ -1025,7 +1017,7 @@ SUDOERS_EOF
             su -s /bin/sh "$SERVICE_USER" -c "sudo -n -l $1" </dev/null >/dev/null 2>&1 \
                 || echo "Warning: sudo does not grant '$1' to $SERVICE_USER; in-UI upgrades may not work on this host."
         }
-        probe_sudo_grant "$PACKAGE_INSTALL_HELPER apt 1.0.0"
+        probe_sudo_grant "$UPGRADE_PRIV_HELPER package-install apt 1.0.0"
         probe_sudo_grant "$UPGRADE_PRIV_HELPER ping"
     else
         echo "Warning: generated sudoers rule failed validation; NOT installed. In-UI upgrades will fail on sudo."
@@ -1035,6 +1027,42 @@ SUDOERS_EOF
     rm -f "${SUDOERS_FILE}.tmp"
     else
     # LEGACY layout: byte-for-byte what installers wrote before the helper layout, for a server that predates it.
+    # The standalone package-install helper is what that older server calls (and the legacy sudoers below grants).
+    install_root_helper "$PACKAGE_INSTALL_HELPER" <<'HELPER_EOF'
+#!/bin/sh
+# squid-tentacle package-install helper. Installed by install-tentacle.sh,
+# root-owned 0755. The in-UI upgrade runs it through sudo as the service
+# user, so it is the ONLY package-manager entry point that user has:
+#   package-install apt|dnf|yum VERSION
+# VERSION is the full package version (rpm: VERSION-RELEASE). It must start
+# with a digit and contain only [A-Za-z0-9._+~-]: no spaces, newlines, '/',
+# '=', ':' or globs, so it can never smuggle in a second package, a local
+# .deb/.rpm path or a package-manager option.
+set -eu
+SAFE_PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PATH=$SAFE_PATH
+LC_ALL=C
+export PATH LC_ALL
+usage() { echo "usage: package-install apt|dnf|yum VERSION" >&2; exit 64; }
+[ "$#" -eq 2 ] || usage
+MANAGER=$1
+VERSION=$2
+case "$VERSION" in
+    ''|[!0-9]*|*[!A-Za-z0-9._+~-]*) echo "package-install: rejected version" >&2; exit 65 ;;
+esac
+[ "${#VERSION}" -le 64 ] || { echo "package-install: rejected version (too long)" >&2; exit 65; }
+case "$MANAGER" in
+    apt)
+        env -i PATH="$SAFE_PATH" apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/squid.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::http::Timeout=60 -o Acquire::Retries=1
+        exec env -i PATH="$SAFE_PATH" DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades -o Acquire::http::Timeout=120 -o Acquire::Retries=1 "squid-tentacle=$VERSION"
+        ;;
+    dnf|yum)
+        exec env -i PATH="$SAFE_PATH" "$MANAGER" install -y "squid-tentacle-$VERSION"
+        ;;
+    *) usage ;;
+esac
+HELPER_EOF
+
     SUDOERS_FILE="/etc/sudoers.d/squid-tentacle-upgrade"
     cat > "${SUDOERS_FILE}.core" <<SUDOERS_CORE_EOF
 # Auto-generated by install-tentacle.sh.

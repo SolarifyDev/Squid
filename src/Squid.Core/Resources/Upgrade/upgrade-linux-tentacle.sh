@@ -663,11 +663,12 @@ BAK_DIR="${INSTALL_DIR}.bak"
 # ── Privilege layout refresh (legacy hosts only) ──────────────────────────────
 # Hosts installed before the least-privilege layout carry a sudoers file that lets the service user run
 # `systemd-run ... *` (any command as root) and wildcard apt/dpkg/dnf/mv rules, and a service-owned
-# rollback dir feeding a root dpkg. This upgrade is the last one that needs them: as root, write the two
-# helpers and the wildcard-free sudoers file (all three byte-identical to the installer's, pinned by
+# rollback dir feeding a root dpkg. This upgrade is the last one that needs them: as root, write the
+# upgrade-priv helper and the wildcard-free sudoers file (both byte-identical to the installer's, pinned by
 # tests), verify sudo really grants the helper before keeping the new file, drop the untrusted legacy
-# rollback dir, and re-take the apt rollback snapshot as root from the signed repo. Best effort: on any
-# failure the old layout simply stays and the next upgrade retries.
+# rollback dir and the standalone package-install helper (package installation is now granted only through
+# the upgrade-priv verb), and re-take the apt rollback snapshot as root from the signed repo. Best effort:
+# on any failure the old layout simply stays and the next upgrade retries.
 install_root_file() {
   install -d -o 0 -g 0 -m 0755 "$(dirname "$1")" && cat > "$1.tmp" && chown 0:0 "$1.tmp" && chmod 0755 "$1.tmp" && mv -f "$1.tmp" "$1"
 }
@@ -688,9 +689,6 @@ refresh_privilege_layout() {
   getent passwd "$SERVICE_USER" >/dev/null 2>&1 || return 0
   [ -d /etc/sudoers.d ] && command -v visudo >/dev/null 2>&1 || return 0
 
-  install_root_file "$PACKAGE_INSTALL_HELPER" <<'SQUID_PACKAGE_INSTALL_EOF'
-{{PACKAGE_INSTALL_BODY}}
-SQUID_PACKAGE_INSTALL_EOF
   install_root_file "$UPGRADE_PRIV_HELPER" <<'SQUID_UPGRADE_PRIV_EOF'
 {{UPGRADE_PRIV_BODY}}
 SQUID_UPGRADE_PRIV_EOF
@@ -699,7 +697,7 @@ SQUID_UPGRADE_PRIV_EOF
 {{SUDOERS_BODY}}
 SQUID_SUDOERS_EOF
   sed -i.sed-bak -e "s|\${SERVICE_USER}|$SERVICE_USER|g" -e "s|\${STATE_DIR}|$STATUS_DIR|g" \
-    -e "s|\${PACKAGE_INSTALL_HELPER}|$PACKAGE_INSTALL_HELPER|g" -e "s|\${UPGRADE_PRIV_HELPER}|$UPGRADE_PRIV_HELPER|g" "$sudoers_file.new"
+    -e "s|\${UPGRADE_PRIV_HELPER}|$UPGRADE_PRIV_HELPER|g" "$sudoers_file.new"
   rm -f "$sudoers_file.new.sed-bak"
 
   if ! visudo -c -f "$sudoers_file.new" >/dev/null 2>&1; then
@@ -718,6 +716,7 @@ SQUID_SUDOERS_EOF
   fi
 
   rm -f "$backup"
+  rm -f "$PACKAGE_INSTALL_HELPER"
   rm -rf "$STATUS_DIR/rollback"
 }
 
