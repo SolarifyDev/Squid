@@ -6,6 +6,7 @@ using Squid.Message.Hardening;
 using Squid.Tentacle.Abstractions;
 using Squid.Tentacle.Certificate;
 using Squid.Tentacle.Configuration;
+using Squid.Tentacle.Registration;
 using Serilog;
 
 namespace Squid.Tentacle.Flavors.Tentacle;
@@ -32,7 +33,7 @@ public sealed class TentacleListeningRegistrar : ITentacleRegistrar
     /// <para>Pinned literal — renaming breaks every operator who set the env
     /// var by its documented name.</para>
     /// </summary>
-    public const string EnforcementEnvVar = "SQUID_REGISTER_HTTPS_ENFORCEMENT";
+    public const string EnforcementEnvVar = RegistrationSchemeGuard.EnforcementEnvVar;
 
     private readonly TentacleSettings _settings;
 
@@ -71,61 +72,7 @@ public sealed class TentacleListeningRegistrar : ITentacleRegistrar
     /// <para>Exposed <c>internal static</c> so the unit suite can exercise the
     /// full (input × mode) matrix without an HTTP round-trip.</para>
     /// </summary>
-    internal static void EnsureSchemeSafeForSecret(string serverUrl, bool hasSecret, EnforcementMode mode)
-    {
-        if (string.IsNullOrWhiteSpace(serverUrl))
-            throw new InvalidOperationException(
-                $"ServerUrl is empty or whitespace. Set it to 'https://<squid-server>:7078' or similar. " +
-                $"This rejection is unconditional regardless of the {EnforcementEnvVar} mode — an empty " +
-                "URL can't reach any server.");
-
-        if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var uri))
-            throw new InvalidOperationException(
-                $"ServerUrl '{serverUrl}' is not a valid absolute URL. Expected format: " +
-                $"'https://<host>:<port>'. Unconditional rejection regardless of {EnforcementEnvVar}.");
-
-        var scheme = uri.Scheme.ToLowerInvariant();
-
-        if (scheme == "https") return;
-
-        if (scheme != "http")
-            throw new InvalidOperationException(
-                $"ServerUrl '{serverUrl}' uses scheme '{uri.Scheme}' — only http/https are supported. " +
-                $"Unconditional rejection regardless of {EnforcementEnvVar}.");
-
-        // http:// without a credential is permitted — no cleartext secret risk.
-        if (!hasSecret) return;
-
-        EnforceHttpWithSecret(serverUrl, mode);
-    }
-
-    private static void EnforceHttpWithSecret(string serverUrl, EnforcementMode mode)
-    {
-        switch (mode)
-        {
-            case EnforcementMode.Off:
-                return;
-
-            case EnforcementMode.Warn:
-                Log.Warning(
-                    "ServerUrl '{ServerUrl}' uses http:// with a credential attached — the credential " +
-                    "(ApiKey or BearerToken) ships in cleartext over the wire. Backward-compat mode " +
-                    "(default); set {EnvVar}=strict to refuse this combination, or fix the ServerUrl " +
-                    "to use https://.",
-                    serverUrl, EnforcementEnvVar);
-                return;
-
-            case EnforcementMode.Strict:
-                throw new InvalidOperationException(
-                    $"ServerUrl '{serverUrl}' uses http:// but registration attaches a credential " +
-                    "(ApiKey or BearerToken) — the secret would ship in cleartext. Fix the ServerUrl " +
-                    $"to use https://. To suppress this rejection, set {EnforcementEnvVar}=warn (allow + " +
-                    $"log warning) or {EnforcementEnvVar}=off (silent).");
-
-            default:
-                throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unrecognised EnforcementMode");
-        }
-    }
+    internal static void EnsureSchemeSafeForSecret(string serverUrl, bool hasSecret, EnforcementMode mode) => RegistrationSchemeGuard.EnsureSchemeSafeForSecret(serverUrl, hasSecret, mode);
 
     public async Task<TentacleRegistration> RegisterAsync(TentacleIdentity identity, CancellationToken ct)
     {
@@ -159,7 +106,7 @@ public sealed class TentacleListeningRegistrar : ITentacleRegistrar
         }
 
         var hasSecret = !string.IsNullOrEmpty(_settings.ApiKey) || !string.IsNullOrEmpty(_settings.BearerToken);
-        EnsureSchemeSafeForSecret(_settings.ServerUrl, hasSecret, EnforcementModeReader.Read(EnforcementEnvVar));
+        RegistrationSchemeGuard.EnsureForCurrentEnvironment(_settings.ServerUrl, hasSecret);
 
         using var client = new HttpClient(handler);
         client.BaseAddress = new Uri(_settings.ServerUrl);

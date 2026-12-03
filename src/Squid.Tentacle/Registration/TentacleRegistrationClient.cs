@@ -44,6 +44,8 @@ public class TentacleRegistrationClient
     public async Task<RegistrationResult> RegisterAsync(
         string subscriptionId, string thumbprint, CancellationToken ct)
     {
+        EnsureSchemeSafeForCredential();
+
         var maxRetries = _options.MaxRetries;
         var delay = _options.InitialDelay;
         var maxDelay = _options.MaxDelay;
@@ -70,6 +72,13 @@ public class TentacleRegistrationClient
         }
 
         throw new InvalidOperationException("Registration failed after maximum retries");
+    }
+
+    private void EnsureSchemeSafeForCredential()
+    {
+        var hasSecret = !string.IsNullOrEmpty(_settings.ApiKey) || !string.IsNullOrEmpty(_settings.BearerToken);
+
+        RegistrationSchemeGuard.EnsureForCurrentEnvironment(_settings.ServerUrl, hasSecret);
     }
 
     private async Task<RegistrationResult> SendRegistrationAsync(
