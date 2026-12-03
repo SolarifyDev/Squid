@@ -68,6 +68,38 @@ public sealed class ServerTrustStore
         }
     }
 
+    /// <summary>
+    /// Forgets everything learned from a previous server when registration now names a server that shares no thumbprint with
+    /// it (<c>register --force</c> against a different server): the old server's announced and retired thumbprints say
+    /// nothing about the new one. Registering again with the same server (any thumbprint it announced) keeps the file.
+    /// </summary>
+    public void ClearIfServerChanged(IEnumerable<string> registeredThumbprints)
+    {
+        if (_path == null || !File.Exists(_path)) return;
+
+        var registered = ServerThumbprintFormat.Normalize(registeredThumbprints);
+        var state = LoadState();
+        var known = state.Announced.Concat(state.Retired);
+
+        if (registered.Count == 0 || state.AnnouncedBy.Count == 0 || registered.Intersect(known, StringComparer.OrdinalIgnoreCase).Any()) return;
+
+        TryDelete();
+    }
+
+    private void TryDelete()
+    {
+        try
+        {
+            File.Delete(_path);
+
+            Log.Information("Registration named a different server; discarded the server thumbprints learned from the previous one ({Path})", _path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning(ex, "Could not delete the stale server trust file {Path}", _path);
+        }
+    }
+
     private static ServerTrustState ToState(StoredTrust stored)
     {
         var state = new ServerTrustState { Retired = ServerThumbprintFormat.Normalize(stored?.Retired).Take(ServerTrustState.MaxRetired).ToList() };
