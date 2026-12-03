@@ -191,6 +191,8 @@ public sealed class ServerPrivateTempRootsWiringTests : IDisposable
         {
             Directory.GetFileSystemEntries(_attacker).ShouldBeEmpty();
             File.Exists(staged).ShouldBeTrue();
+            Path.GetDirectoryName(staged).ShouldBe(ServerPrivateDirectory.Resolve("squid-builtin-push"), "a pushed file is staged in the server-private folder, not loose in the shared temp folder");
+            File.GetUnixFileMode(Path.GetDirectoryName(staged)!).ShouldBe(ServerPrivateDirectory.OwnerOnly);
         }
         finally
         {

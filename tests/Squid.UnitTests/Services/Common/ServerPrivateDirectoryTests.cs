@@ -189,6 +189,34 @@ public sealed class ServerPrivateDirectoryTests : IDisposable
         Should.NotThrow(() => ServerPrivateDirectory.EnsureNotLink(Path.Combine(_parent, "missing")));
     }
 
+    // === The real owner lookup (Linux; elsewhere the owner check is skipped and the other checks still apply) ===
+
+    [Fact]
+    public void RealOwnerLookup_OnLinux_ReportsTheServersOwnUserForADirectoryItMade()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+
+        var facts = ServerPrivateDirectory.UnixFacts.Current;
+        var made = Path.Combine(_parent, "owned-by-me");
+
+        Directory.CreateDirectory(made);
+
+        facts.OwnerOf(made).ShouldBe(facts.Euid, "the statx struct offset is wrong if this fails: every own directory would be rejected");
+    }
+
+    [Fact]
+    public void RealOwnerLookup_OfALink_ReportsTheLinkNotItsTarget()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+
+        var target = Path.Combine(_parent, "target");
+        Directory.CreateDirectory(target);
+        Directory.CreateSymbolicLink(Path.Combine(_parent, "link"), target);
+
+        ServerPrivateDirectory.UnixFacts.Current.OwnerOf(Path.Combine(_parent, "link")).ShouldNotBeNull();
+        ServerPrivateDirectory.UnixFacts.Current.OwnerOf(Path.Combine(_parent, "does-not-exist")).ShouldBeNull();
+    }
+
     // === The process-wide entry point ===
 
     [Fact]

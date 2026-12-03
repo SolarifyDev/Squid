@@ -205,7 +205,10 @@ public static class ServerPrivateDirectory
             {
                 var buffer = new byte[256];
 
-                return Statx(AtFdcwd, path, AtSymlinkNofollow, StatxUid, buffer) == 0 ? BitConverter.ToUInt32(buffer, StatxUidOffset) : null;
+                if (Statx(AtFdcwd, path, AtSymlinkNofollow, StatxUid, buffer) != 0) return null;
+
+                // stx_mask (offset 0) says which fields the kernel filled in; a uid it did not fill is not an owner.
+                return (BitConverter.ToUInt32(buffer, 0) & StatxUid) != 0 ? BitConverter.ToUInt32(buffer, StatxUidOffset) : null;
             }
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
