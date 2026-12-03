@@ -3,6 +3,7 @@ using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Management;
+using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Runtime;
 
@@ -133,6 +134,12 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
 
         if (observation?.SourceKey != key)
             throw new InvalidOperationException("The polling source returned an observation for a different source key.");
+
+        if (definition.TriggerType == ProjectTriggerTypes.Scheduled && snapshot.State?.Cursor == null)
+            observation = observation with
+            {
+                WindowStart = snapshot.Trigger.ExecutionRevision == 1 ? snapshot.Trigger.CreatedDate : snapshot.Trigger.LastModifiedDate
+            };
 
         var evaluation = await handler.EvaluateAsync(definition, observation, snapshot.State?.Cursor, ct).ConfigureAwait(false);
 

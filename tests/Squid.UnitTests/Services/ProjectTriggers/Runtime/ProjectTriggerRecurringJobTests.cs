@@ -22,6 +22,20 @@ public class ProjectTriggerRecurringJobTests
     }
 
     [Fact]
+    public async Task FullBatchesAreDrainedBetweenMinuteScans()
+    {
+        var scanner = new Mock<IProjectTriggerDueScanner>();
+        var worker = new Mock<IProjectTriggerWorker>();
+        worker.SetupSequence(w => w.ExecutePendingAsync(32, default)).ReturnsAsync(32).ReturnsAsync(28);
+        worker.SetupSequence(w => w.DispatchPendingAsync(32, default)).ReturnsAsync(32).ReturnsAsync(28);
+
+        await new ProjectTriggerRecurringJob(scanner.Object, worker.Object).Execute();
+
+        worker.Verify(w => w.ExecutePendingAsync(32, default), Times.Exactly(2));
+        worker.Verify(w => w.DispatchPendingAsync(32, default), Times.Exactly(2));
+    }
+
+    [Fact]
     public async Task EveryMinuteScansThenExecutesAndDispatchesOneSmallBatch()
     {
         var calls = new List<string>();

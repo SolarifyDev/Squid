@@ -16,6 +16,8 @@ public sealed class ProjectTriggerRunDto
 
     public DateTimeOffset ObservedAt { get; set; }
 
+    public DateTimeOffset? ScheduledAt { get; set; }
+
     public DateTimeOffset? CompletedAt { get; set; }
 
     public string Status { get; set; }

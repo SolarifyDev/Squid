@@ -7,6 +7,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Planning.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
+using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -111,6 +112,21 @@ public sealed partial class ProjectTriggerWorker
 
             await scope.Resolve<IProjectTriggerAccess>()
                 .EnsureActionAsync(run.ExecutionUserId, prepared.Definition, resources, ct).ConfigureAwait(false);
+
+            if (run.TriggerType == ProjectTriggerTypes.Scheduled
+                && run.ActionType is ProjectTriggerActions.DeployLatestRelease or ProjectTriggerActions.DeployLatestReleaseToEnvironment)
+            {
+                var config = ScheduledDeploymentTriggerHandler.ReadConfiguration(prepared.Definition.ConfigurationJson);
+                var reason = await scope.Resolve<ScheduledDeploymentTriggerHandler>()
+                    .DestinationSkipReasonAsync(prepared.Definition, config, prepared.Plan, ct).ConfigureAwait(false);
+                if (reason != null)
+                {
+                    run.Status = ProjectTriggerRunStatuses.Skipped;
+                    run.Reason = reason;
+                    run.CompletedAt = _time.GetUtcNow();
+                    return;
+                }
+            }
 
             var isTargetAutoDeploy = run.TriggerType == ProjectTriggerTypes.DeploymentTarget
                 && run.ActionType == ProjectTriggerActions.AutoDeploy;

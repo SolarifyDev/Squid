@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Management;
@@ -71,6 +73,20 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
             {
                 await _repository.ExecuteDeleteAsync<ProjectTriggerState>(s => s.TriggerId == trigger.Id, ct)
                     .ConfigureAwait(false);
+                if (trigger.TriggerType == ProjectTriggerTypes.Scheduled && !trigger.IsDisabled)
+                {
+                    // A rename before the first scan must not move the new schedule's start.
+                    var start = trigger.LastModifiedDate;
+                    var config = ScheduledDeploymentTriggerHandler.ReadConfiguration(trigger.ConfigurationJson);
+                    await _repository.InsertAsync(new ProjectTriggerState
+                    {
+                        TriggerId = trigger.Id,
+                        SourceKey = ScheduledDeploymentTriggerHandler.ScheduleSourceKey,
+                        Cursor = start.ToString("O", CultureInfo.InvariantCulture),
+                        NextDueAt = new ScheduledDeploymentClock(config).Next(start)
+                    }, ct).ConfigureAwait(false);
+                    await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+                }
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
             }
         }
@@ -140,22 +156,35 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
                     DeploymentId = r.DeploymentId,
                     TaskId = r.TaskId
                 },
-                TargetPlanJson = r.TriggerType == ProjectTriggerTypes.DeploymentTarget && r.ActionType == ProjectTriggerActions.AutoDeploy
+                ScheduledEvidence = r.TriggerType == ProjectTriggerTypes.Scheduled ? r.EvidenceJson : null,
+                PlanJson = r.TriggerType == ProjectTriggerTypes.Scheduled
+                    || (r.TriggerType == ProjectTriggerTypes.DeploymentTarget && r.ActionType == ProjectTriggerActions.AutoDeploy)
                     ? r.ActionPlanJson : null
             }).ToListAsync(ct).ConfigureAwait(false);
 
         foreach (var entry in entries)
         {
-            if (string.IsNullOrWhiteSpace(entry.TargetPlanJson)) continue;
-
             try
             {
-                var plan = JsonSerializer.Deserialize<TriggerActionPlan>(entry.TargetPlanJson);
+                if (entry.ScheduledEvidence != null)
+                {
+                    using var evidence = JsonDocument.Parse(entry.ScheduledEvidence);
+                    if (evidence.RootElement.ValueKind == JsonValueKind.Object && evidence.RootElement.TryGetProperty("scheduledAt", out var at)
+                        && at.ValueKind == JsonValueKind.String && at.TryGetDateTimeOffset(out var scheduledAt))
+                        entry.Model.ScheduledAt = scheduledAt;
+                }
 
-                if (plan?.SpecificMachineIds is not [> 0]) continue;
+                if (string.IsNullOrWhiteSpace(entry.PlanJson)) continue;
+                var plan = JsonSerializer.Deserialize<TriggerActionPlan>(entry.PlanJson);
+                if (plan == null) continue;
+
+                if (entry.Model.TriggerType == ProjectTriggerTypes.DeploymentTarget)
+                {
+                    if (plan.SpecificMachineIds is not [> 0]) continue;
+                    entry.Model.MachineId = plan.SpecificMachineIds[0];
+                }
 
                 entry.Model.EnvironmentId = plan.EnvironmentId;
-                entry.Model.MachineId = plan.SpecificMachineIds[0];
                 entry.Model.BaselineDeploymentId = plan.BaselineDeploymentId;
             }
             catch (JsonException)

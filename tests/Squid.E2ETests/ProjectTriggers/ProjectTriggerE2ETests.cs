@@ -16,6 +16,7 @@ using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.ProjectTriggers;
+using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Helpers;
@@ -36,6 +37,33 @@ namespace Squid.E2ETests.ProjectTriggers;
 public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFixture<ProjectTriggerE2EFixture>
 {
     [Fact]
+    public async Task RenamingAReenabledScheduleBeforeItsFirstScanPreservesItsFirstDueTime()
+    {
+        var input = await SeedAsync();
+        var id = await CreateTriggerAsync(input);
+        await using var scope = fixture.LifetimeScope.BeginLifetimeScope(b => b.RegisterInstance<ICurrentUser>(new Actor(input.UserId)));
+        var service = scope.Resolve<IProjectTriggerManagementService>();
+        var db = scope.Resolve<SquidDbContext>();
+        await service.DisableAsync(new() { ProjectId = input.ProjectId, TriggerId = id, ExpectedRevision = 1 }, default);
+        await service.EnableAsync(new() { ProjectId = input.ProjectId, TriggerId = id, ExpectedRevision = 2 }, default);
+        var trigger = await service.DetailAsync(new() { ProjectId = input.ProjectId, TriggerId = id }, default);
+        var firstDue = DateTimeOffset.FromUnixTimeSeconds((trigger.LastModifiedDate.ToUnixTimeSeconds() / 60 + 1) * 60);
+        var state = db.Set<ProjectTriggerState>().AsNoTracking().Where(s => s.TriggerId == id && s.SourceKey == "schedule");
+        var initial = await state.SingleAsync();
+
+        await service.UpdateAsync(new()
+        {
+            ProjectId = input.ProjectId, TriggerId = id, ExpectedRevision = 3, Name = "Renamed",
+            TriggerType = trigger.TriggerType, ActionType = trigger.ActionType, Configuration = trigger.Configuration.Value
+        }, default);
+
+        var renamed = await state.SingleAsync();
+        renamed.Cursor.ShouldBe(initial.Cursor);
+        renamed.NextDueAt.ShouldBe(firstDue);
+        renamed.LastCheckedAt.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task ReplayedObservationAndDelivery_CreateOneReleaseAndDeployItOnceAsTheConfiguredUser()
     {
         var input = await SeedAsync();
@@ -49,6 +77,8 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
         created.Status.ShouldBe(ProjectTriggerRunStatuses.AwaitingDispatch, created.Reason);
         created.ExecutionUserId.ShouldBe(input.UserId);
         created.Revision.ShouldBe(1);
+        created.ScheduledAt.ShouldNotBeNull();
+        created.EnvironmentId.ShouldBe(input.EnvironmentId);
         fixture.Deliveries.Count.ShouldBe(initialDeliveries);
 
         await fixture.Run<IProjectTriggerWorker>(w => w.DispatchPendingAsync(10));
@@ -264,8 +294,13 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
                 SpaceId = 1, ProjectId = input.ProjectId, ChannelId = input.ChannelId, Version = version
             })).Release.Id);
 
-    private Task<int> ObserveAsync(int id) => fixture.Run<IProjectTriggerObserver, int>(o => o.ObserveAsync(id,
-        new TriggerObservation("fixture", "{}", DateTimeOffset.UtcNow)));
+    private async Task<int> ObserveAsync(int id)
+    {
+        var created = await fixture.Run<SquidDbContext, DateTimeOffset>(db => db.Set<ProjectTrigger>()
+            .Where(t => t.Id == id).Select(t => t.CreatedDate).SingleAsync());
+        var due = DateTimeOffset.FromUnixTimeSeconds((created.ToUnixTimeSeconds() / 60 + 1) * 60);
+        return await fixture.Run<IProjectTriggerObserver, int>(o => o.ObserveAsync(id, new TriggerObservation("schedule", "{}", due)));
+    }
 
     private Task<int> ExecuteAsync() => fixture.Run<IProjectTriggerWorker, int>(w => w.ExecutePendingAsync(10));
 
@@ -279,7 +314,11 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
             ActionType = targetConfiguration != null ? ProjectTriggerActions.AutoDeploy : ProjectTriggerActions.DeployNewRelease,
             Configuration = targetConfiguration != null
                 ? JsonSerializer.SerializeToElement(targetConfiguration)
-                : JsonSerializer.SerializeToElement(new { schemaVersion = 1, channelId = input.ChannelId, environmentId = input.EnvironmentId })
+                : JsonSerializer.SerializeToElement(new
+                {
+                    schemaVersion = 1, channelId = input.ChannelId, destinationEnvironmentId = input.EnvironmentId,
+                    timeZoneId = "UTC", schedule = new { type = "CronExpression", expression = "0 * * * * *" }
+                })
         };
         var response = await fixture.Run<IMediator, CreateProjectTriggerResponse>(
             m => m.SendAsync<CreateProjectTriggerCommand, CreateProjectTriggerResponse>(command),

@@ -156,6 +156,11 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
         if (!exists)
             throw new TriggerActionRejectedException("The frozen release or its Channel is unavailable in the trigger's Project and Space.");
 
+        if (definition.TriggerType == ProjectTriggerTypes.Scheduled && definition.ActionType == ProjectTriggerActions.DeployLatestReleaseToEnvironment
+            && !await _dataProvider.IsFirstPhaseEnvironmentAsync(definition.SpaceId, definition.ProjectId,
+                plan.ChannelId.Value, plan.EnvironmentId.Value, ct).ConfigureAwait(false))
+            throw new TriggerActionRejectedException("The destination is no longer in the first phase of the channel lifecycle.");
+
         if (definition.ActionType is not
             (ProjectTriggerActions.AutoDeploy or ProjectTriggerActions.DeployLatestRelease)) return null;
 

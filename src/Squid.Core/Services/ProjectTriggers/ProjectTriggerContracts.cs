@@ -23,7 +23,10 @@ public sealed record TriggerResourceScope(
     }
 }
 
-public sealed record TriggerObservation(string SourceKey, string EvidenceJson, DateTimeOffset ObservedAt);
+public sealed record TriggerObservation(string SourceKey, string EvidenceJson, DateTimeOffset ObservedAt)
+{
+    public DateTimeOffset? WindowStart { get; init; }
+}
 
 /// <summary>One stable source event resolves to an action or a skip reason visible to project viewers. Keep credentials and raw provider errors out of the reason and evidence.</summary>
 public sealed record TriggerOccurrence(
