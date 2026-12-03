@@ -278,7 +278,7 @@ public class KubernetesApiContextWrappedOnceTests
         {
             Directory.CreateDirectory(Path);
 
-            WriteExecutable("kubectl", $"#!/usr/bin/env bash\necho \"KUBECONFIG=$KUBECONFIG\" >> \"{LogPath}\"\nfor a in \"$@\"; do echo \"ARG=$a\" >> \"{LogPath}\"; done\nexit 0\n");
+            WriteExecutable("kubectl", $"#!/usr/bin/env bash\necho \"KUBECONFIG=$KUBECONFIG\" >> \"{LogPath}\"\nfor a in \"$@\"; do echo \"ARG=$a\" >> \"{LogPath}\"; done\nif [ \"$1 $2\" = \"config set-credentials\" ]; then printf '# %s\\n' \"$*\" >> \"$KUBECONFIG\"; fi\nexit 0\n");
 
             WriteExecutable("aws", "#!/usr/bin/env bash\nif [ \"$1\" = \"sts\" ] && [ \"$2\" = \"assume-role\" ]; then\n  if [ -n \"${AWS_SESSION_TOKEN:-}\" ]; then echo \"An error occurred (InvalidClientTokenId) when calling the AssumeRole operation: The security token included in the request is invalid.\" >&2; exit 254; fi\n  echo '{\"Credentials\":{\"AccessKeyId\":\"ASIAASSUMED\",\"SecretAccessKey\":\"assumed-secret\",\"SessionToken\":\"assumed-token\"}}'\n  exit 0\nfi\nexit 0\n");
         }

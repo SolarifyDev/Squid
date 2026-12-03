@@ -154,7 +154,7 @@ public class KubectlContextScriptBehaviourTests
               Namespace:   default
             """.Replace("\r\n", "\n"), customMessage: run.Diagnostics());
         (run.Stdout + run.Stderr).ShouldNotContain("very-secret-token");
-        run.Calls.ShouldContain("kubectl config set-credentials squid-user --token=very-secret-token");
+        run.Calls.ShouldContain("kubectl config set-credentials squid-user --token=__SQUID_SECRET_1__");
     }
 
     [Theory]
