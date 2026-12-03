@@ -90,15 +90,6 @@ public class ProjectTriggerController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("GET", "time-zones")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectTriggerTimeZonesResponse))]
-    public async Task<IActionResult> GetProjectTriggerTimeZonesAsync([FromQuery] GetProjectTriggerTimeZonesRequest request, CancellationToken cancellationToken)
-    {
-        var response = await _mediator.RequestAsync<GetProjectTriggerTimeZonesRequest, GetProjectTriggerTimeZonesResponse>(request, cancellationToken).ConfigureAwait(false);
-
-        return Ok(response);
-    }
-
     [CanonicalRoute("GET", "types")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectTriggerTypesResponse))]
     public async Task<IActionResult> GetProjectTriggerTypesAsync([FromQuery] GetProjectTriggerTypesRequest request, CancellationToken cancellationToken)

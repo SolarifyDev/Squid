@@ -17,8 +17,6 @@ public interface IProjectTriggerManagementService : IScopedDependency
 
     Task<IReadOnlyList<ProjectTriggerCapability>> TypesAsync(GetProjectTriggerTypesRequest request, CancellationToken ct);
 
-    Task<List<ProjectTriggerTimeZone>> TimeZonesAsync(GetProjectTriggerTimeZonesRequest request, CancellationToken ct);
-
     Task<ProjectTriggerPage<ProjectTriggerRunDto>> HistoryAsync(GetProjectTriggerHistoryRequest request, CancellationToken ct);
 
     Task<ProjectTriggerChangeDto> CreateAsync(CreateProjectTriggerCommand command, CancellationToken ct);
@@ -90,20 +88,6 @@ public sealed partial class ProjectTriggerManagementService : IProjectTriggerMan
         await ProjectAsync(request, Permission.ProjectView, ct).ConfigureAwait(false);
 
         return _registry.Capabilities;
-    }
-
-    public async Task<List<ProjectTriggerTimeZone>> TimeZonesAsync(GetProjectTriggerTimeZonesRequest request, CancellationToken ct)
-    {
-        await ProjectAsync(request, Permission.ProjectView, ct).ConfigureAwait(false);
-
-        return TimeZoneInfo.GetSystemTimeZones().OrderBy(zone => zone.BaseUtcOffset).ThenBy(zone => zone.Id, StringComparer.Ordinal)
-            .Select(zone =>
-            {
-                var sign = zone.BaseUtcOffset < TimeSpan.Zero ? "-" : "+";
-                var offset = zone.BaseUtcOffset.Duration();
-                var label = FormattableString.Invariant($"(UTC{sign}{offset.Hours:00}:{offset.Minutes:00}) {zone.Id}");
-                return new ProjectTriggerTimeZone(zone.Id, label, (int)zone.BaseUtcOffset.TotalMinutes);
-            }).ToList();
     }
 
     public async Task<ProjectTriggerPage<ProjectTriggerRunDto>> HistoryAsync(
