@@ -9,7 +9,7 @@ using Squid.Message.Models.Deployments.Process;
 
 namespace Squid.IntegrationTests.Services.Deployments.Process.Step;
 
-public class DeploymentStepServiceTests : TestBase
+public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServiceTests>
 {
     public DeploymentStepServiceTests()
         : base("DeploymentStepService", "squid_it_deployment_step_service")

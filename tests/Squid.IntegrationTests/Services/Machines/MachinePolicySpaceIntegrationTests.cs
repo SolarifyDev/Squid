@@ -13,7 +13,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// placed in the default space, the data provider's space queries, and the by-id read background jobs (health sweep, cleanup) use for
 /// machines of every space.
 /// </summary>
-public class MachinePolicySpaceIntegrationTests : TestBase
+public class MachinePolicySpaceIntegrationTests : IntegrationTestBase<MachinePolicySpaceIntegrationTests>
 {
     public MachinePolicySpaceIntegrationTests() : base("MachinePolicySpace", "squid_it_machine_policy_space")
     {

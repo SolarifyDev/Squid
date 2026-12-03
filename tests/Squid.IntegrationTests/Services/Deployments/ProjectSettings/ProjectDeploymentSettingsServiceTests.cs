@@ -14,7 +14,7 @@ namespace Squid.IntegrationTests.Services.Deployments.ProjectSettings;
 /// Postgres DB: a project with no settings reads back all-defaults (today's behaviour),
 /// and a saved configuration round-trips through the <c>deployment_settings_json</c> column.
 /// </summary>
-public class ProjectDeploymentSettingsServiceTests : TestBase
+public class ProjectDeploymentSettingsServiceTests : IntegrationTestBase<ProjectDeploymentSettingsServiceTests>
 {
     public ProjectDeploymentSettingsServiceTests() : base("ProjectDeploymentSettings", "squid_it_project_deploy_settings")
     {

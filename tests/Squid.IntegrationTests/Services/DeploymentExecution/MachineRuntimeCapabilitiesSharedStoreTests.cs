@@ -17,7 +17,7 @@ namespace Squid.IntegrationTests.Services.DeploymentExecution;
 /// learns of, and a pod never replaces a fresher entry with an older persisted one. Each "pod" is its own cache +
 /// refresher over the same database.
 /// </summary>
-public class MachineRuntimeCapabilitiesSharedStoreTests : TestBase
+public class MachineRuntimeCapabilitiesSharedStoreTests : IntegrationTestBase<MachineRuntimeCapabilitiesSharedStoreTests>
 {
     public MachineRuntimeCapabilitiesSharedStoreTests() : base("MachineRuntimeCapabilitiesSharedStore", "squid_it_caps_shared_store")
     {

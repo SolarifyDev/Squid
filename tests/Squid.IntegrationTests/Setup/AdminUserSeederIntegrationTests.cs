@@ -14,7 +14,7 @@ namespace Squid.IntegrationTests.Setup;
 /// re-created once it has been removed (re-creating would silently re-open the account with its
 /// bootstrap password).
 /// </summary>
-public class AdminUserSeederIntegrationTests : TestBase, IDisposable
+public class AdminUserSeederIntegrationTests : IntegrationTestBase<AdminUserSeederIntegrationTests>, IDisposable
 {
     private readonly string _dataDirectory = Path.Combine(Path.GetTempPath(), $"squid-admin-it-{Guid.NewGuid():N}");
 

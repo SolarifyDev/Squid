@@ -13,7 +13,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Environments;
 /// and pinned here with and without a role-scope frame, so a canonical list built beside it can never change what the legacy list sends.
 /// The one column added since, <c>is_protected</c>, is read because every environment response shows it.
 /// </summary>
-public class EnvironmentDataProviderListTests : TestBase
+public class EnvironmentDataProviderListTests : IntegrationTestBase<EnvironmentDataProviderListTests>
 {
     public EnvironmentDataProviderListTests() : base("EnvironmentDataProviderList", "squid_it_environment_list")
     {

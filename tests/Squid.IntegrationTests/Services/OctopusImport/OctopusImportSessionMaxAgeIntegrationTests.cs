@@ -14,7 +14,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// Integration tier (REAL Postgres) for the session maximum age: the over-age pass, the atomic confirmation admission and the clamped
 /// sliding expiry against real rows, and the real cleanup sweep securely deleting an over-age session's upload.
 /// </summary>
-public class OctopusImportSessionMaxAgeIntegrationTests : TestBase
+public class OctopusImportSessionMaxAgeIntegrationTests : IntegrationTestBase<OctopusImportSessionMaxAgeIntegrationTests>
 {
     private const int SpaceId = 7;
     private static readonly TimeSpan MaxAge = TimeSpan.FromHours(168);

@@ -6,7 +6,7 @@ using Squid.Core.Services.Teams;
 
 namespace Squid.IntegrationTests.Services.Account;
 
-public class AccountServiceRegistrationTests : TestBase
+public class AccountServiceRegistrationTests : IntegrationTestBase<AccountServiceRegistrationTests>
 {
     public AccountServiceRegistrationTests()
         : base("AccountRegistration", "squid_it_account_registration")

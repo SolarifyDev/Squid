@@ -19,7 +19,7 @@ namespace Squid.IntegrationTests.Services.Events;
 /// feed sends; and the canonical page built beside it from the same filters: paging, count, newest-first ordering, the space and
 /// document filters, the older-than cursor and role scope.
 /// </summary>
-public class EventServiceListTests : TestBase
+public class EventServiceListTests : IntegrationTestBase<EventServiceListTests>
 {
     public EventServiceListTests() : base("EventServiceList", "squid_it_event_list")
     {

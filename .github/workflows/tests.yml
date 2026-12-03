@@ -135,6 +135,16 @@ jobs:
           command -v sshd >/dev/null && command -v ssh-keygen >/dev/null || sudo apt-get install -y openssh-server openssh-client
           /usr/sbin/sshd -V 2>&1 | head -1 || true
 
+      - name: Raise Postgres max_connections (margin only; the suite bounds its own pools)
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_connections = 300"
+          docker restart ${{ job.services.postgres.id }}
+          for i in $(seq 1 30); do
+            docker exec ${{ job.services.postgres.id }} pg_isready -U postgres && break
+            sleep 2
+          done
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -tAc "SHOW max_connections"
+
       - name: Disable unreachable NuGet source
         run: dotnet nuget disable source SJ.Nuget --configfile "$NUGET_CONFIG"
 

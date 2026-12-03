@@ -21,7 +21,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// method call) must still run the check. A DI mis-wire that dropped <c>ICurrentUser</c>
 /// would be invisible in mock tests.</para>
 /// </summary>
-public class AssignRoleToTeamPrivescGuardIntegrationTests : TestBase
+public class AssignRoleToTeamPrivescGuardIntegrationTests : IntegrationTestBase<AssignRoleToTeamPrivescGuardIntegrationTests>
 {
     public AssignRoleToTeamPrivescGuardIntegrationTests()
         : base("AssignRoleToTeamPrivescGuard", "squid_it_assign_role_privesc_guard")

@@ -18,7 +18,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// by name, unique in a space, then id; the space's total) at the data provider; and the canonical list at the service, where a scoped caller's page is cut from
 /// the machines its role scope lets it see, as the legacy list does.
 /// </summary>
-public class MachineDataProviderListTests : TestBase
+public class MachineDataProviderListTests : IntegrationTestBase<MachineDataProviderListTests>
 {
     private const string LegacySql =
         """

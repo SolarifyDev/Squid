@@ -21,7 +21,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// retained Octopus export password: it must exist only while a session is active, every way a session
 /// can end must clear it, and every failure around it must leave the session explicit and recoverable.
 /// </summary>
-public class OctopusImportExportPasswordLifecycleIntegrationTests : TestBase
+public class OctopusImportExportPasswordLifecycleIntegrationTests : IntegrationTestBase<OctopusImportExportPasswordLifecycleIntegrationTests>
 {
     private const int SpaceId = 7;
     private const string ExportPassword = "fake-export-password-for-tests";

@@ -43,7 +43,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Checkpoints;
 /// <see cref="IHalibutClientFactory"/> override (Rule 12 medium-mock: real prod class, mocked
 /// external dep covered elsewhere).</para>
 /// </summary>
-public class HalibutResumeReattachTests : TestBase
+public class HalibutResumeReattachTests : IntegrationTestBase<HalibutResumeReattachTests>
 {
     public HalibutResumeReattachTests() : base("HalibutResumeReattach", "squid_it_reattach")
     {

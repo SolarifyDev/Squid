@@ -17,7 +17,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// backfill from already-succeeded sessions, idempotent upserts, stale-row filtering on load, the space-scoped advisory
 /// lock, and the new nullable release_notes column.
 /// </summary>
-public class OctopusImportSourceMapIntegrationTests : TestBase
+public class OctopusImportSourceMapIntegrationTests : IntegrationTestBase<OctopusImportSourceMapIntegrationTests>
 {
     private const int SpaceId = 7;
     private const string MigrationFile = "20261113_add_octopus_import_source_map.sql";

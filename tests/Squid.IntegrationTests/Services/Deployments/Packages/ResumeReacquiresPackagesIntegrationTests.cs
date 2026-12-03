@@ -24,7 +24,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Packages;
 /// Integration tier on the real Postgres schema, the real checkpoint service and the real built-in feed + FileSystem store: a checkpoint saying the acquisition batch
 /// completed is read back by the real resume phase, and the real step phase must acquire the package again, because acquired packages only live in a run's context.
 /// </summary>
-public class ResumeReacquiresPackagesIntegrationTests : TestBase, IDisposable
+public class ResumeReacquiresPackagesIntegrationTests : IntegrationTestBase<ResumeReacquiresPackagesIntegrationTests>, IDisposable
 {
     private const string ActionName = "Deploy";
     private const string PackageId = "Acme.Web";

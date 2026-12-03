@@ -24,7 +24,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// before the checks still loads and can be renamed.
 /// </summary>
 [Collection("EventsAudit")]
-public class IntegrationKubernetesApiTargetEdit : TestBase
+public class IntegrationKubernetesApiTargetEdit : IntegrationTestBase<IntegrationKubernetesApiTargetEdit>
 {
     private const int SpaceId = 880;
 

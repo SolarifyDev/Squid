@@ -6,7 +6,7 @@ using Squid.Message.Enums;
 
 namespace Squid.IntegrationTests.Services.Machines;
 
-public class MachineTimestampTests : TestBase
+public class MachineTimestampTests : IntegrationTestBase<MachineTimestampTests>
 {
     public MachineTimestampTests()
         : base("MachineTimestamp", "squid_it_machine_timestamp")

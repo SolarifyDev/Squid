@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Environments;
 /// and each change, but not a repeat, is recorded as one EnvironmentProtectionChanged event with the old and new value.
 /// </summary>
 [Collection("EventsAudit")]
-public class IntegrationEnvironmentProtection : TestBase
+public class IntegrationEnvironmentProtection : IntegrationTestBase<IntegrationEnvironmentProtection>
 {
     private const int SpaceId = 1;
 

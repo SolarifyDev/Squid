@@ -17,7 +17,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// register call (carrying an InternalUser-owned API key) actually pass the
 /// MachineCreate permission check.
 /// </summary>
-public class InternalUserSeederIntegrationTests : TestBase
+public class InternalUserSeederIntegrationTests : IntegrationTestBase<InternalUserSeederIntegrationTests>
 {
     public InternalUserSeederIntegrationTests()
         : base("InternalUserSeeder", "squid_it_internal_user_seeder")

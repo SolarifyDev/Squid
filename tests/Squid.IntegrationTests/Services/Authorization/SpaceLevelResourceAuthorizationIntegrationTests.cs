@@ -45,7 +45,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// hold every permission except AdministerSystem through one role: SpaceOne in space 1, SpaceTwo in space 2, BothSpaces in both; plus a
 /// system administrator, a caller holding the same role at system level, and the internal (job) caller.
 /// </summary>
-public class SpaceLevelResourceAuthorizationIntegrationTests : TestBase
+public class SpaceLevelResourceAuthorizationIntegrationTests : IntegrationTestBase<SpaceLevelResourceAuthorizationIntegrationTests>
 {
     public enum Caller { SpaceOne, SpaceTwo, BothSpaces, Administrator, Internal, SystemLevel }
 

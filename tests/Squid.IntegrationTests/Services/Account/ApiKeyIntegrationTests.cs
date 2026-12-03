@@ -22,7 +22,7 @@ namespace Squid.IntegrationTests.Services.Account;
 /// API keys against real Postgres: the hash-at-rest migration (including what replicas on the previous release still read and write),
 /// lookup by hash, expiry, last-used throttling, and bootstrap keys. Redis is replaced by an in-memory <see cref="ICacheManager"/> that records evictions.
 /// </summary>
-public class ApiKeyIntegrationTests : TestBase
+public class ApiKeyIntegrationTests : IntegrationTestBase<ApiKeyIntegrationTests>
 {
     private const string MigrationScript = "20261129_add_user_account_api_key_hash_and_expiry.sql";
     private const string DeriveTrigger = "tr_user_account_api_key_derive_hash";

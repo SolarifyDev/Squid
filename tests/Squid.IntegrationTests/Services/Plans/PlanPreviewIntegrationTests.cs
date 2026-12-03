@@ -45,7 +45,7 @@ namespace Squid.IntegrationTests.Services.Plans;
 /// create, an update, a delete and a deployment leave every row of every table exactly as it was and record no event and no idempotency key.
 /// The rich previews (a deployment's own checks, a variable set's scope references and protected environments) run on the same real services.
 /// </summary>
-public class PlanPreviewIntegrationTests : TestBase
+public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegrationTests>
 {
     private const int Allowed = 7300;
     private const int Unprivileged = 7301;

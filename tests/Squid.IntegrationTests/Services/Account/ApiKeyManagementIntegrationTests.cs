@@ -28,7 +28,7 @@ namespace Squid.IntegrationTests.Services.Account;
 /// (one joined query: filters, paging, counts, stable order), keys created for a service account, revocation through the shared path
 /// (cache eviction), and bootstrap keys staying out of reach. Redis is replaced by an in-memory <see cref="ICacheManager"/> that records evictions.
 /// </summary>
-public class ApiKeyManagementIntegrationTests : TestBase
+public class ApiKeyManagementIntegrationTests : IntegrationTestBase<ApiKeyManagementIntegrationTests>
 {
     private const string MigrationScript = "20261130_add_user_account_is_service.sql";
 

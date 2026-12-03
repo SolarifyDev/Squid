@@ -50,7 +50,7 @@ namespace Squid.IntegrationTests.Services.AiAgents;
 /// Every credential belongs to one user holding every permission of the space but system administration, so authorization passes alike for
 /// all of them and only the credential's kind differs; the policy itself is set with the internal user, outside any request.
 /// </summary>
-public class AgentRiskGateIntegrationTests : TestBase
+public class AgentRiskGateIntegrationTests : IntegrationTestBase<AgentRiskGateIntegrationTests>
 {
     private const int SpaceId = 1;
     private const int OtherSpaceId = 2;

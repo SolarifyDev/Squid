@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Checkpoints;
 /// must NOT wipe in-flight tickets), the ensure-row helper, the no-row fail-safe,
 /// and concurrent record under the per-task lock.
 /// </summary>
-public class InFlightScriptStoreTests : TestBase
+public class InFlightScriptStoreTests : IntegrationTestBase<InFlightScriptStoreTests>
 {
     public InFlightScriptStoreTests() : base("InFlightScriptStore", "squid_it_inflight_script")
     {

@@ -34,7 +34,7 @@ namespace Squid.IntegrationTests.Services.Plans;
 /// idempotency, dry run), the real plan service, token codec, state stamps, applied-token ledger and event service. The binder is a fixture that
 /// binds a body the way the API's binder does (references as typed placeholders); the API's own binder is driven over HTTP in the E2E tier.
 /// </summary>
-public class PlanApplyIntegrationTests : TestBase
+public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegrationTests>
 {
     private const int Allowed = 7310;
     private const int Other = 7311;

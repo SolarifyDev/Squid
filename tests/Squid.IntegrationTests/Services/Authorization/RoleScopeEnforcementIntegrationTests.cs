@@ -44,7 +44,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// Callers hold every permission except AdministerSystem, through one role whose scope differs:
 /// Unrestricted (none), Project (P1), Environment (S), Group (GA), Combined (P1 × S), plus the internal (job) caller.
 /// </summary>
-public class RoleScopeEnforcementIntegrationTests : TestBase
+public class RoleScopeEnforcementIntegrationTests : IntegrationTestBase<RoleScopeEnforcementIntegrationTests>
 {
     public enum Caller { Unrestricted, Project, Environment, Group, Combined, Internal, SpaceOneOnly }
 

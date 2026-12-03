@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// know). Both are counted over the whole package or feed and see only the request space's feed. Packages are space-level: no role scope
 /// narrows them.
 /// </summary>
-public class BuiltInPackageListIntegrationTests : TestBase
+public class BuiltInPackageListIntegrationTests : IntegrationTestBase<BuiltInPackageListIntegrationTests>
 {
     public BuiltInPackageListIntegrationTests() : base("BuiltInPackageList", "squid_it_builtin_package_list")
     {

@@ -29,7 +29,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// planning pipeline + confirmation orchestrator into a REAL isolated Postgres database, and — for the
 /// deploy test — executed through the REAL deployment executor and local process transport.
 /// </summary>
-public class OctopusImportFullFidelityIntegrationTests : TestBase
+public class OctopusImportFullFidelityIntegrationTests : IntegrationTestBase<OctopusImportFullFidelityIntegrationTests>
 {
     private const int SpaceId = 7;
     private const string ExportPassword = "sjfood-test-export";

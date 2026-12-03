@@ -49,7 +49,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// project variable set) and a machine. Callers hold every permission except AdministerSystem through one role: SpaceOne only in space 1,
 /// BothSpaces in spaces 1 and 2; plus a system administrator and the internal (job) caller. Every resource kind is driven by id, read and write.
 /// </summary>
-public class CrossSpaceAuthorizationIntegrationTests : TestBase
+public class CrossSpaceAuthorizationIntegrationTests : IntegrationTestBase<CrossSpaceAuthorizationIntegrationTests>
 {
     public enum Caller { SpaceOne, BothSpaces, Administrator, Internal }
 

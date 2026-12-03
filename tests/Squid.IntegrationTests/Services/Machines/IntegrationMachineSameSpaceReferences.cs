@@ -19,7 +19,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// reference keeps saving while the edit adds none. Registration by ids refuses only ids of another space: an id that matches nothing is
 /// stored as it always was. A Tentacle re-registering by environment names keeps a machine whose stored environments are already mixed.
 /// </summary>
-public class IntegrationMachineSameSpaceReferences : TestBase
+public class IntegrationMachineSameSpaceReferences : IntegrationTestBase<IntegrationMachineSameSpaceReferences>
 {
     private const int SpaceId = 1;
     private const int OtherSpaceId = 2;

@@ -14,7 +14,7 @@ namespace Squid.IntegrationTests.Services.Server;
 /// Real Postgres and real DI: what an agent reports it trusts travels through the recorder into the machine row's capabilities JSON, and the rotation status
 /// service reads it back from there (on any pod) to tell the operator which agents have confirmed the next certificate.
 /// </summary>
-public class IntegrationServerCertificateRotation : TestBase
+public class IntegrationServerCertificateRotation : IntegrationTestBase<IntegrationServerCertificateRotation>
 {
     private const string Old = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private const string Next = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";

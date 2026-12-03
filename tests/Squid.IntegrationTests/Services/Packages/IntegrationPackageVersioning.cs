@@ -13,7 +13,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// Integration tier on the real Postgres and the real migration: the counter the {counter} token takes numbers from (atomic, never duplicated, gaps allowed),
 /// the rule storage and its default, and the container wiring that lets the assigner find every token source.
 /// </summary>
-public class IntegrationPackageVersioning : TestBase
+public class IntegrationPackageVersioning : IntegrationTestBase<IntegrationPackageVersioning>
 {
     private const string Package = "Acme.Web";
 

@@ -26,7 +26,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// draft target runs the real KubernetesApi health check (kubectl against a port nothing listens on) and records nothing,
 /// a saved target records its result like the manual health check, and accounts are tested or explained.
 /// </summary>
-public class IntegrationTestConnection : TestBase
+public class IntegrationTestConnection : IntegrationTestBase<IntegrationTestConnection>
 {
     private const int SpaceId = 890;
     private const string Unreachable = "https://127.0.0.1:1";

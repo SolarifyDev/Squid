@@ -20,7 +20,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// (DoNotDelete, within-grace, unknown go-bad instant, healthy) is kept. Also pins
 /// the <c>UnavailableSince</c> column round-trip.
 /// </summary>
-public class MachineCleanupServiceTests : TestBase
+public class MachineCleanupServiceTests : IntegrationTestBase<MachineCleanupServiceTests>
 {
     private static readonly JsonSerializerOptions PolicyJson = new()
     {

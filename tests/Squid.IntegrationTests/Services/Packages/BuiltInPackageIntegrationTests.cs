@@ -33,7 +33,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// FileSystem package store in a temp folder, the real version assigner and counter, and the real container wiring. All the tests share one class so the
 /// temp-file leak check cannot be disturbed by another test pushing at the same time.
 /// </summary>
-public class BuiltInPackageIntegrationTests : TestBase, IDisposable
+public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackageIntegrationTests>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-it-builtin-{Guid.NewGuid():N}");
 

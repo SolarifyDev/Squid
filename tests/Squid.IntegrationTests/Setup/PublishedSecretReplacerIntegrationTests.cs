@@ -11,7 +11,7 @@ namespace Squid.IntegrationTests.Setup;
 /// The per-install replacement of a published secret against real Postgres: stored once, shared by every replica that races to create it,
 /// stable across restarts, never created for an install that has a secret of its own.
 /// </summary>
-public class PublishedSecretReplacerIntegrationTests : TestBase
+public class PublishedSecretReplacerIntegrationTests : IntegrationTestBase<PublishedSecretReplacerIntegrationTests>
 {
     private const string SettingPath = KnownPublishedSecrets.JwtSymmetricKeyPath;
     private const string MigrationScript = "20261203_add_server_secret.sql";

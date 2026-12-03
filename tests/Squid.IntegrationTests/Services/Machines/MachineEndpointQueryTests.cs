@@ -6,7 +6,7 @@ using Squid.Message.Enums;
 
 namespace Squid.IntegrationTests.Services.Machines;
 
-public class MachineEndpointQueryTests : TestBase
+public class MachineEndpointQueryTests : IntegrationTestBase<MachineEndpointQueryTests>
 {
     public MachineEndpointQueryTests()
         : base("MachineEndpointQuery", "squid_it_machine_endpoint_query")

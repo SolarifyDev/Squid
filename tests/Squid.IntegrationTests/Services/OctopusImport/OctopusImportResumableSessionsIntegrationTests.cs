@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// Integration tier (REAL Postgres) for the list of import sessions a reloaded page can continue: owner and space scoping, which states
 /// are listed, newest first and capped, read-only, and never reading the large source-data and plan columns; nor does the polled status of one session.
 /// </summary>
-public class OctopusImportResumableSessionsIntegrationTests : TestBase
+public class OctopusImportResumableSessionsIntegrationTests : IntegrationTestBase<OctopusImportResumableSessionsIntegrationTests>
 {
     private const int SpaceId = 7;
     private const int OtherUserId = 99;

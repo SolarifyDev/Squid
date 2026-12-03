@@ -5,7 +5,7 @@ using Squid.Message.Requests.Deployments.Release;
 
 namespace Squid.IntegrationTests.Deployments.Releases;
 
-public class IntegrationReleaseProgression : TestBase
+public class IntegrationReleaseProgression : IntegrationTestBase<IntegrationReleaseProgression>
 {
     public IntegrationReleaseProgression()
         : base("ReleaseProgression", "squid_it_release_progression")

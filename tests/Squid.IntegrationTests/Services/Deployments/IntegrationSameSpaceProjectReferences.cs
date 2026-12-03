@@ -18,7 +18,7 @@ namespace Squid.IntegrationTests.Services.Deployments;
 /// channel of space 1 only the project and lifecycle of space 1. A reference to another space or to nothing is refused naming only the kind
 /// and the bad ids, and nothing is written; a record already stored with a bad reference keeps saving while the write adds none.
 /// </summary>
-public class IntegrationSameSpaceProjectReferences : TestBase
+public class IntegrationSameSpaceProjectReferences : IntegrationTestBase<IntegrationSameSpaceProjectReferences>
 {
     private const int SpaceId = 1;
     private const int OtherSpaceId = 2;

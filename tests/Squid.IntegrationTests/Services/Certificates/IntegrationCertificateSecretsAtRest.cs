@@ -17,7 +17,7 @@ namespace Squid.IntegrationTests.Services.Certificates;
 /// read+decrypt then unrelated same-scope SaveChanges does NOT flush plaintext back; and an
 /// update that touches only metadata re-encrypts the preserved secrets.
 /// </summary>
-public class IntegrationCertificateSecretsAtRest : TestBase
+public class IntegrationCertificateSecretsAtRest : IntegrationTestBase<IntegrationCertificateSecretsAtRest>
 {
     private const string Password = "pfx-pass-3b7e-VALUE";
     private const string CertData = "BASE64-CERT-BLOB-with-private-key-9f21-VALUE";

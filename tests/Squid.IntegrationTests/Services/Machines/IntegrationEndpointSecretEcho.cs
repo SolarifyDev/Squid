@@ -19,7 +19,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// decrypting), a new value replaces it. For OpenClaw tokens, the SSH proxy password and the Kubernetes API proxy password.
 /// </summary>
 [Collection("EventsAudit")]
-public class IntegrationEndpointSecretEcho : TestBase
+public class IntegrationEndpointSecretEcho : IntegrationTestBase<IntegrationEndpointSecretEcho>
 {
     private const int SpaceId = 881;
     private const string Masked = EndpointSecretFields.MaskedValue;
