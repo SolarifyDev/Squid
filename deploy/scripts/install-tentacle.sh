@@ -234,6 +234,31 @@ download_ok() {
          "$1" -o "$ARCHIVE_PATH"
 }
 
+# Verify the downloaded tarball against the published <archive>.sha256 companion - the same policy as the
+# in-UI tarball upgrade and the root upgrade helper: a published, well-formed checksum MUST match (mismatch
+# aborts before anything is extracted or installed); a missing or malformed one is accepted with a warning,
+# so an install from a mirror or release that publishes none keeps working exactly as before.
+verify_archive_checksum() {
+    local url="$1" expected actual
+    expected=$(curl -fsSL --connect-timeout 15 --max-time 10 "$url.sha256" 2>/dev/null | awk '{print $1}' | tr -d '[:space:]' || true)
+    case "$expected" in *[!0-9a-fA-F]*) expected='' ;; esac
+    [ "${#expected}" -eq 64 ] || expected=''
+
+    if [ -z "$expected" ]; then
+        echo "Warning: no valid $url.sha256 published; accepting the download unverified." >&2
+        return 0
+    fi
+
+    actual=$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')
+
+    if [ "$(printf '%s' "$actual" | tr 'A-F' 'a-f')" != "$(printf '%s' "$expected" | tr 'A-F' 'a-f')" ]; then
+        echo "Error: SHA256 mismatch for $url (expected $expected, got $actual). Nothing was installed." >&2
+        exit 7
+    fi
+
+    echo "SHA256 verified."
+}
+
 if [ "$PKG_INSTALL_DONE" != "1" ]; then
     if [ "$VERSION" = "latest" ]; then
         URL="${DOWNLOAD_BASE}/latest/download/${BINARY_NAME}-${RID}.tar.gz"
@@ -249,6 +274,8 @@ if [ "$PKG_INSTALL_DONE" != "1" ]; then
             echo "  4. For air-gapped installs, set DOWNLOAD_BASE to a private mirror"
             exit 1
         fi
+
+        verify_archive_checksum "$URL"
     else
         # Try both tag formats: plain version (e.g. 1.2.7) and v-prefixed (e.g. v1.2.7).
         URL_PLAIN="${DOWNLOAD_BASE}/download/${VERSION}/${BINARY_NAME}-${VERSION}-${RID}.tar.gz"
@@ -268,6 +295,10 @@ if [ "$PKG_INSTALL_DONE" != "1" ]; then
                 echo "  Releases list: ${DOWNLOAD_BASE}"
                 exit 1
             fi
+
+            verify_archive_checksum "$URL_V_PREFIXED"
+        else
+            verify_archive_checksum "$URL_PLAIN"
         fi
     fi
 

@@ -153,7 +153,21 @@ jobs:
           sleep 2
 
       - name: Run install-tentacle.sh
-        run: docker exec -e SQUID_SERVER_URL=http://172.17.0.1:18099 squid-test-${{ matrix.distro }} bash /root/install-tentacle.sh
+        run: |
+          set -o pipefail
+          docker exec -e SQUID_SERVER_URL=http://172.17.0.1:18099 squid-test-${{ matrix.distro }} bash /root/install-tentacle.sh 2>&1 | tee /tmp/install-output.log
+
+      # The tarball fallback must verify the published .sha256 (real GitHub release, real distro curl/sha256sum): a matching
+      # checksum prints "SHA256 verified", a release that publishes none prints the warning, and a mismatch would have failed
+      # the step above with exit 7. Legs that installed through the apt/dnf repo never download the tarball and are not asserted.
+      - name: Verify tarball checksum was checked
+        run: |
+          if grep -q "^Downloading from " /tmp/install-output.log; then
+            grep -Eq "SHA256 verified|accepting the download unverified" /tmp/install-output.log \
+              || { echo "::error::installer downloaded the tarball but neither verified a checksum nor warned about its absence"; exit 1; }
+          else
+            echo "::notice::this leg installed through the package repo; the tarball checksum path was not exercised"
+          fi
 
       - name: Verify installer side effects
         run: |
