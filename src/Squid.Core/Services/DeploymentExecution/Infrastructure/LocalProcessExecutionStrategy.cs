@@ -13,12 +13,15 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
     private readonly ICalamariPayloadBuilder _payloadBuilder;
     private readonly ILocalProcessRunner _processRunner;
     private readonly IScriptContextPreparer? _contextPreparer;
+    private readonly ISensitiveVariableFormatResolver _formatResolver;
 
     public LocalProcessExecutionStrategy(
         ICalamariPayloadBuilder payloadBuilder,
         ILocalProcessRunner processRunner,
-        IScriptContextPreparer? contextPreparer = null)
+        IScriptContextPreparer? contextPreparer = null,
+        ISensitiveVariableFormatResolver? formatResolver = null)
     {
+        _formatResolver = formatResolver ?? new SensitiveVariableFormatResolver();
         _payloadBuilder = payloadBuilder;
         _processRunner = processRunner;
         _contextPreparer = contextPreparer;
@@ -53,6 +56,9 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
 
         var request = plan.Request;
         var syntax = request.Syntax;
+
+        // Calamari runs on THIS server, the same build as the encryptor — always reads V2.
+        request.SensitiveFormat = _formatResolver.ForServerLocal();
 
         var payload = _payloadBuilder.Build(request, syntax);
 

@@ -1,14 +1,19 @@
 using System.Text;
 using System.Text.Json;
 using Squid.Core.Services.Common;
+using Squid.Message.Hardening;
 using Squid.Message.Models.Deployments.Variable;
 
 namespace Squid.Core.Services.DeploymentExecution.Script;
 
 public static class ScriptExecutionHelper
 {
-    public static (byte[] VariableJson, byte[] SensitiveVariableJson, string Password) CreateVariableFileContents(
-        List<VariableDto> variables)
+    /// <summary>Receiver-unaware form: the envelope follows the enforcement mode alone (V1 unless Strict).</summary>
+    public static (byte[] VariableJson, byte[] SensitiveVariableJson, string Password) CreateVariableFileContents(List<VariableDto> variables)
+        => CreateVariableFileContents(variables, null);
+
+    /// <summary>Receiver-aware form: <paramref name="format"/> is the decision from <see cref="SensitiveVariableFormatPolicy"/>; null defers to the enforcement mode.</summary>
+    public static (byte[] VariableJson, byte[] SensitiveVariableJson, string Password) CreateVariableFileContents(List<VariableDto> variables, SensitiveVariableFormat? format)
     {
         if (variables == null || variables.Count == 0)
         {
@@ -43,7 +48,7 @@ public static class ScriptExecutionHelper
 
             var sensitiveJson = JsonSerializer.Serialize(sensitiveVariables);
             var encryption = new SquidVariableEncryption(password);
-            sensitiveBytes = encryption.Encrypt(sensitiveJson);
+            sensitiveBytes = format.HasValue ? encryption.Encrypt(sensitiveJson, format.Value) : encryption.Encrypt(sensitiveJson);
         }
         else
         {
