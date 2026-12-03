@@ -13,6 +13,8 @@
 #   unattended   SQUID_ADMIN_PASSWORD with ; = " ' space -> built-in DB, no wizard, sign in
 #   external     SQUID_DB + SQUID_ADMIN_USER/PASSWORD    -> sign in, built-in DB never started
 #   generated    SQUID_DB only                           -> /data/initial-admin-password works
+#   isolation    scripts run by the server's own runner -> start as squid-runner, cannot read /proc/1/environ or /app/appsettings.json,
+#                                                          still run kubectl/helm/aws/pwsh/dotnet-script/squid-calamari, write their work dir
 #   installer    install-squid.sh via `bash -s` (= curl | bash), with and without parameters
 set -euo pipefail
 
@@ -233,6 +235,42 @@ scenario_external() {
     log "external + generated: OK"
 }
 
+scenario_isolation() {
+    log "isolation: scripts that run on the server start as squid-runner and cannot read the server's secrets"
+    local name="$RUN_ID-isolation" out
+    run_squid "$name" "$name-data" -e SQUID_ADMIN_PASSWORD=Isolation-Pass-1 -e Security__VariableEncryption__MasterKey=planted-secret-for-e2e -e E2E_OPERATOR_VAR=op-value
+    wait_for_status "$name" false
+
+    grep -q 'Script isolation is on' <<< "$(docker logs "$name" 2>&1)" || fail "isolation: the server did not switch scripts to squid-runner (see its 'Script isolation' log line)"
+    [[ "$(docker exec "$name" id -un)" == "root" ]] || fail "isolation: the server itself no longer runs as it did"
+    [[ "$(docker exec "$name" stat -c %a /app/appsettings.json)" == "600" ]] || fail "isolation: /app/appsettings.json is not owner-only"
+
+    log "isolation: the account, as an operator would see it"
+    [[ "$(docker exec "$name" runuser -u squid-runner -- id -un 2>&1)" == "squid-runner" ]] || fail "isolation: cannot start a process as squid-runner (runuser missing, or the account is broken); the denials below would prove nothing"
+    docker exec "$name" cat /proc/1/environ >/dev/null 2>&1 || fail "isolation: root cannot read /proc/1/environ, so the denial for squid-runner would prove nothing"
+    docker exec "$name" cat /app/appsettings.json >/dev/null 2>&1 || fail "isolation: root cannot read /app/appsettings.json, so the denial for squid-runner would prove nothing"
+    local denied
+    denied="$(docker exec "$name" runuser -u squid-runner -- cat /proc/1/environ 2>&1 || true)"
+    [[ "$denied" == *"Permission denied"* ]] || fail "isolation: squid-runner was not refused /proc/1/environ: $denied"
+    denied="$(docker exec "$name" runuser -u squid-runner -- cat /app/appsettings.json 2>&1 || true)"
+    [[ "$denied" == *"Permission denied"* ]] || fail "isolation: squid-runner was not refused /app/appsettings.json: $denied"
+
+    log "isolation: through the server's own LocalProcessRunner"
+    docker cp "$REPO_ROOT/deploy/docker/squid/runner-isolation-check.csx" "$name:/tmp/runner-isolation-check.csx"
+    local status=0
+    out="$(docker exec "$name" dotnet-script /tmp/runner-isolation-check.csx 2>&1)" || status=$?
+    echo "$out" | sed 's/^/    csx: /'
+    [[ "$status" == "0" ]] || fail "isolation: the check could not run (dotnet-script exit $status); its output is printed above"
+
+    local expected
+    for expected in user=squid-runner home=/home/squid-runner groups-include-root=no umask=0022 proc1-environ=denied appsettings=denied own-env-secret=hidden operator-var=op-value workdir=writable mktemp=ok home-write=ok \
+        kubectl-kubeconfig=ok kubectl=ok helm=ok aws=ok pwsh=ok dotnet-script=ok squid-calamari=ok calamari-run-script=ok exit=0; do
+        grep -qx "RESULT $expected" <<< "$out" || fail "isolation: expected 'RESULT $expected'. Output: $out"
+    done
+
+    log "isolation: OK"
+}
+
 # Same as `curl -fsSL .../install-squid.sh | bash -s -- <args>`: script on stdin, $0 = bash.
 run_installer() {
     bash -s -- --image "$IMAGE" "$@" < "$REPO_ROOT/deploy/scripts/install-squid.sh"
@@ -272,6 +310,7 @@ scenario_wizard
 scenario_wizard_external
 scenario_unattended
 scenario_external
+scenario_isolation
 scenario_installer
 
 log "all scenarios passed"
