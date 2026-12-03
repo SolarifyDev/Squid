@@ -7,6 +7,7 @@ using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Machines.Upgrade;
+using Squid.Core.Services.Machines.Upgrade.Methods;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums;
@@ -236,6 +237,30 @@ public sealed class LinuxTentacleUpgradeStrategyTests : IDisposable
     }
 
     /// <summary>The root-run refresh persists the server's mirror for the root-owned tarball download: rendered only when it is not the default.</summary>
+    /// <summary>
+    /// Every way the script is rendered (default order, each method alone, no methods, with and without an operator mirror) must substitute
+    /// EVERY placeholder, DOWNLOAD_BASE_URL_OVERRIDE included: a surviving {{TOKEN}} reaches the agent literally (bash: bad substitution, or a
+    /// silently empty value).
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("https://mirror.acme.internal/squid/")]
+    public void BuildScript_EveryRenderPath_SubstitutesEveryPlaceholder(string mirror)
+    {
+        SystemEnvironment.SetEnvironmentVariable(LinuxTentacleUpgradeStrategy.DownloadBaseUrlEnvVar, mirror.Length == 0 ? null : mirror);
+
+        var renders = new List<string> { LinuxTentacleUpgradeStrategy.BuildScript("1.4.2"), LinuxTentacleUpgradeStrategy.BuildScript("1.4.2", Array.Empty<ILinuxUpgradeMethod>()) };
+
+        foreach (var method in new ILinuxUpgradeMethod[] { new AptUpgradeMethod(), new YumUpgradeMethod(), new TarballUpgradeMethod() })
+            renders.Add(LinuxTentacleUpgradeStrategy.BuildScript("1.4.2", new[] { method }));
+
+        foreach (var script in renders)
+        {
+            System.Text.RegularExpressions.Regex.IsMatch(script, @"\{\{[A-Z0-9_]+\}\}").ShouldBeFalse("a placeholder survived rendering");
+            script.ShouldContain(mirror.Length == 0 ? "\nDOWNLOAD_BASE_URL_OVERRIDE=\"\"\n" : "\nDOWNLOAD_BASE_URL_OVERRIDE=\"https://mirror.acme.internal/squid\"\n");
+        }
+    }
+
     [Fact]
     public void BuildScript_RendersNoMirrorOverride_ByDefault()
     {

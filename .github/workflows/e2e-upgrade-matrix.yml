@@ -133,8 +133,11 @@ jobs:
             # CONFLICTS with the curl package ("conflicting requests", dnf exits non-zero)
             # even though it already provides /usr/bin/curl. Allowing the swap keeps the
             # step working on both those images and on Fedora, which ships full curl.
+            # util-linux provides setpriv, which the helper layout's upgrade scope needs to drop the supplementary groups. The
+            # minimal Fedora image ships only util-linux-core (no setpriv): the installer then keeps the LEGACY layout (which still
+            # upgrades) and this job's helper-layout assertions would not apply. A real host without setpriv takes the same path.
             docker exec squid-test-${{ matrix.distro }} bash -c \
-              'dnf install -y -q --allowerasing curl sudo gnupg2 ca-certificates procps-ng which'
+              'dnf install -y -q --allowerasing curl sudo gnupg2 ca-certificates procps-ng which util-linux'
           fi
 
       # Staged under /root, NOT /tmp: systemd 256+ (Fedora 41) activates tmp.mount, so /tmp
