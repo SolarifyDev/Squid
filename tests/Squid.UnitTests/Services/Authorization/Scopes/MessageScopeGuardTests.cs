@@ -75,6 +75,7 @@ public class MessageScopeGuardTests
         "GetProjectSummariesRequest",
         "GetProjectsRequest",
         "GetRecipeRecommendationsRequest",
+        "GetServerCertificateRotationRequest",
         "GetSpaceManagersRequest",
         "GetSpaceRequest",
         "GetSpacesRequest",

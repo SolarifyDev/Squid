@@ -43,7 +43,7 @@ public class TentacleAppTests : TimedTestBase
             CertificateManagerFactory = _ => certManager,
             BuiltInFlavorsProvider = () => [flavor],
             FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
-            HalibutHostFactory = (_, _, _, _) => halibutHost,
+            HalibutHostFactory = (_, _, _, _, _) => halibutHost,
             HealthCheckServerFactory = (_, _, _) => healthServer
         });
 
@@ -89,7 +89,7 @@ public class TentacleAppTests : TimedTestBase
                 CertificateManagerFactory = _ => new FakeCertificateManager(cert, "sub-disk"),
                 BuiltInFlavorsProvider = () => [flavor],
                 FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
-                HalibutHostFactory = (_, _, _, _) => new FakeHalibutHost(),
+                HalibutHostFactory = (_, _, _, _, _) => new FakeHalibutHost(),
                 HealthCheckServerFactory = (_, _, _) => new FakeHealthServer()
             });
 
@@ -129,7 +129,7 @@ public class TentacleAppTests : TimedTestBase
             CertificateManagerFactory = _ => certManager,
             BuiltInFlavorsProvider = () => [flavor],
             FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
-            HalibutHostFactory = (_, _, _, _) => halibutHost,
+            HalibutHostFactory = (_, _, _, _, _) => halibutHost,
             HealthCheckServerFactory = (_, _, _) => healthServer
         });
 
@@ -166,7 +166,7 @@ public class TentacleAppTests : TimedTestBase
             CertificateManagerFactory = _ => certManager,
             BuiltInFlavorsProvider = () => [flavor],
             FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
-            HalibutHostFactory = (_, _, _, _) => halibutHost,
+            HalibutHostFactory = (_, _, _, _, _) => halibutHost,
             HealthCheckServerFactory = (_, _, _) => healthServer
         });
 
@@ -199,7 +199,7 @@ public class TentacleAppTests : TimedTestBase
             CertificateManagerFactory = _ => certManager,
             BuiltInFlavorsProvider = () => [flavor],
             FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
-            HalibutHostFactory = (_, _, _, _) => halibutHost,
+            HalibutHostFactory = (_, _, _, _, _) => halibutHost,
             HealthCheckServerFactory = (_, _, _) => healthServer
         });
 
@@ -242,7 +242,7 @@ public class TentacleAppTests : TimedTestBase
             CertificateManagerFactory = _ => certManager,
             BuiltInFlavorsProvider = () => [flavor],
             FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
-            HalibutHostFactory = (_, _, _, _) => halibutHost,
+            HalibutHostFactory = (_, _, _, _, _) => halibutHost,
             HealthCheckServerFactory = (_, _, _) => healthServer
         });
 
@@ -278,7 +278,7 @@ public class TentacleAppTests : TimedTestBase
             CertificateManagerFactory = _ => certManager,
             BuiltInFlavorsProvider = () => [flavor],
             FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
-            HalibutHostFactory = (_, _, _, _) => halibutHost,
+            HalibutHostFactory = (_, _, _, _, _) => halibutHost,
             HealthCheckServerFactory = (port, _, readiness) =>
             {
                 capturedReadiness = readiness;
@@ -320,7 +320,7 @@ public class TentacleAppTests : TimedTestBase
             CertificateManagerFactory = _ => certManager,
             BuiltInFlavorsProvider = () => [flavor],
             FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
-            HalibutHostFactory = (_, _, _, _) => halibutHost,
+            HalibutHostFactory = (_, _, _, _, _) => halibutHost,
             HealthCheckServerFactory = (_, _, _) => healthServer
         });
 
@@ -379,7 +379,7 @@ public class TentacleAppTests : TimedTestBase
             CertificateManagerFactory = _ => new FakeCertificateManager(cert, "sub-v2"),
             BuiltInFlavorsProvider = () => [flavor],
             FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
-            HalibutHostFactory = (_, script, _, caps) => { handedToHost = script; capabilitiesHandedToHost = caps; return halibutHost; },
+            HalibutHostFactory = (_, script, _, caps, _) => { handedToHost = script; capabilitiesHandedToHost = caps; return halibutHost; },
             HealthCheckServerFactory = (_, _, _) => new FakeHealthServer()
         });
 
@@ -392,6 +392,44 @@ public class TentacleAppTests : TimedTestBase
 
         (handedToHost is Squid.Message.Contracts.Tentacle.V2.IScriptServiceV2).ShouldBe(backendServesV2);
         capabilitiesHandedToHost.GetCapabilities(new CapabilitiesRequest()).SupportedServices.Contains(ScriptServiceCapabilities.V2).ShouldBe(backendServesV2, "the capability the server gates on must match what the host registers");
+    }
+
+    [Fact]
+    public async Task RunAsync_HandsHostTheTrustSetPersistedUnderCertsPath()
+    {
+        using var cert = CreateCertificate();
+        var certsPath = Path.Combine(Path.GetTempPath(), $"squid-app-trust-{Guid.NewGuid():N}");
+        var learned = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+        new Squid.Tentacle.Certificate.ServerTrustStore(certsPath).Save(new[] { learned });
+        Squid.Tentacle.Certificate.ServerTrustSet handedToHost = null;
+        var halibutHost = new FakeHalibutHost();
+        var flavor = new FakeFlavor("KubernetesAgent", new FakeRegistrar(), new FakeScriptBackend(), [], []);
+
+        var app = new TentacleApp(new TentacleAppDependencies
+        {
+            CertificateManagerFactory = _ => new FakeCertificateManager(cert, "sub-trust"),
+            BuiltInFlavorsProvider = () => [flavor],
+            FlavorResolverFactory = flavors => new TentacleFlavorResolver(flavors),
+            HalibutHostFactory = (_, _, _, _, trust) => { handedToHost = trust; return halibutHost; },
+            HealthCheckServerFactory = (_, _, _) => new FakeHealthServer()
+        });
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestCancellationToken);
+        var runTask = app.RunAsync(new TentacleSettings { Flavor = "KubernetesAgent", ServerCommsUrl = "https://localhost:10943", CertsPath = certsPath }, CreateEmptyConfiguration(), cts.Token);
+
+        await WaitUntilAsync(() => halibutHost.StartCalls == 1, TestCancellationToken);
+        cts.Cancel();
+        await runTask;
+
+        try
+        {
+            handedToHost.ShouldNotBeNull();
+            handedToHost.Announced.ShouldBe(new[] { learned }, "the host must trust what the server announced before the restart");
+        }
+        finally
+        {
+            try { Directory.Delete(certsPath, true); } catch { }
+        }
     }
 
     private static IConfiguration CreateEmptyConfiguration()

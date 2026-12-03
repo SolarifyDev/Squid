@@ -239,6 +239,18 @@ public class TentacleRegistrationClient
     private static HttpStatusCode MapCodeToHttpStatus(int code)
         => Enum.IsDefined(typeof(HttpStatusCode), code) ? (HttpStatusCode)code : HttpStatusCode.InternalServerError;
 
+    // A pinned agent also trusts the certificates its server announced it will switch to (persisted next to the agent's certificate),
+    // so a restart right after the server promotes its new certificate can still register. An UNPINNED agent (no ServerCertificate) is
+    // left exactly as it was: adding a pin there would turn "accept + warn" into "reject".
+    internal IReadOnlyCollection<string> ResolveTrustedServerThumbprints()
+    {
+        var configured = ServerCertificateValidator.ParseThumbprints(_settings.ServerCertificate);
+
+        if (configured.Count == 0) return configured;
+
+        return configured.Concat(new ServerTrustStore(_settings.CertsPath).Load()).ToList();
+    }
+
     private HttpMessageHandler BuildHandler()
     {
         if (_options.HttpMessageHandlerFactory != null)
@@ -246,7 +258,7 @@ public class TentacleRegistrationClient
 
         var handler = new HttpClientHandler
         {
-            ServerCertificateCustomValidationCallback = ServerCertificateValidator.Create(_settings.ServerCertificate)
+            ServerCertificateCustomValidationCallback = ServerCertificateValidator.Create(ResolveTrustedServerThumbprints())
         };
 
         var proxy = Squid.Tentacle.Halibut.ProxyConfigurationBuilder.BuildHttpClientProxy(_settings.Proxy);

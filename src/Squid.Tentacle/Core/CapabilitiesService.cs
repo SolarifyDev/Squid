@@ -1,5 +1,6 @@
 using System.IO;
 using Squid.Message.Contracts.Tentacle;
+using Squid.Tentacle.Certificate;
 
 namespace Squid.Tentacle.Core;
 
@@ -63,6 +64,7 @@ public class CapabilitiesService : ICapabilitiesService
     public static int MaxUpgradeLogBytesValue => MaxUpgradeLogBytes;
 
     private readonly bool _advertiseScriptServiceV2;
+    private readonly ServerTrustSet _serverTrust;
     private readonly Dictionary<string, string> _metadata;
     private readonly Squid.Tentacle.Platform.IUpgradeStatusStorage _upgradeStorage;
 
@@ -83,15 +85,20 @@ public class CapabilitiesService : ICapabilitiesService
     ///     <item><see cref="Squid.Tentacle.Platform.NullUpgradeStatusStorage"/> (fallback)</item>
     ///   </list>
     /// </summary>
-    public CapabilitiesService(Dictionary<string, string> metadata, bool advertiseScriptServiceV2)
-        : this(metadata, Squid.Tentacle.Platform.UpgradeStatusStorageFactory.Resolve(), advertiseScriptServiceV2)
+    public CapabilitiesService(Dictionary<string, string> metadata, bool advertiseScriptServiceV2, ServerTrustSet serverTrust = null)
+        : this(metadata, Squid.Tentacle.Platform.UpgradeStatusStorageFactory.Resolve(), advertiseScriptServiceV2, serverTrust)
     {
     }
 
+    /// <param name="serverTrust">
+    /// When given, this agent hosts the server-certificate service: it advertises it and reports every server thumbprint it
+    /// trusts, which is how the server learns whether the agent has taken in the certificate the server is rotating to.
+    /// </param>
     public CapabilitiesService(Dictionary<string, string> metadata,
-        Squid.Tentacle.Platform.IUpgradeStatusStorage upgradeStorage, bool advertiseScriptServiceV2 = false)
+        Squid.Tentacle.Platform.IUpgradeStatusStorage upgradeStorage, bool advertiseScriptServiceV2 = false, ServerTrustSet serverTrust = null)
     {
         _advertiseScriptServiceV2 = advertiseScriptServiceV2;
+        _serverTrust = serverTrust;
         _metadata = MergeWithRuntimeCapabilities(metadata);
         _upgradeStorage = upgradeStorage ?? new Squid.Tentacle.Platform.NullUpgradeStatusStorage();
     }
@@ -114,6 +121,9 @@ public class CapabilitiesService : ICapabilitiesService
         if (!string.IsNullOrEmpty(upgradeLog))
             metadataForThisCall[UpgradeLogMetadataKey] = upgradeLog;
 
+        if (_serverTrust != null)
+            metadataForThisCall[ServerCertificateCapabilities.TrustMetadataKey] = string.Join(",", _serverTrust.Effective);
+
         return new CapabilitiesResponse
         {
             SupportedServices = BuildSupportedServices(),
@@ -128,6 +138,9 @@ public class CapabilitiesService : ICapabilitiesService
 
         if (_advertiseScriptServiceV2)
             services.Add(ScriptServiceCapabilities.V2);
+
+        if (_serverTrust != null)
+            services.Add(ServerCertificateCapabilities.V1);
 
         return services;
     }

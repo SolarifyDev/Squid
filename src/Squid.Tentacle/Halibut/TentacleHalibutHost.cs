@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using Halibut;
 using Halibut.Diagnostics;
 using Halibut.ServiceModel;
+using Squid.Tentacle.Certificate;
 using Squid.Tentacle.Configuration;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
@@ -10,7 +11,7 @@ using Serilog;
 
 namespace Squid.Tentacle.Halibut;
 
-public class TentacleHalibutHost : ITentacleHalibutHost
+public partial class TentacleHalibutHost : ITentacleHalibutHost
 {
     /// <summary>
     /// P1-T.10: env var that selects the IP address the listening
@@ -49,9 +50,11 @@ public class TentacleHalibutHost : ITentacleHalibutHost
         IScriptService scriptService,
         TentacleSettings settings,
         ICapabilitiesService capabilitiesService = null,
-        IFileTransferService fileTransferService = null)
+        IFileTransferService fileTransferService = null,
+        ServerTrustSet serverTrust = null)
     {
         _settings = settings;
+        _trust = serverTrust ?? new ServerTrustSet(null);
 
         var asyncAdapter = new AsyncScriptServiceAdapter(scriptService);
         var capsAdapter = new AsyncCapabilitiesServiceAdapter(capabilitiesService ?? new Core.CapabilitiesService(metadata: null, advertiseScriptServiceV2: scriptService is IScriptServiceV2));
@@ -67,6 +70,7 @@ public class TentacleHalibutHost : ITentacleHalibutHost
         RegisterScriptServiceV2(serviceFactory, scriptService);
         serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => capsAdapter);
         serviceFactory.Register<IFileTransferService, IFileTransferServiceAsync>(() => fileTransferAdapter);
+        RegisterServerCertificateService(serviceFactory);
 
         _runtime = new HalibutRuntimeBuilder()
             .WithServiceFactory(serviceFactory)
@@ -106,18 +110,17 @@ public class TentacleHalibutHost : ITentacleHalibutHost
         // every call (cheap, allows operators to flip without restart).
         ApplyStartupJitter();
 
-        // ServerCertificate may be a comma-separated list (Octopus-aligned multi-server trust).
-        // Every listed thumbprint is Trust()ed so cert-rotation windows where old+new coexist
-        // don't break running Tentacles.
+        // ServerCertificate may be a comma-separated list (Octopus-aligned multi-server trust), and the server may have
+        // announced the certificate it is rotating to: every trusted thumbprint is Trust()ed so rotation windows where old+new
+        // coexist don't break running Tentacles. Halibut's ServiceEndPoint pins ONE thumbprint, chosen per endpoint below.
         var trusted = Squid.Tentacle.Certificate.ServerCertificateValidator.ParseThumbprints(serverThumbprint);
 
-        foreach (var thumbprint in trusted)
+        _trust.SetConfigured(trusted);
+
+        foreach (var thumbprint in _trust.Effective)
             _runtime.Trust(thumbprint);
 
-        // Primary thumbprint (first in list) is used for the ServiceEndPoint TLS pinning.
-        // Halibut's ServiceEndPoint only accepts one thumbprint per endpoint, so if callers
-        // want true multi-server trust they must also configure multiple ServerCommsAddresses.
-        var primaryThumbprint = trusted.Count > 0 ? trusted[0] : serverThumbprint;
+        var configuredPin = trusted.Count > 0 ? trusted[0] : serverThumbprint;
 
         var pollUri = ResolvePollUri(subscriptionId, subscriptionUri);
         var serverUrls = _settings.GetServerCommsUrls();
@@ -142,28 +145,20 @@ public class TentacleHalibutHost : ITentacleHalibutHost
         var totalConnections = 0;
         var halibutProxy = ProxyConfigurationBuilder.BuildHalibutProxy(_settings.Proxy);
 
+        _pollUri = pollUri;
+        _halibutProxy = halibutProxy;
+        _connectionCount = connectionCount;
+
         foreach (var serverUrl in serverUrls)
         {
             var pollingEndpointUri = new Uri(serverUrl);
 
             WarnIfCommsUrlMatchesApiUrl(pollingEndpointUri);
 
-            var serverEndpoint = new ServiceEndPoint(
-                pollingEndpointUri,
-                primaryThumbprint,
-                halibutProxy,                                           // null = direct connection
-                HalibutTimeoutsAndLimits.RecommendedValues());
-
-            for (var i = 0; i < connectionCount; i++)
-            {
-                // P0-T.4: use the host's own CT so CancelPolling() can stop the loop
-                // cleanly during drain. Pre-fix this was CancellationToken.None and
-                // the only way to stop polling was disposing the runtime — which
-                // races with in-flight RPCs.
-                _runtime.Poll(pollUri, serverEndpoint, _pollCts.Token);
-                totalConnections++;
-            }
+            totalConnections += StartPollTarget(pollingEndpointUri, configuredPin);
         }
+
+        StartPinFollower();
 
         Log.Information(
             "Halibut polling started. SubscriptionId={SubscriptionId}, ServerUrls={ServerUrlCount}, ConnectionsPerServer={ConnectionCount}, TotalConnections={TotalConnections}, Proxy={Proxy}",
@@ -234,11 +229,19 @@ public class TentacleHalibutHost : ITentacleHalibutHost
             return;
         }
 
-        _runtime.TrustOnly(newThumbprints);
+        _trust.SetConfigured(newThumbprints);
+
+        var effective = _trust.Effective;
+
+        _runtime.TrustOnly(effective);
+
+        // The polling endpoints pinned ONE thumbprint when polling started; without re-pinning, a reload that
+        // moves the trusted set would leave them expecting a certificate the agent no longer trusts.
+        RepinTargets();
 
         Log.Information(
             "[CONFIG-RELOAD] Trust list updated to {Count} thumbprint(s): [{First}...]",
-            newThumbprints.Count, newThumbprints[0]);
+            effective.Count, effective[0]);
     }
 
     /// <summary>
@@ -307,7 +310,9 @@ public class TentacleHalibutHost : ITentacleHalibutHost
     {
         var trusted = Squid.Tentacle.Certificate.ServerCertificateValidator.ParseThumbprints(serverThumbprint);
 
-        foreach (var thumbprint in trusted)
+        _trust.SetConfigured(trusted);
+
+        foreach (var thumbprint in _trust.Effective)
         {
             _runtime.Trust(thumbprint);
             Log.Information("Trusted server thumbprint {Thumbprint} for listening mode", thumbprint);
@@ -326,7 +331,7 @@ public class TentacleHalibutHost : ITentacleHalibutHost
         IsListening = true;
 
         Log.Information("Halibut listening on {BindAddress}:{Port} (trusted {Count} server thumbprint(s))",
-            bindAddress, boundPort, trusted.Count);
+            bindAddress, boundPort, _trust.Effective.Count);
     }
 
     /// <summary>
@@ -464,6 +469,7 @@ public class TentacleHalibutHost : ITentacleHalibutHost
         // TentacleApp.RunAsync (cancel → drain → dispose).
         CancelPolling();
         await _runtime.DisposeAsync().ConfigureAwait(false);
+        DisposePollTargets();
         _pollCts.Dispose();
     }
 

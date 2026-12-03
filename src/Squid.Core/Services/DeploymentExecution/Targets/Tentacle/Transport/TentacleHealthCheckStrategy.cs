@@ -1,4 +1,5 @@
 using Halibut;
+using Squid.Core.Halibut;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Transport;
@@ -39,9 +40,11 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
     private readonly IUpgradeDispatchLockReconciler _upgradeLockReconciler;
     private readonly IUpgradeEventTimelineStore _upgradeEventStore;
     private readonly IUpgradeTracePersister _upgradeTracePersister;
+    private readonly IServerCertificateAnnouncer _certificateAnnouncer;
 
-    public TentacleHealthCheckStrategy(IHalibutClientFactory halibutClientFactory, IMachineCapabilitiesRecorder capabilitiesRecorder = null, IUpgradeDispatchLockReconciler upgradeLockReconciler = null, IUpgradeEventTimelineStore upgradeEventStore = null, IUpgradeTracePersister upgradeTracePersister = null)
+    public TentacleHealthCheckStrategy(IHalibutClientFactory halibutClientFactory, IMachineCapabilitiesRecorder capabilitiesRecorder = null, IUpgradeDispatchLockReconciler upgradeLockReconciler = null, IUpgradeEventTimelineStore upgradeEventStore = null, IUpgradeTracePersister upgradeTracePersister = null, IServerCertificateAnnouncer certificateAnnouncer = null)
     {
+        _certificateAnnouncer = certificateAnnouncer;
         _halibutClientFactory = halibutClientFactory;
         _capabilitiesRecorder = capabilitiesRecorder;
         _upgradeLockReconciler = upgradeLockReconciler;
@@ -78,6 +81,8 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
 
             await RecordCapabilitiesAsync(machine, response, ct).ConfigureAwait(false);
 
+            await AnnounceServerCertificatesAsync(machine, endpoint, response, ct).ConfigureAwait(false);
+
             await ProcessUpgradeStatusAsync(machine, response, ct).ConfigureAwait(false);
 
             CaptureUpgradeEventTimeline(machine, response);
@@ -112,6 +117,14 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
         if (_capabilitiesRecorder == null || machine == null) return;
 
         await _capabilitiesRecorder.RecordAsync(machine.Id, response, ct).ConfigureAwait(false);
+    }
+
+    // While a server-certificate rotation is configured, tells an agent that can be told which certificates to trust. A no-op otherwise, and never fails the probe.
+    private async Task AnnounceServerCertificatesAsync(Machine machine, global::Halibut.ServiceEndPoint endpoint, CapabilitiesResponse response, CancellationToken ct)
+    {
+        if (_certificateAnnouncer == null || machine == null) return;
+
+        await _certificateAnnouncer.AnnounceIfNeededAsync(machine.Id, endpoint, response, ct).ConfigureAwait(false);
     }
 
     /// <summary>

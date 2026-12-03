@@ -70,7 +70,8 @@ public sealed class MachineCapabilitiesRecorder : IMachineCapabilitiesRecorder
         Architecture = ReadMetadata(response, "architecture"),
         AgentVersion = response.AgentVersion ?? string.Empty,
         SupportedServices = (IReadOnlyList<string>)response.SupportedServices ?? Array.Empty<string>(),
-        InstalledRoles = ReadMetadata(response, "installedRoles")
+        InstalledRoles = ReadMetadata(response, "installedRoles"),
+        ServerTrust = ReadMetadata(response, ServerCertificateCapabilities.TrustMetadataKey)
     };
 
     private static string ReadMetadata(CapabilitiesResponse response, string key)
