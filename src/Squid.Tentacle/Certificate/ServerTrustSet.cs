@@ -6,7 +6,7 @@ namespace Squid.Tentacle.Certificate;
 /// The server thumbprints an agent trusts, as one set: the CONFIGURED ones (what registration / config named, as before
 /// rotation existed) plus the ANNOUNCED ones (learned from the server over an already-trusted channel and persisted), minus
 /// the RETIRED ones (also persisted, so a restart does not trust a retired certificate again just because the configuration
-/// still names it). Every consumer — the Halibut trust list, the polling pin, the registration TLS check and the capabilities
+/// still names it). Announced thumbprints are kept per announcing server. Every consumer — the Halibut trust list, the polling pin, the registration TLS check and the capabilities
 /// report — reads <see cref="Effective"/>, so they cannot disagree about who the agent trusts.
 /// </summary>
 public sealed class ServerTrustSet
@@ -69,7 +69,7 @@ public sealed class ServerTrustSet
 
         lock (_gate)
         {
-            var updated = BuildUpdatedState(announced, retiredNow);
+            var updated = BuildUpdatedState(currentThumbprint, announced, retiredNow);
 
             if (updated.SameAs(_state)) return false;
 
@@ -83,15 +83,22 @@ public sealed class ServerTrustSet
     }
 
     // Caller holds _gate.
-    private ServerTrustState BuildUpdatedState(List<string> announced, List<string> retiredNow)
+    private ServerTrustState BuildUpdatedState(string announcer, List<string> announced, List<string> retiredNow)
     {
         var updated = _state.Clone();
 
-        updated.AnnouncedBy = new Dictionary<string, List<string>> { [ServerTrustState.LegacyKey] = announced };
+        updated.AnnouncedBy = KeepOtherServers(announcer);
+        updated.AnnouncedBy[announcer] = announced;
         updated.Retired = updated.Retired.Where(r => !announced.Contains(r, StringComparer.OrdinalIgnoreCase)).Concat(retiredNow).Distinct(StringComparer.OrdinalIgnoreCase).TakeLast(ServerTrustState.MaxRetired).ToList();
 
         return updated;
     }
+
+    // Each announcing server owns its own entry, keyed by its current thumbprint, so two rotating servers never overwrite each other.
+    // An entry that listed this server's current thumbprint as its NEXT one belongs to the same server before its promotion, and the
+    // old pre-grouping list has no known owner: both are replaced by this announcement. Caller holds _gate.
+    private Dictionary<string, List<string>> KeepOtherServers(string announcer)
+        => _state.AnnouncedBy.Where(kv => kv.Key != ServerTrustState.LegacyKey && kv.Key != announcer && !kv.Value.Contains(announcer, StringComparer.OrdinalIgnoreCase)).ToDictionary(kv => kv.Key, kv => kv.Value.ToList());
 
     // Caller holds _gate.
     private List<string> ComputeEffective()

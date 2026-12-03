@@ -11,6 +11,7 @@ public sealed class ServerTrustSetTests : IDisposable
     private const string A = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private const string B = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
     private const string C = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+    private const string D = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"squid-trustset-{Guid.NewGuid():N}");
 
@@ -168,6 +169,65 @@ public sealed class ServerTrustSetTests : IDisposable
         trust.Apply(A, new[] { C }, Array.Empty<string>());
 
         File.ReadAllText(Path.Combine(_dir, ServerTrustStore.FileName)).ShouldContain("\"announced\":[", Case.Insensitive, "an older build reads the flat announced list");
+    }
+
+    [Fact]
+    public void TwoServers_AnnouncingDifferentLists_DoNotOverwriteEachOther()
+    {
+        var trust = NewSet();
+        trust.SetConfigured(new[] { A, C });
+
+        trust.Apply(A, new[] { B }, Array.Empty<string>());
+        trust.Apply(C, new[] { D }, Array.Empty<string>());
+
+        trust.Effective.ShouldBe(new[] { A, C, B, D });
+        NewSetConfigured(A, C).Effective.ShouldBe(new[] { A, C, B, D }, "both servers' announcements are persisted");
+    }
+
+    [Fact]
+    public void AServer_ReAnnouncing_ReplacesItsOwnEntry_AndLeavesTheOtherServersAlone()
+    {
+        var trust = NewSet();
+        trust.SetConfigured(new[] { A, C });
+        trust.Apply(A, new[] { B }, Array.Empty<string>());
+        trust.Apply(C, new[] { D }, Array.Empty<string>());
+
+        trust.Apply(A, Array.Empty<string>(), Array.Empty<string>());
+
+        trust.Announced.OrderBy(t => t).ShouldBe(new[] { A, C, D });
+    }
+
+    [Fact]
+    public void APromotedServer_ReplacesItsOwnPreviousEntry_ButNotAnotherServers()
+    {
+        var trust = NewSet();
+        trust.Apply(A, new[] { B }, Array.Empty<string>());
+        trust.Apply(C, new[] { D }, Array.Empty<string>());
+
+        trust.Apply(B, Array.Empty<string>(), Array.Empty<string>());
+
+        trust.Announced.ShouldBe(new[] { C, D, B }, "A announced B as its next, so B's own announcement supersedes A's entry; C's entry is untouched");
+    }
+
+    [Fact]
+    public void AnOldFileWithoutOwners_IsReplacedByTheFirstOwnedAnnouncement_AsBefore()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, ServerTrustStore.FileName), $"{{\"announced\":[\"{B}\"]}}");
+        var trust = NewSet();
+
+        trust.Apply(A, new[] { C }, Array.Empty<string>());
+
+        trust.Announced.ShouldBe(new[] { A, C });
+    }
+
+    private ServerTrustSet NewSetConfigured(params string[] configured)
+    {
+        var trust = NewSet();
+
+        trust.SetConfigured(configured);
+
+        return trust;
     }
 
     private ServerTrustSet NewSet() => new(new ServerTrustStore(_dir));

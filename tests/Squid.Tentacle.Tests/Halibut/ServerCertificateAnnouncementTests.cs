@@ -140,6 +140,22 @@ public sealed class ServerCertificateAnnouncementTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AgentTrustingTwoServers_KeepsBothServersAnnouncements_AndBothCanStillReachIt()
+    {
+        var dir = NewDir();
+        using var otherCurrent = RotationServer.NewCert("CN=other-server");
+        using var otherNext = RotationServer.NewCert("CN=other-next");
+        var host = StartListeningAgent($"{_oldCert.Thumbprint},{otherCurrent.Thumbprint}", new ServerTrustSet(new ServerTrustStore(dir)));
+
+        await NewServer(_oldCert).AnnounceToListeningAgent(host.ListeningPort, _agentCert.Thumbprint, Announce(_oldCert, next: _nextCert));
+        var response = await NewServer(otherCurrent).AnnounceToListeningAgent(host.ListeningPort, _agentCert.Thumbprint, Announce(otherCurrent, next: otherNext));
+
+        response.TrustedThumbprints.ShouldBe(new[] { _oldCert.Thumbprint, otherCurrent.Thumbprint, _nextCert.Thumbprint, otherNext.Thumbprint });
+        (await NewServer(_nextCert).CallListeningAgent(host.ListeningPort, _agentCert.Thumbprint, Long)).ShouldBe(ProcessState.Running);
+        (await NewServer(otherNext).CallListeningAgent(host.ListeningPort, _agentCert.Thumbprint, Long)).ShouldBe(ProcessState.Running);
+    }
+
+    [Fact]
     public async Task Announcement_CannotRetireItsOwnCurrentCertificate()
     {
         var host = StartListeningAgent(_oldCert.Thumbprint, NewTrust());
