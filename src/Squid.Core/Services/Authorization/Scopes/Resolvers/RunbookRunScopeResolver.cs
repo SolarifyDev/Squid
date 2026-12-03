@@ -15,8 +15,9 @@ public sealed class RunbookRunScopeResolver(IRepository repository) : LocatingRe
 
         var rows = await (from run in repository.QueryNoTracking<RunbookRun>(r => idList.Contains(r.Id))
             join project in repository.QueryNoTracking<Project>()
-                on new { run.ProjectId, run.SpaceId } equals new { ProjectId = project.Id, project.SpaceId }
-            select new { run.Id, run.SpaceId, run.ProjectId, project.ProjectGroupId, run.EnvironmentId })
+                on new { run.ProjectId, run.SpaceId } equals new { ProjectId = project.Id, project.SpaceId } into projects
+            from project in projects.DefaultIfEmpty()
+            select new { run.Id, run.SpaceId, run.ProjectId, ProjectGroupId = project == null ? 0 : project.ProjectGroupId, run.EnvironmentId })
             .TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         return rows.Select(r => ScopePlacement.Locate(Kind, r.Id, r.SpaceId, ScopePlacement.Of(r.ProjectId, r.ProjectGroupId, r.EnvironmentId))).ToList();

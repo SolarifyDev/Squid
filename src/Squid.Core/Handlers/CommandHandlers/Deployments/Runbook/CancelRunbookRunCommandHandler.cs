@@ -11,7 +11,7 @@ public sealed class CancelRunbookRunCommandHandler(IRunbookTaskAccessGuard acces
     public async Task<CancelRunbookRunResponse> Handle(IReceiveContext<CancelRunbookRunCommand> context, CancellationToken cancellationToken)
     {
         var run = await accessGuard.GetCancellableRunAsync(context.Message.RunId, cancellationToken).ConfigureAwait(false);
-        if (context.Message.SpaceId != run.SpaceId)
+        if (context.Message.SpaceId is int spaceId && spaceId != run.SpaceId)
             throw new RunbookEntityNotFoundException("Runbook Run", run.Id);
         await control.CancelRunbookTaskAsync(run.ServerTaskId, cancellationToken).ConfigureAwait(false);
         return new CancelRunbookRunResponse();

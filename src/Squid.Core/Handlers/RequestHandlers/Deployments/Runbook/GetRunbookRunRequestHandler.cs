@@ -14,7 +14,7 @@ public class GetRunbookRunRequestHandler(IRunbookRunReadService runs)
     : IRequestHandler<GetRunbookRunRequest, GetRunbookRunResponse>
 {
     public async Task<GetRunbookRunResponse> Handle(IReceiveContext<GetRunbookRunRequest> context, CancellationToken cancellationToken) =>
-        new() { Data = await runs.GetStatusAsync(context.Message.RunId, cancellationToken).ConfigureAwait(false) };
+        new() { Data = await runs.GetStatusAsync(context.Message.RunId, cancellationToken, context.Message.SpaceId).ConfigureAwait(false) };
 }
 
 public class GetRunbookRunLogsRequestHandler(IRunbookRunReadService runs)
@@ -25,7 +25,7 @@ public class GetRunbookRunLogsRequestHandler(IRunbookRunReadService runs)
         var request = context.Message;
         return new GetRunbookRunLogsResponse
         {
-            Data = await runs.GetLogsAsync(request.RunId, request.AfterSequenceNumber, request.Take, cancellationToken)
+            Data = await runs.GetLogsAsync(request.RunId, request.AfterSequenceNumber, request.Take, cancellationToken, request.SpaceId)
                 .ConfigureAwait(false)
         };
     }

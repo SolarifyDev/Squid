@@ -36,7 +36,7 @@ public interface IRunbookRunDataProvider : IScopedDependency
 
     Task<bool> FailExecutionAsync(int serverTaskId, string owner, string message, CancellationToken cancellationToken = default);
 
-    Task RecoverInterruptedAsync(DateTimeOffset dispatchCutoff, DateTimeOffset heartbeatCutoff,
+    Task RecoverUndispatchedAsync(DateTimeOffset dispatchCutoff,
         CancellationToken cancellationToken = default);
 }
 
@@ -135,23 +135,16 @@ public sealed class RunbookRunDataProvider(
                                                        && task.State == TaskState.Executing && task.LeaseOwner == owner,
             message, cancellationToken).ConfigureAwait(false) == 1;
 
-    public async Task RecoverInterruptedAsync(DateTimeOffset dispatchCutoff, DateTimeOffset heartbeatCutoff,
+    public async Task RecoverUndispatchedAsync(DateTimeOffset dispatchCutoff,
         CancellationToken cancellationToken = default)
     {
-        // Check both conditions in the UPDATE so a concurrently recorded job ID,
-        // claim, heartbeat, or completion wins if it was committed first.
+        // Running tasks (including unleased legacy Runbooks) go through the
+        // lease reaper, which verifies outstanding script tickets before close.
         await MarkFailedAsync(task => task.ServerTaskType == RunbookTaskTypes.Runbook
                                       && task.State == TaskState.Pending
                                       && (task.JobId == null || task.JobId == "")
                                       && task.QueueTime < dispatchCutoff,
             "Runbook dispatch was not confirmed. The task was closed and will not be replayed.",
-            cancellationToken).ConfigureAwait(false);
-
-        await MarkFailedAsync(task => task.ServerTaskType == RunbookTaskTypes.Runbook
-                                      && task.State == TaskState.Executing
-                                      && task.LeaseRenewedAt == null
-                                      && task.LastModifiedDate < heartbeatCutoff,
-            "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.",
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -165,6 +158,7 @@ public sealed class RunbookRunDataProvider(
                 .SetProperty(task => task.ErrorMessage, message)
                 .SetProperty(task => task.HasWarningsOrErrors, true)
                 .SetProperty(task => task.CompletedTime, now)
+                .SetProperty(task => task.BusinessProcessState, TaskState.Failed)
                 .SetProperty(task => task.LeaseOwner, (string)null)
                 .SetProperty(task => task.LeaseRenewedAt, (DateTimeOffset?)null)
                 .SetProperty(task => task.LastModifiedDate, now)

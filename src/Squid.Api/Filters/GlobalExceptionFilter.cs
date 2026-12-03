@@ -11,6 +11,7 @@ using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
+using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Machines.Exceptions;
@@ -37,6 +38,7 @@ public class GlobalExceptionFilter : IExceptionFilter
             RunbookConflictException => HttpStatusCode.Conflict,
             RunbookValidationException => HttpStatusCode.BadRequest,
             RunbookEntityNotFoundException => HttpStatusCode.NotFound,
+            ProcessContextMismatchException => HttpStatusCode.BadRequest,
             UnauthorizedAccessException => HttpStatusCode.Unauthorized,
             PermissionDeniedException => HttpStatusCode.Forbidden,
             ResourceNotFoundException => HttpStatusCode.NotFound,

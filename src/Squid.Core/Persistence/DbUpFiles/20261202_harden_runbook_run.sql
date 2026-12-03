@@ -1,7 +1,7 @@
-ALTER TABLE runbook ADD COLUMN allowed_environment_ids integer[] NOT NULL DEFAULT '{}';
+ALTER TABLE runbook ADD COLUMN IF NOT EXISTS allowed_environment_ids integer[] NOT NULL DEFAULT '{}';
 
-ALTER TABLE runbook_run ADD COLUMN idempotency_key uuid NULL;
-CREATE UNIQUE INDEX ux_runbook_run_idempotency_key
+ALTER TABLE runbook_run ADD COLUMN IF NOT EXISTS idempotency_key uuid NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_runbook_run_idempotency_key
     ON runbook_run (runbook_id, initiated_by, idempotency_key)
     WHERE idempotency_key IS NOT NULL;
 

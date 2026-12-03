@@ -15,6 +15,7 @@ using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Requests.Events;
 using Squid.Message.Requests.Deployments.Runbook;
 using SquidProject = Squid.Core.Persistence.Entities.Deployments.Project;
+using SquidVariable = Squid.Core.Persistence.Entities.Deployments.Variable;
 
 namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
 
@@ -262,6 +263,12 @@ public class RunbookServiceIntegrationTests : TestBase
                 var sourceDto = await service.CreateRunbookAsync(CreateCommand(project, "Source Runbook"));
                 sourceId = sourceDto.Id;
 
+                var variable = new SquidVariable { VariableSetId = sourceDto.VariableSetId, Name = "Message", Value = "copy me" };
+                db.Add(variable);
+                await db.SaveChangesAsync();
+                db.Add(new VariableScope { VariableId = variable.Id, ScopeType = VariableScopeType.Environment, ScopeValue = "42" });
+                await db.SaveChangesAsync();
+
                 var step = await SeedStepAsync(db, sourceDto.ProcessId, 1, "First");
                 var action = await SeedActionAsync(db, step.Id, 1, "Script");
                 await SeedActionChildRowsAsync(db, action.Id);
@@ -281,6 +288,13 @@ public class RunbookServiceIntegrationTests : TestBase
                 copied.Name.ShouldBe("Source Runbook (copy)");
 
                 db.ChangeTracker.Clear();
+
+                var copiedVariable = await db.Set<SquidVariable>().SingleAsync(v => v.VariableSetId == copied.VariableSetId);
+                copiedVariable.Id.ShouldNotBe(variable.Id);
+                copiedVariable.Value.ShouldBe("copy me");
+                var copiedScope = await db.Set<VariableScope>().SingleAsync(s => s.VariableId == copiedVariable.Id);
+                copiedScope.ScopeType.ShouldBe(VariableScopeType.Environment);
+                copiedScope.ScopeValue.ShouldBe("42");
 
                 var sourceSteps = await db.Set<DeploymentStep>()
                     .Where(s => s.ProcessId == sourceDto.ProcessId)

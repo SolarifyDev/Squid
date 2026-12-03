@@ -57,11 +57,11 @@ public class HalibutInFlightScriptCancellerTests
         var sequence = new MockSequence();
         agent.InSequence(sequence).Setup(a => a.CancelScriptAsync(It.Is<CancelScriptCommand>(c => c.Ticket.TaskId == "v1-ticket")))
             .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0));
-        agent.InSequence(sequence).Setup(a => a.GetStatusAsync(It.Is<ScriptStatusRequest>(q => q.Ticket.TaskId == "v1-ticket")))
+        agent.Setup(a => a.GetStatusAsync(It.Is<ScriptStatusRequest>(q => q.Ticket.TaskId == "v1-ticket")))
             .ReturnsAsync((ScriptStatusRequest q) => new ScriptStatusResponse(q.Ticket, state, 0, [], 0));
 
         (await Canceller(agent.Object, new FakeV2Agent(_events)).TryCancelAllAsync(TaskId)).ShouldBe(stopped);
-        agent.Verify(a => a.GetStatusAsync(It.IsAny<ScriptStatusRequest>()), Times.Once);
+        agent.Verify(a => a.GetStatusAsync(It.IsAny<ScriptStatusRequest>()), stopped ? Times.Once() : Times.AtLeast(2));
     }
 
     // The recorded version wins over what the agent advertises now: a V2-recorded script is only addressable through V2.

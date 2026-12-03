@@ -6,13 +6,15 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Process.Step;
 
 /// <summary>Replaces the order of a deployment process's steps; <see cref="StepOrders"/> names every step of the process exactly once.</summary>
-[RequiresPermission(Permission.ProcessEdit)]
-public class UpdateDeploymentStepOrderCommand : ICommand, ISpaceScoped
+[RequiresPermission(Permission.ProcessEdit, InRunbookContext = Permission.RunbookEdit)]
+public class UpdateDeploymentStepOrderCommand : ICommand, IRunbookProcessScoped
 {
     public int? SpaceId { get; set; }
 
     [ResourceScope(ResourceKind.DeploymentProcess)]
     public int ProcessId { get; set; }
+
+    public int? RunbookId { get; set; }
 
     public List<StepOrderItem> StepOrders { get; set; } = new();
 }

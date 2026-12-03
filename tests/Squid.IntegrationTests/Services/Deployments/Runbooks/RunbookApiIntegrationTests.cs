@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -939,6 +940,74 @@ public class RunbookApiIntegrationTests : TestBase
             await control.TryAutoResumeAsync(run.ServerTaskId);
             jobs.ShouldBeOfType<MockSquidBackgroundJobClient>().EnqueuedJobs.ShouldBeEmpty();
         }, CurrentUser(ViewerUserId));
+    }
+
+    [Fact]
+    public async Task ForceCancel_RequiresSystemAdministratorForRunbook()
+    {
+        var fixture = await SeedProjectAsync();
+        var run = await SeedRunAsync(fixture.Project, TaskState.Cancelling);
+        var old = DateTimeOffset.UtcNow.AddMinutes(-5);
+        await Run<SquidDbContext>(db => db.Set<ServerTask>().Where(task => task.Id == run.ServerTaskId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.LastModifiedDate, old)));
+
+        await AssignPermissionsInScopeAsync(ViewerUserId, null, null, null, [Permission.TaskCancel]);
+        await AssignPermissionsInScopeAsync(EditorUserId, null, null, null, [Permission.AdministerSystem]);
+        var command = new ForceCancelServerTaskCommand { TaskId = run.ServerTaskId };
+
+        await Run<IMediator>(async mediator =>
+        {
+            var denied = await Should.ThrowAsync<PermissionDeniedException>(() =>
+                mediator.SendAsync<ForceCancelServerTaskCommand, ForceCancelServerTaskResponse>(command));
+            denied.Permission.ShouldBe(Permission.AdministerSystem);
+        }, CurrentUser(ViewerUserId));
+
+        await Run<IMediator>(async mediator =>
+        {
+            await mediator.SendAsync<ForceCancelServerTaskCommand, ForceCancelServerTaskResponse>(command);
+        }, CurrentUser(EditorUserId));
+        await Run<SquidDbContext>(async db =>
+        {
+            var task = await db.Set<ServerTask>().SingleAsync(task => task.Id == run.ServerTaskId);
+            task.State.ShouldBe(TaskState.Cancelled);
+            task.ErrorMessage.ShouldContain("remote script outcome is unknown");
+        });
+    }
+
+    [Fact]
+    public async Task Migration_BackfillsQueuedRunbookAndCanBeRepeated()
+    {
+        var fixture = await SeedProjectAsync();
+        var run = await SeedRunAsync(fixture.Project, TaskState.Pending);
+        var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, DbUpRunner.ScriptFolder, "20261202_harden_runbook_run.sql"));
+
+        await Run<SquidDbContext>(async db =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                ALTER TABLE runbook DROP COLUMN allowed_environment_ids;
+                ALTER TABLE runbook_run DROP COLUMN idempotency_key;
+                ALTER TABLE deployment_execution_checkpoint ALTER COLUMN deployment_id SET NOT NULL;
+                """);
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE server_task SET concurrency_tag = NULL WHERE id = {run.ServerTaskId}");
+            await using var migration = db.Database.GetDbConnection().CreateCommand();
+            migration.Transaction = transaction.GetDbTransaction();
+            migration.CommandText = sql;
+            await migration.ExecuteNonQueryAsync();
+            await migration.ExecuteNonQueryAsync();
+
+            var task = await db.Set<ServerTask>().AsNoTracking().SingleAsync(t => t.Id == run.ServerTaskId);
+            task.ConcurrencyTag.ShouldBe($"runbook:{run.RunbookId}:env-{run.EnvironmentId}");
+            (await db.Set<Runbook>().AsNoTracking().SingleAsync(r => r.Id == run.RunbookId)).AllowedEnvironmentIds.ShouldBeEmpty();
+            (await db.Set<RunbookRun>().AsNoTracking().SingleAsync(r => r.Id == run.Id)).IdempotencyKey.ShouldBeNull();
+            var nullable = await db.Database.SqlQueryRaw<string>("""
+                SELECT is_nullable::text AS "Value"
+                FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'deployment_execution_checkpoint' AND column_name = 'deployment_id'
+                """).SingleAsync();
+            nullable.ShouldBe("YES");
+            await transaction.RollbackAsync();
+        });
     }
 
     private async Task<RunbookRun> SeedRunAsync(SquidProject project, string state)

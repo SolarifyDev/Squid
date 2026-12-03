@@ -103,6 +103,9 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
 
     private async Task<bool> RecoverRunbookAsync(StaleServerTask task, CancellationToken ct)
     {
+        if (_keeper == null || _runs == null || _scriptCanceller == null)
+            throw new InvalidOperationException("Runbook lease recovery requires the lease keeper, run store and script canceller.");
+
         // Keep the active slot until the agent confirms the stop. ClaimRunning elects one reaper across pods.
         var owner = ServerTaskLeaseOwner.NewRun();
         if (await _leases.ClaimRunningAsync(task.Id, owner, _options.Stale, ct).ConfigureAwait(false) == 0) return false;
@@ -112,18 +115,13 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         completion.CancelAfter(TimeSpan.FromSeconds(90));
         if (!await _scriptCanceller.TryCancelAllAsync(task.Id, completion.Token).ConfigureAwait(false)) return false;
 
-        if (task.State == TaskState.Executing)
-        {
-            const string message = "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.";
-            if (!await _runs.FailExecutionAsync(task.Id, owner, message, completion.Token).ConfigureAwait(false))
-                return false; // A cancellation request or ownership change won. Its owner/reaper finishes it.
-        }
-        else
-        {
+        const string message = "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.";
+        // Both writes check the current state and lease. A cancel requested while
+        // waiting for the agent can still finish during this sweep.
+        if (!await _runs.FailExecutionAsync(task.Id, owner, message, completion.Token).ConfigureAwait(false))
             await _serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, completion.Token).ConfigureAwait(false);
-        }
 
-        await _checkpointService.DeleteAsync(task.Id, completion.Token).ConfigureAwait(false);
+        await _checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
         return true;
     }
 

@@ -46,8 +46,9 @@ public class RunbookController : ControllerBase
     }
 
     [HttpGet("detail/{id:int}")]
+    [CanonicalRoute("GET", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookResponse))]
-    public async Task<IActionResult> DetailAsync(
+    public async Task<IActionResult> GetDetailAsync(
         int id,
         [FromQuery] int? projectId,
         [FromQuery] int? spaceId,
@@ -122,6 +123,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpGet("runs/list/{id:int}")]
+    [CanonicalRoute("GET", "{id:int}/runs")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunsResponse))]
     public async Task<IActionResult> ListRunsAsync(
         int id, [FromQuery] GetRunbookRunsRequest request, CancellationToken cancellationToken)
@@ -134,6 +136,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpGet("runs/{runId:int}")]
+    [CanonicalRoute("GET", "runs/{runId:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunResponse))]
     public async Task<IActionResult> GetRunStatusAsync(int runId, CancellationToken cancellationToken)
     {
@@ -144,6 +147,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpGet("runs/{runId:int}/logs")]
+    [CanonicalRoute("GET", "runs/{runId:int}/logs")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunLogsResponse))]
     public async Task<IActionResult> GetRunLogsAsync(int runId, [FromQuery] long? afterSequenceNumber,
         [FromQuery] int? take, CancellationToken cancellationToken)
@@ -166,8 +170,9 @@ public class RunbookController : ControllerBase
     }
 
     [HttpGet("eligible-environments/{id:int}")]
+    [CanonicalRoute("GET", "{id:int}/eligible-environments")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookEligibleEnvironmentsResponse))]
-    public async Task<IActionResult> EligibleEnvironmentsAsync(
+    public async Task<IActionResult> GetEligibleEnvironmentsAsync(
         int id,
         [FromQuery] int projectId,
         [FromQuery] int? spaceId,
