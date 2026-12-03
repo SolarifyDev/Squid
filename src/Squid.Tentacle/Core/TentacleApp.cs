@@ -69,7 +69,10 @@ public sealed class TentacleApp
         var scriptService = BuildScriptService(runtime.ScriptBackend);
         var capabilitiesService = new CapabilitiesService(runtime.Metadata, scriptService is Squid.Message.Contracts.Tentacle.V2.IScriptServiceV2);
 
-        await using var halibutHost = _dependencies.HalibutHostFactory(tentacleCert, scriptService, tentacleSettings, capabilitiesService);
+        // What this agent trusts of its server: the configured thumbprint plus any the server announced it is rotating to (persisted).
+        var serverTrust = new ServerTrustSet(new ServerTrustStore(tentacleSettings.CertsPath));
+
+        await using var halibutHost = _dependencies.HalibutHostFactory(tentacleCert, scriptService, tentacleSettings, capabilitiesService, serverTrust);
 
         if (runtime.CommunicationMode == TentacleCommunicationMode.Polling)
         {
@@ -220,8 +223,8 @@ public sealed class TentacleAppDependencies
     public Func<IEnumerable<ITentacleFlavor>, TentacleFlavorResolver> FlavorResolverFactory { get; init; } =
         flavors => new TentacleFlavorResolver(flavors);
 
-    public Func<X509Certificate2, Squid.Message.Contracts.Tentacle.IScriptService, TentacleSettings, Squid.Message.Contracts.Tentacle.ICapabilitiesService, ITentacleHalibutHost> HalibutHostFactory { get; init; } =
-        (cert, scriptService, settings, capabilitiesService) => new TentacleHalibutHost(cert, scriptService, settings, capabilitiesService);
+    public Func<X509Certificate2, Squid.Message.Contracts.Tentacle.IScriptService, TentacleSettings, Squid.Message.Contracts.Tentacle.ICapabilitiesService, ServerTrustSet, ITentacleHalibutHost> HalibutHostFactory { get; init; } =
+        (cert, scriptService, settings, capabilitiesService, serverTrust) => new TentacleHalibutHost(cert, scriptService, settings, capabilitiesService, serverTrust: serverTrust);
 
     public Func<int, string, Func<bool>, IHealthCheckServer> HealthCheckServerFactory { get; init; } =
         (port, bindHost, readiness) => new HealthCheckServer(port, readiness, bindHost);
