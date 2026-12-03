@@ -1,12 +1,13 @@
 using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Squid.Core.Setup.Secrets;
+using Squid.Core.Settings.PublishedSecrets;
 
 namespace Squid.UnitTests.Setup;
 
 /// <summary>
 /// The protector the host builds for the secrets it keeps in its own database, before any container exists: only ever from a usable master key, so an
-/// install without one keeps starting.
+/// install without one keeps starting; and the one key generator behind both the database-held replacement and a data-directory install's own key.
 /// </summary>
 public sealed class ServerSecretProtectionTests
 {
@@ -36,5 +37,19 @@ public sealed class ServerSecretProtectionTests
     public void AnUnusableMasterKey_GivesNoProtector_AndNeverThrows(string masterKey)
     {
         ServerSecretProtection.TryCreate(Configuration(masterKey)).ShouldBeNull();
+    }
+
+    [Fact]
+    public void TheDataDirectoryJwtKey_ComesFromTheSameGeneratorAsTheDatabaseReplacement()
+    {
+        using var dir = new TempDataDirectory();
+
+        var installKey = Convert.FromBase64String(InstallSecrets.GenerateMissing(dir.Configuration())[InstallSecrets.JwtKeyPath]);
+
+        installKey.Length.ShouldBe(KnownPublishedSecrets.Jwt.GeneratedBytes);
+        Convert.FromBase64String(KnownPublishedSecrets.Jwt.Generate()).Length.ShouldBe(KnownPublishedSecrets.Jwt.GeneratedBytes);
+        KnownPublishedSecrets.Jwt.Generate().ShouldNotBe(KnownPublishedSecrets.Jwt.Generate());
+        InstallSecrets.JwtKeyPath.ShouldBe(KnownPublishedSecrets.JwtSymmetricKeyPath);
+        KnownPublishedSecrets.All.ShouldContain(KnownPublishedSecrets.Jwt);
     }
 }

@@ -8,6 +8,9 @@ public sealed record PublishedSecret(string SettingPath, IReadOnlySet<string> Pu
 {
     /// <summary>True when the configured value is missing or is one of the published defaults, so the install has no secret of its own.</summary>
     public bool NeedsReplacement(string configuredValue) => string.IsNullOrWhiteSpace(configuredValue) || PublishedValues.Contains(configuredValue);
+
+    /// <summary>A new random value of this secret's size: the one generator behind both the database-held replacement and a data-directory install's own key.</summary>
+    public string Generate() => Squid.Core.Setup.Secrets.RandomSecret.Base64(GeneratedBytes);
 }
 
 /// <summary>
@@ -23,8 +26,7 @@ public static class KnownPublishedSecrets
 
     private const int JwtSymmetricKeyBytes = 64;
 
-    public static readonly IReadOnlyList<PublishedSecret> All = new[]
-    {
-        new PublishedSecret(JwtSymmetricKeyPath, new HashSet<string>(StringComparer.Ordinal) { PublishedJwtSymmetricKey }, JwtSymmetricKeyBytes)
-    };
+    public static readonly PublishedSecret Jwt = new(JwtSymmetricKeyPath, new HashSet<string>(StringComparer.Ordinal) { PublishedJwtSymmetricKey }, JwtSymmetricKeyBytes);
+
+    public static readonly IReadOnlyList<PublishedSecret> All = new[] { Jwt };
 }

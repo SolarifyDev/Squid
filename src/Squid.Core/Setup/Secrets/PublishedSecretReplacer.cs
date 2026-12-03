@@ -32,7 +32,7 @@ public static class PublishedSecretReplacer
             return;
         }
 
-        replacements[secret.SettingPath] = ServerSecretStore.GetOrCreate(connectionString, secret.SettingPath, () => RandomSecret.Base64(secret.GeneratedBytes), protector);
+        replacements[secret.SettingPath] = ServerSecretStore.GetOrCreate(connectionString, secret.SettingPath, secret.Generate, protector);
 
         WarnReplaced(secret, configured);
     }
