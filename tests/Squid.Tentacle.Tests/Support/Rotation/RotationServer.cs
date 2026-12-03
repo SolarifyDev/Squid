@@ -68,6 +68,20 @@ public sealed class RotationServer : IAsyncDisposable
         return await CallAsync(endpoint, timeout).ConfigureAwait(false);
     }
 
+    public async Task<ServerCertificateAnnouncementResponse> AnnounceToListeningAgent(int agentPort, string agentThumbprint, ServerCertificateAnnouncement announcement)
+    {
+        var endpoint = new ServiceEndPoint(new Uri($"https://localhost:{agentPort}/"), agentThumbprint, _limits);
+
+        return await _runtime.CreateAsyncClient<IServerCertificateService, IAsyncServerCertificateService>(endpoint).AnnounceAsync(announcement).WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+    }
+
+    public async Task<ServerCertificateAnnouncementResponse> AnnounceToPollingAgent(string subscriptionId, string agentThumbprint, ServerCertificateAnnouncement announcement)
+    {
+        var endpoint = new ServiceEndPoint(new Uri($"poll://{subscriptionId}/"), agentThumbprint, _limits);
+
+        return await _runtime.CreateAsyncClient<IServerCertificateService, IAsyncServerCertificateService>(endpoint).AnnounceAsync(announcement).WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+    }
+
     private async Task<ProcessState> CallAsync(ServiceEndPoint endpoint, TimeSpan timeout)
     {
         using var cts = new CancellationTokenSource(timeout);

@@ -1,6 +1,8 @@
 using Halibut;
 using Halibut.Diagnostics;
+using Halibut.ServiceModel;
 using Serilog;
+using Squid.Message.Contracts.Tentacle;
 using Squid.Tentacle.Certificate;
 
 namespace Squid.Tentacle.Halibut;
@@ -26,6 +28,30 @@ public partial class TentacleHalibutHost
 
     /// <summary>Whether the inbound Halibut trust list holds <paramref name="thumbprint"/> (diagnostics and tests).</summary>
     internal bool IsTrusted(string thumbprint) => _runtime.IsTrusted(thumbprint);
+
+    /// <summary>
+    /// Applies what the server announced over the channel the agent already trusts: widens (or, for a retired thumbprint,
+    /// narrows) the Halibut trust list, persists it, and lets the polling pins follow. Never throws to the caller.
+    /// </summary>
+    internal ServerCertificateAnnouncementResponse ApplyAnnouncement(ServerCertificateAnnouncement announcement)
+    {
+        var changed = announcement != null && _trust.Apply(announcement.Current, announcement.Next, announcement.Retired);
+
+        if (changed) ApplyTrustChange();
+
+        return new ServerCertificateAnnouncementResponse { TrustedThumbprints = _trust.Effective.ToList(), Changed = changed };
+    }
+
+    private void ApplyTrustChange()
+    {
+        var effective = _trust.Effective;
+
+        if (effective.Count > 0) _runtime.TrustOnly(effective);
+
+        Log.Information("Server announced its certificates; this agent now trusts {Count} server thumbprint(s)", effective.Count);
+
+        _ = Task.Run(() => RepinTargetsAsync(_pollCts.Token));
+    }
 
     private int StartPollTarget(Uri url, string configuredPin)
     {
@@ -144,6 +170,24 @@ public partial class TentacleHalibutHost
 
             StartPolls(target);
         }
+    }
+
+    // Halibut routes by interface name, so this sits beside the other services on every agent; an old server never calls it.
+    private void RegisterServerCertificateService(DelegateServiceFactory serviceFactory)
+    {
+        var adapter = new AsyncServerCertificateServiceAdapter(this);
+
+        serviceFactory.Register<IServerCertificateService, IServerCertificateServiceAsync>(() => adapter);
+    }
+
+    private sealed class AsyncServerCertificateServiceAdapter : IServerCertificateServiceAsync
+    {
+        private readonly TentacleHalibutHost _host;
+
+        public AsyncServerCertificateServiceAdapter(TentacleHalibutHost host) => _host = host;
+
+        public Task<ServerCertificateAnnouncementResponse> AnnounceAsync(ServerCertificateAnnouncement announcement, CancellationToken ct)
+            => Task.FromResult(_host.ApplyAnnouncement(announcement));
     }
 
     private void DisposePollTargets()

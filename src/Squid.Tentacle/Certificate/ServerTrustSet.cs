@@ -32,27 +32,33 @@ public sealed class ServerTrustSet
             _configured = Union(thumbprints ?? Array.Empty<string>(), Array.Empty<string>());
     }
 
-    /// <summary>Replaces the announced set wholesale and persists it; returns whether it changed.</summary>
-    public bool ReplaceAnnounced(IEnumerable<string> thumbprints)
+    /// <summary>
+    /// Applies a server announcement: the server's current certificate and the ones it is rotating to become the announced
+    /// set (persisted), and any retired thumbprint stops being trusted. The current thumbprint is never retirable by the same
+    /// announcement, so an announcement cannot leave the agent trusting nothing the server presents. Returns whether anything changed;
+    /// an announcement without a valid current thumbprint changes nothing.
+    /// </summary>
+    public bool Apply(string current, IEnumerable<string> next, IEnumerable<string> retired)
     {
-        var replacement = ServerThumbprintFormat.NormalizeAll(thumbprints);
+        var currentThumbprint = ServerThumbprintFormat.NormalizeAll(new[] { current }).FirstOrDefault();
+
+        if (currentThumbprint == null) return false;
+
+        var retiredSet = ServerThumbprintFormat.NormalizeAll(retired).Where(r => r != currentThumbprint).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var announced = ServerThumbprintFormat.NormalizeAll(new[] { currentThumbprint }.Concat(next ?? Array.Empty<string>())).Where(a => !retiredSet.Contains(a)).ToList();
 
         lock (_gate)
         {
-            if (replacement.SequenceEqual(_announced, StringComparer.OrdinalIgnoreCase)) return false;
+            var remaining = _configured.Where(c => !retiredSet.Contains(c)).ToList();
+            var changed = !announced.SequenceEqual(_announced, StringComparer.OrdinalIgnoreCase) || remaining.Count != _configured.Count;
 
-            _announced = replacement;
-            _store.Save(replacement);
+            _configured = remaining;
+            _announced = announced;
 
-            return true;
+            if (changed) _store.Save(announced);
+
+            return changed;
         }
-    }
-
-    /// <summary>Makes <paramref name="thumbprint"/> the only configured one, retiring the old: only called once the agent has talked to the server using that thumbprint.</summary>
-    public void PromoteConfigured(string thumbprint)
-    {
-        lock (_gate)
-            _configured = new[] { thumbprint.Trim() };
     }
 
     private static List<string> Union(IEnumerable<string> first, IEnumerable<string> second)

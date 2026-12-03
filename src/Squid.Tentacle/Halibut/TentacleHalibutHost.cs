@@ -70,6 +70,7 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
         RegisterScriptServiceV2(serviceFactory, scriptService);
         serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => capsAdapter);
         serviceFactory.Register<IFileTransferService, IFileTransferServiceAsync>(() => fileTransferAdapter);
+        RegisterServerCertificateService(serviceFactory);
 
         _runtime = new HalibutRuntimeBuilder()
             .WithServiceFactory(serviceFactory)

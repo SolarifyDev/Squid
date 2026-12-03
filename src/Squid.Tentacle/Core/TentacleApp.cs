@@ -67,10 +67,9 @@ public sealed class TentacleApp
             registration.MachineId, registration.ServerThumbprint);
 
         var scriptService = BuildScriptService(runtime.ScriptBackend);
-        var capabilitiesService = new CapabilitiesService(runtime.Metadata, scriptService is Squid.Message.Contracts.Tentacle.V2.IScriptServiceV2);
-
         // What this agent trusts of its server: the configured thumbprint plus any the server announced it is rotating to (persisted).
         var serverTrust = new ServerTrustSet(new ServerTrustStore(tentacleSettings.CertsPath));
+        var capabilitiesService = new CapabilitiesService(runtime.Metadata, scriptService is Squid.Message.Contracts.Tentacle.V2.IScriptServiceV2, serverTrust);
 
         await using var halibutHost = _dependencies.HalibutHostFactory(tentacleCert, scriptService, tentacleSettings, capabilitiesService, serverTrust);
 
