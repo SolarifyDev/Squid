@@ -69,7 +69,7 @@ jobs:
           git archive FETCH_HEAD deploy/helm/kubernetes-agent | tar -x -C "$RUNNER_TEMP/previous"
 
       - name: Chart RBAC E2E on Kind
-        run: deploy/helm/kubernetes-agent/tests/kind-rbac-e2e.sh "$RUNNER_TEMP/previous/deploy/helm/kubernetes-agent"
+        run: bash deploy/helm/kubernetes-agent/tests/kind-rbac-e2e.sh "$RUNNER_TEMP/previous/deploy/helm/kubernetes-agent"
 
       - name: Cluster diagnostics on failure
         if: failure()
