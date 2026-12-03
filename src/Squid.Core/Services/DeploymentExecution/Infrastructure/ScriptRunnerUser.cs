@@ -16,21 +16,46 @@ public static class ScriptRunnerUser
 {
     public const string UserName = "squid-runner";
 
-    private static readonly Lazy<RunnerIdentity> Resolved = new(ResolveAndReport);
+    private static readonly DecisionCache Cache = new(Detect, () => DateTime.UtcNow, ProbeRetryInterval);
+
+    /// <summary>How long a failed probe keeps scripts on the server's own account before the account is probed again.</summary>
+    public static readonly TimeSpan ProbeRetryInterval = TimeSpan.FromMinutes(1);
 
     /// <summary>The account scripts start as, or null when they start as the server's own account.</summary>
-    public static RunnerIdentity Current => Resolved.Value;
+    public static RunnerIdentity Current => Cache.Get();
 
-    private static RunnerIdentity ResolveAndReport()
+    private static Decision Detect()
     {
         var decision = Decide(OperatingSystem.IsLinux(), OperatingSystem.IsLinux() && Libc.geteuid() == 0, ReadPasswd(), ProbeRunner);
 
         Report(decision);
 
-        return decision.Identity;
+        return decision;
     }
 
-    public sealed record Decision(RunnerIdentity Identity, string Reason, bool Warn);
+    /// <summary>What the system looks like does not change while the server runs, so a decision is made once. A failed probe is the exception: it may have been a blip (a slow start under load), and keeping isolation off until restart would be silent, so it is retried after <see cref="ProbeRetryInterval"/>.</summary>
+    internal sealed class DecisionCache(Func<Decision> decide, Func<DateTime> now, TimeSpan retryAfter)
+    {
+        private readonly object _lock = new();
+        private Decision _decision;
+        private DateTime _retryAt;
+
+        public RunnerIdentity Get()
+        {
+            lock (_lock)
+            {
+                if (_decision == null || (_decision.Retry && now() >= _retryAt))
+                {
+                    _decision = decide();
+                    _retryAt = now() + retryAfter;
+                }
+
+                return _decision.Identity;
+            }
+        }
+    }
+
+    public sealed record Decision(RunnerIdentity Identity, string Reason, bool Warn, bool Retry = false);
 
     /// <summary>The pure decision, with the system's facts passed in. <paramref name="probe"/> returns null when the account can run what scripts need, otherwise what it cannot do.</summary>
     internal static Decision Decide(bool linux, bool root, string passwd, Func<RunnerIdentity, string> probe)
@@ -45,7 +70,7 @@ public static class ScriptRunnerUser
 
         var failure = probe(identity);
 
-        return failure == null ? new Decision(identity, $"scripts run as '{UserName}'", false) : new Decision(null, $"'{UserName}' cannot run what scripts need ({failure}), so scripts run as the server's own user", true);
+        return failure == null ? new Decision(identity, $"scripts run as '{UserName}'", false) : new Decision(null, $"'{UserName}' cannot run what scripts need ({failure}), so scripts run as the server's own user", true, Retry: true);
     }
 
     internal static RunnerIdentity FindAccount(string passwd, string userName)

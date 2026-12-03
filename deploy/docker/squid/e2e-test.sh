@@ -255,7 +255,7 @@ scenario_isolation() {
     echo "$out" | grep '^RESULT' | sed 's/^/    /'
 
     local expected
-    for expected in user=squid-runner home=/home/squid-runner proc1-environ=denied appsettings=denied own-env-secret=hidden operator-var=op-value workdir=writable mktemp=ok home-write=ok \
+    for expected in user=squid-runner home=/home/squid-runner groups-include-root=no umask=0022 proc1-environ=denied appsettings=denied own-env-secret=hidden operator-var=op-value workdir=writable mktemp=ok home-write=ok \
         kubectl-kubeconfig=ok kubectl=ok helm=ok aws=ok pwsh=ok dotnet-script=ok squid-calamari=ok calamari-run-script=ok exit=0; do
         grep -qx "RESULT $expected" <<< "$out" || fail "isolation: expected 'RESULT $expected'. Output: $out"
     done

@@ -18,6 +18,8 @@ AppDomain.CurrentDomain.AssemblyResolve += (_, args) =>
 const string Probe = @"#!/bin/bash
 echo RESULT user=$(id -un)
 echo RESULT home=$HOME
+if id -G | tr ' ' '\n' | grep -qx 0; then echo RESULT groups-include-root=yes; else echo RESULT groups-include-root=no; fi
+echo RESULT umask=$(umask)
 if cat /proc/1/environ >/dev/null 2>&1; then echo RESULT proc1-environ=READABLE; else echo RESULT proc1-environ=denied; fi
 if cat /app/appsettings.json >/dev/null 2>&1; then echo RESULT appsettings=READABLE; else echo RESULT appsettings=denied; fi
 if printenv | grep -q planted-secret-for-e2e; then echo RESULT own-env-secret=VISIBLE; else echo RESULT own-env-secret=hidden; fi

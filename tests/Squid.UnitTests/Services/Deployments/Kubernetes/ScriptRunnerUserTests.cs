@@ -74,6 +74,66 @@ public sealed class ScriptRunnerUserTests
     }
 
     [Fact]
+    public void Decide_OnlyAFailedProbe_IsWorthRetrying()
+    {
+        ScriptRunnerUser.Decide(true, true, Passwd, _ => "slow").Retry.ShouldBeTrue();
+        ScriptRunnerUser.Decide(true, true, Passwd, _ => null).Retry.ShouldBeFalse();
+        ScriptRunnerUser.Decide(true, true, "", _ => null).Retry.ShouldBeFalse();
+        ScriptRunnerUser.Decide(true, false, Passwd, _ => null).Retry.ShouldBeFalse();
+        ScriptRunnerUser.Decide(false, true, Passwd, _ => null).Retry.ShouldBeFalse();
+    }
+
+    // === A failed probe must not switch isolation off until restart ===
+
+    private static ScriptRunnerUser.DecisionCache Cache(Func<ScriptRunnerUser.Decision> decide, Func<DateTime> now) => new(decide, now, TimeSpan.FromMinutes(1));
+
+    [Fact]
+    public void Cache_DecidesOnce_ForASuccessOrAStaticFallback()
+    {
+        var calls = 0;
+        var now = DateTime.UtcNow;
+
+        var active = Cache(() => { calls++; return new ScriptRunnerUser.Decision(Identity, "on", false); }, () => now);
+
+        active.Get().ShouldBe(Identity);
+        now = now.AddDays(1);
+        active.Get().ShouldBe(Identity);
+        calls.ShouldBe(1);
+
+        var missing = Cache(() => { calls++; return new ScriptRunnerUser.Decision(null, "no account", true); }, () => now);
+
+        missing.Get().ShouldBeNull();
+        now = now.AddDays(1);
+        missing.Get().ShouldBeNull();
+        calls.ShouldBe(2);
+    }
+
+    [Fact]
+    public void Cache_FailedProbe_FallsBackNow_ThenIsRetried_AndIsolationComesBackOnceItPasses()
+    {
+        var calls = 0;
+        var now = DateTime.UtcNow;
+        var healthy = false;
+
+        var cache = Cache(() => { calls++; return healthy ? new ScriptRunnerUser.Decision(Identity, "on", false) : new ScriptRunnerUser.Decision(null, "probe timed out", true, Retry: true); }, () => now);
+
+        cache.Get().ShouldBeNull("a failed probe runs scripts as before: nothing that works today stops working");
+        now = now.AddSeconds(30);
+        cache.Get().ShouldBeNull();
+        calls.ShouldBe(1);
+
+        healthy = true;
+        now = now.AddSeconds(31);
+
+        cache.Get().ShouldBe(Identity);
+        calls.ShouldBe(2);
+
+        now = now.AddDays(1);
+        cache.Get().ShouldBe(Identity);
+        calls.ShouldBe(2);
+    }
+
+    [Fact]
     public void FindAccount_ReadsIdsAndHome_FromTheRightLine()
     {
         ScriptRunnerUser.FindAccount(Passwd, "squid-runner").ShouldBe(Identity);
