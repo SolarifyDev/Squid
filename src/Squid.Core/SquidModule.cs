@@ -1,6 +1,7 @@
 using Squid.Core.Caching;
 using Squid.Core.Halibut;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
@@ -86,6 +87,7 @@ public class SquidModule : Module
     private void RegisterRequestProvenance(ContainerBuilder builder)
     {
         builder.Register<IRequestProvenanceAccessor>(c => new HttpRequestProvenanceAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
+        builder.Register<ICallerOriginAccessor>(c => new HttpCallerOriginAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
     }
 
     private void RegisterLogging(ContainerBuilder builder)

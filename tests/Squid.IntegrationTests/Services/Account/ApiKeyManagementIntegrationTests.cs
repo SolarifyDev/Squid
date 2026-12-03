@@ -1,6 +1,8 @@
 using System.Data.Common;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using Npgsql;
@@ -222,7 +224,95 @@ public class ApiKeyManagementIntegrationTests : TestBase
         (await Run<IApiKeyAuthenticationService, UserAccountDto>(s => s.AuthenticateAsync(created.Data.ApiKey))).Id.ShouldBe(alice);
     }
 
+    [Theory]
+    [InlineData(null, ApiKeyKind.User)]
+    [InlineData(ApiKeyKind.User, ApiKeyKind.User)]
+    [InlineData(ApiKeyKind.AiAgent, ApiKeyKind.AiAgent)]
+    public async Task Create_ThroughTheMediator_StoresTheRequestedKind_AndTheKeyAuthenticatesCarryingIt(ApiKeyKind? requested, ApiKeyKind expected)
+    {
+        var alice = await InsertUserAsync("alice");
+
+        var created = await Run<IMediator, CreateUserApiKeyResponse>(m => m.SendAsync<CreateUserApiKeyCommand, CreateUserApiKeyResponse>(new CreateUserApiKeyCommand { Purpose = "agent", Kind = requested }), AsHttpCaller(alice));
+
+        created.Data.Kind.ShouldBe(expected);
+        (await ScalarAsync<short>("SELECT kind FROM user_account_api_key WHERE id = @id", null, created.Data.Id)).ShouldBe((short)expected);
+        (await ScalarAsync<long>("SELECT count(*) FROM user_account_api_key k WHERE position(@p in k::text) > 0", created.Data.ApiKey)).ShouldBe(0L, "an AI-agent key is stored like a user key: only its hash");
+
+        var authenticated = await Run<IApiKeyAuthenticationService, ApiKeyAuthenticationResultDto>(s => s.AuthenticateKeyAsync(created.Data.ApiKey));
+        authenticated.Outcome.ShouldBe(ApiKeyAuthenticationOutcome.Authenticated);
+        authenticated.Identity.Kind.ShouldBe(expected);
+        authenticated.Identity.User.Id.ShouldBe(alice);
+        (await ListAllAsync(new ListApiKeysRequest())).Items.Single().Kind.ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task AnAiAgentKey_CachedByThePreviousReleaseWithoutItsKind_IsNeverReadBack()
+    {
+        var alice = await InsertUserAsync("alice");
+        var created = await Run<IMediator, CreateUserApiKeyResponse>(m => m.SendAsync<CreateUserApiKeyCommand, CreateUserApiKeyResponse>(new CreateUserApiKeyCommand { Purpose = "agent", Kind = ApiKeyKind.AiAgent }), AsHttpCaller(alice));
+        var previousReleaseEntry = new ApiKeyIdentityDto { KeyId = created.Data.Id, KeyHint = created.Data.Hint, User = new UserAccountDto { Id = alice } };
+
+        await Cache.GetOrAddAsync(ApiKeyCacheKeys.PreviousHashFor(ApiKeyMaterial.Hash(created.Data.ApiKey)), _ => Task.FromResult(previousReleaseEntry), new RedisCachingSetting());
+
+        var authenticated = await Run<IApiKeyAuthenticationService, ApiKeyAuthenticationResultDto>(s => s.AuthenticateKeyAsync(created.Data.ApiKey));
+
+        authenticated.Identity.Kind.ShouldBe(ApiKeyKind.AiAgent, "an entry cached without the kind reads back as kind 0; read during a rolling upgrade, it would let an AI-agent key pass as an ordinary one");
+    }
+
+    [Fact]
+    public async Task Create_ThroughTheMediator_AskingForABootstrapKey_IsInvalid_AndStoresNothing()
+    {
+        var alice = await InsertUserAsync("alice");
+
+        await Should.ThrowAsync<FluentValidation.ValidationException>(() => Run<IMediator>(m => m.SendAsync<CreateUserApiKeyCommand, CreateUserApiKeyResponse>(new CreateUserApiKeyCommand { Purpose = "sneaky", Kind = ApiKeyKind.Bootstrap }), AsHttpCaller(alice)));
+
+        (await ScalarAsync<long>("SELECT count(*) FROM user_account_api_key")).ShouldBe(0L);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(ApiKeyKind.User)]
+    [InlineData(ApiKeyKind.AiAgent)]
+    public async Task Create_ByAnAiAgentCall_IsAlwaysAnAiAgentKey_WhateverKindItAsksFor(ApiKeyKind? requested)
+    {
+        var alice = await InsertUserAsync("alice");
+
+        var created = await WithinAiAgentKeyRequestAsync(alice, () => Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(s => s.CreateForUserAsync(alice, alice, new CreateUserApiKeyCommand { Purpose = "laundered", Kind = requested })));
+
+        created.Kind.ShouldBe(ApiKeyKind.AiAgent);
+        (await ScalarAsync<short>("SELECT kind FROM user_account_api_key WHERE id = @id", null, created.Id)).ShouldBe((short)ApiKeyKind.AiAgent, "an agent must not mint itself an ordinary key and stop being recognised as an agent");
+        (await Run<IApiKeyAuthenticationService, ApiKeyAuthenticationResultDto>(s => s.AuthenticateKeyAsync(created.ApiKey))).Identity.Kind.ShouldBe(ApiKeyKind.AiAgent);
+    }
+
+    [Fact]
+    public async Task LegacyCreate_ByAnAiAgentCall_IsAlsoAnAiAgentKey()
+    {
+        var alice = await InsertUserAsync("alice");
+
+        var created = await WithinAiAgentKeyRequestAsync(alice, () => Run<IApiKeyManagementService, CreateApiKeyResponseData>(s => s.CreateForCallerAsync(alice, new CreateApiKeyCommand { Description = "laundered" })));
+
+        (await ScalarAsync<short>("SELECT kind FROM user_account_api_key WHERE id = @id", null, created.Id)).ShouldBe((short)ApiKeyKind.AiAgent);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>Runs <paramref name="body"/> inside an ambient HTTP request authenticated the way the API-key handler authenticates an AI-agent key.</summary>
+    private async Task<T> WithinAiAgentKeyRequestAsync<T>(int ownerId, Func<Task<T>> body)
+    {
+        var accessor = CurrentScope.Resolve<IHttpContextAccessor>();
+        var identity = new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, ownerId.ToString()), new Claim(ClaimTypes.Name, "agent"), new Claim(SquidClaimTypes.ApiKeyId, "1"), new Claim(SquidClaimTypes.ApiKeyKind, nameof(ApiKeyKind.AiAgent)) }, AuthenticationSchemeConstants.ApiKeyAuthenticationScheme);
+
+        accessor.HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+
+        try
+        {
+            return await body();
+        }
+        finally
+        {
+            accessor.HttpContext = null;
+        }
+    }
 
     private static Action<ContainerBuilder> AsHttpCaller(int userId) => builder => builder.RegisterInstance<ICurrentUser>(new HttpCaller(userId)).SingleInstance();
 

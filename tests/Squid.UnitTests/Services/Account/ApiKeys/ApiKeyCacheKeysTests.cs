@@ -24,11 +24,11 @@ public class ApiKeyCacheKeysTests
         const string raw = "q1Z9+/abcdEFGHijklMNOPqrstUVWXyz0123456789A=";
         var row = new UserAccountApiKey { ApiKey = raw, KeyHash = ApiKeyMaterial.Hash(raw) };
 
-        ApiKeyCacheKeys.EvictionKeysFor(row).ShouldBe(new[] { ApiKeyCacheKeys.For(row.KeyHash), "auth:apikey:user:" + raw }, ignoreOrder: true);
+        ApiKeyCacheKeys.EvictionKeysFor(row).ShouldBe(new[] { ApiKeyCacheKeys.For(row.KeyHash), "auth:apikey:hash:" + row.KeyHash, "auth:apikey:user:" + raw }, ignoreOrder: true);
     }
 
     [Fact]
-    public void EvictionKeys_HashedRow_OnlyTheHashKey_NeverTheRawValue()
+    public void EvictionKeys_HashedRow_OnlyTheHashKeys_NeverTheRawValue()
     {
         var raw = ApiKeyMaterial.Generate();
         var hash = ApiKeyMaterial.Hash(raw);
@@ -36,7 +36,7 @@ public class ApiKeyCacheKeysTests
 
         var keys = ApiKeyCacheKeys.EvictionKeysFor(row);
 
-        keys.ShouldBe(new[] { ApiKeyCacheKeys.For(hash) });
+        keys.ShouldBe(new[] { ApiKeyCacheKeys.For(hash), "auth:apikey:hash:" + hash }, ignoreOrder: true, customMessage: "a replica on the previous release caches the same key under the hash prefix without the kind; revoking must evict that entry too");
         keys.ShouldAllBe(k => !k.Contains(raw));
     }
 
@@ -49,7 +49,14 @@ public class ApiKeyCacheKeysTests
     [Fact]
     public void For_UsesAPrefixOlderReplicasNeverRead()
     {
-        // Older replicas cache a different shape under "auth:apikey:user:{raw}"; sharing that prefix would let one version read the other's entries.
-        ApiKeyCacheKeys.For("abc").ShouldBe("auth:apikey:hash:abc");
+        // The previous release caches identities without the key's kind under "auth:apikey:hash:{hash}" (the one before, under "auth:apikey:user:{raw}").
+        // Reading such an entry would yield kind 0, so an AI-agent key would pass as an ordinary one until the entry expired.
+        ApiKeyCacheKeys.For("abc").ShouldBe("auth:apikey:v2:hash:abc");
+    }
+
+    [Fact]
+    public void PreviousHashFor_IsTheKeyThePreviousReleaseCachesUnder()
+    {
+        ApiKeyCacheKeys.PreviousHashFor("abc").ShouldBe("auth:apikey:hash:abc");
     }
 }

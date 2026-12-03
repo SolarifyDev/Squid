@@ -14,6 +14,7 @@ using Squid.Core.Settings.ApiKeys;
 using Squid.Message.Commands.Account;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
+using Squid.Message.Models.Account;
 
 namespace Squid.IntegrationTests.Services.Account;
 
@@ -207,7 +208,22 @@ public class ApiKeyIntegrationTests : TestBase
 
         await Run<IAccountService>(s => s.DeleteApiKeyAsync(created.Id, userId));
 
-        Cache.Removed.ShouldBe(new[] { ApiKeyCacheKeys.ForRawKey(created.ApiKey) });
+        var hash = ApiKeyMaterial.Hash(created.ApiKey);
+
+        Cache.Removed.ShouldBe(new[] { ApiKeyCacheKeys.For(hash), ApiKeyCacheKeys.PreviousHashFor(hash) }, ignoreOrder: true, customMessage: "both releases' hash entries go; nothing keyed by the raw value");
+    }
+
+    [Fact]
+    public async Task ARevokedKey_IsAlsoEvictedFromThePreviousReleasesHashEntry()
+    {
+        var userId = await InsertUserAsync("hana");
+        var created = await Run<IAccountService, CreateApiKeyResponseData>(s => s.CreateApiKeyAsync(userId, "ci"));
+        var previousReleaseEntry = ApiKeyCacheKeys.PreviousHashFor(ApiKeyMaterial.Hash(created.ApiKey));
+
+        await Cache.GetOrAddAsync(previousReleaseEntry, _ => Task.FromResult(new ApiKeyIdentityDto { KeyId = created.Id, User = new UserAccountDto { Id = userId } }), new RedisCachingSetting());
+        await Run<IAccountService>(s => s.DeleteApiKeyAsync(created.Id, userId));
+
+        Cache.Contains(previousReleaseEntry).ShouldBeFalse("a replica on the previous release reads this entry; it must stop authenticating the revoked key at once, not after the TTL");
     }
 
     [Fact]

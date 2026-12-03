@@ -66,7 +66,8 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
         {
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString(CultureInfo.InvariantCulture)),
             new Claim(ClaimTypes.Name, string.IsNullOrWhiteSpace(user.UserName) ? $"apikey_user_{user.Id}" : user.UserName),
-            new Claim(SquidClaimTypes.ApiKeyId, key.KeyId.ToString(CultureInfo.InvariantCulture))
+            new Claim(SquidClaimTypes.ApiKeyId, key.KeyId.ToString(CultureInfo.InvariantCulture)),
+            new Claim(SquidClaimTypes.ApiKeyKind, key.Kind.ToString())
         }, AuthenticationSchemeConstants.ApiKeyAuthenticationScheme);
 
         return new ClaimsPrincipal(identity);

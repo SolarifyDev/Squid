@@ -7,5 +7,8 @@ public enum ApiKeyKind : short
     User = 1,
 
     /// <summary>The shared install key of the internal user that generated install scripts embed, so its raw value stays readable.</summary>
-    Bootstrap = 2
+    Bootstrap = 2,
+
+    /// <summary>A key a person created for an AI agent. Stored and checked exactly like a user key; calls made with it are recorded as coming from an AI agent.</summary>
+    AiAgent = 3
 }
