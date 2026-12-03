@@ -19,6 +19,8 @@ internal class OpenClawClient
         var url = $"{baseUrl.TrimEnd('/')}/tools/invoke";
         var headers = BuildBearerHeaders(gatewayToken);
 
+        OpenClawCleartextWarning.WarnIfCleartext(url, gatewayToken);
+
         var args = ParseArgsJson(argsJson);
         var body = new { tool, action = action ?? "json", args, sessionKey };
 
@@ -53,6 +55,8 @@ internal class OpenClawClient
     {
         var headers = BuildBearerHeaders(token);
 
+        OpenClawCleartextWarning.WarnIfCleartext(url, token);
+
         try
         {
             var httpResponse = await _httpClientFactory.PostAsJsonAsync(url, body, ct, timeout: timeout, headers: headers, shouldLogError: true).ConfigureAwait(false);
@@ -80,6 +84,9 @@ internal class OpenClawClient
         var url = $"{request.BaseUrl.TrimEnd('/')}/v1/chat/completions";
         var headers = BuildChatHeaders(request);
         var body = BuildChatBody(request);
+
+        OpenClawCleartextWarning.WarnIfCleartext(url, request.GatewayToken);
+
         var chatTimeout = request.Timeout < TimeSpan.FromSeconds(60) ? TimeSpan.FromSeconds(120) : request.Timeout;
 
         Log.Information("[OpenClaw] ChatCompletion: {Url} model={Model} messages={Count}", url, request.Model, request.Messages.Count);
@@ -114,6 +121,8 @@ internal class OpenClawClient
         var url = $"{request.BaseUrl.TrimEnd('/')}/v1/chat/completions";
         var headers = BuildChatHeaders(request);
         var body = BuildChatBody(request, stream: true);
+
+        OpenClawCleartextWarning.WarnIfCleartext(url, request.GatewayToken);
         var chatTimeout = request.Timeout < TimeSpan.FromSeconds(60) ? TimeSpan.FromSeconds(120) : request.Timeout;
 
         var client = _httpClientFactory.CreateClient(timeout: chatTimeout, headers: headers);

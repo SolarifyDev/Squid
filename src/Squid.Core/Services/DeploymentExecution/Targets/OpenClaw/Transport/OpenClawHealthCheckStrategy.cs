@@ -1,6 +1,8 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.Http;
+using Squid.Core.Services.Http.Clients;
+using Squid.Core.Services.Security;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
 using Squid.Message.Models.Deployments.Machine;
@@ -15,11 +17,14 @@ public class OpenClawHealthCheckStrategy : IHealthCheckStrategy
 
     private readonly IDeploymentAccountDataProvider _accountDataProvider;
     private readonly ISquidHttpClientFactory _httpClientFactory;
+    private readonly IAtRestSecretProtector _protector;
 
-    public OpenClawHealthCheckStrategy(IDeploymentAccountDataProvider accountDataProvider, ISquidHttpClientFactory httpClientFactory)
+    // Protector optional: DI supplies the real one so the at-rest inline token is decrypted before the probe sends it.
+    public OpenClawHealthCheckStrategy(IDeploymentAccountDataProvider accountDataProvider, ISquidHttpClientFactory httpClientFactory, IAtRestSecretProtector protector = null)
     {
         _accountDataProvider = accountDataProvider;
         _httpClientFactory = httpClientFactory;
+        _protector = protector;
     }
 
     public async Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null)
@@ -28,6 +33,8 @@ public class OpenClawHealthCheckStrategy : IHealthCheckStrategy
 
         if (endpoint == null)
             return new HealthCheckResult(false, "Failed to parse OpenClaw endpoint JSON");
+
+        if (_protector != null) EndpointSecretFields.Unprotect(endpoint, _protector);
 
         if (string.IsNullOrEmpty(endpoint.BaseUrl))
             return new HealthCheckResult(false, "BaseUrl is empty");
@@ -46,6 +53,9 @@ public class OpenClawHealthCheckStrategy : IHealthCheckStrategy
         try
         {
             var url = $"{baseUrl.TrimEnd('/')}/tools/invoke";
+
+            OpenClawCleartextWarning.WarnIfCleartext(url, gatewayToken);
+
             var headers = new Dictionary<string, string> { ["Authorization"] = $"Bearer {gatewayToken}" };
 
             var client = _httpClientFactory.CreateClient(timeout: timeout, headers: headers);

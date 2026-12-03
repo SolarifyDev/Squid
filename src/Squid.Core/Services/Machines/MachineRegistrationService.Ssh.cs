@@ -28,9 +28,10 @@ public partial class MachineRegistrationService
     {
         // Encrypt the proxy password at rest before it lands in the endpoint JSON column. Idempotent +
         // read-both via the shared protector; without a protector (tests) it is stored as-is.
+        var sent = command.ProxyPassword == Security.EndpointSecretFields.MaskedValue ? null : command.ProxyPassword;
         var proxyPassword = _protector != null
-            ? _protector.Protect(command.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope)
-            : command.ProxyPassword;
+            ? _protector.Protect(sent, SshEndpointDto.ProxyPasswordKdfScope)
+            : sent;
 
         return JsonSerializer.Serialize(new SshEndpointDto
         {

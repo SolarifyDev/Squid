@@ -78,6 +78,7 @@ public class MachineService : IMachineService
 
         var machines = _mapper.Map<List<MachineDto>>(data);
 
+        machines.ForEach(MaskEndpointSecrets);
         EnrichWithRuntimeCache(machines);
 
         return new GetMachinesResponse
@@ -115,6 +116,7 @@ public class MachineService : IMachineService
 
         var machines = _mapper.Map<List<MachineDto>>(page.Items);
 
+        machines.ForEach(MaskEndpointSecrets);
         EnrichWithRuntimeCache(machines);
 
         return new ListMachinesResponse { Data = new PagedResult<MachineDto> { Items = machines, TotalCount = page.TotalCount } };
@@ -140,10 +142,14 @@ public class MachineService : IMachineService
 
         var dto = _mapper.Map<MachineDto>(machine);
 
+        MaskEndpointSecrets(dto);
         EnrichWithRuntimeCache(dto);
 
         return new GetMachineResponse { Data = dto };
     }
+
+    // A secret field of the endpoint (a token, a proxy password) is never echoed back: a stored one shows as the masked value, and an edit that sends the masked value (or leaves it out) keeps the stored one.
+    private static void MaskEndpointSecrets(MachineDto machine) => machine.Endpoint = Security.EndpointSecretFields.Mask(machine.Endpoint, MachineChanges.EndpointType(CommunicationStyleParser.Parse(machine.Endpoint)));
 
     private static List<Machine> PageInMemory(List<Machine> machines, int? pageIndex, int? pageSize) => pageIndex.HasValue && pageSize.HasValue ? machines.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value).ToList() : machines;
 
@@ -208,6 +214,7 @@ public class MachineService : IMachineService
         Log.Information("Updated machine {MachineName} (Id={MachineId})", machine.Name, machine.Id);
 
         var dto = _mapper.Map<MachineDto>(machine);
+        MaskEndpointSecrets(dto);
         EnrichWithRuntimeCache(dto);
 
         return new UpdateMachineResponse { Data = dto };
@@ -367,6 +374,9 @@ public class MachineService : IMachineService
         e.Proxy = MergeKubernetesApiProxy(e.Proxy, c.Proxy);
         e.UsePodServiceAccount = c.UsePodServiceAccount ?? e.UsePodServiceAccount;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
+
+        Security.EndpointSecretFields.RestoreMasked(e, Deserialise<KubernetesApiEndpointDto>(json));
+
         return JsonSerializer.Serialize(e);
     }
 
@@ -399,13 +409,20 @@ public class MachineService : IMachineService
         return JsonSerializer.Serialize(e);
     }
 
-    private static string MergeOpenClaw(string json, UpdateMachineCommand c)
+    private string MergeOpenClaw(string json, UpdateMachineCommand c)
     {
         var e = Deserialise<OpenClawEndpointDto>(json);
         e.BaseUrl = c.BaseUrl ?? e.BaseUrl;
         e.InlineGatewayToken = c.InlineGatewayToken ?? e.InlineGatewayToken;
         e.InlineHooksToken = c.InlineHooksToken ?? e.InlineHooksToken;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
+
+        Security.EndpointSecretFields.RestoreMasked(e, Deserialise<OpenClawEndpointDto>(json));
+
+        // Encrypt the merged tokens at rest. Idempotent: a plaintext from the command (or a legacy plaintext row) is
+        // encrypted; an unchanged value carried from the stored (already-encrypted) endpoint passes through untouched.
+        if (_protector != null) Security.EndpointSecretFields.Protect(e, _protector);
+
         return JsonSerializer.Serialize(e);
     }
 
@@ -422,6 +439,8 @@ public class MachineService : IMachineService
         e.ProxyUsername = c.ProxyUsername ?? e.ProxyUsername;
         e.ProxyPassword = c.ProxyPassword ?? e.ProxyPassword;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
+
+        Security.EndpointSecretFields.RestoreMasked(e, Deserialise<SshEndpointDto>(json));
 
         // Encrypt the merged proxy password at rest. Protect is idempotent: a plaintext from the command
         // is encrypted; an unchanged value carried from the existing (already-encrypted) endpoint passes
