@@ -3,12 +3,14 @@ using Mediator.Net.Pipeline;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Message.Attributes;
 using Squid.Message.Constants;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
+using Squid.Message.Requests.Deployments.Runbook;
 
 namespace Squid.Core.Middlewares.Authorization;
 
@@ -70,6 +72,14 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         if (required.Count == 0) return ResourceScopeFrame.Unrestricted;
 
         var permissions = required.Select(a => a.ForMessage(message)).ToList();
+        if (spaceId == null && message is IRunbookRunReadRequest runRead)
+        {
+            var spaces = await _targetResolver.ResolveSpacesAsync(message, cancellationToken).ConfigureAwait(false);
+            if (spaces.SpaceIds.Count != 1)
+                throw new RunbookEntityNotFoundException("Runbook Run", runRead.RunId);
+            spaceId = spaces.SpaceIds.Single();
+        }
+
         EnsureSpaceContext(permissions, spaceId);
 
         var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, permissions, ct => _targetResolver.ResolveAsync(message, ct))

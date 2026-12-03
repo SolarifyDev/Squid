@@ -73,7 +73,7 @@ public class RunbookControllerTests
             .ReturnsAsync(response);
         var controller = new RunbookController(mediator.Object);
 
-        var result = await controller.EligibleEnvironmentsAsync(21, 11, 7, CancellationToken.None);
+        var result = await controller.GetEligibleEnvironmentsAsync(21, 11, 7, CancellationToken.None);
 
         result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeSameAs(response);
     }
@@ -175,7 +175,7 @@ public class RunbookControllerTests
             });
 
         var controller = new RunbookController(mediator.Object);
-        var result = await controller.DetailAsync(
+        var result = await controller.GetDetailAsync(
             id: 21,
             projectId: 11,
             spaceId: 7,
@@ -198,7 +198,7 @@ public class RunbookControllerTests
             .ReturnsAsync(new GetRunbookResponse());
         var controller = new RunbookController(mediator.Object);
 
-        var result = await controller.DetailAsync(
+        var result = await controller.GetDetailAsync(
             id: 21,
             projectId: null,
             spaceId: 7,

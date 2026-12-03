@@ -4,6 +4,7 @@ using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Machines;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Snapshots;
 
 namespace Squid.Core.Services.DeploymentExecution.Runbooks;
@@ -29,6 +30,7 @@ internal static class RunbookTargetEligibility
         return machines.Where(machine =>
             machine.SpaceId == spaceId
             && !machine.IsDisabled
+            && machine.HealthStatus != MachineHealthStatus.Unavailable
             && DeploymentTargetFinder.ParseIds(machine.EnvironmentIds).Contains(environmentId)
             && MatchesRoles(machine, stepRoles, actionRoles)
             && HasSupportedEndpoint(machine.Endpoint));

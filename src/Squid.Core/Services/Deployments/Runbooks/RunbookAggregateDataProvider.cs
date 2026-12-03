@@ -3,6 +3,7 @@ using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
+using Squid.Core.Services.Security;
 using Squid.Message.Enums;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -120,7 +121,8 @@ public class RunbookAggregateDataProvider(
     IRepository repository,
     IUnitOfWork unitOfWork,
     IGenericDataProvider genericDataProvider,
-    IRunbookAggregateWriteObserver writeObserver) : IRunbookAggregateDataProvider
+    IRunbookAggregateWriteObserver writeObserver,
+    Lazy<IVariableEncryptionService> encryption) : IRunbookAggregateDataProvider
 {
     public async Task<Runbook> CreateAsync(
         int projectId,
@@ -229,7 +231,7 @@ public class RunbookAggregateDataProvider(
             var source = await GetOwnedAggregateAsync(sourceRunbookId, projectId, spaceId, ct)
                 .ConfigureAwait(false);
 
-            var sourceSteps = await repository.Query<DeploymentStep>()
+            var sourceSteps = await repository.QueryNoTracking<DeploymentStep>()
                 .Where(s => s.ProcessId == source.Process.Id)
                 .OrderBy(s => s.StepOrder)
                 .ThenBy(s => s.Id)
@@ -242,7 +244,7 @@ public class RunbookAggregateDataProvider(
                 .ToListAsync(ct)
                 .ConfigureAwait(false);
 
-            var sourceActions = await repository.Query<DeploymentAction>()
+            var sourceActions = await repository.QueryNoTracking<DeploymentAction>()
                 .Where(a => sourceStepIds.Contains(a.StepId))
                 .OrderBy(a => a.StepId)
                 .ThenBy(a => a.ActionOrder)
@@ -283,7 +285,7 @@ public class RunbookAggregateDataProvider(
                 Id = processId,
                 ProjectId = projectId,
                 SpaceId = spaceId,
-                Version = source.Process.Version,
+                Version = 1,
                 ProcessKind = DeploymentProcessKind.Runbook,
                 OwnerId = runbookId
             };
@@ -383,6 +385,7 @@ public class RunbookAggregateDataProvider(
             await repository.InsertAsync(variableSet, ct).ConfigureAwait(false);
             await NotifyCopyAsync(RunbookAggregateCopyStage.VariableSetInserted, runbookId, processId, variableSetId, ct)
                 .ConfigureAwait(false);
+            await CopyVariablesAsync(source.VariableSet.Id, variableSetId, ct).ConfigureAwait(false);
 
             await InsertIfAnyAsync(copiedSteps, ct).ConfigureAwait(false);
             await NotifyCopyAsync(RunbookAggregateCopyStage.StepsInserted, runbookId, processId, variableSetId, ct)
@@ -411,7 +414,33 @@ public class RunbookAggregateDataProvider(
             await NotifyCopyAsync(RunbookAggregateCopyStage.RunbookInserted, runbookId, processId, variableSetId, ct)
                 .ConfigureAwait(false);
             return runbook;
-        }, cancellationToken).ConfigureAwait(false);
+        }, System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task CopyVariablesAsync(int sourceSetId, int targetSetId, CancellationToken ct)
+    {
+        var variables = await repository.QueryNoTracking<Variable>(v => v.VariableSetId == sourceSetId).ToListAsync(ct).ConfigureAwait(false);
+        if (variables.Count == 0) return;
+
+        var ids = await ReserveIdMapAsync("variable_id_seq", variables.Select(v => v.Id).ToList(), ct).ConfigureAwait(false);
+        var sourceIds = ids.Keys.ToList();
+        var scopes = await repository.QueryNoTracking<VariableScope>(s => sourceIds.Contains(s.VariableId)).ToListAsync(ct).ConfigureAwait(false);
+
+        foreach (var variable in variables)
+        {
+            variable.Id = ids[variable.Id];
+            variable.VariableSetId = targetSetId;
+            if (variable.IsSensitive && !string.IsNullOrEmpty(variable.Value))
+                variable.Value = encryption.Value.EncryptAsync(encryption.Value.Decrypt(variable.Value, sourceSetId), targetSetId);
+        }
+
+        await repository.InsertAllAsync(variables, ct).ConfigureAwait(false);
+        await InsertIfAnyAsync(scopes.Select(scope => new VariableScope
+        {
+            VariableId = ids[scope.VariableId],
+            ScopeType = scope.ScopeType,
+            ScopeValue = scope.ScopeValue
+        }).ToList(), ct).ConfigureAwait(false);
     }
 
     public async Task DeleteAsync(
@@ -592,13 +621,19 @@ public class RunbookAggregateDataProvider(
 
         await using var command = connection.CreateCommand();
         command.Transaction = dbContext.Database.CurrentTransaction?.GetDbTransaction();
-        command.CommandText = $"SELECT nextval('{sequenceName}')::integer";
+        command.CommandText = "SELECT nextval(CAST(@sequence AS regclass))::integer FROM generate_series(1, @count)";
+        var sequence = command.CreateParameter();
+        sequence.ParameterName = "sequence";
+        sequence.Value = sequenceName;
+        command.Parameters.Add(sequence);
+        var size = command.CreateParameter();
+        size.ParameterName = "count";
+        size.Value = count;
+        command.Parameters.Add(size);
 
-        for (var i = 0; i < count; i++)
-        {
-            var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            reserved.Add(Convert.ToInt32(value));
-        }
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            reserved.Add(reader.GetInt32(0));
 
         return sourceIds.Zip(reserved)
             .ToDictionary(pair => pair.First, pair => pair.Second);

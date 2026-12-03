@@ -85,8 +85,7 @@ public class RunbookService(
                 nameof(command.Runbook),
                 "Runbook input is required.");
 
-        var spaceId = model.SpaceId;
-        if (spaceId <= 0)
+        if (command.SpaceId is not int spaceId || spaceId <= 0)
         {
             throw new RunbookValidationException(
                 "runbook.space_required",
@@ -151,13 +150,15 @@ public class RunbookService(
             if (model.AllowedEnvironmentIds != null)
             {
                 var ids = model.AllowedEnvironmentIds.Distinct().Order().ToArray();
-                var (_, environments) = await environmentDataProvider
-                    .GetEnvironmentPagingAsync(spaceId, cancellationToken: cancellationToken).ConfigureAwait(false);
-                var environmentIds = environments.Select(environment => environment.Id).ToHashSet();
-                if (ids.Any(id => !environmentIds.Contains(id)))
+                var environments = ids.Length == 0
+                    ? []
+                    : await environmentDataProvider.GetEnvironmentsByIdsAsync(ids.ToList(), cancellationToken).ConfigureAwait(false);
+                if (environments.Count != ids.Length || environments.Any(environment => environment.SpaceId != spaceId))
                     throw new RunbookValidationException("runbook.invalid_allowed_environments",
                         nameof(model.AllowedEnvironmentIds), "All allowed environments must belong to the Runbook space.");
 
+                await EnsureCanChangeAllowedEnvironmentsAsync(project, runbook.AllowedEnvironmentIds, ids, cancellationToken)
+                    .ConfigureAwait(false);
                 runbook.AllowedEnvironmentIds = ids;
             }
 
@@ -384,30 +385,23 @@ public class RunbookService(
         if (environments.Count == 0)
             return new GetRunbookEligibleEnvironmentsResponseData();
 
-        var machines = await machineDataProvider
-            .GetMachinesByFilterAsync(environments.Select(environment => environment.Id).ToHashSet(), [], cancellationToken)
-            .ConfigureAwait(false);
+        var grants = currentUser.IsInternal ? null : await authorizationService.GetScopeGrantsAsync(new ResourceScopeRequest
+        {
+            UserId = currentUser.Id.Value,
+            Permission = Permission.RunbookRun,
+            SpaceId = spaceId
+        }, cancellationToken).ConfigureAwait(false);
+        var machines = await machineDataProvider.GetMachinesInSpaceInListOrderAsync(spaceId, cancellationToken).ConfigureAwait(false);
 
         var result = new GetRunbookEligibleEnvironmentsResponseData();
         foreach (var environment in environments.OrderBy(e => e.SortOrder).ThenBy(e => e.Name).ThenBy(e => e.Id))
         {
-            if (!IsEnvironmentEligible(published.Process, environment, machines))
+            var scope = new ResourceScopeTarget(project.Id, project.ProjectGroupId, environment.Id);
+            if (grants != null && !grants.Any(grant => ResourceScopeRules.Allows(grant, scope)))
                 continue;
 
-            if (!currentUser.IsInternal)
-            {
-                var permission = await authorizationService.CheckPermissionAsync(new PermissionCheckRequest
-                {
-                    UserId = currentUser.Id.Value,
-                    Permission = Permission.RunbookRun,
-                    ProjectId = project.Id,
-                    ProjectGroupId = project.ProjectGroupId,
-                    SpaceId = project.SpaceId,
-                    EnvironmentId = environment.Id
-                }, cancellationToken).ConfigureAwait(false);
-                if (!permission.IsAuthorized)
-                    continue;
-            }
+            if (!IsEnvironmentEligible(published.Process, environment, machines))
+                continue;
 
             result.Environments.Add(ToEnvironmentDto(environment));
         }
@@ -484,8 +478,7 @@ public class RunbookService(
             throw new RunbookValidationException("runbook.environment_not_allowed", nameof(command.EnvironmentId),
                 "This environment is not allowed by the Runbook settings.");
 
-        var machines = await machineDataProvider
-            .GetMachinesByFilterAsync([environment.Id], [], cancellationToken).ConfigureAwait(false);
+        var machines = await machineDataProvider.GetMachinesInSpaceInListOrderAsync(spaceId, cancellationToken).ConfigureAwait(false);
         if (!IsEnvironmentEligible(published.Process, environment, machines))
         {
             throw new RunbookValidationException(
@@ -662,6 +655,28 @@ public class RunbookService(
         }
 
         return runbook;
+    }
+
+    private async Task EnsureCanChangeAllowedEnvironmentsAsync(
+        Persistence.Entities.Deployments.Project project, int[] previous, int[] next, CancellationToken ct)
+    {
+        var changed = previous.ToHashSet();
+        changed.SymmetricExceptWith(next);
+        if (currentUser.IsInternal || changed.Count == 0) return;
+
+        var grants = await authorizationService.GetScopeGrantsAsync(new ResourceScopeRequest
+        {
+            UserId = currentUser.Id.Value,
+            Permission = Permission.RunbookEdit,
+            SpaceId = project.SpaceId
+        }, ct).ConfigureAwait(false);
+        var projectScope = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
+        var allowed = previous.Length == 0 || next.Length == 0
+            ? grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, projectScope))
+            : ResourceScopeRules.Covers(grants, changed.Select(id => new ResourceScopeTarget(project.Id, project.ProjectGroupId, id)).ToArray());
+
+        if (!allowed)
+            throw new PermissionDeniedException(Permission.RunbookEdit, "Runbook edit permission does not cover the requested environment changes.");
     }
 
     private async Task EnsurePermissionAsync(

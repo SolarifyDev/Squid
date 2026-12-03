@@ -140,7 +140,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
     {
         var runbook = await CreateRunbookAsync("Runbook remote cancellation");
         var marker = Path.Combine(Path.GetTempPath(), $"squid-runbook-{Guid.NewGuid():N}.pid");
-        var actionId = await SeedScriptAsync(runbook.ProcessId, $"echo $$ > '{marker}'; sleep 120");
+        var actionId = await SeedScriptAsync(runbook.ProcessId, $"echo before-cancel; echo $$ > '{marker}'; exec sleep 120");
         await PublishAsync(runbook);
         var (running, firstJob) = await QueueAsync(runbook);
         var (waiting, _) = await QueueAsync(runbook);
@@ -155,6 +155,10 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
             using var process = System.Diagnostics.Process.GetProcessById(pid);
             process.HasExited.ShouldBeFalse();
             await fixture.Run<IInFlightScriptStore>(async store => (await store.ListAsync(running.TaskId)).ShouldHaveSingleItem());
+            using var logDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!await fixture.Run<IServerTaskService, bool>(async tasks =>
+                (await tasks.GetTaskLogsAsync(running.TaskId)).Items.Any(line => line.MessageText == "before-cancel")))
+                await Task.Delay(100, logDeadline.Token);
 
             var queue = Substitute.For<ISquidBackgroundJobClient>();
             queue.Schedule(Arg.Any<Expression<Func<IRunbookTaskExecutor, Task>>>(), Arg.Any<TimeSpan>()).Returns("slot-retry");
@@ -204,7 +208,12 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         finally
         {
             if (!delivery.IsCompleted)
-                await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(running.TaskId));
+            {
+                var task = await ReadTaskAsync(running.TaskId);
+                if (!TaskState.IsTerminal(task.State))
+                    await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(running.TaskId));
+                await delivery.WaitAsync(TimeSpan.FromSeconds(30));
+            }
             File.Delete(marker);
         }
     }
@@ -227,7 +236,9 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         {
             await tasks.TransitionStateAsync(abandoned.TaskId, TaskState.Pending, TaskState.Executing);
             await db.Set<ServerTask>().Where(task => task.Id == abandoned.TaskId)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.LeaseRenewedAt, old));
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(task => task.LeaseRenewedAt, (DateTimeOffset?)null)
+                    .SetProperty(task => task.LastModifiedDate, old));
 
             await db.Set<ServerTask>().Where(task => task.Id == queued.TaskId || task.Id == unconfirmed.TaskId)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.QueueTime, old));
@@ -236,6 +247,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         });
 
         await fixture.Run<RunbookInterruptedExecutionRecurringJob>(job => job.Execute());
+        (await ReadTaskAsync(abandoned.TaskId)).State.ShouldBe(TaskState.Executing);
         await fixture.Run<IServerTaskLeaseReaperService>(async reaper => (await reaper.ReapStaleAsync()).ShouldBe(1));
         await fixture.Run<IServerTaskDataProvider>(tasks => tasks.TransitionStateAsync(live.TaskId, TaskState.Pending, TaskState.Executing));
         await DeliverAsync(abandonedJob);
@@ -256,6 +268,14 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
             (await tasks.GetTaskLogsAsync(abandoned.TaskId)).Items.ShouldBeEmpty();
             (await tasks.GetTaskLogsAsync(unconfirmed.TaskId)).Items.ShouldBeEmpty();
         });
+        await fixture.Run<IServerTaskControlService>(async control =>
+        {
+            await control.CancelRunbookTaskAsync(live.TaskId);
+            await control.CancelRunbookTaskAsync(queued.TaskId);
+            await control.CancelRunbookTaskAsync(recent.TaskId);
+        });
+        await fixture.Run<IServerTaskDataProvider>(tasks =>
+            tasks.TransitionStateAsync(live.TaskId, TaskState.Cancelling, TaskState.Cancelled));
     }
 
     private Task<ServerTask> ReadTaskAsync(int taskId) => fixture.Run<IServerTaskDataProvider, ServerTask>(

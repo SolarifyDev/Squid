@@ -29,17 +29,29 @@ public class GetRunbookRunsResponseData
     public List<RunbookRunStatusDto> Runs { get; set; } = [];
 }
 
-// The read service checks RunbookView using persisted scope, not request fields.
-public class GetRunbookRunRequest : IRequest
+public interface IRunbookRunReadRequest : ISpaceScoped
 {
+    int RunId { get; }
+}
+
+[RequiresPermission(Permission.RunbookView)]
+public class GetRunbookRunRequest : IRequest, IRunbookRunReadRequest
+{
+    [ResourceScope(ResourceKind.RunbookRun)]
     public int RunId { get; set; }
+
+    public int? SpaceId { get; set; }
 }
 
 public class GetRunbookRunResponse : SquidResponse<RunbookRunStatusDto>;
 
-public class GetRunbookRunLogsRequest : IRequest
+[RequiresPermission(Permission.RunbookView)]
+public class GetRunbookRunLogsRequest : IRequest, IRunbookRunReadRequest
 {
+    [ResourceScope(ResourceKind.RunbookRun)]
     public int RunId { get; set; }
+
+    public int? SpaceId { get; set; }
 
     public long? AfterSequenceNumber { get; set; }
 

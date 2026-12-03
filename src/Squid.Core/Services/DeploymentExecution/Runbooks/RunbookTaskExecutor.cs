@@ -8,6 +8,9 @@ using Squid.Core.Services.Jobs;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
+using Squid.Core.Services.Deployments.Environments;
+using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Machines;
@@ -26,6 +29,8 @@ namespace Squid.Core.Services.DeploymentExecution.Runbooks;
 public sealed class RunbookTaskExecutor(
     IRunbookRunDataProvider runbookRunDataProvider,
     IRunbookPublicationDataProvider publicationDataProvider,
+    IProjectDataProvider projects,
+    IEnvironmentDataProvider environments,
     IMachineDataProvider machineDataProvider,
     ITransportRegistry transportRegistry,
     IEndpointContextBuilder endpointContextBuilder,
@@ -100,6 +105,11 @@ public sealed class RunbookTaskExecutor(
             if (runbook == null || runbook.SpaceId != run.SpaceId || !runbook.AllowsEnvironment(run.EnvironmentId))
                 throw new InvalidOperationException("This environment is no longer allowed by the Runbook settings.");
 
+            var project = await projects.GetProjectByIdAsync(run.ProjectId, cancellationToken).ConfigureAwait(false);
+            var environment = await environments.GetEnvironmentByIdAsync(run.EnvironmentId, cancellationToken).ConfigureAwait(false);
+            if (project?.SpaceId != run.SpaceId || environment?.SpaceId != run.SpaceId)
+                throw new InvalidOperationException("The Runbook project or environment no longer exists in this space.");
+
             var published = await publicationDataProvider
                 .GetPublishedDataAsync(run.RunbookId, run.SnapshotId, cancellationToken)
                 .ConfigureAwait(false);
@@ -110,7 +120,7 @@ public sealed class RunbookTaskExecutor(
             RunbookPublicationValidator.EnsureSupported(published.Process);
 
             var machines = await machineDataProvider
-                .GetMachinesByFilterAsync([run.EnvironmentId], [], cancellationToken)
+                .GetMachinesInSpaceInListOrderAsync(run.SpaceId, cancellationToken)
                 .ConfigureAwait(false);
 
             var actions = published.Process.StepSnapshots
@@ -147,11 +157,22 @@ public sealed class RunbookTaskExecutor(
                             pair.Step,
                             pair.Action,
                             owner,
+                        async (lines, ct) =>
+                        {
+                            var entries = lines.Select(line => new ServerTaskLogWriteEntry
+                            {
+                                SequenceNumber = ++sequence,
+                                Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
+                                MessageText = line.Text,
+                                Source = "Runbook"
+                            }).ToList();
+                            await serverTaskService.AddLogsAsync(serverTaskId, entries, ct).ConfigureAwait(false);
+                        },
                             cancellationToken)
                         .ConfigureAwait(false);
 
-                    sequence = await WriteResultLogsAsync(run.Task.Id, result, sequence, cancellationToken)
-                        .ConfigureAwait(false);
+                    if (!result.OutputStreamed)
+                        sequence = await WriteResultLogsAsync(run.Task.Id, result, sequence, cancellationToken).ConfigureAwait(false);
 
                     if (!result.Success)
                         throw new InvalidOperationException(result.BuildErrorSummary());
@@ -195,6 +216,7 @@ public sealed class RunbookTaskExecutor(
         DeploymentStepSnapshotDataDto step,
         DeploymentActionSnapshotDataDto action,
         string owner,
+        ScriptOutputSink outputSink,
         CancellationToken cancellationToken)
     {
         var style = CommunicationStyleParser.Parse(machine.Endpoint);
@@ -211,11 +233,15 @@ public sealed class RunbookTaskExecutor(
         if (current?.State != TaskState.Executing || current.LeaseOwner != owner)
             throw new InvalidOperationException("The Runbook task is no longer executing.");
 
+        var variables = transport.Variables.ContributeVariables(endpoint);
+        var masker = new SensitiveValueMasker(variables.Where(v => v.IsSensitive).Select(v => v.Value));
         return await transport.Strategy.ExecuteScriptAsync(new ScriptExecutionRequest
         {
             Machine = machine,
             EndpointContext = endpoint,
-            Variables = transport.Variables.ContributeVariables(endpoint),
+            Variables = variables,
+            Masker = masker,
+            OutputSink = (lines, ct) => outputSink(lines.Select(line => line with { Text = masker.Mask(line.Text) }).ToList(), ct),
             ScriptBody = action.Properties[SpecialVariables.Action.ScriptBody],
             Syntax = ScriptSyntax.Bash,
             ExecutionMode = ExecutionMode.DirectScript,

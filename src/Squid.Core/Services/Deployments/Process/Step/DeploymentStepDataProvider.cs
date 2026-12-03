@@ -28,6 +28,8 @@ public interface IDeploymentStepDataProvider : IScopedDependency
 
     Task<PagedResult<DeploymentStep>> GetDeploymentStepPageAsync(int processId, int skip, int take, CancellationToken cancellationToken = default);
 
+    Task<PagedResult<DeploymentStep>> GetRunbookStepPageAsync(int processId, int runbookId, int skip, int take, CancellationToken cancellationToken = default);
+
     Task DeleteDeploymentStepsByProcessIdAsync(int processId, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -127,11 +129,21 @@ public class DeploymentStepDataProvider(
 
     public async Task<PagedResult<DeploymentStep>> GetDeploymentStepPageAsync(int processId, int skip, int take, CancellationToken cancellationToken = default)
     {
-        // The canonical deployment-only list has no Runbook draft context.
         var projectProcesses = repository.Query<DeploymentProcess>()
             .Where(p => p.ProcessKind == DeploymentProcessKind.ProjectDeployment && p.OwnerId == null);
         var query = BuildListQuery(processId).Where(s => projectProcesses.Any(p => p.Id == s.ProcessId));
+        return await BuildPageAsync(query, skip, take, cancellationToken).ConfigureAwait(false);
+    }
 
+    public Task<PagedResult<DeploymentStep>> GetRunbookStepPageAsync(int processId, int runbookId, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var runbookProcesses = repository.Query<DeploymentProcess>(p => p.ProcessKind == DeploymentProcessKind.Runbook && p.OwnerId == runbookId);
+        var query = BuildListQuery(processId).Where(s => runbookProcesses.Any(p => p.Id == s.ProcessId));
+        return BuildPageAsync(query, skip, take, cancellationToken);
+    }
+
+    private static async Task<PagedResult<DeploymentStep>> BuildPageAsync(IQueryable<DeploymentStep> query, int skip, int take, CancellationToken cancellationToken)
+    {
         var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
         var items = await query.OrderBy(s => s.StepOrder).ThenBy(s => s.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
 

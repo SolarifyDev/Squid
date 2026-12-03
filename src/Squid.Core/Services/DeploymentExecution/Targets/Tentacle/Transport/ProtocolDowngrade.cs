@@ -64,7 +64,8 @@ internal static class ProtocolDowngrade
             if (withdrew) return await CancelOverV1Async(context, target, ex, deadline.Token, confirmV1Stop).ConfigureAwait(false);
 
             // Still V2 (or no answer): the V2 cancel under way is the one to finish. A failed one rethrows its own failure, a slow one keeps the whole deadline.
-            return new CancelOutcome(session.Version, await v2Cancel.WaitAsync(deadline.Token).ConfigureAwait(false));
+            var status = await v2Cancel.WaitAsync(deadline.Token).ConfigureAwait(false);
+            return await ReadCancelOutcomeAsync(session, target.Ticket, status, confirmV1Stop, deadline.Token).ConfigureAwait(false);
         }
     }
 
@@ -116,6 +117,15 @@ internal static class ProtocolDowngrade
         // V1 can reply Complete when it hands cancellation off to a script that is still starting.
         if (confirmV1Stop && session.Version == ScriptProtocolVersion.V1 && status.IsTerminal)
             status = await ObserveFailure(session.ProbeAsync(ticket)).WaitAsync(deadline).ConfigureAwait(false);
+
+        if (confirmV1Stop)
+        {
+            for (var attempt = 0; attempt < 10 && !status.IsTerminal; attempt++)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250), deadline).ConfigureAwait(false);
+                status = await ObserveFailure(session.ProbeAsync(ticket)).WaitAsync(deadline).ConfigureAwait(false);
+            }
+        }
 
         return new CancelOutcome(session.Version, status);
     }

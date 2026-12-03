@@ -8,9 +8,9 @@ namespace Squid.Core.Services.Deployments.Runbooks;
 
 public interface IRunbookRunReadService : IScopedDependency
 {
-    Task<RunbookRunStatusDto> GetStatusAsync(int runId, CancellationToken ct = default);
+    Task<RunbookRunStatusDto> GetStatusAsync(int runId, CancellationToken ct = default, int? spaceId = null);
 
-    Task<ServerTaskLogPageDto> GetLogsAsync(int runId, long? afterSequenceNumber, int? take, CancellationToken ct = default);
+    Task<ServerTaskLogPageDto> GetLogsAsync(int runId, long? afterSequenceNumber, int? take, CancellationToken ct = default, int? spaceId = null);
 }
 
 public sealed class RunbookRunReadService(
@@ -19,9 +19,9 @@ public sealed class RunbookRunReadService(
     IEnvironmentDataProvider environments,
     IServerTaskService tasks) : IRunbookRunReadService
 {
-    public async Task<RunbookRunStatusDto> GetStatusAsync(int runId, CancellationToken ct = default)
+    public async Task<RunbookRunStatusDto> GetStatusAsync(int runId, CancellationToken ct = default, int? spaceId = null)
     {
-        var run = await accessGuard.GetReadableRunAsync(runId, ct).ConfigureAwait(false);
+        var run = await GetReadableRunAsync(runId, spaceId, ct).ConfigureAwait(false);
         var snapshot = await publications.GetPublishedAsync(run.RunbookId, run.SnapshotId, ct).ConfigureAwait(false)
             ?? throw new RunbookEntityNotFoundException("Runbook Run", runId);
         var environment = await environments.GetEnvironmentByIdAsync(run.EnvironmentId, ct).ConfigureAwait(false);
@@ -46,9 +46,18 @@ public sealed class RunbookRunReadService(
         };
     }
 
-    public async Task<ServerTaskLogPageDto> GetLogsAsync(int runId, long? afterSequenceNumber, int? take, CancellationToken ct = default)
+    public async Task<ServerTaskLogPageDto> GetLogsAsync(int runId, long? afterSequenceNumber, int? take, CancellationToken ct = default, int? spaceId = null)
+    {
+        var run = await GetReadableRunAsync(runId, spaceId, ct).ConfigureAwait(false);
+        return await tasks.GetTaskLogsAsync(run.ServerTaskId, afterSequenceNumber, take, ct).ConfigureAwait(false);
+    }
+
+    private async Task<Squid.Core.Persistence.Entities.Deployments.RunbookRun> GetReadableRunAsync(int runId, int? spaceId, CancellationToken ct)
     {
         var run = await accessGuard.GetReadableRunAsync(runId, ct).ConfigureAwait(false);
-        return await tasks.GetTaskLogsAsync(run.ServerTaskId, afterSequenceNumber, take, ct).ConfigureAwait(false);
+        if (spaceId.HasValue && run.SpaceId != spaceId.Value)
+            throw new RunbookEntityNotFoundException("Runbook Run", runId);
+
+        return run;
     }
 }

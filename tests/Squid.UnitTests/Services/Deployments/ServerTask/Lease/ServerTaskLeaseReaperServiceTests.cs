@@ -85,7 +85,8 @@ public class ServerTaskLeaseReaperServiceTests
         _checkpoints.Setup(c => c.DeleteAsync(8, It.IsAny<CancellationToken>()))
             .Callback(() => order.Add("checkpoint")).Returns(Task.CompletedTask);
         var service = new ServerTaskLeaseReaperService(_leases.Object, _taskService.Object, _checkpoints.Object,
-            _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object, keeper: keeper.Object);
+            _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object, keeper: keeper.Object,
+            runs: Mock.Of<IRunbookRunDataProvider>());
 
         (await service.ReapStaleAsync()).ShouldBe(confirmed ? 1 : 0);
         order.ShouldBe(confirmed ? ["agent", "state", "checkpoint"] : ["agent"]);

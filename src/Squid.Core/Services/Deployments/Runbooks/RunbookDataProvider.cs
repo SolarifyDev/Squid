@@ -71,11 +71,14 @@ public class RunbookDataProvider(IRepository repository) : IRunbookDataProvider
             .Where(r => r.ProjectId == projectId && r.SpaceId == spaceId);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var offset = ((long)pageIndex - 1) * pageSize;
+        if (offset >= count)
+            return (count, []);
 
         var runbooks = await query
             .OrderBy(r => r.Name)
             .ThenBy(r => r.Id)
-            .Skip((pageIndex - 1) * pageSize)
+            .Skip((int)offset)
             .Take(pageSize)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);

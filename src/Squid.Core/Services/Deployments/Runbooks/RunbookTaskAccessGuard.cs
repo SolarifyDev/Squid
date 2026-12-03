@@ -70,7 +70,22 @@ public sealed class RunbookTaskAccessGuard(
             throw new RunbookEntityNotFoundException(entity, id);
 
         var project = await projectDataProvider.GetProjectByIdAsync(run.ProjectId, cancellationToken).ConfigureAwait(false);
-        if (project == null || project.SpaceId != run.SpaceId)
+        if (project == null)
+        {
+            // Keep surviving task records manageable after their project is deleted.
+            if (currentUser.IsInternal) return;
+            if (currentUser.Id is int userId &&
+                (await authorizationService.CheckPermissionAsync(new PermissionCheckRequest
+                {
+                    UserId = userId,
+                    Permission = Permission.AdministerSystem
+                }, cancellationToken).ConfigureAwait(false)).IsAuthorized)
+                return;
+
+            throw new RunbookEntityNotFoundException(entity, id);
+        }
+
+        if (project.SpaceId != run.SpaceId)
             throw new RunbookEntityNotFoundException(entity, id);
 
         if (currentUser.IsInternal)

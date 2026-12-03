@@ -183,7 +183,7 @@ public class VariableDataProvider : IVariableDataProvider
     // The owner, space and role-scope filters every variable set list shares; each list adds only its own ordering and paging.
     private async Task<IQueryable<VariableSet>> BuildListQueryAsync(VariableSetOwnerType? ownerType, int? ownerId, int? spaceId, CancellationToken cancellationToken)
     {
-        var query = _repository.Query<VariableSet>();
+        var query = _repository.Query<VariableSet>(vs => vs.OwnerType != VariableSetOwnerType.Runbook);
 
         if (ownerType.HasValue)
             query = query.Where(vs => vs.OwnerType == ownerType.Value);

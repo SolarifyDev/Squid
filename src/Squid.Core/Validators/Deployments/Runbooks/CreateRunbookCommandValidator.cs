@@ -12,7 +12,8 @@ public class CreateRunbookCommandValidator : FluentMessageValidator<CreateRunboo
         RuleFor(c => c.Runbook.ProjectId).GreaterThan(0)
             .When(c => c.Runbook != null);
 
-        RuleFor(c => c.Runbook.SpaceId).GreaterThan(0)
+        RuleFor(c => c.SpaceId).NotNull().GreaterThan(0)
+            .OverridePropertyName("Runbook.SpaceId")
             .When(c => c.Runbook != null);
 
         RuleFor(c => c.Runbook.Name).NotEmpty().MaximumLength(200)
