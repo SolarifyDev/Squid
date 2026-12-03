@@ -5,13 +5,14 @@ using Squid.Message.Enums;
 namespace Squid.Core.Services.Messaging;
 
 /// <summary>
-/// What a Mediator message declares about itself for callers: its public summary (<see cref="MessageSummaryAttribute"/>) and, for a command,
-/// its change-risk tier (<see cref="ChangeRiskAttribute"/>). The one source the OpenAPI document and any other description of the API read.
-/// Read once per message type.
+/// What a Mediator message declares about itself for callers: its public summary (<see cref="MessageSummaryAttribute"/>), for a command its
+/// change-risk tier (<see cref="ChangeRiskAttribute"/>), and who may send it (<see cref="HumanOnlyAttribute"/>,
+/// <see cref="InteractiveSessionOnlyAttribute"/>). The one source the OpenAPI document, the AI-agent gate and any other description of the API
+/// read. Read once per message type.
 /// </summary>
 public static class MessageMetadata
 {
-    private sealed record Declared(string Summary, ChangeRisk? Risk);
+    private sealed record Declared(string Summary, ChangeRisk? Risk, bool HumanOnly, bool InteractiveSessionOnly);
 
     private static readonly ConcurrentDictionary<Type, Declared> Cache = new();
 
@@ -21,7 +22,13 @@ public static class MessageMetadata
     /// <summary>The command's change-risk tier; null for a request, or a command that declares none.</summary>
     public static ChangeRisk? RiskOf(Type messageType) => DeclaredOn(messageType).Risk;
 
+    /// <summary>Whether a call from an AI agent is refused.</summary>
+    public static bool IsHumanOnly(Type messageType) => DeclaredOn(messageType).HumanOnly;
+
+    /// <summary>Whether only a person signed in interactively (a JWT session, no API key) may send it.</summary>
+    public static bool IsInteractiveSessionOnly(Type messageType) => DeclaredOn(messageType).InteractiveSessionOnly;
+
     private static Declared DeclaredOn(Type messageType) => Cache.GetOrAdd(messageType, Read);
 
-    private static Declared Read(Type messageType) => new(messageType.GetCustomAttribute<MessageSummaryAttribute>()?.Summary, messageType.GetCustomAttribute<ChangeRiskAttribute>()?.Risk);
+    private static Declared Read(Type messageType) => new(messageType.GetCustomAttribute<MessageSummaryAttribute>()?.Summary, messageType.GetCustomAttribute<ChangeRiskAttribute>()?.Risk, messageType.IsDefined(typeof(HumanOnlyAttribute), true), messageType.IsDefined(typeof(InteractiveSessionOnlyAttribute), true));
 }

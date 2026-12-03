@@ -12,6 +12,12 @@ public interface ICallerOriginAccessor
     CallerOrigin Current { get; }
 
     bool IsAiAgent { get; }
+
+    /// <summary>
+    /// Whether a person signed in interactively is calling: the primary identity is a JWT session, no API key of any kind authenticated the call
+    /// as well, and it is not an AI-agent call. A service account never qualifies: it cannot sign in, so it never holds a JWT.
+    /// </summary>
+    bool IsInteractiveSession { get; }
 }
 
 /// <summary>
@@ -32,6 +38,8 @@ public sealed class HttpCallerOriginAccessor : ICallerOriginAccessor
 
     public bool IsAiAgent => Current != CallerOrigin.None;
 
+    public bool IsInteractiveSession => IsInteractive(_httpContextAccessor?.HttpContext);
+
     public static CallerOrigin Resolve(HttpContext context)
     {
         if (context == null) return CallerOrigin.None;
@@ -40,6 +48,12 @@ public sealed class HttpCallerOriginAccessor : ICallerOriginAccessor
 
         return entry != CallerOrigin.None ? entry : KeyOrigin(context.User);
     }
+
+    public static bool IsInteractive(HttpContext context) => context?.User is { } principal && IsSession(principal.Identity as ClaimsIdentity) && !principal.Identities.Any(IsApiKey) && Resolve(context) == CallerOrigin.None;
+
+    private static bool IsSession(ClaimsIdentity identity) => identity is { IsAuthenticated: true } && !IsApiKey(identity);
+
+    private static bool IsApiKey(ClaimsIdentity identity) => identity.AuthenticationType == AuthenticationSchemeConstants.ApiKeyAuthenticationScheme;
 
     private static CallerOrigin EntryOrigin(HttpContext context) => context.Features.Get<IAiAgentEntryFeature>()?.Origin ?? CallerOrigin.None;
 

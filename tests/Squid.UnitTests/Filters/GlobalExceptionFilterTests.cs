@@ -221,6 +221,24 @@ public class GlobalExceptionFilterTests
         (string.IsNullOrEmpty(context.HttpContext.Response.Headers.RetryAfter) ? null : context.HttpContext.Response.Headers.RetryAfter.ToString()).ShouldBe(retryAfter);
     }
 
+    public static TheoryData<Exception, string> AgentGateRefusals => new()
+    {
+        { new Squid.Core.Services.AiAgents.Exceptions.HumanOnlyOperationException("SubmitInterruptionCommand"), "HumanOnlyOperation" },
+        { new Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException("SubmitInterruptionCommand"), "InteractiveSessionRequired" },
+    };
+
+    [Theory]
+    [MemberData(nameof(AgentGateRefusals))]
+    public void AgentGateRefusals_Map403_WithTheirErrorKind_AndNoPermissionHints(Exception exception, string errorKind)
+    {
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.Forbidden, exception.Message);
+        Response(context).ErrorKind.ShouldBe(errorKind);
+        Response(context).MissingPermission.ShouldBeNull("no permission would let an AI agent do this");
+        Response(context).Msg.ShouldNotContain("SubmitInterruptionCommand");
+    }
+
     [Fact]
     public void ImportedReadOnly_409()
     {

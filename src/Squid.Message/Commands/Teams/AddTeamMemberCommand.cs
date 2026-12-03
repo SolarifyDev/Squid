@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Teams;
 [RequiresPermission(Permission.TeamEdit)]
 [MessageSummary("Add a user to a team.")]
 [ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class AddTeamMemberCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Team)]
