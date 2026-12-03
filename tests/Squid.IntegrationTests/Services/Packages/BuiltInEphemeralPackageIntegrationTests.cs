@@ -21,7 +21,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// the last deployment using it has ended, the backstop, restoring by pushing the same file, and the owner's hard rule that only the file goes, with every release,
 /// deployment, task, log and selected-package row left exactly as it was.
 /// </summary>
-public class BuiltInEphemeralPackageIntegrationTests : TestBase, IDisposable
+public class BuiltInEphemeralPackageIntegrationTests : IntegrationTestBase<BuiltInEphemeralPackageIntegrationTests>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-it-ephemeral-{Guid.NewGuid():N}");
 

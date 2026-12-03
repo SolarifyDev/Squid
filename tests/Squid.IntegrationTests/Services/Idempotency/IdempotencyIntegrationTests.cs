@@ -26,7 +26,7 @@ namespace Squid.IntegrationTests.Services.Idempotency;
 /// a retry runs once and replays the same answer without its secret, a different request with the key is refused, concurrent duplicates run
 /// once, a failed command keeps no key, a dead reservation is taken over exactly once, and old records are purged.
 /// </summary>
-public class IdempotencyIntegrationTests : TestBase
+public class IdempotencyIntegrationTests : IntegrationTestBase<IdempotencyIntegrationTests>
 {
     private const string MigrationScript = "20261203_add_idempotency_record.sql";
 

@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Concurrency;
 /// row first wins and the other no-ops. A task nobody leased is never recovered. Cancelling→Cancelled frees the environment's concurrency slot;
 /// Executing→Paused keeps the checkpoint.
 /// </summary>
-public class IntegrationServerTaskLease : TestBase
+public class IntegrationServerTaskLease : IntegrationTestBase<IntegrationServerTaskLease>
 {
     private static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(5);
     private static readonly string Owner = ServerTaskLeaseOwner.Current;

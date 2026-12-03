@@ -26,7 +26,7 @@ namespace Squid.IntegrationTests.Services.AiAgents;
 /// before it writes anything or reserves its key, while a person (JWT session, User key, Bootstrap key) sends the same command as before, and
 /// the agent's other commands still run and still honour the key.
 /// </summary>
-public class AgentGateIntegrationTests : TestBase
+public class AgentGateIntegrationTests : IntegrationTestBase<AgentGateIntegrationTests>
 {
     private const string OriginalPassword = "Original-Passw0rd";
     private const string NewPassword = "Replaced-Passw0rd";

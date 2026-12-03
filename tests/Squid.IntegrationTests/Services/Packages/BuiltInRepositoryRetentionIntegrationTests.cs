@@ -23,7 +23,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// version (refused while a release selects it, shared blobs kept), and the retention run and its preview. Its own database, so the other built-in classes and this
 /// one never see each other's feeds.
 /// </summary>
-public class BuiltInRepositoryRetentionIntegrationTests : TestBase, IDisposable
+public class BuiltInRepositoryRetentionIntegrationTests : IntegrationTestBase<BuiltInRepositoryRetentionIntegrationTests>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-it-retention-{Guid.NewGuid():N}");
 

@@ -20,7 +20,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Rollback;
 /// paths use the real services — they must throw before any deployment is
 /// created.
 /// </summary>
-public class RollbackDeploymentTests : TestBase
+public class RollbackDeploymentTests : IntegrationTestBase<RollbackDeploymentTests>
 {
     public RollbackDeploymentTests() : base("DeploymentRollbackAction", "squid_it_deployment_rollback_action")
     {

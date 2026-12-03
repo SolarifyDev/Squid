@@ -22,7 +22,7 @@ namespace Squid.IntegrationTests.Services.DeploymentExecution;
 /// real <see cref="HalibutMachineExecutionStrategy"/> resolved from the container then picks the sensitive-variable envelope from it.
 /// A current agent gets V2, an old one keeps getting V1, and the real Calamari decryptor reads both.
 /// </summary>
-public class SensitiveVariableFormatIntegrationTests : TestBase
+public class SensitiveVariableFormatIntegrationTests : IntegrationTestBase<SensitiveVariableFormatIntegrationTests>
 {
     private const string Secret = "S-08-integration-secret";
 

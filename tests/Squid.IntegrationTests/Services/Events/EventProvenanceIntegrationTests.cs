@@ -21,7 +21,7 @@ namespace Squid.IntegrationTests.Services.Events;
 /// the same provenance from one real <see cref="HttpRequestProvenanceAccessor"/> over an ambient HTTP request.
 /// </summary>
 [Collection("EventsAudit")]
-public class EventProvenanceIntegrationTests : TestBase
+public class EventProvenanceIntegrationTests : IntegrationTestBase<EventProvenanceIntegrationTests>
 {
     private const string MigrationScript = "20261129_record_event_api_key_id.sql";
     private const string OriginMigrationScript = "20261203_add_event_origin.sql";

@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// <c>RunInBackground</c>: the request only queues it, and the captured job — run in a fresh scope, as Hangfire
 /// would — imports as the session owner and ends the session, whether it succeeds or is refused.
 /// </summary>
-public class OctopusImportBackgroundConfirmationIntegrationTests : TestBase
+public class OctopusImportBackgroundConfirmationIntegrationTests : IntegrationTestBase<OctopusImportBackgroundConfirmationIntegrationTests>
 {
     private const int SpaceId = 7;
     private const string ExportPassword = "fake-export-password-for-tests";

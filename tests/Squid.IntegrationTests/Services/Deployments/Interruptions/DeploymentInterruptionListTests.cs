@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Interruptions;
 /// here, so a canonical page built beside it can never change what the legacy list (and the deployment pipeline that shares it) sends; and
 /// that canonical page: paging, count, oldest-first ordering, only the task's pending interruptions of the request space.
 /// </summary>
-public class DeploymentInterruptionListTests : TestBase
+public class DeploymentInterruptionListTests : IntegrationTestBase<DeploymentInterruptionListTests>
 {
     private const string LegacySql = """
         SELECT d.id, d.action_name, d.administrator_override_user_id, d.administrator_override_user_name, d.created_by, d.created_date, d.deployment_id, d.error_message, d.form_json, d.interruption_type, d.last_modified_by, d.last_modified_date, d.machine_name, d.resolution, d.resolved_at, d.responsible_team_ids, d.responsible_user_id, d.server_task_id, d.space_id, d.step_display_order, d.step_name, d.submitted_values_json

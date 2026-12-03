@@ -29,7 +29,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// confirmation writes, that a reused library is never rewritten, that concurrent confirmations cannot
 /// duplicate a library, and the runtime precedence the preview warning describes.
 /// </summary>
-public class OctopusImportLibraryVariableSetIntegrationTests : TestBase
+public class OctopusImportLibraryVariableSetIntegrationTests : IntegrationTestBase<OctopusImportLibraryVariableSetIntegrationTests>
 {
     private const int SpaceId = 7;
     private const string ExportPassword = "fake-lvs-export-password";

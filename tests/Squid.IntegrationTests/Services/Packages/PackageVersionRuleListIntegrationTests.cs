@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// service on main and pinned here, and the canonical page built beside it from the same rows and order — by package id, then row id —
 /// counted over the feed, other feeds left out, a feed of another space not found. Rules are space-level: no role scope narrows them.
 /// </summary>
-public class PackageVersionRuleListIntegrationTests : TestBase
+public class PackageVersionRuleListIntegrationTests : IntegrationTestBase<PackageVersionRuleListIntegrationTests>
 {
     private const string LegacySql = """
         SELECT e.space_id AS "SpaceId"

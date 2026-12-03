@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.Events;
 /// document with the same id, and not events recorded before the id was stored.
 /// </summary>
 [Collection("EventsAudit")]
-public class IntegrationDocumentHistoryFilter : TestBase
+public class IntegrationDocumentHistoryFilter : IntegrationTestBase<IntegrationDocumentHistoryFilter>
 {
     private const int SpaceId = 890;
 

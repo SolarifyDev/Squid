@@ -13,7 +13,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Process;
 /// The deployment process list queries against real Postgres: the legacy paging query's SQL, captured from the unmodified data provider on
 /// main and pinned here with and without a role-scope frame, so a canonical list built beside it can never change what the legacy list sends.
 /// </summary>
-public class DeploymentProcessDataProviderListTests : TestBase
+public class DeploymentProcessDataProviderListTests : IntegrationTestBase<DeploymentProcessDataProviderListTests>
 {
     public DeploymentProcessDataProviderListTests() : base("DeploymentProcessDataProviderList", "squid_it_process_list")
     {

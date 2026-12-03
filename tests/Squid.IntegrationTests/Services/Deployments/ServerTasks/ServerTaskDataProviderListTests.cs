@@ -17,7 +17,7 @@ namespace Squid.IntegrationTests.Services.Deployments.ServerTasks;
 /// canonical page built beside it: paging, count, most-recently-queued-first ordering with an id tie-breaker, the project and state filters
 /// and role scope.
 /// </summary>
-public class ServerTaskDataProviderListTests : TestBase
+public class ServerTaskDataProviderListTests : IntegrationTestBase<ServerTaskDataProviderListTests>
 {
     public ServerTaskDataProviderListTests() : base("ServerTaskDataProviderList", "squid_it_server_task_list")
     {

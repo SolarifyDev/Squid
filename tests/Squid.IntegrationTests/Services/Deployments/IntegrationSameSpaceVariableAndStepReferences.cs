@@ -23,7 +23,7 @@ namespace Squid.IntegrationTests.Services.Deployments;
 /// record already stores keeps saving while the write adds no new bad reference; roles and names are not ids and are never looked up. A save
 /// looks each kind up once, however many variables it holds.
 /// </summary>
-public class IntegrationSameSpaceVariableAndStepReferences : TestBase
+public class IntegrationSameSpaceVariableAndStepReferences : IntegrationTestBase<IntegrationSameSpaceVariableAndStepReferences>
 {
     private const int SpaceId = 1;
     private const int OtherSpaceId = 2;

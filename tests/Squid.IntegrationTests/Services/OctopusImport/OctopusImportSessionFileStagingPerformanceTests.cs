@@ -18,7 +18,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// logical bytes and the managed memory the bundle build needed, so a change to the store can be compared run against run.
 /// </summary>
 [Trait("Category", "Performance")]
-public class OctopusImportSessionFileStagingPerformanceTests(ITestOutputHelper output) : TestBase("OctopusImportStagingPerformance", "squid_it_octopus_import_staging_performance")
+public class OctopusImportSessionFileStagingPerformanceTests(ITestOutputHelper output) : IntegrationTestBase<OctopusImportSessionFileStagingPerformanceTests>("OctopusImportStagingPerformance", "squid_it_octopus_import_staging_performance")
 {
     private const int Releases = 5000;
     private const int Deployments = 6500;

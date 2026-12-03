@@ -23,7 +23,7 @@ namespace Squid.IntegrationTests.Services.Deployments;
 /// environment of another space or one that does not exist is refused with only the bad ids named and nothing written; a record already
 /// stored with a bad reference keeps saving while the write adds none, and a record of no space is not checked.
 /// </summary>
-public class IntegrationSameSpaceReferences : TestBase
+public class IntegrationSameSpaceReferences : IntegrationTestBase<IntegrationSameSpaceReferences>
 {
     private const int SpaceId = 1;
     private const int OtherSpaceId = 2;

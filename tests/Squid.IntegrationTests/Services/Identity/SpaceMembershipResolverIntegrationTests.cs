@@ -29,7 +29,7 @@ namespace Squid.IntegrationTests.Services.Identity;
 /// is the seeded "Squid Administrators" → default Space scenario that
 /// motivated the resolver fix; it is the regression these tests guard.</para>
 /// </summary>
-public class SpaceMembershipResolverIntegrationTests : TestBase
+public class SpaceMembershipResolverIntegrationTests : IntegrationTestBase<SpaceMembershipResolverIntegrationTests>
 {
     public SpaceMembershipResolverIntegrationTests()
         : base("SpaceMembershipResolver", "squid_it_space_membership_resolver")

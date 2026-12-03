@@ -18,7 +18,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// DI-resolved contributor decrypts them, a row saved before the change (plaintext) keeps working and is protected on its next
 /// save, the API never returns a token, and concurrent readers/writers of one row never see a half-protected value.
 /// </summary>
-public class IntegrationOpenClawSecretsAtRest : TestBase
+public class IntegrationOpenClawSecretsAtRest : IntegrationTestBase<IntegrationOpenClawSecretsAtRest>
 {
     private const string Envelope = "SQUID_ENCRYPTED_V2:";
 

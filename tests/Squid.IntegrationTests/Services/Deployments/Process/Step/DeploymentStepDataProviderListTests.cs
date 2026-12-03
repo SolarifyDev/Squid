@@ -11,7 +11,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Process.Step;
 /// and pinned here, so a canonical list built beside it can never change what the legacy list sends. Steps carry no scope column: the
 /// process they are listed under is the resource the authorization pipeline checks.
 /// </summary>
-public class DeploymentStepDataProviderListTests : TestBase
+public class DeploymentStepDataProviderListTests : IntegrationTestBase<DeploymentStepDataProviderListTests>
 {
     public DeploymentStepDataProviderListTests() : base("DeploymentStepDataProviderList", "squid_it_step_list")
     {

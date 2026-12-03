@@ -18,7 +18,7 @@ namespace Squid.IntegrationTests.Services.DeploymentExecution;
 /// process-wide cache), and another pod that never probed the agent then picks ScriptService V2 for it from the shared store. Before
 /// the fix the Kubernetes health check stored nothing, so a Kubernetes agent was dispatched over V1 on every pod forever.
 /// </summary>
-public class KubernetesAgentCapabilitiesIntegrationTests : TestBase
+public class KubernetesAgentCapabilitiesIntegrationTests : IntegrationTestBase<KubernetesAgentCapabilitiesIntegrationTests>
 {
     public KubernetesAgentCapabilitiesIntegrationTests() : base("KubernetesAgentCapabilities", "squid_it_k8s_agent_caps")
     {

@@ -7,7 +7,7 @@ using Squid.Core.Services.DeploymentExecution.Tentacle;
 namespace Squid.IntegrationTests.Services.Server;
 
 /// <summary>Real Postgres and DI: the container supplies the real announcer to both agent health-check strategies, and an agent's trust report survives the machine row.</summary>
-public class IntegrationServerCertificateAnnouncerWiring : TestBase
+public class IntegrationServerCertificateAnnouncerWiring : IntegrationTestBase<IntegrationServerCertificateAnnouncerWiring>
 {
     public IntegrationServerCertificateAnnouncerWiring() : base("ServerCertificateAnnouncerWiring", "squid_it_server_cert_announcer")
     {

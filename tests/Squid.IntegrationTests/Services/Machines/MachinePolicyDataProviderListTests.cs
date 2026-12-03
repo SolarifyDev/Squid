@@ -13,7 +13,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// canonical page, which lists exactly the legacy list's policies (every space's when no space is named, one space's when one is), name then
 /// id, with paging.
 /// </summary>
-public class MachinePolicyDataProviderListTests : TestBase
+public class MachinePolicyDataProviderListTests : IntegrationTestBase<MachinePolicyDataProviderListTests>
 {
     private const string LegacySql =
         """

@@ -12,7 +12,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// pinned here, and the canonical page built beside it from the same ordering — by name, then id — counted over every store. Stores are
 /// system-level: no space or role scope narrows them.
 /// </summary>
-public class PackageStoreListIntegrationTests : TestBase
+public class PackageStoreListIntegrationTests : IntegrationTestBase<PackageStoreListIntegrationTests>
 {
     private const string LegacySql = """
         SELECT p.id, p.created_by, p.created_date, p.is_default, p.kind, p.last_modified_by, p.last_modified_date, p.last_test_message, p.last_test_succeeded, p.last_tested_date, p.name, p.properties, p.secret

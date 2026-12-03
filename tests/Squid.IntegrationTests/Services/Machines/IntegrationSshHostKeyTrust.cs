@@ -24,7 +24,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// the unchanged behaviour of targets that do, the learn race, and what the deploy puts on the remote host (file modes, hostile paths).
 /// Tier: high fidelity — the production strategy, factory, store and DI wiring against a real sshd, the real SFTP subsystem and a real shell.
 /// </summary>
-public class IntegrationSshHostKeyTrust : TestBase
+public class IntegrationSshHostKeyTrust : IntegrationTestBase<IntegrationSshHostKeyTrust>
 {
     private const int SpaceId = 893;
 
