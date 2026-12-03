@@ -9,7 +9,9 @@ public class EnvironmentMapping : Profile
     public EnvironmentMapping()
     {
         CreateMap<Environment, EnvironmentDto>();
-        CreateMap<EnvironmentDto, Environment>();
+        // Protection is changed only by UpdateEnvironmentProtectionCommand.
+        CreateMap<EnvironmentDto, Environment>()
+            .ForMember(dest => dest.IsProtected, opt => opt.Ignore());
 
         CreateMap<CreateEnvironmentCommand, Environment>();
 

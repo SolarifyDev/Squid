@@ -46,6 +46,15 @@ public class EnvironmentController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("PUT", "{id:int}/protection")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateEnvironmentProtectionResponse))]
+    public async Task<IActionResult> UpdateEnvironmentProtectionAsync([FromBody] UpdateEnvironmentProtectionCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<UpdateEnvironmentProtectionCommand, UpdateEnvironmentProtectionResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("list")]
     [SucceededBy(nameof(ListEnvironmentsAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetEnvironmentsResponse))]
