@@ -97,8 +97,12 @@ public sealed class TentacleSecretFileTests : IDisposable
         Should.NotThrow(() => TentacleSecretFile.Harden(path, new RecordingPermissions(), users));
     }
 
+    /// <summary>
+    /// Tightening to 0600 while root still owns the file and THEN failing to hand it over would leave a root-owned 0600 file the
+    /// service user cannot read. The handover therefore comes first.
+    /// </summary>
     [Fact]
-    public void Harden_RestrictsBeforeHandover()
+    public void Harden_HandsOverBeforeRestricting()
     {
         var path = NewFile();
         var order = new System.Collections.Generic.List<string>();
@@ -107,7 +111,45 @@ public sealed class TentacleSecretFileTests : IDisposable
 
         TentacleSecretFile.Harden(path, perms, users);
 
-        order.ShouldBe(new[] { "restrict", "chown" });
+        order.ShouldBe(new[] { "chown", "restrict" });
+    }
+
+    [Fact]
+    public void Harden_WhenTheHandoverFails_DoesNotTighten_SoTheServiceUserKeepsAccess()
+    {
+        var path = NewFile();
+        var perms = new RecordingPermissions();
+        var users = new FakeServiceUsers { Elevated = true, Exists = true, ChownSucceeds = false };
+
+        TentacleSecretFile.Harden(path, perms, users);
+
+        perms.Restricted.ShouldBeEmpty("a root-owned file that could not be handed over must keep its readable mode");
+    }
+
+    [Fact]
+    public void Harden_WhenTheHandoverFails_RealFileKeepsItsMode()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var path = NewFile("pfx-bytes");
+        var mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+        File.SetUnixFileMode(path, mode);
+
+        TentacleSecretFile.Harden(path, FilePermissionManagerFactory.Resolve(), new FakeServiceUsers { Elevated = true, Exists = true, ChownSucceeds = false });
+
+        File.GetUnixFileMode(path).ShouldBe(mode);
+        File.ReadAllText(path).ShouldBe("pfx-bytes");
+    }
+
+    [Fact]
+    public void Harden_WhenTheHandoverSucceeds_TightensTheFileThatIsNowTheServiceUsers()
+    {
+        var path = NewFile();
+        var perms = new RecordingPermissions();
+
+        TentacleSecretFile.Harden(path, perms, new FakeServiceUsers { Elevated = true, Exists = true });
+
+        perms.Restricted.ShouldBe(new[] { path });
     }
 
     private sealed class RecordingPermissions : IFilePermissionManager
