@@ -109,13 +109,13 @@ public class SshHealthCheckStrategy : IHealthCheckStrategy
             Log.Information("[SSH] Custom health check script passed on {Host}", connectionInfo.Host);
         }
 
-        return new HealthCheckResult(true, $"SSH health check passed — {connectionInfo.Host}:{connectionInfo.Port}{LearnedHostKeyNote(scope)}");
+        return new HealthCheckResult(true, $"SSH health check passed — {connectionInfo.Host}:{connectionInfo.Port}{HostKeyNote(scope)}");
     }
 
-    // A target with no pinned host key trusts its first connection and records it; the check result says so.
-    internal static string LearnedHostKeyNote(ISshConnectionScope scope)
+    // A target with no operator-set fingerprint learns its host key; the check result says when it was first seen or has changed.
+    internal static string HostKeyNote(ISshConnectionScope scope)
     {
-        return string.IsNullOrEmpty(scope.LearnedHostKeyFingerprint) ? string.Empty : $" (no host key was pinned: trusted {scope.LearnedHostKeyFingerprint} on first use and recorded it as the target's fingerprint)";
+        return string.IsNullOrEmpty(scope.HostKeyNotice) ? string.Empty : $" ({scope.HostKeyNotice})";
     }
 
     /// <summary>How long each SSH and SFTP connect of the probe may take: the machine policy's connect timeout (the SSH client's own fallback for a non-positive one), else the default.</summary>

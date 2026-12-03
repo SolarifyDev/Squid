@@ -14,7 +14,11 @@ public class SshEndpointDto
     public string CommunicationStyle { get; set; }
     public string Host { get; set; }
     public int Port { get; set; } = 22;
+    /// <summary>The fingerprint the operator configured. Strict: a host presenting another key is refused.</summary>
     public string Fingerprint { get; set; }
+
+    /// <summary>The key Squid saw on the first connection while <see cref="Fingerprint"/> was empty. Advisory: a later change is reported but the connection continues. Never edited by the UI; reset when the operator edits <see cref="Fingerprint"/>.</summary>
+    public string LearnedFingerprint { get; set; }
     public string RemoteWorkingDirectory { get; set; }
     public SshProxyType ProxyType { get; set; }
     public string ProxyHost { get; set; }

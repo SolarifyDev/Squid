@@ -54,7 +54,7 @@ public class SshHostKeyTrustTests
         scope.IsHostKeyTrusted(Presented).ShouldBeTrue();
 
         store.Calls.ShouldBeEmpty();
-        scope.LearnedHostKeyFingerprint.ShouldBeNull();
+        scope.HostKeyNotice.ShouldBeNull();
     }
 
     [Fact]
@@ -78,18 +78,43 @@ public class SshHostKeyTrustTests
         scope.IsHostKeyTrusted(Presented).ShouldBeTrue("the SFTP connection of the same scope");
 
         store.Calls.Select(c => $"{c.MachineId}|{c.Fingerprint}").ShouldBe(new[] { "7|SHA256:" + Presented }, "the second connection compares against what was learned instead of asking again");
-        scope.LearnedHostKeyFingerprint.ShouldBe("SHA256:" + Presented);
+        scope.HostKeyNotice.ShouldContain("SHA256:" + Presented);
+        scope.HostKeyNotice.ShouldContain("first use");
     }
 
     [Fact]
-    public void NoPin_AnotherConnectionRecordedADifferentKeyFirst_ThisOneIsRefusedAgainstThat()
+    public void NoPin_TheLearnedKeyDiffers_ItWarnsWithBothKeysAndHowToFixIt_AndTheConnectionContinues()
     {
         var store = new RecordingStore(new SshHostKeyLearnResult("SHA256:" + Other, false));
         var scope = NewScope(null, store, machineId: 7);
 
-        scope.IsHostKeyTrusted(Presented).ShouldBeFalse();
+        scope.IsHostKeyTrusted(Presented).ShouldBeTrue("a rebuilt host or a load-balanced pool must keep deploying");
 
-        scope.LearnedHostKeyFingerprint.ShouldBeNull("it wrote nothing");
+        scope.HostKeyNotice.ShouldContain("SHA256:" + Other);
+        scope.HostKeyNotice.ShouldContain("SHA256:" + Presented);
+        scope.HostKeyNotice.ShouldContain("clear the target's fingerprint to re-learn");
+        scope.HostKeyNotice.ShouldContain("set the fingerprint on the target");
+    }
+
+    [Fact]
+    public void NoPin_TheLearnedKeyDiffers_TheSecondConnectionOfTheScopeAlsoContinues_WithoutAskingTheStoreAgain()
+    {
+        var store = new RecordingStore(new SshHostKeyLearnResult("SHA256:" + Other, false));
+        var scope = NewScope(null, store, machineId: 7);
+
+        scope.IsHostKeyTrusted(Presented).ShouldBeTrue();
+        scope.IsHostKeyTrusted(Presented).ShouldBeTrue();
+
+        store.Calls.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void NoPin_TheOperatorSetOneMeanwhile_ItIsStrict_AndAMismatchIsRefused()
+    {
+        var store = new RecordingStore(new SshHostKeyLearnResult("SHA256:" + Other, false, Configured: true));
+
+        NewScope(null, store, machineId: 7).IsHostKeyTrusted(Presented).ShouldBeFalse();
+        NewScope(null, new RecordingStore(new SshHostKeyLearnResult("SHA256:" + Presented, false, Configured: true)), machineId: 7).IsHostKeyTrusted(Presented).ShouldBeTrue();
     }
 
     [Fact]
@@ -100,7 +125,7 @@ public class SshHostKeyTrustTests
 
         scope.IsHostKeyTrusted(Presented).ShouldBeTrue();
 
-        scope.LearnedHostKeyFingerprint.ShouldBeNull("only the connection that wrote it reports it");
+        scope.HostKeyNotice.ShouldBeNull("only the connection that wrote it reports it");
     }
 
     [Theory]
@@ -114,7 +139,7 @@ public class SshHostKeyTrustTests
         scope.IsHostKeyTrusted(Presented).ShouldBeTrue();
 
         store.Calls.ShouldBeEmpty();
-        scope.LearnedHostKeyFingerprint.ShouldBeNull();
+        scope.HostKeyNotice.ShouldBeNull();
     }
 
     [Fact]
@@ -130,7 +155,7 @@ public class SshHostKeyTrustTests
 
         scope.IsHostKeyTrusted(Presented).ShouldBeTrue();
 
-        scope.LearnedHostKeyFingerprint.ShouldBeNull();
+        scope.HostKeyNotice.ShouldBeNull();
     }
 
     [Fact]
@@ -156,7 +181,7 @@ public class SshHostKeyTrustTests
     public void ADeployThatLearnedAKey_SaysSoInItsLog_OneThatDidNot_IsUntouched()
     {
         var learned = new Mock<ISshConnectionScope>();
-        learned.SetupGet(s => s.LearnedHostKeyFingerprint).Returns("SHA256:abc");
+        learned.SetupGet(s => s.HostKeyNotice).Returns("noticed SHA256:abc");
         var plain = new Mock<ISshConnectionScope>();
 
         var withNotice = SshExecutionStrategy.WithHostKeyNotice(new Squid.Core.Services.DeploymentExecution.Script.ScriptExecutionResult { Success = true, LogLines = new List<string> { "out" } }, learned.Object);
@@ -164,7 +189,7 @@ public class SshHostKeyTrustTests
 
         withNotice.LogLines.Count.ShouldBe(2);
         withNotice.LogLines[0].ShouldContain("SHA256:abc");
-        withNotice.LogLines[0].ShouldContain("first use");
+        
         withNotice.LogLines[1].ShouldBe("out");
         without.LogLines.ShouldBe(new[] { "out" });
     }
@@ -173,10 +198,10 @@ public class SshHostKeyTrustTests
     public void AHealthCheckThatLearnedAKey_SaysSoInItsResult_OneThatDidNot_AddsNothing()
     {
         var learned = new Mock<ISshConnectionScope>();
-        learned.SetupGet(s => s.LearnedHostKeyFingerprint).Returns("SHA256:abc");
+        learned.SetupGet(s => s.HostKeyNotice).Returns("noticed SHA256:abc");
 
-        SshHealthCheckStrategy.LearnedHostKeyNote(learned.Object).ShouldContain("SHA256:abc");
-        SshHealthCheckStrategy.LearnedHostKeyNote(new Mock<ISshConnectionScope>().Object).ShouldBeEmpty();
+        SshHealthCheckStrategy.HostKeyNote(learned.Object).ShouldContain("SHA256:abc");
+        SshHealthCheckStrategy.HostKeyNote(new Mock<ISshConnectionScope>().Object).ShouldBeEmpty();
     }
 
     private static SshConnectionScope NewScope(string configured, ISshHostKeyStore store, int machineId)

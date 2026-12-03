@@ -24,7 +24,7 @@ namespace Squid.E2ETests.Deployments.Ssh;
 /// <summary>
 /// Host-key trust on first use and remote file modes against the REAL OpenSSH daemon in the fixture's Linux container (a different OpenSSH
 /// and userland than the developer machine the integration suite also ran on): a target that pins no fingerprint learns it from its first
-/// connection, a changed key is refused, and what the deploy leaves on the remote host is owner-only.
+/// connection, an operator-typed fingerprint is strict (a changed key is refused), and the script left on the host is owner-only.
 /// Soft-skips when Docker is unavailable, like its siblings. Runs in the e2e-k8s-pipeline workflow (Category=E2E).
 /// </summary>
 [Trait("Category", "E2E")]
@@ -49,19 +49,17 @@ public class SshHostKeyTrustE2ETests : IClassFixture<SshDeployPackageE2EFixture>
         var machineId = await RegisterTargetWithoutFingerprintAsync().ConfigureAwait(false);
         var files = new DeploymentFileCollection(new[] { DeploymentFile.Asset("sensitiveVariables.json", Encoding.UTF8.GetBytes("{\"k\":\"v\"}")) });
 
-        var first = await ExecuteAsync(machineId, "ls -ld .; ls -l script.sh sensitiveVariables.json", files).ConfigureAwait(false);
+        var first = await ExecuteAsync(machineId, "ls -l script.sh sensitiveVariables.json", files).ConfigureAwait(false);
 
         first.Success.ShouldBeTrue(string.Join("\n", first.LogLines.Concat(first.StderrLines)));
-        SshHostKeyPolicy.Decide(await StoredFingerprintAsync(machineId).ConfigureAwait(false), _fixture.Fingerprint).ShouldBe(SshHostKeyVerdict.Trusted, "the key the container presented was recorded");
+        SshHostKeyPolicy.Decide(await StoredFingerprintAsync(machineId).ConfigureAwait(false), _fixture.Fingerprint).ShouldBe(SshHostKeyVerdict.Trusted, "the key the container presented was learned");
         first.LogLines.ShouldContain(l => l.Contains("first use"));
-        ModeOf(first, " .").ShouldBe("drwx------");
         ModeOf(first, "script.sh").ShouldBe("-rwx------");
-        ModeOf(first, "sensitiveVariables.json").ShouldBe("-rw-------");
 
         await SetStoredFingerprintAsync(machineId, "SHA256:" + new string('A', 43)).ConfigureAwait(false);
         var refused = await ExecuteAsync(machineId, "echo must-not-run", files).ConfigureAwait(false);
 
-        refused.Success.ShouldBeFalse();
+        refused.Success.ShouldBeFalse("the operator-typed fingerprint is strict");
         string.Join("\n", refused.LogLines.Concat(refused.StderrLines)).ShouldContain("host key mismatch");
         refused.LogLines.ShouldNotContain("must-not-run");
     }
@@ -108,7 +106,7 @@ public class SshHostKeyTrustE2ETests : IClassFixture<SshDeployPackageE2EFixture>
     {
         var json = await _fixture.Run<IRepository, string>(r => r.QueryNoTracking<Machine>(m => m.Id == machineId).Select(m => m.Endpoint).SingleAsync()).ConfigureAwait(false);
 
-        return JsonNode.Parse(json)!["Fingerprint"]?.GetValue<string>();
+        return JsonNode.Parse(json)!["LearnedFingerprint"]?.GetValue<string>();
     }
 
     private async Task SetStoredFingerprintAsync(int machineId, string fingerprint)

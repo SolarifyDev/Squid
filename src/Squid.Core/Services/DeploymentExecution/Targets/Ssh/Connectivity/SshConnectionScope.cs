@@ -11,7 +11,7 @@ public class SshConnectionScope : ISshConnectionScope
     private readonly ISshHostKeyStore _hostKeyStore;
     private readonly int _machineId;
 
-    private string _pinnedFingerprint;
+    private SshHostKeyLearnResult _learned;
     private (string Expected, string Presented)? _hostKeyRejection;
 
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(30);
@@ -32,7 +32,7 @@ public class SshConnectionScope : ISshConnectionScope
         _machineId = machineId;
     }
 
-    public string LearnedHostKeyFingerprint { get; private set; }
+    public string HostKeyNotice { get; private set; }
 
     public SshClient GetSshClient()
     {
@@ -98,11 +98,11 @@ public class SshConnectionScope : ISshConnectionScope
 
     internal bool IsHostKeyTrusted(string presented)
     {
-        var expected = string.IsNullOrEmpty(_expectedFingerprint) ? _pinnedFingerprint : _expectedFingerprint;
+        var expected = _expectedFingerprint;
         var verdict = SshHostKeyPolicy.Decide(expected, presented);
 
         if (verdict == SshHostKeyVerdict.LearnFirstUse)
-            (verdict, expected) = LearnFirstUse(presented);
+            (verdict, expected) = CheckLearned(presented);
 
         if (verdict == SshHostKeyVerdict.Trusted) return true;
 
@@ -112,9 +112,9 @@ public class SshConnectionScope : ISshConnectionScope
         return false;
     }
 
-    // First connection to a target that pins nothing yet: trust what it presents and record it, unless a concurrent connection
-    // recorded a different key first, in which case this one is checked against that.
-    private (SshHostKeyVerdict Verdict, string Expected) LearnFirstUse(string presented)
+    // The operator set no fingerprint: the key is learned from the first connection and a later change is reported WITHOUT refusing
+    // (a rebuilt host or a load-balanced pool keeps deploying). Only a fingerprint the operator typed is strict.
+    private (SshHostKeyVerdict Verdict, string Expected) CheckLearned(string presented)
     {
         if (_hostKeyStore == null || _machineId <= 0)
         {
@@ -123,15 +123,18 @@ public class SshConnectionScope : ISshConnectionScope
         }
 
         var recorded = SshHostKeyPolicy.ToRecordedForm(presented);
-        var result = LearnOnStore(recorded);
+        var learned = _learned ?? LearnOnStore(recorded);
 
-        if (result == null || string.IsNullOrEmpty(result.Fingerprint)) return (SshHostKeyVerdict.Trusted, null);
+        if (learned == null || string.IsNullOrEmpty(learned.Fingerprint)) return (SshHostKeyVerdict.Trusted, null);
 
-        _pinnedFingerprint = result.Fingerprint;
+        _learned = learned with { Written = false };
 
-        if (result.Written) AnnounceLearned(recorded);
+        if (learned.Configured) return (SshHostKeyPolicy.Decide(learned.Fingerprint, presented), learned.Fingerprint);
 
-        return (SshHostKeyPolicy.Decide(result.Fingerprint, presented), result.Fingerprint);
+        if (learned.Written) AnnounceLearned(recorded);
+        else if (SshHostKeyPolicy.Decide(learned.Fingerprint, presented) != SshHostKeyVerdict.Trusted) WarnChanged(learned.Fingerprint, recorded);
+
+        return (SshHostKeyVerdict.Trusted, learned.Fingerprint);
     }
 
     private SshHostKeyLearnResult LearnOnStore(string recorded)
@@ -149,9 +152,16 @@ public class SshConnectionScope : ISshConnectionScope
 
     private void AnnounceLearned(string recorded)
     {
-        LearnedHostKeyFingerprint = recorded;
+        HostKeyNotice = $"No host key fingerprint is set on this target: trusted {recorded} on first use and remembered it. Later changes are reported but do not stop the connection; to enforce, set the fingerprint on the target.";
 
-        Log.Warning("[SSH] Host {Host}:{Port} had no pinned host key; trusted {Fingerprint} on first use and recorded it on machine {MachineId}. Later connections must present the same key", _connectionInfo.Host, _connectionInfo.Port, recorded, _machineId);
+        Log.Warning("[SSH] Host {Host}:{Port} had no pinned host key; trusted {Fingerprint} on first use and recorded it on machine {MachineId}", _connectionInfo.Host, _connectionInfo.Port, recorded, _machineId);
+    }
+
+    private void WarnChanged(string learned, string presented)
+    {
+        HostKeyNotice ??= $"WARNING: the SSH host key of {_connectionInfo.Host}:{_connectionInfo.Port} changed: learned {learned}, presented {presented}. Continuing because no fingerprint is set on the target. If this host was rebuilt, clear the target's fingerprint to re-learn; to enforce, set the fingerprint on the target.";
+
+        Log.Warning("[SSH] Host key of {Host}:{Port} on machine {MachineId} changed: learned={Learned}, presented={Presented}; continuing because no fingerprint is configured", _connectionInfo.Host, _connectionInfo.Port, _machineId, learned, presented);
     }
 
     private void LogNegotiatedAlgorithms()

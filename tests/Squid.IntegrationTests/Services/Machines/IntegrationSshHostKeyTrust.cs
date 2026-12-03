@@ -43,7 +43,8 @@ public class IntegrationSshHostKeyTrust : TestBase
         var result = await DeployAsync(machineId, sshd, "echo deployed").ConfigureAwait(false);
 
         result.Success.ShouldBeTrue(string.Join("\n", result.LogLines.Concat(result.StderrLines)));
-        (await StoredFingerprintAsync(machineId).ConfigureAwait(false)).ShouldBe(sshd.HostKeyFingerprint);
+        (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBe(sshd.HostKeyFingerprint);
+        (await StoredFingerprintAsync(machineId).ConfigureAwait(false)).ShouldBeNullOrEmpty("learning never writes the operator's strict field");
         result.LogLines.ShouldContain(l => l.Contains("trusted") && l.Contains(sshd.HostKeyFingerprint) && l.Contains("first use"), "the deployment log must say a host key was learned");
         result.LogLines.ShouldContain("deployed");
     }
@@ -64,40 +65,54 @@ public class IntegrationSshHostKeyTrust : TestBase
     }
 
     [Fact]
-    public async Task ChangedHostKey_AfterLearning_IsRefused_NothingRuns_AndTheMessageSaysHowToAcceptARotation()
+    public async Task ChangedHostKey_AfterLearning_WarnsInTheDeploymentLog_AndTheScriptStillRuns()
     {
         using var sshd = LocalSshd.Start();
         var machineId = await RegisterTargetAsync(sshd, fingerprint: null).ConfigureAwait(false);
         await DeployAsync(machineId, sshd, "true").ConfigureAwait(false);
         var learned = sshd.HostKeyFingerprint;
-        var marker = Path.Combine(sshd.RemoteRoot, "must-not-exist");
+        var marker = Path.Combine(sshd.RemoteRoot, "must-exist");
 
         sshd.RotateHostKey();
-        var result = await DeployAsync(machineId, sshd, $"touch '{marker}'").ConfigureAwait(false);
+        var result = await DeployAsync(machineId, sshd, $"touch '{marker}'; echo ran").ConfigureAwait(false);
 
-        result.Success.ShouldBeFalse();
-        var message = string.Join("\n", result.LogLines.Concat(result.StderrLines));
-        message.ShouldContain("host key mismatch");
-        message.ShouldContain(learned);
-        message.ShouldContain(sshd.HostKeyFingerprint);
-        message.ShouldContain("edit the target");
-        File.Exists(marker).ShouldBeFalse("a refused host must not get the script");
-        (await StoredFingerprintAsync(machineId).ConfigureAwait(false)).ShouldBe(learned, "a refusal never overwrites the pin");
+        result.Success.ShouldBeTrue(string.Join("\n", result.LogLines.Concat(result.StderrLines)));
+        File.Exists(marker).ShouldBeTrue("a load-balanced pool or rebuilt host keeps deploying");
+        var warning = result.LogLines.Single(l => l.Contains("WARNING") && l.Contains("host key"));
+        warning.ShouldContain(learned);
+        warning.ShouldContain(sshd.HostKeyFingerprint);
+        warning.ShouldContain("clear the target's fingerprint to re-learn");
+        warning.ShouldContain("set the fingerprint on the target");
+        (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBe(learned, "the warning never rewrites what was learned");
     }
 
     [Fact]
-    public async Task OperatorEdit_ToTheNewFingerprint_AcceptsALegitimateRotation()
+    public async Task OperatorTypingTheFingerprint_MakesItStrict_AndClearingItRelearns()
     {
         using var sshd = LocalSshd.Start();
         var machineId = await RegisterTargetAsync(sshd, fingerprint: null).ConfigureAwait(false);
+        var oldKey = sshd.HostKeyFingerprint;
         await DeployAsync(machineId, sshd, "true").ConfigureAwait(false);
         sshd.RotateHostKey();
-        (await DeployAsync(machineId, sshd, "true").ConfigureAwait(false)).Success.ShouldBeFalse();
+        var marker = Path.Combine(sshd.RemoteRoot, "must-not-exist");
 
-        await Run<IMachineService>(service => service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = machineId, SpaceId = SpaceId, Fingerprint = sshd.HostKeyFingerprint }, CancellationToken.None)).ConfigureAwait(false);
+        await SetFingerprintAsync(machineId, oldKey).ConfigureAwait(false);
+        var refused = await DeployAsync(machineId, sshd, $"touch '{marker}'").ConfigureAwait(false);
 
-        (await DeployAsync(machineId, sshd, "echo rotated").ConfigureAwait(false)).LogLines.ShouldContain("rotated");
+        refused.Success.ShouldBeFalse();
+        string.Join("\n", refused.LogLines.Concat(refused.StderrLines)).ShouldContain("host key mismatch");
+        File.Exists(marker).ShouldBeFalse("an operator-set fingerprint is strict: the script never reaches the changed host");
+        (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBeNullOrEmpty("typing a fingerprint forgets what was learned");
+
+        await SetFingerprintAsync(machineId, string.Empty).ConfigureAwait(false);
+        var relearned = await DeployAsync(machineId, sshd, "echo relearned").ConfigureAwait(false);
+
+        relearned.LogLines.ShouldContain("relearned");
+        relearned.LogLines.ShouldContain(l => l.Contains("first use") && l.Contains(sshd.HostKeyFingerprint));
+        (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBe(sshd.HostKeyFingerprint);
     }
+
+    private Task SetFingerprintAsync(int machineId, string fingerprint) => Run<IMachineService>(service => service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = machineId, SpaceId = SpaceId, Fingerprint = fingerprint }, CancellationToken.None));
 
     [Fact]
     public async Task ConfiguredFingerprint_Matching_Deploys_AndNeverWritesTheEndpoint()
@@ -127,10 +142,11 @@ public class IntegrationSshHostKeyTrust : TestBase
         message.ShouldContain(wrong);
         message.ShouldContain(sshd.HostKeyFingerprint);
         (await StoredFingerprintAsync(machineId).ConfigureAwait(false)).ShouldBe(wrong);
+        (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBeNullOrEmpty("a configured pin is never joined by a learned one");
     }
 
     [Fact]
-    public async Task HealthCheck_OfATargetWithNoFingerprint_LearnsIt_AndRefusesAChangedKeyAfterwards()
+    public async Task HealthCheck_OfATargetWithNoFingerprint_LearnsIt_AndWarnsButStaysHealthyWhenTheKeyChanges()
     {
         using var sshd = LocalSshd.Start();
         var machineId = await RegisterTargetAsync(sshd, fingerprint: null).ConfigureAwait(false);
@@ -139,13 +155,27 @@ public class IntegrationSshHostKeyTrust : TestBase
 
         first.Healthy.ShouldBeTrue(first.Detail);
         first.Detail.ShouldContain(sshd.HostKeyFingerprint);
-        (await StoredFingerprintAsync(machineId).ConfigureAwait(false)).ShouldBe(sshd.HostKeyFingerprint);
+        (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBe(sshd.HostKeyFingerprint);
 
         sshd.RotateHostKey();
         var second = await HealthCheckAsync(machineId).ConfigureAwait(false);
 
-        second.Healthy.ShouldBeFalse();
-        second.Detail.ShouldContain("host key mismatch");
+        second.Healthy.ShouldBeTrue(second.Detail);
+        second.Detail.ShouldContain("changed");
+        second.Detail.ShouldContain("clear the target's fingerprint to re-learn");
+    }
+
+    [Fact]
+    public async Task HealthCheck_OfATargetWithAConfiguredFingerprint_StillFailsWhenTheKeyChanges()
+    {
+        using var sshd = LocalSshd.Start();
+        var machineId = await RegisterTargetAsync(sshd, fingerprint: sshd.HostKeyFingerprint).ConfigureAwait(false);
+        sshd.RotateHostKey();
+
+        var result = await HealthCheckAsync(machineId).ConfigureAwait(false);
+
+        result.Healthy.ShouldBeFalse();
+        result.Detail.ShouldContain("host key mismatch");
     }
 
     // ── the learn race ────────────────────────────────────────────────────
@@ -159,22 +189,27 @@ public class IntegrationSshHostKeyTrust : TestBase
         var learned = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => ConnectAndReportLearnedAsync(machineId, sshd)))).ConfigureAwait(false);
 
         learned.Count(l => l != null).ShouldBe(1, "exactly one connection records the key; the rest see it already pinned");
-        (await StoredFingerprintAsync(machineId).ConfigureAwait(false)).ShouldBe(sshd.HostKeyFingerprint);
+        (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBe(sshd.HostKeyFingerprint);
     }
 
     [Fact]
     public async Task ConcurrentLearners_PresentingDifferentKeys_FirstWriterWins_AndTheRestGetTheWinnersKey()
     {
-        using var sshd = LocalSshd.Start();
-        var machineId = await RegisterTargetAsync(sshd, fingerprint: null).ConfigureAwait(false);
-        var candidates = Enumerable.Range(0, 12).Select(i => $"SHA256:candidate{i}").ToList();
+        // Many rounds, released together from a gate: a missing compare-and-set loses the race in some round, not by luck of one.
+        for (var round = 0; round < 12; round++)
+        {
+            var machineId = await InsertRawSshMachineAsync("""{"CommunicationStyle":"Ssh","Host":"h","Fingerprint":""}""").ConfigureAwait(false);
+            var gate = new TaskCompletionSource();
+            var learners = Enumerable.Range(0, 24).Select(i => Task.Run(async () => { await gate.Task.ConfigureAwait(false); return await LearnAsync(machineId, $"SHA256:candidate{round}-{i}").ConfigureAwait(false); })).ToList();
 
-        var results = await Task.WhenAll(candidates.Select(c => Task.Run(() => LearnAsync(machineId, c)))).ConfigureAwait(false);
+            gate.SetResult();
+            var results = await Task.WhenAll(learners).ConfigureAwait(false);
 
-        results.Count(r => r.Written).ShouldBe(1);
-        var winner = results.Single(r => r.Written).Fingerprint;
-        results.ShouldAllBe(r => r.Fingerprint == winner);
-        (await StoredFingerprintAsync(machineId).ConfigureAwait(false)).ShouldBe(winner);
+            results.Count(r => r.Written).ShouldBe(1, $"round {round}: exactly one learner writes");
+            var winner = results.Single(r => r.Written).Fingerprint;
+            results.ShouldAllBe(r => r.Fingerprint == winner);
+            (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBe(winner);
+        }
     }
 
     [Fact]
@@ -188,40 +223,53 @@ public class IntegrationSshHostKeyTrust : TestBase
         first.ShouldBe(new SshHostKeyLearnResult("SHA256:first", true));
         second.ShouldBe(new SshHostKeyLearnResult("SHA256:first", false));
         var endpoint = JsonNode.Parse(await StoredEndpointAsync(machineId).ConfigureAwait(false))!.AsObject();
-        endpoint["Fingerprint"]!.GetValue<string>().ShouldBe("SHA256:first");
+        endpoint["LearnedFingerprint"]!.GetValue<string>().ShouldBe("SHA256:first");
+        endpoint["Fingerprint"].ShouldBeNull("the strict field is never written by learning");
         endpoint["ProxyPassword"]!.GetValue<string>().ShouldBe("SQUID_ENCRYPTED_V2:abc");
         endpoint["Port"]!.GetValue<int>().ShouldBe(2222);
         endpoint["FutureField"]!["a"]!.AsArray().Count.ShouldBe(2);
     }
 
     [Fact]
+    public async Task Learning_NeverWritesWhenTheOperatorConfiguredAFingerprint()
+    {
+        var machineId = await InsertRawSshMachineAsync("""{"CommunicationStyle":"Ssh","Host":"h","Fingerprint":"SHA256:typed"}""").ConfigureAwait(false);
+
+        var result = await LearnAsync(machineId, "SHA256:other").ConfigureAwait(false);
+
+        result.ShouldBe(new SshHostKeyLearnResult("SHA256:typed", false, true));
+        (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task Learning_HonoursAnyKeyCasing_OfTheStoredFingerprintProperty()
     {
-        var machineId = await InsertRawSshMachineAsync("""{"CommunicationStyle":"Ssh","Host":"h","fingerprint":""}""").ConfigureAwait(false);
+        var machineId = await InsertRawSshMachineAsync("""{"CommunicationStyle":"Ssh","Host":"h","learnedfingerprint":""}""").ConfigureAwait(false);
 
         (await LearnAsync(machineId, "SHA256:x").ConfigureAwait(false)).Written.ShouldBeTrue();
 
         var endpoint = JsonNode.Parse(await StoredEndpointAsync(machineId).ConfigureAwait(false))!.AsObject();
-        endpoint.Count(p => string.Equals(p.Key, "fingerprint", StringComparison.OrdinalIgnoreCase)).ShouldBe(1, "no second, differently cased property");
-        (await StoredFingerprintAsync(machineId).ConfigureAwait(false)).ShouldBe("SHA256:x");
+        endpoint.Count(p => string.Equals(p.Key, "learnedfingerprint", StringComparison.OrdinalIgnoreCase)).ShouldBe(1, "no second, differently cased property");
+        (await StoredLearnedAsync(machineId).ConfigureAwait(false)).ShouldBe("SHA256:x");
     }
 
     // ── what lands on the remote host ─────────────────────────────────────
 
     [Fact]
-    public async Task RemoteWorkDirectory_Script_AndUploadedFiles_AreOwnerOnly()
+    public async Task OnlyTheScript_IsOwnerOnly_TheWorkDirectoryAndUploadedFilesKeepTheirDefaultModes()
     {
         using var sshd = LocalSshd.Start();
         var machineId = await RegisterTargetAsync(sshd, fingerprint: sshd.HostKeyFingerprint).ConfigureAwait(false);
-        var files = new DeploymentFileCollection(new[] { DeploymentFile.Asset("sensitiveVariables.json", Encoding.UTF8.GetBytes("{\"secret\":\"s3cr3t\"}")), DeploymentFile.Asset("content/values.yaml", Encoding.UTF8.GetBytes("a: b")) });
+        var files = new DeploymentFileCollection(new[] { DeploymentFile.Asset("payload.yaml", Encoding.UTF8.GetBytes("a: b")), DeploymentFile.Asset("content/values.yaml", Encoding.UTF8.GetBytes("a: b")) });
 
-        var result = await DeployAsync(machineId, sshd, "umask; ls -ld .; ls -l script.sh sensitiveVariables.json content/values.yaml", files).ConfigureAwait(false);
+        // control.txt and control.d are made by the shell itself with the same umask: what "default" means on this host.
+        var result = await DeployAsync(machineId, sshd, "touch control.txt; mkdir control.d; ls -ld . control.d; ls -l script.sh payload.yaml content/values.yaml control.txt", files).ConfigureAwait(false);
 
         result.Success.ShouldBeTrue(string.Join("\n", result.LogLines.Concat(result.StderrLines)));
-        ModeOf(result, " .").ShouldBe("drwx------");
         ModeOf(result, "script.sh").ShouldBe("-rwx------");
-        ModeOf(result, "sensitiveVariables.json").ShouldBe("-rw-------");
-        ModeOf(result, "content/values.yaml").ShouldBe("-rw-------");
+        ModeOf(result, "payload.yaml").ShouldBe(ModeOf(result, "control.txt"), "an uploaded file keeps the mode a new file gets, so a sudo -u script can still read it");
+        ModeOf(result, "content/values.yaml").ShouldBe(ModeOf(result, "control.txt"));
+        ModeOf(result, " .").ShouldBe(ModeOf(result, "control.d"), "the work directory keeps the mode a new directory gets");
     }
 
     [Fact]
@@ -421,7 +469,7 @@ public class IntegrationSshHostKeyTrust : TestBase
             scope.GetSshClient();
             scope.GetSftpClient();
 
-            return Task.FromResult(scope.LearnedHostKeyFingerprint);
+            return Task.FromResult(scope.HostKeyNotice);
         }).ConfigureAwait(false);
     }
 
@@ -429,7 +477,16 @@ public class IntegrationSshHostKeyTrust : TestBase
 
     private Task<string> StoredEndpointAsync(int machineId) => Run<IRepository, string>(r => r.QueryNoTracking<Machine>(m => m.Id == machineId).Select(m => m.Endpoint).SingleAsync());
 
-    private async Task<string> StoredFingerprintAsync(int machineId) => JsonNode.Parse(await StoredEndpointAsync(machineId).ConfigureAwait(false))!.AsObject().Single(p => string.Equals(p.Key, "Fingerprint", StringComparison.OrdinalIgnoreCase)).Value?.GetValue<string>();
+    private Task<string> StoredFingerprintAsync(int machineId) => StoredFieldAsync(machineId, "Fingerprint");
+
+    private Task<string> StoredLearnedAsync(int machineId) => StoredFieldAsync(machineId, "LearnedFingerprint");
+
+    private async Task<string> StoredFieldAsync(int machineId, string name)
+    {
+        var endpoint = JsonNode.Parse(await StoredEndpointAsync(machineId).ConfigureAwait(false))!.AsObject();
+
+        return endpoint.SingleOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value?.GetValue<string>();
+    }
 
     private async Task<int> InsertRawSshMachineAsync(string endpointJson)
     {

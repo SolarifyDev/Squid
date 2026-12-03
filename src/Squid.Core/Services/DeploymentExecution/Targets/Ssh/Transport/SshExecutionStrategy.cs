@@ -75,13 +75,13 @@ public class SshExecutionStrategy : IExecutionStrategy
         }
     }
 
-    // A target with no pinned host key trusts its first connection and records it; say so in the deployment log, not only the server log.
+    // A target with no operator-set fingerprint learns its host key; a first sighting or a later change is said in the deployment log, not only the server log.
     internal static ScriptExecutionResult WithHostKeyNotice(ScriptExecutionResult result, ISshConnectionScope scope)
     {
-        if (string.IsNullOrEmpty(scope.LearnedHostKeyFingerprint)) return result;
+        if (string.IsNullOrEmpty(scope.HostKeyNotice)) return result;
 
         result.LogLines ??= new List<string>();
-        result.LogLines.Insert(0, $"[SSH] This target had no host key pinned: trusted {scope.LearnedHostKeyFingerprint} on first use and recorded it as the target's fingerprint. Later connections must present the same key.");
+        result.LogLines.Insert(0, $"[SSH] {scope.HostKeyNotice}");
 
         return result;
     }
@@ -199,7 +199,7 @@ public class SshExecutionStrategy : IExecutionStrategy
     {
         var sftp = scope.GetSftpClient();
 
-        SshFileTransfer.EnsurePrivateDirectory(sftp, workDir);
+        SshFileTransfer.EnsureDirectoryExists(sftp, workDir);
 
         UploadScriptFiles(sftp, workDir, request.DeploymentFiles);
 
@@ -215,7 +215,6 @@ public class SshExecutionStrategy : IExecutionStrategy
             ValidateRelativePath(file.RelativePath);
             var remotePath = SshPaths.ScriptPath(workDir, file.RelativePath);
             SshFileTransfer.UploadBytes(sftp, file.Content, remotePath);
-            SshFileTransfer.SetPermissions(sftp, remotePath, SshFileTransfer.PrivateFile);
         }
     }
 

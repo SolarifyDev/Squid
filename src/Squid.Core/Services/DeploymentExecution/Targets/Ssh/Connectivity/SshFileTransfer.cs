@@ -7,10 +7,8 @@ namespace Squid.Core.Services.DeploymentExecution.Ssh;
 
 public static class SshFileTransfer
 {
-    /// <summary>Octal digits as SSH.NET takes them (700 is rwx------): a work directory, a script, and the files that may hold substituted secrets are the deploying account's alone.</summary>
-    public const short PrivateDirectory = 700;
+    /// <summary>Octal digits as SSH.NET takes them (700 is rwx------): only the script, which carries the substituted sensitive values, is the deploying account's alone.</summary>
     public const short ExecutablePrivateFile = 700;
-    public const short PrivateFile = 600;
 
     public static void UploadBytes(SftpClient client, byte[] data, string remotePath)
     {
@@ -94,14 +92,6 @@ public static class SshFileTransfer
                 Log.Debug("[SSH] Created remote directory: {Path}", path);
             }
         }
-    }
-
-    /// <summary>Creates the directory (and any missing parents, with the server's default mode) and restricts the directory itself to its owner.</summary>
-    public static void EnsurePrivateDirectory(SftpClient client, string remotePath)
-    {
-        EnsureDirectoryExists(client, remotePath);
-
-        SetPermissions(client, remotePath, PrivateDirectory);
     }
 
     /// <summary>Best effort by design: a server that refuses SETSTAT must not fail a deployment that worked before, but the unrestricted file is logged loudly.</summary>
