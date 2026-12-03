@@ -37,7 +37,7 @@ public class Program
 
             new DbUpRunner(new SquidConnectionString(configuration).Value).Run();
 
-            var webHost = CreateHostBuilder(args, configuration).Build();
+            var webHost = CreateHostBuilder(args, configuration).ReplacePublishedSecrets(configuration).Build();
 
             Log.Information("Starting api host ({ApplicationContext})...", application);
 
