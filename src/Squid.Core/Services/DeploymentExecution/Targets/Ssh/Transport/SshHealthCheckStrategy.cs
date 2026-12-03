@@ -80,7 +80,7 @@ public class SshHealthCheckStrategy : IHealthCheckStrategy
             ? _protector.Unprotect(endpoint.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope)
             : endpoint.ProxyPassword;
 
-        return new SshConnectionInfo(endpoint.Host, endpoint.Port, username, privateKey, passphrase, password, endpoint.Fingerprint, timeout, endpoint.ProxyType, endpoint.ProxyHost, endpoint.ProxyPort, endpoint.ProxyUsername, proxyPassword);
+        return new SshConnectionInfo(endpoint.Host, endpoint.Port, username, privateKey, passphrase, password, endpoint.Fingerprint, timeout, endpoint.ProxyType, endpoint.ProxyHost, endpoint.ProxyPort, endpoint.ProxyUsername, proxyPassword, machine.Id);
     }
 
     private HealthCheckResult ProbeConnectivity(SshConnectionInfo connectionInfo, string customScript)
@@ -109,7 +109,13 @@ public class SshHealthCheckStrategy : IHealthCheckStrategy
             Log.Information("[SSH] Custom health check script passed on {Host}", connectionInfo.Host);
         }
 
-        return new HealthCheckResult(true, $"SSH health check passed — {connectionInfo.Host}:{connectionInfo.Port}");
+        return new HealthCheckResult(true, $"SSH health check passed — {connectionInfo.Host}:{connectionInfo.Port}{LearnedHostKeyNote(scope)}");
+    }
+
+    // A target with no pinned host key trusts its first connection and records it; the check result says so.
+    internal static string LearnedHostKeyNote(ISshConnectionScope scope)
+    {
+        return string.IsNullOrEmpty(scope.LearnedHostKeyFingerprint) ? string.Empty : $" (no host key was pinned: trusted {scope.LearnedHostKeyFingerprint} on first use and recorded it as the target's fingerprint)";
     }
 
     /// <summary>How long each SSH and SFTP connect of the probe may take: the machine policy's connect timeout (the SSH client's own fallback for a non-positive one), else the default.</summary>

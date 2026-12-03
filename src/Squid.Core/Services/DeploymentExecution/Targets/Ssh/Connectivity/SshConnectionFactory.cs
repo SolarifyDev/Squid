@@ -7,6 +7,14 @@ namespace Squid.Core.Services.DeploymentExecution.Ssh;
 
 public class SshConnectionFactory : ISshConnectionFactory
 {
+    // Optional: without one (tests) a target that pins no host key is accepted unverified, as before.
+    private readonly ISshHostKeyStore _hostKeyStore;
+
+    public SshConnectionFactory(ISshHostKeyStore hostKeyStore = null)
+    {
+        _hostKeyStore = hostKeyStore;
+    }
+
     public ISshConnectionScope CreateScope(SshConnectionInfo info)
     {
         if (string.IsNullOrWhiteSpace(info.Host))
@@ -17,7 +25,9 @@ public class SshConnectionFactory : ISshConnectionFactory
 
         var connectionInfo = BuildConnectionInfo(info);
 
-        return new SshConnectionScope(connectionInfo, info.ExpectedFingerprint);
+        SshAlgorithmPreference.PreferModern(connectionInfo);
+
+        return new SshConnectionScope(connectionInfo, info.ExpectedFingerprint, _hostKeyStore, info.MachineId);
     }
 
     private static ConnectionInfo BuildConnectionInfo(SshConnectionInfo info)

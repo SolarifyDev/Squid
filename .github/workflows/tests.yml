@@ -130,6 +130,11 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
+      - name: Ensure OpenSSH (the SSH host-key and file-mode tests run a real sshd as the runner user)
+        run: |
+          command -v sshd >/dev/null && command -v ssh-keygen >/dev/null || sudo apt-get install -y openssh-server openssh-client
+          /usr/sbin/sshd -V 2>&1 | head -1 || true
+
       - name: Disable unreachable NuGet source
         run: dotnet nuget disable source SJ.Nuget --configfile "$NUGET_CONFIG"
 
