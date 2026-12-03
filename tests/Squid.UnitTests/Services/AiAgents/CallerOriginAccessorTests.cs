@@ -25,6 +25,7 @@ public sealed class CallerOriginAccessorTests
         KeyWithoutKindClaim,
         JwtAndUserKey,
         JwtAndAiAgentKey,
+        JwtBehindAUserKey,
         JwtCarryingAnAiAgentKindClaim,
         McpEntryWithUserKey,
         AssistantEntryWithJwt,
@@ -42,6 +43,7 @@ public sealed class CallerOriginAccessorTests
     [InlineData(Caller.KeyWithoutKindClaim, CallerOrigin.None)]
     [InlineData(Caller.JwtAndUserKey, CallerOrigin.None)]
     [InlineData(Caller.JwtAndAiAgentKey, CallerOrigin.AiAgentKey)]
+    [InlineData(Caller.JwtBehindAUserKey, CallerOrigin.None)]
     [InlineData(Caller.JwtCarryingAnAiAgentKindClaim, CallerOrigin.None)]
     [InlineData(Caller.McpEntryWithUserKey, CallerOrigin.Mcp)]
     [InlineData(Caller.AssistantEntryWithJwt, CallerOrigin.Assistant)]
@@ -52,6 +54,27 @@ public sealed class CallerOriginAccessorTests
 
         accessor.Current.ShouldBe(expected);
         accessor.IsAiAgent.ShouldBe(expected != CallerOrigin.None);
+    }
+
+    [Theory]
+    [InlineData(Caller.NoHttpContextAccessor, false)]
+    [InlineData(Caller.NoHttpContext, false)]
+    [InlineData(Caller.Anonymous, false)]
+    [InlineData(Caller.Jwt, true)]
+    [InlineData(Caller.UserKey, false)]
+    [InlineData(Caller.BootstrapKey, false)]
+    [InlineData(Caller.AiAgentKey, false)]
+    [InlineData(Caller.KeyWithoutKindClaim, false)]
+    [InlineData(Caller.JwtAndUserKey, false)]
+    [InlineData(Caller.JwtAndAiAgentKey, false)]
+    [InlineData(Caller.JwtBehindAUserKey, false)]
+    [InlineData(Caller.JwtCarryingAnAiAgentKindClaim, true)]
+    [InlineData(Caller.McpEntryWithUserKey, false)]
+    [InlineData(Caller.AssistantEntryWithJwt, false)]
+    [InlineData(Caller.NoneEntryWithAiAgentKey, false)]
+    public void IsInteractiveSession_OnlyForAJwtSession_WithNoApiKeyAnywhere_AndNoAiAgentEntry(Caller caller, bool expected)
+    {
+        new HttpCallerOriginAccessor(AccessorFor(caller)).IsInteractiveSession.ShouldBe(expected);
     }
 
     [Theory]
@@ -76,7 +99,8 @@ public sealed class CallerOriginAccessorTests
         Caller.KeyWithoutKindClaim => Accessor(Request(KeyIdentity(null))),
         Caller.JwtAndUserKey => Accessor(Request(KeyIdentity(nameof(ApiKeyKind.User)), JwtIdentity())),
         Caller.JwtAndAiAgentKey => Accessor(Request(KeyIdentity(nameof(ApiKeyKind.AiAgent)), JwtIdentity())),
-        Caller.JwtCarryingAnAiAgentKindClaim => Accessor(Request(JwtIdentity(new Claim(SquidClaimTypes.ApiKeyKind, nameof(ApiKeyKind.AiAgent))))),
+        Caller.JwtBehindAUserKey => Accessor(Request(JwtIdentity(), KeyIdentity(nameof(ApiKeyKind.User)))),
+        Caller.JwtCarryingAnAiAgentKindClaim =>Accessor(Request(JwtIdentity(new Claim(SquidClaimTypes.ApiKeyKind, nameof(ApiKeyKind.AiAgent))))),
         Caller.McpEntryWithUserKey => Accessor(WithEntry(Request(KeyIdentity(nameof(ApiKeyKind.User))), CallerOrigin.Mcp)),
         Caller.AssistantEntryWithJwt => Accessor(WithEntry(Request(JwtIdentity()), CallerOrigin.Assistant)),
         Caller.NoneEntryWithAiAgentKey => Accessor(WithEntry(Request(KeyIdentity(nameof(ApiKeyKind.AiAgent))), CallerOrigin.None)),

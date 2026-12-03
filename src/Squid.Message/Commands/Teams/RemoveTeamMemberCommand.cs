@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.Teams;
 [RequiresPermission(Permission.TeamEdit)]
 [MessageSummary("Remove a user from a team.")]
 [ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class RemoveTeamMemberCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Team)]

@@ -10,6 +10,7 @@ namespace Squid.Message.Commands.Authorization;
 [SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 [MessageSummary("Update a custom user role's permissions.")]
 [ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class UpdateUserRoleCommand : ICommand, ISpaceScoped
 {
     public int Id { get; set; }

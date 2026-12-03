@@ -6,6 +6,7 @@ namespace Squid.Message.Commands.Account;
 
 [MessageSummary("Change a user's password.")]
 [ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class ChangePasswordCommand : ICommand
 {
     public int UserId { get; set; }

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Serilog;
 using Squid.Api.Routing;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -109,6 +110,8 @@ public class GlobalExceptionFilter : IExceptionFilter
             IdempotencyKeyInvalidException => HttpStatusCode.BadRequest,
             IdempotencyKeyReusedException => HttpStatusCode.UnprocessableEntity,
             IdempotentRequestInFlightException => HttpStatusCode.Conflict,
+            HumanOnlyOperationException => HttpStatusCode.Forbidden,
+            InteractiveSessionRequiredException => HttpStatusCode.Forbidden,
             _ => HttpStatusCode.InternalServerError
         };
 
@@ -124,7 +127,7 @@ public class GlobalExceptionFilter : IExceptionFilter
         {
             Code = statusCode,
             Msg = message,
-            ErrorKind = OctopusImportErrorKinds.Of(context.Exception) ?? IdempotencyErrorKind(context.Exception)
+            ErrorKind = OctopusImportErrorKinds.Of(context.Exception) ?? IdempotencyErrorKind(context.Exception) ?? AgentGateErrorKind(context.Exception)
         };
 
         if (context.Exception is IdempotentRequestInFlightException) context.HttpContext.Response.Headers.RetryAfter = IdempotentRequestInFlightException.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -152,6 +155,13 @@ public class GlobalExceptionFilter : IExceptionFilter
         IdempotencyKeyInvalidException => IdempotencyKeyInvalidException.ErrorKind,
         IdempotencyKeyReusedException => IdempotencyKeyReusedException.ErrorKind,
         IdempotentRequestInFlightException => IdempotentRequestInFlightException.ErrorKind,
+        _ => null
+    };
+
+    private static string AgentGateErrorKind(Exception exception) => exception switch
+    {
+        HumanOnlyOperationException => HumanOnlyOperationException.ErrorKind,
+        InteractiveSessionRequiredException => InteractiveSessionRequiredException.ErrorKind,
         _ => null
     };
 

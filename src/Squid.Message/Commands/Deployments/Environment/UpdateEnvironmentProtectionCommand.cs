@@ -12,6 +12,7 @@ namespace Squid.Message.Commands.Deployments.Environment;
 [RequiresPermission(Permission.EnvironmentEdit)]
 [MessageSummary("Mark an environment as protected or unprotected.")]
 [ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class UpdateEnvironmentProtectionCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Environment)]

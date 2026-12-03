@@ -30,6 +30,30 @@ public class MessageMetadataTests
         MessageMetadata.RiskOf(messageType).ShouldBe(expectedRisk);
     }
 
+    [HumanOnly]
+    private sealed class HumanOnlyCommand;
+
+    [InteractiveSessionOnly]
+    private sealed class InteractiveOnlyCommand;
+
+    [HumanOnly]
+    [InteractiveSessionOnly]
+    private class RestrictedBase;
+
+    private sealed class DerivedFromRestricted : RestrictedBase;
+
+    [Theory]
+    [InlineData(typeof(LowCommand), false, false)]
+    [InlineData(typeof(HumanOnlyCommand), true, false)]
+    [InlineData(typeof(InteractiveOnlyCommand), false, true)]
+    [InlineData(typeof(RestrictedBase), true, true)]
+    [InlineData(typeof(DerivedFromRestricted), true, true)]
+    public void ReadsWhoMaySendIt_AndASubclassStaysAsRestrictedAsItsBase(Type messageType, bool humanOnly, bool interactiveSessionOnly)
+    {
+        MessageMetadata.IsHumanOnly(messageType).ShouldBe(humanOnly);
+        MessageMetadata.IsInteractiveSessionOnly(messageType).ShouldBe(interactiveSessionOnly);
+    }
+
     [Fact]
     public void ADerivedMessage_DoesNotInheritItsBaseDeclarations()
     {

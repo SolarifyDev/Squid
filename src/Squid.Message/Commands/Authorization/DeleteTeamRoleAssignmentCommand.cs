@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Authorization;
 [RequiresPermission(Permission.TeamEdit)]
 [MessageSummary("Remove a role assignment from a team.")]
 [ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class DeleteTeamRoleAssignmentCommand : ICommand, ISpaceScoped
 {
     [FromRouteValue("id")]
