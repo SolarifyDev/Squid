@@ -16,6 +16,8 @@ public partial class MachineRegistrationService
 
         await ValidateKubernetesApiEndpointAsync(endpoint, command.SpaceId, command.EnvironmentIds, cancellationToken).ConfigureAwait(false);
 
+        if (_protector != null) Security.EndpointSecretFields.Protect(endpoint, _protector);
+
         var machine = BuildKubernetesApiMachine(command, JsonSerializer.Serialize(endpoint));
 
         await EnsureUniqueNameAsync(machine.Name, command.SpaceId, cancellationToken).ConfigureAwait(false);

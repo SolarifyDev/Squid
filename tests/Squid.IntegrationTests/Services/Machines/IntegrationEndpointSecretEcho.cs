@@ -127,14 +127,50 @@ public class IntegrationEndpointSecretEcho : TestBase
 
         // The UI echoes the proxy back with the masked password, or sends it blank.
         await UpdateAsync(new UpdateMachineCommand { MachineId = id, Proxy = new KubernetesApiEndpointProxyConfig { Host = api.Proxy.Host, Port = api.Proxy.Port, Username = api.Proxy.Username, Password = api.Proxy.Password } });
-        (await Stored(id)).ShouldBe("proxy-orig");
+        (await Plain(id)).ShouldBe("proxy-orig");
 
         await UpdateAsync(new UpdateMachineCommand { MachineId = id, Proxy = new KubernetesApiEndpointProxyConfig { Host = api.Proxy.Host, Port = api.Proxy.Port, Username = api.Proxy.Username, Password = "" } });
-        (await Stored(id)).ShouldBe("proxy-orig");
+        (await Plain(id)).ShouldBe("proxy-orig");
 
         await UpdateAsync(new UpdateMachineCommand { MachineId = id, Proxy = new KubernetesApiEndpointProxyConfig { Host = api.Proxy.Host, Port = api.Proxy.Port, Username = api.Proxy.Username, Password = "proxy-new" } });
-        (await Stored(id)).ShouldBe("proxy-new");
+        (await Plain(id)).ShouldBe("proxy-new");
     }
 
     private async Task<string> Stored(int id) => JsonSerializer.Deserialize<KubernetesApiEndpointDto>(await RawEndpointAsync(id)).Proxy.Password;
+
+    private async Task<string> Plain(int id) => await PlainAsync(await Stored(id));
+
+    // The container must pick the constructor that takes the protector, or the envelope reaches the script undecrypted.
+    [Fact]
+    public async Task KubernetesApi_TheContainerBuiltScriptBuilder_DecryptsTheProxyPassword()
+    {
+        var envelope = await Run<IAtRestSecretProtector, string>(p => Task.FromResult(p.Protect("proxy-di", EndpointSecretFields.KdfScope)));
+        var endpoint = new KubernetesApiEndpointDto { ClusterUrl = "https://k:6443", UsePodServiceAccount = true, Proxy = new KubernetesApiEndpointProxyConfig { Host = "p", Port = "1", Password = envelope } };
+        var context = new Squid.Core.Services.DeploymentExecution.Transport.ScriptContext { Endpoint = new Squid.Core.Services.DeploymentExecution.Transport.EndpointContext { TargetName = "t", EndpointJson = JsonSerializer.Serialize(endpoint) } };
+
+        var script = await Run<Squid.Core.Services.DeploymentExecution.Kubernetes.IKubernetesApiContextScriptBuilder, string>(b => Task.FromResult(b.WrapWithContext("echo", context)));
+
+        script.ShouldContain(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("proxy-di")));
+        script.ShouldNotContain(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(envelope)));
+    }
+
+    [Fact]
+    public async Task KubernetesApi_ALegacyPlaintextRow_IsReadableAndBecomesProtectedOnTheFirstSave_NewRowsAreProtected()
+    {
+        var accountId = await SeedAccountAsync();
+        var legacy = await SeedAsync(new KubernetesApiEndpointDto
+        {
+            CommunicationStyle = "KubernetesApi", ClusterUrl = "https://kube.example:6443", SkipTlsVerification = "False", ProviderConfig = "{}",
+            Proxy = new KubernetesApiEndpointProxyConfig { Host = "proxy.corp", Port = "3128", Password = "legacy-plain" },
+            ResourceReferences = new() { new EndpointResourceReference { Type = EndpointResourceType.AuthenticationAccount, ResourceId = accountId } }
+        });
+
+        (await Stored(legacy)).ShouldBe("legacy-plain");
+        JsonSerializer.Deserialize<KubernetesApiEndpointDto>(await ApiEndpointAsync(legacy)).Proxy.Password.ShouldBe(Masked);
+
+        await UpdateAsync(new UpdateMachineCommand { MachineId = legacy, Namespace = "apps" });
+
+        (await Stored(legacy)).ShouldStartWith("SQUID_ENCRYPTED_V2:");
+        (await Plain(legacy)).ShouldBe("legacy-plain");
+    }
 }
