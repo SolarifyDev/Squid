@@ -10,6 +10,7 @@ namespace Squid.Message.Requests.Teams;
 [MessageSummary("List the teams of a space.")]
 public class GetTeamsRequest : IRequest
 {
+    [LocatesSpace]
     public int SpaceId { get; set; }
 }
 

@@ -9,6 +9,7 @@ namespace Squid.Message.Commands.Account;
 [SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
 [MessageSummary("Create a user or a service account.")]
 [ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class CreateUserCommand : ICommand
 {
     public string UserName { get; set; }

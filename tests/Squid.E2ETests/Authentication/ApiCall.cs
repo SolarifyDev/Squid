@@ -25,6 +25,8 @@ public sealed record ApiCall(HttpMethod Method, string Path)
 
     public object Body { get; init; }
 
+    public string IdempotencyKey { get; init; }
+
     public HttpRequestMessage ToRequest()
     {
         var request = new HttpRequestMessage(Method, Path);
@@ -34,6 +36,7 @@ public sealed record ApiCall(HttpMethod Method, string Path)
         if (ApiKey != null) request.Headers.Add(ApiKeyHeader, ApiKey);
         if (UserAgent != null) request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
         if (SpaceId != null) request.Headers.Add("X-Space-Id", SpaceId.Value.ToString());
+        if (IdempotencyKey != null) request.Headers.TryAddWithoutValidation("Idempotency-Key", IdempotencyKey);
 
         return request;
     }

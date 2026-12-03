@@ -142,6 +142,30 @@ public class PlanApplyRunTests
         _events.VerifyNoOtherCalls();
     }
 
+    // An operation that referred to an earlier result was previewed with a placeholder there; once resolved, an AI agent's operation that turns
+    // out to touch a protected environment stops with ConfirmationRequired unless the plan was confirmed as High, and the plan stops with it.
+    [Theory]
+    [InlineData(true, false, PlanOperationStatus.Failed)]    // an agent, a reference, a protected environment: stopped
+    [InlineData(true, true, PlanOperationStatus.Applied)]    // the same, in a plan already High (so confirmed): runs
+    [InlineData(false, false, PlanOperationStatus.Applied)]  // not an agent: protection weighs nothing
+    public async Task AReferencedOperationReachingAProtectedEnvironment_NeedsAConfirmedPlan(bool aiAgent, bool planIsHigh, PlanOperationStatus expected)
+    {
+        var dryRun = new DryRunScope();
+        var origin = new Mock<ICallerOriginAccessor>();
+        var protectedEnvironments = new Mock<IProtectedEnvironmentReasons>();
+        origin.SetupGet(o => o.IsAiAgent).Returns(aiAgent);
+        protectedEnvironments.Setup(p => p.OfOperationAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<IReadOnlyCollection<PlanTargetDto>>(), It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        protectedEnvironments.Setup(p => p.OfMessageAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync([new PlanRiskReasonDto { Code = PlanRiskReasonDto.ProtectedEnvironment, EnvironmentId = 9, EnvironmentName = "Production" }]);
+        Sends(command => dryRun.IsMarked(command) ? throw new Squid.Core.Middlewares.DryRun.DryRunHaltException(command.GetType()) : Created());
+        _service = Service(new FixedBinder(o => o.Ref == "b" ? Bound([new PlanReferenceSite("Name", "a", "/name")]) : Bound()), origin.Object, protectedEnvironments.Object, dryRun);
+
+        var result = await _service.ApplyAsync(Command(planIsHigh ? ChangeRisk.High : ChangeRisk.Low, confirmed: planIsHigh), CancellationToken.None);
+
+        result.Operations[1].Status.ShouldBe(expected);
+
+        if (expected == PlanOperationStatus.Failed) result.Operations[1].Errors.ShouldHaveSingleItem().Code.ShouldBe(PlanConfirmationRequiredException.ErrorKind);
+    }
+
     // ── Fixture ─────────────────────────────────────────────────────────────
 
     private void Sends(params Func<CreateEnvironmentCommand, CreateEnvironmentResponse>[] answers)
@@ -157,15 +181,15 @@ public class PlanApplyRunTests
 
     private PlanAppliedEventReferences Recorded() => _events.Invocations.Select(i => i.Arguments[0]).OfType<RecordEventRequest>().Select(r => (PlanAppliedEventReferences)r.References).ShouldHaveSingleItem();
 
-    private ApplyPlanCommand Command() => new() { SpaceId = 1, Operations = _operations, Token = _tokens.Issue(Payload()) };
+    private ApplyPlanCommand Command(ChangeRisk risk = ChangeRisk.Low, bool confirmed = false) => new() { SpaceId = 1, Operations = _operations, Token = _tokens.Issue(Payload(risk)), ConfirmedPlanId = confirmed ? "plan-1" : null, ConfirmationMethod = confirmed ? "harness-prompt" : null };
 
-    private PlanTokenPayload Payload() => new() { Id = "plan-1", UserId = UserId, SpaceId = 1, RequestHash = _requestHash.Of(1, _operations), StateFingerprint = StateFingerprint.Of([]), Risk = ChangeRisk.Low, Operations = _operations.Count, IssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds() };
+    private PlanTokenPayload Payload(ChangeRisk risk = ChangeRisk.Low) => new() { Id = "plan-1", UserId = UserId, SpaceId = 1, RequestHash = _requestHash.Of(1, _operations), StateFingerprint = StateFingerprint.Of([]), Risk = risk, RequiresConfirmation = risk == ChangeRisk.High, Operations = _operations.Count, IssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds() };
 
     private static PlanOperationDto Operation(string reference) => new() { Ref = reference, OperationId = "Environment_Create", Body = JsonSerializer.SerializeToElement(new { name = reference }) };
 
-    private static BoundOperation Bound() => new(new CreateEnvironmentCommand { Name = "x", SpaceId = 1 }, "POST", typeof(CreateEnvironmentResponse), [], []);
+    private static BoundOperation Bound(IReadOnlyList<PlanReferenceSite> references = null) => new(new CreateEnvironmentCommand { Name = "x", SpaceId = 1 }, "POST", typeof(CreateEnvironmentResponse), [], references ?? []);
 
-    private PlanService Service(IOperationBinder binder = null)
+    private PlanService Service(IOperationBinder binder = null, ICallerOriginAccessor origin = null, IProtectedEnvironmentReasons protectedEnvironments = null, IDryRunScope dryRun = null)
     {
         var user = new Mock<ICurrentUser>();
         var provenance = new Mock<IRequestProvenanceAccessor>();
@@ -173,7 +197,7 @@ public class PlanApplyRunTests
         user.Setup(u => u.Id).Returns(UserId);
         provenance.Setup(p => p.Current).Returns(new RequestProvenance(Squid.Message.Enums.Events.EventIdentityEstablishedWith.SessionCookie, null, null));
 
-        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, Mock.Of<ICallerOriginAccessor>(), Mock.Of<IResourceStateStamps>(), _requestHash, _tokens, new PlanSetting(), [], Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object);
+        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), Mock.Of<IResourceStateStamps>(), _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object);
     }
 
     private static JwtSymmetricKeySetting JwtKey() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "plan-apply-run-tests" }).Build());

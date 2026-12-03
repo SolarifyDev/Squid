@@ -10,6 +10,7 @@ namespace Squid.Message.Commands.Spaces;
 [ChangeRisk(ChangeRisk.High)]
 public class DeleteSpaceCommand : ICommand
 {
+    [LocatesSpace]
     public int Id { get; set; }
 }
 

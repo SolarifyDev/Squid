@@ -32,7 +32,7 @@ public class SubmittedOperationGatingTests
         builder.RegisterHandlers(new List<MessageBinding> { new(typeof(DriverRequest), typeof(DriverHandler)), new(typeof(HumanOnlyCommand), typeof(HumanOnlyHandler)) });
         builder.ConfigureGlobalReceivePipe(c =>
         {
-            c.AddPipeSpecification(new AgentGateSpecification<IReceiveContext<IMessage>>(callContext, origin.Object));
+            c.AddPipeSpecification(new AgentGateSpecification<IReceiveContext<IMessage>>(callContext, origin.Object, Mock.Of<IAgentRiskGate>()));
             c.AddPipeSpecification(new DryRunSpecification<IReceiveContext<IMessage>>(dryRun));
         });
 

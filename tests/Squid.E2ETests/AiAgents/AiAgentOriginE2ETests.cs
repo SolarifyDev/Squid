@@ -98,6 +98,8 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
         (await _fixture.Run<IRepository, int>(r => r.QueryNoTracking<UserAccountApiKey>(k => k.UserAccountId == person.UserId).CountAsync())).ShouldBe(0);
     }
 
+    // Minting a key is High: an agent sending it directly is told to plan it, and even through a plan a person confirmed, whatever kind it
+    // asks for, the key it gets is an AiAgent key.
     [Theory]
     [InlineData(null)]
     [InlineData((int)ApiKeyKind.User)]
@@ -107,11 +109,13 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
         var person = await CreateAdministratorAsync();
         var agentKey = (await CreateKeyAsync(jwt: person.Jwt, apiKey: null, kind: (int)ApiKeyKind.AiAgent)).Body["data"]!["apiKey"]!.GetValue<string>();
 
-        var minted = await CreateKeyAsync(jwt: null, apiKey: agentKey, kind: requested);
+        var direct = await CreateKeyAsync(jwt: null, apiKey: agentKey, kind: requested);
+        var minted = await MintThroughAConfirmedPlanAsync(agentKey, person.UserId, requested);
 
-        minted.Status.ShouldBe(HttpStatusCode.OK, minted.Raw);
-        minted.Body["data"]!["kind"]!.GetValue<int>().ShouldBe((int)ApiKeyKind.AiAgent);
-        (await OriginOfAWriteAsync(jwt: null, apiKey: minted.Body["data"]!["apiKey"]!.GetValue<string>())).ShouldBe(CallerOrigin.AiAgentKey, "a key an agent minted for itself must still be recognised as an agent");
+        direct.Status.ShouldBe((HttpStatusCode)428, direct.Raw);
+        direct.Body["errorKind"]!.GetValue<string>().ShouldBe("PlanRequired");
+        minted["kind"]!.GetValue<int>().ShouldBe((int)ApiKeyKind.AiAgent);
+        (await StoredKindAsync(minted["id"]!.GetValue<int>())).ShouldBe(ApiKeyKind.AiAgent, "a key an agent minted for itself must still be recognised as an agent");
     }
 
     public enum Credential
@@ -162,6 +166,41 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
         return new Sent(response.StatusCode, JsonNode.Parse(raw), raw);
     }
 
+    /// <summary>Plans the mint (POST api/v2/users/{userId}/api-keys) with the agent key, applies it unconfirmed (409), then confirmed; answers the minted key.</summary>
+    private async Task<JsonNode> MintThroughAConfirmedPlanAsync(string agentKey, int userId, int? kind)
+    {
+        var body = new JsonObject { ["purpose"] = $"minted by an agent {Guid.NewGuid():N}" };
+
+        if (kind.HasValue) body["kind"] = kind.Value;
+
+        var operations = new JsonArray(new JsonObject { ["ref"] = "mint", ["operationId"] = await CreateUserApiKeyOperationIdAsync(), ["routeValues"] = new JsonObject { ["userId"] = userId }, ["body"] = body });
+        var plan = await SendAsAgentAsync(agentKey, "/api/v2/plans", new JsonObject { ["operations"] = operations.DeepClone() });
+        var token = plan["data"]!["token"]!.GetValue<string>();
+        var unconfirmed = await SendAsAgentAsync(agentKey, "/api/v2/plans/apply", new JsonObject { ["operations"] = operations.DeepClone(), ["token"] = token });
+
+        unconfirmed["errorKind"]!.GetValue<string>().ShouldBe("ConfirmationRequired");
+
+        var applied = await SendAsAgentAsync(agentKey, "/api/v2/plans/apply", new JsonObject { ["operations"] = operations.DeepClone(), ["token"] = token, ["confirmedPlanId"] = unconfirmed["data"]!["planId"]!.GetValue<string>(), ["confirmationMethod"] = "harness-prompt" });
+
+        applied["data"]!["operations"]![0]!["status"]!.GetValue<int>().ShouldBe(1, applied.ToJsonString());
+
+        return applied["data"]!["operations"]![0]!["data"]!;
+    }
+
+    private async Task<string> CreateUserApiKeyOperationIdAsync()
+    {
+        var document = Squid.E2ETests.OpenApi.OpenApiHttp.Parse(await Squid.E2ETests.OpenApi.OpenApiHttp.ReadDocumentJsonAsync(_fixture, Squid.Api.OpenApi.OpenApiDocuments.Canonical)).Document;
+
+        return document.Paths["/api/v2/users/{userId}/api-keys"].Operations[Microsoft.OpenApi.Models.OperationType.Post].OperationId;
+    }
+
+    private async Task<JsonNode> SendAsAgentAsync(string agentKey, string path, JsonObject body)
+    {
+        using var response = await _fixture.Client.SendAsync(new ApiCall(HttpMethod.Post, path) { ApiKey = agentKey, SpaceId = await DefaultSpaceIdAsync(), Body = body }.ToRequest());
+
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+    }
+
     private Task<ApiKeyKind> StoredKindAsync(int keyId) => _fixture.Run<IRepository, ApiKeyKind>(async r => (await r.FirstOrDefaultAsync<UserAccountApiKey>(k => k.Id == keyId)).Kind);
 
     /// <summary>Creates a project group with the given credentials and returns the origin recorded on its creation event.</summary>
@@ -171,7 +210,8 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
         var name = $"origin-{Guid.NewGuid():N}";
         var body = new { ProjectGroup = new CreateOrUpdateProjectGroupModel { Name = name, Slug = name, Description = "", SpaceId = spaceId } };
 
-        var response = await new ApiCall(HttpMethod.Post, "/api/project-groups/create") { Jwt = jwt, ApiKey = apiKey, SpaceId = spaceId, Body = body }.SendAsync<ProjectGroupDto>(_fixture.Client);
+        // An AI agent's direct change needs an Idempotency-Key; for anyone else the key only makes a retry safe.
+        var response = await new ApiCall(HttpMethod.Post, "/api/project-groups/create") { Jwt = jwt, ApiKey = apiKey, SpaceId = spaceId, Body = body, IdempotencyKey = $"origin-{Guid.NewGuid():N}" }.SendAsync<ProjectGroupDto>(_fixture.Client);
 
         response.Data.ShouldNotBeNull(customMessage: $"project group creation was not accepted: {response.Code} {response.Msg}");
 

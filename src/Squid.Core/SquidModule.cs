@@ -40,6 +40,7 @@ public class SquidModule : Module
         // See P1-D.6 follow-up note.
         RegisterCurrentUser(builder);
         RegisterRequestProvenance(builder);
+        RegisterPlannableOperations(builder);
 
         RegisterDataSeeders(builder);
     }
@@ -88,6 +89,13 @@ public class SquidModule : Module
     {
         builder.Register<IRequestProvenanceAccessor>(c => new HttpRequestProvenanceAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
         builder.Register<ICallerOriginAccessor>(c => new HttpCallerOriginAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
+    }
+
+    // The API registers the real catalog (its route table) before this module runs; a host without routes (jobs, test containers) falls back to
+    // what each command declares. AI-agent calls only ever come in through the API, so the fallback never decides one in production.
+    private static void RegisterPlannableOperations(ContainerBuilder builder)
+    {
+        builder.RegisterType<Squid.Core.Services.Plans.DeclaredPlannableOperations>().As<Squid.Core.Services.Plans.IPlannableOperations>().SingleInstance().PreserveExistingDefaults();
     }
 
     private void RegisterLogging(ContainerBuilder builder)

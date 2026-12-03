@@ -13,6 +13,7 @@ public class CreateTeamCommand : ICommand
 {
     public string Name { get; set; }
     public string Description { get; set; }
+    [LocatesSpace]
     public int SpaceId { get; set; }
 }
 

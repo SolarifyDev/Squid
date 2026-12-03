@@ -68,8 +68,9 @@ public partial class PlanService
         if (op.Bound.Message is not ICommand)
             throw new PlanOperationRejectedException(PlanIssueCodes.ReadsAreNotPlanned, $"{op.Operation.OperationId} reads; call it directly, a plan only holds changes");
 
-        if (type.GetCustomAttribute<NotPlannableAttribute>() is { } notPlannable)
-            throw new PlanOperationRejectedException(PlanIssueCodes.OperationNotPlannable, $"{op.Operation.OperationId} cannot be planned: {notPlannable.Reason}");
+        // The binder already bound it from a canonical operation; what is left of IPlannableOperations is what the command declares.
+        if (PlannableMessages.DeclaredReason(type) is { } declared)
+            throw new PlanOperationRejectedException(PlanIssueCodes.OperationNotPlannable, $"{op.Operation.OperationId} cannot be planned: {declared}");
     }
 
     // A message of the plan's space is filled with it; one that names another space is refused, since a plan works in one space.
@@ -147,20 +148,11 @@ public partial class PlanService
 
     private async Task ResolveTargetsAsync(OperationContext op, CancellationToken ct)
     {
-        foreach (var declaration in MessageScopeDeclarations.For(op.Bound.Message.GetType()))
-        {
-            var ids = MessageScopeDeclarations.ReadIds(declaration, op.Bound.Message).ToList();
+        var targets = await PlanTargets.ResolveAsync(scopeResolvers, op.Bound.Message, ct).ConfigureAwait(false);
 
-            if (ids.Count == 0) continue;
-
-            var located = await scopeResolvers.Get(declaration.Kind).LocateAsync(ids, ct).ConfigureAwait(false);
-
-            op.Preview.Targets.AddRange(ids.Select(id => Target(declaration, id, located.FirstOrDefault(l => l.Id == id))));
-            _ctx.Named.AddRange(ids.Select(id => (declaration.Kind, id)));
-        }
+        op.Preview.Targets.AddRange(targets);
+        _ctx.Named.AddRange(targets.Select(t => (t.Kind, t.Id)));
     }
-
-    private static PlanTargetDto Target(ResourceScopeDeclaration declaration, int id, LocatedResource located) => new() { Kind = declaration.Kind, Id = id, Path = declaration.Path, Found = located != null, SpaceId = located?.SpaceId, Placements = located?.Targets.ToList() ?? [] };
 
     private async Task CheckPermissionsAsync(OperationContext op, CancellationToken ct)
     {
@@ -254,14 +246,13 @@ public partial class PlanService
 
     // ── Protected environments ──────────────────────────────────────────────
 
-    // Every operation the pipeline let through, previewer or not: the environments its targets name or sit in, and those its previewer found.
+    // Every operation the pipeline let through, previewer or not: the environments its targets name or sit in, and those its previewer found,
+    // looked up in the spaces its resources really are in as well as the plan's (a plan sent without a space, or naming another, hides nothing).
     private async Task ReportProtectedEnvironmentsAsync(OperationContext op, CancellationToken ct)
     {
         if (!op.Halted) return;
 
-        var ids = ProtectedEnvironmentReasons.EnvironmentIdsOf(op.Preview.Targets, _ctx.SpaceId).Concat(op.EnvironmentIds);
-
-        op.Preview.RiskReasons.AddRange(await protectedEnvironments.OfAsync(_ctx.SpaceId, ids, ct).ConfigureAwait(false));
+        op.Preview.RiskReasons.AddRange(await protectedEnvironments.OfOperationAsync([_ctx.SpaceId], op.Bound.Message, op.Preview.Targets, op.EnvironmentIds, ct).ConfigureAwait(false));
     }
 
     private static object DataOf(object response) => response is SquidResponse ? response.GetType().GetProperty(nameof(SquidResponse<object>.Data))?.GetValue(response) : null;

@@ -18,6 +18,7 @@ public class HumanOnlyMessagesGuardTests
         "AddTeamMemberCommand",
         "AssignRoleToTeamCommand",
         "ChangePasswordCommand",
+        "CreateUserCommand",
         "DeleteTeamRoleAssignmentCommand",
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
@@ -26,6 +27,7 @@ public class HumanOnlyMessagesGuardTests
         "TakeResponsibilityCommand",
         "UpdateEnvironmentProtectionCommand",
         "UpdateRoleScopeCommand",
+        "UpdateSpaceAgentPolicyCommand",
         "UpdateUserRoleCommand"
     ];
 

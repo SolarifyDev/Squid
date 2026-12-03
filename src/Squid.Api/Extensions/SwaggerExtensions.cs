@@ -13,6 +13,7 @@ public static class SwaggerExtensions
         services.AddSingleton<OperationMessages>();
         services.AddSingleton<CanonicalOperations>();
         services.AddScoped<IOperationBinder, OperationBinder>();
+        services.AddSingleton<IPlannableOperations, PlannableOperations>();
         services.AddSwaggerGen(c =>
         {
             foreach (var name in OpenApiDocuments.Names) c.SwaggerDoc(name, OpenApiDocuments.Info(name));
@@ -31,6 +32,7 @@ public static class SwaggerExtensions
             c.OperationFilter<IdempotencyKeyFilter>();
             c.OperationFilter<PagingOperationFilter>();
             c.OperationFilter<ErrorResponsesFilter>();
+            c.OperationFilter<AiAgentFilter>();
             c.OperationFilter<CreatedResponseFilter>();
             c.SchemaFilter<PagingSchemaFilter>();
             c.SchemaFilter<EnumNamesSchemaFilter>();

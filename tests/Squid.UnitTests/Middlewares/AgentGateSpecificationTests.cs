@@ -10,11 +10,12 @@ public class AgentGateSpecificationTests
 {
     private readonly HttpAgentCallContext _callContext = new();
     private readonly Mock<ICallerOriginAccessor> _caller = new();
+    private readonly Mock<IAgentRiskGate> _riskGate = new();
     private readonly AgentGateSpecification<IReceiveContext<IMessage>> _step;
 
     public AgentGateSpecificationTests()
     {
-        _step = new AgentGateSpecification<IReceiveContext<IMessage>>(_callContext, _caller.Object);
+        _step = new AgentGateSpecification<IReceiveContext<IMessage>>(_callContext, _caller.Object, _riskGate.Object);
     }
 
     public enum Caller

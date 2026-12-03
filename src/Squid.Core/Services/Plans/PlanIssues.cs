@@ -19,6 +19,12 @@ public static class PlanIssueCodes
 
     public const string InteractiveSessionRequired = InteractiveSessionRequiredException.ErrorKind;
 
+    public const string AiAgentAccessDisabled = AiAgentAccessDisabledException.ErrorKind;
+
+    public const string AiAgentWritesDisabled = AiAgentWritesDisabledException.ErrorKind;
+
+    public const string AiAgentSpaceUnresolved = AiAgentSpaceUnresolvedException.ErrorKind;
+
     public const string ValidationFailed = "ValidationFailed";
 
     public const string ReferencesOutsideSpace = "ReferencesOutsideSpace";
@@ -82,6 +88,9 @@ public static class PlanIssues
         CrossSpaceAccessDeniedException => PlanIssueCodes.CrossSpaceAccessDenied,
         HumanOnlyOperationException => PlanIssueCodes.HumanOnlyOperation,
         InteractiveSessionRequiredException => PlanIssueCodes.InteractiveSessionRequired,
+        AiAgentAccessDisabledException => PlanIssueCodes.AiAgentAccessDisabled,
+        AiAgentWritesDisabledException => PlanIssueCodes.AiAgentWritesDisabled,
+        AiAgentSpaceUnresolvedException => PlanIssueCodes.AiAgentSpaceUnresolved,
         ReferencesOutsideSpaceException => PlanIssueCodes.ReferencesOutsideSpace,
         ResourceNotFoundException => PlanIssueCodes.NotFound,
         IResourceConflictException => PlanIssueCodes.Conflict,

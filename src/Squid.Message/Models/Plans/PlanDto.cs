@@ -6,7 +6,7 @@ namespace Squid.Message.Models.Plans;
 /// <summary>
 /// The preview of a whole plan. <see cref="Token"/> (with <see cref="ExpiresAt"/>) is issued only when no operation is blocked; it binds the
 /// caller, the space, the exact request and the <see cref="StateFingerprint"/> of every existing resource the plan names. <see cref="Risk"/> is
-/// the highest risk of its operations, and <see cref="RequiresConfirmation"/> whether a person must confirm it (in the AI agent's own harness) before an AI agent applies it.
+/// the highest risk of its operations (for an AI agent, High when one touches a protected environment), and <see cref="RequiresConfirmation"/> whether a person must confirm it (in the AI agent's own harness) before an AI agent applies it.
 /// </summary>
 public class PlanDto
 {
