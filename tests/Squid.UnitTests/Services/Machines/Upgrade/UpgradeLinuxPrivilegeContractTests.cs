@@ -28,6 +28,9 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
     private readonly string _stubs, _opt, _tmp, _snap, _state, _bin, _dropins;
     private readonly string _log, _calls, _denied, _helper, _pkgHelper, _installDir, _statusFile, _sudoersFile;
     private bool _hostHasSetpriv = true;
+    private string _mirror;
+    private readonly Dictionary<string, string> _phaseAEnv = new();
+    private string _conf => Path.Combine(_root, "conf");
     private string _sudoersPrerequisites;
 
     public UpgradeLinuxPrivilegeContractTests()
@@ -560,6 +563,101 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         next.Output.ShouldContain("(package-install helper)", Case.Sensitive);
     }
 
+    // ── The root-run refresh persists the server's mirror and the Tentacle's proxy for the root-owned tarball download ────────
+
+    private (int ExitCode, string Output) RunPrivHelper(params string[] args)
+    {
+        var psi = new ProcessStartInfo("/bin/sh") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = _root };
+        psi.ArgumentList.Add(_helper);
+
+        foreach (var a in args) psi.ArgumentList.Add(a);
+
+        psi.Environment["PATH"] = _stubs + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+        psi.Environment["SUDO_UID"] = Run("id", "-u");
+        psi.Environment["SUDO_GID"] = Run("id", "-g");
+
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        p.WaitForExit(TimeSpan.FromSeconds(60)).ShouldBeTrue();
+
+        return (p.ExitCode, stdout.Result + stderr.Result);
+    }
+
+    private void LegacyHostFirstUpgrade()
+    {
+        SetHealth("ok");
+        File.WriteAllText(_sudoersFile, LegacySudoers());
+        File.Delete(_helper);
+    }
+
+    /// <summary>
+    /// Producer (the real upgrade script, root scope, legacy host) to consumer (the real helper it just installed): the mirror the server
+    /// rendered and the validated proxy of the Tentacle's own environment must reach root's download, which cannot see either by itself.
+    /// </summary>
+    [Fact]
+    public void LegacyHost_FirstUpgrade_PersistsTheMirrorAndProxy_ThatTheRootOwnedDownloadThenUses()
+    {
+        LegacyHostFirstUpgrade();
+        _mirror = "https://mirror.example.internal/squid";
+        _phaseAEnv["https_proxy"] = "http://proxy.corp:3128";
+        _phaseAEnv["http_proxy"] = "http://x;id";
+
+        var r = RunPhaseA();
+
+        r.ExitCode.ShouldBe(0, r.Output);
+        Calls().ShouldContain("--setenv=SQUID_UPGRADE_PROXY_ENV=https_proxy=http://proxy.corp:3128", Case.Sensitive);
+        Calls().ShouldNotContain("x;id", Case.Sensitive);
+        File.ReadAllText(Path.Combine(_conf, "download-base-url")).ShouldBe("https://mirror.example.internal/squid\n");
+        File.ReadAllText(Path.Combine(_conf, "proxy.env")).ShouldBe("https_proxy=http://proxy.corp:3128\n");
+        (File.GetUnixFileMode(_conf) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)).ShouldBe((UnixFileMode)0, "the config dir must be root-only");
+
+        // Consumer: the helper the refresh wrote (path constants re-pointed at the sandbox) downloads for a root-owned install.
+        File.WriteAllText(_helper, PrivHelperSandbox.Transform(File.ReadAllText(_helper), SandboxPaths()));
+        NewFlatInstall(Old);
+        ServeRelease(Target);
+
+        var download = RunPrivHelper("flat-install-release", _installDir, Target);
+
+        download.ExitCode.ShouldBe(0, download.Output);
+        var log = File.ReadAllText(Path.Combine(_root, "curl.log"));
+        log.ShouldContain($"https://mirror.example.internal/squid/{Target}/squid-tentacle-{Target}-", Case.Sensitive);
+        log.ShouldContain("proxy=http://proxy.corp:3128", Case.Sensitive);
+    }
+
+    [Fact]
+    public void LegacyHost_FirstUpgrade_WithNothingToPersist_CreatesNoConfigDir()
+    {
+        LegacyHostFirstUpgrade();
+
+        RunPhaseA().ExitCode.ShouldBe(0);
+
+        Directory.Exists(_conf).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void LegacyHost_FirstUpgrade_NeverPersistsAMirrorTheHelperWouldReject()
+    {
+        LegacyHostFirstUpgrade();
+        _mirror = "https://mirror.example.internal/x;id";
+
+        RunPhaseA().ExitCode.ShouldBe(0);
+
+        File.Exists(Path.Combine(_conf, "download-base-url")).ShouldBeFalse("the helper rejects this URL (exit 65): persisting it would break every root-owned tarball upgrade");
+    }
+
+    [Fact]
+    public void LegacyHost_WhenTheRefreshFails_PersistsNothing()
+    {
+        LegacyHostFirstUpgrade();
+        _mirror = "https://mirror.example.internal/squid";
+        File.WriteAllText(Path.Combine(_root, "su-fails"), "");
+
+        RunPhaseA().ExitCode.ShouldBe(0);
+
+        Directory.Exists(_conf).ShouldBeFalse("a host that was not moved keeps using what it used before");
+    }
+
     [Fact]
     public void LegacyHost_WhenTheRefreshFails_AHelperThatWasThereBeforeIsPutBackByteForByte()
     {
@@ -871,7 +969,7 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         return (p.ExitCode, stdout.Result + stderr.Result);
     }
 
-    private PrivHelperSandbox.Paths SandboxPaths() => new(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt, Path.Combine(_root, "work"), Path.Combine(_root, "etc"), Path.Combine(_root, "environment"));
+    private PrivHelperSandbox.Paths SandboxPaths() => new(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt, Path.Combine(_root, "work"), Path.Combine(_root, "etc"), Path.Combine(_root, "environment"), _conf);
 
     /// <param name="rootOwnedInstall">The test user cannot create a root-owned dir, so the script's "is the install dir ours?" test
     /// is forced to false to take the root-owned branch; the helper side is unchanged production text.</param>
@@ -888,6 +986,8 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         script = Once(script, "HEALTHCHECK_RETRIES=90\n", "HEALTHCHECK_RETRIES=2\n");
         script = Once(script, $"PACKAGE_INSTALL_HELPER=\"{LinuxPackageInstallHelper.FilePath}\"", $"PACKAGE_INSTALL_HELPER=\"{_pkgHelper}\"");
         script = Once(script, "local sudoers_file=\"/etc/sudoers.d/squid-tentacle-upgrade\"", $"local sudoers_file=\"{_sudoersFile}\"");
+        script = Once(script, "local conf_dir=\"/etc/squid-tentacle-upgrade\"", $"local conf_dir=\"{_conf}\"");
+        if (_mirror != null) script = Once(script, "\nDOWNLOAD_BASE_URL_OVERRIDE=\"\"\n", $"\nDOWNLOAD_BASE_URL_OVERRIDE=\"{_mirror}\"\n");
         script = Once(script, "[ -d /etc/sudoers.d ] && command -v visudo", _sudoersPrerequisites ?? $"[ -d {_root} ] && command -v visudo");
 
         // The script's OWN probe is replaced; the second occurrence is inside the embedded helper text refresh writes, which must stay byte-exact.
@@ -1041,8 +1141,8 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
               prev="$a"
             done
             case "$url" in
-              *squid-tentacle-*.sha256) echo "$url" >> "{{_root}}/curl.log"; [ -f "{{_root}}/served.sha256" ] && cat "{{_root}}/served.sha256" || exit 22; exit 0 ;;
-              *squid-tentacle-*.tar.gz) echo "$url" >> "{{_root}}/curl.log"; [ -f "{{_root}}/served.tgz" ] && cp "{{_root}}/served.tgz" "$out" || exit 22; exit 0 ;;
+              *squid-tentacle-*.sha256) echo "$url proxy=${https_proxy:-}" >> "{{_root}}/curl.log"; [ -f "{{_root}}/served.sha256" ] && cat "{{_root}}/served.sha256" || exit 22; exit 0 ;;
+              *squid-tentacle-*.tar.gz) echo "$url proxy=${https_proxy:-}" >> "{{_root}}/curl.log"; [ -f "{{_root}}/served.tgz" ] && cp "{{_root}}/served.tgz" "$out" || exit 22; exit 0 ;;
             esac
             mode=$(cat "{{_root}}/health-mode")
             case "$mode" in
@@ -1122,6 +1222,9 @@ public sealed class UpgradeLinuxPrivilegeContractTests : IDisposable
         psi.ArgumentList.Add(scriptPath);
         psi.Environment["PATH"] = _stubs + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         psi.Environment["STUB_DEB_VERSION"] = Old;
+
+        foreach (var proxy in new[] { "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY" }) psi.Environment.Remove(proxy);
+        foreach (var (k, v) in _phaseAEnv) psi.Environment[k] = v;
 
         using var proc = Process.Start(psi)!;
         var stdout = proc.StandardOutput.ReadToEndAsync();

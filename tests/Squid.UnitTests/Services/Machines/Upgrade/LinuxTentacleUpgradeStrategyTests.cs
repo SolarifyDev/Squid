@@ -235,6 +235,21 @@ public sealed class LinuxTentacleUpgradeStrategyTests : IDisposable
         LinuxTentacleUpgradeStrategy.BuildDownloadUrl(version, rid).ShouldBe(expected);
     }
 
+    /// <summary>The root-run refresh persists the server's mirror for the root-owned tarball download: rendered only when it is not the default.</summary>
+    [Fact]
+    public void BuildScript_RendersNoMirrorOverride_ByDefault()
+    {
+        LinuxTentacleUpgradeStrategy.BuildScript("1.4.2").ShouldContain("\nDOWNLOAD_BASE_URL_OVERRIDE=\"\"\n");
+    }
+
+    [Fact]
+    public void BuildScript_RendersTheOperatorMirror_ForTheRootRefresh()
+    {
+        SystemEnvironment.SetEnvironmentVariable(LinuxTentacleUpgradeStrategy.DownloadBaseUrlEnvVar, "https://mirror.acme.internal/squid/");
+
+        LinuxTentacleUpgradeStrategy.BuildScript("1.4.2").ShouldContain("\nDOWNLOAD_BASE_URL_OVERRIDE=\"https://mirror.acme.internal/squid\"\n");
+    }
+
     [Theory]
     [InlineData("https://mirror.acme.internal/squid", "1.4.0", "linux-x64", "https://mirror.acme.internal/squid/1.4.0/squid-tentacle-1.4.0-linux-x64.tar.gz")]
     [InlineData("https://s3.example.com/squid-mirror/", "1.4.0", "linux-arm64", "https://s3.example.com/squid-mirror/1.4.0/squid-tentacle-1.4.0-linux-arm64.tar.gz")]

@@ -182,6 +182,56 @@ mv "$SETPRIV_BIN" "$SETPRIV_BIN.away"
 probe priv_scope_no_setpriv "sudo -n $PRIV scope-run squid-upgrade-1.9.9-1 /tmp/squid-upgrade-scoped-1-2.sh"
 mv "$SETPRIV_BIN.away" "$SETPRIV_BIN"
 
+# ── Root-run release download: the mirror and the Tentacle's proxy come only from a root-only config dir ─────
+# Real root, real sudo, real /dev/fd and ownership: the service user owns /etc/squid-tentacle, so a file there is no authority
+# unless root owns it (and it is read through the descriptor that was checked); /etc/squid-tentacle-upgrade is root's alone.
+CONF=/etc/squid-tentacle-upgrade
+INSTALL=/opt/squid-tentacle
+CURL_LOG=/tmp/curl-stub.log
+mkdir -p "$INSTALL" && printf '#!/bin/sh\necho 1.0.0\n' > "$INSTALL/Squid.Tentacle" && chmod 755 "$INSTALL/Squid.Tentacle"
+cat > /usr/bin/curl <<'CURL_EOF'
+#!/bin/sh
+for a in "$@"; do case "$a" in http*) url="$a" ;; esac; done
+echo "$url|https_proxy=${https_proxy:-}" >> /tmp/curl-stub.log
+exit 22
+CURL_EOF
+chmod 755 /usr/bin/curl
+release_probe() {
+    : > "$CURL_LOG"; chmod 666 "$CURL_LOG"
+    as_user "sudo -n $PRIV flat-install-release $INSTALL 1.9.9; echo PROBE_RC=\$?" > /tmp/release.out 2>&1
+    result "$1_rc" "$(sed -n 's/^PROBE_RC=//p' /tmp/release.out)"
+    result "$1_url" "$(head -n 1 "$CURL_LOG" | cut -d'|' -f1)"
+    result "$1_proxy" "$(head -n 1 "$CURL_LOG" | cut -d'|' -f2)"
+}
+
+rm -rf "$CONF" /etc/squid-tentacle
+release_probe release_default
+
+install -d -o root -g root -m 0755 "$CONF"
+printf 'https://mirror.example.com/squid/releases\n' > "$CONF/download-base-url"
+printf 'https_proxy=http://proxy.example.com:3128\nsomething_else=ignored\n' > "$CONF/proxy.env"
+chown root:root "$CONF"/*; chmod 644 "$CONF"/*
+release_probe release_conf
+
+# A service-owned legacy file is no authority; a root-owned one still is (it was the documented mirror setting).
+rm -rf "$CONF"
+install -d -o "$USER_NAME" -g "$USER_NAME" -m 0755 /etc/squid-tentacle
+printf 'https://attacker.example.com/x\n' > /etc/squid-tentacle/download-base-url
+chown "$USER_NAME:$USER_NAME" /etc/squid-tentacle/download-base-url
+release_probe release_legacy_service_owned
+chown root:root /etc/squid-tentacle/download-base-url
+printf 'https://legacy-mirror.example.com/releases\n' > /etc/squid-tentacle/download-base-url
+release_probe release_legacy_root_owned
+
+# A config dir the service user could write is refused outright (nothing is downloaded).
+rm -rf /etc/squid-tentacle
+install -d -o root -g root -m 0775 "$CONF"
+printf 'https://mirror.example.com/squid/releases\n' > "$CONF/download-base-url"
+release_probe release_conf_group_writable
+chown "$USER_NAME:$USER_NAME" "$CONF"; chmod 0755 "$CONF"
+release_probe release_conf_service_owned
+rm -rf "$CONF"
+
 # ── write_status() from the real upgrade script, as the service user ───────
 # The function body holds a heredoc whose JSON has a '}' at column 0, so end at
 # the first column-0 '}' AFTER the heredoc terminator.

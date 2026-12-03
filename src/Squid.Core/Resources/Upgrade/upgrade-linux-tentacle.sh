@@ -75,6 +75,9 @@ HEALTHCHECK_RETRIES={{HEALTHCHECK_RETRIES}}
 # constants LinuxPackageInstallHelper.FilePath / LinuxUpgradePrivHelper.FilePath.
 PACKAGE_INSTALL_HELPER="{{PACKAGE_INSTALL_HELPER}}"
 UPGRADE_PRIV_HELPER="{{UPGRADE_PRIV_HELPER}}"
+# The server's tarball mirror when it is not the default ("" = the default): the root-run refresh persists it for the
+# root-owned tarball download (see persist_upgrade_config), which cannot see this script's variables.
+DOWNLOAD_BASE_URL_OVERRIDE="{{DOWNLOAD_BASE_URL_OVERRIDE}}"
 
 # State directory — server-substituted from LinuxTentacleUpgradeStrategy.
 # Default `/var/lib/squid-tentacle` matches what install-tentacle.sh
@@ -563,6 +566,15 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
   cp "$0" "$SCOPED_SCRIPT"
   chmod +x "$SCOPED_SCRIPT"
 
+  # The Tentacle's own proxy settings, validated (a safe charset, known names only), travel to the root scope of a legacy host so the
+  # refresh can persist them: sudo scrubs the environment, and the root-owned tarball download needs the same proxy this agent uses.
+  SQUID_UPGRADE_PROXY_ENV=""
+  for proxy_var in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY all_proxy ALL_PROXY; do
+    proxy_value="${!proxy_var-}"
+    case "$proxy_value" in ''|*[!A-Za-z0-9._:/@,%-]*) continue ;; esac
+    SQUID_UPGRADE_PROXY_ENV="${SQUID_UPGRADE_PROXY_ENV:+$SQUID_UPGRADE_PROXY_ENV }$proxy_var=$proxy_value"
+  done
+
   # Privilege layout of THIS host. Hosts on the least-privilege layout (installer 1.10+, or refreshed
   # by an earlier in-UI upgrade) grant the service user only root-owned helpers: the scope then runs AS
   # THE SERVICE USER and every root operation goes through the upgrade-priv helper. Older hosts still
@@ -619,6 +631,7 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
     --setenv=IS_VERSIONED="$IS_VERSIONED" \
     --setenv=OLD_VER_TARGET="$OLD_VER_TARGET" \
     --setenv=SQUID_UPGRADE_KEEP_VERSIONS="${SQUID_UPGRADE_KEEP_VERSIONS:-3}" \
+    --setenv=SQUID_UPGRADE_PROXY_ENV="$SQUID_UPGRADE_PROXY_ENV" \
     bash "$SCOPED_SCRIPT" || {
       echo "::error:: Failed to spawn scope for upgrade handoff."
       write_status "FAILED" "systemd-run --scope failed to launch"
@@ -677,6 +690,37 @@ install_root_file() {
 # without it keeps the legacy layout, which still upgrades.
 have_setpriv() { command -v setpriv >/dev/null 2>&1; }
 
+# Writes, ROOT-ONLY, what the root-run tarball download of the upgrade-priv helper cannot learn by itself: the server's mirror and the
+# Tentacle's proxy. The dir is root-owned and not writable by anyone else (unlike /etc/squid-tentacle, which the service user owns), so
+# nothing the service user does can steer root's download. Values are validated exactly as the helper validates them, so a value it
+# would reject is never persisted. Best effort: nothing here can fail the upgrade.
+write_conf_file() {
+  printf '%s\n' "$2" > "$1.tmp" && chown 0:0 "$1.tmp" && chmod 0644 "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
+persist_upgrade_config() {
+  local conf_dir="/etc/squid-tentacle-upgrade"
+  local base="${DOWNLOAD_BASE_URL_OVERRIDE%/}"
+  local proxy_lines="" token key value
+
+  case "$base" in https://*|http://*) ;; *) base="" ;; esac
+  case "$base" in *[!A-Za-z0-9._:/-]*) base="" ;; esac
+
+  for token in ${SQUID_UPGRADE_PROXY_ENV:-}; do
+    key=${token%%=*}
+    value=${token#*=}
+    case "$key" in http_proxy|https_proxy|HTTP_PROXY|HTTPS_PROXY|no_proxy|NO_PROXY|all_proxy|ALL_PROXY) ;; *) continue ;; esac
+    case "$value" in ''|*[!A-Za-z0-9._:/@,%-]*) continue ;; esac
+    proxy_lines="${proxy_lines}${key}=${value}"$'\n'
+  done
+
+  [ -n "$base$proxy_lines" ] || return 0
+
+  install -d -o 0 -g 0 -m 0755 "$conf_dir" && chown 0:0 "$conf_dir" && chmod 0755 "$conf_dir" || return 0
+  [ -z "$base" ] || write_conf_file "$conf_dir/download-base-url" "$base" || true
+  [ -z "$proxy_lines" ] || write_conf_file "$conf_dir/proxy.env" "${proxy_lines%$'\n'}" || true
+}
+
 # Undo what a refresh that did not complete wrote: the upgrade-priv helper it installed must not stay behind next to the
 # sudoers file the host is back to (the apt/dnf paths decide by what sudo grants, but a stray root helper is still noise
 # nobody asked for). A helper that was there BEFORE the refresh is put back byte for byte.
@@ -734,6 +778,7 @@ SQUID_SUDOERS_EOF
 
   rm -f "$backup" "$priv_backup"
   rm -f "$PACKAGE_INSTALL_HELPER"
+  persist_upgrade_config || true
   rm -rf "$STATUS_DIR/rollback"
 }
 

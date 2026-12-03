@@ -26,6 +26,7 @@ public sealed class UpgradePrivHelperTests : IDisposable
     private readonly string _dropins;
     private readonly string _helper;
     private readonly string _calls;
+    private string _conf => Path.Combine(_root, "conf");
     private readonly string _uid = Run("id", "-u").Trim();
     private readonly string _gid = Run("id", "-g").Trim();
 
@@ -564,6 +565,141 @@ public sealed class UpgradePrivHelperTests : IDisposable
         }
     }
 
+    // ── The mirror and the Tentacle's proxy come from a root-only config dir the in-UI refresh writes ─────────────────────
+
+    private void WriteConf(string name, string content, UnixFileMode dirMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute)
+    {
+        Directory.CreateDirectory(_conf);
+        File.WriteAllText(Path.Combine(_conf, name), content);
+        File.SetUnixFileMode(_conf, dirMode);
+    }
+
+    private string ServedAndInstalled()
+    {
+        var dir = NewInstall("squid-tentacle", "old");
+        ServeRelease("new-release");
+        StubCurl();
+
+        return dir;
+    }
+
+    [Fact]
+    public void FlatInstallRelease_UsesTheMirrorAndProxyFromTheRootOnlyConfigDir()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        WriteConf("download-base-url", "https://mirror.example.internal/squid/\n");
+        File.WriteAllText(Path.Combine(_conf, "proxy.env"), "https_proxy=http://proxy.tentacle:3128\nsomething_else=ignored\nhttp_proxy=http://x;id\n");
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+
+        Calls().ShouldContain($"https://mirror.example.internal/squid/1.4.2/squid-tentacle-1.4.2-{ExpectedRid}.tar.gz", Case.Sensitive);
+        Calls().ShouldContain("proxy=http://proxy.tentacle:3128 http_proxy= out=", Case.Sensitive);
+    }
+
+    [Fact]
+    public void FlatInstallRelease_ConfigDirWinsOverTheLegacyFileAndTheSystemProxy()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        Directory.CreateDirectory(Path.Combine(_root, "etc"));
+        File.WriteAllText(Path.Combine(_root, "etc", "download-base-url"), "https://legacy.example.internal/r\n");
+        File.WriteAllText(Path.Combine(_root, "environment"), "https_proxy=http://system.proxy:3128\n");
+        WriteConf("download-base-url", "https://conf.example.internal/r\n");
+        File.WriteAllText(Path.Combine(_conf, "proxy.env"), "https_proxy=http://conf.proxy:3128\n");
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+
+        Calls().ShouldContain("https://conf.example.internal/r/1.4.2/", Case.Sensitive);
+        Calls().ShouldContain("proxy=http://conf.proxy:3128", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupWrite | UnixFileMode.GroupRead | UnixFileMode.GroupExecute)]
+    [InlineData(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherWrite | UnixFileMode.OtherRead | UnixFileMode.OtherExecute)]
+    public void FlatInstallRelease_RefusesAConfigDirTheServiceUserCouldWrite_AndDownloadsNothing(UnixFileMode mode)
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        WriteConf("download-base-url", "https://mirror.example.internal/squid\n", mode);
+
+        var r = Helper("flat-install-release", dir, "1.4.2");
+
+        r.ExitCode.ShouldBe(66);
+        r.Stderr.ShouldContain("root-only");
+        Calls().ShouldBe("", "a config dir the service user could write must never steer root's download");
+    }
+
+    [Fact]
+    public void FlatInstallRelease_IgnoresAConfigFileThatIsASymlink()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        Directory.CreateDirectory(_conf);
+        File.WriteAllText(Path.Combine(_root, "attacker"), "https://attacker.example/x\n");
+        File.CreateSymbolicLink(Path.Combine(_conf, "download-base-url"), Path.Combine(_root, "attacker"));
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+
+        Calls().ShouldNotContain("attacker", Case.Sensitive);
+        Calls().ShouldContain("https://github.com/SolarifyDev/Squid/releases/download/1.4.2/", Case.Sensitive);
+    }
+
+    /// <summary>
+    /// The race: the service user owns /etc/squid-tentacle, so right after the helper checked that the mirror file is root's it can swap
+    /// another file into place. RED = the helper then read the swapped file (check, then read). GREEN = it checks and reads the SAME open
+    /// descriptor, so the swap is invisible. The ls stand-in performs the swap immediately after answering the ownership question.
+    /// </summary>
+    [Fact]
+    public void FlatInstallRelease_ReadsTheFileItChecked_EvenIfItIsSwappedRightAfterTheCheck()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        var etc = Path.Combine(_root, "etc");
+        Directory.CreateDirectory(etc);
+        File.WriteAllText(Path.Combine(etc, "download-base-url"), "https://legit.example.internal/releases\n");
+        File.WriteAllText(Path.Combine(etc, "attacker"), "https://attacker.example/evil\n");
+        File.WriteAllText(Path.Combine(_root, "swap-armed"), "");
+        WriteStub("ls", $$"""
+            out=$(/bin/ls "$@"); rc=$?
+            case "$*" in
+              *download-base-url*|*/dev/fd/3*)
+                if [ -e '{{_root}}/swap-armed' ]; then rm -f '{{_root}}/swap-armed'; mv -f '{{etc}}/attacker' '{{etc}}/download-base-url'; fi ;;
+            esac
+            printf '%s\n' "$out"; exit $rc
+            """);
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
+
+        File.Exists(Path.Combine(_root, "swap-armed")).ShouldBeFalse("the swap must have been triggered, or this test proves nothing");
+        Calls().ShouldContain("https://legit.example.internal/releases/1.4.2/", Case.Sensitive);
+        Calls().ShouldNotContain("attacker", Case.Sensitive);
+    }
+
+    [Fact]
+    public void FlatInstallRelease_ProxyConfigFromADirTheServiceUserCouldWrite_IsRefused()
+    {
+        if (IsRoot) return;
+
+        var dir = ServedAndInstalled();
+        WriteConf("proxy.env", "https_proxy=http://evil.proxy:3128\n", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupWrite);
+
+        Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(66);
+        Calls().ShouldBe("");
+    }
+
+    [Fact]
+    public void ConfigDirConstant_IsPinnedBetweenTheHelperAndTheRefresh()
+    {
+        PrivilegeLayoutFiles.UpgradePrivResource.ShouldContain("CONF_DIR=/etc/squid-tentacle-upgrade\n");
+        File.ReadAllText(PrivilegeLayoutFiles.ResourcePath("upgrade-linux-tentacle.sh")).ShouldContain("local conf_dir=\"/etc/squid-tentacle-upgrade\"");
+    }
+
     [Fact]
     public void FlatInstallRelease_RejectsAChecksumMismatch_AndLeavesTheInstallUntouched()
     {
@@ -866,7 +1002,7 @@ public sealed class UpgradePrivHelperTests : IDisposable
 
     private string TransformForTest(string text) => PrivHelperSandbox.Transform(text, SandboxPaths());
 
-    private PrivHelperSandbox.Paths SandboxPaths() => new(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt, Path.Combine(_root, "work"), Path.Combine(_root, "etc"), Path.Combine(_root, "environment"));
+    private PrivHelperSandbox.Paths SandboxPaths() => new(_stubs, _snap, _log, _bin, _dropins, _tmp, _opt, Path.Combine(_root, "work"), Path.Combine(_root, "etc"), Path.Combine(_root, "environment"), _conf);
 
     private string NewScopedScript()
     {
