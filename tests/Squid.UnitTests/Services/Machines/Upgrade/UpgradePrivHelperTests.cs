@@ -299,13 +299,13 @@ public sealed class UpgradePrivHelperTests : IDisposable
     }
 
     private void StubCurl(string body = null) => WriteStub("curl", body ?? $$"""
-        echo "curl $* proxy=${https_proxy:-} tmpdir=${TMPDIR:-}" >> '{{_calls}}'
         url=""; out=""; prev=""
         for a in "$@"; do
           case "$prev" in -o) out="$a" ;; esac
           case "$a" in http*) url="$a" ;; esac
           prev="$a"
         done
+        echo "curl $url proxy=${https_proxy:-} http_proxy=${http_proxy:-} out=$out" >> '{{_calls}}'
         case "$url" in
           *.sha256) [ -f '{{_root}}/served.sha256' ] && cat '{{_root}}/served.sha256' || exit 22 ;;
           *) [ -f '{{_root}}/served.tgz' ] && cp '{{_root}}/served.tgz' "$out" || exit 22 ;;
@@ -345,6 +345,7 @@ public sealed class UpgradePrivHelperTests : IDisposable
 
         r.ExitCode.ShouldBe(0, r.Stderr);
         File.ReadAllText(Path.Combine(dir, "Squid.Tentacle")).ShouldBe("new-release");
+        Calls().ShouldContain($"out={Path.Combine(_root, "work")}/release.", Case.Sensitive);
     }
 
     [Fact]
@@ -461,7 +462,7 @@ public sealed class UpgradePrivHelperTests : IDisposable
 
         Helper("flat-install-release", dir, "1.4.2").ExitCode.ShouldBe(0);
 
-        Calls().ShouldContain("proxy=http://proxy.corp:3128", Case.Sensitive);
+        Calls().ShouldContain("proxy=http://proxy.corp:3128 http_proxy= out=", Case.Sensitive);
     }
 
     [Fact]
