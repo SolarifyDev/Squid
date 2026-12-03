@@ -27,6 +27,7 @@ export PATH="$SEAM_PATH"
 USER_NAME=squid-tentacle
 STATE=/var/lib/squid-tentacle
 HELPER=/usr/libexec/squid-tentacle/package-install
+PRIV=/usr/libexec/squid-tentacle/upgrade-priv
 STUB_LOG=/tmp/pkg-stub.log
 
 result() { echo "RESULT $1=$2"; }
@@ -48,17 +49,26 @@ for bin in apt-get dnf yum systemd-run; do
     chmod 755 "/usr/bin/$bin"
 done
 
+# ── Producer: the installer's stale rollback-dir handling (a separate section of the installer) ──────
+# A service-owned rollback dir left by an older installer feeds a root dpkg: the helper layout must remove it.
+sed -n '/^# -- rollback dir layout/,/^# -- end rollback dir layout/p' /seam/install-tentacle.sh > /tmp/rollback-frag.sh
+PRIVILEGE_LAYOUT=helper STATE_DIR="$STATE" bash -eu /tmp/rollback-frag.sh
+
 # ── Producer: the installer's real sudoers + helper block ───────────────────
 sed -n '/^# -- Sudoers rule for the upgrade flow/,/^# Verify binary is runnable/p' /seam/install-tentacle.sh > /tmp/install-block.sh
-INSTALL_OUT=$(SERVICE_USER="$USER_NAME" STATE_DIR="$STATE" bash -euo pipefail /tmp/install-block.sh 2>&1)
+INSTALL_OUT=$(PRIVILEGE_LAYOUT=helper SERVICE_USER="$USER_NAME" STATE_DIR="$STATE" bash -euo pipefail /tmp/install-block.sh 2>&1)
 INSTALL_RC=$?
 echo "$INSTALL_OUT" | sed 's/^/[installer] /'
 result installer_rc "$INSTALL_RC"
-result installed_block "$(echo "$INSTALL_OUT" | sed -n 's/^Installed upgrade sudoers rule (\(.*\)):.*/\1/p')"
+result installed_sudoers "$(echo "$INSTALL_OUT" | grep -c '^Installed upgrade sudoers rule: ')"
 result helper_stat "$(stat -c '%U:%G:%a' "$HELPER" 2>/dev/null)"
+result priv_stat "$(stat -c '%U:%G:%a' "$PRIV" 2>/dev/null)"
 result helper_dir_stat "$(stat -c '%U:%G:%a' "$(dirname "$HELPER")" 2>/dev/null)"
-result installer_warned_scope "$(echo "$INSTALL_OUT" | grep -c "does not grant '/usr/bin/systemd-run")"
 result installer_warned_helper "$(echo "$INSTALL_OUT" | grep -c "does not grant '$HELPER")"
+result installer_warned_priv "$(echo "$INSTALL_OUT" | grep -c "does not grant '$PRIV")"
+result stale_rollback_removed "$([ -d "$STATE/rollback" ] && echo 0 || echo 1)"
+result sudoers_has_wildcard "$(grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -c '\*')"
+result sudoers_has_systemd_run "$(grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -c 'systemd-run')"
 
 as_user() { timeout 60 su -s /bin/bash "$USER_NAME" -c "export PATH='$SEAM_PATH'; $1" </dev/null 2>&1; }
 
@@ -92,7 +102,57 @@ probe extra_arg      "sudo -n $HELPER apt 1.0 /tmp/evil.deb"
 probe unknown_mgr    "sudo -n $HELPER rpm 1.0"
 probe other_package  "sudo -n /usr/bin/apt-get install -y evil"
 probe scope          "sudo -n /usr/bin/systemd-run --scope --collect --quiet --unit=squid-upgrade-1.9.9-1 --setenv=A='x y' bash /tmp/scoped.sh"
+probe scope_shell    "sudo -n /usr/bin/systemd-run --scope --collect --quiet /bin/sh -c 'id > /tmp/pwned'"
+probe local_deb      "sudo -n /usr/bin/apt-get install -y --allow-downgrades squid-tentacle=1.0 /tmp/evil.deb"
+probe local_rpm      "sudo -n /usr/bin/dnf install -y squid-tentacle-1.0 /tmp/evil.rpm"
+probe rpm_downgrade  "sudo -n /usr/bin/dnf downgrade -y squid-tentacle-1.0 /tmp/evil.rpm"
+probe dpkg_snapshot  "sudo -n /usr/bin/dpkg -i --force-downgrade $STATE/rollback/squid-tentacle_x.deb"
+probe chown_status   "sudo -n /bin/chown squid-tentacle:squid-tentacle $STATE/last-upgrade.json"
+probe mv_wildcard    "sudo -n /usr/bin/mv /tmp/squid-upgrade-status.x /etc/passwd"
 probe helper_tamper  "printf x >> $HELPER"
+probe priv_tamper    "printf x >> $PRIV"
+
+# ── upgrade-priv under REAL sudo: hostile arguments are refused, the scope runs AS the caller ──────
+probe priv_ping            "sudo -n $PRIV ping"
+probe priv_bad_unit        "sudo -n $PRIV service restart sshd"
+probe priv_bad_action      "sudo -n $PRIV service kill squid-tentacle"
+probe priv_bad_verb        "sudo -n $PRIV bash -c id"
+probe priv_scope_bad_path  "sudo -n $PRIV scope-run squid-upgrade-1 /tmp/evil.sh"
+probe priv_scope_traversal "sudo -n $PRIV scope-run squid-upgrade-1 /tmp/../etc/squid-upgrade-scoped-1-2.sh"
+probe priv_flat_outside    "sudo -n $PRIV flat-begin /etc"
+probe priv_release_outside "sudo -n $PRIV flat-install-release /etc 1.0.0"
+probe priv_release_evil    "sudo -n $PRIV flat-install-release /opt/squid-tentacle '1.0 /tmp/evil'"
+probe priv_snapshot_evil   "sudo -n $PRIV snapshot-apt '1.0 /tmp/evil.deb'"
+probe priv_rollback_evil   "sudo -n $PRIV rollback-apt ../../tmp/evil"
+: > "$STUB_LOG"
+# The stand-in systemd-run accepts the real scope option grammar, then EXECUTES the command it is given as the
+# requested --uid (what a real scope does), so the scoped script's own `id -u` is what the probe reads back.
+rm -f /usr/bin/systemd-run
+cat > /usr/bin/systemd-run <<'RUN_EOF'
+#!/bin/bash
+printf "systemd-run" >> /tmp/pkg-stub.log
+for a in "$@"; do printf "[%s]" "$a" >> /tmp/pkg-stub.log; done
+echo >> /tmp/pkg-stub.log
+uid=""; gid=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --scope|--collect|--quiet|--unit=*|--setenv=*) shift ;;
+    --uid=*) uid="${1#--uid=}"; shift ;;
+    --gid=*) gid="${1#--gid=}"; shift ;;
+    -*) echo "systemd-run: unrecognized option '$1'" >&2; exit 1 ;;
+    *) break ;;
+  esac
+done
+[ -n "$uid" ] || { echo "systemd-run: refusing to run the scope as root" >&2; exit 1; }
+exec su -s /bin/bash "$(id -nu "$uid")" -c "$(printf '%q ' "$@")"
+RUN_EOF
+chmod 755 /usr/bin/systemd-run
+as_user "printf '#!/bin/bash\nid -u > /tmp/squid-scope-result\n' > /tmp/squid-upgrade-scoped-1-2.sh; chmod 755 /tmp/squid-upgrade-scoped-1-2.sh"
+rm -f /tmp/squid-scope-result
+probe priv_scope_ok        "sudo -n $PRIV scope-run squid-upgrade-1.9.9-1 /tmp/squid-upgrade-scoped-1-2.sh"
+result priv_scope_argv "$(tr '\n' '|' < "$STUB_LOG")"
+result priv_scope_uid "$(cat /tmp/squid-scope-result 2>/dev/null)"
+result service_uid "$(id -u "$USER_NAME")"
 
 # ── write_status() from the real upgrade script, as the service user ───────
 # The function body holds a heredoc whose JSON has a '}' at column 0, so end at
@@ -102,5 +162,11 @@ rm -f "$STATE/last-upgrade.json"
 as_user "STATUS_DIR=$STATE; STATUS_FILE=$STATE/last-upgrade.json; SERVICE_USER=$USER_NAME; TARGET_VERSION=1.9.9; STARTED_AT=now; . /tmp/write-status.sh; write_status IN_PROGRESS seam" | sed 's/^/[status] /'
 result status_written "$(grep -c '"status": "IN_PROGRESS"' "$STATE/last-upgrade.json" 2>/dev/null || echo 0)"
 result status_owner "$(stat -c '%U' "$STATE/last-upgrade.json" 2>/dev/null)"
+
+# ── Legacy layout (server that predates the helper layout): still accepted by THIS sudo, grants the old rules ──
+LEGACY_OUT=$(PRIVILEGE_LAYOUT=legacy SERVICE_USER="$USER_NAME" STATE_DIR="$STATE" bash -euo pipefail /tmp/install-block.sh 2>&1)
+result legacy_layout_rc "$?"
+result legacy_layout_installed "$(echo "$LEGACY_OUT" | grep -c '^Installed upgrade sudoers rule (')"
+result legacy_layout_scope_rule "$(grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -c 'systemd-run')"
 
 echo "SEAM_DONE"

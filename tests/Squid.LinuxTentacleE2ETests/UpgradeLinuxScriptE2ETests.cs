@@ -66,10 +66,17 @@ public sealed class UpgradeLinuxScriptE2ETests
             "HEALTHCHECK_URL",
             "INSTALL_DIR",
             "INSTALL_METHODS",
+            // Least-privilege layout: helper paths + the embedded helper/sudoers bodies the first
+            // upgrade of a legacy host writes (see LinuxUpgradePrivHelper).
+            "PACKAGE_INSTALL_BODY",
+            "PACKAGE_INSTALL_HELPER",
             "SERVICE_NAME",
             "SERVICE_USER",
             "STATE_DIR",
-            "TARGET_VERSION"
+            "SUDOERS_BODY",
+            "TARGET_VERSION",
+            "UPGRADE_PRIV_BODY",
+            "UPGRADE_PRIV_HELPER"
         };
 
         foundPlaceholders.ShouldBe(expected, ignoreOrder: false,

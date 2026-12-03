@@ -42,8 +42,10 @@ on:
       - 'deploy/scripts/e2e-upgrade-test.sh'
       - 'deploy/packaging/**'
       - 'src/Squid.Core/Resources/Upgrade/upgrade-linux-tentacle.sh'
+      - 'src/Squid.Core/Resources/Upgrade/squid-tentacle-*'
       - 'src/Squid.Core/Services/Machines/Upgrade/Methods/**'
       - 'tests/Squid.LinuxTentacleE2ETests/SudoersCompatibilityE2ETests.cs'
+      - 'tests/Squid.LinuxTentacleE2ETests/LeastPrivilegeScopeE2ETests.cs'
       - 'tests/Squid.LinuxTentacleE2ETests/Infrastructure/sudoers-seam.sh'
       - '.github/workflows/e2e-upgrade-matrix.yml'
   workflow_dispatch:
@@ -141,8 +143,17 @@ jobs:
       - name: Copy install-tentacle.sh from PR
         run: docker cp deploy/scripts/install-tentacle.sh squid-test-${{ matrix.distro }}:/root/install-tentacle.sh
 
+      # The helper-only sudoers layout is written only for a server that advertises the capability
+      # (install-tentacle.sh --server / SQUID_SERVER_URL); serve the real capability JSON to the container.
+      - name: Start fake Squid server advertising the privilege-helper capability
+        run: |
+          mkdir -p /tmp/fake-squid/api/setup
+          printf '{"required":false,"capabilities":["privilege-helper-upgrade"]}' > /tmp/fake-squid/api/setup/status
+          nohup python3 -m http.server 18099 --bind 172.17.0.1 --directory /tmp/fake-squid >/tmp/fake-squid.log 2>&1 &
+          sleep 2
+
       - name: Run install-tentacle.sh
-        run: docker exec squid-test-${{ matrix.distro }} bash /root/install-tentacle.sh
+        run: docker exec -e SQUID_SERVER_URL=http://172.17.0.1:18099 squid-test-${{ matrix.distro }} bash /root/install-tentacle.sh
 
       - name: Verify installer side effects
         run: |
@@ -172,6 +183,17 @@ jobs:
           docker exec squid-test-${{ matrix.distro }} \
             grep -qx 'squid-tentacle ALL=(root) NOPASSWD: /usr/libexec/squid-tentacle/package-install' /etc/sudoers.d/squid-tentacle-upgrade \
             || (echo "::error::squid-tentacle user has no bare-path package-install helper sudoers rule"; exit 1)
+
+          # Least privilege: the upgrade-priv helper is granted as a bare path, and the file holds NO
+          # generic escalation (every deployment script runs as this user): no systemd-run, no wildcard.
+          docker exec squid-test-${{ matrix.distro }} \
+            grep -qx 'squid-tentacle ALL=(root) NOPASSWD: /usr/libexec/squid-tentacle/upgrade-priv' /etc/sudoers.d/squid-tentacle-upgrade \
+            || (echo "::error::squid-tentacle user has no bare-path upgrade-priv helper sudoers rule"; exit 1)
+          if docker exec squid-test-${{ matrix.distro }} sh -c "grep -v '^#' /etc/sudoers.d/squid-tentacle-upgrade | grep -E 'systemd-run|\*'"; then
+            echo "::error::sudoers grants systemd-run or contains a wildcard rule: a root shell for any deployment script"; exit 1
+          fi
+          OWN=$(docker exec squid-test-${{ matrix.distro }} stat -c '%U:%G:%a' /usr/libexec/squid-tentacle/upgrade-priv)
+          [ "$OWN" = "root:root:755" ] || { echo "::error::upgrade-priv is $OWN, expected root:root:755"; exit 1; }
 
           # Where sudo CAN run, additionally prove sudo itself enumerates the rule. Never
           # silently skipped — an unavailable sudo is reported so the weaker coverage is visible.

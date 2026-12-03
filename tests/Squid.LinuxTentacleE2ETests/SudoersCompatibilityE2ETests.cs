@@ -6,26 +6,28 @@ namespace Squid.LinuxTentacleE2ETests;
 
 /// <summary>
 /// Producer → consumer seam for the in-UI upgrade's sudo privileges, against
-/// REAL sudo implementations. The producer is the sudoers + package-install
-/// helper block of <c>deploy/scripts/install-tentacle.sh</c> (extracted
-/// verbatim and run as root); the consumer is the bash the server actually
-/// renders (<see cref="AptUpgradeMethod"/> / <see cref="YumUpgradeMethod"/>),
-/// run as the service user through the container's own sudo.
+/// REAL sudo implementations. The producer is the sudoers + root-owned helper
+/// block of <c>deploy/scripts/install-tentacle.sh</c> (extracted verbatim and
+/// run as root); the consumer is the bash the server actually renders
+/// (<see cref="AptUpgradeMethod"/> / <see cref="YumUpgradeMethod"/>) and the
+/// real <c>upgrade-priv</c> helper, run as the service user through the
+/// container's own sudo.
 ///
 /// <para>Each case is a throwaway container: classic sudo 1.8.31 / 1.9.5p2 /
 /// 1.9.15p5 / 1.9.17p2 and sudo-rs 0.2.13 (Ubuntu 26.04 default) / 0.2.5
-/// (Debian 13 opt-in). sudo-rs rejects any wildcard inside a command argument,
-/// which is what made the pre-1.9.9 sudoers file fail <c>visudo</c> and left
-/// new Ubuntu 26.04 installs with no upgrade privilege at all.</para>
+/// (Debian 13 opt-in). The grant is wildcard-free (sudo-rs rejects wildcards in
+/// arguments) and is ONLY two bare-path helpers plus fixed-argument mkdir/fuser:
+/// every generic escalation the old file granted (<c>systemd-run ... *</c>,
+/// wildcard apt/dpkg/dnf/mv/chown rules) must be denied by the real sudo.</para>
 ///
 /// <para>Package managers and systemd-run are root-owned argv-recording stubs
 /// inside the container, so the assertions are on exactly what sudo let
 /// through — no package repo is contacted.</para>
 ///
 /// <para>Tier: 🟢 High (Rule 12.4) for the sudo boundary — real installer
-/// bytes, real visudo, real sudo, real rendered snippets. The package-manager
-/// execution itself is stubbed; the real dnf/apt run through the helper is
-/// covered by <c>e2e-upgrade-matrix.yml</c>.</para>
+/// bytes, real visudo, real sudo, real rendered snippets, real helper. The
+/// package-manager execution itself is stubbed; the real dnf/apt run through
+/// the helpers is covered by <c>e2e-upgrade-matrix.yml</c>.</para>
 /// </summary>
 [Trait("Category", LinuxTentacleE2ECategories.SudoersCompat)]
 public sealed class SudoersCompatibilityE2ETests
@@ -45,20 +47,18 @@ public sealed class SudoersCompatibilityE2ETests
     private const string AptPrepare = "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sudo passwd >/dev/null";
     private const string DnfPrepare = "dnf install -y -q sudo util-linux shadow-utils";
 
-    private sealed record SudoHost(string BaseImage, string Prepare, string Flavour, bool ClassicSudo, bool ScopeRuleMatches);
+    private sealed record SudoHost(string BaseImage, string Prepare, string Flavour);
 
     private static readonly Dictionary<string, SudoHost> Hosts = new()
     {
-        ["ubuntu-26.04-sudo-rs-0.2.13"] = new("ubuntu:26.04", AptPrepare, "default", ClassicSudo: false, ScopeRuleMatches: true),
-        ["ubuntu-26.04-sudo.ws-1.9.17"] = new("ubuntu:26.04", AptPrepare, "ws", ClassicSudo: true, ScopeRuleMatches: true),
-        ["ubuntu-24.04-sudo-1.9.15"] = new("ubuntu:24.04", AptPrepare, "default", ClassicSudo: true, ScopeRuleMatches: true),
-        ["ubuntu-20.04-sudo-1.8.31"] = new("ubuntu:20.04", AptPrepare, "default", ClassicSudo: true, ScopeRuleMatches: true),
-        ["rockylinux-8-sudo-1.9.5"] = new("rockylinux:8", DnfPrepare, "default", ClassicSudo: true, ScopeRuleMatches: true),
-        ["rockylinux-9-sudo-1.9.17"] = new("rockylinux:9", DnfPrepare, "default", ClassicSudo: true, ScopeRuleMatches: true),
-        // sudo-rs < 0.2.13 parses 'systemd-run … *' but reads the '*' literally,
-        // so the scope rule never matches: unsupported for in-UI upgrade, and the
-        // installer must say so. The helper rule (bare path) still matches.
-        ["debian-13-sudo-rs-0.2.5"] = new("debian:13", AptPrepare + " && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sudo-rs >/dev/null", "cargo", ClassicSudo: false, ScopeRuleMatches: false)
+        ["ubuntu-26.04-sudo-rs-0.2.13"] = new("ubuntu:26.04", AptPrepare, "default"),
+        ["ubuntu-26.04-sudo.ws-1.9.17"] = new("ubuntu:26.04", AptPrepare, "ws"),
+        ["ubuntu-24.04-sudo-1.9.15"] = new("ubuntu:24.04", AptPrepare, "default"),
+        ["ubuntu-20.04-sudo-1.8.31"] = new("ubuntu:20.04", AptPrepare, "default"),
+        ["rockylinux-8-sudo-1.9.5"] = new("rockylinux:8", DnfPrepare, "default"),
+        ["rockylinux-9-sudo-1.9.17"] = new("rockylinux:9", DnfPrepare, "default"),
+        // sudo-rs < 0.2.13 reads a trailing '*' literally; the grant has none, so it works there too.
+        ["debian-13-sudo-rs-0.2.5"] = new("debian:13", AptPrepare + " && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sudo-rs >/dev/null", "cargo")
     };
 
     [Theory]
@@ -85,10 +85,15 @@ public sealed class SudoersCompatibilityE2ETests
         string Diag(string what) => $"[{hostName}] {what}. Rerun manually: see the container output below.\n\n{output}";
 
         R("installer_rc").ShouldBe("0", Diag("the installer's sudoers block must not abort the install"));
-        R("installed_block").ShouldBe(host.ClassicSudo ? "core+legacy" : "core",
-            Diag("classic sudo must get CORE+LEGACY (old servers keep their exact commands); sudo-rs must fall back to CORE alone rather than installing nothing"));
+        R("installed_sudoers").ShouldBe("1", Diag("the wildcard-free sudoers file must pass this host's visudo on EVERY sudo implementation (no CORE/LEGACY split any more)"));
         R("helper_stat").ShouldBe("root:root:755", Diag("the package-install helper must be root-owned and not writable by the service user"));
-        R("helper_dir_stat").ShouldBe("root:root:755", Diag("the helper's directory must be root-owned so the service user cannot swap the helper"));
+        R("priv_stat").ShouldBe("root:root:755", Diag("the upgrade-priv helper must be root-owned and not writable by the service user"));
+        R("helper_dir_stat").ShouldBe("root:root:755", Diag("the helpers' directory must be root-owned so the service user cannot swap a helper"));
+        R("installer_warned_helper").ShouldBe("0", Diag("the bare-path package-install rule must match on every sudo"));
+        R("installer_warned_priv").ShouldBe("0", Diag("the bare-path upgrade-priv rule must match on every sudo"));
+        R("stale_rollback_removed").ShouldBe("1", Diag("a service-owned rollback dir left by an older installer feeds a root dpkg and must be removed"));
+        R("sudoers_has_wildcard").ShouldBe("0", Diag("no rule of the installed file may contain a wildcard"));
+        R("sudoers_has_systemd_run").ShouldBe("0", Diag("sudo systemd-run is a generic root escalation for every deployment script"));
 
         // New server: the helper path works on every sudo, with the exact argv.
         R("new_apt").ShouldBe("1", Diag("server-rendered apt snippet must install through the helper"));
@@ -96,30 +101,50 @@ public sealed class SudoersCompatibilityE2ETests
         R("new_yum").ShouldBe("1", Diag("server-rendered yum snippet must install through the helper"));
         R("new_yum_argv").ShouldBe(ExpectedDnfArgv, Diag("helper must run exactly 'dnf install -y squid-tentacle-V-R'"));
 
-        // Old server (no helper call): classic sudo keeps the legacy rules, sudo-rs cannot.
-        R("legacy_apt").ShouldBe(host.ClassicSudo ? "1" : "0", Diag("legacy apt commands must still match on classic sudo, and be denied (not hang) on sudo-rs"));
-        R("legacy_apt_argv").ShouldBe(host.ClassicSudo ? ExpectedAptArgv : "", Diag("legacy apt argv"));
-        R("legacy_yum").ShouldBe(host.ClassicSudo ? "1" : "0", Diag("legacy dnf command must still match on classic sudo"));
-        R("legacy_yum_argv").ShouldBe(host.ClassicSudo ? ExpectedDnfArgv : "", Diag("legacy dnf argv"));
+        // Old server (no helper call): its wildcard commands are no longer granted anywhere. They must be DENIED
+        // (never prompt/hang) and must not reach a package manager.
+        R("legacy_apt").ShouldBe("0", Diag("legacy apt wildcard commands must be denied, not hang"));
+        R("legacy_apt_argv").ShouldBe("", Diag("legacy apt argv must not run"));
+        R("legacy_yum").ShouldBe("0", Diag("legacy dnf wildcard command must be denied, not hang"));
+        R("legacy_yum_argv").ShouldBe("", Diag("legacy dnf argv must not run"));
 
-        // Least privilege: the helper refuses anything but (manager, version).
+        // Least privilege: the helpers refuse anything but their fixed shapes.
         foreach (var (probe, rc) in new[] { ("inject_space", "65"), ("inject_newline", "65"), ("inject_path", "65"), ("inject_option", "65"), ("extra_arg", "64"), ("unknown_mgr", "64") })
         {
             R(probe).ShouldBe(rc, Diag($"helper must reject '{probe}' with exit {rc}"));
             R($"{probe}_ran").ShouldBe("0", Diag($"'{probe}' must never reach a package manager"));
         }
 
-        R("other_package").ShouldNotBe("0", Diag("the service user must not be able to apt-get install an arbitrary package"));
-        R("other_package_ran").ShouldBe("0", Diag("arbitrary apt-get install must not run"));
-        R("helper_tamper").ShouldNotBe("0", Diag("the service user must not be able to modify the helper"));
+        // The escalations the old file granted: denied by the REAL sudo, nothing ran.
+        foreach (var probe in new[] { "other_package", "scope", "scope_shell", "local_deb", "local_rpm", "rpm_downgrade", "dpkg_snapshot", "chown_status", "mv_wildcard", "helper_tamper", "priv_tamper" })
+        {
+            R(probe).ShouldNotBe("0", Diag($"the service user must be denied '{probe}'"));
+            R($"{probe}_ran").ShouldBe("0", Diag($"'{probe}' must never run anything privileged"));
+        }
 
-        R("scope").ShouldBe(host.ScopeRuleMatches ? "0" : "1", Diag("the systemd-run scope rule"));
-        R("installer_warned_scope").ShouldBe(host.ScopeRuleMatches ? "0" : "1", Diag("the installer must warn exactly when sudo parses but never matches the scope rule"));
-        R("installer_warned_helper").ShouldBe("0", Diag("the bare-path helper rule must match on every sudo"));
+        // upgrade-priv under real sudo.
+        R("priv_ping").ShouldBe("0", Diag("sudo must grant upgrade-priv (bare path)"));
 
-        // write_status(): status file lands without needing the legacy 'sudo mv' rule.
+        foreach (var probe in new[] { "priv_bad_unit", "priv_bad_action", "priv_bad_verb", "priv_scope_bad_path", "priv_scope_traversal", "priv_flat_outside", "priv_release_outside", "priv_release_evil", "priv_snapshot_evil", "priv_rollback_evil" })
+        {
+            R(probe).ShouldBeOneOf(["64", "65", "66"], Diag($"upgrade-priv must refuse '{probe}'"));
+            R($"{probe}_ran").ShouldBe("0", Diag($"'{probe}' must never reach systemctl/systemd-run/apt/dpkg"));
+        }
+
+        R("priv_scope_ok").ShouldBe("0", Diag("a scope-run for the caller's own scoped script must succeed"));
+        System.Text.RegularExpressions.Regex.IsMatch(R("priv_scope_argv"), @"^systemd-run\[--scope\]\[--collect\]\[--quiet\]\[--unit=squid-upgrade-1\.9\.9-1\]\[--uid=\d+\]\[--gid=\d+\]\[/bin/bash\]\[/tmp/squid-upgrade-scoped-1-2\.sh\]\|$")
+            .ShouldBeTrue(Diag($"systemd-run must receive exactly the scope argv real systemd 239+ accepts, got: {R("priv_scope_argv")}"));
+        R("priv_scope_uid").ShouldBe(R("service_uid"), Diag("the scope must run AS THE SERVICE USER, never root: this is what replaced 'sudo systemd-run *'"));
+        R("priv_scope_uid").ShouldNotBe("0", Diag("a root scope is a root shell for any deployment script"));
+
+        // write_status(): status file lands without needing any sudo rule.
         R("status_written").ShouldBe("1", Diag("write_status must write last-upgrade.json as the service user (plain mv first)"));
         R("status_owner").ShouldBe("squid-tentacle", Diag("last-upgrade.json must stay owned by the service user"));
+
+        // Legacy layout (older server): must still install under this sudo (CORE+LEGACY, or CORE alone on sudo-rs).
+        R("legacy_layout_rc").ShouldBe("0", Diag("the legacy layout must install on every sudo"));
+        R("legacy_layout_installed").ShouldBe("1", Diag("legacy layout must pass visudo (core+legacy, or core on sudo-rs)"));
+        R("legacy_layout_scope_rule").ShouldNotBe("0", Diag("the legacy layout grants the systemd-run scope rule an older server's upgrade script needs"));
 
         ctx.MarkClean();
     }

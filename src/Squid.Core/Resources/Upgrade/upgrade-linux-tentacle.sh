@@ -71,6 +71,10 @@ HEALTHCHECK_URL="{{HEALTHCHECK_URL}}"
 # SQUID_TARGET_LINUX_TENTACLE_HEALTHCHECK_RETRIES. J.L.E.6 parity with
 # Windows J.E.5 hardening.
 HEALTHCHECK_RETRIES={{HEALTHCHECK_RETRIES}}
+# Root-owned helpers of the least-privilege layout (see install-tentacle.sh). Paths are the SSOT
+# constants LinuxPackageInstallHelper.FilePath / LinuxUpgradePrivHelper.FilePath.
+PACKAGE_INSTALL_HELPER="{{PACKAGE_INSTALL_HELPER}}"
+UPGRADE_PRIV_HELPER="{{UPGRADE_PRIV_HELPER}}"
 
 # State directory — server-substituted from LinuxTentacleUpgradeStrategy.
 # Default `/var/lib/squid-tentacle` matches what install-tentacle.sh
@@ -146,7 +150,17 @@ STATUS_JSON
   # as the fallback for hosts where it is root-owned; its sudoers rule uses an
   # argument wildcard that sudo-rs rejects, so it cannot be the primary path.
   mv "$tmp" "$STATUS_FILE" 2>/dev/null || sudo mv "$tmp" "$STATUS_FILE" 2>/dev/null || { rm -f "$tmp"; return; }
-  sudo chown "$SERVICE_USER:$SERVICE_USER" "$STATUS_FILE" 2>/dev/null || true
+  # The Tentacle (service user) reads this file to report the upgrade outcome, so it must end up owned by
+  # the service user on EVERY path. In the root scope (legacy hosts) the file we just moved is root-owned
+  # (mktemp 0600 as root): chown it, exactly as before. In the service-user scope (helper layout) the mv
+  # already left it ours and there is no chown rule to lean on; only the sudo-mv fallback (root-owned
+  # state dir) can leave it root-owned there. The file is the one we just renamed into place, so the chown
+  # cannot be steered through a symlink.
+  if [ "$(id -u)" = "0" ]; then
+    chown "$SERVICE_USER:$SERVICE_USER" "$STATUS_FILE" 2>/dev/null || true
+  else
+    [ -O "$STATUS_FILE" ] || sudo chown "$SERVICE_USER:$SERVICE_USER" "$STATUS_FILE" 2>/dev/null || true
+  fi
 }
 
 # Captured once at script start so every write_status during this invocation
@@ -549,6 +563,37 @@ if [ -z "${SQUID_UPGRADE_SCOPED:-}" ]; then
   cp "$0" "$SCOPED_SCRIPT"
   chmod +x "$SCOPED_SCRIPT"
 
+  # Privilege layout of THIS host. Hosts on the least-privilege layout (installer 1.10+, or refreshed
+  # by an earlier in-UI upgrade) grant the service user only root-owned helpers: the scope then runs AS
+  # THE SERVICE USER and every root operation goes through the upgrade-priv helper. Older hosts still
+  # have the legacy `sudo systemd-run *` rule: the scope runs as root for this one upgrade and, as its
+  # first step, rewrites the host onto the least-privilege layout (refresh_privilege_layout below).
+  if [ -x "$UPGRADE_PRIV_HELPER" ] && sudo -n "$UPGRADE_PRIV_HELPER" ping >/dev/null 2>&1; then
+    # Env travels INSIDE the scoped copy (quoted with %q): the helper deliberately accepts no
+    # caller-chosen environment, only a unit name and the caller's own script.
+    {
+      head -n 1 "$0"
+      printf 'export SQUID_UPGRADE_SCOPED=1\n'
+      printf 'export SQUID_UPGRADE_STARTED_AT=%q\n' "$STARTED_AT"
+      printf 'export SQUID_UPGRADE_BASELINE_VERSION=%q\n' "$BASELINE_VERSION"
+      printf 'export SQUID_UPGRADE_BASELINE_HEALTHZ=%q\n' "$BASELINE_HEALTHZ"
+      printf 'export SQUID_UPGRADE_ROLLBACK_SNAPSHOT=%q\n' "${SQUID_UPGRADE_ROLLBACK_SNAPSHOT:-}"
+      printf 'export SQUID_UPGRADE_KEEP_VERSIONS=%q\n' "${SQUID_UPGRADE_KEEP_VERSIONS:-3}"
+      for scope_var in TARGET_VERSION INSTALL_DIR SERVICE_NAME SERVICE_USER HEALTHCHECK_URL STAGE EXTRACT STATUS_FILE STATUS_DIR LOCK_FILE INSTALL_METHOD OLD_VERSION_APT OLD_VERSION_RPM IS_VERSIONED OLD_VER_TARGET; do
+        printf 'export %s=%q\n' "$scope_var" "${!scope_var-}"
+      done
+      tail -n +2 "$0"
+    } > "$SCOPED_SCRIPT"
+
+    echo "Detaching to systemd scope for service restart (logs continue in /var/log/squid-tentacle-upgrade.log)..."
+    emit_event A scope-exec "Detaching to systemd scope for service restart"
+    exec sudo -n "$UPGRADE_PRIV_HELPER" scope-run "squid-upgrade-$TARGET_VERSION-$$" "$SCOPED_SCRIPT" || {
+      echo "::error:: Failed to spawn scope for upgrade handoff."
+      write_status "FAILED" "upgrade-priv scope-run failed to launch"
+      exit 13
+    }
+  fi
+
   echo "Detaching to systemd scope for service restart (logs continue in /var/log/squid-tentacle-upgrade.log)..."
   emit_event A scope-exec "Detaching to systemd scope for service restart"
   exec sudo systemd-run --scope --collect --quiet \
@@ -593,14 +638,114 @@ LOG_FILE="/var/log/squid-tentacle-upgrade.log"
 # exposes through /api/machine/{id}/upgrade-log for operator debugging.
 # Operators who need historical logs can still SSH to the agent — the
 # journal records everything. Tee creates the file fresh if missing.
-sudo : > "$LOG_FILE" 2>/dev/null || sudo truncate -s 0 "$LOG_FILE" 2>/dev/null || true
-sudo touch "$LOG_FILE" 2>/dev/null || true
-sudo chmod 644 "$LOG_FILE" 2>/dev/null || true
-exec > >(sudo tee -a "$LOG_FILE") 2>&1
+# Two privilege layouts (decided in Phase A, see "Privilege layout of THIS host"):
+#   root   - legacy host: the scope was started by `sudo systemd-run` and runs as root. `sudo` below is a
+#            no-op, and the FIRST step rewrites the host onto the least-privilege layout.
+#   helper - least-privilege host: the scope runs AS THE SERVICE USER; the few operations that need root
+#            go through the root-owned upgrade-priv helper (fixed verbs, validated arguments).
+PHASE_B_AS_ROOT=0
+if [ "$(id -u)" = "0" ]; then PHASE_B_AS_ROOT=1; fi
+
+if [ "$PHASE_B_AS_ROOT" = "1" ]; then
+  sudo : > "$LOG_FILE" 2>/dev/null || sudo truncate -s 0 "$LOG_FILE" 2>/dev/null || true
+  sudo touch "$LOG_FILE" 2>/dev/null || true
+  sudo chmod 644 "$LOG_FILE" 2>/dev/null || true
+  exec > >(sudo tee -a "$LOG_FILE") 2>&1
+else
+  sudo -n "$UPGRADE_PRIV_HELPER" prepare-log 2>/dev/null || true
+  exec > >(tee -a "$LOG_FILE") 2>&1
+fi
 
 echo "=== In scope: continuing upgrade to $TARGET_VERSION (method=$INSTALL_METHOD) at $(date -u +%FT%TZ) ==="
 
 BAK_DIR="${INSTALL_DIR}.bak"
+
+# ── Privilege layout refresh (legacy hosts only) ──────────────────────────────
+# Hosts installed before the least-privilege layout carry a sudoers file that lets the service user run
+# `systemd-run ... *` (any command as root) and wildcard apt/dpkg/dnf/mv rules, and a service-owned
+# rollback dir feeding a root dpkg. This upgrade is the last one that needs them: as root, write the two
+# helpers and the wildcard-free sudoers file (all three byte-identical to the installer's, pinned by
+# tests), verify sudo really grants the helper before keeping the new file, drop the untrusted legacy
+# rollback dir, and re-take the apt rollback snapshot as root from the signed repo. Best effort: on any
+# failure the old layout simply stays and the next upgrade retries.
+install_root_file() {
+  install -d -o 0 -g 0 -m 0755 "$(dirname "$1")" && cat > "$1.tmp" && chown 0:0 "$1.tmp" && chmod 0755 "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
+refresh_privilege_layout() {
+  local sudoers_file="/etc/sudoers.d/squid-tentacle-upgrade"
+  local backup="$sudoers_file.pre-refresh"
+
+  getent passwd "$SERVICE_USER" >/dev/null 2>&1 || return 0
+  [ -d /etc/sudoers.d ] && command -v visudo >/dev/null 2>&1 || return 0
+
+  install_root_file "$PACKAGE_INSTALL_HELPER" <<'SQUID_PACKAGE_INSTALL_EOF'
+{{PACKAGE_INSTALL_BODY}}
+SQUID_PACKAGE_INSTALL_EOF
+  install_root_file "$UPGRADE_PRIV_HELPER" <<'SQUID_UPGRADE_PRIV_EOF'
+{{UPGRADE_PRIV_BODY}}
+SQUID_UPGRADE_PRIV_EOF
+
+  cat > "$sudoers_file.new" <<'SQUID_SUDOERS_EOF'
+{{SUDOERS_BODY}}
+SQUID_SUDOERS_EOF
+  sed -i.sed-bak -e "s|\${SERVICE_USER}|$SERVICE_USER|g" -e "s|\${STATE_DIR}|$STATUS_DIR|g" \
+    -e "s|\${PACKAGE_INSTALL_HELPER}|$PACKAGE_INSTALL_HELPER|g" -e "s|\${UPGRADE_PRIV_HELPER}|$UPGRADE_PRIV_HELPER|g" "$sudoers_file.new"
+  rm -f "$sudoers_file.new.sed-bak"
+
+  if ! visudo -c -f "$sudoers_file.new" >/dev/null 2>&1; then
+    rm -f "$sudoers_file.new"
+    return 1
+  fi
+
+  chmod 440 "$sudoers_file.new"
+  [ ! -f "$sudoers_file" ] || cp -p "$sudoers_file" "$backup"
+  mv -f "$sudoers_file.new" "$sudoers_file"
+
+  # visudo proves the file parses, not that sudo grants the helper: ask sudo as the service user.
+  if ! su -s /bin/sh "$SERVICE_USER" -c "sudo -n $UPGRADE_PRIV_HELPER ping" </dev/null >/dev/null 2>&1; then
+    if [ -f "$backup" ]; then mv -f "$backup" "$sudoers_file"; else rm -f "$sudoers_file"; fi
+    return 1
+  fi
+
+  rm -f "$backup"
+  rm -rf "$STATUS_DIR/rollback"
+}
+
+if [ "$PHASE_B_AS_ROOT" = "1" ]; then
+  if refresh_privilege_layout; then
+    emit_event B privilege-layout-refreshed "Host moved to the least-privilege sudoers layout (root-owned helpers, no wildcard rules)"
+    if [ "$INSTALL_METHOD" = "apt" ] && [ "$OLD_VERSION_APT" != "<none>" ] && [ -n "${SQUID_UPGRADE_ROLLBACK_SNAPSHOT:-}" ]; then
+      # The Phase A snapshot was written by the service user: replace it with a root-taken, checksummed one.
+      SQUID_UPGRADE_ROLLBACK_SNAPSHOT=$("$UPGRADE_PRIV_HELPER" snapshot-apt "$OLD_VERSION_APT" 2>/dev/null | sed -n 's/^snapshot=//p' || true)
+    fi
+  else
+    echo "::warning:: Could not move this host to the least-privilege sudoers layout (will retry on the next upgrade)."
+    emit_event B privilege-layout-skipped "Least-privilege sudoers layout not installed; legacy rules remain"
+  fi
+fi
+
+# How to run the operations that need root. Empty = legacy host whose refresh failed: the old sudo rules
+# (as before). root + helper = this scope is root (legacy start) and refreshed the host: run the helper
+# directly. helper = least-privilege host: through the one sudo grant.
+PRIV_MODE=none
+if [ -x "$UPGRADE_PRIV_HELPER" ]; then
+  if [ "$PHASE_B_AS_ROOT" = "1" ]; then PRIV_MODE=direct; else PRIV_MODE=sudo; fi
+fi
+
+# Run an upgrade-priv verb; 127 when this host has no helper (legacy host whose refresh failed).
+run_priv() {
+  case "$PRIV_MODE" in
+    direct) "$UPGRADE_PRIV_HELPER" "$@" ;;
+    sudo) sudo -n "$UPGRADE_PRIV_HELPER" "$@" ;;
+    *) return 127 ;;
+  esac
+}
+
+# systemctl verbs that need root, as a command prefix (timeout cannot run a function). Root scope: plain
+# sudo (a no-op as root). Least-privilege scope: the helper's `service` verb (unit name validated there).
+# Never an empty array: bash < 4.4 (RHEL 7) aborts on "${empty[@]}" under set -u.
+if [ "$PHASE_B_AS_ROOT" = "1" ]; then SVCCTL=(sudo systemctl); else SVCCTL=(sudo -n "$UPGRADE_PRIV_HELPER" service); fi
 
 # ── Conditional swap ──────────────────────────────────────────────────────
 # Versioned (blue-green): extract the new version into versions/<target> and
@@ -609,7 +754,7 @@ BAK_DIR="${INSTALL_DIR}.bak"
 # Flat tarball: legacy move-aside (.bak) swap. apt/yum: dpkg/rpm wrote files.
 if [ "$IS_VERSIONED" = "1" ]; then
   NEW_VER_DIR="$INSTALL_DIR/versions/$TARGET_VERSION"
-  sudo mkdir -p "$INSTALL_DIR/versions"
+  mkdir -p "$INSTALL_DIR/versions"
 
   if [ -n "$OLD_VER_TARGET" ] && [ "$NEW_VER_DIR" = "$OLD_VER_TARGET" ]; then
     # Re-upgrade to the already-active version: the running version dir IS the
@@ -623,30 +768,84 @@ if [ "$IS_VERSIONED" = "1" ]; then
   else
     # The target differs from the active version (guaranteed by the branch above),
     # so removing any stale same-version dir can never touch the running version.
-    if [ -d "$NEW_VER_DIR" ]; then sudo rm -rf "$NEW_VER_DIR"; fi
+    if [ -d "$NEW_VER_DIR" ]; then rm -rf "$NEW_VER_DIR"; fi
 
-    if ! sudo mv "$EXTRACT" "$NEW_VER_DIR"; then
+    if ! mv "$EXTRACT" "$NEW_VER_DIR"; then
       echo "::error:: Failed to stage new version into $NEW_VER_DIR. Running version untouched; no damage."
       write_status "FAILED" "Failed to stage new version (versioned); running version intact at $OLD_VER_TARGET"
       exit 10
     fi
 
-    sudo chmod +x "$NEW_VER_DIR/Squid.Tentacle"
-    [ -f "$NEW_VER_DIR/squid-calamari" ] && sudo chmod +x "$NEW_VER_DIR/squid-calamari"
+    chmod +x "$NEW_VER_DIR/Squid.Tentacle"
+    [ -f "$NEW_VER_DIR/squid-calamari" ] && chmod +x "$NEW_VER_DIR/squid-calamari"
 
-    if id "$SERVICE_USER" >/dev/null 2>&1; then
-      sudo chown -R "$SERVICE_USER:$SERVICE_USER" "$NEW_VER_DIR" 2>/dev/null || true
+    # Only the legacy root scope can leave root-owned files here; the extract is already ours otherwise.
+    if [ "$PHASE_B_AS_ROOT" = "1" ] && id "$SERVICE_USER" >/dev/null 2>&1; then
+      chown -R "$SERVICE_USER:$SERVICE_USER" "$NEW_VER_DIR" 2>/dev/null || true
     fi
 
     # Activate atomically: ln into a temp name then rename onto `current`.
-    sudo ln -sfn "$NEW_VER_DIR" "$INSTALL_DIR/current.tmp"
-    if ! sudo mv -T "$INSTALL_DIR/current.tmp" "$INSTALL_DIR/current"; then
-      sudo rm -rf "$INSTALL_DIR/current.tmp" 2>/dev/null || true
+    ln -sfn "$NEW_VER_DIR" "$INSTALL_DIR/current.tmp"
+    if ! mv -T "$INSTALL_DIR/current.tmp" "$INSTALL_DIR/current"; then
+      rm -rf "$INSTALL_DIR/current.tmp" 2>/dev/null || true
       echo "::error:: Failed to repoint current -> $NEW_VER_DIR. Running version untouched; no damage."
       write_status "FAILED" "Failed to activate new version (current repoint); running version intact at $OLD_VER_TARGET"
       exit 10
     fi
   fi
+elif [ "$INSTALL_METHOD" = "tarball" ] && [ "$PHASE_B_AS_ROOT" != "1" ]; then
+  # Least-privilege host: only the part that needs the root-owned parent (/opt) goes through the helper, and
+  # root never installs bytes the service user controls into a root-owned dir.
+  #   service-owned install dir (install-tentacle.sh layout): flat-begin moves it aside and leaves an empty
+  #     service-owned dir that we fill from our own extract (nothing path-dependent: any TMPDIR works).
+  #   root-owned install dir (apt/rpm-managed host falling back to a tarball): flat-install-release has ROOT
+  #     download + verify + extract the release for this exact version itself.
+  chmod +x "$EXTRACT/Squid.Tentacle"
+  [ -f "$EXTRACT/squid-calamari" ] && chmod +x "$EXTRACT/squid-calamari"
+
+  SWAP_RC=0
+  if [ -O "$INSTALL_DIR" ]; then
+    run_priv flat-begin "$INSTALL_DIR" || SWAP_RC=$?
+    if [ "$SWAP_RC" = "0" ] && ! cp -a "$EXTRACT"/. "$INSTALL_DIR"/; then
+      run_priv flat-restore "$INSTALL_DIR" || true
+      SWAP_RC=11
+    fi
+  else
+    run_priv flat-install-release "$INSTALL_DIR" "$TARGET_VERSION" || SWAP_RC=$?
+  fi
+
+  case "$SWAP_RC" in
+    0) ;;
+    2)
+      echo "::error:: Root could not download the release tarball for $TARGET_VERSION (see the upgrade-priv message above). The current install is untouched."
+      write_status "FAILED" "Download failed (root-owned install dir: the upgrade helper downloads the release itself; for a mirror put its base URL in /etc/squid-tentacle/download-base-url)"
+      exit 2 ;;
+    3)
+      echo "::error:: The downloaded archive is not a valid Tentacle release. The current install is untouched."
+      write_status "FAILED" "Missing binary after extraction"
+      exit 3 ;;
+    7)
+      echo "::error:: SHA256 mismatch on the release tarball downloaded by the upgrade helper. The current install is untouched."
+      write_status "FAILED" "SHA256 mismatch"
+      exit 7 ;;
+    9)
+      echo "::error:: CRITICAL: install move failed AND emergency restore ALSO failed — agent binaryless"
+      write_status "ROLLBACK_CRITICAL_FAILED" "Install move failed AND emergency restore failed — agent is binaryless"
+      exit 9 ;;
+    11)
+      echo "::error:: Failed to move new install into place — previous install restored"
+      write_status "FAILED" "Install move failed (emergency restore ok or nothing to restore)"
+      exit 11 ;;
+    *)
+      echo "::error:: Failed to back up current install ($INSTALL_DIR → $BAK_DIR) (helper exit $SWAP_RC). State unchanged; no damage."
+      write_status "FAILED" "Failed to back up current install (pre-swap)"
+      exit 10 ;;
+  esac
+
+  if [ -O "$INSTALL_DIR" ]; then
+    ln -sf "$INSTALL_DIR/Squid.Tentacle" "$INSTALL_DIR/squid-tentacle"
+  fi
+  run_priv link-bin "$INSTALL_DIR" 2>/dev/null || true
 elif [ "$INSTALL_METHOD" = "tarball" ]; then
   if [ -d "$BAK_DIR" ]; then sudo rm -rf "$BAK_DIR"; fi
 
@@ -706,8 +905,20 @@ ensure_graceful_stop_dropin() {
   local desired
   desired=$(printf '[Unit]\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nKillMode=mixed\n')
 
-  if [ "$(sudo cat "$dropin_file" 2>/dev/null || true)" = "$desired" ]; then
+  if [ "$(cat "$dropin_file" 2>/dev/null || true)" = "$desired" ]; then
     echo "[upgrade] Graceful-stop drop-in already present: $dropin_file"
+    return 0
+  fi
+
+  # Least-privilege host: the helper writes the fixed drop-in for a validated unit name.
+  if [ "$PHASE_B_AS_ROOT" != "1" ]; then
+    if run_priv graceful-dropin "$SERVICE_NAME" 2>/dev/null; then
+      echo "[upgrade] Installed graceful-stop drop-in: $dropin_file"
+      emit_event B dropin-installed "Installed KillMode=mixed drop-in $dropin_file"
+    else
+      echo "::warning:: Could not install graceful-stop drop-in $dropin_file (continuing; upgrade unaffected)."
+      emit_event B dropin-skipped "Graceful-stop drop-in not installed"
+    fi
     return 0
   fi
 
@@ -792,7 +1003,7 @@ wait_unit_stopped() {
 
 # Stop the unit and wait until systemd reports it stopped (a drain in progress is waited out).
 stop_unit_and_wait() {
-  timeout "$STOP_BUDGET_SECS" sudo systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+  timeout "$STOP_BUDGET_SECS" "${SVCCTL[@]}" stop "$SERVICE_NAME" 2>/dev/null || true
   wait_unit_stopped
 }
 
@@ -819,7 +1030,7 @@ echo "[upgrade] Unit stop budget ${STOP_BUDGET_SECS}s, restart timeout ${RESTART
 # the unit is Type=simple, so systemd reports `active` as soon as the process
 # is forked — a binary that exits on startup reads as active on the first probe.
 service_healthy() {
-  sudo systemctl is-active --quiet "$SERVICE_NAME" || return 1
+  systemctl is-active --quiet "$SERVICE_NAME" || return 1
   command -v curl >/dev/null 2>&1 || return 1
   curl -fsS --max-time 5 "$HEALTHCHECK_URL" >/dev/null 2>&1
 }
@@ -840,14 +1051,14 @@ unit_restart_count() { systemctl show -p NRestarts --value "$SERVICE_NAME" 2>/de
 # is readable without privileges.
 service_stays_active() {
   local pid restarts i
-  sudo systemctl is-active --quiet "$SERVICE_NAME" || return 1
+  systemctl is-active --quiet "$SERVICE_NAME" || return 1
   pid=$(unit_main_pid)
   restarts=$(unit_restart_count)
   if [ -z "$pid" ] || [ "$pid" = "0" ]; then return 1; fi
 
   for i in $(seq 1 "$SETTLE_WINDOW_SECS"); do
     sleep 1
-    sudo systemctl is-active --quiet "$SERVICE_NAME" || return 1
+    systemctl is-active --quiet "$SERVICE_NAME" || return 1
     [ "$(unit_main_pid)" = "$pid" ] || return 1
     [ "$(unit_restart_count)" = "$restarts" ] || return 1
   done
@@ -882,8 +1093,8 @@ wait_for_restored_service() {
 # the script (`set -e`): wait_for_restored_service is the only judge of whether the unit came back.
 # $1 = systemctl verb (start | restart), $2 = timeout seconds.
 rollback_start_unit() {
-  sudo systemctl reset-failed "$SERVICE_NAME" 2>/dev/null || true
-  timeout "$2" sudo systemctl "$1" "$SERVICE_NAME" 2>/dev/null || true
+  "${SVCCTL[@]}" reset-failed "$SERVICE_NAME" 2>/dev/null || true
+  timeout "$2" "${SVCCTL[@]}" "$1" "$SERVICE_NAME" 2>/dev/null || true
 }
 
 # Forward check: /healthz must answer within HEALTHCHECK_RETRIES AND the unit must then survive the settle
@@ -914,7 +1125,7 @@ echo "Restarting service $SERVICE_NAME ..."
 emit_event B restart-start "Running systemctl restart $SERVICE_NAME"
 HEALTH_OK=0
 START_OK=1
-timeout "$RESTART_TIMEOUT_SECS" sudo systemctl restart "$SERVICE_NAME" || {
+timeout "$RESTART_TIMEOUT_SECS" "${SVCCTL[@]}" restart "$SERVICE_NAME" || {
   echo "::error:: systemctl restart exceeded ${RESTART_TIMEOUT_SECS}s or returned non-zero — taking rollback path."
   emit_event B restart-fail "systemctl restart failed or timed out (${RESTART_TIMEOUT_SECS}s)"
   START_OK=0
@@ -958,7 +1169,7 @@ if [ "$HEALTH_OK" = "1" ]; then
   write_status "SUCCESS" "Agent restarted, healthz OK, --version matches target (method=$INSTALL_METHOD)"
 
   if [ "$INSTALL_METHOD" = "tarball" ]; then
-    sudo rm -rf "$BAK_DIR"
+    if [ "$PHASE_B_AS_ROOT" = "1" ]; then sudo rm -rf "$BAK_DIR"; else run_priv flat-discard "$INSTALL_DIR" 2>/dev/null || true; fi
   fi
 
   # Version GC (versioned only, best-effort): keep the newest N version dirs and
@@ -977,7 +1188,7 @@ if [ "$HEALTH_OK" = "1" ]; then
       KEPT=$((KEPT + 1))
       if [ "$KEPT" -le "$KEEP" ]; then continue; fi
       if [ "$(readlink -f "$d" 2>/dev/null)" = "$CURRENT_REAL" ]; then continue; fi
-      sudo rm -rf "$d" 2>/dev/null || true
+      rm -rf "$d" 2>/dev/null || true
     done
     emit_event B gc "Version GC: kept newest $KEEP version(s), pruned older"
   fi
@@ -1021,9 +1232,9 @@ if [ "$IS_VERSIONED" = "1" ]; then
 
   stop_unit_or_fail_rollback "install directories not modified, previous version intact"
 
-  sudo ln -sfn "$OLD_VER_TARGET" "$INSTALL_DIR/current.tmp"
-  if ! sudo mv -T "$INSTALL_DIR/current.tmp" "$INSTALL_DIR/current"; then
-    sudo rm -rf "$INSTALL_DIR/current.tmp" 2>/dev/null || true
+  ln -sfn "$OLD_VER_TARGET" "$INSTALL_DIR/current.tmp"
+  if ! mv -T "$INSTALL_DIR/current.tmp" "$INSTALL_DIR/current"; then
+    rm -rf "$INSTALL_DIR/current.tmp" 2>/dev/null || true
     echo "::error:: CRITICAL: failed to repoint current back to previous version."
     emit_event B rollback-fail "Failed to repoint current back; previous version dir still intact at $OLD_VER_TARGET"
     write_status "ROLLBACK_CRITICAL_FAILED" "Failed to repoint current; previous version intact at $OLD_VER_TARGET, manual repoint required"
@@ -1054,8 +1265,12 @@ if [ "$INSTALL_METHOD" = "tarball" ]; then
   write_status "ROLLING_BACK" "Health check failed after restart — restoring previous version from $BAK_DIR"
 
   stop_unit_or_fail_rollback "install directory not modified; the new version is still installed and the previous version is preserved in $BAK_DIR"
-  sudo rm -rf "$INSTALL_DIR"
-  sudo mv "$BAK_DIR" "$INSTALL_DIR"
+  if [ "$PHASE_B_AS_ROOT" = "1" ]; then
+    sudo rm -rf "$INSTALL_DIR"
+    sudo mv "$BAK_DIR" "$INSTALL_DIR"
+  else
+    run_priv flat-restore "$INSTALL_DIR"
+  fi
   rollback_start_unit start 30
 
   ROLLBACK_OK=0
@@ -1078,6 +1293,19 @@ if [ "$INSTALL_METHOD" = "tarball" ]; then
   exit 9
 fi
 
+# Apply / discard the pre-upgrade apt snapshot. With the helper the snapshot is root-owned, taken from the
+# signed repo and checksummed, and the helper re-verifies package name, version and sha256 before dpkg.
+# Legacy host with no helper (refresh failed): the old sudo dpkg rule on the service-written snapshot.
+rollback_apt_snapshot() {
+  if [ "$PRIV_MODE" != "none" ]; then run_priv rollback-apt "$OLD_VERSION_APT"; return; fi
+  sudo dpkg -i --force-downgrade "$SQUID_UPGRADE_ROLLBACK_SNAPSHOT"
+}
+
+discard_apt_snapshot() {
+  if [ "$PRIV_MODE" != "none" ]; then run_priv snapshot-discard 2>/dev/null || true; return 0; fi
+  sudo rm -f "$SQUID_UPGRADE_ROLLBACK_SNAPSHOT" 2>/dev/null || true
+}
+
 # ── apt auto-rollback (C1+C2, 1.6.0) ────────────────────────────────────────
 # If Phase A's apt method downloaded a pre-upgrade snapshot .deb to
 # /var/lib/squid-tentacle/rollback/ AND the post-restart healthz failed,
@@ -1095,7 +1323,7 @@ if [ "$INSTALL_METHOD" = "apt" ] && [ -n "${SQUID_UPGRADE_ROLLBACK_SNAPSHOT:-}" 
   stop_unit_or_fail_rollback "the new package is still installed; the pre-upgrade snapshot .deb was not applied, manual downgrade required"
 
   ROLLBACK_INSTALL_OK=0
-  if sudo dpkg -i --force-downgrade "$SQUID_UPGRADE_ROLLBACK_SNAPSHOT" >/dev/null 2>&1; then
+  if rollback_apt_snapshot >/dev/null 2>&1; then
     ROLLBACK_INSTALL_OK=1
   fi
 
@@ -1108,7 +1336,7 @@ if [ "$INSTALL_METHOD" = "apt" ] && [ -n "${SQUID_UPGRADE_ROLLBACK_SNAPSHOT:-}" 
     if [ "$ROLLBACK_OK" = "1" ]; then
       emit_event B rollback-ok "Auto-rolled back to ${BASELINE_VERSION:-previous version} via apt snapshot"
       # Cleanup snapshot now that we've used it (it's stale).
-      sudo rm -f "$SQUID_UPGRADE_ROLLBACK_SNAPSHOT" 2>/dev/null || true
+      discard_apt_snapshot
       write_status "ROLLED_BACK" "Auto-rolled back from $TARGET_VERSION to ${BASELINE_VERSION:-previous version} via apt snapshot dpkg -i (was: healthz=$BASELINE_HEALTHZ_PRE)"
       exit 4
     fi
@@ -1123,6 +1351,13 @@ if [ "$INSTALL_METHOD" = "apt" ] && [ -n "${SQUID_UPGRADE_ROLLBACK_SNAPSHOT:-}" 
   emit_event B rollback-fail "Auto-rollback dpkg -i itself failed; printing manual instruction"
   # Fall through to the manual-instruction block below.
 fi
+
+# Native downgrade through the helper (validated version, fixed argv) on least-privilege hosts; the legacy
+# sudo rule otherwise.
+rollback_yum_downgrade() {
+  if [ "$PRIV_MODE" != "none" ]; then run_priv rollback-pkg "$YUM_BIN_FOR_ROLLBACK" "$OLD_VERSION_RPM"; return; fi
+  sudo "$YUM_BIN_FOR_ROLLBACK" downgrade -y "squid-tentacle-${OLD_VERSION_RPM}"
+}
 
 # ── yum auto-rollback (C3, 1.6.0) ──────────────────────────────────────────
 # Simpler than apt because dnf natively supports `dnf downgrade` and our
@@ -1145,7 +1380,7 @@ if [ "$INSTALL_METHOD" = "yum" ] && [ -n "${OLD_VERSION_RPM:-}" ] && [ "$OLD_VER
 
     stop_unit_or_fail_rollback "the new package is still installed; the downgrade was not applied, manual downgrade required"
 
-    if sudo "$YUM_BIN_FOR_ROLLBACK" downgrade -y "squid-tentacle-${OLD_VERSION_RPM}" >/dev/null 2>&1; then
+    if rollback_yum_downgrade >/dev/null 2>&1; then
       rollback_start_unit restart "$RESTART_TIMEOUT_SECS"
 
       ROLLBACK_OK=0
