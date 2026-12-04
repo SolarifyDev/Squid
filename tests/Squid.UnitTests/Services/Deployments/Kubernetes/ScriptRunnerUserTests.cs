@@ -399,4 +399,113 @@ public sealed class ScriptRunnerUserTests
 
         new ScriptEnvironmentSetting(off).RunAsRunnerUser.ShouldBeFalse();
     }
+
+    // === The pod's service-account token ===
+    // The probe script runs here as the current (unprivileged) user against files whose mode the test sets, so its real output feeds the real decision. Root reads
+    // everything, so these skip when the tests run as root (the switch itself, as root, is covered by the image E2E).
+
+    private static bool CanRunProbeUnprivileged => !OperatingSystem.IsWindows() && !Environment.IsPrivilegedProcess;
+
+    private static (int ExitCode, string Output) RunProbe(string home, string token)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+
+        foreach (var argument in new[] { "-c", ScriptRunnerUser.ProbeScript, "squid-runner-probe", token })
+            psi.ArgumentList.Add(argument);
+
+        psi.Environment["HOME"] = home;
+
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        var output = process.StandardOutput.ReadToEnd().Trim();
+
+        process.WaitForExit(15000).ShouldBeTrue("the probe script did not finish within 15s");
+
+        return (process.ExitCode, output);
+    }
+
+    private sealed class TokenMount : IDisposable
+    {
+        public string Root { get; } = Path.Combine(Path.GetTempPath(), $"squid-probe-{Guid.NewGuid():N}");
+        public string Home => Path.Combine(Root, "home");
+        public string Directory_ => Path.Combine(Root, "serviceaccount");
+        public string Token => Path.Combine(Directory_, "token");
+
+        public TokenMount()
+        {
+            Directory.CreateDirectory(Home);
+            Directory.CreateDirectory(Directory_);
+            File.WriteAllText(Token, "token-for-the-probe-test");
+        }
+
+        public void Dispose()
+        {
+            File.SetUnixFileMode(Directory_, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(Root, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false, 0)]   // token readable                       -> isolation can stay on
+    [InlineData(true, false, 5)]    // token mode 000 (runAsUser/fsGroup)   -> refused, exit 5
+    [InlineData(false, true, 5)]    // its directory cannot be entered     -> refused, exit 5
+    public void ProbeScript_RefusesOnlyAnUnreadableToken(bool tokenUnreadable, bool directoryClosed, int expectedExit)
+    {
+        if (!CanRunProbeUnprivileged) return;
+
+        using var mount = new TokenMount();
+
+        if (tokenUnreadable) File.SetUnixFileMode(mount.Token, UnixFileMode.None);
+        if (directoryClosed) File.SetUnixFileMode(mount.Directory_, UnixFileMode.UserWrite);
+
+        var (exitCode, output) = RunProbe(mount.Home, mount.Token);
+
+        exitCode.ShouldBe(expectedExit, customMessage: $"probe output: {output}");
+
+        if (expectedExit == 0) return;
+
+        output.ShouldBe($"{ScriptRunnerUser.PodTokenUnreadable} {mount.Token}", "the warning must name the file the account cannot read");
+    }
+
+    [Fact]
+    public void ProbeScript_NoTokenMounted_PassesWithoutLookingForOne()
+    {
+        if (!CanRunProbeUnprivileged) return;
+
+        using var mount = new TokenMount();
+
+        RunProbe(mount.Home, string.Empty).ExitCode.ShouldBe(0);
+    }
+
+    [Fact]
+    public void Decide_FedTheRealProbeOutputForAnUnreadableToken_FallsBackWithAWarning_AndDoesNotRetryEveryMinute()
+    {
+        if (!CanRunProbeUnprivileged) return;
+
+        using var mount = new TokenMount();
+        File.SetUnixFileMode(mount.Token, UnixFileMode.None);
+
+        var (_, output) = RunProbe(mount.Home, mount.Token);
+        var decision = ScriptRunnerUser.Decide(true, true, Passwd, _ => output);
+
+        decision.Identity.ShouldBeNull();
+        decision.Warn.ShouldBeTrue();
+        decision.Retry.ShouldBeFalse("the pod's securityContext does not change while it runs, so a retry would only repeat the warning every minute");
+        decision.Reason.ShouldContain(mount.Token);
+    }
+
+    [Fact]
+    public void DescribeTokenAccess_NamesTheFile_ItsOwnership_TheAccount_AndEveryWayOut()
+    {
+        var ownership = "/var/run/secrets/kubernetes.io/serviceaccount: mode 1777, owner uid 0, group gid 2000; /var/run/secrets/kubernetes.io/serviceaccount/token: mode 640, owner uid 0, group gid 2000";
+        var text = ScriptRunnerUser.DescribeTokenAccess(ScriptRunnerUser.PodServiceAccountToken, Identity, ownership);
+
+        text.ShouldStartWith($"{ownership}; 'squid-runner' is uid 990, gid 990.");
+        text.ShouldContain("runAsUser or fsGroup");
+        text.ShouldContain("automountServiceAccountToken: false");
+
+        ScriptRunnerUser.DescribeTokenAccess("/t", Identity, null).ShouldStartWith("/t: mode and owner unknown; 'squid-runner' is uid 990, gid 990.");
+    }
+
+    [Fact]
+    public void PodServiceAccountToken_IsWhereTheKubectlContextScriptsReadIt() => ScriptRunnerUser.PodServiceAccountToken.ShouldBe("/var/run/secrets/kubernetes.io/serviceaccount/token");
 }

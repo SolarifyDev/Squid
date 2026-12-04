@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Squid.Core.Services.DeploymentExecution.Kubernetes;
 
 namespace Squid.Core.Services.DeploymentExecution.Infrastructure;
 
@@ -15,7 +16,8 @@ public sealed record RunnerIdentity(string UserName, uint Uid, uint Gid, string 
 /// What this does NOT isolate, by design: every server-local script runs as the same account, so concurrent scripts can read each other's <c>/proc/&lt;pid&gt;/environ</c> and
 /// work directories (a per-script account would need a pool of accounts the image does not have). Secrets are therefore kept out of argv and files where a tool allows
 /// it (see <c>CalamariPayload.PasswordEnvironment</c>), but a secret one script holds is visible to another running at the same time. And a Kubernetes service-account token
-/// mounted into the pod stays readable by the runner, because the UsePodServiceAccount auth mode needs it to talk to the cluster.
+/// mounted into the pod stays readable by the runner, because the UsePodServiceAccount auth mode needs it to talk to the cluster: when the pod's securityContext
+/// (runAsUser or fsGroup) mounts it readable only by another user or group, the probe fails and scripts keep running as the server's own user.
 /// </para>
 /// </summary>
 public static class ScriptRunnerUser
@@ -88,7 +90,7 @@ public static class ScriptRunnerUser
 
         var failure = probe(identity);
 
-        return failure == null ? new Decision(identity, $"scripts run as '{UserName}'", false) : new Decision(null, $"'{UserName}' cannot run what scripts need ({failure}), so scripts run as the server's own user", true, Retry: true);
+        return failure == null ? new Decision(identity, $"scripts run as '{UserName}'", false) : new Decision(null, $"'{UserName}' cannot run what scripts need ({failure}), so scripts run as the server's own user", true, Retry: !IsLasting(failure));
     }
 
     internal static RunnerIdentity FindAccount(string passwd, string userName)
@@ -112,17 +114,30 @@ public static class ScriptRunnerUser
         catch (IOException) { return string.Empty; }
     }
 
-    // Started as the account itself: it must own a writable HOME and be able to enter every directory on PATH, or a tool the server finds there would fail for it.
-    private const string ProbeScript = "[ -w \"$HOME\" ] || { echo \"cannot write its home $HOME\"; exit 3; }; IFS=:; for d in $PATH; do if [ -d \"$d\" ] && [ ! -x \"$d\" ]; then echo \"cannot enter $d on PATH\"; exit 4; fi; done; exit 0";
+    /// <summary>The service-account token Kubernetes mounts into the pod; the UsePodServiceAccount auth mode hands it to kubectl, so the account must be able to read it.</summary>
+    internal const string PodServiceAccountToken = KubernetesApiAuthentication.PodServiceAccountDirectory + "/token";
+
+    /// <summary>What the probe prints when the account cannot read the token. The pod's securityContext decides that and it does not change while the pod runs, so it is not retried.</summary>
+    internal const string PodTokenUnreadable = "cannot read the pod's service-account token";
+
+    private const int PodTokenUnreadableExitCode = 5;
+
+    // Started as the account itself: it must own a writable HOME, be able to enter every directory on PATH (or a tool the server finds there would fail for it),
+    // and read the pod's service-account token when one is mounted ($1, empty when the server sees none).
+    internal const string ProbeScript = "[ -w \"$HOME\" ] || { echo \"cannot write its home $HOME\"; exit 3; }; if [ -n \"$1\" ] && [ ! -r \"$1\" ]; then echo \"" + PodTokenUnreadable + " $1\"; exit 5; fi; IFS=:; for d in $PATH; do if [ -d \"$d\" ] && [ ! -x \"$d\" ]; then echo \"cannot enter $d on PATH\"; exit 4; fi; done; exit 0";
+
+    private static bool IsLasting(string failure) => failure.StartsWith(PodTokenUnreadable, StringComparison.Ordinal);
 
     private static string ProbeRunner(RunnerIdentity identity)
     {
         try
         {
+            var token = File.Exists(PodServiceAccountToken) ? PodServiceAccountToken : string.Empty;
             var psi = new ProcessStartInfo("/bin/sh") { UserName = identity.UserName, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = "/" };
 
-            psi.ArgumentList.Add("-c");
-            psi.ArgumentList.Add(ProbeScript);
+            foreach (var argument in new[] { "-c", ProbeScript, "squid-runner-probe", token })
+                psi.ArgumentList.Add(argument);
+
             psi.Environment["HOME"] = identity.Home;
 
             using var process = Process.Start(psi)!;
@@ -130,11 +145,43 @@ public static class ScriptRunnerUser
 
             if (!process.WaitForExit(15000)) { process.Kill(true); return "the probe timed out"; }
 
+            if (process.ExitCode == PodTokenUnreadableExitCode) return $"{output}; {DescribeTokenAccess(token, identity, ReadOwnership(token))}";
+
             return process.ExitCode == 0 ? null : (output.Length > 0 ? output : $"the probe exited with {process.ExitCode}");
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException or IOException)
         {
             return $"it could not be started: {ex.Message}";
+        }
+    }
+
+    /// <summary>Everything an operator needs to see why the token is out of reach and what to change: the directory's and the file's mode and owner as root sees them, and the account's ids.</summary>
+    internal static string DescribeTokenAccess(string token, RunnerIdentity identity, string ownership)
+        => $"{ownership ?? $"{token}: mode and owner unknown"}; '{identity.UserName}' is uid {identity.Uid}, gid {identity.Gid}. The Squid server pod's securityContext (runAsUser or fsGroup) " +
+           "mounts the token readable only by that user or group, and targets that use the Pod Service Account need it. Nothing has to change for deployments to keep working. " +
+           $"To run scripts as '{identity.UserName}' again, remove runAsUser and fsGroup from the Squid server pod, or, when no target uses the Pod Service Account, stop mounting the token (automountServiceAccountToken: false)";
+
+    // The directory and the token, as root sees them (`stat -L` follows the ..data link Kubernetes mounts the token through): either can be what keeps the account out.
+    // Only for the warning, so any failure just leaves them out.
+    private static string ReadOwnership(string token)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("stat") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+
+            foreach (var argument in new[] { "-L", "-c", "%n: mode %a, owner uid %u, group gid %g", Path.GetDirectoryName(token), token })
+                psi.ArgumentList.Add(argument);
+
+            using var process = Process.Start(psi)!;
+            var output = process.StandardOutput.ReadToEnd().Trim();
+
+            if (!process.WaitForExit(5000)) { process.Kill(true); return null; }
+
+            return process.ExitCode == 0 && output.Length > 0 ? string.Join("; ", output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) : null;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return null;
         }
     }
 

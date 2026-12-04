@@ -487,6 +487,15 @@ try {
         "PodServiceAccount" {
             $POD_SA_DIR = B64D "{{PodServiceAccountDirectory}}"
             $podSaToken = [System.IO.Path]::Combine($POD_SA_DIR, "token")
+            if (Test-Path $POD_SA_DIR -PathType Container) {
+                $podSaDenied = $null
+                try { [void][System.IO.File]::ReadAllBytes($podSaToken) } catch { if ($_.Exception.GetBaseException() -is [System.UnauthorizedAccessException]) { $podSaDenied = $_.Exception.GetBaseException().Message } }
+                if ($podSaDenied) {
+                    $POD_SA_WHO = if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix) { "$(id -un) (uid $(id -u), gid $(id -g))" } else { [System.Environment]::UserName }
+                    $POD_SA_SEEN = $podSaDenied
+                    Fail-Connect "the target uses the Pod Service Account, but this script runs as $POD_SA_WHO and cannot read $POD_SA_DIR/token [$POD_SA_SEEN]. The Squid server pod's securityContext (runAsUser or fsGroup) mounts the token readable only by that user or group. Remove runAsUser and fsGroup from the Squid server pod, set ScriptEnvironment:RunAsRunnerUser=false on the server, or select an account on the target instead."
+                }
+            }
             if (-not (Test-Path $podSaToken -PathType Leaf)) {
                 Fail-Connect "the target uses the Pod Service Account, but $POD_SA_DIR/token does not exist, so Squid is not running in a Kubernetes pod with a mounted service account. Run Squid inside the cluster, or select an account on the target instead."
             }
