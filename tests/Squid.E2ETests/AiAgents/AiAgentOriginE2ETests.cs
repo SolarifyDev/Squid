@@ -61,6 +61,17 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
     }
 
     [Theory]
+    [InlineData((int)ApiKeyKind.AiAgent, CallerOrigin.AiAgentKey)]
+    [InlineData((int)ApiKeyKind.User, CallerOrigin.None)]
+    public async Task KeySentAsBearer_HasTheSameOriginAsInTheHeader(int kind, CallerOrigin expected)
+    {
+        var person = await CreateAdministratorAsync();
+        var key = await RawKeyAsync(person, kind);
+
+        (await OriginOfAWriteAsync(jwt: null, apiKey: null, bearerApiKey: key)).ShouldBe(expected);
+    }
+
+    [Theory]
     [InlineData(Credential.Jwt)]
     [InlineData(Credential.UserKeyWithoutKind)]
     [InlineData(Credential.UserKeyAskedForExplicitly)]
@@ -204,14 +215,14 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
     private Task<ApiKeyKind> StoredKindAsync(int keyId) => _fixture.Run<IRepository, ApiKeyKind>(async r => (await r.FirstOrDefaultAsync<UserAccountApiKey>(k => k.Id == keyId)).Kind);
 
     /// <summary>Creates a project group with the given credentials and returns the origin recorded on its creation event.</summary>
-    private async Task<CallerOrigin?> OriginOfAWriteAsync(string jwt, string apiKey)
+    private async Task<CallerOrigin?> OriginOfAWriteAsync(string jwt, string apiKey, string bearerApiKey = null)
     {
         var spaceId = await DefaultSpaceIdAsync();
         var name = $"origin-{Guid.NewGuid():N}";
         var body = new { ProjectGroup = new CreateOrUpdateProjectGroupModel { Name = name, Slug = name, Description = "", SpaceId = spaceId } };
 
         // An AI agent's direct change needs an Idempotency-Key; for anyone else the key only makes a retry safe.
-        var response = await new ApiCall(HttpMethod.Post, "/api/project-groups/create") { Jwt = jwt, ApiKey = apiKey, SpaceId = spaceId, Body = body, IdempotencyKey = $"origin-{Guid.NewGuid():N}" }.SendAsync<ProjectGroupDto>(_fixture.Client);
+        var response = await new ApiCall(HttpMethod.Post, "/api/project-groups/create") { Jwt = jwt, ApiKey = apiKey, BearerApiKey = bearerApiKey, SpaceId = spaceId, Body = body, IdempotencyKey = $"origin-{Guid.NewGuid():N}" }.SendAsync<ProjectGroupDto>(_fixture.Client);
 
         response.Data.ShouldNotBeNull(customMessage: $"project group creation was not accepted: {response.Code} {response.Msg}");
 
