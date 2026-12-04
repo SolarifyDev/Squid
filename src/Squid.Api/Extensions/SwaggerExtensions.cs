@@ -1,5 +1,7 @@
-﻿using Squid.Api.OpenApi;
+﻿using Squid.Api.AiAgents;
+using Squid.Api.OpenApi;
 using Squid.Api.Plans;
+using Squid.Core.Services.AiAgents.Contract;
 using Squid.Core.Services.Plans;
 
 namespace Squid.Api.Extensions;
@@ -14,6 +16,7 @@ public static class SwaggerExtensions
         services.AddSingleton<CanonicalOperations>();
         services.AddScoped<IOperationBinder, OperationBinder>();
         services.AddSingleton<IPlannableOperations, PlannableOperations>();
+        services.AddSingleton<IOperationCatalog, OperationCatalog>();
         services.AddSwaggerGen(c =>
         {
             foreach (var name in OpenApiDocuments.Names) c.SwaggerDoc(name, OpenApiDocuments.Info(name));
@@ -36,6 +39,7 @@ public static class SwaggerExtensions
             c.OperationFilter<CreatedResponseFilter>();
             c.SchemaFilter<PagingSchemaFilter>();
             c.SchemaFilter<EnumNamesSchemaFilter>();
+            c.SchemaFilter<SecretFieldSchemaFilter>();
         });
     }
 }
