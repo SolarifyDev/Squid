@@ -26,7 +26,7 @@ public class ApplyPlanCommand : ICommand, ISpaceScoped
 
     public List<PlanOperationDto> Operations { get; set; } = [];
 
-    public string Token { get; set; }
+    [SecretField] public string Token { get; set; }
 
     public string ConfirmedPlanId { get; set; }
 

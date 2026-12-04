@@ -101,10 +101,12 @@ public static class PlanDiff
 
     private static PlanFieldChangeDto SecretChange(string path) => new() { Path = path, IsSecret = true };
 
+    // A secret map (a package store's Secrets) whose entries are all empty or null sets nothing: the stored values are kept.
     private static bool IsSet(JsonNode value) => value switch
     {
         null => false,
         JsonValue text when text.TryGetValue<string>(out var s) => !string.IsNullOrEmpty(s),
+        JsonObject map => map.Any(p => IsSet(p.Value)),
         _ => true
     };
 

@@ -19,8 +19,8 @@ public class CreateCertificateCommand : ICommand, ISpaceScoped
     int? ISpaceScoped.SpaceId => SpaceId;
 
     // Import mode — provide CertificateData (base64 PFX/PEM/DER)
-    public string CertificateData { get; set; }
-    public string Password { get; set; }
+    [SecretField] public string CertificateData { get; set; }
+    [SecretField] public string Password { get; set; }
 
     // Generate mode — when CertificateData is null, generate self-signed
     public string CommonName { get; set; }

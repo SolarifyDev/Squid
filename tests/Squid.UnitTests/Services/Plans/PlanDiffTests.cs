@@ -56,6 +56,19 @@ public class PlanDiffTests
         change.Requested!.Value.GetRawText().ShouldNotContain("t0ken");
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("s3-secret-value", true)]
+    public void ASecretMap_IsListedAsSet_OnlyWhenOneOfItsValuesIsSent(string sent, bool listed)
+    {
+        var secrets = sent == null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["secretAccessKey"] = sent };
+
+        var diff = PlanDiff.Compute(new Current { Name = "Dev" }, new Request { Name = "Dev", Secrets = secrets }, [], deletes: false);
+
+        diff.Changes.Select(c => (c.Path, c.IsSecret, c.Requested)).ShouldBe(listed ? [("/secrets", true, (System.Text.Json.JsonElement?)null)] : []);
+    }
+
     [Fact]
     public void TheCurrentSide_NeverShowsASecret()
     {
@@ -206,6 +219,9 @@ public class PlanDiffTests
 
         [SecretField]
         public string Password { get; set; }
+
+        [SecretField]
+        public Dictionary<string, string> Secrets { get; set; }
     }
 
     public sealed class Holder

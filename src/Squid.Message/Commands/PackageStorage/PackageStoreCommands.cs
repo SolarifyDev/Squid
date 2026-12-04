@@ -19,7 +19,7 @@ public class CreatePackageStoreCommand : ICommand
     public Dictionary<string, string> Properties { get; set; } = new();
 
     /// <summary>The secret settings, keyed by the field keys of the kind's descriptor.</summary>
-    public Dictionary<string, string> Secrets { get; set; } = new();
+    [SecretField] public Dictionary<string, string> Secrets { get; set; } = new();
 }
 
 public class CreatePackageStoreResponse : SquidResponse<PackageStoreDto>
@@ -40,7 +40,7 @@ public class UpdatePackageStoreCommand : ICommand
     public Dictionary<string, string> Properties { get; set; } = new();
 
     /// <summary>A secret left out (or null) keeps the value already stored; a provided value replaces it.</summary>
-    public Dictionary<string, string> Secrets { get; set; } = new();
+    [SecretField] public Dictionary<string, string> Secrets { get; set; } = new();
 }
 
 public class UpdatePackageStoreResponse : SquidResponse<PackageStoreDto>
@@ -102,7 +102,7 @@ public class TestPackageStoreSettingsCommand : ICommand
 
     public Dictionary<string, string> Properties { get; set; } = new();
 
-    public Dictionary<string, string> Secrets { get; set; } = new();
+    [SecretField] public Dictionary<string, string> Secrets { get; set; } = new();
 
     public int? StoreId { get; set; }
 }

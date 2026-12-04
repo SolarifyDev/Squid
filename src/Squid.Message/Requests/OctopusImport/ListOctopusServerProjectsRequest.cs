@@ -15,7 +15,7 @@ public class ListOctopusServerProjectsRequest : IRequest, ISpaceScoped
 
     public string ServerUrl { get; set; }
 
-    public string ApiKey { get; set; }
+    [SecretField] public string ApiKey { get; set; }
 
     /// <summary>The Octopus space whose projects are listed; the server's default space when empty.</summary>
     public string OctopusSpaceId { get; set; }
