@@ -9,8 +9,17 @@ namespace Squid.Api.Filters;
 
 public class GlobalExceptionFilter : IExceptionFilter
 {
+    /// <summary>The status recorded for a request its client closed before the answer (nginx's 499); the client never sees it.</summary>
+    public const int ClientClosedRequestStatus = 499;
+
     public void OnException(ExceptionContext context)
     {
+        if (IsClosedByClient(context))
+        {
+            EndClosedRequest(context);
+            return;
+        }
+
         LogException(context);
 
         var response = SquidErrorResponses.From(context.Exception);
@@ -20,6 +29,19 @@ public class GlobalExceptionFilter : IExceptionFilter
         WriteRetryAfter(context);
 
         context.Result = new OkObjectResult(response);
+        context.ExceptionHandled = true;
+    }
+
+    // The client went away (a long poll it stopped waiting for, a page it left) and the request's token cancelled the work: nothing failed on the server
+    // and nobody reads an answer. A cancellation the client did not cause (a timeout, a shutdown) still goes the error path.
+    private static bool IsClosedByClient(ExceptionContext context) => context.Exception is OperationCanceledException && context.HttpContext.RequestAborted.IsCancellationRequested;
+
+    private static void EndClosedRequest(ExceptionContext context)
+    {
+        Log.Information("{Method} {Path} ended: the client closed the request", context.HttpContext.Request.Method, context.HttpContext.Request.Path);
+
+        if (!context.HttpContext.Response.HasStarted) context.HttpContext.Response.StatusCode = ClientClosedRequestStatus;
+        context.Result = new EmptyResult();
         context.ExceptionHandled = true;
     }
 

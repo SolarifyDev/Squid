@@ -68,6 +68,28 @@ public class LoggerSpecificationTests
         rendered.ShouldNotContain(password);
     }
 
+    // Task log reads are polled; the lines are already stored, so the response is logged as counts and cursors.
+    [Fact]
+    public async Task AfterExecute_TaskLogReads_LogACountAndTheCursor_NotTheLines()
+    {
+        const string line = "a-line-that-is-already-in-the-task-log";
+        var (sink, context, sut) = CreateHarness(new Squid.Message.Requests.Deployments.ServerTask.WaitServerTaskProgressRequest { TaskId = 1 });
+        context.SetupGet(c => c.Result).Returns(new Squid.Message.Requests.Deployments.ServerTask.WaitServerTaskProgressResponse { Data = new Squid.Message.Models.Deployments.ServerTask.ServerTaskProgressUpdateDto { State = "Executing", NextSequenceNumber = 9, NewLines = [new() { SequenceNumber = 9, MessageText = line }] } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain(line);
+        rendered.ShouldContain("Lines: 1");
+        rendered.ShouldContain("NextSequenceNumber: 9");
+
+        context.SetupGet(c => c.Result).Returns(new Squid.Message.Requests.Deployments.ServerTask.GetServerTaskLogsResponse { Data = new Squid.Message.Models.Deployments.ServerTask.ServerTaskLogPageDto { Items = [new() { SequenceNumber = 3, MessageText = line }], NextAfterSequenceNumber = 3 } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        sink.Events.Last().RenderMessage().ShouldNotContain(line);
+    }
+
     [Fact]
     public async Task AfterExecute_WhenResponseContainsApiKey_RedactsApiKey()
     {

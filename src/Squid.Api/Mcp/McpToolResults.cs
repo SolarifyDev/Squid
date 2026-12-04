@@ -53,6 +53,18 @@ public static class McpToolResults
         return text.Length <= maxResultChars ? Whole(text) : Truncated(text, maxResultChars);
     }
 
+    /// <summary>A read: its data as <see cref="Success"/>, plus <c>nextStep</c> when the data runs on (<see cref="McpNextSteps.ForRead"/>) and was not cut.</summary>
+    public static CallToolResult Read(SquidResponse response, int maxResultChars)
+    {
+        var result = Success(response, maxResultChars);
+
+        if (result.IsError == true || IsTruncated(result) || McpNextSteps.ForRead(EnvelopeData.Of(response)) is not { } nextStep) return result;
+
+        return WithNextStep(result, nextStep);
+    }
+
+    private static bool IsTruncated(CallToolResult result) => result.StructuredContent!.Value.TryGetProperty(TruncatedProperty, out var truncated) && truncated.GetBoolean();
+
     public static CallToolResult Error(Exception exception, string nextStep = null) => Failure(SquidErrorResponses.From(exception), exception, nextStep);
 
     /// <summary>The result of applying a plan: its data as <see cref="Success"/>, plus <c>nextStep</c> (what to follow, or how to resume one that did not apply in full).</summary>

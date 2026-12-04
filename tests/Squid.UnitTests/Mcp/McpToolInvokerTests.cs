@@ -252,6 +252,71 @@ public class McpToolInvokerTests
     }
 
     [Fact]
+    public async Task TheWaitTool_BindsTheCursorAndWait_AndDefaultsTakeToTheLogTail()
+    {
+        await _host.CallAsync(McpTools.WaitTask, new { taskId = 42, afterSequenceNumber = 7, waitSeconds = 5 });
+
+        var sent = (WaitServerTaskProgressRequest)_host.Mediator.Sent.Single();
+
+        (sent.TaskId, sent.AfterSequenceNumber, sent.WaitSeconds, sent.Take).ShouldBe((42, 7L, 5, McpSetting.DefaultLogTailLines));
+    }
+
+    [Fact]
+    public async Task TheWaitTool_WithoutAWait_WaitsTheDefault()
+    {
+        await _host.CallAsync(McpTools.WaitTask, new { taskId = 42 });
+
+        ((WaitServerTaskProgressRequest)_host.Mediator.Sent.Single()).WaitSeconds.ShouldBe(WaitServerTaskProgressRequest.DefaultWaitSeconds);
+    }
+
+    // A wait (or a task read) says how to go on: call again with the next cursor while it runs, report how it ended once it finished.
+    [Theory]
+    [InlineData(false, false, false, "squid_wait_task again with afterSequenceNumber 12")]
+    [InlineData(false, false, true, "answer it in Squid")]
+    [InlineData(true, false, false, "The task finished: Success")]
+    [InlineData(true, true, false, "More lines follow")]
+    public async Task AWaitResult_SaysWhatToDoNext(bool completed, bool moreLines, bool pendingInterruptions, string nextStep)
+    {
+        _host.Mediator.Answer = _ => new Squid.Message.Models.Deployments.ServerTask.ServerTaskProgressUpdateDto { TaskId = 42, State = completed ? "Success" : "Executing", IsCompleted = completed, HasMoreLines = moreLines, HasPendingInterruptions = pendingInterruptions, NextSequenceNumber = 12 };
+
+        var result = await _host.CallAsync(McpTools.WaitTask, new { taskId = 42 });
+
+        result.IsError.ShouldBe(false);
+        Structured(result)["nextStep"]!.GetValue<string>().ShouldContain(nextStep);
+        Structured(result)["data"]!["state"]!.GetValue<string>().ShouldBe(completed ? "Success" : "Executing");
+        Text(result).ShouldContain("Next step:");
+    }
+
+    // A paused task (no interruption) waits for a person to resume it: the agent tells the user and waits less often, not in a tight loop.
+    [Fact]
+    public async Task APausedTask_SaysItWaitsForAPerson_AndToWaitLessOften()
+    {
+        _host.Mediator.Answer = _ => new Squid.Message.Models.Deployments.ServerTask.ServerTaskProgressUpdateDto { TaskId = 42, State = "Paused", NextSequenceNumber = 3 };
+
+        var nextStep = Structured(await _host.CallAsync(McpTools.WaitTask, new { taskId = 42 }))["nextStep"]!.GetValue<string>();
+
+        nextStep.ShouldContain("paused");
+        nextStep.ShouldContain("waitSeconds 25");
+        nextStep.ShouldContain("afterSequenceNumber 3");
+    }
+
+    [Theory]
+    [InlineData("Executing", false, "follow it with squid_wait_task (taskId 42)")]
+    [InlineData("Failed", true, "The task finished: Failed")]
+    public async Task ATaskRead_PointsAtTheWaitTool_WhileItRuns(string state, bool completed, string nextStep)
+    {
+        _host.Mediator.Answer = _ => new Squid.Message.Models.Deployments.ServerTask.ServerTaskSummaryDto { Id = 42, State = state, IsCompleted = completed };
+
+        Structured(await _host.CallAsync(McpTools.GetTask, new { taskId = 42 }))["nextStep"]!.GetValue<string>().ShouldContain(nextStep);
+    }
+
+    [Fact]
+    public async Task OtherReads_CarryNoNextStep()
+    {
+        Structured(await _host.CallAsync(McpTools.ListEnvironments))["nextStep"].ShouldBeNull();
+    }
+
+    [Fact]
     public async Task AReadWithoutData_IsNotFound()
     {
         _host.Mediator.WithoutData = true;
@@ -312,7 +377,7 @@ public class McpToolInvokerTests
     {
         McpTools.DescribeOperation => new { operationId = "Environment_ListEnvironments" },
         McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
-        McpTools.GetTask or McpTools.GetTaskLog => new { taskId = 1 },
+        McpTools.GetTask or McpTools.GetTaskLog or McpTools.WaitTask => new { taskId = 1 },
         McpTools.DescribeStepType => new { type = "Squid.Script" },
         McpTools.PreviewPlan => new { operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },
         McpTools.ApplyPlan => new { token = "sqp1.token", operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },

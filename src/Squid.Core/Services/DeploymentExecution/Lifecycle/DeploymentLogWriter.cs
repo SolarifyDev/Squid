@@ -207,6 +207,15 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
         }
     }
 
+    public async Task<long> GetLastLogSequenceAsync(int taskId, CancellationToken ct = default)
+    {
+        await FlushAsync(ct).ConfigureAwait(false);
+
+        await using var db = CreateContext();
+
+        return await db.Set<ServerTaskLog>().Where(l => l.ServerTaskId == taskId).MaxAsync(l => (long?)l.SequenceNumber, ct).ConfigureAwait(false) ?? 0;
+    }
+
     public async Task<List<ActivityLog>> GetTreeByTaskIdAsync(int serverTaskId, CancellationToken ct = default)
     {
         await using var db = CreateContext();

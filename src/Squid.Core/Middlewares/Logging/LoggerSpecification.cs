@@ -8,6 +8,8 @@ using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.Security;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.OctopusImport;
+using Squid.Message.Models.Deployments.ServerTask;
+using Squid.Message.Response;
 
 namespace Squid.Core.Middlewares.Logging;
 
@@ -70,13 +72,14 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
     }
 
     // A one-time upload URL lets anyone holding it store the file it names: the log shows when it expires, never the URL or the curl that carries it.
-    private static object GetSafeResult(object result)
+    // Task log reads are polled (the UI, an agent following a deployment): their lines are already stored, so the log gets counts and cursors, not the lines again.
+    private static object GetSafeResult(object result) => result switch
     {
-        if (result is CreatePackageUploadTicketResponse ticket)
-            return new { ticket.Code, ticket.Msg, ticket.Data?.Method, ticket.Data?.ExpiresAt, ticket.Data?.Warning };
-
-        return GetSafeValue(result);
-    }
+        CreatePackageUploadTicketResponse ticket => new { ticket.Code, ticket.Msg, ticket.Data?.Method, ticket.Data?.ExpiresAt, ticket.Data?.Warning },
+        SquidResponse<ServerTaskLogPageDto> page => new { page.Code, Lines = page.Data?.Items?.Count, page.Data?.HasMore, page.Data?.NextAfterSequenceNumber },
+        SquidResponse<ServerTaskProgressUpdateDto> wait => new { wait.Code, wait.Data?.State, wait.Data?.IsCompleted, Lines = wait.Data?.NewLines?.Count, wait.Data?.HasMoreLines, wait.Data?.NextSequenceNumber },
+        _ => GetSafeValue(result)
+    };
 
     private static object GetSafeValue(object value)
     {
