@@ -1,0 +1,2290 @@
+[
+  {
+    "type": "Squid.DeployIngress",
+    "displayName": "Deploy an Ingress",
+    "summary": "Reserved: no handler exists, so a step of this type cannot run.",
+    "category": "Other",
+    "scope": "Target",
+    "targetKinds": [],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [],
+    "example": {},
+    "status": "Reserved"
+  },
+  {
+    "type": "Squid.DeployRelease",
+    "displayName": "Deploy a Release",
+    "summary": "Reserved: no handler exists, so a step of this type cannot run.",
+    "category": "Other",
+    "scope": "Target",
+    "targetKinds": [],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [],
+    "example": {},
+    "status": "Reserved"
+  },
+  {
+    "type": "Squid.DeployToIISWebSite",
+    "displayName": "Deploy to IIS",
+    "summary": "Create or update an IIS web site, web application or virtual directory on a Windows Tentacle.",
+    "category": "Windows",
+    "scope": "Target",
+    "targetKinds": [
+      "TentacleListening",
+      "TentaclePolling"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.IISWebSite.CreateOrUpdateWebSite",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to create or update the web site."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebApplication.CreateOrUpdate",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to create or update a web application."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.VirtualDirectory.CreateOrUpdate",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to create or update a virtual directory."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebSiteName",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.CreateOrUpdateWebSite=True",
+        "help": "Set the IIS web site name."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ApplicationPoolName",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.CreateOrUpdateWebSite=True",
+        "help": "Set the application pool name."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ApplicationPoolIdentityType",
+        "type": "Enum",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.CreateOrUpdateWebSite=True",
+        "allowedValues": [
+          {
+            "value": "ApplicationPoolIdentity"
+          },
+          {
+            "value": "LocalService"
+          },
+          {
+            "value": "LocalSystem"
+          },
+          {
+            "value": "NetworkService"
+          },
+          {
+            "value": "SpecificUser",
+            "label": "Specific user"
+          }
+        ],
+        "help": "Choose the application pool identity (no default: unset writes an empty identity); SpecificUser needs a user and password."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ApplicationPoolUsername",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.ApplicationPoolIdentityType=SpecificUser",
+        "help": "Set the pool user as DOMAIN\\user or .\\user."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ApplicationPoolPassword",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.ApplicationPoolIdentityType=SpecificUser",
+        "secret": true,
+        "help": "Set the pool user's password; reference a sensitive variable."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ApplicationPoolFrameworkVersion",
+        "type": "Enum",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.CreateOrUpdateWebSite=True",
+        "allowedValues": [
+          {
+            "value": "v4.0"
+          },
+          {
+            "value": "v2.0"
+          },
+          {
+            "value": "No Managed Code"
+          }
+        ],
+        "help": "Choose the .NET CLR version; an empty value also means No Managed Code."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.Bindings",
+        "type": "Json",
+        "help": "List bindings as JSON: [{protocol, ipAddress, port, host, thumbprint|certificateVariable, requireSni, enabled}]; enabled and requireSni are required."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ExistingBindings",
+        "type": "Enum",
+        "default": "Replace",
+        "allowedValues": [
+          {
+            "value": "Replace"
+          },
+          {
+            "value": "Merge"
+          }
+        ],
+        "help": "Choose Replace to drop unlisted bindings or Merge to keep them."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebRoot",
+        "type": "Path",
+        "help": "Set the physical path the web site serves."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.EnableAnonymousAuthentication",
+        "type": "Bool",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.CreateOrUpdateWebSite=True",
+        "help": "Set True or False for anonymous authentication; the script always applies it."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.EnableBasicAuthentication",
+        "type": "Bool",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.CreateOrUpdateWebSite=True",
+        "help": "Set True or False for basic authentication; the script always applies it."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.EnableWindowsAuthentication",
+        "type": "Bool",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.CreateOrUpdateWebSite=True",
+        "help": "Set True or False for Windows authentication; the script always applies it."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.StartApplicationPool",
+        "type": "Bool",
+        "help": "Set True to start the application pool; unset leaves its state."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.StartWebSite",
+        "type": "Bool",
+        "help": "Set True to start the web site, False to stop it; unset leaves its state."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.MaxRetryFailures",
+        "type": "Int",
+        "default": "5",
+        "help": "Set how often to retry when the IIS configuration is locked."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.SleepBetweenRetryFailuresInSeconds",
+        "type": "Int",
+        "help": "Set the seconds between retries (max 60; unset waits 1-3 s at random)."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebApplication.WebSiteName",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.WebApplication.CreateOrUpdate=True",
+        "help": "Set the parent web site of the web application."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebApplication.VirtualPath",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.WebApplication.CreateOrUpdate=True",
+        "help": "Set the web application's virtual path, for example /api."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebApplication.PhysicalPath",
+        "type": "Path",
+        "help": "Set the web application's physical path."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebApplication.ApplicationPoolName",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.WebApplication.CreateOrUpdate=True",
+        "help": "Set the web application's application pool."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebApplication.ApplicationPoolIdentityType",
+        "type": "Enum",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.WebApplication.CreateOrUpdate=True",
+        "allowedValues": [
+          {
+            "value": "ApplicationPoolIdentity"
+          },
+          {
+            "value": "LocalService"
+          },
+          {
+            "value": "LocalSystem"
+          },
+          {
+            "value": "NetworkService"
+          },
+          {
+            "value": "SpecificUser",
+            "label": "Specific user"
+          }
+        ],
+        "help": "Choose the application pool identity (no default: unset writes an empty identity); SpecificUser needs a user and password."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebApplication.ApplicationPoolUsername",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.WebApplication.ApplicationPoolIdentityType=SpecificUser",
+        "help": "Set the pool user as DOMAIN\\user or .\\user."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebApplication.ApplicationPoolPassword",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.WebApplication.ApplicationPoolIdentityType=SpecificUser",
+        "secret": true,
+        "help": "Set the pool user's password; reference a sensitive variable."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.WebApplication.ApplicationPoolFrameworkVersion",
+        "type": "Enum",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.WebApplication.CreateOrUpdate=True",
+        "allowedValues": [
+          {
+            "value": "v4.0"
+          },
+          {
+            "value": "v2.0"
+          },
+          {
+            "value": "No Managed Code"
+          }
+        ],
+        "help": "Choose the .NET CLR version; an empty value also means No Managed Code."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.VirtualDirectory.WebSiteName",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.VirtualDirectory.CreateOrUpdate=True",
+        "help": "Set the parent web site of the virtual directory."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.VirtualDirectory.VirtualPath",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.IISWebSite.VirtualDirectory.CreateOrUpdate=True",
+        "help": "Set the virtual directory's path, for example /docs."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.VirtualDirectory.PhysicalPath",
+        "type": "Path",
+        "help": "Set the virtual directory's physical path."
+      },
+      {
+        "key": "Squid.Action.CustomScripts.PreDeploy.ps1",
+        "type": "Script",
+        "help": "Enter PowerShell to run before IIS is configured."
+      },
+      {
+        "key": "Squid.Action.CustomScripts.PostDeploy.ps1",
+        "type": "Script",
+        "help": "Enter PowerShell to run after IIS is configured."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ConfigurationVariables.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to replace .config appSettings and connectionStrings from variables."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ConfigurationTransforms.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to run *.Release.config and *.<Environment>.config transforms."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ConfigurationTransforms.EnvironmentName",
+        "type": "String",
+        "help": "Set the environment name used to pick *.<Environment>.config transforms."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.ConfigurationTransforms.AdditionalTransforms",
+        "type": "Text",
+        "help": "List extra 'transform.config => target.config' pairs, one per line."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.SubstituteInFiles.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to replace #{Variable} tokens in TargetFiles."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.SubstituteInFiles.TargetFiles",
+        "type": "Text",
+        "help": "List the files (one glob per line, relative to WebRoot) to substitute."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.StructuredConfigurationVariables.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to replace JSON leaf values from variables in Targets."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.StructuredConfigurationVariables.Targets",
+        "type": "Text",
+        "help": "List the JSON files (one glob per line, relative to WebRoot) to update."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.AdditionalPaths",
+        "type": "Text",
+        "help": "List extra directories (one per line) the config features also scan."
+      },
+      {
+        "key": "Squid.Action.Package.IgnoreVariableReplacementErrors",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to skip .config files that fail to parse instead of failing."
+      },
+      {
+        "key": "Squid.Action.SubstituteInFiles.ShouldFailDeploymentOnSubstitutionFails",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to fail when a #{Variable} token has no matching variable."
+      },
+      {
+        "key": "Squid.Action.Package.EnableDiagnosticsConfigTransformationLogging",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to log each transform rule."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.Package.SourcePath",
+        "type": "Path",
+        "help": "Set the path of a .zip or .nupkg already on the target to extract."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.Package.ExtractTo",
+        "type": "Path",
+        "help": "Set where to extract the package; unset uses WebRoot."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.Package.PurgeBeforeExtract",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to empty the extract directory first."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.Package.SkipIfAlreadyInstalled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to skip when the same package was already deployed to this site."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.Certificate.PfxBase64",
+        "type": "Text",
+        "secret": true,
+        "help": "Set a base64 PFX to import; reference a sensitive variable."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.Certificate.PfxPassword",
+        "type": "String",
+        "secret": true,
+        "help": "Set the PFX password; reference a sensitive variable."
+      },
+      {
+        "key": "Squid.Action.IISWebSite.Certificate.ThumbprintVariableName",
+        "type": "String",
+        "help": "Name the variable that receives the imported thumbprint (<name>.Thumbprint)."
+      }
+    ],
+    "example": {
+      "Squid.Action.IISWebSite.CreateOrUpdateWebSite": "True",
+      "Squid.Action.IISWebSite.WebSiteName": "OrderApi",
+      "Squid.Action.IISWebSite.ApplicationPoolName": "OrderApi",
+      "Squid.Action.IISWebSite.ApplicationPoolIdentityType": "ApplicationPoolIdentity",
+      "Squid.Action.IISWebSite.ApplicationPoolFrameworkVersion": "No Managed Code",
+      "Squid.Action.IISWebSite.EnableAnonymousAuthentication": "True",
+      "Squid.Action.IISWebSite.EnableBasicAuthentication": "False",
+      "Squid.Action.IISWebSite.EnableWindowsAuthentication": "False",
+      "Squid.Action.IISWebSite.WebRoot": "C:\\inetpub\\OrderApi",
+      "Squid.Action.IISWebSite.Bindings": "[{\"protocol\":\"http\",\"port\":\"80\",\"host\":\"\",\"requireSni\":false,\"enabled\":true}]"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.DeployWindowsService",
+    "displayName": "Deploy a Windows Service",
+    "summary": "Install or reconfigure a Windows service from a package on a Windows Tentacle, then start or stop it.",
+    "category": "Windows",
+    "scope": "Target",
+    "targetKinds": [
+      "TentacleListening",
+      "TentaclePolling"
+    ],
+    "runsOn": "Target",
+    "package": "Action",
+    "properties": [
+      {
+        "key": "Squid.Action.Package.FeedId",
+        "type": "Int",
+        "help": "Set the id of the feed that holds the service package."
+      },
+      {
+        "key": "Squid.Action.Package.PackageId",
+        "type": "String",
+        "help": "Set the package id; the release picks its version."
+      },
+      {
+        "key": "Squid.Action.WindowsService.CreateOrUpdateService",
+        "type": "Bool",
+        "default": "True",
+        "help": "Set False to skip creating or reconfiguring the service."
+      },
+      {
+        "key": "Squid.Action.WindowsService.ServiceName",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.WindowsService.CreateOrUpdateService=True",
+        "help": "Set the Windows service name."
+      },
+      {
+        "key": "Squid.Action.WindowsService.DisplayName",
+        "type": "String",
+        "help": "Set the display name; unset uses the service name."
+      },
+      {
+        "key": "Squid.Action.WindowsService.Description",
+        "type": "Text",
+        "help": "Set the service description."
+      },
+      {
+        "key": "Squid.Action.WindowsService.ExecutablePath",
+        "type": "Path",
+        "required": "When",
+        "requiredWhen": "Squid.Action.WindowsService.CreateOrUpdateService=True",
+        "help": "Set the service executable, relative to the package root or absolute."
+      },
+      {
+        "key": "Squid.Action.WindowsService.Arguments",
+        "type": "String",
+        "help": "Set the arguments passed to the executable."
+      },
+      {
+        "key": "Squid.Action.WindowsService.ServiceAccount",
+        "type": "Enum",
+        "default": "LocalSystem",
+        "allowedValues": [
+          {
+            "value": "LocalSystem"
+          },
+          {
+            "value": "NetworkService"
+          },
+          {
+            "value": "LocalService"
+          },
+          {
+            "value": "SpecificUser",
+            "label": "Specific user"
+          }
+        ],
+        "help": "Choose the account the service runs as."
+      },
+      {
+        "key": "Squid.Action.WindowsService.CustomAccountName",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.WindowsService.ServiceAccount=SpecificUser",
+        "help": "Set the account as DOMAIN\\user or .\\user."
+      },
+      {
+        "key": "Squid.Action.WindowsService.CustomAccountPassword",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.WindowsService.ServiceAccount=SpecificUser",
+        "secret": true,
+        "help": "Set the account password; reference a sensitive variable."
+      },
+      {
+        "key": "Squid.Action.WindowsService.StartMode",
+        "type": "Enum",
+        "default": "Automatic",
+        "allowedValues": [
+          {
+            "value": "Automatic"
+          },
+          {
+            "value": "Manual"
+          },
+          {
+            "value": "Disabled"
+          }
+        ],
+        "help": "Choose how the service starts."
+      },
+      {
+        "key": "Squid.Action.WindowsService.DesiredStatus",
+        "type": "Enum",
+        "default": "Started",
+        "allowedValues": [
+          {
+            "value": "Started"
+          },
+          {
+            "value": "Stopped"
+          }
+        ],
+        "help": "Choose the state to leave the service in."
+      },
+      {
+        "key": "Squid.Action.WindowsService.Dependencies",
+        "type": "Text",
+        "help": "List services this one depends on, one per line or comma-separated."
+      },
+      {
+        "key": "Squid.Action.WindowsService.Package.SourcePath",
+        "type": "Path",
+        "help": "Set an extracted package directory already on the target instead of the release's package."
+      },
+      {
+        "key": "Squid.Action.WindowsService.Package.ExtractTo",
+        "type": "Path",
+        "help": "Set where to copy the package before installing."
+      },
+      {
+        "key": "Squid.Action.WindowsService.Package.PurgeBeforeExtract",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to empty ExtractTo first."
+      }
+    ],
+    "example": {
+      "Squid.Action.Package.FeedId": "1",
+      "Squid.Action.Package.PackageId": "order-worker",
+      "Squid.Action.WindowsService.ServiceName": "OrderWorker",
+      "Squid.Action.WindowsService.ExecutablePath": "OrderWorker.exe"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.HealthCheck",
+    "displayName": "Health Check",
+    "summary": "Check the health of the step's targets and drop the unavailable ones from the deployment.",
+    "category": "HealthCheck",
+    "scope": "Step",
+    "targetKinds": [
+      "Server",
+      "Ssh",
+      "TentacleListening",
+      "TentaclePolling",
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Server",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.HealthCheck.Type",
+        "type": "Enum",
+        "default": "FullHealthCheck",
+        "allowedValues": [
+          {
+            "value": "FullHealthCheck",
+            "label": "Full health check"
+          },
+          {
+            "value": "ConnectionTest",
+            "label": "Connection test only"
+          }
+        ],
+        "help": "Choose a full health check or a connection test only."
+      },
+      {
+        "key": "Squid.Action.HealthCheck.ErrorHandling",
+        "type": "Enum",
+        "default": "TreatExceptionsAsErrors",
+        "allowedValues": [
+          {
+            "value": "TreatExceptionsAsErrors",
+            "label": "Fail the deployment"
+          },
+          {
+            "value": "TreatExceptionsAsWarnings",
+            "label": "Skip unavailable targets"
+          }
+        ],
+        "help": "Choose whether an unavailable target fails the deployment or is skipped."
+      },
+      {
+        "key": "Squid.Action.HealthCheck.IncludeMachinesInDeployment",
+        "type": "Enum",
+        "default": "DoNotAlterMachines",
+        "allowedValues": [
+          {
+            "value": "DoNotAlterMachines",
+            "label": "Keep the original targets"
+          },
+          {
+            "value": "IncludeCheckedMachines",
+            "label": "Include new targets"
+          }
+        ],
+        "help": "Choose whether targets found during the check join the deployment; joined targets are not prepared for later steps."
+      }
+    ],
+    "example": {
+      "Squid.Action.HealthCheck.Type": "FullHealthCheck"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.HelmChartUpgrade",
+    "displayName": "Deploy a Helm Chart",
+    "summary": "Install or upgrade a Helm release from a Helm feed chart or a local chart path.",
+    "category": "Kubernetes",
+    "scope": "Target",
+    "targetKinds": [
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Target",
+    "package": "HelmChart",
+    "properties": [
+      {
+        "key": "Squid.Action.Helm.ReleaseName",
+        "type": "String",
+        "help": "Set the Helm release name; unset uses the action name."
+      },
+      {
+        "key": "Squid.Action.Package.FeedId",
+        "type": "Int",
+        "help": "Set the id of the Helm feed that holds the chart."
+      },
+      {
+        "key": "Squid.Action.Package.PackageId",
+        "type": "String",
+        "help": "Set the chart name in the Helm feed; the release picks its version."
+      },
+      {
+        "key": "Squid.Action.Helm.ChartPath",
+        "type": "Path",
+        "default": ".",
+        "help": "Set a chart reference (e.g. oci://...) or a path that already exists on the target; used when no feed is set."
+      },
+      {
+        "key": "Squid.Action.Helm.ValueSources",
+        "type": "Json",
+        "help": "List value sources as JSON: [{Type: InlineYaml|KeyValues, Value}]; a KeyValues Value is a JSON object of strings."
+      },
+      {
+        "key": "Squid.Action.Helm.YamlValues",
+        "type": "Yaml",
+        "help": "Paste a values.yaml; ignored when ValueSources is set."
+      },
+      {
+        "key": "Squid.Action.Helm.KeyValues",
+        "type": "String",
+        "help": "Set --set overrides as a JSON object of strings, or k1=v1,k2=v2."
+      },
+      {
+        "key": "Squid.Action.Helm.ResetValues",
+        "type": "Bool",
+        "default": "True",
+        "help": "Set False to keep the values of the previous release (--reset-values off)."
+      },
+      {
+        "key": "Squid.Action.Helm.Wait",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to wait until the release's resources are ready (--wait)."
+      },
+      {
+        "key": "Squid.Action.Helm.WaitForJobs",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to also wait for the release's Jobs (--wait-for-jobs)."
+      },
+      {
+        "key": "Squid.Action.Helm.Timeout",
+        "type": "String",
+        "help": "Set the Helm timeout, for example 5m0s."
+      },
+      {
+        "key": "Squid.Action.Helm.AdditionalArgs",
+        "type": "String",
+        "help": "Add extra arguments for helm upgrade."
+      },
+      {
+        "key": "Squid.Action.Helm.CustomHelmExecutable",
+        "type": "Path",
+        "help": "Set the path of a helm binary to use instead of the one on PATH."
+      },
+      {
+        "key": "Squid.Action.Helm.ClientVersion",
+        "type": "String",
+        "help": "Do not set; a legacy key whose presence turns Wait on when Wait is unset.",
+        "deprecated": true
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Namespace",
+        "type": "String",
+        "default": "default",
+        "help": "Set the namespace to deploy into.",
+        "aliases": [
+          "Squid.Action.Kubernetes.Namespace"
+        ]
+      },
+      {
+        "key": "Squid.Action.Script.Syntax",
+        "type": "Enum",
+        "default": "Bash",
+        "allowedValues": [
+          {
+            "value": "Bash"
+          },
+          {
+            "value": "PowerShell"
+          }
+        ],
+        "help": "Choose the shell that runs the generated apply script."
+      }
+    ],
+    "example": {
+      "Squid.Action.Helm.ReleaseName": "my-app",
+      "Squid.Action.Package.FeedId": "1",
+      "Squid.Action.Package.PackageId": "my-app"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.HttpRequest",
+    "displayName": "HTTP Request",
+    "summary": "Reserved: no handler exists, so a step of this type cannot run.",
+    "category": "Other",
+    "scope": "Target",
+    "targetKinds": [],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [],
+    "example": {},
+    "status": "Reserved"
+  },
+  {
+    "type": "Squid.KubernetesDeployConfigMap",
+    "displayName": "Deploy Kubernetes ConfigMap",
+    "summary": "Create or update one Kubernetes ConfigMap.",
+    "category": "Kubernetes",
+    "scope": "Target",
+    "targetKinds": [
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.KubernetesContainers.ConfigMapName",
+        "type": "String",
+        "required": "Always",
+        "help": "Set the ConfigMap name; with values it creates a ConfigMap."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ConfigMapValues",
+        "type": "Json",
+        "required": "Always",
+        "help": "Set the ConfigMap data as a JSON object of key to value."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Namespace",
+        "type": "String",
+        "default": "default",
+        "help": "Set the namespace to deploy into.",
+        "aliases": [
+          "Squid.Action.Kubernetes.Namespace"
+        ]
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to apply with kubectl server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.FieldManager",
+        "type": "String",
+        "default": "squid-deploy",
+        "help": "Set the field manager name for server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.ForceConflicts",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to take ownership of conflicting fields in server-side apply."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheck",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to wait until the applied objects are ready."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheckTimeout",
+        "type": "Int",
+        "default": "300",
+        "help": "Set how many seconds the status check waits."
+      }
+    ],
+    "example": {
+      "Squid.Action.KubernetesContainers.ConfigMapName": "app-settings",
+      "Squid.Action.KubernetesContainers.ConfigMapValues": "{\"LOG_LEVEL\":\"info\"}"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.KubernetesDeployContainers",
+    "displayName": "Configure and apply Kubernetes resources",
+    "summary": "Deploy containers as a Deployment, StatefulSet, DaemonSet or Job, with optional Service, ConfigMap, Secret and Ingress.",
+    "category": "Kubernetes",
+    "scope": "Target",
+    "targetKinds": [
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Target",
+    "package": "PerContainer",
+    "properties": [
+      {
+        "key": "Squid.Action.KubernetesContainers.Containers",
+        "type": "Json",
+        "help": "List the containers as JSON (Name, Image or FeedId+PackageId, Ports, Resources, env, probes); none means no workload."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.DeploymentResourceType",
+        "type": "Enum",
+        "default": "Deployment",
+        "allowedValues": [
+          {
+            "value": "Deployment"
+          },
+          {
+            "value": "StatefulSet"
+          },
+          {
+            "value": "DaemonSet"
+          },
+          {
+            "value": "Job"
+          }
+        ],
+        "help": "Choose the workload kind."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.DeploymentName",
+        "type": "String",
+        "help": "Set the workload name: a lowercase DNS-1123 name; unset uses the action name as-is."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Replicas",
+        "type": "Int",
+        "default": "1",
+        "help": "Set the replica count."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.DeploymentStyle",
+        "type": "Enum",
+        "default": "RollingUpdate",
+        "allowedValues": [
+          {
+            "value": "RollingUpdate"
+          },
+          {
+            "value": "Recreate"
+          },
+          {
+            "value": "BlueGreen"
+          }
+        ],
+        "help": "Choose how a Deployment rolls out; BlueGreen switches the Service between two slots."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.BlueGreenActiveSlot",
+        "type": "Enum",
+        "allowedValues": [
+          {
+            "value": "blue"
+          },
+          {
+            "value": "green"
+          }
+        ],
+        "help": "Set the slot that is live before the first blue/green deployment."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.MaxUnavailable",
+        "type": "String",
+        "help": "Set the rolling update maxUnavailable (number or percent)."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.MaxSurge",
+        "type": "String",
+        "help": "Set the rolling update maxSurge (number or percent)."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.RevisionHistoryLimit",
+        "type": "Int",
+        "help": "Set how many old ReplicaSets to keep."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ProgressDeadlineSeconds",
+        "type": "Int",
+        "help": "Set the rollout progress deadline in seconds."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.DeploymentLabels",
+        "type": "Json",
+        "help": "Set labels as a JSON object; they also form the selector (default app=<name>)."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.DeploymentAnnotations",
+        "type": "Json",
+        "help": "Set workload annotations as a JSON object."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodAnnotations",
+        "type": "Json",
+        "help": "Set pod annotations as a JSON object."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.CombinedVolumes",
+        "type": "Json",
+        "help": "List volumes as JSON: [{Name, Type, ReferenceName, ResourceNameMode, Items}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodTerminationGracePeriodSeconds",
+        "type": "Int",
+        "help": "Set the pod termination grace period in seconds."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodPriorityClassName",
+        "type": "String",
+        "help": "Set the pod priority class name."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodRestartPolicy",
+        "type": "String",
+        "default": "Always",
+        "help": "Set the pod restart policy (Always, OnFailure or Never; a Job uses Never)."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodDnsPolicy",
+        "type": "String",
+        "default": "ClusterFirst",
+        "help": "Set the pod DNS policy."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodDnsNameservers",
+        "type": "String",
+        "help": "List DNS nameservers, comma-separated."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodDnsSearches",
+        "type": "String",
+        "help": "List DNS search domains, comma-separated."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.DnsConfigOptions",
+        "type": "Json",
+        "help": "List DNS options as JSON: [{name, value}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodReadinessGates",
+        "type": "String",
+        "help": "List readiness gate condition types, comma- or newline-separated."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServiceAccountName",
+        "type": "String",
+        "help": "Set the pod's service account."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodHostNetworking",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to use the host network."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecurityFsGroup",
+        "type": "Int",
+        "help": "Set the pod fsGroup."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecurityRunAsUser",
+        "type": "Int",
+        "help": "Set the pod runAsUser."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecurityRunAsGroup",
+        "type": "Int",
+        "help": "Set the pod runAsGroup."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecurityRunAsNonRoot",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to require a non-root user."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecuritySupplementalGroups",
+        "type": "String",
+        "help": "List supplemental group ids, comma-separated."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecuritySeLinuxLevel",
+        "type": "String",
+        "help": "Set the SELinux level."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecuritySeLinuxRole",
+        "type": "String",
+        "help": "Set the SELinux role."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecuritySeLinuxType",
+        "type": "String",
+        "help": "Set the SELinux type."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecuritySeLinuxUser",
+        "type": "String",
+        "help": "Set the SELinux user."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecuritySysctls",
+        "type": "Json",
+        "help": "List sysctls as JSON: [{name, value}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodSecurityImagePullSecrets",
+        "type": "Json",
+        "help": "List image pull secrets as JSON: [{name}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.HostAliases",
+        "type": "Json",
+        "help": "List host aliases as JSON: [{ip, hostnames:[...]}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Tolerations",
+        "type": "Json",
+        "help": "List tolerations as JSON: [{key, operator, value, effect}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.NodeAffinity",
+        "type": "Json",
+        "help": "Set node affinity as JSON."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodAffinity",
+        "type": "Json",
+        "help": "Set pod affinity as JSON."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.PodAntiAffinity",
+        "type": "Json",
+        "help": "Set pod anti-affinity as JSON."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServiceName",
+        "type": "String",
+        "help": "Set the Service name; with ServicePorts it creates a Service."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServicePorts",
+        "type": "Json",
+        "help": "List ports as JSON: [{\"name\",\"port\",\"targetPort\",\"nodePort\",\"protocol\"}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServiceType",
+        "type": "String",
+        "default": "ClusterIP",
+        "help": "Set the Service type, for example ClusterIP, NodePort or LoadBalancer."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServiceClusterIp",
+        "type": "String",
+        "help": "Set a fixed cluster IP, or None for a headless Service."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServiceAnnotations",
+        "type": "Json",
+        "help": "Set Service annotations as a JSON object."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ConfigMapName",
+        "type": "String",
+        "help": "Set the ConfigMap base name; the deployed name gets a -<deploymentId> suffix."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ConfigMapValues",
+        "type": "Json",
+        "help": "Set the ConfigMap data as a JSON object of key to value."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.SecretName",
+        "type": "String",
+        "help": "Set the Secret base name; the deployed name gets a -<deploymentId> suffix."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.SecretValues",
+        "type": "Json",
+        "secret": true,
+        "help": "Set the Secret data as a JSON object (or [{Key,Value}]); reference sensitive variables."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressRules",
+        "type": "Json",
+        "help": "List Ingress rules as JSON: [{host, http:{paths:[{path, pathType, backend}]}}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressName",
+        "type": "String",
+        "default": "ingress",
+        "help": "Set the Ingress name."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressClassName",
+        "type": "String",
+        "help": "Set the ingress class name."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressAnnotations",
+        "type": "Json",
+        "help": "Set Ingress annotations as a JSON object."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressTlsCertificates",
+        "type": "Json",
+        "help": "List TLS entries as JSON: [{secretName, hosts:[...]}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.CustomResourceYaml",
+        "type": "Yaml",
+        "help": "Paste extra resource YAML to apply verbatim."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Namespace",
+        "type": "String",
+        "default": "default",
+        "help": "Set the namespace to deploy into.",
+        "aliases": [
+          "Squid.Action.Kubernetes.Namespace"
+        ]
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to apply with kubectl server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.FieldManager",
+        "type": "String",
+        "default": "squid-deploy",
+        "help": "Set the field manager name for server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.ForceConflicts",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to take ownership of conflicting fields in server-side apply."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheck",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to wait until the applied objects are ready."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheckTimeout",
+        "type": "Int",
+        "default": "300",
+        "help": "Set how many seconds the status check waits."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.WaitForJobs",
+        "type": "Bool",
+        "default": "True",
+        "help": "Set False to stop the status check waiting for Jobs to complete."
+      }
+    ],
+    "example": {
+      "Squid.Action.KubernetesContainers.Containers": "[{\"Name\":\"web\",\"Image\":\"nginx:1.27\",\"Ports\":[{\"key\":\"http\",\"value\":\"80\",\"option\":\"TCP\"}]}]",
+      "Squid.Action.KubernetesContainers.DeploymentName": "web",
+      "Squid.Action.KubernetesContainers.Replicas": "2"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.KubernetesDeployIngress",
+    "displayName": "Deploy Kubernetes Ingress",
+    "summary": "Create or update one Kubernetes Ingress.",
+    "category": "Kubernetes",
+    "scope": "Target",
+    "targetKinds": [
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressRules",
+        "type": "Json",
+        "required": "Always",
+        "help": "List Ingress rules as JSON: [{host, http:{paths:[{path, pathType, backend}]}}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressName",
+        "type": "String",
+        "default": "ingress",
+        "help": "Set the Ingress name."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressClassName",
+        "type": "String",
+        "help": "Set the ingress class name."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressAnnotations",
+        "type": "Json",
+        "help": "Set Ingress annotations as a JSON object."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.IngressTlsCertificates",
+        "type": "Json",
+        "help": "List TLS entries as JSON: [{secretName, hosts:[...]}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Namespace",
+        "type": "String",
+        "default": "default",
+        "help": "Set the namespace to deploy into.",
+        "aliases": [
+          "Squid.Action.Kubernetes.Namespace"
+        ]
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to apply with kubectl server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.FieldManager",
+        "type": "String",
+        "default": "squid-deploy",
+        "help": "Set the field manager name for server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.ForceConflicts",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to take ownership of conflicting fields in server-side apply."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheck",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to wait until the applied objects are ready."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheckTimeout",
+        "type": "Int",
+        "default": "300",
+        "help": "Set how many seconds the status check waits."
+      }
+    ],
+    "example": {
+      "Squid.Action.KubernetesContainers.IngressName": "my-app",
+      "Squid.Action.KubernetesContainers.IngressRules": "[{\"host\":\"app.example.com\",\"http\":{\"paths\":[{\"path\":\"/\",\"pathType\":\"Prefix\",\"backend\":{\"service\":{\"name\":\"my-app\",\"port\":{\"number\":80}}}}]}}]"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.KubernetesDeployRawYaml",
+    "displayName": "Deploy Kubernetes YAML",
+    "summary": "Apply raw Kubernetes manifests, inline or from a feed package, with kubectl.",
+    "category": "Kubernetes",
+    "scope": "Target",
+    "targetKinds": [
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Target",
+    "package": "Action",
+    "properties": [
+      {
+        "key": "Squid.Action.KubernetesYaml.InlineYaml",
+        "type": "Yaml",
+        "help": "Paste the manifests to apply. Set this or FeedId + PackageId; when set, the package is ignored."
+      },
+      {
+        "key": "Squid.Action.Package.FeedId",
+        "type": "Int",
+        "help": "Set the id of the feed that holds the package."
+      },
+      {
+        "key": "Squid.Action.Package.PackageId",
+        "type": "String",
+        "help": "Set the package id; the release picks its version."
+      },
+      {
+        "key": "Squid.Action.Script.Syntax",
+        "type": "Enum",
+        "default": "Bash",
+        "allowedValues": [
+          {
+            "value": "Bash"
+          },
+          {
+            "value": "PowerShell"
+          }
+        ],
+        "help": "Choose the shell that runs the generated apply script."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Namespace",
+        "type": "String",
+        "default": "default",
+        "help": "Set the namespace to deploy into.",
+        "aliases": [
+          "Squid.Action.Kubernetes.Namespace"
+        ]
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to apply with kubectl server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.FieldManager",
+        "type": "String",
+        "default": "squid-deploy",
+        "help": "Set the field manager name for server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.ForceConflicts",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to take ownership of conflicting fields in server-side apply."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheck",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to wait until the applied objects are ready."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheckTimeout",
+        "type": "Int",
+        "default": "300",
+        "help": "Set how many seconds the status check waits."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.WaitForJobs",
+        "type": "Bool",
+        "default": "True",
+        "help": "Set False to stop the status check waiting for Jobs to complete."
+      }
+    ],
+    "example": {
+      "Squid.Action.KubernetesYaml.InlineYaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-settings\ndata:\n  LOG_LEVEL: info\n"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.KubernetesDeploySecret",
+    "displayName": "Deploy Kubernetes Secret",
+    "summary": "Create or update one Kubernetes Secret.",
+    "category": "Kubernetes",
+    "scope": "Target",
+    "targetKinds": [
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.KubernetesContainers.SecretName",
+        "type": "String",
+        "required": "Always",
+        "help": "Set the Secret name; with values it creates a Secret."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.SecretValues",
+        "type": "Json",
+        "required": "Always",
+        "secret": true,
+        "help": "Set the Secret data as a JSON object (or [{Key,Value}]); reference sensitive variables."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Namespace",
+        "type": "String",
+        "default": "default",
+        "help": "Set the namespace to deploy into.",
+        "aliases": [
+          "Squid.Action.Kubernetes.Namespace"
+        ]
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to apply with kubectl server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.FieldManager",
+        "type": "String",
+        "default": "squid-deploy",
+        "help": "Set the field manager name for server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.ForceConflicts",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to take ownership of conflicting fields in server-side apply."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheck",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to wait until the applied objects are ready."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheckTimeout",
+        "type": "Int",
+        "default": "300",
+        "help": "Set how many seconds the status check waits."
+      }
+    ],
+    "example": {
+      "Squid.Action.KubernetesContainers.SecretName": "app-secrets",
+      "Squid.Action.KubernetesContainers.SecretValues": "{\"API_TOKEN\":\"#{ApiToken}\"}"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.KubernetesDeployService",
+    "displayName": "Deploy Kubernetes Service",
+    "summary": "Create or update one Kubernetes Service.",
+    "category": "Kubernetes",
+    "scope": "Target",
+    "targetKinds": [
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.KubernetesContainers.ServiceName",
+        "type": "String",
+        "required": "Always",
+        "help": "Set the Service name; with ServicePorts it creates a Service."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServicePorts",
+        "type": "Json",
+        "required": "Always",
+        "help": "List ports as JSON: [{\"name\",\"port\",\"targetPort\",\"nodePort\",\"protocol\"}]."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServiceType",
+        "type": "String",
+        "default": "ClusterIP",
+        "help": "Set the Service type, for example ClusterIP, NodePort or LoadBalancer."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServiceClusterIp",
+        "type": "String",
+        "help": "Set a fixed cluster IP, or None for a headless Service."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ServiceAnnotations",
+        "type": "Json",
+        "help": "Set Service annotations as a JSON object."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.DeploymentName",
+        "type": "String",
+        "help": "Name the workload to select (app=<name>); unset selects app=<ServiceName>."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.DeploymentLabels",
+        "type": "Json",
+        "help": "Set the selector labels as a JSON object; they replace the app=<name> selector."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Namespace",
+        "type": "String",
+        "default": "default",
+        "help": "Set the namespace to deploy into.",
+        "aliases": [
+          "Squid.Action.Kubernetes.Namespace"
+        ]
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to apply with kubectl server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.FieldManager",
+        "type": "String",
+        "default": "squid-deploy",
+        "help": "Set the field manager name for server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.ForceConflicts",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to take ownership of conflicting fields in server-side apply."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheck",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to wait until the applied objects are ready."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.ObjectStatusCheckTimeout",
+        "type": "Int",
+        "default": "300",
+        "help": "Set how many seconds the status check waits."
+      }
+    ],
+    "example": {
+      "Squid.Action.KubernetesContainers.ServiceName": "my-app",
+      "Squid.Action.KubernetesContainers.ServicePorts": "[{\"name\":\"http\",\"port\":\"80\",\"targetPort\":\"8080\"}]"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.KubernetesKustomize",
+    "displayName": "Deploy with Kustomize",
+    "summary": "Build a kustomize overlay on the target and apply the result with kubectl.",
+    "category": "Kubernetes",
+    "scope": "Target",
+    "targetKinds": [
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.KubernetesKustomize.OverlayPath",
+        "type": "Path",
+        "default": ".",
+        "help": "Set the overlay to build: a kustomize remote URL, or a directory that already exists on the target."
+      },
+      {
+        "key": "Squid.Action.KubernetesKustomize.CustomKustomizePath",
+        "type": "Path",
+        "help": "Set the path of a kustomize binary to use instead of the one on PATH."
+      },
+      {
+        "key": "Squid.Action.KubernetesKustomize.AdditionalArgs",
+        "type": "String",
+        "help": "Add extra arguments for kustomize build."
+      },
+      {
+        "key": "Squid.Action.KubernetesContainers.Namespace",
+        "type": "String",
+        "default": "default",
+        "help": "Set the namespace to deploy into.",
+        "aliases": [
+          "Squid.Action.Kubernetes.Namespace"
+        ]
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to apply with kubectl server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.FieldManager",
+        "type": "String",
+        "default": "squid-deploy",
+        "help": "Set the field manager name for server-side apply."
+      },
+      {
+        "key": "Squid.Action.Kubernetes.ServerSideApply.ForceConflicts",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True (exact case) to take ownership of conflicting fields in server-side apply."
+      },
+      {
+        "key": "Squid.Action.Script.Syntax",
+        "type": "Enum",
+        "default": "Bash",
+        "allowedValues": [
+          {
+            "value": "Bash"
+          },
+          {
+            "value": "PowerShell"
+          }
+        ],
+        "help": "Choose the shell that runs the generated apply script."
+      }
+    ],
+    "example": {
+      "Squid.Action.KubernetesKustomize.OverlayPath": "https://github.com/kubernetes-sigs/kustomize//examples/helloWorld?ref=v5.4.3"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.Manual",
+    "displayName": "Manual Intervention Required",
+    "summary": "Pause the deployment until a person proceeds or aborts it.",
+    "category": "Approval",
+    "scope": "Step",
+    "targetKinds": [],
+    "runsOn": "Server",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.Manual.Instructions",
+        "type": "Text",
+        "help": "Tell the reviewer what to check before proceeding."
+      },
+      {
+        "key": "Squid.Action.Manual.ResponsibleTeamIds",
+        "type": "String",
+        "help": "List the ids of the teams responsible for responding, comma-separated."
+      }
+    ],
+    "example": {
+      "Squid.Action.Manual.Instructions": "Confirm the release notes, then proceed."
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.OpenClaw.Assert",
+    "displayName": "Assert OpenClaw Result",
+    "summary": "Fail the step unless a value in a JSON result matches the expectation.",
+    "category": "OpenClaw",
+    "scope": "Target",
+    "targetKinds": [
+      "OpenClaw"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.OpenClaw.JsonPath",
+        "type": "String",
+        "help": "Set the dot path of the value to check, for example result.status."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.Operator",
+        "type": "Enum",
+        "default": "equals",
+        "allowedValues": [
+          {
+            "value": "equals"
+          },
+          {
+            "value": "equalsignorecase"
+          },
+          {
+            "value": "contains"
+          },
+          {
+            "value": "matches"
+          },
+          {
+            "value": "notequals"
+          },
+          {
+            "value": "greaterthan"
+          },
+          {
+            "value": "lessthan"
+          }
+        ],
+        "help": "Choose how to compare; an unknown operator compares with equals."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.Expected",
+        "type": "String",
+        "help": "Set the expected value."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.SourceVariable",
+        "type": "String",
+        "default": "OpenClaw.ResultJson",
+        "help": "Name the variable holding the JSON to read."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.TimeoutSeconds",
+        "type": "Int",
+        "help": "Set the request timeout in seconds; unset uses the step timeout, else 30."
+      }
+    ],
+    "example": {
+      "Squid.Action.OpenClaw.JsonPath": "ok",
+      "Squid.Action.OpenClaw.Expected": "true"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.OpenClaw.ChatCompletion",
+    "displayName": "OpenClaw Chat Completion",
+    "summary": "Send a chat completion request to OpenClaw and keep the reply in OpenClaw.ChatResponse.",
+    "category": "OpenClaw",
+    "scope": "Target",
+    "targetKinds": [
+      "OpenClaw"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.OpenClaw.Prompt",
+        "type": "Text",
+        "help": "Enter the user prompt."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.SystemPrompt",
+        "type": "Text",
+        "help": "Enter the system prompt."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.MessagesJson",
+        "type": "Json",
+        "help": "List prior messages as JSON: [{\"role\":\"...\",\"content\":\"...\"}]."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.AgentId",
+        "type": "String",
+        "help": "Set the OpenClaw agent id."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.Model",
+        "type": "String",
+        "help": "Override the model."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.SessionKey",
+        "type": "String",
+        "help": "Set the session key; unset uses the target's session key."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.Channel",
+        "type": "String",
+        "help": "Set the delivery channel."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.User",
+        "type": "String",
+        "help": "Set the user id sent with the request."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.TimeoutSeconds",
+        "type": "Int",
+        "help": "Set the request timeout in seconds; unset uses the step timeout, else 30."
+      }
+    ],
+    "example": {
+      "Squid.Action.OpenClaw.Prompt": "Summarise the deployment."
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.OpenClaw.FetchResult",
+    "displayName": "Fetch OpenClaw Result",
+    "summary": "Copy values from a JSON result into output variables.",
+    "category": "OpenClaw",
+    "scope": "Target",
+    "targetKinds": [
+      "OpenClaw"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.OpenClaw.SourceVariable",
+        "type": "String",
+        "default": "OpenClaw.ResultJson",
+        "help": "Name the variable holding the JSON to read."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.FieldMappings",
+        "type": "Json",
+        "help": "List mappings as JSON: [{\"JsonPath\":\"...\",\"OutputName\":\"...\"}]."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.TimeoutSeconds",
+        "type": "Int",
+        "help": "Set the request timeout in seconds; unset uses the step timeout, else 30."
+      }
+    ],
+    "example": {
+      "Squid.Action.OpenClaw.FieldMappings": "[{\"JsonPath\":\"result.id\",\"OutputName\":\"RunId\"}]"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.OpenClaw.InvokeTool",
+    "displayName": "Invoke OpenClaw Tool",
+    "summary": "Invoke one OpenClaw gateway tool and keep its JSON result in OpenClaw.ResultJson.",
+    "category": "OpenClaw",
+    "scope": "Target",
+    "targetKinds": [
+      "OpenClaw"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.OpenClaw.Tool",
+        "type": "String",
+        "required": "Always",
+        "help": "Name the tool to invoke."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.ToolAction",
+        "type": "String",
+        "help": "Set the tool action."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.ArgsJson",
+        "type": "Json",
+        "help": "Set the tool arguments as a JSON object."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.SessionKey",
+        "type": "String",
+        "help": "Set the session key; unset uses the target's session key."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.TimeoutSeconds",
+        "type": "Int",
+        "help": "Set the request timeout in seconds; unset uses the step timeout, else 30."
+      }
+    ],
+    "example": {
+      "Squid.Action.OpenClaw.Tool": "sessions_list",
+      "Squid.Action.OpenClaw.ToolAction": "json"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.OpenClaw.RunAgent",
+    "displayName": "Run OpenClaw Agent",
+    "summary": "Send a message to an OpenClaw agent run.",
+    "category": "OpenClaw",
+    "scope": "Target",
+    "targetKinds": [
+      "OpenClaw"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.OpenClaw.Message",
+        "type": "Text",
+        "required": "Always",
+        "help": "Enter the message for the agent."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.AgentId",
+        "type": "String",
+        "help": "Set the OpenClaw agent id."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.SessionKey",
+        "type": "String",
+        "help": "Set the session key; unset uses the target's session key."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.WakeMode",
+        "type": "String",
+        "help": "Set the wake mode, for example now or next-heartbeat."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.Deliver",
+        "type": "Bool",
+        "help": "Set True to deliver the reply to the channel."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.Channel",
+        "type": "String",
+        "help": "Set the delivery channel."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.To",
+        "type": "String",
+        "help": "Set the delivery recipient."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.AgentName",
+        "type": "String",
+        "help": "Set a display name for the run."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.Model",
+        "type": "String",
+        "help": "Override the model."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.Thinking",
+        "type": "String",
+        "help": "Set the thinking level."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.AgentTimeoutSeconds",
+        "type": "Int",
+        "help": "Set the agent run timeout in seconds."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.TimeoutSeconds",
+        "type": "Int",
+        "help": "Set the request timeout in seconds; unset uses the step timeout, else 30."
+      }
+    ],
+    "example": {
+      "Squid.Action.OpenClaw.Message": "Summarise the deployment."
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.OpenClaw.WaitSession",
+    "displayName": "Wait OpenClaw Session",
+    "summary": "Poll an OpenClaw session until a success or failure pattern matches, or the wait ends.",
+    "category": "OpenClaw",
+    "scope": "Target",
+    "targetKinds": [
+      "OpenClaw"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.OpenClaw.SessionKey",
+        "type": "String",
+        "help": "Set the session key; unset uses the target's session key."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.SuccessPattern",
+        "type": "String",
+        "help": "Set a regex that marks the session as succeeded."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.FailPattern",
+        "type": "String",
+        "help": "Set a regex that marks the session as failed."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.MaxWaitSeconds",
+        "type": "Int",
+        "default": "120",
+        "help": "Set the maximum wait in seconds."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.PollSeconds",
+        "type": "Int",
+        "default": "5",
+        "help": "Set the polling interval in seconds."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.TimeoutSeconds",
+        "type": "Int",
+        "help": "Set the request timeout in seconds; unset uses the step timeout, else 30."
+      }
+    ],
+    "example": {
+      "Squid.Action.OpenClaw.SuccessPattern": "done"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.OpenClaw.Wake",
+    "displayName": "Wake OpenClaw Session",
+    "summary": "Send a wake event to OpenClaw.",
+    "category": "OpenClaw",
+    "scope": "Target",
+    "targetKinds": [
+      "OpenClaw"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.OpenClaw.WakeText",
+        "type": "Text",
+        "help": "Enter the wake text."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.WakeMode",
+        "type": "String",
+        "help": "Set the wake mode, for example now or next-heartbeat."
+      },
+      {
+        "key": "Squid.Action.OpenClaw.TimeoutSeconds",
+        "type": "Int",
+        "help": "Set the request timeout in seconds; unset uses the step timeout, else 30."
+      }
+    ],
+    "example": {
+      "Squid.Action.OpenClaw.WakeText": "Deployment finished."
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.Script",
+    "displayName": "Run a Script",
+    "summary": "Run an inline script on each target, or on the Squid server when the step runs on the server.",
+    "category": "Script",
+    "scope": "Target",
+    "targetKinds": [
+      "Server",
+      "Ssh",
+      "TentacleListening",
+      "TentaclePolling",
+      "KubernetesApi",
+      "KubernetesAgent"
+    ],
+    "runsOn": "Target",
+    "package": "None",
+    "properties": [
+      {
+        "key": "Squid.Action.Script.ScriptBody",
+        "type": "Script",
+        "required": "Always",
+        "help": "Enter the script to run; a blank script fails the step."
+      },
+      {
+        "key": "Squid.Action.Script.Syntax",
+        "type": "Enum",
+        "default": "Bash",
+        "allowedValues": [
+          {
+            "value": "Bash"
+          },
+          {
+            "value": "PowerShell"
+          },
+          {
+            "value": "Python"
+          }
+        ],
+        "help": "Choose the script language; Python runs only on the Server and SSH targets; empty or unknown runs as Bash."
+      }
+    ],
+    "example": {
+      "Squid.Action.Script.ScriptBody": "echo \"Hello from Squid\"",
+      "Squid.Action.Script.Syntax": "Bash"
+    },
+    "status": "Supported"
+  },
+  {
+    "type": "Squid.TentaclePackage",
+    "displayName": "Deploy a Package",
+    "summary": "Extract a feed package version into a directory on each Tentacle or SSH target.",
+    "category": "Package",
+    "scope": "Target",
+    "targetKinds": [
+      "Ssh",
+      "TentacleListening",
+      "TentaclePolling"
+    ],
+    "runsOn": "Target",
+    "package": "Action",
+    "properties": [
+      {
+        "key": "Squid.Action.Package.FeedId",
+        "type": "Int",
+        "required": "Always",
+        "help": "Set the id of the feed that holds the package."
+      },
+      {
+        "key": "Squid.Action.Package.PackageId",
+        "type": "String",
+        "required": "Always",
+        "help": "Set the package id; the release picks its version."
+      },
+      {
+        "key": "Squid.Action.Package.InstallationDirectoryMode",
+        "type": "Enum",
+        "default": "Versioned",
+        "allowedValues": [
+          {
+            "value": "Versioned"
+          },
+          {
+            "value": "Custom"
+          }
+        ],
+        "help": "Choose Versioned (one folder per version) or Custom (CustomInstallationDirectory)."
+      },
+      {
+        "key": "Squid.Action.Package.CustomInstallationDirectory",
+        "type": "Path",
+        "required": "When",
+        "requiredWhen": "Squid.Action.Package.InstallationDirectoryMode=Custom",
+        "help": "Set the directory to install into when the mode is Custom."
+      },
+      {
+        "key": "Squid.Action.Package.SkipIfAlreadyInstalled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to skip the install when this version is already installed."
+      },
+      {
+        "key": "Squid.Action.Package.PurgeBeforeInstall",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to empty the install directory before extracting."
+      },
+      {
+        "key": "Squid.Action.Package.UseCurrentPointer",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to point a 'current' link at the new version (Versioned mode only)."
+      },
+      {
+        "key": "Squid.Action.Package.RollbackOnFailure",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to restore the previous version when the install fails."
+      },
+      {
+        "key": "Squid.Action.Package.RetentionCount",
+        "type": "Int",
+        "default": "0",
+        "help": "Set how many old versions to keep; 0 keeps all."
+      },
+      {
+        "key": "Squid.Action.Package.PreservePaths",
+        "type": "Text",
+        "help": "List paths (one glob per line) to keep across installs."
+      },
+      {
+        "key": "Squid.Action.ConfigurationVariables.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to replace .config appSettings and connectionStrings from variables (Tentacle only).",
+        "aliases": [
+          "Squid.Action.IISWebSite.ConfigurationVariables.Enabled"
+        ]
+      },
+      {
+        "key": "Squid.Action.Package.IgnoreVariableReplacementErrors",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to skip .config files that fail to parse instead of failing."
+      },
+      {
+        "key": "Squid.Action.ConfigurationTransforms.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to run *.Release.config and *.<Environment>.config transforms (Tentacle only).",
+        "aliases": [
+          "Squid.Action.IISWebSite.ConfigurationTransforms.Enabled"
+        ]
+      },
+      {
+        "key": "Squid.Action.ConfigurationTransforms.EnvironmentName",
+        "type": "String",
+        "help": "Set the environment name used to pick *.<Environment>.config transforms.",
+        "aliases": [
+          "Squid.Action.IISWebSite.ConfigurationTransforms.EnvironmentName"
+        ]
+      },
+      {
+        "key": "Squid.Action.ConfigurationTransforms.AdditionalTransforms",
+        "type": "Text",
+        "help": "List extra 'transform.config => target.config' pairs, one per line.",
+        "aliases": [
+          "Squid.Action.IISWebSite.ConfigurationTransforms.AdditionalTransforms"
+        ]
+      },
+      {
+        "key": "Squid.Action.SubstituteInFiles.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to replace #{Variable} tokens in TargetFiles (Tentacle only).",
+        "aliases": [
+          "Squid.Action.IISWebSite.SubstituteInFiles.Enabled"
+        ]
+      },
+      {
+        "key": "Squid.Action.SubstituteInFiles.TargetFiles",
+        "type": "Text",
+        "help": "List the files (one glob per line) to substitute variables in.",
+        "aliases": [
+          "Squid.Action.IISWebSite.SubstituteInFiles.TargetFiles"
+        ]
+      },
+      {
+        "key": "Squid.Action.SubstituteInFiles.ShouldFailDeploymentOnSubstitutionFails",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to fail when a #{Variable} token has no matching variable."
+      },
+      {
+        "key": "Squid.Action.JsonConfigVariables.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set True to replace JSON leaf values from variables in Targets (Tentacle only).",
+        "aliases": [
+          "Squid.Action.IISWebSite.StructuredConfigurationVariables.Enabled"
+        ]
+      },
+      {
+        "key": "Squid.Action.JsonConfigVariables.Targets",
+        "type": "Text",
+        "help": "List the JSON files (one glob per line) to update from variables.",
+        "aliases": [
+          "Squid.Action.IISWebSite.StructuredConfigurationVariables.Targets"
+        ]
+      },
+      {
+        "key": "Squid.Action.StructuredConfigurationVariables.Enabled",
+        "type": "Bool",
+        "default": "False",
+        "help": "Use JsonConfigVariables.Enabled instead; this legacy key only makes SSH targets fail.",
+        "deprecated": true
+      }
+    ],
+    "example": {
+      "Squid.Action.Package.FeedId": "1",
+      "Squid.Action.Package.PackageId": "my-app"
+    },
+    "status": "Supported"
+  }
+]

@@ -1,0 +1,35 @@
+using Squid.Message.Enums.Deployments;
+
+namespace Squid.Message.Models.Deployments.ActionTypes;
+
+/// <summary>
+/// What one action type is, where it runs and which properties it reads. Declared once next to the type's handler; the backend's
+/// behaviour is the truth for every default and allowed value.
+/// </summary>
+public record ActionTypeSpec
+{
+    public string Type { get; init; }
+
+    public string DisplayName { get; init; }
+
+    /// <summary>One line, at most 120 characters.</summary>
+    public string Summary { get; init; }
+
+    public ActionTypeCategory Category { get; init; }
+
+    public ActionTypeScope Scope { get; init; }
+
+    /// <summary>The target kinds whose transport accepts this type. Empty for a step-level type that runs only on the server.</summary>
+    public IReadOnlyList<ActionTargetKind> TargetKinds { get; init; } = [];
+
+    public ActionRunsOn RunsOn { get; init; }
+
+    public ActionPackageModel Package { get; init; }
+
+    public IReadOnlyList<PropertySpec> Properties { get; init; } = [];
+
+    /// <summary>The action properties of a minimal valid step of this type.</summary>
+    public IReadOnlyDictionary<string, string> Example { get; init; } = new Dictionary<string, string>();
+
+    public ActionTypeStatus Status { get; init; }
+}

@@ -96,13 +96,13 @@ public sealed class SshIntentRenderer : IIntentRenderer
             PackageVersion = intent.Package.Version,
             ArchiveFileName = archiveFileName,
             PackageBaseDirectory = packageBaseDirectory,
-            SkipIfAlreadyInstalled = Flag(variablesList, "Squid.Action.Package.SkipIfAlreadyInstalled"),
-            PurgeBeforeInstall = Flag(variablesList, "Squid.Action.Package.PurgeBeforeInstall"),
-            PreservePaths = Var(variablesList, "Squid.Action.Package.PreservePaths"),
-            RetentionCount = IntVar(variablesList, "Squid.Action.Package.RetentionCount"),
-            UseCurrentPointer = Flag(variablesList, "Squid.Action.Package.UseCurrentPointer"),
+            SkipIfAlreadyInstalled = Flag(variablesList, SpecialVariables.Action.PackageSkipIfAlreadyInstalled),
+            PurgeBeforeInstall = Flag(variablesList, SpecialVariables.Action.PackagePurgeBeforeInstall),
+            PreservePaths = Var(variablesList, SpecialVariables.Action.PackagePreservePaths),
+            RetentionCount = IntVar(variablesList, SpecialVariables.Action.PackageRetentionCount),
+            UseCurrentPointer = Flag(variablesList, SpecialVariables.Action.PackageUseCurrentPointer),
             // Default false when property is missing; only explicit True enables restore.
-            RollbackOnFailure = string.Equals(Var(variablesList, "Squid.Action.Package.RollbackOnFailure"), "True", StringComparison.OrdinalIgnoreCase)
+            RollbackOnFailure = string.Equals(Var(variablesList, SpecialVariables.Action.PackageRollbackOnFailure), "True", StringComparison.OrdinalIgnoreCase)
         });
 
         var variables = variablesList;
@@ -154,16 +154,16 @@ public sealed class SshIntentRenderer : IIntentRenderer
         [
             // Four canonical rewrite enabled keys.
             SpecialVariables.Action.ConfigurationVariablesEnabled,
-            "Squid.Action.SubstituteInFiles.Enabled",
+            SpecialVariables.Action.SubstituteInFilesEnabled,
             SpecialVariables.Action.JsonConfigVariablesEnabled,
-            "Squid.Action.ConfigurationTransforms.Enabled",
+            SpecialVariables.Action.ConfigurationTransformsEnabled,
             // Non-canonical Structured key still emitted by older deployments.
             SpecialVariables.Action.StructuredConfigurationVariablesEnabled,
             // IIS-legacy aliases that may still be set on shared action property bags.
-            "Squid.Action.IISWebSite.ConfigurationVariables.Enabled",
-            "Squid.Action.IISWebSite.SubstituteInFiles.Enabled",
-            "Squid.Action.IISWebSite.StructuredConfigurationVariables.Enabled",
-            "Squid.Action.IISWebSite.ConfigurationTransforms.Enabled"
+            IISDeployProperties.ConfigurationVariablesEnabled,
+            IISDeployProperties.SubstituteInFilesEnabled,
+            IISDeployProperties.StructuredConfigurationVariablesEnabled,
+            IISDeployProperties.ConfigurationTransformsEnabled
         ];
 
         foreach (var flag in unsupported)
