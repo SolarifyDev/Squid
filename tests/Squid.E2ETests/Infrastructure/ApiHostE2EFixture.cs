@@ -92,7 +92,7 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
             .UseEnvironment(EnvironmentName)
             .ConfigureAppConfiguration(c => c.AddConfiguration(_configuration))
             .ConfigureContainer<ContainerBuilder>(RegisterTestOverrides)
-            .ConfigureWebHost(web => web.UseTestServer().ConfigureTestServices(RemoveHangfireJobServer))
+            .ConfigureWebHost(web => web.UseTestServer().ConfigureTestServices(ConfigureTestServices))
             .Build();
 
     private void RegisterTestOverrides(ContainerBuilder builder)
@@ -100,6 +100,9 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
         builder.RegisterInstance(LifetimeScope.Resolve<SelfCertSetting>()).AsSelf().SingleInstance();
         builder.RegisterType<NoOpBackgroundJobClient>().As<ISquidBackgroundJobClient>().InstancePerLifetimeScope();
     }
+
+    /// <summary>The host's services after the production registrations; a fixture that needs more (a test-only convention) adds it after calling this.</summary>
+    protected virtual void ConfigureTestServices(IServiceCollection services) => RemoveHangfireJobServer(services);
 
     private static void RemoveHangfireJobServer(IServiceCollection services)
     {
