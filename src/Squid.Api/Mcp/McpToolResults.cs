@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Api.Routing;
+using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Plans;
@@ -18,8 +19,8 @@ namespace Squid.Api.Mcp;
 /// <c>MaxResultChars</c> is cut there in the text and marked <c>truncated</c>. Failure: an <c>isError</c> result whose structured content is the
 /// REST error envelope (<see cref="SquidErrorResponses.From"/>) plus <c>nextStep</c>, so REST and MCP cannot tell an agent different things.
 /// A success without data (nothing has the id) answers as a 404, as the canonical route does. Enums are names (<see cref="McpJson"/>), except
-/// the envelope's <c>code</c>, which is the HTTP status number exactly as REST writes it. A plan preview also says how to apply it; a plan
-/// waiting for confirmation shows its summary in the text.
+/// the envelope's <c>code</c>, which is the HTTP status number exactly as REST writes it. A plan preview also says how to apply it, or, while it
+/// waits for secrets, how to preview it again once a person entered them; a plan waiting for confirmation shows its summary in the text.
 /// </summary>
 public static class McpToolResults
 {
@@ -34,6 +35,19 @@ public static class McpToolResults
     public const string CodeProperty = "code";
 
     public const string ApplyWithProperty = "applyWith";
+
+    /// <summary>
+    /// On a plan that waits for secrets: the arguments of <c>squid_preview_plan</c> with each <c>new</c> marker replaced by its slot, to send once a
+    /// person entered them.
+    /// </summary>
+    public const string PreviewAgainWithProperty = "previewAgainWith";
+
+    public const string WarningProperty = "warning";
+
+    /// <summary>
+    /// Why a secret link is only a path: the server does not know its own external address, and will not take a client's word for it.
+    /// </summary>
+    public const string ExternalUrlMissing = "ServerUrl:ExternalUrl is not set; an administrator should set it to Squid's address";
 
     public const string NotAppliedStatus = "NotApplied";
 
@@ -87,20 +101,34 @@ public static class McpToolResults
 
         if (result.IsError == true || EnvelopeData.Of(response) is not PlanDto plan) return result;
 
+        if (plan.SecretsNeeded.Count > 0) return WithWarning(WithNextStep(result, McpNextSteps.ForPlan(plan), PreviewAgainWithProperty, PreviewAgainArguments(plan, request)), plan);
+
         var applyWith = plan.Token == null ? null : ApplyArguments(plan, request);
 
-        return WithNextStep(result, McpNextSteps.ForPlan(plan), applyWith);
+        return WithNextStep(result, McpNextSteps.ForPlan(plan), ApplyWithProperty, applyWith);
     }
 
-    private static CallToolResult WithNextStep(CallToolResult result, string nextStep, JsonObject applyWith = null)
+    private static CallToolResult WithNextStep(CallToolResult result, string nextStep, string argumentsProperty = null, JsonObject arguments = null)
     {
         var structured = JsonNode.Parse(result.StructuredContent!.Value.GetRawText())!.AsObject();
 
         structured[NextStepProperty] = nextStep;
 
-        if (applyWith != null) structured[ApplyWithProperty] = applyWith;
+        if (arguments != null) structured[argumentsProperty] = arguments;
 
-        return new CallToolResult { Content = [.. result.Content, new TextContentBlock { Text = applyWith == null ? $"Next step: {nextStep}" : $"Next step: {nextStep}\n{ApplyWithProperty}: {applyWith.ToJsonString()}" }], StructuredContent = JsonSerializer.SerializeToElement(structured), IsError = false };
+        return new CallToolResult { Content = [.. result.Content, new TextContentBlock { Text = arguments == null ? $"Next step: {nextStep}" : $"Next step: {nextStep}\n{argumentsProperty}: {arguments.ToJsonString()}" }], StructuredContent = JsonSerializer.SerializeToElement(structured), IsError = false };
+    }
+
+    // A link that is only a path says so in the result, so the agent can tell the user why there is no full link.
+    private static CallToolResult WithWarning(CallToolResult result, PlanDto plan)
+    {
+        if (plan.SecretsNeeded.All(n => McpToolInvoker.IsWebLink(n.Url))) return result;
+
+        var structured = JsonNode.Parse(result.StructuredContent!.Value.GetRawText())!.AsObject();
+
+        structured[WarningProperty] = ExternalUrlMissing;
+
+        return new CallToolResult { Content = [.. result.Content, new TextContentBlock { Text = $"Warning: {ExternalUrlMissing}" }], StructuredContent = JsonSerializer.SerializeToElement(structured), IsError = false };
     }
 
     /// <summary>A plan the person did not confirm: not a failure, nothing ran and the token is unused.</summary>
@@ -111,6 +139,12 @@ public static class McpToolResults
 
         return new CallToolResult { Content = [new TextContentBlock { Text = $"Plan {exception.PlanId} was not applied ({exception.Reason}).\nNext step: {nextStep}" }], StructuredContent = JsonSerializer.SerializeToElement(structured), IsError = false };
     }
+
+    private static JsonObject PreviewAgainArguments(PlanDto plan, CreatePlanRequest request) => new()
+    {
+        ["operations"] = JsonSerializer.SerializeToNode(PlanSecrets.WithSlots(request.Operations ?? [], plan.SecretsNeeded.Select(n => (n.Path, n.SlotId))), OperationOptions),
+        [McpToolCatalog.SpaceIdArgument] = request.SpaceId
+    };
 
     private static JsonObject ApplyArguments(PlanDto plan, CreatePlanRequest request) => new()
     {

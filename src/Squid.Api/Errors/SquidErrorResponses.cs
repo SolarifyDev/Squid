@@ -20,6 +20,7 @@ using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Packages.Versioning.Exceptions;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Secrets.Exceptions;
 using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Services.TargetTags.Exceptions;
 using Squid.Message.Models.Plans;
@@ -165,6 +166,10 @@ public static class SquidErrorResponses
         PlanOperationRejectedException => HttpStatusCode.BadRequest,
         McpRequestStateInvalidException => HttpStatusCode.BadRequest,
         OperationChangesStateException => HttpStatusCode.BadRequest,
+        SecretSlotNotFoundException => HttpStatusCode.NotFound,
+        SecretSlotClosedException => HttpStatusCode.Conflict,
+        SecretSlotLimitReachedException => HttpStatusCode.Conflict,
+        SecretInPlainArgumentException => HttpStatusCode.BadRequest,
         _ => HttpStatusCode.InternalServerError
     };
 
@@ -207,6 +212,9 @@ public static class SquidErrorResponses
         PlanOperationRejectedException rejected => rejected.Issues?.FirstOrDefault()?.Code,
         McpRequestStateInvalidException => McpRequestStateInvalidException.ErrorKind,
         OperationChangesStateException => OperationChangesStateException.ErrorKind,
+        SecretSlotClosedException => SecretSlotClosedException.ErrorKind,
+        SecretSlotLimitReachedException => SecretSlotLimitReachedException.ErrorKind,
+        SecretInPlainArgumentException => SecretInPlainArgumentException.ErrorKind,
         _ => null
     };
 

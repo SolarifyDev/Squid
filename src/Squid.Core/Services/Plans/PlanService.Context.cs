@@ -21,6 +21,11 @@ public partial class PlanService
         public List<(ResourceKind Kind, int Id)> Named { get; } = [];
         public string StateFingerprint { get; set; }
         public List<StampedResource> Stamped { get; set; } = [];
+        public List<PlanSecretNeededDto> SecretsNeeded { get; } = [];
+        public DateTimeOffset? SecretsExpireAt { get; set; }
+
+        // Applying only: the secret values put into the operation running now, scrubbed from whatever its failure says.
+        public IReadOnlyCollection<string> SecretValues { get; set; } = [];
 
         // Applying only
         public PlanTokenPayload Token { get; set; }
@@ -39,8 +44,12 @@ public partial class PlanService
     private sealed class OperationContext
     {
         public PlanOperationDto Operation { get; init; }
+        public int Index { get; init; }
         public PlanOperationPreviewDto Preview { get; init; }
         public BoundOperation Bound { get; set; }
+
+        /// <summary>The secret markers in the operation (PlanService.Secrets.cs).</summary>
+        public IReadOnlyList<PlanSecretSite> Secrets { get; set; } = [];
 
         /// <summary>The dry-run step stopped the message right before its handler: every check of the pipeline passed.</summary>
         public bool Halted { get; set; }

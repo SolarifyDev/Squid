@@ -48,7 +48,7 @@ public partial class PlanService
     {
         if (currentUser.Id is not { } userId || _ctx.Previews.Any(p => p.Outcome == PlanOperationOutcome.Blocked)) return null;
 
-        var expiresAt = _ctx.Now + setting.TokenLifetime;
+        var expiresAt = TokenExpiry();
         var payload = BuildPayload(userId, risk, expiresAt);
 
         return new IssuedToken(tokens.Issue(payload), DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAt));

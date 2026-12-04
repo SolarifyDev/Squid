@@ -25,13 +25,19 @@ public partial class PlanService
     {
         try
         {
+            EnsureUnambiguous(op);
             EnsureReferencesPointBack(op, earlierRefs);
+            FindSecrets(op);
             Bind(op);
             EnsurePlannable(op);
+            EnsureSecretsInSecretFields(op);
+            EnsureNoWrittenOutSecrets(op);
             AssignSpace(op.Bound.Message);
             Describe(op);
 
+            await AskForSecretsAsync(op, ct).ConfigureAwait(false);
             await DryRunAsync(op, ct).ConfigureAwait(false);
+            DeferSecretFieldIssues(op);
             await ResolveTargetsAsync(op, ct).ConfigureAwait(false);
             await CheckPermissionsAsync(op, ct).ConfigureAwait(false);
             await DiffAsync(op, ct).ConfigureAwait(false);
@@ -56,7 +62,7 @@ public partial class PlanService
 
     private void Bind(OperationContext op)
     {
-        op.Bound = binder.Bind(op.Operation);
+        op.Bound = binder.Bind(PlanSecrets.WithPlaceholders(op.Operation));
 
         op.Preview.Message = op.Bound.Message.GetType().Name;
     }

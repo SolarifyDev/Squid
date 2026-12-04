@@ -50,6 +50,7 @@ public partial class PlanService
         await EnsureStateUnchangedAsync(ct).ConfigureAwait(false);
         await RecomputeRiskAsync(ct).ConfigureAwait(false);
         await EnsureConfirmedAsync(command, ct).ConfigureAwait(false);
+        await EnsureSecretsUsableAsync(ct).ConfigureAwait(false);
         await TakeTokenAsync(ct).ConfigureAwait(false);
 
         try
@@ -105,7 +106,7 @@ public partial class PlanService
     {
         try
         {
-            var bound = binder.Bind(operation);
+            var bound = binder.Bind(PlanSecrets.WithPlaceholders(operation));
 
             AssignSpace(bound.Message);
 
@@ -249,9 +250,11 @@ public partial class PlanService
     // A cancellation of this very call interrupts the plan; anything else an operation throws (a timeout of its own included) fails that operation.
     private async Task<PlanOperationResultDto> RunOperationAsync(int index, CancellationToken ct)
     {
+        _ctx.SecretValues = [];
+
         try
         {
-            var bound = BindResolved(index);
+            var bound = await BindResolvedAsync(index, ct).ConfigureAwait(false);
 
             await EnsureResolvedRiskConfirmedAsync(index, bound, ct).ConfigureAwait(false);
 
@@ -263,9 +266,9 @@ public partial class PlanService
         {
             DiscardUnsavedChanges();
 
-            Log.Warning("Operation {Index} ({OperationId}) of plan {PlanId} failed: {Reason}", index, _ctx.Operations[index].OperationId, _ctx.Token.Id, ex.Message);
+            Log.Warning("Operation {Index} ({OperationId}) of plan {PlanId} failed: {Reason}", index, _ctx.Operations[index].OperationId, _ctx.Token.Id, PlanSecrets.Scrub(ex.Message, _ctx.SecretValues));
 
-            return Result(index, PlanOperationStatus.Failed, errors: ErrorsOf(ex));
+            return Result(index, PlanOperationStatus.Failed, errors: ScrubbedErrors(ErrorsOf(ex)));
         }
     }
 
@@ -282,10 +285,17 @@ public partial class PlanService
             throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, $"Once its references resolved, this operation touches protected environment {reasons[0].EnvironmentName}; preview the plan again and have a person confirm it");
     }
 
-    private BoundOperation BindResolved(int index)
+    // The secrets go in last, into this operation's own copy, so nothing kept for the plan (results, the event) ever holds one.
+    private async Task<BoundOperation> BindResolvedAsync(int index, CancellationToken ct)
     {
         var resolved = PlanReferences.Resolve(_ctx.Operations[index], _ctx.Previewed[index].Message.GetType(), _ctx.Results);
-        var bound = binder.Bind(resolved);
+        var (withSecrets, values) = await WithSecretValuesAsync(resolved, index, ct).ConfigureAwait(false);
+
+        _ctx.SecretValues = values;
+
+        var bound = binder.Bind(withSecrets);
+
+        EnsureSecretsHidden(bound.Message, values);
 
         AssignSpace(bound.Message);
 
@@ -369,6 +379,7 @@ public partial class PlanService
     private async Task RecordOutcomeAsync(ApplyPlanCommand command)
     {
         await TryRecordEventAsync(command).ConfigureAwait(false);
+        await TryReleaseSecretsAsync().ConfigureAwait(false);
         await TryFinishAsync().ConfigureAwait(false);
     }
 

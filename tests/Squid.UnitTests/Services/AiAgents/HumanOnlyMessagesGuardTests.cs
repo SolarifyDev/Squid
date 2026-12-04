@@ -23,6 +23,7 @@ public class HumanOnlyMessagesGuardTests
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
         "RotateBootstrapApiKeyCommand",
+        "SaveSecretSlotValueCommand",
         "SubmitInterruptionCommand",
         "TakeResponsibilityCommand",
         "UpdateEnvironmentProtectionCommand",

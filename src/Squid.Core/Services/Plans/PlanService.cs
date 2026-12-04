@@ -20,7 +20,7 @@ namespace Squid.Core.Services.Plans;
 /// A plan without blockers gets a token binding the caller, the request and the current state. Applying checks that token and runs the same
 /// operations for real, each as a submitted call of its own (PlanService.Apply.cs).
 /// </summary>
-public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting, IEnumerable<IOperationPreviewer> previewers, IProtectedEnvironmentReasons protectedEnvironments, IAppliedPlans appliedPlans, IRepository repository, IUnitOfWork unitOfWork, IEventService events) : IPlanService
+public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting, IEnumerable<IOperationPreviewer> previewers, IProtectedEnvironmentReasons protectedEnvironments, IAppliedPlans appliedPlans, IRepository repository, IUnitOfWork unitOfWork, IEventService events, IPlanSecretResolver secrets) : IPlanService
 {
     public async Task<PlanDto> PreviewAsync(CreatePlanRequest request, CancellationToken ct)
     {
@@ -40,7 +40,7 @@ public partial class PlanService(IOperationBinder binder, IMediator mediator, ID
 
         foreach (var operation in _ctx.Operations)
         {
-            var op = new OperationContext { Operation = operation, Preview = new PlanOperationPreviewDto { Ref = operation.Ref, OperationId = operation.OperationId } };
+            var op = new OperationContext { Operation = operation, Index = _ctx.Previews.Count, Preview = new PlanOperationPreviewDto { Ref = operation.Ref, OperationId = operation.OperationId } };
 
             _ctx.Previews.Add(op.Preview);
 
@@ -55,6 +55,6 @@ public partial class PlanService(IOperationBinder binder, IMediator mediator, ID
         var risk = PlanRisk();
         var token = IssueToken(risk);
 
-        return new PlanDto { Token = token?.Text, ExpiresAt = token?.ExpiresAt, Risk = risk, RequiresConfirmation = RequiresConfirmation(risk), StateFingerprint = _ctx.StateFingerprint, Operations = _ctx.Previews };
+        return new PlanDto { Token = token?.Text, ExpiresAt = token?.ExpiresAt, Risk = risk, RequiresConfirmation = RequiresConfirmation(risk), StateFingerprint = _ctx.StateFingerprint, Operations = _ctx.Previews, SecretsNeeded = _ctx.SecretsNeeded };
     }
 }
