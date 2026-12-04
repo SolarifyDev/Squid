@@ -150,6 +150,45 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
         Data(await CallAsync(client, McpTools.GetTaskLog, new { taskId }))["items"].ShouldNotBeNull();
     }
 
+    // The step-type catalog is server-level: an agent reads it in a ReadOnly space, enums as names, defaults left out, Reserved types hidden.
+    [Fact]
+    public async Task TheStepTypeTools_ListAndDescribeTypes_InAReadOnlySpace()
+    {
+        await SetPolicyAsync(2);
+
+        try
+        {
+            await using var client = await ConnectAsync(ApiKeyHeaders(_agentKey));
+
+            var kubernetes = Data(await CallAsync(client, McpTools.ListStepTypes, new { category = "Kubernetes", targetKind = "KubernetesAgent" })).AsArray();
+            var script = Data(await CallAsync(client, McpTools.DescribeStepType, new { type = "Squid.Script" }));
+            var reserved = Error(await CallAsync(client, McpTools.DescribeStepType, new { type = "Squid.HttpRequest" }, expectError: true));
+
+            kubernetes.Count.ShouldBe(8);
+            kubernetes.ShouldAllBe(t => t!["category"]!.GetValue<string>() == "Kubernetes");
+            kubernetes[0]!.AsObject().ContainsKey("properties").ShouldBeFalse("a list line has no properties");
+            script["properties"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");
+            script["properties"]![1]!.AsObject().ContainsKey("required").ShouldBeFalse("a default is not written");
+            script["example"].ShouldNotBeNull();
+            reserved["code"]!.GetValue<int>().ShouldBe(404);
+        }
+        finally
+        {
+            await SetPolicyAsync(1);
+        }
+    }
+
+    [Fact]
+    public async Task DescribingTheCreateStepOperation_PointsAtTheStepTypeTools()
+    {
+        await using var client = await ConnectAsync(ApiKeyHeaders(_agentKey));
+
+        var see = Data(await CallAsync(client, McpTools.DescribeOperation, new { operationId = "DeploymentStep_CreateDeploymentStep" }))["see"]!.GetValue<string>();
+
+        see.ShouldContain(McpTools.ListStepTypes);
+        see.ShouldContain(McpTools.DescribeStepType);
+    }
+
     // ── Refusals ────────────────────────────────────────────────────────────
 
     [Fact]
