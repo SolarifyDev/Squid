@@ -10,6 +10,7 @@ using Squid.Core.Services.DeploymentExecution.Kubernetes.Rendering;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Rendering;
 using Squid.Core.Services.DeploymentExecution.Rendering.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Runtime;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.Files;
 using Squid.Core.Services.DeploymentExecution.Transport;
@@ -240,8 +241,9 @@ public class KubernetesApiIntentRendererTests
 
         await _renderer.RenderAsync(intent, NewContext(), CancellationToken.None);
 
+        // The intent asks for the runtime helpers (InjectRuntimeBundle), so the builder gets them in front of the script body.
         _builderMock.Verify(b => b.WrapWithContext(
-            "echo from-intent",
+            RuntimeHelperPreamble.Prepend("echo from-intent", ScriptSyntax.Bash),
             It.IsAny<ScriptContext>(),
             It.IsAny<string>()), Times.Once);
     }
@@ -267,7 +269,7 @@ public class KubernetesApiIntentRendererTests
 
         rendered.ScriptBody.ShouldBe("wrapped-pwsh-body");
         _builderMock.Verify(b => b.WrapWithContext(
-            "Write-Host hi",
+            RuntimeHelperPreamble.Prepend("Write-Host hi", ScriptSyntax.PowerShell),
             It.IsAny<ScriptContext>(),
             It.IsAny<string>()), Times.Once);
     }

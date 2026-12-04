@@ -196,11 +196,11 @@ add_step() {
           actions:[{name:$n,actionType:$t,isRequired:true,properties:($p | to_entries | map({propertyName:.key,propertyValue:.value}))}]}}')"
 }
 
-# The service message is written out in full: the set_squidvariable helper is injected by the SSH transport only, not on Kubernetes targets.
+# set_squidvariable is one of the runtime helpers the renderer puts in front of every Run Script step.
 PROBE_SCRIPT="echo \"RUNNER=\$(id -un)\"
 echo \"HOME=\$HOME\"
 kubectl get ns
-echo \"##squid[setVariable name='Greeting' value='$OUTPUT_VALUE' sensitive='False']\""
+set_squidvariable Greeting '$OUTPUT_VALUE'"
 
 CONFIGMAP_YAML="apiVersion: v1
 kind: ConfigMap
