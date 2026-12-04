@@ -220,7 +220,7 @@ public class TentacleRegistrationClientReliabilityTests : TimedTestBase
             _cts.Cancel();
             try
             {
-                _listener.Stop();
+                _listener.Close();
             }
             catch
             {
@@ -237,7 +237,6 @@ public class TentacleRegistrationClientReliabilityTests : TimedTestBase
             }
             finally
             {
-                _listener.Close();
                 _cts.Dispose();
             }
         }
