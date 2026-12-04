@@ -1,6 +1,6 @@
 # ==========================================================================
 # Squid Runtime Helper Functions (bash)
-# Injected by the SSH transport before every user script. DO NOT EDIT —
+# Injected before every Run Script step on SSH and Kubernetes targets. DO NOT EDIT —
 # changes made inside the remote work directory are lost on next run.
 # ==========================================================================
 
