@@ -4,10 +4,12 @@ using System.IO;
 using k8s.Models;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Kubernetes;
 using Squid.Tentacle.ScriptExecution;
 using Squid.Tentacle.Tests.Health;
+using Squid.Tentacle.Tests.ScriptExecution;
 
 namespace Squid.Tentacle.Tests.Kubernetes;
 
@@ -31,8 +33,10 @@ public class KubernetesPodMonitorIntegrationTests : IDisposable
             .Returns(new V1PodList { Items = new List<V1Pod>() });
     }
 
-    [Fact]
-    public void FailPendingPods_FullLifecycle_MutexReleasedAndPendingLaunched()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailPendingPods_RetriesUntilExitAndFinalizerRemoval_ThenReleasesMutex(bool restartAgent)
     {
         var kubernetesSettings = new KubernetesSettings
         {
@@ -82,7 +86,7 @@ public class KubernetesPodMonitorIntegrationTests : IDisposable
                         Metadata = new V1ObjectMeta
                         {
                             Name = podName1,
-                            Uid = "stuck-original",
+                            Uid = "uid-" + podName1,
                             CreationTimestamp = DateTime.UtcNow.AddMinutes(-10),
                             Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId1 }
                         },
@@ -91,10 +95,54 @@ public class KubernetesPodMonitorIntegrationTests : IDisposable
                 }
             });
 
-        _ops.Setup(o => o.ReadPodStatus(podName1, "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Pending" } });
+        var exited = false;
+        var finalizerRemoved = false;
+        var allowFinalizerRemoval = false;
+        var uid = "uid-" + podName1;
+        _ops.Setup(o => o.ReadPodStatus(podName1, "test-ns")).Returns(() =>
+        {
+            var pod = _ops.ReadScriptPod(podName1, "Pending", exited);
+            pod.Spec.NodeName = "assigned-node";
+            if (pod.Metadata.DeletionTimestamp != null && !exited) pod.Status.Phase = "Running";
+            if (finalizerRemoved) pod.Metadata.Finalizers = [];
+            return pod;
+        });
+        _ops.Setup(o => o.RemovePodFinalizer(podName1, "test-ns", uid, KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Returns(() =>
+            {
+                service.MutexLocks.ContainsKey(ticketId1).ShouldBeTrue("finalizer removal precedes mutex release");
+                service.ActiveScripts.ContainsKey(ticketId1).ShouldBeTrue();
+                if (!allowFinalizerRemoval) throw new IOException("Injected API failure removing finalizer");
+                return finalizerRemoved = true;
+            });
 
-        // Step 4: Run FailPendingPods
+        // Deletion is accepted, and the Pod begins running before the kubelet stops it.
+        monitor.FailPendingPods();
+        service.GetStatus(new ScriptStatusRequest(ticket1, 0)).State.ShouldBe(ProcessState.Pending);
+        service.CompleteScript(new CompleteScriptCommand(ticket1, 0)).State.ShouldBe(ProcessState.Pending);
+        service.CompleteScript(new CompleteScriptCommandV2(ticket1, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.NotYetComplete);
+        service.MutexLocks.ContainsKey(ticketId1).ShouldBeTrue();
+        service.PendingScripts.ContainsKey(ticket2.TaskId).ShouldBeTrue();
+        _ops.Verify(o => o.RemovePodFinalizer(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+
+        // Once claimed, the timeout is retried even if the Pod no longer appears Pending in List.
+        _ops.Setup(o => o.ListPods("test-ns", It.Is<string>(s => s.Contains("managed-by"))))
+            .Returns(new V1PodList { Items = [] });
+        if (restartAgent)
+        {
+            service = new ScriptPodService(tentacleSettings, kubernetesSettings, podManager);
+            monitor = new KubernetesPodMonitor(podManager, service, tentacleSettings, kubernetesSettings);
+            new ScriptRecoveryService().RecoverScripts(_tempWorkspace, service, podManager, service.IsolationMutex).ShouldBe(1);
+            service.StartScript(command2).State.ShouldBe(ProcessState.Pending);
+        }
+
+        exited = true;
+        monitor.FailPendingPods();
+        service.GetStatus(new ScriptStatusRequestV2(ticket1, 0)).State.ShouldBe(ScriptStateV2.Pending);
+        service.MutexLocks.ContainsKey(ticketId1).ShouldBeTrue();
+        service.PendingScripts.ContainsKey(ticket2.TaskId).ShouldBeTrue();
+
+        allowFinalizerRemoval = true;
         monitor.FailPendingPods();
 
         // Step 5: Verify ticket1 was failed
@@ -109,7 +157,8 @@ public class KubernetesPodMonitorIntegrationTests : IDisposable
         service.ActiveScripts.ContainsKey(ticket2.TaskId).ShouldBeTrue();
 
         // Step 7: Pod was deleted
-        _ops.Verify(o => o.DeletePod(podName1, "test-ns", It.IsAny<int?>(), "stuck-original"), Times.Once);
+        _ops.Verify(o => o.DeletePod(podName1, "test-ns", 30, uid), Times.Once);
+        _ops.Verify(o => o.RemovePodFinalizer(podName1, "test-ns", uid, KubernetesPodManager.ScriptStopEvidenceFinalizer), Times.Exactly(2));
 
         // Step 8: New pod was created for ticket2
         _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns"), Times.Exactly(2));

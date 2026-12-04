@@ -89,6 +89,18 @@ public sealed class ScriptTombstoneStore
 
     public void RecordLaunchIntent(string ticketId) => WriteMarker(ticketId, ".active");
 
+    internal PendingPodTimeout? ReadPendingPodTimeout(string ticketId)
+        => HasMarker(ticketId, ".pod-timeout")
+            ? JsonSerializer.Deserialize<PendingPodTimeout>(File.ReadAllText(Path.Combine(_directory, ticketId + ".pod-timeout")), JsonOptions)
+                ?? throw new IOException("Missing pending pod timeout.")
+            : null;
+
+    internal void RecordPendingPodTimeout(string ticketId, PendingPodTimeout timeout)
+        => AtomicFileWriter.WriteAllText(Path.Combine(_directory, ticketId + ".pod-timeout"), JsonSerializer.Serialize(timeout, JsonOptions));
+
+    internal void ClearPendingPodTimeout(string ticketId)
+        => File.Delete(Path.Combine(_directory, ticketId + ".pod-timeout"));
+
     internal void RecordLocalProcessGroupExit(string ticketId) => WriteMarker(ticketId, ".local-exited");
 
     internal bool HasLocalProcessGroupExit(string ticketId) => HasMarker(ticketId, ".local-exited");

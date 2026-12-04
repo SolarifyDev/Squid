@@ -538,9 +538,41 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     /// <summary>Test-only: runs after a terminal result is published and before the ticket leaves its previous set.</summary>
     internal Action? BetweenPublishAndForgetHookForTests { get; set; }
 
-    /// <summary>Publishes the terminal result of a pod the monitor gave up on (stuck in Pending), then stops tracking it. False when the ticket was finished by someone else first.</summary>
-    internal bool TryFailTracked(string ticketId, ScriptPodContext ctx, int exitCode, List<ProcessOutput> logs)
-        => PublishTerminalThenForget(_scripts, ticketId, ctx, BuildTerminalResponse(ticketId, exitCode, logs));
+    internal void TryTimeOutPendingPod(ScriptPodContext ctx, V1Pod observed, TimeSpan age)
+    {
+        if (ctx.PendingTimeout != null) return;
+        var current = _podManager.RecheckPendingPod(observed, ctx.TicketId);
+        if (current == null) return;
+
+        var diagnostic = KubernetesPodManager.GetPodStartupDiagnostics(current);
+        var message = $"Script pod {ctx.PodName} stuck in Pending for {age.TotalMinutes:F0} minutes — "
+            + (diagnostic?.Message ?? "Likely cause: insufficient cluster resources, image pull failure, or unschedulable node.");
+        var exitCode = diagnostic is { IsPermanent: true } ? ScriptExitCodes.PodStartupFailed : ScriptExitCodes.Timeout;
+        var timeout = new PendingPodTimeout(current.Metadata.Uid, exitCode, message);
+
+        lock (_ticketLocks.For(ctx.TicketId))
+        {
+            if (!_scripts.TryGetValue(ctx.TicketId, out var tracked) || tracked != ctx || ctx.PendingTimeout != null
+                || _startsInFlight.ContainsKey(ctx.TicketId) || _podStopsInProgress.ContainsKey(ctx.TicketId)
+                || _podStopsRequested.ContainsKey(ctx.TicketId)) return;
+
+            _ticketLedger.RecordPendingPodTimeout(ctx.TicketId, timeout);
+            _podStopsRequested[ctx.TicketId] = 0;
+            ctx.PendingTimeout = timeout;
+        }
+
+        Log.Warning("{Message} (ticket {TicketId}); waiting for verified stop", message, ctx.TicketId);
+        CancelPodScript(new ScriptTicket(ctx.TicketId), 0);
+    }
+
+    internal void RetryPendingPodTimeouts()
+    {
+        foreach (var (ticketId, ctx) in _scripts)
+            if (ctx.PendingTimeout != null)
+                CancelPodScript(new ScriptTicket(ticketId), 0);
+    }
+
+    internal PendingPodTimeout? ReadPendingPodTimeout(string ticketId) => _ticketLedger.ReadPendingPodTimeout(ticketId);
 
     private static ScriptStatusResponse BuildTerminalResponse(string ticketId, int exitCode, List<ProcessOutput> logs)
         => new(new ScriptTicket(ticketId), ProcessState.Complete, exitCode, logs, 0);
@@ -763,16 +795,16 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             if (TryHandCancelToLauncher(ticketId))
                 return PendingPodStop(ticket, lastLogSequence);
 
+            _scripts.TryGetValue(ticketId, out pod);
             var knownStop = _ticketLedger.HasKnownTicketStop(ticketId);
             var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticketId);
-            if (knownStop || fenceEpoch != null)
+            if (pod?.PendingTimeout == null && (knownStop || fenceEpoch != null))
                 return ConfirmedPodStop(ticket, lastLogSequence, knownStop, fenceEpoch);
             legacyFence = _ticketLedger.IsStartFenced(ticketId);
 
             if (!_podStopsInProgress.TryAdd(ticketId, 0))
                 return PendingPodStop(ticket, lastLogSequence);
 
-            _scripts.TryGetValue(ticketId, out pod);
             queued = _pendingScripts.ContainsKey(ticketId);
             if (pod != null) _podStopsRequested[ticketId] = 0;
         }
@@ -786,23 +818,32 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             var mayHaveLaunched = legacyFence || _ticketLedger.HasLaunchIntent(ticketId)
                 || Tombstones.TryRead(ticketId) != null || _terminalResults.ContainsKey(ticketId)
                 || _stateStoreFactory.Create(Path.Combine(_tentacleSettings.WorkspacePath, ticketId)).Exists();
+            var timeout = pod?.PendingTimeout;
+            var gracePeriod = timeout == null ? _kubernetesSettings.ScriptPodGracePeriodSeconds
+                : _kubernetesSettings.OrphanPodGracePeriodSeconds;
             var knownPod = false;
             if ((!queued || mayHaveLaunched) && !_podManager.TryStopScriptPod(ticketId, pod?.PodName,
-                    mayHaveLaunched, _kubernetesSettings.ScriptPodGracePeriodSeconds, _ticketLedger, out knownPod))
+                    mayHaveLaunched, gracePeriod, _ticketLedger, out knownPod, timeout?.PodUid))
                 return PendingPodStop(ticket, lastLogSequence);
 
             var knownTicket = queued || knownPod;
             if (pod != null) StopLogStream(pod);
             var stopped = pod == null
                 ? ConfirmedPodStop(ticket, lastLogSequence, knownTicket, knownTicket ? null : ScriptTombstoneStore.StopFenceEpoch)
-                : new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled,
+                : new ScriptStatusResponse(ticket, ProcessState.Complete, timeout?.ExitCode ?? ScriptExitCodes.Canceled,
                     DrainLogs(pod), pod.LogSequence) { StopConfirmed = true, KnownTicketStopConfirmed = knownTicket };
+            if (timeout != null)
+            {
+                stopped.Logs.Insert(0, new ProcessOutput(ProcessOutputSource.StdErr, timeout.Message));
+                PersistCompleteState(ticketId, pod!.WorkDir, timeout.ExitCode, stopped.NextLogSequence);
+            }
             lock (_ticketLocks.For(ticketId))
             {
                 if (knownTicket) _ticketLedger.FenceStart(ticketId, knownTicket: true);
                 else _ticketLedger.ConfirmStartFence(ticketId);
                 _ticketLedger.ClearLaunchIntent(ticketId);
                 _ticketLedger.ClearPodStopObservations(ticketId);
+                if (timeout != null) _ticketLedger.ClearPendingPodTimeout(ticketId);
                 if (_terminalResults.TryGetValue(ticketId, out var terminal) && !_lostResults.ContainsKey(ticketId))
                 {
                     var previous = terminal.Response;
@@ -825,7 +866,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             if (processQueue) ReleaseMutexAndProcessPending(ticketId);
             else ReleaseLaunchMutex(ticketId);
 
-            TentacleMetrics.ScriptCanceled();
+            if (timeout == null) TentacleMetrics.ScriptCanceled();
+            else TentacleMetrics.ScriptFailed();
             EvictStaleTerminalResults(TimeSpan.FromHours(1));
             return stopped;
         }
@@ -858,6 +900,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
     public void RestoreActiveScript(ScriptPodContext ctx, IDisposable? mutexHandle)
     {
+        if (ctx.PendingTimeout != null) _podStopsRequested[ctx.TicketId] = 0;
         _scripts[ctx.TicketId] = ctx;
 
         if (mutexHandle != null)

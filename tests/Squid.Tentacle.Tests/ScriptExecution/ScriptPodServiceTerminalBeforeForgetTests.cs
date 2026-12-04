@@ -69,14 +69,14 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         monitor.FailPendingPods();
 
         seen.Count.ShouldBe(2, "the pod delete and the publish-then-forget step must both have been observed");
-        seen.ShouldAllBe(s => s.State == ScriptStateV2.Running || s.State == ScriptStateV2.Completed, "a status read mid-transition must not see the ticket as lost or unknown");
+        seen[0].State.ShouldBe(ScriptStateV2.Pending, "a delete request has not yet established the pod stopped");
         seen[1].State.ShouldBe(ScriptStateV2.Completed);
         seen[1].ExitCode.ShouldBe(ScriptExitCodes.Timeout);
         ReadV2(service, command).ExitCode.ShouldBe(ScriptExitCodes.Timeout);
     }
 
     [Fact]
-    public void FailPendingPods_TicketFinishedByAnotherCallerMeanwhile_PublishesNothing_AndKeepsTheMutex()
+    public void FailPendingPods_TicketTakenByCompleteBeforeTimeoutClaim_PublishesNothing()
     {
         var service = NewService();
         var command = NewCommand();
@@ -84,12 +84,19 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         var monitor = NewMonitor(service);
         SetupStuckPendingPod(command);
 
-        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => service.ActiveScripts.TryRemove(command.ScriptTicket.TaskId, out _));
+        var podName = PodOf(command);
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Returns(() =>
+        {
+            var pending = _ops.ReadScriptPod(podName, "Pending");
+            _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Returns(() => _ops.ReadScriptPod(podName, "Succeeded"));
+            service.CompleteScript(new CompleteScriptCommand(command.ScriptTicket, 0)).ExitCode.ShouldNotBe(ScriptExitCodes.Timeout);
+            return pending;
+        });
 
         monitor.FailPendingPods();
 
         service.GetStatus(new ScriptStatusRequest(command.ScriptTicket, 0)).ExitCode.ShouldBe(ScriptExitCodes.UnknownResult, "the monitor lost the race: it must not publish a result for a ticket someone else finished");
-        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue("the mutex belongs to whoever finishes the ticket, not to the monitor that lost the race");
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeFalse("Complete owns the mutex release");
     }
 
     // ── (b) V2 Cancel of a live pod and of a queued script ──────────────────
@@ -251,6 +258,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
 
     private void SetupStuckPendingPod(StartScriptCommandV2 command)
     {
+        _ops.SetupPendingUntilDeleted(PodOf(command), "test-ns");
         var pod = new V1Pod
         {
             Metadata = new V1ObjectMeta { Name = PodOf(command), Uid = "uid-" + PodOf(command), CreationTimestamp = DateTime.UtcNow.AddMinutes(-10), Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = command.ScriptTicket.TaskId } },

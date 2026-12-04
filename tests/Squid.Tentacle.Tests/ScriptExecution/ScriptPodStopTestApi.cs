@@ -14,6 +14,19 @@ internal static class ScriptPodStopTestApi
         => ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
             .Returns((string name, string _) => ops.ReadScriptPod(name, phase, acknowledgeTermination?.Invoke() ?? true));
 
+    internal static void SetupPendingUntilDeleted(this Mock<IKubernetesPodOperations> ops, string podName, string ns)
+    {
+        var finalizerRemoved = false;
+        ops.Setup(o => o.RemovePodFinalizer(podName, ns, "uid-" + podName, KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Returns(() => finalizerRemoved = true);
+        ops.Setup(o => o.ReadPodStatus(podName, ns)).Returns(() =>
+        {
+            var pod = ops.ReadScriptPod(podName, "Pending");
+            if (finalizerRemoved) pod.Metadata.Finalizers = [];
+            return pod;
+        });
+    }
+
     internal static V1Pod ReadScriptPod(this Mock<IKubernetesPodOperations> ops, string name, string phase,
         bool acknowledgeTermination = true)
     {

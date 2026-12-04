@@ -1,5 +1,3 @@
-using Squid.Message.Constants;
-using Squid.Message.Contracts.Tentacle;
 using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Health;
 using Squid.Tentacle.ScriptExecution;
@@ -125,6 +123,7 @@ public class KubernetesPodMonitor
 
     internal void FailPendingPods()
     {
+        _scriptPodService.RetryPendingPodTimeouts();
         var pods = _podManager.ListManagedPods();
         var activeTickets = _scriptPodService.ActiveScripts;
 
@@ -143,36 +142,9 @@ public class KubernetesPodMonitor
 
             if (ticketId == null) continue;
 
-            var podName = pod.Metadata.Name;
+            if (!activeTickets.TryGetValue(ticketId, out var ctx) || ctx.PodName != pod.Metadata.Name) continue;
 
-            // Re-check phase — pod may have transitioned since list snapshot
-            var currentPhase = _podManager.GetPodPhase(podName);
-            if (currentPhase != "Pending")
-            {
-                Log.Debug("Pod {PodName} transitioned to {Phase} since list, skipping", podName, currentPhase);
-                continue;
-            }
-
-            if (!activeTickets.TryGetValue(ticketId, out var ctx)) continue;
-
-            Log.Warning("Pod {PodName} stuck in Pending for {AgeMinutes:F0}m, marking as failed (ticket {TicketId})",
-                podName, age.TotalMinutes, ticketId);
-
-            _podManager.DeleteObservedPod(pod, _orphanGracePeriod);
-
-            var startupDiag = _podManager.GetPodStartupDiagnostics(podName);
-            var errorMessage = startupDiag != null
-                ? $"Script pod {podName} stuck in Pending for {age.TotalMinutes:F0} minutes — {startupDiag.Message}"
-                : $"Script pod {podName} stuck in Pending state for {age.TotalMinutes:F0} minutes. Likely cause: insufficient cluster resources, image pull failure, or unschedulable node.";
-            var exitCode = startupDiag is { IsPermanent: true } ? ScriptExitCodes.PodStartupFailed : ScriptExitCodes.Timeout;
-
-            var errorLog = new ProcessOutput(ProcessOutputSource.StdErr, errorMessage);
-
-            // The terminal result is published BEFORE the ticket stops being tracked (and the arbiter: false = someone finished it first),
-            // so a status read in between never sees it as neither running nor finished.
-            if (!_scriptPodService.TryFailTracked(ticketId, ctx, exitCode, new List<ProcessOutput> { errorLog })) continue;
-
-            _scriptPodService.ReleaseMutexForTicket(ticketId);
+            _scriptPodService.TryTimeOutPendingPod(ctx, pod, age);
         }
     }
 

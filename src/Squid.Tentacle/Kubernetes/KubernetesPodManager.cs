@@ -262,7 +262,7 @@ public partial class KubernetesPodManager
     }
 
     internal bool TryStopScriptPod(string ticketId, string? podName, bool mayHaveLaunched, int gracePeriodSeconds,
-        ScriptTombstoneStore ledger, out bool knownTicket)
+        ScriptTombstoneStore ledger, out bool knownTicket, string? expectedPodUid = null)
     {
         var ns = ResolveNamespace(null);
         knownTicket = false;
@@ -276,6 +276,8 @@ public partial class KubernetesPodManager
             var pods = pod != null ? new[] { pod } : _ops.ListPods(ns, $"squid.io/ticket-id={ticketId}")?.Items;
             if (pods == null) return false;
             if (pods.Any(candidate => !IsScriptPodFor(candidate, ticketId))) return false;
+            if (expectedPodUid != null && pods.Any(candidate => candidate.Metadata.Uid != expectedPodUid))
+                return false;
 
             foreach (var candidate in pods)
             {
@@ -285,6 +287,8 @@ public partial class KubernetesPodManager
                 if (!ObservePod(ticketId, candidate, ledger)) return false;
             }
             var observations = ledger.ReadPodStopObservations(ticketId);
+            if (expectedPodUid != null && !observations.Any(observation => observation.Uid == expectedPodUid))
+                return false;
 
             knownTicket = observations.Length > 0 || pods.Count > 0;
             if (!knownTicket) return !mayHaveLaunched && podName == null;
@@ -298,7 +302,12 @@ public partial class KubernetesPodManager
                 stopped &= ledger.HasPodExit(ticketId, missing.Uid)
                     || ConfirmPodStopFromWatchAsync(ticketId, ns, missing, ledger).GetAwaiter().GetResult();
 
-            return stopped;
+            if (!stopped || expectedPodUid == null) return stopped;
+
+            // A 404 here is safe only after the original UID was independently proven stopped.
+            var remaining = ReadPodForStop(podName!, ns);
+            return remaining == null || (remaining.Metadata.Uid == expectedPodUid
+                && remaining.Metadata.Finalizers?.Contains(ScriptStopEvidenceFinalizer) != true);
         }
         catch (Exception ex)
         {
@@ -315,6 +324,23 @@ public partial class KubernetesPodManager
         }
         catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
+            return null;
+        }
+    }
+
+    internal V1Pod? RecheckPendingPod(V1Pod observed, string ticketId)
+    {
+        if (string.IsNullOrEmpty(observed.Metadata.Uid)) return null;
+
+        try
+        {
+            var current = ReadPodForStop(observed.Metadata.Name, ResolveNamespace(observed.Metadata.NamespaceProperty));
+            return IsScriptPodFor(current, ticketId) && current!.Metadata.Uid == observed.Metadata.Uid
+                && current.Status?.Phase == "Pending" ? current : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not recheck pending pod {PodName} of ticket {TicketId}", observed.Metadata.Name, ticketId);
             return null;
         }
     }
@@ -373,6 +399,9 @@ public partial class KubernetesPodManager
     private static bool HasStopped(V1Pod pod)
         => pod.Status?.Phase == "Succeeded"
             || (pod.Status?.Phase == "Failed" && string.IsNullOrEmpty(pod.Spec?.NodeName))
+            // The scheduler cannot bind a still-unassigned Pod once deletion starts.
+            || (pod.Status?.Phase == "Pending" && pod.Metadata?.DeletionTimestamp != null
+                && pod.Spec is { NodeName: null or "" })
             || (pod.Spec?.RestartPolicy == "Never" && pod.Status?.ContainerStatuses?.Any(
                 container => container.Name == "script" && container.State?.Terminated is { Reason: not "ContainerStatusUnknown" }) == true);
 
@@ -475,15 +504,7 @@ public partial class KubernetesPodManager
             else
                 pod = _ops.ReadPodStatus(podName, ns);
 
-            if (pod?.Status == null) return null;
-
-            var initDiag = CheckInitContainerWaiting(pod);
-            if (initDiag != null) return initDiag;
-
-            var scriptDiag = CheckScriptContainerWaiting(pod);
-            if (scriptDiag != null) return scriptDiag;
-
-            return CheckUnschedulable(pod);
+            return GetPodStartupDiagnostics(pod);
         }
         catch (Exception ex)
         {
@@ -491,6 +512,10 @@ public partial class KubernetesPodManager
             return null;
         }
     }
+
+    internal static PodStartupDiagnostic? GetPodStartupDiagnostics(V1Pod? pod)
+        => pod?.Status == null ? null : CheckInitContainerWaiting(pod)
+            ?? CheckScriptContainerWaiting(pod) ?? CheckUnschedulable(pod);
 
     private static bool IsNormalWaitingReason(string reason)
     {

@@ -2,6 +2,7 @@ using k8s;
 using k8s.Models;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
+using Squid.Message.Constants;
 using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Kubernetes;
 using Squid.Tentacle.ScriptExecution;
@@ -13,6 +14,85 @@ public sealed class KubernetesPodStopConfirmationTests
 {
     internal const string KubeconfigVariable = "SQUID_POD_STOP_E2E_KUBECONFIG";
     private const string Namespace = "default";
+
+    [LiveKubernetesFact]
+    public async Task PendingTimeout_UnscheduledPodWithoutContainerStatus_ReleasesItsFinalizer()
+    {
+        using var client = new k8s.Kubernetes(KubernetesClientConfiguration.BuildConfigFromConfigFile(
+            Environment.GetEnvironmentVariable(KubeconfigVariable)));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        var podName = $"squid-pending-proof-{ticket.TaskId[..12]}";
+        var workspace = Directory.CreateTempSubdirectory("squid-pending-proof-");
+        var operations = new KubernetesPodOperations(client);
+        var settings = new KubernetesSettings
+        {
+            TentacleNamespace = Namespace, PendingPodTimeoutMinutes = 0, ReleaseName = podName
+        };
+        var tentacleSettings = new TentacleSettings { WorkspacePath = workspace.FullName };
+        var manager = new KubernetesPodManager(operations, settings);
+        var service = new ScriptPodService(tentacleSettings, settings, manager);
+        var monitor = new KubernetesPodMonitor(manager, service, tentacleSettings, settings);
+
+        try
+        {
+            var pending = await client.CoreV1.CreateNamespacedPodAsync(new V1Pod
+            {
+                Metadata = new V1ObjectMeta
+                {
+                    Name = podName,
+                    Labels = new Dictionary<string, string>
+                    {
+                        ["squid.io/ticket-id"] = ticket.TaskId,
+                        ["app.kubernetes.io/managed-by"] = "kubernetes-agent",
+                        ["app.kubernetes.io/instance"] = podName
+                    },
+                    Finalizers = [KubernetesPodManager.ScriptStopEvidenceFinalizer]
+                },
+                Spec = new V1PodSpec
+                {
+                    NodeSelector = new Dictionary<string, string> { ["squid.io/test-scheduler-unavailable"] = ticket.TaskId },
+                    RestartPolicy = "Never",
+                    Containers = [new V1Container { Name = "script", Image = "nginx:stable-alpine" }]
+                }
+            }, Namespace, cancellationToken: deadline.Token);
+
+            while (pending.Status?.Phase != "Pending")
+            {
+                await Task.Delay(100, deadline.Token);
+                pending = await client.CoreV1.ReadNamespacedPodStatusAsync(podName, Namespace, cancellationToken: deadline.Token);
+            }
+
+            string.IsNullOrEmpty(pending.Spec.NodeName).ShouldBeTrue();
+            service.IsolationMutex.TryAcquire(ScriptIsolationLevel.FullIsolation, ticket.TaskId, out var mutex).ShouldBeTrue();
+            service.RestoreActiveScript(new ScriptPodContext(ticket.TaskId, podName, Path.Combine(workspace.FullName, ticket.TaskId), ""), mutex);
+
+            monitor.FailPendingPods();
+            while (service.ActiveScripts.ContainsKey(ticket.TaskId))
+            {
+                await Task.Delay(200, deadline.Token);
+                monitor.FailPendingPods();
+            }
+
+            service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeFalse();
+            service.GetStatus(new ScriptStatusRequest(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+            while ((await client.CoreV1.ListNamespacedPodAsync(Namespace, labelSelector: $"squid.io/ticket-id={ticket.TaskId}",
+                       cancellationToken: deadline.Token)).Items.Count != 0)
+                await Task.Delay(200, deadline.Token);
+            service.CancelScript(new CancelScriptCommandV2(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+        }
+        finally
+        {
+            try
+            {
+                var pod = operations.ReadPodStatus(podName, Namespace);
+                operations.RemovePodFinalizer(podName, Namespace, pod.Metadata.Uid, KubernetesPodManager.ScriptStopEvidenceFinalizer);
+                operations.DeletePod(podName, Namespace, 1, pod.Metadata.Uid);
+            }
+            catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+            finally { workspace.Delete(recursive: true); }
+        }
+    }
 
     [LiveKubernetesFact]
     public async Task PodDeletedBeforeFirstCancel_KubeletExitSurvivesUntilANewAgentRecordsIt()
