@@ -24,12 +24,12 @@ namespace Squid.Api.Mcp;
 /// <see cref="IMcpToolInvoker"/> over the request's own scope: the operation binder (the one binding rule of canonical routes), the agent call
 /// context and the Mediator. Each call is one flat pipeline: BindArguments → BuildMessage → EnsureKind → AssignSpace → ConfirmPlan → Submit →
 /// Dispatch → ToToolResult. The message is declared submitted, so the AI-agent gate checks it as a top-level call, and it runs through the same
-/// pipe as REST (authorization, space scope, validation, the gate, idempotency). A read carries no credentials; the apply of a plan carries an
-/// idempotency key (McpToolInvoker.Confirmation.cs says how its confirmation is handled). A plan's operations are read exactly as sent, so a
+/// pipe as REST (authorization, space scope, validation, the gate, idempotency). A read carries no credentials; the apply of a plan and a tool's
+/// direct (Low) change carry an idempotency key (McpToolInvoker.Confirmation.cs says how its confirmation is handled). A plan's operations are read exactly as sent, so a
 /// reference to an earlier operation's result stays a reference. Any failure becomes an <c>isError</c> result; a malformed call is a protocol
 /// error and is left to the SDK, and so is a question for the person (MRTR).
 /// </summary>
-public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext callContext, IOperationBinder binder, McpToolCatalog catalog, McpSetting setting, MediatorMessageCatalog messages, McpRequestStateCodec states, ICurrentUser currentUser, IRequestProvenanceAccessor provenance) : IMcpToolInvoker
+public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext callContext, IOperationBinder binder, McpToolCatalog catalog, McpSetting setting, MediatorMessageCatalog messages, McpRequestStateCodec states, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, TimeProvider time = null) : IMcpToolInvoker
 {
     private static readonly JsonSerializerOptions PlanBodyOptions = new(JsonSerializerDefaults.Web);
 
@@ -105,9 +105,16 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
 
     private void Submit() => callContext.Submit(_ctx.Bound.Message, CredentialsOf());
 
-    // An apply always carries an idempotency key, the call's own or one derived from its token, so a model that retries it replays it instead of
-    // running it twice. A read carries none.
-    private AgentCallCredentials CredentialsOf() => _ctx.Bound.Message is ApplyPlanCommand apply ? new AgentCallCredentials(_ctx.Arguments.IdempotencyKey ?? McpIdempotencyKeys.DefaultFor(apply.Token)) : null;
+    // An apply always carries an idempotency key, the call's own or one derived from its token, and a direct change the call's own or one derived
+    // from its arguments, so a model that retries either replays it instead of running it twice. A read carries none.
+    private AgentCallCredentials CredentialsOf() => _ctx.Bound.Message switch
+    {
+        ApplyPlanCommand apply => new AgentCallCredentials(_ctx.Arguments.IdempotencyKey ?? McpIdempotencyKeys.DefaultFor(apply.Token)),
+        _ when _ctx.Tool.Definition.SendsChange => new AgentCallCredentials(_ctx.Arguments.IdempotencyKey ?? McpIdempotencyKeys.ForCall(_ctx.Tool.Definition.Name, ArgumentsJson(), (time ?? TimeProvider.System).GetUtcNow(), _ctx.Tool.Definition.AnswerLifetime)),
+        _ => null
+    };
+
+    private string ArgumentsJson() => CanonicalJson.Of(JsonSerializer.SerializeToNode(new { _ctx.Arguments.Operation.RouteValues, _ctx.Arguments.Operation.Body, _ctx.Arguments.SpaceId }));
 
     private async Task DispatchAsync(CancellationToken ct)
     {

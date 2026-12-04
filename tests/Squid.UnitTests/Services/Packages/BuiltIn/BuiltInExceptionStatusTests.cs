@@ -42,6 +42,11 @@ public class BuiltInExceptionStatusTests
         yield return [new BuiltInFeedTypeChangeException(1, "BuiltIn", "NuGet"), HttpStatusCode.Conflict];
         yield return [new BuiltInFeedCreationException(), HttpStatusCode.Conflict];
         yield return [new Squid.Core.Services.Packages.Versioning.Exceptions.NonSortablePackageVersionException("{input}", "banana", "x"), HttpStatusCode.BadRequest];
+        yield return [new PackageUploadTicketInvalidException(), HttpStatusCode.Forbidden];
+        yield return [new PackageUploadTicketExpiredException(DateTimeOffset.UnixEpoch), HttpStatusCode.Gone];
+        yield return [new PackageUploadTicketUsedException(), HttpStatusCode.Conflict];
+        yield return [new PackageUploadSizeMismatchException(2, 3), HttpStatusCode.BadRequest];
+        yield return [new PackageUploadDigestMismatchException("a", "b"), HttpStatusCode.BadRequest];
     }
 
     [Theory]

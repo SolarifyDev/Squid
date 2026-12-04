@@ -105,6 +105,11 @@ public static class SquidErrorResponses
         PackageStoreLocationChangeException => HttpStatusCode.Conflict,
         BuiltInFeedNotFoundException => HttpStatusCode.NotFound,
         BuiltInPackageNotFoundException => HttpStatusCode.NotFound,
+        PackageUploadTicketInvalidException => HttpStatusCode.Forbidden,
+        PackageUploadTicketExpiredException => HttpStatusCode.Gone,
+        PackageUploadTicketUsedException => HttpStatusCode.Conflict,
+        PackageUploadSizeMismatchException => HttpStatusCode.BadRequest,
+        PackageUploadDigestMismatchException => HttpStatusCode.BadRequest,
         PackageTooLargeException => HttpStatusCode.RequestEntityTooLarge,
         EmptyPackageUploadException => HttpStatusCode.BadRequest,
         UnsupportedPackageFormatException => HttpStatusCode.BadRequest,
@@ -165,7 +170,7 @@ public static class SquidErrorResponses
 
     private static string MessageFor(Exception exception) => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message;
 
-    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception);
 
     // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
     private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();
@@ -202,6 +207,16 @@ public static class SquidErrorResponses
         PlanOperationRejectedException rejected => rejected.Issues?.FirstOrDefault()?.Code,
         McpRequestStateInvalidException => McpRequestStateInvalidException.ErrorKind,
         OperationChangesStateException => OperationChangesStateException.ErrorKind,
+        _ => null
+    };
+
+    private static string UploadTicketErrorKind(Exception exception) => exception switch
+    {
+        PackageUploadTicketInvalidException => PackageUploadTicketInvalidException.ErrorKind,
+        PackageUploadTicketExpiredException => PackageUploadTicketExpiredException.ErrorKind,
+        PackageUploadTicketUsedException => PackageUploadTicketUsedException.ErrorKind,
+        PackageUploadSizeMismatchException => PackageUploadSizeMismatchException.ErrorKind,
+        PackageUploadDigestMismatchException => PackageUploadDigestMismatchException.ErrorKind,
         _ => null
     };
 

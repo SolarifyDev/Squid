@@ -15,7 +15,8 @@ namespace Squid.Api.Mcp;
 /// operation that binds it (<see cref="CanonicalOperations.BindableFrom"/>): its route parameters, its input as the agent catalog describes it
 /// (flattened: no <c>$ref</c>, no root <c>anyOf</c>) and, when the message works in a space, <c>spaceId</c>. No schema is written by hand
 /// except the fixed shape of a tool that names its operation. A tool that previews one command as a plan takes that command's arguments; the
-/// apply tool takes its message's arguments with an <c>idempotencyKey</c> and without <c>confirmationMethod</c>. The tools are resolved when <see cref="McpEndpoint.MapSquidMcp"/> maps the
+/// apply tool takes its message's arguments with an <c>idempotencyKey</c> and without <c>confirmationMethod</c>; a tool that sends a direct change takes
+/// its message's arguments with an <c>idempotencyKey</c>. The tools are resolved when <see cref="McpEndpoint.MapSquidMcp"/> maps the
 /// endpoint, so a row whose message no canonical operation binds stops the host from starting instead of failing every MCP call.
 /// </summary>
 public sealed class McpToolCatalog(CanonicalOperations operations, IOperationCatalog catalog, McpSetting setting, IReadOnlyList<McpToolDefinition> definitions)
@@ -52,6 +53,8 @@ public sealed class McpToolCatalog(CanonicalOperations operations, IOperationCat
         var schema = OperationSchema(description, definition.Defaults?.Invoke(setting));
 
         if (definition.AppliesPlan) AdaptToApply(schema);
+
+        if (definition.SendsChange) PropertiesOf(schema)[IdempotencyKeyArgument] = IdempotencyKeySchema("Optional. The same key and arguments answer the first result again; without it, a key derived from the arguments is used, so pass a new key to get a fresh answer for the same arguments.");
 
         return new McpTool(definition, operation, ProtocolToolOf(definition, schema, $"{MessageMetadata.SummaryOf(definition.PlannedType ?? definition.MessageType)} {definition.Usage}"), planned);
     }
@@ -107,15 +110,15 @@ public sealed class McpToolCatalog(CanonicalOperations operations, IOperationCat
 
         if (schema["required"] is JsonArray required) schema["required"] = new JsonArray(required.Where(r => r?.GetValue<string>() != ConfirmationMethodProperty).Select(r => r!.DeepClone()).ToArray());
 
-        properties[IdempotencyKeyArgument] = IdempotencyKeySchema();
+        properties[IdempotencyKeyArgument] = IdempotencyKeySchema("Optional. Applying again with the same key and arguments answers the first result instead of running twice; without it, a key derived from the token is used.");
     }
 
-    private static JsonObject IdempotencyKeySchema() => new()
+    private static JsonObject IdempotencyKeySchema(string description) => new()
     {
         ["type"] = "string",
         ["maxLength"] = IdempotencyHeaders.MaxKeyLength,
         ["pattern"] = IdempotencyHeaders.KeyPattern,
-        ["description"] = "Optional. Applying again with the same key and arguments answers the first result instead of running twice; without it, a key derived from the token is used."
+        ["description"] = description
     };
 
     private static JsonObject SpaceIdSchema() => new() { ["type"] = "integer", ["description"] = "The space to work in (see squid_get_context); without it, the space of the X-Space-Id header." };

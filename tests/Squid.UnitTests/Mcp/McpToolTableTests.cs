@@ -45,7 +45,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload"]);
     }
 
     [Fact]
@@ -56,13 +56,48 @@ public class McpToolTableTests
         McpTools.All.ShouldAllBe(t => !string.IsNullOrWhiteSpace(t.Title));
     }
 
-    // No tool sends a change itself: every one reads (a plan preview is a read), except the apply of a plan.
+    // Every tool reads (a plan preview is a read), except the apply of a plan and the one Low change whose answer only a direct call hands back.
     [Fact]
-    public void EveryTool_SendsARead_ExceptTheApplyOfAPlan()
+    public void EveryTool_SendsARead_ExceptTheApplyOfAPlan_AndOneLowDirectChange()
     {
-        McpTools.All.Where(t => t.Name != McpTools.ApplyPlan).ShouldAllBe(t => t.Kind == AgentCallKind.Read);
+        McpTools.All.Where(t => t.Name != McpTools.ApplyPlan && t.Name != McpTools.PreparePackageUpload).ShouldAllBe(t => t.Kind == AgentCallKind.Read);
         McpTools.Find(McpTools.ApplyPlan).Kind.ShouldBe(AgentCallKind.PlanApply);
-        McpTools.All.ShouldAllBe(t => t.Kind != AgentCallKind.Direct);
+        McpTools.All.Where(t => t.Kind == AgentCallKind.Direct).Select(t => t.Name).ShouldBe([McpTools.PreparePackageUpload]);
+        McpTools.All.Where(t => t.Kind == AgentCallKind.Direct).ShouldAllBe(t => Squid.Core.Services.Messaging.MessageMetadata.RiskOf(t.MessageType) == Squid.Message.Enums.ChangeRisk.Low);
+    }
+
+    [Fact]
+    public void ThePrepareUploadTool_SendsTheTicketCommand_TakesItsArgumentsAndAnIdempotencyKey()
+    {
+        var tool = _host.Catalog.Find(McpTools.PreparePackageUpload);
+        var schema = Schema(McpTools.PreparePackageUpload);
+        var properties = schema["properties"]!.AsObject().Select(p => p.Key).ToList();
+
+        tool.Definition.MessageType.ShouldBe(typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand));
+        tool.Operation.HttpMethod.ShouldBe("POST");
+        tool.Operation.Template.ShouldBe("api/v2/packages/{packageId}/upload-tickets");
+        properties.ShouldContain("packageId");
+        properties.ShouldContain("sizeBytes");
+        properties.ShouldContain("sha256");
+        properties.ShouldContain("version");
+        properties.ShouldContain("spaceId");
+        schema["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldContain("packageId");
+        schema["properties"]!["idempotencyKey"]!["pattern"]!.GetValue<string>().ShouldBe(Squid.Core.Services.Idempotency.IdempotencyHeaders.KeyPattern);
+        tool.ProtocolTool.Description.ShouldStartWith(Squid.Core.Services.Messaging.MessageMetadata.SummaryOf(typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand)));
+        tool.ProtocolTool.Description.ShouldContain("curl");
+    }
+
+    // Only a Low change can be a direct tool: a Medium or High one cannot be annotated, so such a row stops the host from starting.
+    [Theory]
+    [InlineData(typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand), true)]
+    [InlineData(typeof(Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand), false)]
+    [InlineData(typeof(Squid.Message.Commands.Deployments.Deployment.CreateDeploymentCommand), false)]
+    public void ADirectTool_IsAnnotatedOnlyForALowChange(Type command, bool annotated)
+    {
+        var definition = new McpToolDefinition("squid_change", "Change", "", command);
+
+        if (annotated) McpToolAnnotations.Of(definition).ReadOnlyHint.ShouldBe(false);
+        else Should.Throw<InvalidOperationException>(() => McpToolAnnotations.Of(definition));
     }
 
     // Each curated plan tool previews the command of the stated risk, as a one-operation plan: its arguments are the command's, it sends the preview.
@@ -91,6 +126,7 @@ public class McpToolTableTests
     [InlineData(McpTools.PreviewPlan, true, false, true, false)]
     [InlineData(McpTools.PlanDeploy, true, false, true, false)]
     [InlineData(McpTools.ApplyPlan, false, true, true, true)]
+    [InlineData(McpTools.PreparePackageUpload, false, false, true, false)]
     public void EachToolGroup_HasItsAnnotations(string name, bool readOnly, bool destructive, bool idempotent, bool openWorld)
     {
         var annotations = _host.Catalog.Find(name).ProtocolTool.Annotations!;
@@ -132,7 +168,7 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void ThereAre14Tools() => McpTools.All.Count.ShouldBe(14);
+    public void ThereAre15Tools() => McpTools.All.Count.ShouldBe(15);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()
@@ -141,13 +177,14 @@ public class McpToolTableTests
         {
             var annotations = tool.ProtocolTool.Annotations;
             var reads = tool.Definition.Kind == AgentCallKind.Read;
+            var applies = tool.Definition.Kind == AgentCallKind.PlanApply;
 
             annotations.ShouldNotBeNull(tool.Definition.Name);
             annotations.Title.ShouldBe(tool.Definition.Title);
             annotations.ReadOnlyHint.ShouldBe(reads, tool.Definition.Name);
-            annotations.DestructiveHint.ShouldBe(!reads, tool.Definition.Name);
+            annotations.DestructiveHint.ShouldBe(applies, tool.Definition.Name);
             annotations.IdempotentHint.ShouldBe(true, tool.Definition.Name);
-            annotations.OpenWorldHint.ShouldBe(!reads, tool.Definition.Name);
+            annotations.OpenWorldHint.ShouldBe(applies, tool.Definition.Name);
         }
     }
 

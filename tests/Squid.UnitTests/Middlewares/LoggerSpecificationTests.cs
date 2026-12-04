@@ -150,6 +150,22 @@ public class LoggerSpecificationTests
     }
 
     [Fact]
+    public async Task AfterExecute_WhenAnUploadTicketIsIssued_LogsItsExpiry_NeverTheUrlOrTheCurl()
+    {
+        const string ticket = "squ1.ticket-in-url.signature";
+        var expiresAt = new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero);
+        var (sink, context, sut) = CreateHarness(new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand());
+        context.SetupGet(c => c.Result).Returns(new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketResponse { Data = new Squid.Message.Commands.BuiltInPackages.PackageUploadTicketDto { UploadUrl = $"https://squid/api/v2/package-uploads/{ticket}", Method = "POST", Curl = $"curl '{ticket}'", ExpiresAt = expiresAt } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain(ticket);
+        rendered.ShouldContain("2026");
+        rendered.ShouldContain("POST");
+    }
+
+    [Fact]
     public async Task AfterExecute_LeavesTheResponseTheCallerGetsUntouched()
     {
         var script = new TentacleInstallScript { Label = "Linux (bash)", Content = $"install --apiKey=\"{BootstrapKey}\"" };

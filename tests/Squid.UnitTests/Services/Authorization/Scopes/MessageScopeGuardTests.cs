@@ -35,6 +35,7 @@ public class MessageScopeGuardTests
         "CreateExternalFeedCommand",
         "CreateLifeCycleCommand",
         "CreatePackageStoreCommand",
+        "CreatePackageUploadTicketCommand",
         "CreateProjectGroupCommand",
         "CreateSpaceCommand",
         "CreateTargetTagCommand",
@@ -131,6 +132,7 @@ public class MessageScopeGuardTests
         "UpdateUserRoleCommand",
         "UpdateUserStatusCommand",
         "UploadOctopusImportCommand",
+        "UploadPackageWithTicketCommand",
         "ValidateOctopusImportCommand",
     ];
 

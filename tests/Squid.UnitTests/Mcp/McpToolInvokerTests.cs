@@ -45,6 +45,56 @@ public class McpToolInvokerTests
         _host.Mediator.Sent[0].GetType().ShouldBe(_host.Catalog.Find(name).Definition.MessageType ?? typeof(ListEnvironmentsRequest));
     }
 
+    // A direct (Low) change always carries an idempotency key, so the gate lets an AI agent send it and a retry replays the first answer.
+    [Fact]
+    public async Task ThePrepareUploadTool_SendsTheTicketCommand_WithAKeyDerivedFromItsArguments()
+    {
+        await _host.CallAsync(McpTools.PreparePackageUpload, UploadArguments());
+        await _host.CallAsync(McpTools.PreparePackageUpload, UploadArguments());
+        await _host.CallAsync(McpTools.PreparePackageUpload, UploadArguments(sizeBytes: 43));
+
+        var sent = _host.Mediator.Sent.Cast<Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand>().ToList();
+        var keys = sent.Select(m => _host.CallContext.DeclaredCredentials[m].IdempotencyKey).ToList();
+
+        sent[0].PackageId.ShouldBe("Acme.Web");
+        sent[0].SizeBytes.ShouldBe(42);
+        sent[0].SpaceId.ShouldBe(3);
+        keys[0].ShouldStartWith(Squid.Core.Services.Plans.McpIdempotencyKeys.Prefix);
+        keys[0].ShouldMatch(Squid.Core.Services.Idempotency.IdempotencyHeaders.KeyPattern);
+        keys[1].ShouldBe(keys[0], "the same arguments are the same key: a retry replays");
+        keys[2].ShouldNotBe(keys[0], "other arguments are another key");
+    }
+
+    // A replay never hands back a dead upload URL: within one lifetime-long slot the key is the same, in the next one it is new.
+    [Fact]
+    public void ADerivedKey_ForAShortLivedAnswer_ChangesWithTheSlotOfItsLifetime()
+    {
+        var lifetime = TimeSpan.FromMinutes(10);
+        var slotStart = new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero);
+        string Key(DateTimeOffset now, TimeSpan? life = null) => Squid.Core.Services.Plans.McpIdempotencyKeys.ForCall("squid_prepare_package_upload", "{\"a\":1}", now, life ?? lifetime);
+
+        Key(slotStart).ShouldBe(Key(slotStart.AddMinutes(9).AddSeconds(59)));
+        Key(slotStart.AddMinutes(10)).ShouldNotBe(Key(slotStart));
+        Key(slotStart.AddDays(1), TimeSpan.Zero).ShouldBe(Key(slotStart, TimeSpan.Zero), "an answer without a lifetime keys by the arguments alone");
+        _host.Catalog.Find(McpTools.PreparePackageUpload).Definition.AnswerLifetime.ShouldBe(Squid.Core.Services.Packages.BuiltIn.Uploads.PackageUploadTicketCodec.Lifetime);
+    }
+
+    [Fact]
+    public async Task ThePrepareUploadTool_UsesTheCallsOwnIdempotencyKey_WhenItNamesOne()
+    {
+        await _host.CallAsync(McpTools.PreparePackageUpload, UploadArguments(idempotencyKey: "fresh-1"));
+
+        _host.CallContext.DeclaredCredentials[_host.Mediator.Sent.Single()].IdempotencyKey.ShouldBe("fresh-1");
+    }
+
+    [Fact]
+    public async Task AReadTool_StillCarriesNoKey()
+    {
+        await _host.CallAsync(McpTools.ListProjects, new { });
+
+        _host.CallContext.DeclaredCredentials[_host.Mediator.Sent.Single()].ShouldBeNull();
+    }
+
     [Fact]
     public async Task ACuratedTool_BindsRouteValuesInputAndDefaults()
     {
@@ -244,8 +294,11 @@ public class McpToolInvokerTests
         McpTools.PlanCreateProject => new { project = new { name = "web", slug = "web", lifecycleId = 3, projectGroupId = 4 } },
         McpTools.PlanCreateRelease => new { projectId = 5, channelId = 6, version = "1.0.0" },
         McpTools.PlanDeploy => new { releaseId = 7, environmentId = 8 },
+        McpTools.PreparePackageUpload => UploadArguments(),
         _ => null
     };
+
+    private static object UploadArguments(string idempotencyKey = null, long sizeBytes = 42) => new { packageId = "Acme.Web", version = "1.2.3", sizeBytes, sha256 = new string('a', 64), spaceId = 3, idempotencyKey };
 
     private static JsonNode Structured(CallToolResult result) => JsonNode.Parse(result.StructuredContent!.Value.GetRawText())!;
 

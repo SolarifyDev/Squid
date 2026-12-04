@@ -77,10 +77,11 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
         foreach (var tool in tools.Select(t => t.ProtocolTool))
         {
             var applies = tool.Name == McpTools.ApplyPlan;
+            var reads = !applies && tool.Name != McpTools.PreparePackageUpload;
 
             tool.Title.ShouldNotBeNullOrWhiteSpace(tool.Name);
             tool.InputSchema.GetProperty("type").GetString().ShouldBe("object", tool.Name);
-            tool.Annotations!.ReadOnlyHint.ShouldBe(!applies, tool.Name);
+            tool.Annotations!.ReadOnlyHint.ShouldBe(reads, tool.Name);
             tool.Annotations.DestructiveHint.ShouldBe(applies, tool.Name);
             tool.Annotations.IdempotentHint.ShouldBe(true, tool.Name);
             tool.Annotations.OpenWorldHint.ShouldBe(applies, tool.Name);

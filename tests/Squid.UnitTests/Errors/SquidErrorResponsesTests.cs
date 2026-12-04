@@ -141,6 +141,11 @@ public class SquidErrorResponsesTests
         { typeof(PlanOperationRejectedException), HttpStatusCode.BadRequest },
         { typeof(Squid.Api.Mcp.Exceptions.OperationChangesStateException), HttpStatusCode.BadRequest },
         { typeof(McpRequestStateInvalidException), HttpStatusCode.BadRequest },
+        { typeof(PackageUploadTicketInvalidException), HttpStatusCode.Forbidden },
+        { typeof(PackageUploadTicketExpiredException), HttpStatusCode.Gone },
+        { typeof(PackageUploadTicketUsedException), HttpStatusCode.Conflict },
+        { typeof(PackageUploadSizeMismatchException), HttpStatusCode.BadRequest },
+        { typeof(PackageUploadDigestMismatchException), HttpStatusCode.BadRequest },
     };
 
     [Theory]
@@ -233,6 +238,11 @@ public class SquidErrorResponsesTests
     [InlineData(typeof(IdempotencyKeyReusedException), "IdempotencyKeyReused")]
     [InlineData(typeof(HumanOnlyOperationException), "HumanOnlyOperation")]
     [InlineData(typeof(PlanDriftedException), "PlanDrifted")]
+    [InlineData(typeof(PackageUploadTicketInvalidException), "UploadTicketInvalid")]
+    [InlineData(typeof(PackageUploadTicketExpiredException), "UploadTicketExpired")]
+    [InlineData(typeof(PackageUploadTicketUsedException), "UploadTicketUsed")]
+    [InlineData(typeof(PackageUploadSizeMismatchException), "UploadSizeMismatch")]
+    [InlineData(typeof(PackageUploadDigestMismatchException), "UploadDigestMismatch")]
     [InlineData(typeof(InvalidOperationException), null)]
     public void From_CarriesTheErrorKind(Type exceptionType, string expected)
     {

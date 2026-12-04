@@ -9,7 +9,7 @@ namespace Squid.Api.Mcp;
 
 /// <summary>
 /// A tool call's arguments as the canonical operation they send, the space the call names (null: the X-Space-Id header's) and, for the apply of a
-/// plan, the idempotency key it names (null: none).
+/// plan or a direct change, the idempotency key it names (null: none).
 /// </summary>
 public sealed record McpBoundArguments(PlanOperationDto Operation, int? SpaceId, string IdempotencyKey = null);
 
@@ -17,8 +17,8 @@ public sealed record McpBoundArguments(PlanOperationDto Operation, int? SpaceId,
 /// Turns a tool call's arguments into the canonical operation it sends, in the shape a plan operation takes (route values + body), so the
 /// operation binder binds it with the one rule of canonical routes. A tool that sends one message takes flat arguments: its route parameters
 /// by name, <c>spaceId</c>, and the rest as the message's input, with the tool's defaults for what the call leaves out. A tool that previews one
-/// command as a plan takes that command's arguments the same way and sends them as the one operation of a plan preview. The apply tool also
-/// takes <c>idempotencyKey</c>. A tool that names its
+/// command as a plan takes that command's arguments the same way and sends them as the one operation of a plan preview. The apply tool and a
+/// tool that sends a direct change also take <c>idempotencyKey</c>. A tool that names its
 /// operation takes <c>operationId</c>, <c>routeValues</c>, <c>query</c> and <c>spaceId</c>. Enum values may be names or numbers. Arguments of the
 /// wrong shape are a protocol error (invalid params), never sent.
 /// </summary>
@@ -37,7 +37,7 @@ public static class McpArguments
     {
         var given = ToObject(arguments);
         var spaceId = TakeSpaceId(given);
-        var idempotencyKey = tool.Definition.AppliesPlan ? TakeIdempotencyKey(given) : null;
+        var idempotencyKey = tool.Definition.TakesIdempotencyKey ? TakeIdempotencyKey(given) : null;
 
         if (tool.Definition.NamesOperation) return new McpBoundArguments(NamedOperation(given, messageTypeOf), spaceId);
 
