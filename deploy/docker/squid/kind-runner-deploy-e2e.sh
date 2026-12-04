@@ -279,7 +279,8 @@ SERVER_LOG="$(k logs squid -c squid 2>/dev/null || true)"
 grep -q 'Script isolation is on' <<< "$SERVER_LOG" || fail "the server log does not say 'Script isolation is on'; scripts ran as the server's own account. Log lines about it: $(grep 'Script isolation' <<< "$SERVER_LOG" || echo none)"
 log "server: $(grep -m1 'Script isolation' <<< "$SERVER_LOG")"
 
-# The same release again: every step must be idempotent.
+# The same release again: every step must be idempotent. The ConfigMap is removed first, so finding it again proves the second run did the work.
+kubectl -n "$TARGET_NS" delete configmap runner-e2e >/dev/null || fail "could not delete ConfigMap runner-e2e in $TARGET_NS before the second deployment"
 deploy_and_wait "second deployment"
 assert_deployed "second deployment"
 
