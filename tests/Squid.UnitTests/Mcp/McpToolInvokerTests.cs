@@ -1,0 +1,248 @@
+using System.Linq;
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using Squid.Api.Mcp;
+using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Settings.Mcp;
+using Squid.Message.Enums.AiAgents;
+using Squid.Message.Models.AiAgents;
+using Squid.Message.Requests.Deployments.Environment;
+using Squid.Message.Requests.Deployments.Project;
+using Squid.Message.Requests.Deployments.ServerTask;
+
+namespace Squid.UnitTests.Mcp;
+
+/// <summary>
+/// The invoker's pipeline: every tool sends exactly one message through the Mediator, declared submitted (with no credentials) before it is sent
+/// and cleared after, bound by the canonical binding rule from the tool's arguments; squid_call_read refuses a change; failures and successes
+/// come back as tool results.
+/// </summary>
+public class McpToolInvokerTests
+{
+    private readonly McpTestHost _host = new();
+
+    public static IEnumerable<object[]> EveryTool() => McpTools.All.Select(t => new object[] { t.Name });
+
+    // The wiring guard: a tool that skipped Submit, bypassed the Mediator, or sent the wrong message turns this red.
+    [Theory]
+    [MemberData(nameof(EveryTool))]
+    public async Task EveryTool_SendsOneMessage_ThroughTheMediator_SubmittedFirst(string name)
+    {
+        var declaredWhenSent = false;
+
+        _host.Mediator.OnSend = m => declaredWhenSent = _host.CallContext.Declared.Contains(m);
+
+        var result = await _host.CallAsync(name, SampleArguments(name));
+
+        result.IsError.ShouldBe(false, Text(result));
+        _host.Mediator.Sent.Count.ShouldBe(1);
+        _host.CallContext.Submitted.ShouldBe(_host.Mediator.Sent);
+        declaredWhenSent.ShouldBeTrue("the message must be declared submitted before it enters the pipe");
+        _host.CallContext.Declared.ShouldBeEmpty("the declaration is cleared once the call is done");
+        _host.Mediator.Sent[0].GetType().ShouldBe(_host.Catalog.Find(name).Definition.MessageType ?? typeof(ListEnvironmentsRequest));
+    }
+
+    [Fact]
+    public async Task ACuratedTool_BindsRouteValuesInputAndDefaults()
+    {
+        await _host.CallAsync(McpTools.GetTaskLog, new { taskId = 42, afterSequenceNumber = 7 });
+
+        var sent = (GetServerTaskLogsRequest)_host.Mediator.Sent.Single();
+
+        sent.TaskId.ShouldBe(42);
+        sent.AfterSequenceNumber.ShouldBe(7);
+        sent.Take.ShouldBe(McpSetting.DefaultLogTailLines);
+    }
+
+    [Fact]
+    public async Task AnArgumentGiven_WinsOverTheDefault()
+    {
+        await _host.CallAsync(McpTools.GetTaskLog, new { taskId = 42, take = 5 });
+
+        ((GetServerTaskLogsRequest)_host.Mediator.Sent.Single()).Take.ShouldBe(5);
+    }
+
+    [Fact]
+    public async Task TheSpaceIdArgument_IsTheMessagesSpaceId()
+    {
+        await _host.CallAsync(McpTools.ListProjects, new { spaceId = 3, keyword = "web" });
+
+        var sent = (ListProjectsRequest)_host.Mediator.Sent.Single();
+
+        sent.SpaceId.ShouldBe(3);
+        sent.Keyword.ShouldBe("web");
+    }
+
+    [Fact]
+    public async Task WithoutASpaceIdArgument_TheMessageKeepsNone_ForTheHeaderToFill()
+    {
+        await _host.CallAsync(McpTools.ListProjects);
+
+        ((ListProjectsRequest)_host.Mediator.Sent.Single()).SpaceId.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task CallRead_SendsTheNamedRead_WithItsRouteValuesAndQuery()
+    {
+        await _host.CallAsync(McpTools.CallRead, new { operationId = "ServerTask_GetTaskLogs", routeValues = new { taskId = 9 }, query = new { take = 3 }, spaceId = 2 });
+
+        var sent = (GetServerTaskLogsRequest)_host.Mediator.Sent.Single();
+
+        sent.TaskId.ShouldBe(9);
+        sent.Take.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task CallRead_RefusesAChange_AndSendsNothing()
+    {
+        var result = await _host.CallAsync(McpTools.CallRead, new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, query = new { name = "x" } });
+
+        result.IsError.ShouldBe(true);
+        Structured(result)["errorKind"]!.GetValue<string>().ShouldBe("OperationChangesState");
+        Structured(result)["code"]!.GetValue<int>().ShouldBe(400);
+        _host.Mediator.Sent.ShouldBeEmpty();
+        _host.CallContext.Submitted.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CallRead_OnAnUnknownOperation_IsAToolError_ThatPointsToSearch()
+    {
+        var result = await _host.CallAsync(McpTools.CallRead, new { operationId = "Nope_Nothing" });
+
+        result.IsError.ShouldBe(true);
+        Structured(result)["errorKind"]!.GetValue<string>().ShouldBe("UnknownOperation");
+        Structured(result)["nextStep"]!.GetValue<string>().ShouldContain("squid_search_operations");
+        _host.Mediator.Sent.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CallRead_WithoutAnOperationId_IsAProtocolError()
+    {
+        var error = await Should.ThrowAsync<McpProtocolException>(() => _host.CallAsync(McpTools.CallRead, new { query = new { } }));
+
+        error.ErrorCode.ShouldBe(McpErrorCode.InvalidParams);
+    }
+
+    [Fact]
+    public async Task ASpaceIdThatIsNoNumber_IsAProtocolError()
+    {
+        await Should.ThrowAsync<McpProtocolException>(() => _host.CallAsync(McpTools.ListProjects, new { spaceId = "default" }));
+    }
+
+    [Fact]
+    public async Task AMissingRouteValue_IsAToolError_ThatSaysFixTheArguments()
+    {
+        var result = await _host.CallAsync(McpTools.GetTask);
+
+        result.IsError.ShouldBe(true);
+        Structured(result)["errorKind"]!.GetValue<string>().ShouldBe("MissingRouteValue");
+        _host.Mediator.Sent.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AFailureInThePipe_IsAToolError_WithTheRestEnvelopeAndNextStep()
+    {
+        _host.Mediator.Throw = new AiAgentAccessDisabledException(1);
+
+        var result = await _host.CallAsync(McpTools.ListEnvironments);
+        var structured = Structured(result);
+
+        result.IsError.ShouldBe(true);
+        structured["code"]!.GetValue<int>().ShouldBe(403);
+        structured["errorKind"]!.GetValue<string>().ShouldBe("AiAgentAccessDisabled");
+        structured["nextStep"]!.GetValue<string>().ShouldContain("disabled");
+        Text(result).ShouldContain("Next step:");
+        _host.CallContext.Declared.ShouldBeEmpty("a failed call clears its declaration too");
+    }
+
+    [Fact]
+    public async Task EnumArguments_MayBeNamesOrNumbers()
+    {
+        await _host.CallAsync(McpTools.CallRead, new { operationId = "Agent_SearchOperations", query = new { kind = "read", take = 2 } });
+
+        ((Squid.Message.Requests.AiAgents.SearchOperationsRequest)_host.Mediator.Sent.Single()).Take.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task ResultEnums_AreNames()
+    {
+        _host.Mediator.Answer = _ => new AgentContextDto { Spaces = [new AgentSpaceDto { Id = 1, Policy = new SpaceAgentPolicyDto { AgentAccess = AgentAccess.ReadOnly } }] };
+
+        var result = await _host.CallAsync(McpTools.GetContext);
+
+        Structured(result)["data"]!["spaces"]![0]!["policy"]!["agentAccess"]!.GetValue<string>().ShouldBe("ReadOnly");
+        Text(result).ShouldContain("\"agentAccess\":\"ReadOnly\"");
+    }
+
+    [Fact]
+    public async Task AReadWithoutData_IsNotFound()
+    {
+        _host.Mediator.WithoutData = true;
+
+        var result = await _host.CallAsync(McpTools.DescribeOperation, new { operationId = "Nope" });
+
+        result.IsError.ShouldBe(true);
+        Structured(result)["code"]!.GetValue<int>().ShouldBe(404);
+    }
+
+    [Fact]
+    public async Task ALongResult_IsCut_AtMaxResultChars_AndMarkedTruncated()
+    {
+        var host = new McpTestHost(new McpSetting { MaxResultChars = 50 });
+
+        host.Mediator.Answer = _ => new AgentContextDto { ServerUrl = new string('x', 500) };
+
+        var result = await host.CallAsync(McpTools.GetContext);
+
+        result.IsError.ShouldBe(false);
+        ((TextContentBlock)result.Content[0]).Text.Length.ShouldBe(50);
+        Structured(result)["truncated"]!.GetValue<bool>().ShouldBeTrue();
+        Structured(result)["totalChars"]!.GetValue<int>().ShouldBeGreaterThan(500);
+    }
+
+    // REST writes the status as its number; so does MCP. Every other enum, errorKind included, is a name.
+    [Fact]
+    public async Task AnErrorsCode_IsTheStatusNumber_AsOnRest()
+    {
+        _host.Mediator.Throw = new AiAgentAccessDisabledException(1);
+
+        var structured = Structured(await _host.CallAsync(McpTools.ListEnvironments));
+
+        structured["code"]!.GetValueKind().ShouldBe(JsonValueKind.Number);
+        structured["code"]!.GetValue<int>().ShouldBe(403);
+        structured["errorKind"]!.GetValue<string>().ShouldBe("AiAgentAccessDisabled");
+    }
+
+    [Theory]
+    [InlineData("ab\U0001F600cd", 3, 2)]   // the cut would keep the pair's first half: it moves back before the pair
+    [InlineData("ab\U0001F600cd", 4, 4)]   // after the whole pair
+    [InlineData("abcdef", 3, 3)]
+    public void ACut_NeverSplitsASurrogatePair(string text, int max, int expected)
+    {
+        McpToolResults.CutAt(text, max).ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task AWholeResult_IsDataAsStructuredContentAndText()
+    {
+        var result = await _host.CallAsync(McpTools.ListEnvironments);
+
+        Structured(result)["truncated"]!.GetValue<bool>().ShouldBeFalse();
+        JsonNode.DeepEquals(Structured(result)["data"], JsonNode.Parse(Text(result))).ShouldBeTrue();
+    }
+
+    private static object SampleArguments(string tool) => tool switch
+    {
+        McpTools.DescribeOperation => new { operationId = "Environment_ListEnvironments" },
+        McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
+        McpTools.GetTask or McpTools.GetTaskLog => new { taskId = 1 },
+        _ => null
+    };
+
+    private static JsonNode Structured(CallToolResult result) => JsonNode.Parse(result.StructuredContent!.Value.GetRawText())!;
+
+    private static string Text(CallToolResult result) => string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+}

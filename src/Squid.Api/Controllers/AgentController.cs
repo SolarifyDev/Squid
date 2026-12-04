@@ -20,6 +20,7 @@ public class AgentController : ControllerBase
     }
 
     [CanonicalRoute("GET", "context")]
+    [BindsAsMessage]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAgentContextResponse))]
     public async Task<IActionResult> GetAgentContextAsync(CancellationToken cancellationToken)
     {

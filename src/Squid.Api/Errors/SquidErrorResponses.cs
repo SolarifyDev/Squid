@@ -1,6 +1,7 @@
 using System.Net;
 using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
@@ -156,6 +157,8 @@ public static class SquidErrorResponses
         PlanDriftedException => HttpStatusCode.Conflict,
         PlanConfirmationRequiredException => HttpStatusCode.Conflict,
         PlanApplyInProgressException => HttpStatusCode.Conflict,
+        PlanOperationRejectedException => HttpStatusCode.BadRequest,
+        OperationChangesStateException => HttpStatusCode.BadRequest,
         _ => HttpStatusCode.InternalServerError
     };
 
@@ -195,6 +198,8 @@ public static class SquidErrorResponses
         PlanDriftedException => PlanDriftedException.ErrorKind,
         PlanConfirmationRequiredException => PlanConfirmationRequiredException.ErrorKind,
         PlanApplyInProgressException => PlanApplyInProgressException.ErrorKind,
+        PlanOperationRejectedException rejected => rejected.Issues?.FirstOrDefault()?.Code,
+        OperationChangesStateException => OperationChangesStateException.ErrorKind,
         _ => null
     };
 

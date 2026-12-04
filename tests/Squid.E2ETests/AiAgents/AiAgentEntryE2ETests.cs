@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Squid.Api.AiAgents;
+using Squid.Api.Mcp;
 using Squid.Api.Controllers;
 using Squid.Api.Routing;
 using Squid.Core.Persistence.Db;
@@ -84,14 +85,15 @@ public class AiAgentEntryE2ETests : IClassFixture<AiAgentEntryE2ETests.MarkedEnt
         (await CreatedCountAsync(name)).ShouldBe(expectedErrorKind == null ? 1 : 0);
     }
 
-    // Only what this fixture marked carries the metadata: production maps no AI-agent-only entry, so every other route is unchanged.
+    // Only what this fixture marked and the MCP endpoint carry the metadata, so every REST route is unchanged.
     [Fact]
-    public void OnlyTheEndpointThisHostMarked_IsAnAiAgentEntry()
+    public void OnlyTheEndpointThisHostMarked_AndTheMcpEndpoint_AreAiAgentEntries()
     {
         var marked = _fixture.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Where(e => e.Metadata.GetMetadata<AiAgentEntryMetadata>() != null).ToList();
 
-        marked.Select(e => e.RoutePattern.RawText).ShouldBe(["api/v2/project-groups"]);
-        marked.Single().Metadata.GetMetadata<AiAgentEntryMetadata>()!.Origin.ShouldBe(CallerOrigin.Mcp);
+        // The endpoint this host marked, and the MCP endpoint's two (POST, and the GET/DELETE that answer 405).
+        marked.Select(e => e.RoutePattern.RawText).ShouldBe(["api/v2/project-groups", $"{McpEndpoint.Path}/", $"{McpEndpoint.Path}/"], ignoreOrder: true);
+        marked.ShouldAllBe(e => e.Metadata.GetMetadata<AiAgentEntryMetadata>()!.Origin == CallerOrigin.Mcp);
     }
 
     private sealed record Sent(HttpStatusCode Status, JsonNode Body, string Raw);

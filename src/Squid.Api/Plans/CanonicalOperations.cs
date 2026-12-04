@@ -9,7 +9,7 @@ namespace Squid.Api.Plans;
 /// <summary>
 /// A canonical operation as a plan can name it: its operation id (the one the OpenAPI document publishes), method, route template, route
 /// parameters and the message it sends (null when unknown). <see cref="Derived"/> is true when the action builds its message itself, so the
-/// message cannot be bound from a request.
+/// message cannot be bound from a request, unless the action is marked <see cref="BindsAsMessageAttribute"/>.
 /// </summary>
 public sealed record CanonicalOperation(string OperationId, string HttpMethod, string Template, IReadOnlyList<string> RouteParameters, Type MessageType, bool Derived);
 
@@ -39,7 +39,10 @@ public sealed partial class CanonicalOperations(IApiDescriptionGroupCollectionPr
         return canonical.Select(d => Describe(d, messages.Resolve(d))).ToList();
     }
 
-    private static CanonicalOperation Describe(ApiDescription description, OperationMessage message) => new(description.Metadata<CanonicalRouteMetadata>().OperationId, description.HttpMethod?.ToUpperInvariant(), description.RelativePath, RouteParameters(description.RelativePath), message?.Type, message?.Derived ?? false);
+    private static CanonicalOperation Describe(ApiDescription description, OperationMessage message) => new(description.Metadata<CanonicalRouteMetadata>().OperationId, description.HttpMethod?.ToUpperInvariant(), description.RelativePath, RouteParameters(description.RelativePath), message?.Type, IsDerived(description, message));
+
+    // An action that builds its message itself is bindable when it declares it builds it as the binder would ([BindsAsMessage]).
+    private static bool IsDerived(ApiDescription description, OperationMessage message) => message is { Derived: true } && description.Metadata<BindsAsMessageAttribute>() == null;
 
     private static IReadOnlyList<string> RouteParameters(string template) => RouteParameter().Matches(template ?? string.Empty).Select(m => m.Groups[1].Value).ToList();
 

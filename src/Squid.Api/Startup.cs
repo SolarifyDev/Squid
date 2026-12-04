@@ -2,6 +2,7 @@ using Correlate.AspNetCore;
 using Correlate.DependencyInjection;
 using Squid.Api.AiAgents;
 using Squid.Api.Filters;
+using Squid.Api.Mcp;
 using Squid.Api.Controllers;
 using Squid.Api.OpenApi;
 using Squid.Api.Routing;
@@ -35,6 +36,7 @@ public class Startup
         services.AddCorsPolicy(Configuration);
         services.AddCustomAuthentication(Configuration);
         services.AddSquidHangfire(Configuration);
+        services.AddSquidMcp();
         services.AddMvc(options =>
         {
             options.Filters.Add<GlobalExceptionFilter>();
@@ -62,6 +64,7 @@ public class Startup
         {
             endpoints.MapControllers();
             endpoints.MapOpenApiDocuments();
+            endpoints.MapSquidMcp();
             endpoints.MapBundledSpaFallback(env);
         });
         app.UseSquidHangfire(Configuration);

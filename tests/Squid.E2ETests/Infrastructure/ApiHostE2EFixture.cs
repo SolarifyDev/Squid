@@ -56,7 +56,7 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
         _host = BuildHost();
         await _host.StartAsync().ConfigureAwait(false);
 
-        Client = _host.GetTestClient();
+        Client = CreateClient(_host);
         Credentials = await CreateCredentialsAsync().ConfigureAwait(false);
     }
 
@@ -90,10 +90,19 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
         Program.CreateHostBuilder(Array.Empty<string>(), _configuration)
             .UseContentRoot(_contentRoot)
             .UseEnvironment(EnvironmentName)
-            .ConfigureAppConfiguration(c => c.AddConfiguration(_configuration))
+            .ConfigureAppConfiguration(ConfigureAppConfiguration)
             .ConfigureContainer<ContainerBuilder>(RegisterTestOverrides)
-            .ConfigureWebHost(web => web.UseTestServer().ConfigureTestServices(ConfigureTestServices))
+            .ConfigureWebHost(ConfigureWebHost)
             .Build();
+
+    /// <summary>The host's configuration: this fixture's; a fixture that needs a setting of its own adds it after calling this.</summary>
+    protected virtual void ConfigureAppConfiguration(IConfigurationBuilder configuration) => configuration.AddConfiguration(_configuration);
+
+    /// <summary>The network server: a TestServer (no port), unless a fixture needs a real one.</summary>
+    protected virtual void ConfigureWebHost(IWebHostBuilder web) => web.UseTestServer().ConfigureTestServices(ConfigureTestServices);
+
+    /// <summary>The client tests call the host with.</summary>
+    protected virtual HttpClient CreateClient(IHost host) => host.GetTestClient();
 
     private void RegisterTestOverrides(ContainerBuilder builder)
     {

@@ -138,6 +138,8 @@ public class SquidErrorResponsesTests
         { typeof(PlanDriftedException), HttpStatusCode.Conflict },
         { typeof(PlanConfirmationRequiredException), HttpStatusCode.Conflict },
         { typeof(PlanApplyInProgressException), HttpStatusCode.Conflict },
+        { typeof(PlanOperationRejectedException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Api.Mcp.Exceptions.OperationChangesStateException), HttpStatusCode.BadRequest },
     };
 
     [Theory]
