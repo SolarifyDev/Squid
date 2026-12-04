@@ -8,6 +8,7 @@ using Npgsql;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authentication;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Identity;
@@ -24,6 +25,7 @@ using Squid.Message.Commands.Machine;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Plans;
@@ -302,6 +304,33 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
         (await ScalarAsync<string>("SELECT references_json::text FROM event WHERE category = 25 ORDER BY id DESC LIMIT 1")).ShouldContain("\"ConfirmationMethod\": \"harness-prompt\"");
     }
 
+    // What an MCP apply does to the database: it sends the key derived from its token (McpIdempotencyKeys) through the MCP entry. The unconfirmed
+    // first attempt leaves no idempotency record, so the resend reuses the key; the resend runs once, a retry of it replays, and the event says
+    // the plan came through MCP and was confirmed by resend.
+    [Fact]
+    public async Task AnMcpApply_WithTheKeyDerivedFromItsToken_LeavesNoRecordUntilConfirmed_RunsOnce_AndRecordsTheMcpOriginAndMethod()
+    {
+        await SeedAsync();
+        var doomed = await InsertEnvironmentAsync();
+        var operations = new List<PlanOperationDto> { Op("drop", "Environment_Delete", new { ids = new[] { doomed }, spaceId = 1 }) };
+        var plan = await PreviewAsync(operations);
+        var key = McpIdempotencyKeys.DefaultFor(plan.Token);
+        var planId = Payload(plan).Id;
+
+        (await TryApplyAsync(Apply(plan, operations), idempotencyKey: key, entry: CallerOrigin.Mcp)).ShouldBeOfType<PlanConfirmationRequiredException>();
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{key}'")).ShouldBe(0, "a refused apply gives its key back");
+
+        var first = await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "resend"; }), idempotencyKey: key, entry: CallerOrigin.Mcp);
+        var retried = await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "resend"; }), idempotencyKey: key, entry: CallerOrigin.Mcp);
+
+        first.Status.ShouldBe(PlanApplyStatus.Applied);
+        (retried.PlanId, retried.Status).ShouldBe((first.PlanId, first.Status), "the retry answers the stored result");
+        retried.Operations.Select(o => (o.Ref, o.Status)).ShouldBe(first.Operations.Select(o => (o.Ref, o.Status)));
+        (await ScalarAsync<long>($"SELECT count(*) FROM environment WHERE id = {doomed}")).ShouldBe(0);
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{key}'")).ShouldBe(1);
+        (await ScalarAsync<string>($"SELECT origin::text || ':' || (references_json->>'Origin') || ':' || (references_json->>'ConfirmationMethod') FROM event WHERE category = 25 AND references_json->>'PlanId' = '{planId}'")).ShouldBe("2:Mcp:resend", "one event: the retry replayed and recorded nothing");
+    }
+
     [Fact]
     public async Task AFailure_StopsThePlan_KeepsWhatWasApplied_AndReportsTheFailedAndNotRunOperations()
     {
@@ -454,18 +483,18 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
 
     private Task<PlanDto> TryPreviewAsync(List<PlanOperationDto> operations) => AsCallerAsync(Allowed, Credential.Session, null, async () => (await Run<IMediator, CreatePlanResponse>(m => m.RequestAsync<CreatePlanRequest, CreatePlanResponse>(new CreatePlanRequest { SpaceId = 1, Operations = operations }), builder => AsCaller(builder, Allowed))).Data);
 
-    private Task<ApplyPlanResultDto> ApplyAsync(ApplyPlanCommand command, int userId = Allowed, Credential credential = Credential.Session, string idempotencyKey = null) => AsCallerAsync(userId, credential, idempotencyKey, async () =>
+    private Task<ApplyPlanResultDto> ApplyAsync(ApplyPlanCommand command, int userId = Allowed, Credential credential = Credential.Session, string idempotencyKey = null, CallerOrigin? entry = null) => AsCallerAsync(new CallerSetup(userId, credential, idempotencyKey, entry), async () =>
     {
         var response = await Run<IMediator, ApplyPlanResponse>(m => m.SendAsync<ApplyPlanCommand, ApplyPlanResponse>(command), builder => AsCaller(builder, userId));
 
         return response.Data;
     });
 
-    private async Task<object> TryApplyAsync(ApplyPlanCommand command, int userId = Allowed, Credential credential = Credential.Session, string idempotencyKey = null)
+    private async Task<object> TryApplyAsync(ApplyPlanCommand command, int userId = Allowed, Credential credential = Credential.Session, string idempotencyKey = null, CallerOrigin? entry = null)
     {
         try
         {
-            return await ApplyAsync(command, userId, credential, idempotencyKey);
+            return await ApplyAsync(command, userId, credential, idempotencyKey, entry);
         }
         catch (Exception ex)
         {
@@ -473,12 +502,19 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
         }
     }
 
-    private async Task<T> AsCallerAsync<T>(int userId, Credential credential, string idempotencyKey, Func<Task<T>> action)
+    // Entry: the AI-agent entry the request came in through (the MCP endpoint sets Mcp), as AiAgentEntryMetadata sets it on HttpContext.Features.
+    private sealed record CallerSetup(int UserId, Credential Credential, string IdempotencyKey, CallerOrigin? Entry = null);
+
+    private Task<T> AsCallerAsync<T>(int userId, Credential credential, string idempotencyKey, Func<Task<T>> action) => AsCallerAsync(new CallerSetup(userId, credential, idempotencyKey), action);
+
+    private async Task<T> AsCallerAsync<T>(CallerSetup setup, Func<Task<T>> action)
     {
         var accessor = CurrentScope.Resolve<IHttpContextAccessor>();
-        var http = new DefaultHttpContext { User = new ClaimsPrincipal(Identity(credential, userId)) };
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(Identity(setup.Credential, setup.UserId)) };
 
-        if (idempotencyKey != null) http.Request.Headers["Idempotency-Key"] = idempotencyKey;
+        if (setup.IdempotencyKey != null) http.Request.Headers["Idempotency-Key"] = setup.IdempotencyKey;
+
+        if (setup.Entry is { } entry) http.Features.Set<IAiAgentEntryFeature>(new AiAgentEntryFeature(entry));
 
         accessor.HttpContext = http;
 

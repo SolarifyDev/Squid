@@ -140,6 +140,7 @@ public class SquidErrorResponsesTests
         { typeof(PlanApplyInProgressException), HttpStatusCode.Conflict },
         { typeof(PlanOperationRejectedException), HttpStatusCode.BadRequest },
         { typeof(Squid.Api.Mcp.Exceptions.OperationChangesStateException), HttpStatusCode.BadRequest },
+        { typeof(McpRequestStateInvalidException), HttpStatusCode.BadRequest },
     };
 
     [Theory]

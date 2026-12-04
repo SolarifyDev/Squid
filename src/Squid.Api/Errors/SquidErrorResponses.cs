@@ -158,6 +158,7 @@ public static class SquidErrorResponses
         PlanConfirmationRequiredException => HttpStatusCode.Conflict,
         PlanApplyInProgressException => HttpStatusCode.Conflict,
         PlanOperationRejectedException => HttpStatusCode.BadRequest,
+        McpRequestStateInvalidException => HttpStatusCode.BadRequest,
         OperationChangesStateException => HttpStatusCode.BadRequest,
         _ => HttpStatusCode.InternalServerError
     };
@@ -199,6 +200,7 @@ public static class SquidErrorResponses
         PlanConfirmationRequiredException => PlanConfirmationRequiredException.ErrorKind,
         PlanApplyInProgressException => PlanApplyInProgressException.ErrorKind,
         PlanOperationRejectedException rejected => rejected.Issues?.FirstOrDefault()?.Code,
+        McpRequestStateInvalidException => McpRequestStateInvalidException.ErrorKind,
         OperationChangesStateException => OperationChangesStateException.ErrorKind,
         _ => null
     };

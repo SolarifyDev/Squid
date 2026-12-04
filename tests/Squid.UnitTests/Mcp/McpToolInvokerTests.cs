@@ -16,8 +16,8 @@ using Squid.Message.Requests.Deployments.ServerTask;
 namespace Squid.UnitTests.Mcp;
 
 /// <summary>
-/// The invoker's pipeline: every tool sends exactly one message through the Mediator, declared submitted (with no credentials) before it is sent
-/// and cleared after, bound by the canonical binding rule from the tool's arguments; squid_call_read refuses a change; failures and successes
+/// The invoker's pipeline: every tool sends exactly one message through the Mediator, declared submitted (a read with no credentials, the apply of
+/// a plan with an idempotency key) before it is sent and cleared after, bound by the canonical binding rule from the tool's arguments; squid_call_read refuses a change; failures and successes
 /// come back as tool results.
 /// </summary>
 public class McpToolInvokerTests
@@ -234,11 +234,16 @@ public class McpToolInvokerTests
         JsonNode.DeepEquals(Structured(result)["data"], JsonNode.Parse(Text(result))).ShouldBeTrue();
     }
 
-    private static object SampleArguments(string tool) => tool switch
+    public static object SampleArguments(string tool) => tool switch
     {
         McpTools.DescribeOperation => new { operationId = "Environment_ListEnvironments" },
         McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
         McpTools.GetTask or McpTools.GetTaskLog => new { taskId = 1 },
+        McpTools.PreviewPlan => new { operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },
+        McpTools.ApplyPlan => new { token = "sqp1.token", operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },
+        McpTools.PlanCreateProject => new { project = new { name = "web", slug = "web", lifecycleId = 3, projectGroupId = 4 } },
+        McpTools.PlanCreateRelease => new { projectId = 5, channelId = 6, version = "1.0.0" },
+        McpTools.PlanDeploy => new { releaseId = 7, environmentId = 8 },
         _ => null
     };
 

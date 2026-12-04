@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using Squid.Api.Plans;
 using Squid.Core.Services.AiAgents.Contract;
+using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Messaging;
 using Squid.Core.Settings.Mcp;
 using Squid.Message.Models.AiAgents;
@@ -13,7 +14,8 @@ namespace Squid.Api.Mcp;
 /// The tools of the tool table (<see cref="McpTools.All"/> in the host) resolved once against the canonical route table. A tool that sends one message takes the arguments of the
 /// operation that binds it (<see cref="CanonicalOperations.BindableFrom"/>): its route parameters, its input as the agent catalog describes it
 /// (flattened: no <c>$ref</c>, no root <c>anyOf</c>) and, when the message works in a space, <c>spaceId</c>. No schema is written by hand
-/// except the fixed shape of a tool that names its operation. The tools are resolved when <see cref="McpEndpoint.MapSquidMcp"/> maps the
+/// except the fixed shape of a tool that names its operation. A tool that previews one command as a plan takes that command's arguments; the
+/// apply tool takes its message's arguments with an <c>idempotencyKey</c> and without <c>confirmationMethod</c>. The tools are resolved when <see cref="McpEndpoint.MapSquidMcp"/> maps the
 /// endpoint, so a row whose message no canonical operation binds stops the host from starting instead of failing every MCP call.
 /// </summary>
 public sealed class McpToolCatalog(CanonicalOperations operations, IOperationCatalog catalog, McpSetting setting, IReadOnlyList<McpToolDefinition> definitions)
@@ -25,6 +27,11 @@ public sealed class McpToolCatalog(CanonicalOperations operations, IOperationCat
     public const string RouteValuesArgument = "routeValues";
 
     public const string QueryArgument = "query";
+
+    public const string IdempotencyKeyArgument = "idempotencyKey";
+
+    /// <summary>How the plan was confirmed: never an argument of the apply tool, since only the server says it (resend or elicitation).</summary>
+    public const string ConfirmationMethodProperty = "confirmationMethod";
 
     private readonly Lazy<IReadOnlyList<McpTool>> _tools = new(() => definitions.Select(d => Resolve(d, operations, catalog, setting)).ToList());
 
@@ -39,12 +46,17 @@ public sealed class McpToolCatalog(CanonicalOperations operations, IOperationCat
     {
         if (definition.NamesOperation) return new McpTool(definition, null, ProtocolToolOf(definition, NamedOperationSchema(), definition.Usage));
 
-        var operation = operations.BindableFrom(definition.MessageType) ?? throw new InvalidOperationException($"MCP tool {definition.Name}: no canonical operation binds {definition.MessageType.Name} from a request");
-        var description = catalog.Describe(operation.OperationId) ?? throw new InvalidOperationException($"MCP tool {definition.Name}: the agent catalog does not describe {operation.OperationId}");
+        var operation = BindableFrom(operations, definition, definition.MessageType);
+        var planned = definition.PlannedType == null ? null : BindableFrom(operations, definition, definition.PlannedType);
+        var description = catalog.Describe((planned ?? operation).OperationId) ?? throw new InvalidOperationException($"MCP tool {definition.Name}: the agent catalog does not describe {(planned ?? operation).OperationId}");
         var schema = OperationSchema(description, definition.Defaults?.Invoke(setting));
 
-        return new McpTool(definition, operation, ProtocolToolOf(definition, schema, $"{MessageMetadata.SummaryOf(definition.MessageType)} {definition.Usage}"));
+        if (definition.AppliesPlan) AdaptToApply(schema);
+
+        return new McpTool(definition, operation, ProtocolToolOf(definition, schema, $"{MessageMetadata.SummaryOf(definition.PlannedType ?? definition.MessageType)} {definition.Usage}"), planned);
     }
+
+    private static CanonicalOperation BindableFrom(CanonicalOperations operations, McpToolDefinition definition, Type messageType) => operations.BindableFrom(messageType) ?? throw new InvalidOperationException($"MCP tool {definition.Name}: no canonical operation binds {messageType.Name} from a request");
 
     private static Tool ProtocolToolOf(McpToolDefinition definition, JsonObject schema, string description) => new()
     {
@@ -84,6 +96,26 @@ public sealed class McpToolCatalog(CanonicalOperations operations, IOperationCat
             [SpaceIdArgument] = SpaceIdSchema()
         },
         ["required"] = new JsonArray(OperationIdArgument)
+    };
+
+    // The apply tool takes an idempotency key (one derived from the token when the call names none) and never says itself how a plan was confirmed.
+    private static void AdaptToApply(JsonObject schema)
+    {
+        var properties = PropertiesOf(schema);
+
+        properties.Remove(ConfirmationMethodProperty);
+
+        if (schema["required"] is JsonArray required) schema["required"] = new JsonArray(required.Where(r => r?.GetValue<string>() != ConfirmationMethodProperty).Select(r => r!.DeepClone()).ToArray());
+
+        properties[IdempotencyKeyArgument] = IdempotencyKeySchema();
+    }
+
+    private static JsonObject IdempotencyKeySchema() => new()
+    {
+        ["type"] = "string",
+        ["maxLength"] = IdempotencyHeaders.MaxKeyLength,
+        ["pattern"] = IdempotencyHeaders.KeyPattern,
+        ["description"] = "Optional. Applying again with the same key and arguments answers the first result instead of running twice; without it, a key derived from the token is used."
     };
 
     private static JsonObject SpaceIdSchema() => new() { ["type"] = "integer", ["description"] = "The space to work in (see squid_get_context); without it, the space of the X-Space-Id header." };

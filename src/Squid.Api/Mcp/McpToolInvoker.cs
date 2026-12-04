@@ -4,50 +4,87 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
+using Squid.Api.OpenApi;
 using Squid.Core.Services.AiAgents;
+using Squid.Core.Services.Idempotency.Exceptions;
+using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
+using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Settings.Mcp;
+using Squid.Message.Commands.Plans;
 using Squid.Message.Contracts;
+using Squid.Message.Models.AiAgents;
 using Squid.Message.Models.Plans;
+using Squid.Message.Requests.Plans;
 using Squid.Message.Response;
 
 namespace Squid.Api.Mcp;
 
 /// <summary>
 /// <see cref="IMcpToolInvoker"/> over the request's own scope: the operation binder (the one binding rule of canonical routes), the agent call
-/// context and the Mediator. Each call is one flat pipeline: BindArguments → BuildMessage → EnsureKind → AssignSpace → Submit → Dispatch →
-/// ToToolResult. The message is declared submitted (with no credentials: a read carries none), so the AI-agent gate checks it as a top-level
-/// call, and it runs through the same pipe as REST (authorization, space scope, validation, the gate). Any failure becomes an <c>isError</c>
-/// result; a malformed call is a protocol error and is left to the SDK.
+/// context and the Mediator. Each call is one flat pipeline: BindArguments → BuildMessage → EnsureKind → AssignSpace → ConfirmPlan → Submit →
+/// Dispatch → ToToolResult. The message is declared submitted, so the AI-agent gate checks it as a top-level call, and it runs through the same
+/// pipe as REST (authorization, space scope, validation, the gate, idempotency). A read carries no credentials; the apply of a plan carries an
+/// idempotency key (McpToolInvoker.Confirmation.cs says how its confirmation is handled). A plan's operations are read exactly as sent, so a
+/// reference to an earlier operation's result stays a reference. Any failure becomes an <c>isError</c> result; a malformed call is a protocol
+/// error and is left to the SDK, and so is a question for the person (MRTR).
 /// </summary>
-public sealed class McpToolInvoker(IMediator mediator, IAgentCallContext callContext, IOperationBinder binder, McpToolCatalog catalog, McpSetting setting) : IMcpToolInvoker
+public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext callContext, IOperationBinder binder, McpToolCatalog catalog, McpSetting setting, MediatorMessageCatalog messages, McpRequestStateCodec states, ICurrentUser currentUser, IRequestProvenanceAccessor provenance) : IMcpToolInvoker
 {
+    private static readonly JsonSerializerOptions PlanBodyOptions = new(JsonSerializerDefaults.Web);
+
     private McpToolCall _ctx;
 
-    public async Task<CallToolResult> InvokeAsync(McpTool tool, IDictionary<string, JsonElement> arguments, CancellationToken ct)
+    public async Task<CallToolResult> InvokeAsync(McpTool tool, McpToolRequest request, CancellationToken ct)
     {
         try
         {
-            _ctx = new McpToolCall(tool, arguments);
+            _ctx = new McpToolCall(tool, request);
 
             BindArguments();
             BuildMessage();
             EnsureKind();
             AssignSpace();
+            ConfirmPlan();
             Submit();
             await DispatchAsync(ct).ConfigureAwait(false);
 
             return ToToolResult();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not McpProtocolException)
+        catch (PlanConfirmationRequiredException ex) when (CanAskToConfirm)
+        {
+            throw AskToConfirm(ex.Confirmation);
+        }
+        catch (PlanNotConfirmedException ex)
+        {
+            return ToNotApplied(ex);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not McpProtocolException and not InputRequiredException)
         {
             return ToErrorResult(ex);
         }
     }
 
-    private void BindArguments() => _ctx.Arguments = McpArguments.Bind(_ctx.Tool, _ctx.Given, setting, catalog.MessageTypeOf);
+    private void BindArguments() => _ctx.Arguments = McpArguments.Bind(_ctx.Tool, _ctx.Request.Arguments, setting, catalog.MessageTypeOf);
 
-    private void BuildMessage() => _ctx.Bound = binder.Bind(_ctx.Arguments.Operation);
+    private void BuildMessage() => _ctx.Bound = _ctx.Tool.Definition.CarriesPlan ? ReadPlanMessage() : binder.Bind(_ctx.Arguments.Operation);
+
+    // As REST reads the body of a plan route: the binder would turn a reference in the plan's operations into a placeholder.
+    private BoundOperation ReadPlanMessage()
+    {
+        var type = _ctx.Tool.Operation.MessageType;
+
+        try
+        {
+            var message = _ctx.Arguments.Operation.Body?.Deserialize(type, PlanBodyOptions) ?? Activator.CreateInstance(type);
+
+            return new BoundOperation(message, _ctx.Tool.Operation.HttpMethod, messages.ResponseOf(type), [], []);
+        }
+        catch (JsonException ex)
+        {
+            throw new PlanOperationRejectedException(PlanIssueCodes.InvalidBody, $"The arguments do not match {type.Name}: {ex.Message}");
+        }
+    }
 
     // A tool sends only the kind of call it is declared for: squid_call_read never sends a change, whatever operation it is named.
     private void EnsureKind()
@@ -66,7 +103,11 @@ public sealed class McpToolInvoker(IMediator mediator, IAgentCallContext callCon
         if (property is { CanWrite: true }) property.SetValue(_ctx.Bound.Message, spaceId);
     }
 
-    private void Submit() => callContext.Submit(_ctx.Bound.Message);
+    private void Submit() => callContext.Submit(_ctx.Bound.Message, CredentialsOf());
+
+    // An apply always carries an idempotency key, the call's own or one derived from its token, so a model that retries it replays it instead of
+    // running it twice. A read carries none.
+    private AgentCallCredentials CredentialsOf() => _ctx.Bound.Message is ApplyPlanCommand apply ? new AgentCallCredentials(_ctx.Arguments.IdempotencyKey ?? McpIdempotencyKeys.DefaultFor(apply.Token)) : null;
 
     private async Task DispatchAsync(CancellationToken ct)
     {
@@ -80,14 +121,23 @@ public sealed class McpToolInvoker(IMediator mediator, IAgentCallContext callCon
         }
     }
 
-    private CallToolResult ToToolResult() => McpToolResults.Success(_ctx.Response, setting.MaxResultChars);
+    private CallToolResult ToToolResult() => _ctx.Bound.Message switch
+    {
+        CreatePlanRequest preview => McpToolResults.Preview(_ctx.Response, preview, setting.MaxResultChars),
+        ApplyPlanCommand => McpToolResults.Applied(_ctx.Response, setting.MaxResultChars),
+        _ => McpToolResults.Success(_ctx.Response, setting.MaxResultChars)
+    };
 
     private CallToolResult ToErrorResult(Exception exception)
     {
         LogFailure(exception);
 
-        return McpToolResults.Error(exception);
+        return McpToolResults.Error(exception, IsRetryOfAnAnsweredApply(exception) ? McpNextSteps.AlreadyApplied : null);
     }
+
+    // The key derived from the token names one plan, so a reuse under it is a retry of that plan's apply that no longer matches what was stored:
+    // one confirmed through the server's question stored the server-set confirmation, which a plain retry does not carry. Its stored result stands.
+    private bool IsRetryOfAnAnsweredApply(Exception exception) => exception is IdempotencyKeyReusedException && _ctx?.Bound?.Message is ApplyPlanCommand && _ctx.Arguments.IdempotencyKey == null;
 
     // A server failure is an error, as on REST; a refusal the agent can act on (403, 404, validation) is a warning.
     private void LogFailure(Exception exception)
@@ -98,11 +148,11 @@ public sealed class McpToolInvoker(IMediator mediator, IAgentCallContext callCon
         else Log.Warning("MCP tool {Tool} refused: {Message}", tool, exception.Message);
     }
 
-    private sealed class McpToolCall(McpTool tool, IDictionary<string, JsonElement> given)
+    private sealed class McpToolCall(McpTool tool, McpToolRequest request)
     {
         public McpTool Tool { get; } = tool;
 
-        public IDictionary<string, JsonElement> Given { get; } = given;
+        public McpToolRequest Request { get; } = request;
 
         public McpBoundArguments Arguments { get; set; }
 

@@ -5,6 +5,8 @@ using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Plans;
+using Squid.Message.Enums.Plans;
+using Squid.Message.Models.Plans;
 using Squid.Message.Response;
 
 namespace Squid.Api.Mcp;
@@ -17,7 +19,38 @@ public static class McpNextSteps
 {
     public const string TellTheUser = "A person must do this in Squid; tell the user, and do not retry.";
 
+    public const string PreviewFirst = "This operation changes state: preview it with squid_preview_plan (or a squid_plan_* tool), then apply the plan with squid_apply_plan.";
+
+    public const string PreviewAgain = "Preview the same operations again (squid_preview_plan, or the squid_plan_* tool you used), then apply the new plan with squid_apply_plan.";
+
+    /// <summary>
+    /// A retry of an apply under the key derived from its token that no longer matches what was stored: the plan was already applied with the
+    /// confirmation it got then (when Squid asked the person, the model cannot send that answer again). Its result stands.
+    /// </summary>
+    public const string AlreadyApplied = "This plan was already applied, with the confirmation it got then (which this call does not repeat). Do not apply it again: follow a deployment with squid_get_task (its taskId was in the first result) or read what it created with the list tools.";
+
     public static string For(SquidResponse envelope, Exception exception) => ForErrorKind(envelope, exception) ?? ForStatus(envelope);
+
+    /// <summary>What to do after an apply: follow what it started, or, when an operation failed or the call was interrupted, resume it with a new key.</summary>
+    public static string ForApplied(ApplyPlanResultDto applied) => applied.Status switch
+    {
+        PlanApplyStatus.Applied => "Applied. Follow a deployment it started with squid_get_task (taskId in that operation's data).",
+        PlanApplyStatus.Interrupted => "The apply was interrupted; what ran stays applied. To resume, call squid_apply_plan again with the same arguments and a new idempotencyKey.",
+        _ => "An operation failed (see its errors) and the ones after it did not run; what ran before it stays applied. Calling again with the same arguments answers this same result: fix the cause, then call squid_apply_plan with the same arguments and a new idempotencyKey to resume, or preview the plan again."
+    };
+
+    /// <summary>What to do with a plan just previewed: fix its blockers, or apply it (a High plan only once a person confirms it).</summary>
+    public static string ForPlan(PlanDto plan)
+    {
+        if (plan.Token == null) return "Nothing changed. The plan has blockers (see each operation's blockers): fix the operations and preview again.";
+
+        var apply = $"Nothing changed yet. To apply it, call squid_apply_plan with the arguments in {McpToolResults.ApplyWithProperty}, exactly as given, before {plan.ExpiresAt?.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC.";
+
+        return plan.RequiresConfirmation ? $"{apply} The plan is {plan.Risk} risk: a person must confirm it, and squid_apply_plan will say how." : apply;
+    }
+
+    // The resend path: the agent shows the summary to the person, and applies only on their yes.
+    private static string ConfirmFirst(PlanConfirmationRequiredException exception) => $"Show this summary to the user and ask them whether to apply the plan. Only if they confirm, call squid_apply_plan again with the same arguments and confirmedPlanId \"{exception?.Confirmation.PlanId}\". If they do not, do not apply it.";
 
     private static string ForErrorKind(SquidResponse envelope, Exception exception) => envelope.ErrorKind switch
     {
@@ -25,7 +58,11 @@ public static class McpNextSteps
         AiAgentAccessDisabledException.ErrorKind => "AI agents are disabled in this space; tell the user, and do not retry.",
         AiAgentWritesDisabledException.ErrorKind => "AI agents may only read in this space; tell the user, and do not retry the change.",
         AiAgentSpaceUnresolvedException.ErrorKind => "Pass spaceId (squid_get_context lists your spaces), then call again.",
-        PlanRequiredException.ErrorKind or IdempotencyKeyRequiredException.ErrorKind or OperationChangesStateException.ErrorKind => "This operation changes state, and these tools only read; do not retry it here.",
+        PlanRequiredException.ErrorKind or IdempotencyKeyRequiredException.ErrorKind or OperationChangesStateException.ErrorKind => PreviewFirst,
+        PlanConfirmationRequiredException.ErrorKind => ConfirmFirst(exception as PlanConfirmationRequiredException),
+        PlanDriftedException.ErrorKind or PlanExpiredException.ErrorKind or PlanRequestMismatchException.ErrorKind or PlanTokenInvalidException.ErrorKind => PreviewAgain,
+        McpRequestStateInvalidException.ErrorKind => "The confirmation could not be verified (it expired, or was for another plan or caller) and nothing ran; call squid_apply_plan again with the same arguments to ask again.",
+        IdempotencyKeyReusedException.ErrorKind => "This idempotencyKey was already used for a different apply; send a new idempotencyKey for a new apply.",
         IdempotentRequestInFlightException.ErrorKind or PlanApplyInProgressException.ErrorKind => $"Wait {SquidErrorResponses.RetryAfterSeconds(exception) ?? 1}s, then call again with the same arguments.",
         PlanIssueCodes.UnknownOperation => "Find the operation id with squid_search_operations, then call again.",
         PlanIssueCodes.OperationNotPlannable => "This operation cannot be called by an agent; find another with squid_search_operations.",
