@@ -489,7 +489,8 @@ try {
             $podSaToken = [System.IO.Path]::Combine($POD_SA_DIR, "token")
             if (Test-Path $POD_SA_DIR -PathType Container) {
                 $podSaDenied = $null
-                try { [void][System.IO.File]::ReadAllBytes($podSaToken) } catch { if ($_.Exception.GetBaseException() -is [System.UnauthorizedAccessException]) { $podSaDenied = $_.Exception.GetBaseException().Message } }
+                # .NET on Linux reports a denial as UnauthorizedAccessException wrapping an IOException, and PowerShell wraps both again, so walk the whole chain.
+                try { [void][System.IO.File]::ReadAllBytes($podSaToken) } catch { for ($e = $_.Exception; $e; $e = $e.InnerException) { if ($e -is [System.UnauthorizedAccessException]) { $podSaDenied = $e.Message; break } } }
                 if ($podSaDenied) {
                     $POD_SA_WHO = if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix) { "$(id -un) (uid $(id -u), gid $(id -g))" } else { [System.Environment]::UserName }
                     $POD_SA_SEEN = $podSaDenied
