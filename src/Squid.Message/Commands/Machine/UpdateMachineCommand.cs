@@ -94,9 +94,9 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
 
     public string BaseUrl { get; set; }
 
-    public string InlineGatewayToken { get; set; }
+    [SecretField] public string InlineGatewayToken { get; set; }
 
-    public string InlineHooksToken { get; set; }
+    [SecretField] public string InlineHooksToken { get; set; }
 
     // ── SSH endpoint ────────────────────────────────────────────────────
 
@@ -116,7 +116,7 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
 
     public string ProxyUsername { get; set; }
 
-    public string ProxyPassword { get; set; }
+    [SecretField] public string ProxyPassword { get; set; }
 
     // ── Shared across endpoints that support it (K8sApi / OpenClaw / SSH) ──
 

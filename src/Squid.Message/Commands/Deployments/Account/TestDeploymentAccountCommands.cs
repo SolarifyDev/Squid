@@ -16,7 +16,7 @@ public class TestDeploymentAccountCommand : ICommand, ISpaceScoped
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
     public AccountType AccountType { get; set; }
-    public JsonElement? Credentials { get; set; }
+    [SecretField] public JsonElement? Credentials { get; set; }
 }
 
 /// <summary>
@@ -33,7 +33,7 @@ public class TestSavedDeploymentAccountCommand : ICommand, ISpaceScoped
     [ResourceScope(ResourceKind.DeploymentAccount)]
     public int AccountId { get; set; }
     public AccountType AccountType { get; set; }
-    public JsonElement? Credentials { get; set; }
+    [SecretField] public JsonElement? Credentials { get; set; }
     public List<string> ClearCredentialFields { get; set; }
 }
 

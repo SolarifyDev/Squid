@@ -21,7 +21,7 @@ public class UpdateExternalFeedCommand : ICommand, ISpaceScoped
 
     public string Username { get; set; }
     
-    public string PasswordNewValue { get; set; }
+    [SecretField] public string PasswordNewValue { get; set; }
 
     public string Name { get; set; }
 

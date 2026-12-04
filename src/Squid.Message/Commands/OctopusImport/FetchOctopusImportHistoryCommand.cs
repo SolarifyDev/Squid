@@ -18,7 +18,7 @@ public class FetchOctopusImportHistoryCommand : ICommand, ISpaceScoped
 
     public string ServerUrl { get; set; }
 
-    public string ApiKey { get; set; }
+    [SecretField] public string ApiKey { get; set; }
 
     public string OctopusSpaceId { get; set; }
 }

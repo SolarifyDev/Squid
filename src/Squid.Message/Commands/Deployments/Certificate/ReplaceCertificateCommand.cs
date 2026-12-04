@@ -13,8 +13,8 @@ public class ReplaceCertificateCommand : ICommand, ISpaceScoped
     public int? SpaceId { get; set; }
     [ResourceScope(ResourceKind.Certificate)]
     public int Id { get; set; }
-    public string CertificateData { get; set; }
-    public string Password { get; set; }
+    [SecretField] public string CertificateData { get; set; }
+    [SecretField] public string Password { get; set; }
 }
 
 public class ReplaceCertificateResponse : SquidResponse<ReplaceCertificateResponseData>
