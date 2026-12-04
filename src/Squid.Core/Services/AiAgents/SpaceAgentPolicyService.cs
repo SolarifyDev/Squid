@@ -29,13 +29,19 @@ public sealed class SpaceAgentPolicyService(IRepository repository, SquidDbConte
         return ToDto(spaceId ?? 0, stored);
     }
 
+    public async Task<IReadOnlyList<SpaceAgentPolicyDto>> GetManyAsync(IReadOnlyCollection<int> spaceIds, CancellationToken ct)
+    {
+        var ids = spaceIds.Where(id => id > 0).Distinct().Order().ToList();
+        var stored = ids.Count == 0 ? new List<SpaceAgentPolicy>() : await repository.QueryNoTracking<SpaceAgentPolicy>(p => ids.Contains(p.Id)).ToListAsync(ct).ConfigureAwait(false);
+
+        return ids.Select(id => ToDto(id, stored.FirstOrDefault(p => p.Id == id))).ToList();
+    }
+
     public async Task<SpaceAgentPolicyDto> GetStrictestAsync(IReadOnlyCollection<int> spaceIds, CancellationToken ct)
     {
-        var ids = spaceIds.Where(id => id > 0).Distinct().ToList();
-        var stored = ids.Count == 0 ? new List<SpaceAgentPolicy>() : await repository.QueryNoTracking<SpaceAgentPolicy>(p => ids.Contains(p.Id)).ToListAsync(ct).ConfigureAwait(false);
-        var policies = ids.Select(id => ToDto(id, stored.FirstOrDefault(p => p.Id == id))).DefaultIfEmpty(ToDto(0, null)).ToList();
+        var policies = await GetManyAsync(spaceIds, ct).ConfigureAwait(false);
 
-        return policies.MinBy(Leniency);
+        return policies.DefaultIfEmpty(ToDto(0, null)).MinBy(Leniency);
     }
 
     public async Task<SpaceAgentPolicyDto> UpdateAsync(UpdateSpaceAgentPolicyCommand command, CancellationToken ct)

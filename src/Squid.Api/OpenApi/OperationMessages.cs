@@ -20,6 +20,12 @@ public sealed record OperationMessage(Type Type, bool Derived)
 
     public ChangeRisk? Risk => MessageMetadata.RiskOf(Type);
 
+    /// <summary>Whether the message works inside a space (<see cref="ISpaceScoped"/>).</summary>
+    public bool IsSpaceScoped => typeof(ISpaceScoped).IsAssignableFrom(Type);
+
+    /// <summary>Whether it only works inside a space: it is space-scoped and a permission it needs applies only inside a space.</summary>
+    public bool RequiresSpace => IsSpaceScoped && RequiredPermissions.Any(p => p.GetScope() == PermissionScope.SpaceOnly);
+
     public IReadOnlyList<Permission> RequiredPermissions => Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Select(a => a.Permission).Distinct().ToList();
 
     /// <summary>The permissions the pipe waives when a user-scoped message is about the caller (<c>[RequiresPermission(..., UnlessSelf = true)]</c> on an <see cref="IUserScoped"/> message).</summary>
