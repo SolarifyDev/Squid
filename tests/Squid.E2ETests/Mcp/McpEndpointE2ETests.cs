@@ -64,8 +64,9 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
 
     // ── Tools ───────────────────────────────────────────────────────────────
 
+    // Reads and plan previews are read-only; the apply of a plan is the one tool that changes state (destructive, reaches targets, idempotent by its key).
     [Fact]
-    public async Task TheToolList_IsTheReadTools_WithTitlesSchemasAndReadOnlyAnnotations()
+    public async Task TheToolList_IsTheTable_WithTitlesSchemasAndTheAnnotationsOfWhatEachSends()
     {
         await using var client = await ConnectAsync(ApiKeyHeaders(_agentKey));
 
@@ -75,12 +76,14 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
 
         foreach (var tool in tools.Select(t => t.ProtocolTool))
         {
+            var applies = tool.Name == McpTools.ApplyPlan;
+
             tool.Title.ShouldNotBeNullOrWhiteSpace(tool.Name);
             tool.InputSchema.GetProperty("type").GetString().ShouldBe("object", tool.Name);
-            tool.Annotations!.ReadOnlyHint.ShouldBe(true, tool.Name);
-            tool.Annotations.DestructiveHint.ShouldBe(false, tool.Name);
+            tool.Annotations!.ReadOnlyHint.ShouldBe(!applies, tool.Name);
+            tool.Annotations.DestructiveHint.ShouldBe(applies, tool.Name);
             tool.Annotations.IdempotentHint.ShouldBe(true, tool.Name);
-            tool.Annotations.OpenWorldHint.ShouldBe(false, tool.Name);
+            tool.Annotations.OpenWorldHint.ShouldBe(applies, tool.Name);
         }
     }
 

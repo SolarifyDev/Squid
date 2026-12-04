@@ -45,7 +45,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy"]);
     }
 
     [Fact]
@@ -56,11 +56,83 @@ public class McpToolTableTests
         McpTools.All.ShouldAllBe(t => !string.IsNullOrWhiteSpace(t.Title));
     }
 
+    // No tool sends a change itself: every one reads (a plan preview is a read), except the apply of a plan.
     [Fact]
-    public void EveryToolSendingOneMessage_SendsARead()
+    public void EveryTool_SendsARead_ExceptTheApplyOfAPlan()
     {
-        McpTools.All.Where(t => !t.NamesOperation).ShouldAllBe(t => AgentRiskPolicy.KindWhenSent(t.MessageType) == AgentCallKind.Read);
+        McpTools.All.Where(t => t.Name != McpTools.ApplyPlan).ShouldAllBe(t => t.Kind == AgentCallKind.Read);
+        McpTools.Find(McpTools.ApplyPlan).Kind.ShouldBe(AgentCallKind.PlanApply);
+        McpTools.All.ShouldAllBe(t => t.Kind != AgentCallKind.Direct);
     }
+
+    // Each curated plan tool previews the command of the stated risk, as a one-operation plan: its arguments are the command's, it sends the preview.
+    [Theory]
+    [InlineData(McpTools.PlanCreateProject, typeof(Squid.Message.Commands.Deployments.Project.CreateProjectCommand), Squid.Message.Enums.ChangeRisk.Low)]
+    [InlineData(McpTools.PlanCreateRelease, typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand), Squid.Message.Enums.ChangeRisk.Medium)]
+    [InlineData(McpTools.PlanDeploy, typeof(Squid.Message.Commands.Deployments.Deployment.CreateDeploymentCommand), Squid.Message.Enums.ChangeRisk.High)]
+    public void ACuratedPlanTool_PreviewsItsCommand_AsAPlan(string name, Type command, Squid.Message.Enums.ChangeRisk risk)
+    {
+        var tool = _host.Catalog.Find(name);
+
+        tool.Definition.PlannedType.ShouldBe(command);
+        tool.Definition.MessageType.ShouldBe(typeof(Squid.Message.Requests.Plans.CreatePlanRequest));
+        tool.Planned.MessageType.ShouldBe(command);
+        tool.Planned.Derived.ShouldBeFalse();
+        Squid.Core.Services.Messaging.MessageMetadata.RiskOf(command).ShouldBe(risk);
+        tool.ProtocolTool.Description.ShouldStartWith(Squid.Core.Services.Messaging.MessageMetadata.SummaryOf(command));
+        tool.ProtocolTool.Description.ShouldContain("squid_apply_plan");
+    }
+
+    // The annotations each group of tools gets, derived from what it sends (spec table): reads and previews are read-only, the apply is not.
+    [Theory]
+    [InlineData(McpTools.GetContext, true, false, true, false)]
+    [InlineData(McpTools.CallRead, true, false, true, false)]
+    [InlineData(McpTools.ListProjects, true, false, true, false)]
+    [InlineData(McpTools.PreviewPlan, true, false, true, false)]
+    [InlineData(McpTools.PlanDeploy, true, false, true, false)]
+    [InlineData(McpTools.ApplyPlan, false, true, true, true)]
+    public void EachToolGroup_HasItsAnnotations(string name, bool readOnly, bool destructive, bool idempotent, bool openWorld)
+    {
+        var annotations = _host.Catalog.Find(name).ProtocolTool.Annotations!;
+
+        annotations.ReadOnlyHint.ShouldBe(readOnly);
+        annotations.DestructiveHint.ShouldBe(destructive);
+        annotations.IdempotentHint.ShouldBe(idempotent);
+        annotations.OpenWorldHint.ShouldBe(openWorld);
+    }
+
+    [Fact]
+    public void ThePlanTools_TakeTheirMessagesArguments()
+    {
+        var preview = Schema(McpTools.PreviewPlan);
+        var project = Schema(McpTools.PlanCreateProject);
+
+        preview["properties"]!["operations"]!["type"]!.GetValue<string>().ShouldBe("array");
+        preview["properties"]!["spaceId"].ShouldNotBeNull();
+        project["properties"]!["project"].ShouldNotBeNull("the command's own input");
+        project["properties"]!["spaceId"]!["type"]!.GetValue<string>().ShouldBe("integer");
+        project["properties"]!["operations"].ShouldBeNull("a curated plan tool takes the command, not a plan");
+        project.ToJsonString().ShouldNotContain("$ref");
+    }
+
+    [Fact]
+    public void TheApplyTool_TakesAnIdempotencyKey_AndNeverAConfirmationMethod()
+    {
+        var apply = Schema(McpTools.ApplyPlan);
+        var properties = apply["properties"]!.AsObject().Select(p => p.Key).ToList();
+
+        properties.ShouldContain("token");
+        properties.ShouldContain("operations");
+        properties.ShouldContain("confirmedPlanId");
+        properties.ShouldContain("spaceId");
+        properties.ShouldNotContain("confirmationMethod", "only the server says how a plan was confirmed");
+        apply["properties"]!["idempotencyKey"]!["pattern"]!.GetValue<string>().ShouldBe(Squid.Core.Services.Idempotency.IdempotencyHeaders.KeyPattern);
+        apply["properties"]!["idempotencyKey"]!["maxLength"]!.GetValue<int>().ShouldBe(128);
+        (apply["required"]?.AsArray().Select(r => r!.GetValue<string>()) ?? []).ShouldNotContain("confirmationMethod");
+    }
+
+    [Fact]
+    public void ThereAre14Tools() => McpTools.All.Count.ShouldBe(14);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()
@@ -80,7 +152,7 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void ATool_ThatWouldSendAChange_CannotBeAnnotatedYet()
+    public void ATool_ThatWouldSendADirectChange_CannotBeAnnotated()
     {
         var change = new McpToolDefinition("squid_change", "Change", "", typeof(Squid.Message.Commands.Deployments.Environment.UpdateEnvironmentCommand));
 

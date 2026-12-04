@@ -11,7 +11,16 @@ using Squid.Api.Routing;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Plans;
 using Squid.Core.Settings.Mcp;
+using Microsoft.Extensions.Configuration;
+using Squid.Core.Settings.Authentication;
+using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Environment;
+using Squid.Message.Commands.Deployments.Project;
+using Squid.Message.Commands.Deployments.Release;
+using Squid.Message.Commands.Plans;
+using Squid.Message.Enums.Events;
+using Squid.Message.Models.Events;
+using Squid.Message.Requests.Plans;
 using Squid.Message.Models.AiAgents;
 using Squid.Message.Requests.AiAgents;
 using Squid.Message.Requests.Deployments.Environment;
@@ -40,7 +49,7 @@ public sealed class McpTestHost
         Operations = operations;
         AgentCatalog = catalog;
         Catalog = new McpToolCatalog(operations, catalog, Setting, definitions ?? McpTools.All);
-        Invoker = new McpToolInvoker(Mediator, CallContext, new OperationBinder(operations, messages), Catalog, Setting);
+        Invoker = new McpToolInvoker(Mediator, CallContext, new OperationBinder(operations, messages), Catalog, Setting, messages, States, User, Provenance);
     }
 
     public McpSetting Setting { get; }
@@ -57,7 +66,19 @@ public sealed class McpTestHost
 
     public McpToolInvoker Invoker { get; }
 
-    public Task<ModelContextProtocol.Protocol.CallToolResult> CallAsync(string tool, object arguments = null) => Invoker.InvokeAsync(Catalog.Find(tool), Arguments(arguments), CancellationToken.None);
+    public McpRequestStateCodec States { get; } = StatesFor(JwtKey);
+
+    public TestUser User { get; } = new() { Id = 7 };
+
+    public TestProvenance Provenance { get; } = new() { Current = new RequestProvenance(EventIdentityEstablishedWith.ApiKey, 12, null) };
+
+    public const string JwtKey = "mcp-unit-test-jwt-key";
+
+    public Task<ModelContextProtocol.Protocol.CallToolResult> CallAsync(string tool, object arguments = null) => CallAsync(tool, new McpToolRequest(Arguments(arguments)));
+
+    public Task<ModelContextProtocol.Protocol.CallToolResult> CallAsync(string tool, McpToolRequest request) => Invoker.InvokeAsync(Catalog.Find(tool), request, CancellationToken.None);
+
+    public static McpRequestStateCodec StatesFor(string jwtKey) => new(new JwtSymmetricKeySetting(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = jwtKey }).Build()));
 
     public static IDictionary<string, JsonElement> Arguments(object arguments) => arguments == null ? null : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(arguments));
 
@@ -71,7 +92,12 @@ public sealed class McpTestHost
         (typeof(ListMachinesRequest), typeof(ListMachinesResponse)),
         (typeof(GetServerTaskRequest), typeof(GetServerTaskResponse)),
         (typeof(GetServerTaskLogsRequest), typeof(GetServerTaskLogsResponse)),
-        (typeof(UpdateEnvironmentCommand), typeof(UpdateEnvironmentResponse))
+        (typeof(UpdateEnvironmentCommand), typeof(UpdateEnvironmentResponse)),
+        (typeof(CreatePlanRequest), typeof(CreatePlanResponse)),
+        (typeof(ApplyPlanCommand), typeof(ApplyPlanResponse)),
+        (typeof(CreateProjectCommand), typeof(CreateProjectResponse)),
+        (typeof(CreateReleaseCommand), typeof(CreateReleaseResponse)),
+        (typeof(CreateDeploymentCommand), typeof(CreateDeploymentResponse))
     ];
 
     private static Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescription[] Routes() =>
@@ -84,7 +110,12 @@ public sealed class McpTestHost
         Canonical("GET", "api/v2/machines", typeof(ListMachinesRequest), "Machine_ListMachines"),
         Canonical("GET", "api/v2/server-tasks/{taskId}", typeof(GetServerTaskRequest), "ServerTask_GetTask"),
         Canonical("GET", "api/v2/server-tasks/{taskId}/logs", typeof(GetServerTaskLogsRequest), "ServerTask_GetTaskLogs"),
-        Canonical("PUT", "api/v2/environments/{id}", typeof(UpdateEnvironmentCommand), "Environment_UpdateEnvironment")
+        Canonical("PUT", "api/v2/environments/{id}", typeof(UpdateEnvironmentCommand), "Environment_UpdateEnvironment"),
+        Canonical("POST", "api/v2/plans", typeof(CreatePlanRequest), "Plan_CreatePlan"),
+        Canonical("POST", "api/v2/plans/apply", typeof(ApplyPlanCommand), "Plan_ApplyPlan"),
+        Canonical("POST", "api/v2/projects", typeof(CreateProjectCommand), "Project_CreateProject"),
+        Canonical("POST", "api/v2/releases", typeof(CreateReleaseCommand), "Release_CreateRelease"),
+        Canonical("POST", "api/v2/deployments", typeof(CreateDeploymentCommand), "Deployment_CreateDeployment")
     ];
 
     private static Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescription Canonical(string method, string path, Type message, string operationId) => FakeApiDescriptions.Of(method, path, message, "List", new CanonicalRouteMetadata(operationId));
@@ -143,12 +174,14 @@ public sealed class RecordingMediator : IMediator
     }
 }
 
-/// <summary>Records which messages were declared submitted, and which are still declared (submitted and not yet exited).</summary>
+/// <summary>Records which messages were declared submitted (with the credentials each was declared with), and which are still declared (submitted and not yet exited).</summary>
 public sealed class RecordingCallContext : IAgentCallContext
 {
     public List<object> Submitted { get; } = [];
 
     public HashSet<object> Declared { get; } = new(ReferenceEqualityComparer.Instance);
+
+    public Dictionary<object, AgentCallCredentials> DeclaredCredentials { get; } = new(ReferenceEqualityComparer.Instance);
 
     public AgentCallCredentials Credentials => null;
 
@@ -156,6 +189,7 @@ public sealed class RecordingCallContext : IAgentCallContext
     {
         Submitted.Add(message);
         Declared.Add(message);
+        DeclaredCredentials[message] = credentials;
     }
 
     public AgentCallCredentials CredentialsFor(object message) => null;
@@ -167,4 +201,18 @@ public sealed class RecordingCallContext : IAgentCallContext
     public void MarkReplayed(object message)
     {
     }
+}
+
+public sealed class TestUser : Squid.Core.Services.Identity.ICurrentUser
+{
+    public int? Id { get; set; }
+
+    public string Name => "mcp-unit";
+
+    public bool IsInternal => false;
+}
+
+public sealed class TestProvenance : Squid.Core.Services.Identity.IRequestProvenanceAccessor
+{
+    public RequestProvenance Current { get; set; }
 }

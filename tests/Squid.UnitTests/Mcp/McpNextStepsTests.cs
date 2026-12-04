@@ -9,11 +9,12 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Message.Enums;
+using Squid.Message.Models.Plans;
 using Squid.Message.Response;
 
 namespace Squid.UnitTests.Mcp;
 
-/// <summary>The one line an agent reads after a failure: one row per error kind it can meet through the read tools, then per status code.</summary>
+/// <summary>The one line an agent reads after a failure: one row per error kind it can meet through the tools, then per status code.</summary>
 public class McpNextStepsTests
 {
     public static IEnumerable<object[]> Rows() =>
@@ -22,7 +23,16 @@ public class McpNextStepsTests
         [new AiAgentAccessDisabledException(1), HttpStatusCode.Forbidden, "disabled"],
         [new AiAgentWritesDisabledException(1, "X"), HttpStatusCode.Forbidden, "only read"],
         [new AiAgentSpaceUnresolvedException("X"), HttpStatusCode.Forbidden, "Pass spaceId"],
-        [new OperationChangesStateException("squid_call_read", "X_Y"), HttpStatusCode.BadRequest, "only read"],
+        [new OperationChangesStateException("squid_call_read", "X_Y"), HttpStatusCode.BadRequest, "squid_preview_plan"],
+        [new PlanRequiredException("X", ChangeRisk.High), HttpStatusCode.PreconditionRequired, "squid_preview_plan"],
+        [new PlanConfirmationRequiredException(new PlanConfirmationDto { PlanId = "p-1" }), HttpStatusCode.Conflict, "confirmedPlanId \"p-1\""],
+        [new PlanDriftedException(), HttpStatusCode.Conflict, McpNextSteps.PreviewAgain],
+        [new PlanExpiredException(DateTimeOffset.UtcNow), HttpStatusCode.Conflict, McpNextSteps.PreviewAgain],
+        [new PlanRequestMismatchException(), HttpStatusCode.UnprocessableEntity, McpNextSteps.PreviewAgain],
+        [new PlanTokenInvalidException(), HttpStatusCode.BadRequest, McpNextSteps.PreviewAgain],
+        [new McpRequestStateInvalidException(), HttpStatusCode.BadRequest, "squid_apply_plan again"],
+        [new PlanApplyInProgressException("p-1"), HttpStatusCode.Conflict, "same arguments"],
+        [new Squid.Core.Services.Idempotency.Exceptions.IdempotencyKeyReusedException("X"), HttpStatusCode.UnprocessableEntity, "new idempotencyKey"],
         [new PlanOperationRejectedException(PlanIssueCodes.UnknownOperation, "no"), HttpStatusCode.BadRequest, "squid_search_operations"],
         [new PlanOperationRejectedException(PlanIssueCodes.MissingRouteValue, "no"), HttpStatusCode.BadRequest, "squid_describe_operation"],
         [new PermissionDeniedException(Permission.ProjectView, "no"), HttpStatusCode.Forbidden, "ProjectView"],
