@@ -492,6 +492,11 @@ case "$ACCOUNT_TYPE" in
         ;;
     "PodServiceAccount")
         POD_SA_DIR="$(b64d '{{PodServiceAccountDirectory}}')"
+        if { [ -d "$POD_SA_DIR" ] && [ ! -x "$POD_SA_DIR" ]; } || { [ -e "$POD_SA_DIR/token" ] && [ ! -r "$POD_SA_DIR/token" ]; }; then
+            POD_SA_WHO="$(id -un 2>/dev/null || echo unknown) (uid $(id -u), gid $(id -g))"
+            POD_SA_SEEN="$(ls -ldL "$POD_SA_DIR" "$POD_SA_DIR/token" 2>&1 | tr '\n' ';' || true)"
+            fail_connect "the target uses the Pod Service Account, but this script runs as $POD_SA_WHO and cannot read $POD_SA_DIR/token [$POD_SA_SEEN]. The Squid server pod's securityContext (runAsUser or fsGroup) mounts the token readable only by that user or group. Remove runAsUser and fsGroup from the Squid server pod, set ScriptEnvironment:RunAsRunnerUser=false on the server, or select an account on the target instead."
+        fi
         if [ ! -f "$POD_SA_DIR/token" ]; then
             fail_connect "the target uses the Pod Service Account, but $POD_SA_DIR/token does not exist, so Squid is not running in a Kubernetes pod with a mounted service account. Run Squid inside the cluster, or select an account on the target instead."
         fi

@@ -6,6 +6,7 @@ using Squid.Core.Services.DeploymentExecution.Kubernetes;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
+using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Machine;
 using static Squid.UnitTests.Services.Deployments.Kubernetes.KubectlContextScriptHarness;
 
@@ -113,6 +114,66 @@ public class KubectlContextScriptBehaviourTests
 
         run.ExitCode.ShouldBe(1, run.Diagnostics());
         run.Stderr.Split('\n').ShouldContain($"{Prefix}the target uses the Pod Service Account, but {saDir}/token is empty.", run.Diagnostics());
+    }
+
+    // A pod securityContext (runAsUser / fsGroup) can leave the token unreadable to the account scripts run as. Root reads everything, so these skip as root.
+    [Theory]
+    [InlineData(Template.Context, false)]
+    [InlineData(Template.Context, true)]
+    [InlineData(Template.Setup, false)]
+    [InlineData(Template.Setup, true)]
+    public async Task PodServiceAccount_TokenTheScriptCannotRead_FailsNamingTheAccountTheFileAndTheFix(Template template, bool closeDirectory)
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess) return;
+
+        using var run = new KubectlContextScriptHarness();
+        var saDir = CreateServiceAccountDir(run, token: "pod-token", withCa: true);
+
+        try
+        {
+            if (closeDirectory) File.SetUnixFileMode(saDir, UnixFileMode.UserWrite);
+            else File.SetUnixFileMode(Path.Combine(saDir, "token"), UnixFileMode.None);
+
+            await run.RunAsync(RedirectPodServiceAccount(Render(template, Context(null, null, Endpoint(usePodServiceAccount: true))), saDir));
+        }
+        finally
+        {
+            File.SetUnixFileMode(saDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        run.ExitCode.ShouldBe(1, run.Diagnostics());
+
+        var line = run.Stderr.Split('\n').SingleOrDefault(l => l.StartsWith($"{Prefix}the target uses the Pod Service Account, but this script runs as {Environment.UserName} (uid ", StringComparison.Ordinal));
+
+        line.ShouldNotBeNull(run.Diagnostics());
+        line.ShouldContain($") and cannot read {saDir}/token [");
+        line.ShouldContain(closeDirectory ? "Permission denied" : "----------", customMessage: "the bracket must show what the file looks like to the account");
+        line.ShouldEndWith("The Squid server pod's securityContext (runAsUser or fsGroup) mounts the token readable only by that user or group. Remove runAsUser and fsGroup from the Squid server pod, set ScriptEnvironment:RunAsRunnerUser=false on the server, or select an account on the target instead.");
+        run.Stderr.ShouldNotContain("does not exist");
+        run.Calls.ShouldNotContain(c => c.StartsWith("kubectl config set "), run.Diagnostics());
+        (run.Stdout + run.Stderr).ShouldNotContain("pod-token");
+    }
+
+    [Fact]
+    public async Task PodServiceAccount_TokenTheScriptCannotRead_PowerShell_FailsNamingTheAccountTheFileAndTheFix()
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess || FindPowerShell() == null) return;
+
+        using var run = new KubectlContextScriptHarness();
+        var saDir = CreateServiceAccountDir(run, token: "pod-token", withCa: true);
+        var context = Context(null, null, Endpoint(usePodServiceAccount: true));
+        context.Syntax = ScriptSyntax.PowerShell;
+
+        File.SetUnixFileMode(Path.Combine(saDir, "token"), UnixFileMode.None);
+
+        await run.RunPowerShellAsync(RedirectPodServiceAccount(Render(Template.Context, context), saDir));
+
+        run.ExitCode.ShouldBe(1, run.Diagnostics());
+        run.Stderr.ShouldContain($"{Prefix}the target uses the Pod Service Account, but this script runs as {Environment.UserName} (uid ", customMessage: run.Diagnostics());
+        run.Stderr.ShouldContain($") and cannot read {saDir}/token [", customMessage: run.Diagnostics());
+        run.Stderr.ShouldContain("Remove runAsUser and fsGroup from the Squid server pod, set ScriptEnvironment:RunAsRunnerUser=false on the server, or select an account on the target instead.", customMessage: run.Diagnostics());
+        run.Stderr.ShouldNotContain("does not exist");
+        run.Calls.ShouldNotContain(c => c.StartsWith("kubectl config set "), run.Diagnostics());
     }
 
     [Theory]

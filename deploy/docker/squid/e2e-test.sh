@@ -271,6 +271,40 @@ scenario_isolation() {
     log "isolation: OK"
 }
 
+# A Kubernetes pod whose securityContext sets runAsUser or fsGroup gets its service-account token mounted readable only by that user or group. squid-runner cannot
+# read it then, and targets that use the Pod Service Account would fail, so the server must keep scripts on its own account and say exactly why. A readable token
+# (no securityContext, the Kubernetes default 0644) must not cost the isolation.
+scenario_isolation_pod_token() {
+    local shape mode dir_mode name logs sa_dir
+    # <token mode>/<directory mode>: readable; token closed; directory closed (the token itself looks fine, so the warning must show the directory too).
+    for shape in 644/755 600/755 644/700; do
+        mode="${shape%/*}"; dir_mode="${shape#*/}"
+        log "isolation: a mounted service-account token of mode $mode in a directory of mode $dir_mode"
+        name="$RUN_ID-pod-token-$mode-$dir_mode"
+        sa_dir="$(mktemp -d)"
+        echo "token-for-the-image-e2e" > "$sa_dir/token"
+        chmod "$mode" "$sa_dir/token"
+        chmod "$dir_mode" "$sa_dir"
+
+        run_squid "$name" "$name-data" -e SQUID_ADMIN_PASSWORD=Isolation-Pass-1 -v "$sa_dir:/var/run/secrets/kubernetes.io/serviceaccount:ro"
+        wait_for_status "$name" false
+        logs="$(docker logs "$name" 2>&1)"
+
+        if [[ "$shape" == "644/755" ]]; then
+            grep -q 'Script isolation is on' <<< "$logs" || fail "isolation: a readable token (mode 644, the Kubernetes default) switched isolation off; see the 'Script isolation' log line"
+        else
+            grep -q 'Script isolation is OFF' <<< "$logs" || fail "isolation: squid-runner cannot read the token ($shape), yet the server did not keep scripts on its own account; see the 'Script isolation' log line"
+            for expected in "cannot read the pod's service-account token /var/run/secrets/kubernetes.io/serviceaccount/token" "/var/run/secrets/kubernetes.io/serviceaccount: mode $dir_mode, owner uid" "/var/run/secrets/kubernetes.io/serviceaccount/token: mode $mode, owner uid" "'squid-runner' is uid 990" "runAsUser or fsGroup"; do
+                grep -qF "$expected" <<< "$logs" || fail "isolation: the warning for an unreadable token does not say '$expected'. Log lines: $(grep 'Script isolation' <<< "$logs")"
+            done
+        fi
+
+        docker rm -f -v "$name" >/dev/null 2>&1 || true
+        chmod 755 "$sa_dir"; rm -rf "$sa_dir"
+    done
+    log "isolation: service-account token OK"
+}
+
 # Same as `curl -fsSL .../install-squid.sh | bash -s -- <args>`: script on stdin, $0 = bash.
 run_installer() {
     bash -s -- --image "$IMAGE" "$@" < "$REPO_ROOT/deploy/scripts/install-squid.sh"
@@ -311,6 +345,7 @@ scenario_wizard_external
 scenario_unattended
 scenario_external
 scenario_isolation
+scenario_isolation_pod_token
 scenario_installer
 
 log "all scenarios passed"
