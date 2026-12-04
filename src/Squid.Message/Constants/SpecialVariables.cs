@@ -117,6 +117,21 @@ public static class SpecialVariables
         public const string StructuredConfigurationVariablesEnabled = "Squid.Action.StructuredConfigurationVariables.Enabled";
         public const string JsonConfigVariablesEnabled = "Squid.Action.JsonConfigVariables.Enabled";
         public const string JsonConfigVariablesTargets = "Squid.Action.JsonConfigVariables.Targets";
+        public const string PackageSkipIfAlreadyInstalled = "Squid.Action.Package.SkipIfAlreadyInstalled";
+        public const string PackagePurgeBeforeInstall = "Squid.Action.Package.PurgeBeforeInstall";
+        public const string PackagePreservePaths = "Squid.Action.Package.PreservePaths";
+        public const string PackageRetentionCount = "Squid.Action.Package.RetentionCount";
+        public const string PackageUseCurrentPointer = "Squid.Action.Package.UseCurrentPointer";
+        public const string PackageRollbackOnFailure = "Squid.Action.Package.RollbackOnFailure";
+        public const string ConfigurationTransformsEnabled = "Squid.Action.ConfigurationTransforms.Enabled";
+        public const string ConfigurationTransformsEnvironmentName = "Squid.Action.ConfigurationTransforms.EnvironmentName";
+        public const string ConfigurationTransformsAdditionalTransforms = "Squid.Action.ConfigurationTransforms.AdditionalTransforms";
+        public const string SubstituteInFilesEnabled = "Squid.Action.SubstituteInFiles.Enabled";
+        public const string SubstituteInFilesTargetFiles = "Squid.Action.SubstituteInFiles.TargetFiles";
+        public const string SubstituteInFilesShouldFailDeploymentOnSubstitutionFails = "Squid.Action.SubstituteInFiles.ShouldFailDeploymentOnSubstitutionFails";
+        public const string HealthCheckType = "Squid.Action.HealthCheck.Type";
+        public const string HealthCheckErrorHandling = "Squid.Action.HealthCheck.ErrorHandling";
+        public const string HealthCheckIncludeMachinesInDeployment = "Squid.Action.HealthCheck.IncludeMachinesInDeployment";
     }
 
     public static class Step

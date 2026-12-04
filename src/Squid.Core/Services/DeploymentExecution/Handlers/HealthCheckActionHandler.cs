@@ -147,9 +147,9 @@ public sealed class HealthCheckActionHandler(IDeploymentLifecycle lifecycle, IDe
 
     internal static HealthCheckSettings ParseSettings(DeploymentActionDto action)
     {
-        var typeStr = action.GetProperty("Squid.Action.HealthCheck.Type");
-        var errorStr = action.GetProperty("Squid.Action.HealthCheck.ErrorHandling");
-        var includeStr = action.GetProperty("Squid.Action.HealthCheck.IncludeMachinesInDeployment");
+        var typeStr = action.GetProperty(SpecialVariables.Action.HealthCheckType);
+        var errorStr = action.GetProperty(SpecialVariables.Action.HealthCheckErrorHandling);
+        var includeStr = action.GetProperty(SpecialVariables.Action.HealthCheckIncludeMachinesInDeployment);
 
         var checkType = string.Equals(typeStr, "ConnectionTest", StringComparison.OrdinalIgnoreCase)
             ? HealthCheckType.ConnectionTest
