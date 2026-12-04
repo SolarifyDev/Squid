@@ -29,6 +29,7 @@ public static class SwaggerExtensions
             c.OperationFilter<OperationIdFilter>();
             c.OperationFilter<RouteRoleFilter>();
             c.OperationFilter<SecurityRequirementFilter>();
+            c.OperationFilter<EmptyMessageParameterFilter>();
             c.OperationFilter<MessageFilter>();
             c.OperationFilter<PermissionsFilter>();
             c.OperationFilter<SpaceScopeFilter>();

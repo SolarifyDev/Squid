@@ -1,0 +1,20 @@
+namespace Squid.Core.Settings.Mcp;
+
+/// <summary>Tunables of the MCP endpoint. Code defaults only.</summary>
+public class McpSetting : IConfigurationSetting
+{
+    public const int DefaultMaxResultChars = 60_000;
+
+    public const int DefaultSearchLimit = 20;
+
+    public const int DefaultLogTailLines = 200;
+
+    /// <summary>The longest tool result, in characters of its JSON, returned whole; a longer one is cut there and marked truncated.</summary>
+    public int MaxResultChars { get; set; } = DefaultMaxResultChars;
+
+    /// <summary>How many operations <c>squid_search_operations</c> returns when the call does not say.</summary>
+    public int SearchLimit { get; set; } = DefaultSearchLimit;
+
+    /// <summary>How many log lines <c>squid_get_task_log</c> returns when the call does not say.</summary>
+    public int LogTailLines { get; set; } = DefaultLogTailLines;
+}

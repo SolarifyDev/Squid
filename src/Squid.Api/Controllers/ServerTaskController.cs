@@ -37,6 +37,7 @@ public class ServerTaskController : ControllerBase
 
     [HttpGet("{taskId:int}")]
     [CanonicalRoute("GET", "{taskId:int}", NotFoundWhenNull = true)]
+    [BindsAsMessage]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskResponse))]
     public async Task<IActionResult> GetTaskAsync(int taskId)
     {
@@ -66,6 +67,7 @@ public class ServerTaskController : ControllerBase
 
     [HttpGet("{taskId:int}/logs")]
     [CanonicalRoute("GET", "{taskId:int}/logs")]
+    [BindsAsMessage]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskLogsResponse))]
     public async Task<IActionResult> GetTaskLogsAsync(int taskId, [FromQuery] long? afterSequenceNumber = null, [FromQuery] int? take = null)
     {
