@@ -1,5 +1,6 @@
 using Correlate.AspNetCore;
 using Correlate.DependencyInjection;
+using Squid.Api.AiAgents;
 using Squid.Api.Filters;
 using Squid.Api.Controllers;
 using Squid.Api.OpenApi;
@@ -53,6 +54,7 @@ public class Startup
         app.UseCorrelate();
         app.UseBundledSpaFiles(env);
         app.UseRouting();
+        app.UseAiAgentEntry();
         app.UseCors();
         app.UseAuthentication();
         app.UseAuthorization();
