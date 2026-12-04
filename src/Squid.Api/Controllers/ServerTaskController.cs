@@ -83,6 +83,16 @@ public class ServerTaskController : ControllerBase
         return Ok(response);
     }
 
+    // A bounded long poll (at most 25 seconds): answers once the task has new log lines or changed state; the request's abort ends the wait.
+    [CanonicalRoute("GET", "{taskId:int}/progress", NotFoundWhenNull = true)]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(WaitServerTaskProgressResponse))]
+    public async Task<IActionResult> WaitTaskProgressAsync([FromQuery] WaitServerTaskProgressRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<WaitServerTaskProgressRequest, WaitServerTaskProgressResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("{taskId:int}/nodes/{nodeId:long}/logs")]
     [CanonicalRoute("GET", "{taskId:int}/nodes/{nodeId:long}/logs")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskNodeLogsResponse))]

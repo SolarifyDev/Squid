@@ -30,7 +30,7 @@ public partial class ServerTaskService
         };
     }
 
-    private static ServerTaskLogElementDto MapLog(Persistence.Entities.Deployments.ServerTaskLog log)
+    internal static ServerTaskLogElementDto MapLog(Persistence.Entities.Deployments.ServerTaskLog log)
     {
         return new ServerTaskLogElementDto
         {

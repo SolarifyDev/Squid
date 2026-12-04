@@ -66,7 +66,7 @@ public partial class ServerTaskService
         return roots;
     }
 
-    private static ServerTaskProgressDto BuildProgress(Persistence.Entities.Deployments.ServerTask task, IReadOnlyCollection<Persistence.Entities.Deployments.ActivityLog> flatNodes)
+    internal static ServerTaskProgressDto BuildProgress(Persistence.Entities.Deployments.ServerTask task, IReadOnlyCollection<Persistence.Entities.Deployments.ActivityLog> flatNodes)
     {
         if (task == null)
             return new ServerTaskProgressDto();

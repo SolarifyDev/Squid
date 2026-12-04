@@ -8,6 +8,8 @@ using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.Security;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.OctopusImport;
+using Squid.Message.Models.Deployments.ServerTask;
+using Squid.Message.Response;
 
 namespace Squid.Core.Middlewares.Logging;
 
@@ -69,6 +71,14 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
         return GetSafeValue(message);
     }
 
+    // Task log reads are polled (the UI, an agent following a deployment): their lines are already stored, so the log gets counts and cursors, not the lines again.
+    private static object GetSafeResult(object result) => result switch
+    {
+        SquidResponse<ServerTaskLogPageDto> page => new { page.Code, Lines = page.Data?.Items?.Count, page.Data?.HasMore, page.Data?.NextAfterSequenceNumber },
+        SquidResponse<ServerTaskProgressUpdateDto> wait => new { wait.Code, wait.Data?.State, wait.Data?.IsCompleted, Lines = wait.Data?.NewLines?.Count, wait.Data?.HasMoreLines, wait.Data?.NextSequenceNumber },
+        _ => GetSafeValue(result)
+    };
+
     private static object GetSafeValue(object value)
     {
         if (value == null)
@@ -114,7 +124,7 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
     public Task AfterExecute(TContext context, CancellationToken cancellationToken)
     {
         _logger.Information("----- Message {MessageName} handled - response: {@Response}",
-            context.Message.GetGenericTypeName(), GetSafeValue(context.Result));
+            context.Message.GetGenericTypeName(), GetSafeResult(context.Result));
         
         return Task.CompletedTask;
     }
