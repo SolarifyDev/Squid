@@ -12,7 +12,7 @@ using Squid.Message.Models.Account;
 namespace Squid.Api.Authentication.ApiKey;
 
 /// <summary>
-/// Authenticates the <c>X-API-KEY</c> header. A presented key that is rejected fails (rather than yielding no result) so the challenge can say
+/// Authenticates the <c>X-API-KEY</c> header, or an API key sent as <c>Authorization: Bearer API-…</c> (<see cref="BearerApiKey"/>). A presented key that is rejected fails (rather than yielding no result) so the challenge can say
 /// why; the authorization policy only merges succeeded schemes, so a valid JWT on the same request still authenticates exactly as before.
 /// </summary>
 public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthenticationOptions>
@@ -28,13 +28,9 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (!Request.Headers.TryGetValue(HeaderName, out var values))
-            return AuthenticateResult.NoResult();
+        var apiKey = PresentedKey();
 
-        var apiKey = values.ToString();
-
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return AuthenticateResult.NoResult();
+        if (apiKey == null) return AuthenticateResult.NoResult();
 
         var result = await _apiKeys.AuthenticateKeyAsync(apiKey, Context.RequestAborted).ConfigureAwait(false);
 
@@ -56,6 +52,17 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
         if (result.Failure is ApiKeyRejectedException rejected) Response.Headers.Append(HeaderNames.WWWAuthenticate, ApiKeyChallenge.HeaderValue(rejected.Outcome));
 
         await base.HandleChallengeAsync(properties).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The <c>X-API-KEY</c> header exactly as before; only when it is absent or blank, a key sent as a bearer token. A request carrying both therefore
+    /// authenticates with the header, as it always has (JwtBearer used to fail on the key-shaped token and the policy ignored that failure).
+    /// </summary>
+    private string PresentedKey()
+    {
+        var header = Request.Headers[HeaderName].ToString();
+
+        return string.IsNullOrWhiteSpace(header) ? BearerApiKey.From(Request) : header;
     }
 
     private static ClaimsPrincipal BuildPrincipal(ApiKeyIdentityDto key)

@@ -32,5 +32,6 @@ public static class ApiKeyMaterial
 
     public static bool IsHashedPlaceholder(string storedValue) => storedValue != null && storedValue.StartsWith(HashedPlaceholderPrefix, StringComparison.Ordinal);
 
-    private static bool IsCurrentFormat(string rawKey) => rawKey.Length == Prefix.Length + RandomLength && rawKey.StartsWith(Prefix, StringComparison.Ordinal);
+    /// <summary><c>API-</c> plus 32 characters. Also tells an API key sent as a bearer token apart from a JWT, which never starts with <c>API-</c>.</summary>
+    public static bool IsCurrentFormat(string rawKey) => rawKey != null && rawKey.Length == Prefix.Length + RandomLength && rawKey.StartsWith(Prefix, StringComparison.Ordinal);
 }
