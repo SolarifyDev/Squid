@@ -46,16 +46,10 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         "POST api/releases/update-variables",
     ];
 
-    // Bound actions whose 200 response type the map cannot name a message for: shared by several handlers, or answered by a handler without a response type.
+    // Bound actions whose bound message does not answer their 200 response type through the map (a handler without a response type).
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] BoundButNotDerivable =
     [
-        "POST api/machines/register/kubernetes-agent: bound RegisterKubernetesAgentCommand, derived none",
-        "POST api/machines/register/kubernetes-api: bound RegisterKubernetesApiCommand, derived none",
-        "POST api/machines/register/openclaw: bound RegisterOpenClawCommand, derived none",
-        "POST api/machines/register/ssh: bound RegisterSshCommand, derived none",
-        "POST api/machines/register/tentacle-listening: bound RegisterTentacleListeningCommand, derived none",
-        "POST api/machines/register/tentacle-polling: bound RegisterTentaclePollingCommand, derived none",
         "POST api/releases/delete: bound DeleteReleaseCommand, derived none",
         "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none",
     ];
@@ -183,9 +177,9 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     [Fact]
     public void HandlerMap_DerivesExactlyTheBoundMessage_ForEveryActionThatBindsOne()
     {
-        var mismatches = _fixture.ControllerEndpoints().Where(e => BoundMessages(e).Count == 1).Where(e => DerivedMessage(e) != BoundMessages(e)[0]).Select(e => $"{KeyOf(e)}: bound {BoundMessages(e)[0].Name}, derived {DerivedMessage(e)?.Name ?? "none"}").ToList();
+        var mismatches = _fixture.ControllerEndpoints().Where(e => BoundMessages(e).Count == 1).Where(e => !DerivationAgrees(e)).Select(e => $"{KeyOf(e)}: bound {BoundMessages(e)[0].Name}, derived {DerivedMessage(e)?.Name ?? "none"}").ToList();
 
-        mismatches.ShouldBe(BoundButNotDerivable, ignoreOrder: true, customMessage: "the response-type → message map must agree with the bound message wherever it names one; the not-derivable list may only shrink");
+        mismatches.ShouldBe(BoundButNotDerivable, ignoreOrder: true, customMessage: "the response-type → message map must agree with the bound message wherever it names one, and the bound message must be among the producers of the response it answers; the not-derivable list may only shrink");
     }
 
     [Fact]
@@ -368,6 +362,16 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         0 => DerivedMessage(endpoint),
         _ => null
     };
+
+    // The map names the bound message, or names none because several messages answer that response type and the bound one is among them (a
+    // shared response such as RegisterMachineResponse): either way it names no other message.
+    private bool DerivationAgrees(Endpoint endpoint)
+    {
+        var bound = BoundMessages(endpoint)[0];
+        var derived = DerivedMessage(endpoint);
+
+        return derived == bound || (derived == null && _fixture.Services.GetRequiredService<MediatorMessageCatalog>().ResponseOf(bound) is { } response && response == DescriptionOf(endpoint).OkResponseType());
+    }
 
     private Type DerivedMessage(Endpoint endpoint) => _fixture.Services.GetRequiredService<MediatorMessageCatalog>().MessageProducing(DescriptionOf(endpoint).OkResponseType());
 

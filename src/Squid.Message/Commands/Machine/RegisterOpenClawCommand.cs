@@ -24,8 +24,8 @@ public class RegisterOpenClawCommand : ICommand, ISpaceScoped, IMachinePolicySco
     public string BaseUrl { get; set; }
 
     // Inline tokens (optional — fallback when no account)
-    public string InlineGatewayToken { get; set; }
-    public string InlineHooksToken { get; set; }
+    [SecretField] public string InlineGatewayToken { get; set; }
+    [SecretField] public string InlineHooksToken { get; set; }
 
     // Resources — optional (AuthenticationAccount for OpenClawGateway)
     public List<EndpointResourceReference> ResourceReferences { get; set; }
