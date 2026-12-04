@@ -31,7 +31,7 @@ public class RegisterSshCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
     public string ProxyHost { get; set; }
     public int ProxyPort { get; set; }
     public string ProxyUsername { get; set; }
-    public string ProxyPassword { get; set; }
+    [SecretField] public string ProxyPassword { get; set; }
 
     // Resources — must contain one AuthenticationAccount reference (SshKeyPair or UsernamePassword)
     public List<EndpointResourceReference> ResourceReferences { get; set; }

@@ -99,6 +99,35 @@ public class MachineController : ControllerBase
         return Ok(response);
     }
     
+    // ── Connecting targets ───────────────────────────────────────────────────
+    // Canonical-only twins of the registration routes above: those stay legacy routes with no successor, since agents and install scripts in
+    // the field call them, so they never answer with deprecation headers. These send the same message the same way. The install scripts get
+    // no canonical route: they hand out the shared bootstrap key, which an AI agent must never be able to plan its way to.
+
+    [CanonicalRoute("POST", "registrations/kubernetes-agent")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateKubernetesAgentRegistrationAsync([FromBody] RegisterKubernetesAgentCommand command, CancellationToken ct) => RegisterKubernetesAgentAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/kubernetes-api")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateKubernetesApiRegistrationAsync([FromBody] RegisterKubernetesApiCommand command, CancellationToken ct) => RegisterKubernetesApiAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/openclaw")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateOpenClawRegistrationAsync([FromBody] RegisterOpenClawCommand command, CancellationToken ct) => RegisterOpenClawAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/ssh")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateSshRegistrationAsync([FromBody] RegisterSshCommand command, CancellationToken ct) => RegisterSshAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/tentacle-polling")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateTentaclePollingRegistrationAsync([FromBody] RegisterTentaclePollingCommand command, CancellationToken ct) => RegisterTentaclePollingAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/tentacle-listening")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateTentacleListeningRegistrationAsync([FromBody] RegisterTentacleListeningCommand command, CancellationToken ct) => RegisterTentacleListeningAsync(command, ct);
+
     [HttpPost("update")]
     [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateMachineResponse))]

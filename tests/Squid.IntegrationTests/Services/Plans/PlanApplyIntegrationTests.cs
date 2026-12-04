@@ -20,6 +20,7 @@ using Squid.IntegrationTests.Services.Account;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.ProjectGroup;
+using Squid.Message.Commands.Machine;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
@@ -84,6 +85,24 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
         retried.Status.ShouldBe(first.Status);
         retried.Operations.Select(o => o.Status).ShouldBe(first.Operations.Select(o => o.Status));
         (await ScalarAsync<long>($"SELECT count(*) FROM project_group WHERE name = '{operations[0].Body!.Value.GetProperty("projectGroup").GetProperty("name").GetString()}'")).ShouldBe(1, "the retry replayed the result; nothing ran twice");
+    }
+
+    [Fact]
+    public async Task ARegistrationWithASecretInput_Applies_AndNeitherIdempotencyRecordNorTheEventHoldsTheSecret()
+    {
+        await SeedAsync();
+        var (name, proxyPassword) = ($"ssh-{Guid.NewGuid():N}", $"proxy-{Guid.NewGuid():N}");
+        var operations = new List<PlanOperationDto> { Op("target", "Machine_CreateSshRegistration", new { machineName = name, host = "10.0.0.11", proxyType = 1, proxyHost = "proxy.example", proxyPort = 3128, proxyUsername = "squid", proxyPassword, spaceId = 1 }) };
+        var plan = await PreviewAsync(operations);
+        var key = $"apply-{Guid.NewGuid():N}";
+
+        var applied = await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = Payload(plan).Id; c.ConfirmationMethod = "harness-prompt"; }), idempotencyKey: key);
+
+        applied.Status.ShouldBe(PlanApplyStatus.Applied, Errors(applied));
+        (await ScalarAsync<long>($"SELECT count(*) FROM machine WHERE name = '{name}'")).ShouldBe(1L);
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key IN ('{key}', '{PlanService.OperationIdempotencyKey(Payload(plan).Id, 0)}') AND status = 2")).ShouldBe(2L);
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record r WHERE position('{proxyPassword}' in r::text) > 0")).ShouldBe(0L, "neither the operation's record nor the apply call's may hold the secret");
+        (await ScalarAsync<long>($"SELECT count(*) FROM event e WHERE position('{proxyPassword}' in e::text) > 0")).ShouldBe(0L);
     }
 
     [Fact]
@@ -392,6 +411,7 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
         ["Environment_Create"] = new(typeof(CreateEnvironmentCommand), "POST", typeof(CreateEnvironmentResponse)),
         ["Environment_Update"] = new(typeof(UpdateEnvironmentCommand), "PUT", typeof(UpdateEnvironmentResponse)),
         ["Environment_Delete"] = new(typeof(DeleteEnvironmentsCommand), "DELETE", typeof(DeleteEnvironmentsResponse)),
+        ["Machine_CreateSshRegistration"] = new(typeof(RegisterSshCommand), "POST", typeof(RegisterMachineResponse)),
         ["Plan_Apply"] = new(typeof(ApplyPlanCommand), "POST", typeof(ApplyPlanResponse))
     };
 
