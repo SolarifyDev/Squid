@@ -7,6 +7,7 @@ using Squid.Api.Routing;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Plans;
 using Squid.Message.Commands.Deployments.Environment;
+using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Enums;
 using Squid.Message.Requests.Deployments.Environment;
@@ -123,6 +124,25 @@ public class OperationCatalogTests
     public void ADescription_IsBuiltOnce()
     {
         _catalog.Describe("Environment_Get").ShouldBeSameAs(_catalog.Describe("Environment_Get"));
+    }
+
+    // A message's [SeeAlso] is the description's see: the step commands point at the step-type tools; a message without one has none.
+    [Fact]
+    public void ADescription_CarriesTheMessagesSeeAlsoHint()
+    {
+        (Type, Type)[] handled = [(typeof(CreateDeploymentStepCommand), typeof(CreateDeploymentStepResponse)), (typeof(UpdateDeploymentStepCommand), typeof(UpdateDeploymentStepResponse))];
+        var messages = new MediatorMessageCatalog(handled);
+        var provider = FakeApiDescriptions.Provider(Canonical("POST", "api/v2/deployment-processes/{processId}/steps", typeof(CreateDeploymentStepCommand), "DeploymentStep_Create"), Canonical("PUT", "api/v2/deployment-processes/{processId}/steps/{id}", typeof(UpdateDeploymentStepCommand), "DeploymentStep_Update"));
+        var catalog = new OperationCatalog(new CanonicalOperations(provider, new OperationMessages(messages)), messages, Plannable, OpenApiSchemaFlattenerTests.Generator());
+
+        foreach (var operationId in new[] { "DeploymentStep_Create", "DeploymentStep_Update" })
+        {
+            catalog.Describe(operationId).See.ShouldBe(StepTypeHints.DescribeActions, operationId);
+            catalog.Describe(operationId).See.ShouldContain("squid_list_step_types");
+            catalog.Describe(operationId).See.ShouldContain("squid_describe_step_type");
+        }
+
+        _catalog.Describe("Environment_Update").See.ShouldBeNull();
     }
 
     private static readonly IPlannableOperations Plannable = new DeclaredPlannableOperations();

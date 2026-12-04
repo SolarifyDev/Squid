@@ -45,7 +45,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_list_step_types", "squid_describe_step_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload"]);
     }
 
     [Fact]
@@ -168,7 +168,7 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void ThereAre15Tools() => McpTools.All.Count.ShouldBe(15);
+    public void ThereAre17Tools() => McpTools.All.Count.ShouldBe(17);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()
@@ -262,6 +262,41 @@ public class McpToolTableTests
 
         if (broken) Should.Throw<InvalidOperationException>(() => app.MapSquidMcp());
         else Should.NotThrow(() => app.MapSquidMcp());
+    }
+
+    // A message's see-also hint names MCP tools by name: each one it names is a tool of the table, so a renamed tool cannot leave a dead hint.
+    [Fact]
+    public void EveryToolASeeAlsoHintNames_IsInTheTable()
+    {
+        var messages = typeof(Squid.Message.Attributes.SeeAlsoAttribute).Assembly.GetTypes().Where(t => t.GetCustomAttributes(typeof(Squid.Message.Attributes.SeeAlsoAttribute), false).Length > 0).ToList();
+        var named = messages.SelectMany(t => Regex.Matches(Squid.Core.Services.Messaging.MessageMetadata.SeeAlsoOf(t), "squid_[a-z_]+").Select(m => m.Value)).Distinct().ToList();
+
+        messages.ShouldNotBeEmpty();
+        named.ShouldBe([McpTools.ListStepTypes, McpTools.DescribeStepType], ignoreOrder: true);
+        named.ShouldAllBe(n => McpTools.Find(n) != null);
+    }
+
+    // The step-type tools take the catalog's filters and type, and each explains the whole flow: list, describe, fill required keys, preview.
+    [Fact]
+    public void TheStepTypeTools_TakeTheirFilters_AndExplainTheFlow()
+    {
+        var list = Schema(McpTools.ListStepTypes);
+        var describe = Schema(McpTools.DescribeStepType);
+
+        list["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["category", "targetKind"], ignoreOrder: true);
+        list["properties"]!["spaceId"].ShouldBeNull("the catalog is server-level");
+        describe["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldBe(["type"]);
+
+        foreach (var name in new[] { McpTools.ListStepTypes, McpTools.DescribeStepType })
+        {
+            var description = _host.Catalog.Find(name).ProtocolTool.Description;
+
+            description.ShouldContain(McpTools.ListStepTypes);
+            description.ShouldContain(McpTools.DescribeStepType);
+            description.ShouldContain("requiredWhen");
+            description.ShouldContain(McpTools.PreviewPlan);
+            _host.Catalog.Find(name).Definition.Kind.ShouldBe(AgentCallKind.Read);
+        }
     }
 
     private static readonly McpToolDefinition Unbound = McpToolDefinition.Sends<Squid.Message.Requests.Deployments.Project.GetProjectRequest>("squid_unbound", "Unbound", "");

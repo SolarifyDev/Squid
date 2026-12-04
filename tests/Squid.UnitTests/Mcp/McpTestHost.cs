@@ -23,6 +23,7 @@ using Squid.Message.Models.Events;
 using Squid.Message.Requests.Plans;
 using Squid.Message.Models.AiAgents;
 using Squid.Message.Requests.AiAgents;
+using Squid.Message.Requests.Deployments.ActionTypes;
 using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -92,6 +93,8 @@ public sealed class McpTestHost
         (typeof(ListMachinesRequest), typeof(ListMachinesResponse)),
         (typeof(GetServerTaskRequest), typeof(GetServerTaskResponse)),
         (typeof(GetServerTaskLogsRequest), typeof(GetServerTaskLogsResponse)),
+        (typeof(ListActionTypesRequest), typeof(ListActionTypesResponse)),
+        (typeof(GetActionTypeRequest), typeof(GetActionTypeResponse)),
         (typeof(UpdateEnvironmentCommand), typeof(UpdateEnvironmentResponse)),
         (typeof(CreatePlanRequest), typeof(CreatePlanResponse)),
         (typeof(ApplyPlanCommand), typeof(ApplyPlanResponse)),
@@ -111,6 +114,8 @@ public sealed class McpTestHost
         Canonical("GET", "api/v2/machines", typeof(ListMachinesRequest), "Machine_ListMachines"),
         Canonical("GET", "api/v2/server-tasks/{taskId}", typeof(GetServerTaskRequest), "ServerTask_GetTask"),
         Canonical("GET", "api/v2/server-tasks/{taskId}/logs", typeof(GetServerTaskLogsRequest), "ServerTask_GetTaskLogs"),
+        Canonical("GET", "api/v2/action-types", typeof(ListActionTypesRequest), "ActionType_ListActionTypes"),
+        Canonical("GET", "api/v2/action-types/{type}", typeof(GetActionTypeRequest), "ActionType_GetActionType"),
         Canonical("PUT", "api/v2/environments/{id}", typeof(UpdateEnvironmentCommand), "Environment_UpdateEnvironment"),
         Canonical("POST", "api/v2/plans", typeof(CreatePlanRequest), "Plan_CreatePlan"),
         Canonical("POST", "api/v2/plans/apply", typeof(ApplyPlanCommand), "Plan_ApplyPlan"),

@@ -1,0 +1,108 @@
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Squid.Core.Services.Deployments.ActionTypes;
+using Squid.Message.Constants;
+using Squid.Message.Enums.Deployments;
+using Squid.Message.Models.Deployments.ActionTypes;
+using Squid.UnitTests.Services.Deployments.Execution.ActionTypes;
+
+namespace Squid.UnitTests.Services.Deployments.ActionTypes;
+
+/// <summary>
+/// The step-type catalog agents read, over the real descriptors (found by reflection, as the guards find them): every Supported type and no
+/// Reserved one, narrowed by category and target kind, one type looked up ignoring case, and its JSON terse (defaults omitted, enums as names).
+/// </summary>
+public class ActionTypeServiceTests
+{
+    private readonly ActionTypeService _service = new(ActionTypeCatalog.Registry);
+
+    private static IReadOnlyList<ActionTypeSpec> Supported => ActionTypeCatalog.Specs.Where(s => s.Status == ActionTypeStatus.Supported).ToList();
+
+    [Fact]
+    public void TheList_IsEverySupportedType_InTheRegistrysOrder_AndNoReservedOne()
+    {
+        var listed = _service.List(null, null).Select(s => s.Type).ToList();
+
+        listed.ShouldBe(Supported.Select(s => s.Type));
+        listed.ShouldNotContain(SpecialVariables.ActionTypes.HttpRequest);
+        listed.ShouldNotContain(SpecialVariables.ActionTypes.DeployRelease);
+        listed.ShouldNotContain(SpecialVariables.ActionTypes.DeployIngress);
+        ActionTypeCatalog.Specs.Count(s => s.Status == ActionTypeStatus.Reserved).ShouldBe(3, "the three handler-less constants are the Reserved ones");
+    }
+
+    [Fact]
+    public void ALine_IsTheSpecWithoutItsPropertiesAndExample()
+    {
+        var spec = ActionTypeCatalog.Spec(SpecialVariables.ActionTypes.Script);
+        var line = _service.List(null, null).Single(s => s.Type == spec.Type);
+
+        line.ShouldBe(new ActionTypeSummaryDto { Type = spec.Type, DisplayName = spec.DisplayName, Summary = spec.Summary, Category = spec.Category, Scope = spec.Scope, TargetKinds = spec.TargetKinds, RunsOn = spec.RunsOn, Package = spec.Package });
+    }
+
+    [Theory]
+    [InlineData(ActionTypeCategory.Kubernetes)]
+    [InlineData(ActionTypeCategory.OpenClaw)]
+    [InlineData(ActionTypeCategory.Script)]
+    [InlineData(ActionTypeCategory.Other)]
+    public void ACategory_NarrowsTheList_ToItsSupportedTypes(ActionTypeCategory category)
+    {
+        _service.List(category, null).Select(s => s.Type).ShouldBe(Supported.Where(s => s.Category == category).Select(s => s.Type));
+    }
+
+    [Theory]
+    [InlineData(ActionTargetKind.KubernetesAgent)]
+    [InlineData(ActionTargetKind.Ssh)]
+    [InlineData(ActionTargetKind.Server)]
+    public void ATargetKind_NarrowsTheList_ToTheTypesItsTransportRuns(ActionTargetKind kind)
+    {
+        var listed = _service.List(null, kind);
+
+        listed.ShouldNotBeEmpty();
+        listed.Select(s => s.Type).ShouldBe(Supported.Where(s => s.TargetKinds.Contains(kind)).Select(s => s.Type));
+    }
+
+    [Fact]
+    public void BothFilters_Apply_Together()
+    {
+        var listed = _service.List(ActionTypeCategory.Kubernetes, ActionTargetKind.Ssh);
+
+        listed.ShouldBeEmpty("no Kubernetes step runs over SSH");
+        _service.List(ActionTypeCategory.Script, ActionTargetKind.Ssh).Select(s => s.Type).ShouldBe([SpecialVariables.ActionTypes.Script]);
+    }
+
+    [Theory]
+    [InlineData("Squid.Script")]
+    [InlineData("squid.script")]
+    public void Get_AnswersTheFullSpec_IgnoringCase(string type)
+    {
+        _service.Get(type).ShouldBeSameAs(ActionTypeCatalog.Spec(SpecialVariables.ActionTypes.Script));
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ActionTypes.HttpRequest)]
+    [InlineData(SpecialVariables.ActionTypes.DeployRelease)]
+    [InlineData(SpecialVariables.ActionTypes.DeployIngress)]
+    [InlineData("Squid.Nope")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Get_AnswersNothing_ForAReservedOrUnknownType(string type)
+    {
+        _service.Get(type).ShouldBeNull();
+    }
+
+    // What an agent reads is terse: a property left at its default (Required Never, not secret, no aliases) is not written, enums are names.
+    [Fact]
+    public void ASpecsJson_OmitsDefaults_AndWritesEnumsAsNames()
+    {
+        var json = JsonSerializer.SerializeToNode(_service.Get(SpecialVariables.ActionTypes.Script), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var body = json["properties"]!.AsArray().Single(p => p!["key"]!.GetValue<string>() == SpecialVariables.Action.ScriptBody)!.AsObject();
+        var syntax = json["properties"]!.AsArray().Single(p => p!["key"]!.GetValue<string>() == SpecialVariables.Action.ScriptSyntax)!.AsObject();
+
+        json["category"]!.GetValue<string>().ShouldBe("Script");
+        json["targetKinds"]![0]!.GetValueKind().ShouldBe(JsonValueKind.String);
+        body["required"]!.GetValue<string>().ShouldBe("Always");
+        body["type"]!.GetValue<string>().ShouldBe("Script");
+        syntax.Select(p => p.Key).ShouldBe(["key", "type", "default", "allowedValues", "help"]);
+    }
+}

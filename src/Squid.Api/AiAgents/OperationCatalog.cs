@@ -17,7 +17,7 @@ namespace Squid.Api.AiAgents;
 /// <summary>
 /// <see cref="IOperationCatalog"/> over the canonical route table the operation binder binds from: every canonical operation whose message it
 /// binds from a request (one whose action builds the message itself, or whose message is unknown, cannot be named by an agent). Each fact is
-/// read from the source the OpenAPI document is generated from — the message's summary and risk (<see cref="OperationMessage"/>), its agent
+/// read from the source the OpenAPI document is generated from — the message's summary, risk and see-also hint (<see cref="OperationMessage"/>), its agent
 /// facts (<see cref="AgentOperationFacts"/>), its permissions and space behaviour, and its schemas from the document's own schema generator —
 /// so the catalog and the document cannot disagree. Read once; a description is built on first request.
 /// </summary>
@@ -68,7 +68,8 @@ public sealed class OperationCatalog(CanonicalOperations operations, MediatorMes
             DataSchema = DataSchemaOf(message.Type),
             Permissions = PermissionsOf(message),
             Space = SpaceOf(message),
-            Example = ExampleOf(routeParameters, body, location)
+            Example = ExampleOf(routeParameters, body, location),
+            See = MessageMetadata.SeeAlsoOf(message.Type)
         };
     }
 

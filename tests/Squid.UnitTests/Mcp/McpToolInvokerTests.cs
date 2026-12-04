@@ -7,8 +7,11 @@ using ModelContextProtocol.Protocol;
 using Squid.Api.Mcp;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Settings.Mcp;
+using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Message.Enums.AiAgents;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.AiAgents;
+using Squid.Message.Requests.Deployments.ActionTypes;
 using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -228,6 +231,27 @@ public class McpToolInvokerTests
     }
 
     [Fact]
+    public async Task TheStepTypeTools_BindTheirArguments_AndAnswerEnumsAsNames()
+    {
+        await _host.CallAsync(McpTools.ListStepTypes, new { category = "Kubernetes", targetKind = "KubernetesAgent" });
+        await _host.CallAsync(McpTools.DescribeStepType, new { type = "Squid.Script" });
+
+        var list = (ListActionTypesRequest)_host.Mediator.Sent[0];
+
+        list.Category.ShouldBe(ActionTypeCategory.Kubernetes);
+        list.TargetKind.ShouldBe(ActionTargetKind.KubernetesAgent);
+        ((GetActionTypeRequest)_host.Mediator.Sent[1]).Type.ShouldBe("Squid.Script");
+
+        _host.Mediator.Answer = _ => RunScriptActionTypeDescriptor.Definition;
+
+        var described = Structured(await _host.CallAsync(McpTools.DescribeStepType, new { type = "Squid.Script" }))["data"]!;
+
+        described["runsOn"]!.GetValue<string>().ShouldBe("Target");
+        described["properties"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");
+        described["properties"]![1]!.AsObject().ContainsKey("required").ShouldBeFalse("a default is not written");
+    }
+
+    [Fact]
     public async Task AReadWithoutData_IsNotFound()
     {
         _host.Mediator.WithoutData = true;
@@ -289,6 +313,7 @@ public class McpToolInvokerTests
         McpTools.DescribeOperation => new { operationId = "Environment_ListEnvironments" },
         McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
         McpTools.GetTask or McpTools.GetTaskLog => new { taskId = 1 },
+        McpTools.DescribeStepType => new { type = "Squid.Script" },
         McpTools.PreviewPlan => new { operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },
         McpTools.ApplyPlan => new { token = "sqp1.token", operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },
         McpTools.PlanCreateProject => new { project = new { name = "web", slug = "web", lifecycleId = 3, projectGroupId = 4 } },

@@ -15,7 +15,7 @@ namespace Squid.UnitTests.Services.AiAgents;
 public class AgentSpaceRuleGuardTests
 {
     // Users, roles, permissions, API keys, package stores, server settings, the spaces themselves as a list, the server's own jobs, and the
-    // contract an AI agent reads before it picks a space (its context and the operation catalog).
+    // contract an AI agent reads before it picks a space (its context, the operation catalog and the step-type catalog).
     private static readonly string[] ServerLevel =
     [
         "ChangePasswordCommand",
@@ -31,6 +31,7 @@ public class AgentSpaceRuleGuardTests
         "EnforceBuiltInPackageRetentionCommand",
         "EnforceMachineCleanupCommand",
         "EnforceOctopusImportTemporaryUploadCleanupCommand",
+        "GetActionTypeRequest",
         "GetAgentContextRequest",
         "GetCurrentUserRequest",
         "GetMyApiKeysRequest",
@@ -44,6 +45,7 @@ public class AgentSpaceRuleGuardTests
         "GetUserRoleRequest",
         "GetUserRolesRequest",
         "GetUsersRequest",
+        "ListActionTypesRequest",
         "ListApiKeysRequest",
         "ListPackageStoreProvidersRequest",
         "ListPackageStoresRequest",

@@ -47,6 +47,17 @@ public class MessageMetadataGuardTests
         char.IsUpper(summary[0]).ShouldBeTrue($"{messageName}: the summary starts with a capital letter");
     }
 
+    // A see-also hint is optional; when declared it is one short line, as an agent reads it next to the operation it describes.
+    [Fact]
+    public void EverySeeAlsoHint_IsOneShortLine()
+    {
+        var hints = Messages().Select(t => (t.Name, Hint: MessageMetadata.SeeAlsoOf(t))).Where(h => h.Hint != null).ToList();
+
+        hints.Select(h => h.Name).ShouldContain("CreateDeploymentStepCommand");
+        hints.Select(h => h.Name).ShouldContain("UpdateDeploymentStepCommand");
+        hints.ShouldAllBe(h => !string.IsNullOrWhiteSpace(h.Hint) && h.Hint.Length <= SeeAlsoAttribute.MaxLength && h.Hint.IndexOfAny(new[] { '\r', '\n' }) == -1);
+    }
+
     [Theory]
     [MemberData(nameof(CommandNames))]
     public void Command_DeclaresExactlyOneRiskTier(string commandName)

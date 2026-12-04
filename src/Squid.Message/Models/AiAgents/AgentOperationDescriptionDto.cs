@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Squid.Message.Models.AiAgents;
 
@@ -35,6 +36,10 @@ public class AgentOperationDescriptionDto
     public AgentSpaceScopeDto Space { get; set; }
 
     public AgentOperationExampleDto Example { get; set; }
+
+    /// <summary>Where to look before calling it (the operations or MCP tools that describe its input); null when there is nothing to add.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string See { get; set; }
 }
 
 public class AgentRouteParameterDto
