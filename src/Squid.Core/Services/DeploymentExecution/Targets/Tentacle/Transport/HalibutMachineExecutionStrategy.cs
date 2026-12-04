@@ -351,8 +351,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
     private Task ClearObservedTicketAsync(ScriptExecutionRequest request, DispatchSlot slot, string ticket, ScriptExecutionResult result)
     {
-        // A thrown observation leaves the ticket untouched. A timeout returns a result, but its
-        // best-effort cancel does not confirm the script stopped. Let the caller confirm it.
+        // A thrown observation leaves the ticket untouched. An inconclusive result
+        // likewise leaves the ticket for the caller to confirm that the script stopped.
         if (MustRetainTicket(request, result))
             return Task.CompletedTask;
 
@@ -361,7 +361,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
     private static bool MustRetainTicket(ScriptExecutionRequest request, ScriptExecutionResult result)
         => request.RetainTicketOnTimeout && !result.Success && result.RemoteStopConfirmed != true
-            && result.ExitCode is ScriptExitCodes.Timeout or ScriptExitCodes.UnknownResult;
+            && result.ExitCode is ScriptExitCodes.Timeout or ScriptExitCodes.UnknownResult or ScriptExitCodes.PodNotFound;
 
     /// <summary>
     /// If a prior run recorded an in-flight ticket for this dispatch unit and the agent still has a usable

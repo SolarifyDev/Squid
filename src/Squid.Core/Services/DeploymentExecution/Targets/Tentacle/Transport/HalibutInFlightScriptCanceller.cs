@@ -59,7 +59,7 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
 
         Log.Information("[Cancel] Task {TaskId} has {Count} in-flight agent script(s); cancelling them before its checkpoint is released", serverTaskId, scripts.Count);
 
-        var endpoints = waitForStop ? null : await ResolveEndpointsAsync(scripts, ct).ConfigureAwait(false);
+        var endpoints = await ResolveEndpointsAsync(scripts, ct).ConfigureAwait(false);
 
         var confirmed = await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, waitForStop, ct))).ConfigureAwait(false);
         return confirmed.All(stopped => stopped);
@@ -104,7 +104,7 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         ServiceEndPoint endpoint;
         if (script.Endpoint is { } pinned)
             endpoint = EndpointJsonHelper.CreateHalibutEndpoint(pinned.Uri, pinned.Thumbprint);
-        else if (waitForStop || !endpoints.TryGetValue(script.Slot.MachineId, out endpoint))
+        else if (!endpoints.TryGetValue(script.Slot.MachineId, out endpoint))
         {
             Log.Warning("[Cancel] No original endpoint is recorded for script {Ticket} on machine {MachineId}; stop cannot be confirmed", script.Ticket, script.Slot.MachineId);
             return false;
@@ -114,7 +114,12 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
         var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, new ScriptTicket(script.Ticket)), ct, waitForStop).ConfigureAwait(false);
 
-        var stopped = outcome.Status.State == AgentScriptState.Completed && outcome.Status.StopConfirmed;
+        var stopped = outcome.Status.State == AgentScriptState.Completed && outcome.Status.StopConfirmed
+            && outcome.Status.Ticket?.TaskId == script.Ticket
+            && (script.Endpoint != null || outcome.Status.KnownTicketStopConfirmed);
+
+        if (waitForStop && !stopped && outcome.Status.IsTerminal)
+            Log.Warning("[Cancel] Agent did not provide verified stop evidence for ticket {Ticket} of task {TaskId}. The checkpoint is retained. For a legacy ticket, retry on an upgraded agent that still owns the ticket", script.Ticket, serverTaskId);
         Log.Information("[Cancel] Script {Ticket} (protocol {Protocol}) on machine {MachineId} for task {TaskId} reported {State}", script.Ticket, outcome.Version, script.Slot.MachineId, serverTaskId, outcome.Status.State);
         return stopped;
     }

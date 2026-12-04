@@ -325,11 +325,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             var logWriter = new SequencedLogWriter(Path.Combine(workDir, "output.log"));
             Process process;
+            UnixScriptProcessGroup? processGroup;
             try
             {
                 _ticketLedger.RecordLaunchIntent(ticketId);
                 processStartAttempted = true;
-                process = StartProcess(workDir, command);
+                (process, processGroup) = UnixScriptProcessGroup.Start(BuildScriptStartInfo(workDir, command));
             }
             catch
             {
@@ -337,7 +338,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 throw;
             }
 
-            var running = new RunningScript(process, workDir, isolationHandle!, stateStore, logWriter, command, ResolveParentTraceId(command)) { OutputDrainTimeout = OutputDrainTimeout };
+            var running = new RunningScript(process, workDir, isolationHandle!, stateStore, logWriter, command, ResolveParentTraceId(command))
+            {
+                ProcessGroup = processGroup,
+                RecordGroupExit = () => _ticketLedger.RecordLocalProcessGroupExit(ticketId),
+                OutputDrainTimeout = OutputDrainTimeout
+            };
 
             isolationHandle = null;
 
@@ -947,22 +953,23 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 _cancelRequests.TryRemove(ticket.TaskId, out _);
             }
 
-            if (_ticketLedger.IsStartFenced(ticket.TaskId)) return Stopped(ticket, lastLogSequence);
+            if (_ticketLedger.IsStartFenced(ticket.TaskId))
+                return Stopped(ticket, lastLogSequence, _ticketLedger.HasKnownTicketStop(ticket.TaskId));
 
             if (!_scripts.TryGetValue(ticket.TaskId, out var tracked))
             {
-                // A previous agent process may have started it. An unreadable or
-                // unfinished workspace is not evidence the process has exited.
+                // A previous agent process may have started it. Its recorded
+                // exit code only describes the main process.
                 var store = _stateStoreFactory.Create(ResolveWorkDir(ticket.TaskId));
-                if (store.Exists()
-                    ? !TryLoadState(store, out var state) || !state.IsComplete()
+                var known = store.Exists();
+                if (known ? !TryLoadState(store, out var state) || !state.IsComplete() || !_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId)
                     : _ticketLedger.HasLaunchIntent(ticket.TaskId))
                     return PendingStop(ticket, lastLogSequence);
 
-                _ticketLedger.FenceStart(ticket.TaskId);
+                _ticketLedger.FenceStart(ticket.TaskId, knownTicket: known);
                 _ticketLedger.ClearLaunchIntent(ticket.TaskId);
                 _cancellationRegistry.Cleanup(ticket);
-                return Stopped(ticket, lastLogSequence);
+                return Stopped(ticket, lastLogSequence, known);
             }
 
             running = tracked;
@@ -981,7 +988,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             lock (_ticketLocks.For(ticket.TaskId))
             {
-                _ticketLedger.FenceStart(ticket.TaskId);
+                var verifiedGroupExit = running.ProcessGroup != null;
+                _ticketLedger.FenceStart(ticket.TaskId, knownTicket: verifiedGroupExit);
                 _ticketLedger.ClearLaunchIntent(ticket.TaskId);
                 var (logs, next) = ReadLogsAndCursor(running, lastLogSequence - 1);
                 var exitCode = naturalExitCode ?? ScriptExitCodes.Canceled;
@@ -992,7 +1000,11 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 CleanupWorkDir(running.WorkDir);
                 running.Process.Dispose();
                 _cancellationRegistry.Cleanup(ticket);
-                return new ScriptStatusResponse(ticket, ProcessState.Complete, exitCode, logs, next) { StopConfirmed = true };
+                return new ScriptStatusResponse(ticket, ProcessState.Complete, exitCode, logs, next)
+                {
+                    StopConfirmed = true,
+                    KnownTicketStopConfirmed = verifiedGroupExit
+                };
             }
         }
         finally
@@ -1007,17 +1019,22 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     {
         try
         {
-            if (!running.Process.HasExited)
-            {
-                if (StopProcessForTests is { } stop)
-                    stop(running.Process);
-                else
-                    running.Process.Kill(entireProcessTree: true);
-            }
+            if (StopProcessForTests is { } stop)
+                stop(running.Process);
+            else if (running.ProcessGroup is { } group)
+                group.Kill();
+            else if (!running.Process.HasExited)
+                running.Process.Kill(entireProcessTree: true);
 
             if (!running.Process.HasExited && !running.Process.WaitForExit(TimeSpan.FromSeconds(5))) return false;
+            var wait = Stopwatch.StartNew();
+            while (running.ProcessGroup?.HasExited() == false)
+            {
+                if (wait.Elapsed >= TimeSpan.FromSeconds(5)) return false;
+                Thread.Sleep(50);
+            }
             AwaitOutputDrained(running);
-            return running.Process.HasExited;
+            return running.ProcessGroup != null || running.OutputEof.Task.IsCompletedSuccessfully;
         }
         catch (Exception ex)
         {
@@ -1029,8 +1046,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private static ScriptStatusResponse PendingStop(ScriptTicket ticket, long next)
         => new(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), next);
 
-    private static ScriptStatusResponse Stopped(ScriptTicket ticket, long next)
-        => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), next) { StopConfirmed = true };
+    private static ScriptStatusResponse Stopped(ScriptTicket ticket, long next, bool knownTicket = false)
+        => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), next)
+        {
+            StopConfirmed = true,
+            KnownTicketStopConfirmed = knownTicket
+        };
 
     private static void PersistCompleteState(RunningScript running, int exitCode)
     {
@@ -1153,7 +1174,10 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 // The kill signal's exit code is not a result: suppress natural-exit persistence so the
                 // state stays Running and a restarted agent reports UnknownResult (resumable), as before.
                 MarkCancelRequested(running);
-                running.Process.Kill(entireProcessTree: true);
+                if (running.ProcessGroup is { } group)
+                    group.Kill();
+                else
+                    running.Process.Kill(entireProcessTree: true);
             }
             catch (Exception ex)
             {
@@ -1488,7 +1512,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// </summary>
     internal const string CalamariSensitivePasswordEnvVar = "SQUID_CALAMARI_SENSITIVE_PASSWORD";
 
-    private static Process StartProcess(string workDir, StartScriptCommand command)
+    private static ProcessStartInfo BuildScriptStartInfo(string workDir, StartScriptCommand command)
     {
         var variablesPath = Path.Combine(workDir, "variables.json");
         var sensitiveVariablesPath = Path.Combine(workDir, "sensitiveVariables.json");
@@ -1534,19 +1558,20 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 .FirstOrDefault(f => string.Equals(Path.GetFileName(f.Name), "sensitiveVariables.json", StringComparison.Ordinal))
                 ?.EncryptionPassword;
 
-            return StartCalamariProcess(workDir, variablesPath, sensitiveVariablesPath, sensitivePassword, command.ScriptSyntax, command.Arguments);
+            return BuildCalamariProcessStartInfo(workDir, variablesPath, sensitiveVariablesPath, sensitivePassword,
+                File.Exists(sensitiveVariablesPath), command.ScriptSyntax, command.Arguments);
         }
 
         return command.ScriptSyntax switch
         {
-            ScriptType.PowerShell => StartViaLauncher(workDir, ScriptType.PowerShell, command.Arguments),
-            ScriptType.Python => StartPythonProcess(workDir, command.Arguments),
-            ScriptType.CSharp => StartCSharpProcess(workDir, command.Arguments),
-            ScriptType.FSharp => StartFSharpProcess(workDir, command.Arguments),
+            ScriptType.PowerShell => ProcessLauncherFactory.Resolve(ScriptType.PowerShell).BuildStartInfo(workDir, command.Arguments),
+            ScriptType.Python => BuildPythonStartInfo(workDir, command.Arguments),
+            ScriptType.CSharp => BuildCSharpStartInfo(workDir, command.Arguments),
+            ScriptType.FSharp => BuildFSharpStartInfo(workDir, command.Arguments),
             // Default arm matches Bash AND any future ScriptType not in the
             // explicit list — preserves behaviour where unknown
             // syntaxes silently fell through to bash. Kept verbatim for Rule 1.
-            _ => StartViaLauncher(workDir, ScriptType.Bash, command.Arguments)
+            _ => ProcessLauncherFactory.Resolve(ScriptType.Bash).BuildStartInfo(workDir, command.Arguments)
         };
     }
 
@@ -1614,42 +1639,6 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         var raw = Environment.GetEnvironmentVariable(CalamariPowerShellEnvVar);
         if (string.IsNullOrWhiteSpace(raw)) return false;
         return raw.Trim().ToLowerInvariant() is "1" or "true" or "yes" or "on";
-    }
-
-    /// <summary>
-    /// dispatches to the platform-resolved
-    /// <see cref="IProcessLauncher"/>.  this method's body
-    /// was duplicated across <c>StartBashProcess</c> + <c>StartPwshProcess</c>
-    /// (both bit-for-bit identical PSI shapes minus FileName + ArgumentList).
-    /// Now the per-syntax PSI shape lives in
-    /// <see cref="Platform.IProcessLauncher.BuildStartInfo"/>; this method
-    /// owns only the lifecycle (Start, EnableRaisingEvents) which is the same
-    /// across all syntaxes.
-    /// </summary>
-    private static Process StartViaLauncher(string workDir, ScriptType syntax, string[] arguments)
-    {
-        var psi = ProcessLauncherFactory.Resolve(syntax).BuildStartInfo(workDir, arguments);
-
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
-    }
-
-    private static Process StartCalamariProcess(
-        string workDir, string variablesPath, string sensitiveVariablesPath, string? sensitivePassword, ScriptType syntax, string[] arguments)
-    {
-        var psi = BuildCalamariProcessStartInfo(
-            workDir,
-            variablesPath,
-            sensitiveVariablesPath,
-            sensitivePassword,
-            sensitiveCiphertextExists: File.Exists(sensitiveVariablesPath),
-            syntax,
-            arguments);
-
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
     }
 
     /// <summary>
@@ -1731,7 +1720,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// that case the process exits 127 with a clear "command not found"
     /// message routed through the standard exit-code translator.
     /// </summary>
-    private static Process StartPythonProcess(string workDir, string[] arguments)
+    private static ProcessStartInfo BuildPythonStartInfo(string workDir, string[] arguments)
     {
         var psi = new ProcessStartInfo
         {
@@ -1757,9 +1746,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         // the line-buffered pipe for tens of seconds.
         psi.Environment["PYTHONUNBUFFERED"] = "1";
 
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
+        return psi;
     }
 
     /// <summary>
@@ -1767,7 +1754,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// tool. The Tentacle image bundles it via <c>dotnet tool install -g
     /// dotnet-script</c>; check the <c>Dockerfile.Tentacle.Linux</c>.
     /// </summary>
-    private static Process StartCSharpProcess(string workDir, string[] arguments)
+    private static ProcessStartInfo BuildCSharpStartInfo(string workDir, string[] arguments)
     {
         var psi = new ProcessStartInfo
         {
@@ -1787,9 +1774,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             foreach (var arg in arguments)
                 psi.ArgumentList.Add(arg);
 
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
+        return psi;
     }
 
     /// <summary>
@@ -1798,7 +1783,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// on the agent — verified at agent build time via the SDK image base
     /// in <c>Dockerfile.Tentacle.Linux</c>.
     /// </summary>
-    private static Process StartFSharpProcess(string workDir, string[] arguments)
+    private static ProcessStartInfo BuildFSharpStartInfo(string workDir, string[] arguments)
     {
         var psi = new ProcessStartInfo
         {
@@ -1819,9 +1804,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             foreach (var arg in arguments)
                 psi.ArgumentList.Add(arg);
 
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
+        return psi;
     }
 
     internal static string ShellEscape(string arg)
@@ -1902,14 +1885,18 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             return;
         }
 
-        ReleaseIsolationAfterExit(running);
-
         lock (running.TerminalGate)
         {
             // Exit can be delivered twice (the Exited event and the post-subscribe HasExited check): persist once, or a second
             // delivery re-creates a state the server has already consumed through another instance.
             if (running.Finalized || running.CancelRequested || running.NaturalExitPersisted) return;
 
+            ReleaseIsolationAfterExit(running);
+            try
+            {
+                if (running.ProcessGroup?.HasExited() == true) running.RecordGroupExit?.Invoke();
+            }
+            catch (Exception ex) { Log.Debug(ex, "Could not verify process group exit for {WorkDir}", running.WorkDir); }
             PersistCompleteState(running, running.Process.ExitCode);
 
             running.NaturalExitPersisted = true;
@@ -2063,6 +2050,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private sealed class RunningScript
     {
         public Process Process { get; }
+        public UnixScriptProcessGroup? ProcessGroup { get; init; }
+        public Action? RecordGroupExit { get; init; }
         public string WorkDir { get; }
         public string LogFilePath { get; }
         public IDisposable IsolationHandle { get; }

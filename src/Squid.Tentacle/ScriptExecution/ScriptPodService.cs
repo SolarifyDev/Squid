@@ -557,6 +557,11 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         if (ctx.EosDetected)
             return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ctx.EosExitCode, logs, ctx.LogSequence);
 
+        // An API object can disappear before kubelet has stopped its process.
+        // Leave the ticket and mutex for verified cancellation/recovery.
+        if (phase == KubernetesPodManager.PhaseNotFound && containerTermination == null)
+            return new ScriptStatusResponse(request.Ticket, ProcessState.Pending, 0, logs, ctx.LogSequence);
+
         var state = containerTermination != null
             ? ProcessState.Complete
             : MapPhaseToState(phase);
@@ -752,7 +757,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 return PendingPodStop(ticket, lastLogSequence);
 
             if (_ticketLedger.IsStartFenced(ticketId))
-                return ConfirmedPodStop(ticket, lastLogSequence);
+                return ConfirmedPodStop(ticket, lastLogSequence, _ticketLedger.HasKnownTicketStop(ticketId));
 
             if (!_podStopsInProgress.TryAdd(ticketId, 0))
                 return PendingPodStop(ticket, lastLogSequence);
@@ -770,24 +775,27 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             // the API directly, even if today's workspace and status cache are empty.
             var mayHaveLaunched = _ticketLedger.HasLaunchIntent(ticketId)
                 || _stateStoreFactory.Create(Path.Combine(_tentacleSettings.WorkspacePath, ticketId)).Exists();
+            var knownPod = false;
             if ((!queued || mayHaveLaunched) && !_podManager.TryStopScriptPod(ticketId, pod?.PodName,
-                    mayHaveLaunched, _kubernetesSettings.ScriptPodGracePeriodSeconds))
+                    mayHaveLaunched, _kubernetesSettings.ScriptPodGracePeriodSeconds, _ticketLedger, out knownPod))
                 return PendingPodStop(ticket, lastLogSequence);
 
+            var knownTicket = queued || knownPod;
             if (pod != null) StopLogStream(pod);
             var stopped = pod == null
-                ? ConfirmedPodStop(ticket, lastLogSequence)
+                ? ConfirmedPodStop(ticket, lastLogSequence, knownTicket)
                 : new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled,
-                    DrainLogs(pod), pod.LogSequence) { StopConfirmed = true };
+                    DrainLogs(pod), pod.LogSequence) { StopConfirmed = true, KnownTicketStopConfirmed = knownTicket };
             lock (_ticketLocks.For(ticketId))
             {
-                _ticketLedger.FenceStart(ticketId);
+                _ticketLedger.FenceStart(ticketId, knownTicket);
                 _ticketLedger.ClearLaunchIntent(ticketId);
+                _ticketLedger.ClearPodStopObservations(ticketId);
                 if (_terminalResults.TryGetValue(ticketId, out var terminal) && !_lostResults.ContainsKey(ticketId))
                 {
                     var previous = terminal.Response;
                     stopped = new ScriptStatusResponse(ticket, previous.State, previous.ExitCode,
-                        previous.Logs, previous.NextLogSequence) { StopConfirmed = true };
+                        previous.Logs, previous.NextLogSequence) { StopConfirmed = true, KnownTicketStopConfirmed = knownTicket };
                 }
 
                 _terminalResults[ticketId] = (stopped, DateTimeOffset.UtcNow);
@@ -818,8 +826,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private static ScriptStatusResponse PendingPodStop(ScriptTicket ticket, long lastLogSequence)
         => new(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), lastLogSequence);
 
-    private static ScriptStatusResponse ConfirmedPodStop(ScriptTicket ticket, long lastLogSequence)
-        => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), lastLogSequence) { StopConfirmed = true };
+    private static ScriptStatusResponse ConfirmedPodStop(ScriptTicket ticket, long lastLogSequence, bool knownTicket = false)
+        => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), lastLogSequence)
+        {
+            StopConfirmed = true,
+            KnownTicketStopConfirmed = knownTicket
+        };
 
     public string WorkspaceBasePath => _tentacleSettings.WorkspacePath;
 
@@ -988,7 +1000,6 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         {
             "Succeeded" => ProcessState.Complete,
             "Failed" => ProcessState.Complete,
-            KubernetesPodManager.PhaseNotFound => ProcessState.Complete,
             _ => ProcessState.Running
         };
     }

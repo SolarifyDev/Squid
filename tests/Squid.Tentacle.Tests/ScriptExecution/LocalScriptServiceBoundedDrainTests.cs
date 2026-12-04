@@ -221,6 +221,44 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         first.Wait(TimeSpan.FromSeconds(20)).ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancel_ConfirmsTheBackgroundChildExitedEvenAfterTheMainScriptExited(bool v2)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+
+        var service = NewService();
+        var ticket = NewTicket();
+        const string body = "sleep 60 >/dev/null 2>&1 & echo $! > child.pid; exit 0";
+        if (v2)
+            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+        else
+            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero));
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!IsPersistedComplete(ticket))
+            await Task.Delay(20, deadline.Token);
+
+        using var child = Process.GetProcessById(int.Parse(File.ReadAllText(Path.Combine(WorkDir(ticket), "child.pid"))));
+        try
+        {
+            child.HasExited.ShouldBeFalse();
+            var restarted = NewService();
+            restarted.CancelScript(new CancelScriptCommand(ticket, 0)).StopConfirmed.ShouldBeFalse();
+            var confirmed = v2
+                ? service.CancelScript(new CancelScriptCommandV2(ticket, 0)).KnownTicketStopConfirmed
+                : service.CancelScript(new CancelScriptCommand(ticket, 0)).KnownTicketStopConfirmed;
+            confirmed.ShouldBeTrue();
+            child.HasExited.ShouldBeTrue();
+            restarted.CancelScript(new CancelScriptCommand(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill();
+        }
+    }
+
     private StartScriptCommandV2 StartLeakyV2AndWaitForExit(LocalScriptService service)
     {
         var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = LeakyScript, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };

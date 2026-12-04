@@ -43,7 +43,11 @@ public static class ScriptV2Mapping
 
     /// <summary>A V1 terminal response (including drain/admission/launch rejections) is a real agent-asserted result.</summary>
     public static ScriptStatusResponseV2 FromV1Terminal(ScriptStatusResponse v1)
-        => new(v1.Ticket, ScriptStateV2.Completed, v1.ExitCode, v1.Logs, v1.NextLogSequence) { StopConfirmed = v1.StopConfirmed };
+        => new(v1.Ticket, ScriptStateV2.Completed, v1.ExitCode, v1.Logs, v1.NextLogSequence)
+        {
+            StopConfirmed = v1.StopConfirmed,
+            KnownTicketStopConfirmed = v1.KnownTicketStopConfirmed
+        };
 
     public static ScriptStatusResponseV2 FromTombstone(ScriptTicket ticket, ScriptTombstone tombstone, long next)
         => new(ticket, tombstone.State, tombstone.State == ScriptStateV2.Completed ? tombstone.ExitCode : 0, new List<ProcessOutput>(), next);

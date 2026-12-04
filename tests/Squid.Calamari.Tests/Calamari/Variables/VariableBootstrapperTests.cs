@@ -47,6 +47,30 @@ public class VariableBootstrapperTests
         process.ExitCode.ShouldBe(0, await stderr);
     }
 
+    [Theory]
+    [InlineData("Squid.Action.Script.ScriptBody", "Squid_Action_Script_ScriptBody")]
+    [InlineData("Octopus.Action.Script.ScriptBody", "Octopus_Action_Script_ScriptBody")]
+    public async Task SmallScriptBody_RemainsAvailableToExternalCommands(string property, string envName)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        const string body = "echo 'octopus compatibility'";
+        var preamble = VariableBootstrapper.GeneratePreamble(new Dictionary<string, string> { [property] = body });
+        var start = new System.Diagnostics.ProcessStartInfo("/bin/bash")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false
+        };
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        await process.StandardInput.WriteAsync(preamble + $"/usr/bin/printenv {envName}\n");
+        process.StandardInput.Close();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        process.ExitCode.ShouldBe(0);
+        (await output).TrimEnd().ShouldBe(body);
+    }
+
     [Fact]
     public void GeneratePreamble_ValidVariable_ExportsCorrectly()
     {

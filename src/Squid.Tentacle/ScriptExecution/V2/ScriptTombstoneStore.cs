@@ -2,11 +2,14 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Serilog;
 using Squid.Message.Contracts.Tentacle.V2;
+using Squid.Tentacle.Platform;
 
 namespace Squid.Tentacle.ScriptExecution.V2;
 
 /// <summary>What the agent remembers about a ticket after its workspace was released.</summary>
 public sealed record ScriptTombstone(string TicketId, ScriptStateV2 State, int ExitCode, DateTimeOffset CompletedAt);
+
+internal sealed record PodStopObservation(string Name, string Uid, string ResourceVersion);
 
 /// <summary>
 /// Durable, bounded memory of tickets that <c>CompleteScript</c> already released, so a repeated V2
@@ -58,18 +61,48 @@ public sealed class ScriptTombstoneStore
     public void Write(ScriptTombstone tombstone) => TryWrite(tombstone);
 
     // A stop acknowledgement fences a Start independently of the result cache's
-    // eviction policy. One empty file per cancelled ticket, shared by V1 and V2.
-    public bool IsStartFenced(string ticketId) => HasMarker(ticketId, ".stopped");
+    // eviction policy. V1 and V2 share the durable markers.
+    public bool IsStartFenced(string ticketId) => HasMarker(ticketId, ".stopped") || HasKnownTicketStop(ticketId);
+
+    public bool HasKnownTicketStop(string ticketId) => HasMarker(ticketId, ".stopped-known");
 
     public bool HasLaunchIntent(string ticketId) => HasMarker(ticketId, ".active");
 
     public void RecordLaunchIntent(string ticketId) => WriteMarker(ticketId, ".active");
 
+    internal void RecordLocalProcessGroupExit(string ticketId) => WriteMarker(ticketId, ".local-exited");
+
+    internal bool HasLocalProcessGroupExit(string ticketId) => HasMarker(ticketId, ".local-exited");
+
     public void ClearLaunchIntent(string ticketId)
     {
         if (TicketIdWhitelist.IsMatch(ticketId) && Directory.Exists(_directory))
+        {
             File.Delete(Path.Combine(_directory, ticketId + ".active"));
+            File.Delete(Path.Combine(_directory, ticketId + ".local-exited"));
+        }
     }
+
+    internal PodStopObservation[] ReadPodStopObservations(string ticketId)
+    {
+        var path = PodStopPath(ticketId);
+        return File.Exists(path)
+            ? JsonSerializer.Deserialize<PodStopObservation[]>(File.ReadAllText(path), JsonOptions)
+                ?? throw new IOException("Missing pod stop observations.")
+            : [];
+    }
+
+    internal void SavePodStopObservations(string ticketId, PodStopObservation[] observations)
+        => AtomicFileWriter.WriteAllText(PodStopPath(ticketId), JsonSerializer.Serialize(observations, JsonOptions));
+
+    internal void ClearPodStopObservations(string ticketId)
+    {
+        if (Directory.Exists(_directory)) File.Delete(PodStopPath(ticketId));
+    }
+
+    private string PodStopPath(string ticketId) => TicketIdWhitelist.IsMatch(ticketId)
+        ? Path.Combine(_directory, ticketId + ".pod-stop")
+        : throw new ArgumentException("Invalid script ticket.", nameof(ticketId));
 
     private bool HasMarker(string ticketId, string suffix)
     {
@@ -84,7 +117,12 @@ public sealed class ScriptTombstoneStore
         catch (DirectoryNotFoundException) { return false; }
     }
 
-    public void FenceStart(string ticketId) => WriteMarker(ticketId, ".stopped");
+    public void FenceStart(string ticketId, bool knownTicket = false)
+    {
+        // Keep the original marker so the start fence also survives an agent rollback.
+        WriteMarker(ticketId, ".stopped");
+        if (knownTicket) WriteMarker(ticketId, ".stopped-known");
+    }
 
     private void WriteMarker(string ticketId, string suffix)
     {

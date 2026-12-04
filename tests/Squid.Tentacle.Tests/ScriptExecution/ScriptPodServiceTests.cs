@@ -125,7 +125,7 @@ public class ScriptPodServiceTests : IDisposable
     }
 
     [Fact]
-    public void GetStatus_PodNotFound_ReturnsComplete()
+    public void GetStatus_TrackedPodNotFound_RetainsTheTicketForVerifiedStop()
     {
         var service = CreateService();
         var ticket = service.StartScript(MakeCommand("echo test")).Ticket;
@@ -140,7 +140,9 @@ public class ScriptPodServiceTests : IDisposable
 
         var status = service.GetStatus(new ScriptStatusRequest(ticket, 0));
 
-        status.State.ShouldBe(ProcessState.Complete);
+        status.State.ShouldBe(ProcessState.Pending);
+        status.StopConfirmed.ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(ticket.TaskId).ShouldBeTrue();
     }
 
     [Fact]

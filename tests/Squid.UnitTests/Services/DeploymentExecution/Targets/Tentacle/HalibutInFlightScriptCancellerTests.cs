@@ -63,15 +63,25 @@ public class HalibutInFlightScriptCancellerTests
         _machines.Verify(m => m.GetMachinesByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact]
-    public async Task LegacyRecordWithoutEndpoint_CannotConfirmStopFromTheCurrentEndpoint()
+    [Theory]
+    [InlineData(ScriptExitCodes.UnknownResult, false, false)]
+    [InlineData(ScriptExitCodes.Canceled, false, false)]
+    [InlineData(ScriptExitCodes.Canceled, true, false)]
+    [InlineData(ScriptExitCodes.Canceled, true, true)]
+    public async Task LegacyRecordWithoutEndpoint_RequiresProofOfAKnownTicket(int exitCode, bool confirmed, bool known)
     {
         Recorded(new InFlightScript(new DispatchSlot(1, 10, 100), "legacy-ticket", ScriptProtocolVersion.V1));
         Machines(1);
-        var factories = new FakeClientFactories(new FakeV1Agent(_events), new FakeV2Agent(_events));
+        var agent = new Mock<IAsyncScriptService>(MockBehavior.Strict);
+        agent.Setup(a => a.CancelScriptAsync(It.Is<CancelScriptCommand>(c => c.Ticket.TaskId == "legacy-ticket")))
+            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, exitCode, [], 0)
+            {
+                StopConfirmed = confirmed,
+                KnownTicketStopConfirmed = known
+            });
 
-        (await Canceller(factories).TryCancelAllAsync(TaskId)).ShouldBeFalse();
-        factories.V1Opened.ShouldBe(0);
+        (await Canceller(agent.Object, new FakeV2Agent(_events)).TryCancelAllAsync(TaskId)).ShouldBe(confirmed && known);
+        agent.Verify(a => a.CancelScriptAsync(It.IsAny<CancelScriptCommand>()), Times.Once);
     }
 
     // The recorded version wins over what the agent advertises now: a V2-recorded script is only addressable through V2.

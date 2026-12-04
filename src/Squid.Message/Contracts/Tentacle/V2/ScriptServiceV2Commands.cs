@@ -121,6 +121,9 @@ public class ScriptStatusResponseV2
 
     /// <summary>The agent verified the script is stopped and fenced future starts of this ticket.</summary>
     public bool StopConfirmed { get; set; }
+
+    /// <summary>The stop was confirmed for a ticket this agent had accepted before cancellation.</summary>
+    public bool KnownTicketStopConfirmed { get; set; }
 }
 
 public class CancelScriptCommandV2

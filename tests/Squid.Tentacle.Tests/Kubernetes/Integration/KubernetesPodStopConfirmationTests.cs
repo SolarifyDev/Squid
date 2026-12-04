@@ -1,0 +1,88 @@
+using k8s;
+using k8s.Models;
+using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Contracts.Tentacle.V2;
+using Squid.Tentacle.Configuration;
+using Squid.Tentacle.Kubernetes;
+using Squid.Tentacle.ScriptExecution;
+using Squid.Tentacle.ScriptExecution.V2;
+
+namespace Squid.Tentacle.Tests.Kubernetes.Integration;
+
+public sealed class KubernetesPodStopConfirmationTests
+{
+    internal const string KubeconfigVariable = "SQUID_POD_STOP_E2E_KUBECONFIG";
+    private const string Namespace = "default";
+
+    [LiveKubernetesFact]
+    public async Task RestartsBetweenCancelAttempts_ConfirmsTheOriginalPodAfterGracefulDeletion()
+    {
+        using var client = new k8s.Kubernetes(KubernetesClientConfiguration.BuildConfigFromConfigFile(
+            Environment.GetEnvironmentVariable(KubeconfigVariable)));
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        var podName = $"squid-stop-proof-{ticket.TaskId[..12]}";
+        var workspace = Directory.CreateTempSubdirectory("squid-pod-stop-");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var operations = new KubernetesPodOperations(client);
+        var settings = new KubernetesSettings { TentacleNamespace = Namespace, ScriptPodGracePeriodSeconds = 20 };
+
+        ScriptPodService NewAgent() => new(new TentacleSettings { WorkspacePath = workspace.FullName }, settings,
+            new KubernetesPodManager(operations, settings));
+
+        try
+        {
+            new ScriptTombstoneStore(Path.Combine(workspace.FullName, ScriptTombstoneStore.WorkspaceDirectoryName))
+                .RecordLaunchIntent(ticket.TaskId);
+            await client.CoreV1.CreateNamespacedPodAsync(new V1Pod
+            {
+                Metadata = new V1ObjectMeta
+                {
+                    Name = podName,
+                    Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticket.TaskId }
+                },
+                Spec = new V1PodSpec
+                {
+                    RestartPolicy = "Never",
+                    Containers =
+                    [
+                        new V1Container
+                        {
+                            Name = "script", Image = "nginx:stable-alpine", ImagePullPolicy = "IfNotPresent",
+                            Command = ["/bin/sh", "-c", "trap 'sleep 4 && exit 17' TERM; touch /tmp/ready; while true; do sleep 0.1; done"],
+                            ReadinessProbe = new V1Probe { Exec = new V1ExecAction(["test", "-f", "/tmp/ready"]), PeriodSeconds = 1 }
+                        }
+                    ]
+                }
+            }, Namespace, cancellationToken: deadline.Token);
+
+            while ((await client.CoreV1.ReadNamespacedPodStatusAsync(podName, Namespace, cancellationToken: deadline.Token))
+                .Status.ContainerStatuses?.Any(container => container.Ready) != true)
+                await Task.Delay(200, deadline.Token);
+
+            var first = NewAgent().CancelScript(new CancelScriptCommand(ticket, 0));
+            first.StopConfirmed.ShouldBeFalse();
+            while ((await client.CoreV1.ListNamespacedPodAsync(Namespace, labelSelector: $"squid.io/ticket-id={ticket.TaskId}",
+                       cancellationToken: deadline.Token)).Items.Count != 0)
+                await Task.Delay(200, deadline.Token);
+
+            var afterRestart = NewAgent().CancelScript(new CancelScriptCommandV2(ticket, 0));
+            afterRestart.StopConfirmed.ShouldBeTrue();
+            afterRestart.KnownTicketStopConfirmed.ShouldBeTrue();
+        }
+        finally
+        {
+            try { operations.DeletePod(podName, Namespace, 1); }
+            catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+            finally { workspace.Delete(recursive: true); }
+        }
+    }
+}
+
+public sealed class LiveKubernetesFactAttribute : FactAttribute
+{
+    public LiveKubernetesFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(KubernetesPodStopConfirmationTests.KubeconfigVariable)))
+            Skip = $"Set {KubernetesPodStopConfirmationTests.KubeconfigVariable} to an isolated test cluster.";
+    }
+}

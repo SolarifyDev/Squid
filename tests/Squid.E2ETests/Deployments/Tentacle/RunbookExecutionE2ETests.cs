@@ -529,6 +529,68 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LegacyCheckpointCancelsTheLongScriptAndItsBackgroundChild(bool useV2)
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) return;
+
+        var backend = new LocalScriptService();
+        var service = useV2 ? (IScriptService)backend : new BackendScriptServiceAdapter(backend);
+        await using var agent = fixture.StartListeningAgent(service);
+        var originalEndpoint = await ReadEndpointAsync();
+        var marker = Path.Combine(Path.GetTempPath(), $"squid-runbook-child-{Guid.NewGuid():N}.pid");
+        var runbook = await CreateRunbookAsync("Runbook legacy checkpoint and long Bash");
+        await SeedScriptAsync(runbook.ProcessId, $"#{new string('x', 140_000)}\n"
+            + $"sleep 120 >/dev/null 2>&1 & echo $! > '{marker}'; wait");
+        await PublishAsync(runbook);
+
+        try
+        {
+            await UseListeningAgentAsync(agent.ListeningPort.Value, agent.Thumbprint, useV2);
+            var (run, job) = await QueueAsync(runbook);
+            var delivery = DeliverAsync(job);
+            try
+            {
+                using var started = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                while (!File.Exists(marker) || new FileInfo(marker).Length == 0)
+                    await Task.Delay(50, started.Token);
+
+                using var child = System.Diagnostics.Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(marker)));
+                child.HasExited.ShouldBeFalse();
+
+                var dispatch = await fixture.Run<IInFlightScriptStore, InFlightScript>(async store =>
+                    (await store.ListAsync(run.TaskId)).ShouldHaveSingleItem());
+                var legacy = InFlightScriptMap.Add("[]", dispatch.Slot, dispatch.Ticket, dispatch.Protocol!.Value);
+                await fixture.Run<SquidDbContext>(db => db.Set<DeploymentExecutionCheckpoint>()
+                    .Where(checkpoint => checkpoint.ServerTaskId == run.TaskId)
+                    .ExecuteUpdateAsync(s => s.SetProperty(checkpoint => checkpoint.InFlightScriptsJson, legacy)));
+
+                await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
+                await delivery.WaitAsync(TimeSpan.FromSeconds(25));
+
+                (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Cancelled);
+                child.HasExited.ShouldBeTrue();
+                await fixture.Run<IDeploymentCheckpointService>(async checkpoints =>
+                    (await checkpoints.LoadAsync(run.TaskId)).ShouldBeNull());
+            }
+            finally
+            {
+                if (!delivery.IsCompleted)
+                {
+                    await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
+                    await delivery.WaitAsync(TimeSpan.FromSeconds(25));
+                }
+            }
+        }
+        finally
+        {
+            await SwitchEndpointAsync(originalEndpoint);
+            File.Delete(marker);
+        }
+    }
+
     private Task<string> ReadEndpointAsync() => fixture.Run<SquidDbContext, string>(db => db.Set<Machine>()
         .Where(machine => machine.Id == fixture.TentacleMachineId).Select(machine => machine.Endpoint).SingleAsync());
 

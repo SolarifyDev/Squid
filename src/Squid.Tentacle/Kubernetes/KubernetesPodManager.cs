@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using k8s.Models;
 using Squid.Message.Constants;
 using Squid.Tentacle.Configuration;
+using Squid.Tentacle.ScriptExecution.V2;
 using Serilog;
 
 namespace Squid.Tentacle.Kubernetes;
@@ -182,23 +183,40 @@ public partial class KubernetesPodManager
         }
     }
 
-    internal bool TryStopScriptPod(string ticketId, string? podName, bool mayHaveLaunched, int gracePeriodSeconds)
+    internal bool TryStopScriptPod(string ticketId, string? podName, bool mayHaveLaunched, int gracePeriodSeconds,
+        ScriptTombstoneStore ledger, out bool knownTicket)
     {
         var ns = ResolveNamespace(null);
+        knownTicket = false;
 
         try
         {
-            if (podName != null) return RequestPodStop(ticketId, podName, ns, gracePeriodSeconds);
-
-            var pods = _ops.ListPods(ns, $"squid.io/ticket-id={ticketId}")?.Items;
+            var previous = ledger.ReadPodStopObservations(ticketId);
+            var pod = podName == null ? null : ReadPodForStop(podName, ns);
+            // A recovered or already missing pod needs a fresh lookup, as well
+            // as the window we recorded before requesting deletion.
+            var pods = pod != null ? new[] { pod } : _ops.ListPods(ns, $"squid.io/ticket-id={ticketId}")?.Items;
             if (pods == null) return false;
+            if (pods.Any(candidate => !IsScriptPodFor(candidate, ticketId))) return false;
 
-            var matching = pods.Where(pod => IsScriptPodFor(pod, ticketId)).ToList();
-            if (matching.Count == 0) return !mayHaveLaunched && pods.Count == 0;
+            var observations = previous.Concat(pods.Where(p => !string.IsNullOrEmpty(p.Metadata.Uid)
+                    && !string.IsNullOrEmpty(p.Metadata.ResourceVersion))
+                .Select(p => new PodStopObservation(p.Metadata.Name, p.Metadata.Uid, p.Metadata.ResourceVersion)))
+                .DistinctBy(observation => observation.Uid).ToArray();
+
+            if (observations.Length != previous.Length)
+                ledger.SavePodStopObservations(ticketId, observations);
+
+            knownTicket = observations.Length > 0 || pods.Count > 0;
+            if (!knownTicket) return !mayHaveLaunched && podName == null;
 
             var stopped = true;
-            foreach (var pod in matching)
-                stopped &= RequestPodStop(ticketId, pod.Metadata.Name, ns, gracePeriodSeconds);
+            foreach (var current in pods)
+                stopped &= RequestPodStop(ticketId, current, ns, gracePeriodSeconds,
+                    observations.FirstOrDefault(observation => observation.Uid == current.Metadata.Uid));
+
+            foreach (var missing in observations.Where(observation => pods.All(p => p.Metadata.Uid != observation.Uid)))
+                stopped &= ConfirmPodStopFromWatchAsync(ticketId, ns, missing.Uid, missing.ResourceVersion).GetAwaiter().GetResult();
 
             return stopped;
         }
@@ -209,29 +227,31 @@ public partial class KubernetesPodManager
         }
     }
 
-    private bool RequestPodStop(string ticketId, string podName, string ns, int gracePeriodSeconds)
+    private V1Pod? ReadPodForStop(string podName, string ns)
     {
-        var pod = _ops.ReadPodStatus(podName, ns);
-        if (!IsScriptPodFor(pod, ticketId)) return false;
+        try
+        {
+            return _ops.ReadPodStatus(podName, ns);
+        }
+        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    private bool RequestPodStop(string ticketId, V1Pod pod, string ns, int gracePeriodSeconds, PodStopObservation? observation)
+    {
         if (HasStopped(pod)) return true;
 
         // A delete acknowledgement or 404 does not establish that kubelet has stopped the script.
         if (pod.Metadata.DeletionTimestamp == null)
-            _ops.DeletePod(podName, ns, Math.Max(1, gracePeriodSeconds));
+            DeletePod(pod.Metadata.Name, Math.Max(1, gracePeriodSeconds), ns);
 
-        try
-        {
-            var current = _ops.ReadPodStatus(podName, ns);
-            if (IsSameStoppedPod(current, ticketId, pod.Metadata.Uid)) return true;
-        }
-        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound)
-        {
-            // Read the watch history from before deletion. Kubelet can report
-            // termination and delete the object between two status reads.
-        }
+        var current = ReadPodForStop(pod.Metadata.Name, ns);
+        if (IsSameStoppedPod(current, ticketId, pod.Metadata.Uid)) return true;
 
-        return !string.IsNullOrEmpty(pod.Metadata.ResourceVersion)
-            && ConfirmPodStopFromWatchAsync(ticketId, ns, pod.Metadata.Uid, pod.Metadata.ResourceVersion).GetAwaiter().GetResult();
+        return observation != null
+            && ConfirmPodStopFromWatchAsync(ticketId, ns, observation.Uid, observation.ResourceVersion).GetAwaiter().GetResult();
     }
 
     private async Task<bool> ConfirmPodStopFromWatchAsync(string ticketId, string ns, string uid, string resourceVersion)

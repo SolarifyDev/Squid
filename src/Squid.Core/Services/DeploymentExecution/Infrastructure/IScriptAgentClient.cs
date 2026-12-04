@@ -54,10 +54,18 @@ public class V1ScriptAgentClient : IScriptAgentClient
     }
 
     public static AgentScriptStatus ToNeutral(ScriptStatusResponse response)
-        => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs, response.NextLogSequence) { StopConfirmed = response.StopConfirmed };
+        => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs, response.NextLogSequence)
+        {
+            StopConfirmed = response.StopConfirmed,
+            KnownTicketStopConfirmed = response.KnownTicketStopConfirmed
+        };
 
     public static ScriptStatusResponse ToV1(AgentScriptStatus status)
-        => new(status.Ticket, ToV1(status.State), status.ExitCode, status.Logs, status.NextLogSequence) { StopConfirmed = status.StopConfirmed };
+        => new(status.Ticket, ToV1(status.State), status.ExitCode, status.Logs, status.NextLogSequence)
+        {
+            StopConfirmed = status.StopConfirmed,
+            KnownTicketStopConfirmed = status.KnownTicketStopConfirmed
+        };
 
     private static AgentScriptState ToNeutral(ProcessState state) => state switch
     {

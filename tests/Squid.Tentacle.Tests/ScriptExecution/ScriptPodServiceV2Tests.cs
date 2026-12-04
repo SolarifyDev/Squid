@@ -249,6 +249,52 @@ public class ScriptPodServiceV2Tests : IDisposable
         service.ActiveScripts.ContainsKey(waiting.ScriptTicket.TaskId).ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cancel_RecoversTheOriginalExitEventAfterThePodWasDeleted(bool sameUid)
+    {
+        var service = NewService();
+        var ticket = NewCommand("sleep 999");
+        var podName = $"squid-script-{ticket.ScriptTicket.TaskId[..12]}";
+        service.StartScript(ticket);
+        var pod = new V1Pod
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = podName, Uid = "original", ResourceVersion = "41",
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticket.ScriptTicket.TaskId }
+            },
+            Status = new V1PodStatus { Phase = "Running" }
+        };
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Returns(pod);
+        _ops.Setup(o => o.WatchPodsAsync("test-ns", It.IsAny<string>(), It.IsAny<CancellationToken>(), "41"))
+            .Returns(Watch(null));
+
+        service.CancelScript(new CancelScriptCommand(ticket.ScriptTicket, 0)).StopConfirmed.ShouldBeFalse();
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Throws(new k8s.Autorest.HttpOperationException
+        {
+            Response = new k8s.Autorest.HttpResponseMessageWrapper(
+                new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound), null)
+        });
+        pod.Metadata.Uid = sameUid ? "original" : "other";
+        pod.Metadata.ResourceVersion = "42";
+        pod.Status.Phase = "Succeeded";
+        _ops.Setup(o => o.WatchPodsAsync("test-ns", It.IsAny<string>(), It.IsAny<CancellationToken>(), "41"))
+            .Returns(Watch(pod));
+
+        var stop = NewService().CancelScript(new CancelScriptCommandV2(ticket.ScriptTicket, 0));
+        stop.StopConfirmed.ShouldBe(sameUid);
+        stop.KnownTicketStopConfirmed.ShouldBe(sameUid);
+        _ops.Verify(o => o.DeletePod(podName, "test-ns", It.IsAny<int?>()), Times.Once);
+    }
+
+    private static async IAsyncEnumerable<(k8s.WatchEventType, V1Pod)> Watch(V1Pod? pod)
+    {
+        await Task.Yield();
+        if (pod != null) yield return (k8s.WatchEventType.Modified, pod);
+    }
+
     [Fact]
     public void Cancel_AfterAnUncertainCreate_FailsClosedWhenNoPodIsVisible()
     {
