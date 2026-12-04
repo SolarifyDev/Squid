@@ -4,7 +4,9 @@ using Microsoft.Extensions.Configuration;
 using Squid.Core.Services.Idempotency;
 using Squid.Core.Settings.Authentication;
 using Squid.Message.Attributes;
+using System.Linq;
 using Squid.Message.Commands.Account;
+using Squid.Message.Commands.Machine;
 
 namespace Squid.UnitTests.Services.Idempotency;
 
@@ -77,6 +79,31 @@ public class IdempotencyRequestHashTests
         replayed.Data.ApiKey.ShouldBeNull();
         replayed.Data.Id.ShouldBe(3);
         replayed.Data.Purpose.ShouldBe("ci");
+    }
+
+    [Fact]
+    public void InstallScriptResponses_AreStoredWithoutTheScript_SoAReplayAnswersItNull()
+    {
+        var tentacle = new GenerateTentacleInstallScriptResponse { Data = new GenerateTentacleInstallScriptData { ServerThumbprint = "thumb", Scripts = [new TentacleInstallScript { Label = "Linux", Content = "install --api-key \"bootstrap-in-script\"" }] } };
+        var agent = new GenerateKubernetesAgentInstallScriptResponse { Data = new GenerateKubernetesAgentInstallScriptData { SubscriptionId = "sub", AgentInstallScript = "helm --set tentacle.apiKey=\"bootstrap-in-script\"" } };
+
+        var replayedTentacle = (GenerateTentacleInstallScriptResponse)Replay(tentacle);
+        var replayedAgent = (GenerateKubernetesAgentInstallScriptResponse)Replay(agent);
+
+        replayedTentacle.Data.Scripts.Single().Content.ShouldBeNull();
+        replayedTentacle.Data.Scripts.Single().Label.ShouldBe("Linux");
+        replayedTentacle.Data.ServerThumbprint.ShouldBe("thumb");
+        replayedAgent.Data.AgentInstallScript.ShouldBeNull();
+        replayedAgent.Data.SubscriptionId.ShouldBe("sub");
+    }
+
+    private static object Replay(object response)
+    {
+        var json = IdempotencyJson.SerializeResponse(response);
+
+        json.ShouldNotContain("bootstrap-in-script");
+
+        return IdempotencyJson.DeserializeResponse(json, IdempotencyJson.ResolveType(IdempotencyJson.TypeName(response.GetType())));
     }
 
     [Fact]

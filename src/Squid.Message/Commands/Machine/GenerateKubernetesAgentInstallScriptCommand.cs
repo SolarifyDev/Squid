@@ -32,7 +32,11 @@ public class GenerateKubernetesAgentInstallScriptResponse : SquidResponse<Genera
 public class GenerateKubernetesAgentInstallScriptData
 {
     public string NfsCsiDriverScript { get; set; }
+
+    /// <summary>The helm command, with the shared Kubernetes agent bootstrap API key in it: answered to the caller, never stored (an idempotent replay leaves it out).</summary>
+    [SecretField]
     public string AgentInstallScript { get; set; }
+
     public string SubscriptionId { get; set; }
     public bool NfsCsiDriverRequired { get; set; }
 }
