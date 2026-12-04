@@ -11,6 +11,7 @@ public sealed class ManualInterventionActionTypeDescriptor : IActionTypeDescript
     public static readonly ActionTypeSpec Definition = new()
     {
         Type = SpecialVariables.ActionTypes.Manual,
+        Aliases = [SpecialVariables.ActionTypeAliases.ManualIntervention],
         DisplayName = "Manual Intervention Required",
         Summary = "Pause the deployment until a person proceeds or aborts it.",
         Category = ActionTypeCategory.Approval,

@@ -1,3 +1,4 @@
+using Squid.UnitTests.Services.Deployments.Execution.ActionTypes;
 using Squid.Core.Validators.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Models.Deployments.Process;
@@ -6,7 +7,7 @@ namespace Squid.UnitTests.Validators.Deployments.Process.Steps;
 
 public class CreateDeploymentStepCommandValidatorTests
 {
-    private readonly CreateDeploymentStepCommandValidator _validator = new();
+    private readonly CreateDeploymentStepCommandValidator _validator = new(ActionSpecChecks.For(aiAgent: false));
 
     [Fact]
     public void Valid_Command_Passes()

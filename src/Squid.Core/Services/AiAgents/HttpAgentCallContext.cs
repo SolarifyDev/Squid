@@ -32,6 +32,14 @@ public sealed class HttpAgentCallContext(IHttpContextAccessor httpContextAccesso
         }
     }
 
+    public bool IsSubmitted(object message)
+    {
+        lock (_inFlight)
+        {
+            return _inFlight.TryGetValue(message, out var submitted) ? submitted : _inFlight.Count == 0 || _declared.ContainsKey(message);
+        }
+    }
+
     public void Submit(object message, AgentCallCredentials credentials = null)
     {
         lock (_inFlight) _declared[message] = credentials;

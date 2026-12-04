@@ -17,6 +17,7 @@ public sealed class WindowsServiceDeployActionTypeDescriptor : IActionTypeDescri
     public static readonly ActionTypeSpec Definition = new()
     {
         Type = SpecialVariables.ActionTypes.DeployWindowsService,
+        Aliases = [SpecialVariables.ActionTypeAliases.WindowsService],
         DisplayName = "Deploy a Windows Service",
         Summary = "Install or reconfigure a Windows service from a package on a Windows Tentacle, then start or stop it.",
         Category = ActionTypeCategory.Windows,

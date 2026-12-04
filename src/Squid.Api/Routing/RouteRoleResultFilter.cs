@@ -7,7 +7,7 @@ namespace Squid.Api.Routing;
 /// Runs for every result, including the ones the exception filter produces: on a canonical route it applies the canonical response rules to
 /// the envelope (<see cref="NotFoundRule"/>, <see cref="CreatedRule"/>), sets the HTTP status the envelope then carries
 /// (<see cref="ResponseStatusDecision"/>) and, for a create, the <c>Location</c>; on a legacy route that has a canonical successor it leaves the
-/// response exactly as it was and adds the deprecation headers (<see cref="LegacyRouteHeaders"/>). Routes of controllers not yet canonical are not touched.
+/// response exactly as it was (dropping the warnings only canonical responses carry) and adds the deprecation headers (<see cref="LegacyRouteHeaders"/>). Routes of controllers not yet canonical are not touched.
 /// </summary>
 public sealed class RouteRoleResultFilter : IAlwaysRunResultFilter
 {
@@ -17,7 +17,7 @@ public sealed class RouteRoleResultFilter : IAlwaysRunResultFilter
 
         if (metadata?.GetMetadata<CanonicalRouteMetadata>() is { } canonical) ApplyCanonicalRules(context, canonical);
 
-        if (metadata?.GetMetadata<LegacyRouteMetadata>() is { } legacy) AddDeprecationHeaders(context, legacy);
+        if (metadata?.GetMetadata<LegacyRouteMetadata>() is { } legacy) KeepLegacyShape(context, legacy);
     }
 
     public void OnResultExecuted(ResultExecutedContext context)
@@ -43,6 +43,18 @@ public sealed class RouteRoleResultFilter : IAlwaysRunResultFilter
     }
 
     private static void AddLocation(ResultExecutingContext context, string template, SquidResponse envelope) => context.HttpContext.Response.Headers[CreatedRule.LocationHeader] = context.HttpContext.Request.PathBase + CreatedRule.Location(template, EnvelopeData.Of(envelope));
+
+    private static void KeepLegacyShape(ResultExecutingContext context, LegacyRouteMetadata legacy)
+    {
+        DropWarnings(context);
+        AddDeprecationHeaders(context, legacy);
+    }
+
+    // Warnings are a canonical addition: a legacy route answers exactly what it answered before them.
+    private static void DropWarnings(ResultExecutingContext context)
+    {
+        if (context.Result is ObjectResult { Value: IHasWarnings warned }) warned.Warnings = null;
+    }
 
     private static void AddDeprecationHeaders(ResultExecutingContext context, LegacyRouteMetadata legacy)
     {

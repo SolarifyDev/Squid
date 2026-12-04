@@ -27,7 +27,12 @@ public class UpdateDeploymentStepCommand : ICommand, ISpaceScoped
     public CreateOrUpdateDeploymentStepModel Step { get; set; }
 }
 
-public class UpdateDeploymentStepResponse : SquidResponse<DeploymentStepDto>
+public class UpdateDeploymentStepResponse : SquidResponse<DeploymentStepDto>, IHasWarnings
 {
+    /// <summary>What the step's actions do not match in their types' specs (unknown keys, unrecognised values). Null when nothing; an AI agent's step is refused instead.</summary>
+    [JsonPropertyName("warnings")]
+    [JsonPropertyOrder(1)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SquidWarning> Warnings { get; set; }
 }
 

@@ -112,7 +112,7 @@ public class OperationPreviewerTests
     {
         var messageTypes = PreviewerMessageTypes().ToList();
 
-        messageTypes.ShouldBe([typeof(CreateDeploymentCommand), typeof(CreateVariableSetCommand), typeof(UpdateVariableSetCommand), typeof(DeleteVariableSetCommand)], ignoreOrder: true);
+        messageTypes.ShouldBe([typeof(CreateDeploymentCommand), typeof(CreateVariableSetCommand), typeof(UpdateVariableSetCommand), typeof(DeleteVariableSetCommand), typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand)], ignoreOrder: true);
         messageTypes.Distinct().Count().ShouldBe(messageTypes.Count, "a command has one previewer; the plan service looks it up by message type");
     }
 

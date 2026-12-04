@@ -25,6 +25,7 @@ public sealed class IISDeployActionTypeDescriptor : IActionTypeDescriptor
     public static readonly ActionTypeSpec Definition = new()
     {
         Type = SpecialVariables.ActionTypes.DeployToIISWebSite,
+        Aliases = [SpecialVariables.ActionTypeAliases.IIS],
         DisplayName = "Deploy to IIS",
         Summary = "Create or update an IIS web site, web application or virtual directory on a Windows Tentacle.",
         Category = ActionTypeCategory.Windows,
