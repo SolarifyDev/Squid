@@ -83,6 +83,9 @@ jobs:
           kind load docker-image squid-api:local --name squid-pod-token
           bash deploy/docker/squid/kind-pod-token-e2e.sh squid-api:local
 
+      - name: Full KubernetesApi deployment as squid-runner (production image, real cluster)
+        run: bash deploy/docker/squid/kind-runner-deploy-e2e.sh squid-api:local
+
       - name: Smoke-test install-squid.sh (wizard link)
         run: |
           out="$(deploy/scripts/install-squid.sh --image squid:local --name squid-install-smoke --volume squid-install-smoke --port 18080 --polling-port 20943)"
