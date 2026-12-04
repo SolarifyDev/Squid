@@ -57,14 +57,16 @@ public class V1ScriptAgentClient : IScriptAgentClient
         => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs, response.NextLogSequence)
         {
             StopConfirmed = response.StopConfirmed,
-            KnownTicketStopConfirmed = response.KnownTicketStopConfirmed
+            KnownTicketStopConfirmed = response.KnownTicketStopConfirmed,
+            StartFenceEpoch = response.StartFenceEpoch
         };
 
     public static ScriptStatusResponse ToV1(AgentScriptStatus status)
         => new(status.Ticket, ToV1(status.State), status.ExitCode, status.Logs, status.NextLogSequence)
         {
             StopConfirmed = status.StopConfirmed,
-            KnownTicketStopConfirmed = status.KnownTicketStopConfirmed
+            KnownTicketStopConfirmed = status.KnownTicketStopConfirmed,
+            StartFenceEpoch = status.StartFenceEpoch
         };
 
     private static AgentScriptState ToNeutral(ProcessState state) => state switch

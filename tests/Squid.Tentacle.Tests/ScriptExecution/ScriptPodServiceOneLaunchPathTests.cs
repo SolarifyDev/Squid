@@ -135,7 +135,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
         started.ExitCode.ShouldBe(ScriptExitCodes.Canceled, "the launcher honours the Cancel that met its launch");
         service.GetStatus(new ScriptStatusRequest(launching.ScriptTicket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         service.IsRunningScript(launching.ScriptTicket.TaskId).ShouldBeFalse();
-        _ops.Verify(o => o.DeletePod(PodOf(launching), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(launching), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
         _ops.Verify(o => o.CreatePod(It.Is<V1Pod>(p => p.Metadata.Name == PodOf(next)), It.IsAny<string>()), Times.Once, "freeing the mutex after the cancelled launch starts the next script");
     }
 
@@ -171,7 +171,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
         // V1 reports a cancel in its answer only (no terminal result is kept), so the pod's fate is what proves the cancel was not lost.
         service.IsRunningScript(command.ScriptTicket.TaskId).ShouldBeFalse("nobody else will ever consume a request recorded after the launcher's check");
         service.HasCancelRequestForTests(command.ScriptTicket.TaskId).ShouldBeFalse();
-        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     // ── a published terminal result is never retracted ──────────────────────
@@ -388,7 +388,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
     {
         var park = new Park(new ManualResetEventSlim(), new ManualResetEventSlim());
 
-        _ops.Setup(o => o.DeletePod(podName, It.IsAny<string>(), It.IsAny<int?>())).Callback(() =>
+        _ops.Setup(o => o.DeletePod(podName, It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>())).Callback(() =>
         {
             park.Entered.Set();
             park.Release.Wait(WaitLimit);

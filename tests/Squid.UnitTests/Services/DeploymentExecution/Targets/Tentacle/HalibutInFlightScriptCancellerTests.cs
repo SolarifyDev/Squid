@@ -46,10 +46,41 @@ public class HalibutInFlightScriptCancellerTests
     }
 
     [Theory]
-    [InlineData(ScriptExitCodes.Canceled, false, false)]
-    [InlineData(ScriptExitCodes.UnknownResult, false, false)]
-    [InlineData(ScriptExitCodes.Canceled, true, true)]
-    public async Task OrdinaryCancellation_RequiresAnExplicitStopProof(int exitCode, bool confirmed, bool stopped)
+    [InlineData(false, null, "current", false)]
+    [InlineData(false, "previous", "current", false)]
+    [InlineData(false, "current", "current", true)]
+    [InlineData(true, null, "current", false)]
+    [InlineData(true, "previous", "current", false)]
+    [InlineData(true, "current", "current", true)]
+    public async Task FenceWithoutKnownExecution_RequiresTheEpochFromDispatch(bool v2, string recordedEpoch, string responseEpoch, bool stopped)
+    {
+        Recorded(new InFlightScript(new DispatchSlot(1, 10, 100), "same-ticket", v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD") { StopFenceEpoch = recordedEpoch }
+        });
+        var agent = new Mock<IAsyncScriptService>(MockBehavior.Strict);
+        agent.Setup(a => a.CancelScriptAsync(It.IsAny<CancelScriptCommand>()))
+            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = true, StartFenceEpoch = responseEpoch
+            });
+        var v2Agent = new FakeV2Agent(_events)
+        {
+            CancelAnswer = Task.FromResult(new ScriptStatusResponseV2(new ScriptTicket("same-ticket"), ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = true, StartFenceEpoch = responseEpoch
+            })
+        };
+
+        (await Canceller(agent.Object, v2Agent).TryCancelAllAsync(TaskId)).ShouldBe(stopped);
+    }
+
+    [Theory]
+    [InlineData(ScriptExitCodes.Canceled, false, false, false)]
+    [InlineData(ScriptExitCodes.UnknownResult, false, false, false)]
+    [InlineData(ScriptExitCodes.Canceled, true, false, false)]
+    [InlineData(ScriptExitCodes.Canceled, true, true, true)]
+    public async Task OrdinaryCancellation_RequiresCurrentKnownTicketStopProof(int exitCode, bool confirmed, bool known, bool stopped)
     {
         Recorded(new InFlightScript(new DispatchSlot(1, 10, 100), "v1-ticket", ScriptProtocolVersion.V1)
         {
@@ -57,10 +88,33 @@ public class HalibutInFlightScriptCancellerTests
         });
         var agent = new Mock<IAsyncScriptService>(MockBehavior.Strict);
         agent.Setup(a => a.CancelScriptAsync(It.Is<CancelScriptCommand>(c => c.Ticket.TaskId == "v1-ticket")))
-            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, exitCode, [], 0) { StopConfirmed = confirmed });
+            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, exitCode, [], 0)
+            {
+                StopConfirmed = confirmed,
+                KnownTicketStopConfirmed = known
+            });
 
         (await Canceller(agent.Object, new FakeV2Agent(_events)).TryCancelAllAsync(TaskId)).ShouldBe(stopped);
         _machines.Verify(m => m.GetMachinesByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task V2Cancellation_RequiresCurrentKnownTicketStopProof(bool known, bool stopped)
+    {
+        Recorded(new InFlightScript(new DispatchSlot(1, 10, 100), "v2-ticket", ScriptProtocolVersion.V2)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD")
+        });
+        var response = new ScriptStatusResponseV2(new ScriptTicket("v2-ticket"), ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
+        {
+            StopConfirmed = true,
+            KnownTicketStopConfirmed = known
+        };
+        var agent = new FakeV2Agent(_events) { CancelAnswer = Task.FromResult(response) };
+
+        (await Canceller(new FakeV1Agent(_events), agent).TryCancelAllAsync(TaskId)).ShouldBe(stopped);
     }
 
     [Theory]

@@ -124,6 +124,9 @@ public class ScriptStatusResponseV2
 
     /// <summary>The stop was confirmed for a ticket this agent had accepted before cancellation.</summary>
     public bool KnownTicketStopConfirmed { get; set; }
+
+    /// <summary>Cancel durably fenced a ticket for which this agent found no launch. Valid only at the dispatch endpoint.</summary>
+    public string StartFenceEpoch { get; set; }
 }
 
 public class CancelScriptCommandV2

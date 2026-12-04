@@ -10,6 +10,8 @@ public interface IKubernetesPodOperations
     Stream ReadPodLog(string name, string namespaceParameter, string container, DateTime? sinceTime = null);
     Stream ReadPodLogFollow(string name, string namespaceParameter, string container, DateTime? sinceTime = null);
     void DeletePod(string name, string namespaceParameter, int? gracePeriodSeconds = null);
+    void DeletePod(string name, string namespaceParameter, int? gracePeriodSeconds, string uidPrecondition);
+    bool RemovePodFinalizer(string name, string namespaceParameter, string uid, string finalizer);
     V1PodList ListPods(string namespaceParameter, string labelSelector);
     Corev1EventList ListEvents(string namespaceParameter, string fieldSelector = null, string labelSelector = null);
     V1ConfigMap CreateOrReplaceConfigMap(V1ConfigMap configMap, string namespaceParameter);

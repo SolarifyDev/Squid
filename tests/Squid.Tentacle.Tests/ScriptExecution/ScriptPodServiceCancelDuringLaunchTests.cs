@@ -142,7 +142,7 @@ public class ScriptPodServiceCancelDuringLaunchTests : IDisposable
 
         service.IsRunningScript(queued.ScriptTicket.TaskId).ShouldBeFalse();
         service.MutexLocks.ContainsKey(queued.ScriptTicket.TaskId).ShouldBeFalse();
-        _ops.Verify(o => o.DeletePod(PodOf(queued), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(queued), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -305,7 +305,7 @@ public class ScriptPodServiceCancelDuringLaunchTests : IDisposable
         cancel.State.ShouldBe(ScriptStateV2.Completed);
         service.IsRunningScript(command.ScriptTicket.TaskId).ShouldBeFalse();
         service.HasCancelRequestForTests(command.ScriptTicket.TaskId).ShouldBeFalse();
-        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     private static void AssertLauncherStillOwnsTheMutex(ScriptPodService service, StartScriptCommandV2 command)
@@ -321,7 +321,7 @@ public class ScriptPodServiceCancelDuringLaunchTests : IDisposable
         service.IsRunningScript(ticketId).ShouldBeFalse();
         service.MutexLocks.ContainsKey(ticketId).ShouldBeFalse("the cancelled launch must release the isolation mutex");
         service.HasCancelRequestForTests(ticketId).ShouldBeFalse();
-        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     private (StartScriptCommandV2 Holder, StartScriptCommandV2 Queued) StartHolderAndQueued(ScriptPodService service)

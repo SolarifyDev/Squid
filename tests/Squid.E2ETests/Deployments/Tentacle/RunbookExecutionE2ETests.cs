@@ -255,16 +255,22 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
     [Fact]
     public async Task UserCancelAcrossWorkers_StopsTentacleProcessAndReleasesConcurrencySlot()
     {
+        if (OperatingSystem.IsWindows()) return;
+
+        await using var agent = fixture.StartListeningAgent(new BackendScriptServiceAdapter(new LocalScriptService()));
         var runbook = await CreateRunbookAsync("Runbook remote cancellation");
         var marker = Path.Combine(Path.GetTempPath(), $"squid-runbook-{Guid.NewGuid():N}.pid");
         var actionId = await SeedScriptAsync(runbook.ProcessId, $"echo before-cancel; echo $$ > '{marker}'; exec sleep 120");
         await PublishAsync(runbook);
         var (running, firstJob) = await QueueAsync(runbook);
         var (waiting, _) = await QueueAsync(runbook);
-        var delivery = DeliverAsync(firstJob);
+        var originalEndpoint = await ReadEndpointAsync();
+        Task delivery = Task.CompletedTask;
 
         try
         {
+            await UseListeningAgentAsync(agent.ListeningPort.Value, agent.Thumbprint, useV2: false);
+            delivery = DeliverAsync(firstJob);
             using var started = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             while (!File.Exists(marker) || new FileInfo(marker).Length == 0)
                 await Task.Delay(50, started.Token);
@@ -340,6 +346,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
                     await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(running.TaskId));
                 await delivery.WaitAsync(TimeSpan.FromSeconds(30));
             }
+            await SwitchEndpointAsync(originalEndpoint);
             File.Delete(marker);
         }
     }

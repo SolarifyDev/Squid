@@ -504,7 +504,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         try
         {
             var reply = await scriptClient.CancelAsync(ticket, lastLogSequence).ConfigureAwait(false);
-            return reply.State == AgentScriptState.Completed && reply.StopConfirmed;
+            return reply.ConfirmsStopFor(ticket);
         }
         catch (Exception ex)
         {

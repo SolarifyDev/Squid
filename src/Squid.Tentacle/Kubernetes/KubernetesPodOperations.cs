@@ -47,7 +47,44 @@ public class KubernetesPodOperations : IKubernetesPodOperations
     }
 
     public void DeletePod(string name, string namespaceParameter, int? gracePeriodSeconds = null)
-        => _client.CoreV1.DeleteNamespacedPod(name, namespaceParameter, gracePeriodSeconds: gracePeriodSeconds);
+    {
+        V1Pod pod;
+        try { pod = _client.CoreV1.ReadNamespacedPod(name, namespaceParameter); }
+        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { return; }
+        if (string.IsNullOrEmpty(pod.Metadata?.Uid)) throw new InvalidOperationException($"Cannot safely delete pod {name} without its UID.");
+        DeletePod(name, namespaceParameter, gracePeriodSeconds, pod.Metadata.Uid);
+    }
+
+    public void DeletePod(string name, string namespaceParameter, int? gracePeriodSeconds, string uidPrecondition)
+    {
+        if (string.IsNullOrWhiteSpace(uidPrecondition)) throw new ArgumentException("A Pod UID precondition is required.", nameof(uidPrecondition));
+
+        _client.CoreV1.DeleteNamespacedPod(name, namespaceParameter, body: new V1DeleteOptions
+        {
+            GracePeriodSeconds = gracePeriodSeconds,
+            Preconditions = new V1Preconditions { Uid = uidPrecondition }
+        });
+    }
+
+    public bool RemovePodFinalizer(string name, string namespaceParameter, string uid, string finalizer)
+    {
+        var pod = _client.CoreV1.ReadNamespacedPod(name, namespaceParameter);
+        if (pod.Metadata?.Uid != uid) return false;
+
+        var finalizers = pod.Metadata.Finalizers ?? [];
+        var index = finalizers.IndexOf(finalizer);
+        if (index < 0) return true;
+        if (string.IsNullOrEmpty(pod.Metadata.ResourceVersion)) return false;
+
+        var patch = new object[]
+        {
+            new { op = "test", path = "/metadata/uid", value = uid },
+            new { op = "test", path = "/metadata/resourceVersion", value = pod.Metadata.ResourceVersion },
+            new { op = "remove", path = $"/metadata/finalizers/{index}" }
+        };
+        _client.CoreV1.PatchNamespacedPod(new V1Patch(patch, V1Patch.PatchType.JsonPatch), name, namespaceParameter);
+        return true;
+    }
 
     public V1PodList ListPods(string namespaceParameter, string labelSelector)
         => _client.CoreV1.ListNamespacedPod(namespaceParameter, labelSelector: labelSelector);

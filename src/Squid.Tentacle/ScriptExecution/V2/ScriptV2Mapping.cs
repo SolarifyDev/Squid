@@ -46,7 +46,8 @@ public static class ScriptV2Mapping
         => new(v1.Ticket, ScriptStateV2.Completed, v1.ExitCode, v1.Logs, v1.NextLogSequence)
         {
             StopConfirmed = v1.StopConfirmed,
-            KnownTicketStopConfirmed = v1.KnownTicketStopConfirmed
+            KnownTicketStopConfirmed = v1.KnownTicketStopConfirmed,
+            StartFenceEpoch = v1.StartFenceEpoch
         };
 
     public static ScriptStatusResponseV2 FromTombstone(ScriptTicket ticket, ScriptTombstone tombstone, long next)

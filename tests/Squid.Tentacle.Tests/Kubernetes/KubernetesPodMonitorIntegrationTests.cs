@@ -82,6 +82,7 @@ public class KubernetesPodMonitorIntegrationTests : IDisposable
                         Metadata = new V1ObjectMeta
                         {
                             Name = podName1,
+                            Uid = "stuck-original",
                             CreationTimestamp = DateTime.UtcNow.AddMinutes(-10),
                             Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId1 }
                         },
@@ -108,7 +109,7 @@ public class KubernetesPodMonitorIntegrationTests : IDisposable
         service.ActiveScripts.ContainsKey(ticket2.TaskId).ShouldBeTrue();
 
         // Step 7: Pod was deleted
-        _ops.Verify(o => o.DeletePod(podName1, "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(podName1, "test-ns", It.IsAny<int?>(), "stuck-original"), Times.Once);
 
         // Step 8: New pod was created for ticket2
         _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns"), Times.Exactly(2));

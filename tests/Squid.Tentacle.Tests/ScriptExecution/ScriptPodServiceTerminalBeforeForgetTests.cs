@@ -63,7 +63,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         var monitor = NewMonitor(service);
         SetupStuckPendingPod(command);
 
-        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>())).Callback(() => seen.Add(ReadV2(service, command)));
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => seen.Add(ReadV2(service, command)));
         service.BetweenPublishAndForgetHookForTests = () => seen.Add(ReadV2(service, command));
 
         monitor.FailPendingPods();
@@ -84,7 +84,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         var monitor = NewMonitor(service);
         SetupStuckPendingPod(command);
 
-        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>())).Callback(() => service.ActiveScripts.TryRemove(command.ScriptTicket.TaskId, out _));
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => service.ActiveScripts.TryRemove(command.ScriptTicket.TaskId, out _));
 
         monitor.FailPendingPods();
 
@@ -102,7 +102,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         service.StartScript(command);
         var seen = new List<ScriptStatusResponseV2>();
 
-        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>())).Callback(() => seen.Add(ReadV2(service, command)));
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => seen.Add(ReadV2(service, command)));
         service.BetweenPublishAndForgetHookForTests = () => seen.Add(ReadV2(service, command));
 
         service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
@@ -253,7 +253,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
     {
         var pod = new V1Pod
         {
-            Metadata = new V1ObjectMeta { Name = PodOf(command), CreationTimestamp = DateTime.UtcNow.AddMinutes(-10), Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = command.ScriptTicket.TaskId } },
+            Metadata = new V1ObjectMeta { Name = PodOf(command), Uid = "uid-" + PodOf(command), CreationTimestamp = DateTime.UtcNow.AddMinutes(-10), Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = command.ScriptTicket.TaskId } },
             Status = new V1PodStatus { Phase = "Pending" }
         };
 

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Tentacle.ScriptExecution;
@@ -31,23 +32,23 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     private readonly List<LocalScriptService> _services = new();
 
     [Fact]
-    public void V1Complete_BackgroundChildHoldsStdout_ReturnsWithinBoundWithOwnOutputAndTruncationNote()
+    public void V1Complete_BackgroundChildHoldsStdout_RetainsTicketUntilTheProcessGroupExits()
     {
         if (OperatingSystem.IsWindows()) return;
 
         var service = NewService();
         var ticket = StartV1(service, LeakyScript);
+        Thread.Sleep(900);
 
         var (status, elapsed) = Timed(() => service.CompleteScript(new CompleteScriptCommand(ticket, 0)));
 
         elapsed.ShouldBeLessThan(MustReturnWithin, "Complete must not wait for the background child to release the pipe");
-        status.ExitCode.ShouldBe(3);
-        Text(status.Logs).ShouldContain("own-output");
-        Text(status.Logs).ShouldContain("output truncated");
+        status.State.ShouldBe(ProcessState.Pending);
+        Directory.Exists(WorkDir(ticket)).ShouldBeTrue();
     }
 
     [Fact]
-    public void V1GetStatus_BackgroundChildHoldsStdout_ReportsCompleteWithinBound()
+    public void V1GetStatus_BackgroundChildHoldsStdout_RemainsRunningUntilTheProcessGroupExits()
     {
         if (OperatingSystem.IsWindows()) return;
 
@@ -58,13 +59,14 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         var (status, elapsed) = Timed(() => service.GetStatus(new ScriptStatusRequest(ticket, 0)));
 
         elapsed.ShouldBeLessThan(MustReturnWithin);
-        status.State.ShouldBe(ProcessState.Complete);
-        status.ExitCode.ShouldBe(3);
+        status.State.ShouldBe(ProcessState.Running);
+        status.ExitCode.ShouldBe(0);
         Text(status.Logs).ShouldContain("own-output");
+        Text(status.Logs).ShouldNotContain("output truncated");
     }
 
     [Fact]
-    public void NaturalExitPersistence_BackgroundChildHoldsStdout_RecordsCompleteWithinBound()
+    public void NaturalExitPersistence_BackgroundChildHoldsStdout_DoesNotPersistCompleteFromRootExit()
     {
         if (OperatingSystem.IsWindows()) return;
 
@@ -72,9 +74,10 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         var ticket = StartV1(service, LeakyScript);
         var sw = Stopwatch.StartNew();
 
-        WaitUntil(() => IsPersistedComplete(ticket), TimeSpan.FromSeconds(20));
+        Thread.Sleep(1200);
 
         sw.Elapsed.ShouldBeLessThan(MustReturnWithin, "the exit callback must not wait for the background child either");
+        IsPersistedComplete(ticket).ShouldBeFalse();
         Text(new SequencedLogReader(Path.Combine(WorkDir(ticket), "output.log")).ReadFrom(-1).Select(e => new ProcessOutput(ProcessOutputSource.StdOut, e.Text)).ToList()).ShouldContain("own-output");
     }
 
@@ -94,7 +97,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     }
 
     [Fact]
-    public async Task Drain_ExitedScriptWithShortLivedChild_RecordsCompleteOnlyAfterItsTailOutput()
+    public async Task Drain_ExitedScriptWithShortLivedChild_DoesNotPersistCompleteUntilItsTailProcessExits()
     {
         if (OperatingSystem.IsWindows()) return;
 
@@ -102,10 +105,14 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         var ticket = StartV1(service, "echo head; sleep 0.3; (sleep 1.5; echo TAIL-MARKER) & exit 0");
         Thread.Sleep(900);
 
-        await service.WaitForDrainAsync(TimeSpan.FromSeconds(1));
+        IsPersistedComplete(ticket).ShouldBeFalse();
+        await service.WaitForDrainAsync(TimeSpan.FromSeconds(5));
 
         IsPersistedComplete(ticket).ShouldBeTrue();
-        Text(new SequencedLogReader(Path.Combine(WorkDir(ticket), "output.log")).ReadFrom(-1).Select(e => new ProcessOutput(ProcessOutputSource.StdOut, e.Text)).ToList()).ShouldContain("TAIL-MARKER", customMessage: "the shutdown drain must not record Complete before the final output the script produced");
+        var complete = service.CompleteScript(new CompleteScriptCommand(ticket, 0));
+        complete.State.ShouldBe(ProcessState.Complete);
+        complete.ExitCode.ShouldBe(0);
+        Text(complete.Logs).ShouldContain("TAIL-MARKER", customMessage: "the shutdown drain must not record Complete before the final output the script produced");
     }
 
     [Fact]
@@ -140,7 +147,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
 
-        AssertSameStripeTicketUnaffectedBy(StartLeakyV2AndWaitForExit, (service, leaky) => service.CancelScript(new CancelScriptCommandV2(leaky.ScriptTicket, 0)));
+        AssertSameStripeTicketUnaffectedBy(StartLeakyV2AndWaitForExit, (service, leaky) => service.CancelScript(new CancelScriptCommandV2(leaky.ScriptTicket, 0)), ScriptStateV2.Completed);
     }
 
     [Fact]
@@ -159,8 +166,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         var (cancel, cancelElapsed) = Timed(() => service.CancelScript(new CancelScriptCommandV2(cancelled, 0)));
 
         completeElapsed.ShouldBeLessThan(MustReturnWithin);
-        complete.FinalStatus!.ExitCode.ShouldBe(3);
-        Text(complete.FinalStatus!.Logs).ShouldContain("own-output");
+        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.NotYetComplete);
         cancelElapsed.ShouldBeLessThan(MustReturnWithin);
         cancel.State.ShouldBe(ScriptStateV2.Completed);
     }
@@ -224,6 +230,21 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void LegacyFenceWithoutExitEvidence_IsNotPromotedToVerifiedStop(bool v2)
+    {
+        var service = NewService();
+        var ticket = NewTicket();
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        ledger.FenceStart(ticket.TaskId);
+
+        Cancel(service, ticket, v2).ShouldBe((false, false));
+        ledger.IsStartFenced(ticket.TaskId).ShouldBeTrue();
+        ledger.ReadConfirmedStartFence(ticket.TaskId).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Cancel_ConfirmsTheBackgroundChildExitedEvenAfterTheMainScriptExited(bool v2)
     {
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
@@ -237,19 +258,19 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
             service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero));
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        while (!IsPersistedComplete(ticket))
+        while (!File.Exists(Path.Combine(WorkDir(ticket), "child.pid")))
             await Task.Delay(20, deadline.Token);
+
+        await Task.Delay(300);
 
         using var child = Process.GetProcessById(int.Parse(File.ReadAllText(Path.Combine(WorkDir(ticket), "child.pid"))));
         try
         {
             child.HasExited.ShouldBeFalse();
+            AssertCompletePending(service, ticket, v2);
             var restarted = NewService();
-            restarted.CancelScript(new CancelScriptCommand(ticket, 0)).StopConfirmed.ShouldBeFalse();
-            var confirmed = v2
-                ? service.CancelScript(new CancelScriptCommandV2(ticket, 0)).KnownTicketStopConfirmed
-                : service.CancelScript(new CancelScriptCommand(ticket, 0)).KnownTicketStopConfirmed;
-            confirmed.ShouldBeTrue();
+            Cancel(restarted, ticket, v2).Confirmed.ShouldBeFalse();
+            Cancel(service, ticket, v2).ShouldBe((true, true));
             child.HasExited.ShouldBeTrue();
             restarted.CancelScript(new CancelScriptCommand(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
         }
@@ -257,6 +278,139 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         {
             if (!child.HasExited) child.Kill();
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompleteRacingCancel_DoesNotReleaseWorkspaceBeforeTheGroupStopIsConfirmed(bool v2)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+
+        var service = NewService();
+        var ticket = NewTicket();
+        const string body = "sleep 60 >/dev/null 2>&1 & echo $! > child.pid; exit 0";
+        if (v2)
+            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+        else
+            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero));
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!File.Exists(Path.Combine(WorkDir(ticket), "child.pid")))
+            await Task.Delay(20, deadline.Token);
+
+        using var child = Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(Path.Combine(WorkDir(ticket), "child.pid"), deadline.Token)));
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        AssertCompletePending(service, ticket, v2);
+
+        using var cancelFlagged = new ManualResetEventSlim();
+        using var allowStop = new ManualResetEventSlim();
+        service.AfterCancelFlaggedHookForTests = () =>
+        {
+            service.AfterCancelFlaggedHookForTests = null;
+            cancelFlagged.Set();
+            allowStop.Wait(TimeSpan.FromSeconds(10));
+        };
+
+        var cancel = Task.Run(() => Cancel(service, ticket, v2));
+        try
+        {
+            cancelFlagged.Wait(TimeSpan.FromSeconds(5)).ShouldBeTrue();
+            AssertCompletePending(service, ticket, v2);
+            Directory.Exists(WorkDir(ticket)).ShouldBeTrue();
+            ledger.HasLaunchIntent(ticket.TaskId).ShouldBeTrue();
+            child.HasExited.ShouldBeFalse();
+        }
+        finally
+        {
+            allowStop.Set();
+        }
+
+        (await cancel.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBe((true, true));
+        Directory.Exists(WorkDir(ticket)).ShouldBeFalse();
+        ledger.HasLaunchIntent(ticket.TaskId).ShouldBeFalse();
+        ledger.HasKnownTicketStop(ticket.TaskId).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedStopConfirmation_RetainsTicketWorkspaceAndLaunchIntent(bool v2)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+
+        var service = NewService();
+        var ticket = NewTicket();
+        const string body = "sleep 60 >/dev/null 2>&1 & echo $! > child.pid; exit 0";
+        if (v2)
+            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+        else
+            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero));
+
+        var deadline = Stopwatch.StartNew();
+        while (!File.Exists(Path.Combine(WorkDir(ticket), "child.pid")) && deadline.Elapsed < TimeSpan.FromSeconds(5)) Thread.Sleep(20);
+
+        using var child = Process.GetProcessById(int.Parse(File.ReadAllText(Path.Combine(WorkDir(ticket), "child.pid"))));
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        service.StopProcessForTests = _ => throw new IOException("injected kill failure");
+        Cancel(service, ticket, v2).ShouldBe((false, false));
+        AssertCompletePending(service, ticket, v2);
+        Directory.Exists(WorkDir(ticket)).ShouldBeTrue();
+        ledger.HasLaunchIntent(ticket.TaskId).ShouldBeTrue();
+        child.HasExited.ShouldBeFalse();
+        service.StopProcessForTests = null;
+
+        Cancel(service, ticket, v2).ShouldBe((true, true));
+        ledger.HasLaunchIntent(ticket.TaskId).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CancelAfterNaturalCompleteAndRestart_UsesGroupReceiptForTheKnownTicket(bool v2)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+
+        var service = NewService();
+        var ticket = NewTicket();
+        const string body = "echo finished; exit 7";
+        if (v2)
+        {
+            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+            var complete = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
+            complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+            complete.FinalStatus!.ExitCode.ShouldBe(7);
+        }
+        else
+        {
+            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero));
+            service.CompleteScript(new CompleteScriptCommand(ticket, 0)).ExitCode.ShouldBe(7);
+        }
+
+        Directory.Exists(WorkDir(ticket)).ShouldBeFalse();
+        Cancel(NewService(), ticket, v2).ShouldBe((true, true));
+    }
+
+    private static void AssertCompletePending(LocalScriptService service, ScriptTicket ticket, bool v2)
+    {
+        if (v2)
+            service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.NotYetComplete);
+        else
+            service.CompleteScript(new CompleteScriptCommand(ticket, 0)).State.ShouldBe(ProcessState.Pending);
+    }
+
+    private static (bool Confirmed, bool Known) Cancel(LocalScriptService service, ScriptTicket ticket, bool v2)
+    {
+        if (v2)
+        {
+            var status = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+            status.State.ShouldBe(status.StopConfirmed ? ScriptStateV2.Completed : ScriptStateV2.Pending);
+            return (status.StopConfirmed, status.KnownTicketStopConfirmed);
+        }
+
+        var legacy = service.CancelScript(new CancelScriptCommand(ticket, 0));
+        legacy.State.ShouldBe(legacy.StopConfirmed ? ProcessState.Complete : ProcessState.Pending);
+        return (legacy.StopConfirmed, legacy.KnownTicketStopConfirmed);
     }
 
     private StartScriptCommandV2 StartLeakyV2AndWaitForExit(LocalScriptService service)
@@ -269,7 +423,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     }
 
     // The script has exited but a background child still holds its stdout; `operation` runs on a thread while a sibling ticket in the same lock stripe is completed.
-    private void AssertSameStripeTicketUnaffectedBy(Func<LocalScriptService, StartScriptCommandV2> startLeaky, Func<LocalScriptService, StartScriptCommandV2, ScriptStatusResponseV2> operation)
+    private void AssertSameStripeTicketUnaffectedBy(Func<LocalScriptService, StartScriptCommandV2> startLeaky, Func<LocalScriptService, StartScriptCommandV2, ScriptStatusResponseV2> operation, ScriptStateV2 expectedState = ScriptStateV2.Running)
     {
         var service = NewService(TimeSpan.FromSeconds(4));
         var leaky = startLeaky(service);
@@ -281,8 +435,8 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
 
         elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1.5), "an unrelated ticket sharing the lock stripe must not wait for the leaky script's output pipe");
         running.Wait(TimeSpan.FromSeconds(15)).ShouldBeTrue();
-        running.Result.State.ShouldBe(ScriptStateV2.Completed, "the drain happens before the lock, so the operation still reports the finished script (with its final output) rather than a premature Running");
-        running.Result.ExitCode.ShouldBe(3);
+        running.Result.State.ShouldBe(expectedState);
+        running.Result.ExitCode.ShouldBe(expectedState == ScriptStateV2.Completed ? ScriptExitCodes.Canceled : 0);
         Text(running.Result.Logs).ShouldContain("own-output");
     }
 

@@ -23,9 +23,20 @@ internal static class ScriptPodStopTestApi
             .LastOrDefault(candidate => candidate.Metadata.Name == name);
         var deleting = ops.Invocations.Any(call => call.Method.Name == nameof(IKubernetesPodOperations.DeletePod)
             && (string)call.Arguments[0] == name);
+        if (pod?.Metadata != null)
+        {
+            pod.Metadata.Uid ??= "uid-" + name;
+            pod.Metadata.ResourceVersion ??= "1";
+        }
+
         return new V1Pod
         {
-            Metadata = pod?.Metadata,
+            Metadata = pod == null ? null : new V1ObjectMeta
+            {
+                Name = name, Uid = pod.Metadata.Uid, ResourceVersion = pod.Metadata.ResourceVersion,
+                Labels = pod.Metadata.Labels, Finalizers = pod.Metadata.Finalizers,
+                DeletionTimestamp = deleting ? DateTime.UtcNow : null
+            },
             Spec = pod?.Spec,
             Status = new V1PodStatus { Phase = deleting && acknowledgeTermination ? "Succeeded" : phase }
         };

@@ -15,7 +15,7 @@ public sealed class KubernetesPodStopConfirmationTests
     private const string Namespace = "default";
 
     [LiveKubernetesFact]
-    public async Task RestartsBetweenCancelAttempts_ConfirmsTheOriginalPodAfterGracefulDeletion()
+    public async Task PodDeletedBeforeFirstCancel_KubeletExitSurvivesUntilANewAgentRecordsIt()
     {
         using var client = new k8s.Kubernetes(KubernetesClientConfiguration.BuildConfigFromConfigFile(
             Environment.GetEnvironmentVariable(KubeconfigVariable)));
@@ -33,12 +33,13 @@ public sealed class KubernetesPodStopConfirmationTests
         {
             new ScriptTombstoneStore(Path.Combine(workspace.FullName, ScriptTombstoneStore.WorkspaceDirectoryName))
                 .RecordLaunchIntent(ticket.TaskId);
-            await client.CoreV1.CreateNamespacedPodAsync(new V1Pod
+            var created = await client.CoreV1.CreateNamespacedPodAsync(new V1Pod
             {
                 Metadata = new V1ObjectMeta
                 {
                     Name = podName,
-                    Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticket.TaskId }
+                    Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticket.TaskId },
+                    Finalizers = [KubernetesPodManager.ScriptStopEvidenceFinalizer]
                 },
                 Spec = new V1PodSpec
                 {
@@ -59,19 +60,33 @@ public sealed class KubernetesPodStopConfirmationTests
                 .Status.ContainerStatuses?.Any(container => container.Ready) != true)
                 await Task.Delay(200, deadline.Token);
 
-            var first = NewAgent().CancelScript(new CancelScriptCommand(ticket, 0));
-            first.StopConfirmed.ShouldBeFalse();
-            while ((await client.CoreV1.ListNamespacedPodAsync(Namespace, labelSelector: $"squid.io/ticket-id={ticket.TaskId}",
-                       cancellationToken: deadline.Token)).Items.Count != 0)
+            var staleDelete = Should.Throw<k8s.Autorest.HttpOperationException>(
+                () => operations.DeletePod(podName, Namespace, 0, Guid.NewGuid().ToString()));
+            staleDelete.Response.StatusCode.ShouldBe(System.Net.HttpStatusCode.Conflict);
+            operations.ReadPodStatus(podName, Namespace).Metadata.DeletionTimestamp.ShouldBeNull();
+
+            operations.DeletePod(podName, Namespace, 20, created.Metadata.Uid);
+            while ((await client.CoreV1.ReadNamespacedPodStatusAsync(podName, Namespace, cancellationToken: deadline.Token))
+                .Status.ContainerStatuses?.Any(container => container.State?.Terminated is { Reason: not "ContainerStatusUnknown" }) != true)
                 await Task.Delay(200, deadline.Token);
 
             var afterRestart = NewAgent().CancelScript(new CancelScriptCommandV2(ticket, 0));
             afterRestart.StopConfirmed.ShouldBeTrue();
             afterRestart.KnownTicketStopConfirmed.ShouldBeTrue();
+
+            while ((await client.CoreV1.ListNamespacedPodAsync(Namespace, labelSelector: $"squid.io/ticket-id={ticket.TaskId}",
+                       cancellationToken: deadline.Token)).Items.Count != 0)
+                await Task.Delay(200, deadline.Token);
+            NewAgent().CancelScript(new CancelScriptCommand(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
         }
         finally
         {
-            try { operations.DeletePod(podName, Namespace, 1); }
+            try
+            {
+                var pod = operations.ReadPodStatus(podName, Namespace);
+                operations.RemovePodFinalizer(podName, Namespace, pod.Metadata.Uid, KubernetesPodManager.ScriptStopEvidenceFinalizer);
+                operations.DeletePod(podName, Namespace, 1, pod.Metadata.Uid);
+            }
             catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { }
             finally { workspace.Delete(recursive: true); }
         }

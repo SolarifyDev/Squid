@@ -42,6 +42,12 @@ public class ResilientKubernetesPodOperations : IKubernetesPodOperations
     public void DeletePod(string name, string namespaceParameter, int? gracePeriodSeconds = null)
         => _retryPolicy.Execute(() => _inner.DeletePod(name, namespaceParameter, gracePeriodSeconds));
 
+    public void DeletePod(string name, string namespaceParameter, int? gracePeriodSeconds, string uidPrecondition)
+        => _retryPolicy.Execute(() => _inner.DeletePod(name, namespaceParameter, gracePeriodSeconds, uidPrecondition));
+
+    public bool RemovePodFinalizer(string name, string namespaceParameter, string uid, string finalizer)
+        => _retryPolicy.Execute(() => _inner.RemovePodFinalizer(name, namespaceParameter, uid, finalizer));
+
     public V1PodList ListPods(string namespaceParameter, string labelSelector)
         => _retryPolicy.Execute(() => _inner.ListPods(namespaceParameter, labelSelector));
 

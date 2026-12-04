@@ -37,7 +37,8 @@ internal sealed class V2ScriptAgentClient : IScriptAgentClient
         => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs ?? new List<ProcessOutput>(), response.NextLogSequence)
         {
             StopConfirmed = response.StopConfirmed,
-            KnownTicketStopConfirmed = response.KnownTicketStopConfirmed
+            KnownTicketStopConfirmed = response.KnownTicketStopConfirmed,
+            StartFenceEpoch = response.StartFenceEpoch
         };
 
     internal static AgentScriptCompletion ToNeutral(CompleteScriptResponseV2 response)

@@ -12,4 +12,8 @@ public sealed record InFlightScript(DispatchSlot Slot, string Ticket, ScriptProt
     public ScriptDispatchEndpoint? Endpoint { get; init; }
 }
 
-public sealed record ScriptDispatchEndpoint(string Uri, string Thumbprint);
+public sealed record ScriptDispatchEndpoint(string Uri, string Thumbprint)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string StopFenceEpoch { get; init; }
+}

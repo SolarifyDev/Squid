@@ -279,7 +279,7 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
     // Script stays Running forever (the timeout pauses it); records every CancelScript.
     private sealed class CancelRecordingV1Agent : IAsyncScriptService
     {
-        public bool KnownTicketStopConfirmed { get; set; }
+        public bool KnownTicketStopConfirmed { get; set; } = true;
         public List<string> StartedTickets { get; } = new();
         public List<string> CancelledTickets { get; } = new();
         public int CancelCalls => CancelledTickets.Count;
@@ -314,7 +314,7 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
 
     private sealed class CancelRecordingV2Agent : IAsyncScriptServiceV2
     {
-        public bool KnownTicketStopConfirmed { get; set; }
+        public bool KnownTicketStopConfirmed { get; set; } = true;
         public List<string> StartedTickets { get; } = new();
         public List<string> CancelledTickets { get; } = new();
         public volatile Exception CancelFailure;

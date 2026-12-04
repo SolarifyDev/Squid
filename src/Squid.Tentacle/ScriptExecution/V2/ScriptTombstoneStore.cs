@@ -66,6 +66,25 @@ public sealed class ScriptTombstoneStore
 
     public bool HasKnownTicketStop(string ticketId) => HasMarker(ticketId, ".stopped-known");
 
+    // Process-scoped: a fresh Agent after an upgrade/replacement cannot attest
+    // that its predecessor never launched a ticket.
+    internal static string StopFenceEpoch { get; } = Guid.NewGuid().ToString("N");
+
+    internal string? ReadConfirmedStartFence(string ticketId)
+    {
+        if (!HasMarker(ticketId, ".start-fenced")) return null;
+
+        var epoch = File.ReadAllText(Path.Combine(_directory, ticketId + ".start-fenced"));
+        return Guid.TryParseExact(epoch, "N", out _) ? epoch : null;
+    }
+
+    internal void ConfirmStartFence(string ticketId)
+    {
+        // A legacy .stopped marker may have come from a root-only check.
+        FenceStart(ticketId);
+        AtomicFileWriter.WriteAllText(Path.Combine(_directory, ticketId + ".start-fenced"), StopFenceEpoch);
+    }
+
     public bool HasLaunchIntent(string ticketId) => HasMarker(ticketId, ".active");
 
     public void RecordLaunchIntent(string ticketId) => WriteMarker(ticketId, ".active");
@@ -74,26 +93,56 @@ public sealed class ScriptTombstoneStore
 
     internal bool HasLocalProcessGroupExit(string ticketId) => HasMarker(ticketId, ".local-exited");
 
-    public void ClearLaunchIntent(string ticketId)
+    internal void ClearLocalProcessGroupExit(string ticketId)
+    {
+        if (IsValidTicketId(ticketId) && Directory.Exists(_directory))
+            File.Delete(Path.Combine(_directory, ticketId + ".local-exited"));
+    }
+
+    public void ClearLaunchIntent(string ticketId, bool preserveLocalExitProof = false)
     {
         if (TicketIdWhitelist.IsMatch(ticketId) && Directory.Exists(_directory))
         {
             File.Delete(Path.Combine(_directory, ticketId + ".active"));
-            File.Delete(Path.Combine(_directory, ticketId + ".local-exited"));
+            if (!preserveLocalExitProof) ClearLocalProcessGroupExit(ticketId);
         }
     }
 
     internal PodStopObservation[] ReadPodStopObservations(string ticketId)
     {
         var path = PodStopPath(ticketId);
-        return File.Exists(path)
+        var legacy = File.Exists(path)
             ? JsonSerializer.Deserialize<PodStopObservation[]>(File.ReadAllText(path), JsonOptions)
                 ?? throw new IOException("Missing pod stop observations.")
             : [];
+
+        if (!Directory.Exists(_directory)) return legacy;
+
+        return Directory.EnumerateFiles(_directory, ticketId + ".pod-observed-*")
+            .Where(file => !file.EndsWith(".tmp", StringComparison.Ordinal))
+            .Select(file => JsonSerializer.Deserialize<PodStopObservation>(File.ReadAllText(file), JsonOptions)
+                ?? throw new IOException("Missing pod stop observation."))
+            .Concat(legacy).DistinctBy(observation => observation.Uid).ToArray();
     }
 
-    internal void SavePodStopObservations(string ticketId, PodStopObservation[] observations)
-        => AtomicFileWriter.WriteAllText(PodStopPath(ticketId), JsonSerializer.Serialize(observations, JsonOptions));
+    internal void RecordPodObservation(string ticketId, PodStopObservation observation)
+    {
+        var path = PodEvidencePath(ticketId, observation.Uid, ".pod-observed-");
+        AtomicFileWriter.WriteAllText(path, JsonSerializer.Serialize(observation, JsonOptions));
+    }
+
+    // A separate, monotonic receipt, shared by Complete, the monitor and Cancel.
+    internal void RecordPodExit(string ticketId, string uid) => WriteMarker(ticketId, PodExitSuffix(uid));
+    internal bool HasPodExit(string ticketId, string uid) => HasMarker(ticketId, PodExitSuffix(uid));
+
+    private static string PodExitSuffix(string uid) => IsValidTicketId(uid)
+        ? ".pod-exited-" + uid
+        : throw new ArgumentException("Invalid Pod UID.", nameof(uid));
+
+    private string PodEvidencePath(string ticketId, string uid, string suffix)
+        => IsValidTicketId(ticketId) && IsValidTicketId(uid)
+            ? Path.Combine(_directory, ticketId + suffix + uid)
+            : throw new ArgumentException("Invalid script ticket or Pod UID.");
 
     internal void ClearPodStopObservations(string ticketId)
     {

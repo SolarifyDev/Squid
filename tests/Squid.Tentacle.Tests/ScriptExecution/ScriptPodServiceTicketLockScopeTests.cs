@@ -149,7 +149,7 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
         service.StartScript(slow).State.ShouldBe(ScriptStateV2.Running);
         _ops.Setup(o => o.ReadPodStatus(PodOf(slow), It.IsAny<string>()))
             .Returns((string name, string _) => _ops.ReadScriptPod(name, "Running"));
-        _ops.Setup(o => o.DeletePod(PodOf(slow), It.IsAny<string>(), It.IsAny<int?>())).Callback(probe.Check);
+        _ops.Setup(o => o.DeletePod(PodOf(slow), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>())).Callback(probe.Check);
 
         var cancel = service.CancelScript(new CancelScriptCommandV2(slow.ScriptTicket, 0));
 
@@ -190,15 +190,15 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
         var slow = NewCommand();
         var probe = NewNeighbourProbe(service, operation, slow);
         service.StartScript(slow).State.ShouldBe(ScriptStateV2.Running);
-        _ops.Setup(o => o.ReadPodStatus(PodOf(slow), It.IsAny<string>())).Returns(() => { probe.Check(); return SucceededPod(exitCode: 7); });
-        _ops.Setup(o => o.DeletePod(PodOf(slow), It.IsAny<string>(), It.IsAny<int?>())).Callback(probe.Check);
+        _ops.Setup(o => o.ReadPodStatus(PodOf(slow), It.IsAny<string>())).Returns(() => { probe.Check(); return SucceededPod(PodOf(slow), exitCode: 7); });
+        _ops.Setup(o => o.DeletePod(PodOf(slow), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>())).Callback(probe.Check);
 
         var complete = service.CompleteScript(new CompleteScriptCommandV2(slow.ScriptTicket, 0));
 
         probe.AssertServedDuringEveryCall("the completed pod's termination and exit code reads and its deletion");
         complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
         complete.FinalStatus!.ExitCode.ShouldBe(7);
-        _ops.Verify(o => o.DeletePod(PodOf(slow), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(slow), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     // ── what the narrower lock must still guarantee ──────────────────────────
@@ -237,7 +237,7 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
 
         outcomes.Count(o => o == CompleteScriptOutcomeV2.Completed).ShouldBe(1);
         outcomes.Count(o => o == CompleteScriptOutcomeV2.AlreadyCompleted).ShouldBe(1);
-        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -291,7 +291,7 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
 
         cancel.State.ShouldBe(ScriptStateV2.Completed, "a Cancel that lands during the launch must still cancel the script, not be dropped");
         service.IsRunningScript(command.ScriptTicket.TaskId).ShouldBeFalse();
-        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -318,7 +318,7 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
 
         complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.NotYetComplete);
         service.IsRunningScript(waiter.ScriptTicket.TaskId).ShouldBeTrue("the pod was never waited on, so it must stay tracked for the next Complete");
-        _ops.Verify(o => o.DeletePod(PodOf(waiter), "test-ns", It.IsAny<int?>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(PodOf(waiter), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
@@ -350,8 +350,12 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
         }
     }
 
-    private static V1Pod SucceededPod(int exitCode)
-        => new() { Status = new V1PodStatus { Phase = "Succeeded", ContainerStatuses = new List<V1ContainerStatus> { new() { Name = "script", State = new V1ContainerState { Terminated = new V1ContainerStateTerminated { ExitCode = exitCode } } } } } };
+    private V1Pod SucceededPod(string podName, int exitCode)
+    {
+        var pod = _ops.ReadScriptPod(podName, "Succeeded");
+        pod.Status.ContainerStatuses = [new V1ContainerStatus { Name = "script", State = new V1ContainerState { Terminated = new V1ContainerStateTerminated { ExitCode = exitCode } } }];
+        return pod;
+    }
 
     private static string PodOf(StartScriptCommandV2 command) => $"squid-script-{command.ScriptTicket.TaskId[..12]}";
 
@@ -414,14 +418,13 @@ public class ScriptPodServiceTicketLockScopeTests : IDisposable
     private Park ParkPodStatusRead(string podName)
     {
         var park = new Park(new ManualResetEventSlim(), new ManualResetEventSlim());
-        var state = new V1ContainerState { Terminated = new V1ContainerStateTerminated { ExitCode = 0 } };
 
         _ops.Setup(o => o.ReadPodStatus(podName, It.IsAny<string>())).Returns(() =>
         {
             park.Entered.Set();
             park.Release.Wait(WaitLimit);
 
-            return new V1Pod { Status = new V1PodStatus { Phase = "Succeeded", ContainerStatuses = new List<V1ContainerStatus> { new() { Name = "script", State = state } } } };
+            return SucceededPod(podName, exitCode: 0);
         });
 
         return park;

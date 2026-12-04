@@ -298,7 +298,10 @@ public class IntegrationPausePreservesRemoteScript : DeploymentFixtureBase
         {
             Interlocked.Increment(ref _cancelCalls);
 
-            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0) { StopConfirmed = true });
+            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0)
+            {
+                StopConfirmed = true, KnownTicketStopConfirmed = true
+            });
         }
 
         private static ScriptStatusResponse Resp(ScriptTicket ticket, ProcessState state, int exitCode) => new(ticket, state, exitCode, new List<ProcessOutput>(), 0);
@@ -346,7 +349,10 @@ public class IntegrationPausePreservesRemoteScript : DeploymentFixtureBase
         {
             lock (_gate) CancelledTickets.Add(command.Ticket.TaskId);
 
-            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0) { StopConfirmed = true });
+            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0)
+            {
+                StopConfirmed = true, KnownTicketStopConfirmed = true
+            });
         }
 
         private static ScriptStatusResponse Resp(ScriptTicket ticket, ProcessState state, int exitCode) => new(ticket, state, exitCode, new List<ProcessOutput>(), 0);

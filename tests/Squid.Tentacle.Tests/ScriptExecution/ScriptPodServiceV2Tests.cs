@@ -144,7 +144,7 @@ public class ScriptPodServiceV2Tests : IDisposable
         first.FinalStatus.ExitCode.ShouldBe(0);
         second.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
         afterRestart.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -218,7 +218,7 @@ public class ScriptPodServiceV2Tests : IDisposable
         second.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
         complete.FinalStatus!.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -286,14 +286,54 @@ public class ScriptPodServiceV2Tests : IDisposable
         var stop = NewService().CancelScript(new CancelScriptCommandV2(ticket.ScriptTicket, 0));
         stop.StopConfirmed.ShouldBe(sameUid);
         stop.KnownTicketStopConfirmed.ShouldBe(sameUid);
-        _ops.Verify(o => o.DeletePod(podName, "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(podName, "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     private static async IAsyncEnumerable<(k8s.WatchEventType, V1Pod)> Watch(V1Pod? pod)
     {
         await Task.Yield();
-        if (pod != null) yield return (k8s.WatchEventType.Modified, pod);
+        if (pod != null) yield return (k8s.WatchEventType.Deleted, pod);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cancel_AfterWatchCompaction_RequiresTheOriginalUidInTheRelist(bool foundOriginal)
+    {
+        var service = NewService();
+        var command = NewCommand("sleep 999");
+        service.StartScript(command);
+        var name = $"squid-script-{command.ScriptTicket.TaskId[..12]}";
+        var pod = _ops.ReadScriptPod(name, "Running");
+        var uid = pod.Metadata.Uid;
+        var label = $"squid.io/ticket-id={command.ScriptTicket.TaskId}";
+        var reads = 0;
+        _ops.Setup(o => o.ReadPodStatus(name, "test-ns")).Returns(() =>
+        {
+            if (++reads == 1) return pod;
+            throw PodApiError(System.Net.HttpStatusCode.NotFound);
+        });
+        var stopped = _ops.ReadScriptPod(name, "Succeeded");
+        stopped.Metadata.Uid = foundOriginal ? uid : "different-uid";
+        stopped.Metadata.ResourceVersion = "904";
+        stopped.Metadata.DeletionTimestamp = DateTime.UtcNow;
+        _ops.Setup(o => o.WatchPodsAsync("test-ns", label, It.IsAny<CancellationToken>(), pod.Metadata.ResourceVersion))
+            .Throws(PodApiError(System.Net.HttpStatusCode.Gone));
+        _ops.Setup(o => o.ListPods("test-ns", label)).Returns(new V1PodList { Items = [stopped] });
+        var ledger = ScriptTombstoneStore.ForWorkspace(_workspace);
+        _ops.Setup(o => o.RemovePodFinalizer(name, "test-ns", uid, KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Callback(() => ledger.HasPodExit(command.ScriptTicket.TaskId, uid).ShouldBeTrue())
+            .Returns(true);
+
+        service.CancelScript(new CancelScriptCommand(command.ScriptTicket, 0)).KnownTicketStopConfirmed.ShouldBe(foundOriginal);
+        _ops.Verify(o => o.DeletePod(name, "test-ns", It.IsAny<int?>(), uid), Times.Once);
+        _ops.Verify(o => o.DeletePod(name, "test-ns", It.IsAny<int?>(), "different-uid"), Times.Never);
+        if (foundOriginal)
+            NewService().CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+    }
+
+    private static k8s.Autorest.HttpOperationException PodApiError(System.Net.HttpStatusCode status)
+        => new() { Response = new k8s.Autorest.HttpResponseMessageWrapper(new System.Net.Http.HttpResponseMessage(status), null) };
 
     [Fact]
     public void Cancel_AfterAnUncertainCreate_FailsClosedWhenNoPodIsVisible()
@@ -382,7 +422,12 @@ public class ScriptPodServiceV2Tests : IDisposable
             : new V1ContainerState { Running = new V1ContainerStateRunning() };
 
         _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = phase, ContainerStatuses = new List<V1ContainerStatus> { new() { Name = "script", State = state } } } });
+            .Returns((string name, string _) =>
+            {
+                var pod = _ops.ReadScriptPod(name, phase);
+                pod.Status.ContainerStatuses = [new V1ContainerStatus { Name = "script", State = state }];
+                return pod;
+            });
     }
 
     private void SetupPodLogs(string logs)

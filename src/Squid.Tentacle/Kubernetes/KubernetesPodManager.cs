@@ -10,6 +10,7 @@ namespace Squid.Tentacle.Kubernetes;
 public partial class KubernetesPodManager
 {
     public const string PhaseNotFound = "NotFound";
+    public const string ScriptStopEvidenceFinalizer = "squid.io/script-stop-evidence";
 
     private readonly IKubernetesPodOperations _ops;
     private readonly KubernetesSettings _settings;
@@ -30,6 +31,9 @@ public partial class KubernetesPodManager
     private string ResolveNamespace(string? targetNamespace) => targetNamespace ?? _settings.TentacleNamespace;
 
     public string CreatePod(string ticketId, string? targetNamespace = null, Dictionary<string, string>? additionalLabels = null)
+        => CreatePod(ticketId, targetNamespace, additionalLabels, ledger: null);
+
+    internal string CreatePod(string ticketId, string? targetNamespace, Dictionary<string, string>? additionalLabels, ScriptTombstoneStore? ledger)
     {
         var semaphore = _createLocks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
 
@@ -45,22 +49,14 @@ public partial class KubernetesPodManager
 
             if (existingPod != null)
             {
-                var phase = GetPodPhase(existingPod, targetNamespace);
-
-                if (phase is "Succeeded" or "Failed")
-                {
-                    Log.Information("Pod {PodName} is terminal ({Phase}), recreating for ticket {TicketId}", existingPod, phase, ticketId);
-                    DeletePod(existingPod, targetNamespace: targetNamespace);
-                }
-                else
-                {
-                    Log.Information("Reusing existing pod {PodName} (phase: {Phase}) for ticket {TicketId}", existingPod, phase, ticketId);
-                    return existingPod;
-                }
+                if (ledger != null && ReadPodForStop(existingPod, ns) is { } existing)
+                    ObservePod(ticketId, existing, ledger);
+                return existingPod;
             }
 
             var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels);
-            _ops.CreatePod(pod, ns);
+            var created = _ops.CreatePod(pod, ns);
+            if (created != null && ledger != null) ObservePod(ticketId, created, ledger);
 
             Log.Information("Created script pod {PodName} for ticket {TicketId} in namespace {Namespace}", podName, ticketId, ns);
 
@@ -169,7 +165,14 @@ public partial class KubernetesPodManager
         try
         {
             var ns = ResolveNamespace(targetNamespace);
-            _ops.DeletePod(podName, ns, gracePeriodSeconds);
+            var pod = ReadPodForStop(podName, ns);
+            if (pod == null) return;
+            if (string.IsNullOrWhiteSpace(pod.Metadata?.Uid))
+            {
+                Log.Warning("Refusing to delete pod {PodName} without a UID precondition", podName);
+                return;
+            }
+            _ops.DeletePod(podName, ns, gracePeriodSeconds, pod.Metadata.Uid);
 
             Log.Information("Deleted script pod {PodName} (gracePeriod={GracePeriod})", podName, gracePeriodSeconds?.ToString() ?? "default");
         }
@@ -180,6 +183,81 @@ public partial class KubernetesPodManager
         catch (Exception ex)
         {
             Log.Warning(ex, "Failed to delete pod {PodName}", podName);
+        }
+    }
+
+    internal void DeletePod(string podName, string ns, int? gracePeriodSeconds, string expectedUid)
+    {
+        if (string.IsNullOrWhiteSpace(expectedUid)) return;
+
+        try { _ops.DeletePod(podName, ns, gracePeriodSeconds, expectedUid); }
+        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+        catch (Exception ex) { Log.Warning(ex, "Failed to delete pod {PodName} with UID {PodUid}", podName, expectedUid); }
+    }
+
+    internal void DeleteObservedPod(V1Pod pod, int? gracePeriodSeconds)
+        => DeletePod(pod.Metadata.Name, ResolveNamespace(pod.Metadata.NamespaceProperty), gracePeriodSeconds, pod.Metadata.Uid);
+
+    internal bool RecordPodStopEvidence(string ticketId, V1Pod pod, ScriptTombstoneStore ledger)
+    {
+        if (!HasStopped(pod) || ledger.ReadPodStopObservations(ticketId)
+                .Any(item => item.Name == pod.Metadata?.Name && item.Uid != pod.Metadata?.Uid)
+            || !ObservePod(ticketId, pod, ledger))
+            return false;
+
+        ledger.RecordPodExit(ticketId, pod.Metadata.Uid);
+        return true;
+    }
+
+    private static bool ObservePod(string ticketId, V1Pod pod, ScriptTombstoneStore ledger)
+    {
+        if (!IsScriptPodFor(pod, ticketId) || string.IsNullOrWhiteSpace(pod.Metadata.Name)
+            || string.IsNullOrWhiteSpace(pod.Metadata.Uid) || string.IsNullOrWhiteSpace(pod.Metadata.ResourceVersion))
+            return false;
+
+        ledger.RecordPodObservation(ticketId, new PodStopObservation(pod.Metadata.Name, pod.Metadata.Uid, pod.Metadata.ResourceVersion));
+        return true;
+    }
+
+    internal bool RetireStoppedScriptPod(string ticketId, V1Pod pod, string ns, ScriptTombstoneStore ledger, int? gracePeriodSeconds = 0)
+    {
+        if (!RecordPodStopEvidence(ticketId, pod, ledger)) return false;
+
+        DeleteStoppedPod(pod, ns, gracePeriodSeconds);
+        return true;
+    }
+
+    internal void DeleteStoppedPod(V1Pod pod, string ns, int? gracePeriodSeconds)
+    {
+        if (pod.Metadata.Finalizers?.Contains(ScriptStopEvidenceFinalizer) == true)
+            ReleaseScriptStopFinalizer(pod.Metadata.Name, ns, pod.Metadata.Uid);
+        if (pod.Metadata.DeletionTimestamp == null)
+            DeletePod(pod.Metadata.Name, ns, gracePeriodSeconds, pod.Metadata.Uid);
+    }
+
+    internal bool TryRecordStoppedPodByName(string ticketId, string podName, ScriptTombstoneStore ledger, out V1Pod? pod)
+    {
+        pod = null;
+        try
+        {
+            pod = ReadPodForStop(podName, ResolveNamespace(null));
+            return pod != null && RecordPodStopEvidence(ticketId, pod, ledger);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not persist stop evidence for pod {PodName} of ticket {TicketId}", podName, ticketId);
+            return false;
+        }
+    }
+
+    internal bool ReleaseScriptStopFinalizer(string podName, string ns, string uid)
+    {
+        try { return _ops.RemovePodFinalizer(podName, ns, uid, ScriptStopEvidenceFinalizer); }
+        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { return false; }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not release stop-evidence finalizer for pod {PodName} UID {PodUid}", podName, uid);
+            return false;
         }
     }
 
@@ -199,13 +277,14 @@ public partial class KubernetesPodManager
             if (pods == null) return false;
             if (pods.Any(candidate => !IsScriptPodFor(candidate, ticketId))) return false;
 
-            var observations = previous.Concat(pods.Where(p => !string.IsNullOrEmpty(p.Metadata.Uid)
-                    && !string.IsNullOrEmpty(p.Metadata.ResourceVersion))
-                .Select(p => new PodStopObservation(p.Metadata.Name, p.Metadata.Uid, p.Metadata.ResourceVersion)))
-                .DistinctBy(observation => observation.Uid).ToArray();
-
-            if (observations.Length != previous.Length)
-                ledger.SavePodStopObservations(ticketId, observations);
+            foreach (var candidate in pods)
+            {
+                // A name can now refer to a replacement, even when its labels were copied.
+                if (previous.Any(item => item.Name == candidate.Metadata.Name && item.Uid != candidate.Metadata.Uid))
+                    return false;
+                if (!ObservePod(ticketId, candidate, ledger)) return false;
+            }
+            var observations = ledger.ReadPodStopObservations(ticketId);
 
             knownTicket = observations.Length > 0 || pods.Count > 0;
             if (!knownTicket) return !mayHaveLaunched && podName == null;
@@ -213,10 +292,11 @@ public partial class KubernetesPodManager
             var stopped = true;
             foreach (var current in pods)
                 stopped &= RequestPodStop(ticketId, current, ns, gracePeriodSeconds,
-                    observations.FirstOrDefault(observation => observation.Uid == current.Metadata.Uid));
+                    observations.FirstOrDefault(observation => observation.Uid == current.Metadata.Uid), ledger);
 
             foreach (var missing in observations.Where(observation => pods.All(p => p.Metadata.Uid != observation.Uid)))
-                stopped &= ConfirmPodStopFromWatchAsync(ticketId, ns, missing.Uid, missing.ResourceVersion).GetAwaiter().GetResult();
+                stopped &= ledger.HasPodExit(ticketId, missing.Uid)
+                    || ConfirmPodStopFromWatchAsync(ticketId, ns, missing, ledger).GetAwaiter().GetResult();
 
             return stopped;
         }
@@ -239,30 +319,47 @@ public partial class KubernetesPodManager
         }
     }
 
-    private bool RequestPodStop(string ticketId, V1Pod pod, string ns, int gracePeriodSeconds, PodStopObservation? observation)
+    private bool RequestPodStop(string ticketId, V1Pod pod, string ns, int gracePeriodSeconds, PodStopObservation? observation, ScriptTombstoneStore ledger)
     {
-        if (HasStopped(pod)) return true;
+        if (observation != null && ledger.HasPodExit(ticketId, observation.Uid))
+        {
+            DeleteStoppedPod(pod, ns, 0);
+            return true;
+        }
+
+        if (HasStopped(pod)) return RetireStoppedScriptPod(ticketId, pod, ns, ledger);
 
         // A delete acknowledgement or 404 does not establish that kubelet has stopped the script.
         if (pod.Metadata.DeletionTimestamp == null)
-            DeletePod(pod.Metadata.Name, Math.Max(1, gracePeriodSeconds), ns);
+            DeletePod(pod.Metadata.Name, ns, Math.Max(1, gracePeriodSeconds), pod.Metadata.Uid);
 
         var current = ReadPodForStop(pod.Metadata.Name, ns);
-        if (IsSameStoppedPod(current, ticketId, pod.Metadata.Uid)) return true;
+        if (IsSameStoppedPod(current, ticketId, pod.Metadata.Uid))
+            return RetireStoppedScriptPod(ticketId, current!, ns, ledger);
 
         return observation != null
-            && ConfirmPodStopFromWatchAsync(ticketId, ns, observation.Uid, observation.ResourceVersion).GetAwaiter().GetResult();
+            && ConfirmPodStopFromWatchAsync(ticketId, ns, observation, ledger).GetAwaiter().GetResult();
     }
 
-    private async Task<bool> ConfirmPodStopFromWatchAsync(string ticketId, string ns, string uid, string resourceVersion)
+    private async Task<bool> ConfirmPodStopFromWatchAsync(string ticketId, string ns, PodStopObservation observation, ScriptTombstoneStore ledger)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try
         {
-            await foreach (var (_, pod) in _ops.WatchPodsAsync(ns, $"squid.io/ticket-id={ticketId}", timeout.Token, resourceVersion).ConfigureAwait(false))
-                if (IsSameStoppedPod(pod, ticketId, uid)) return true;
+            await foreach (var (type, pod) in _ops.WatchPodsAsync(ns, $"squid.io/ticket-id={ticketId}", timeout.Token, observation.ResourceVersion).ConfigureAwait(false))
+                if (IsSameStoppedPod(pod, ticketId, observation.Uid))
+                    return type == k8s.WatchEventType.Deleted ? RecordPodStopEvidence(ticketId, pod, ledger)
+                        : RetireStoppedScriptPod(ticketId, pod, ns, ledger);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is k8s.Autorest.HttpOperationException { Response.StatusCode: System.Net.HttpStatusCode.Gone }
+                                   or k8s.KubernetesException { Status.Code: 410 })
+        {
+            var current = _ops.ListPods(ns, $"squid.io/ticket-id={ticketId}")?.Items?
+                .FirstOrDefault(candidate => candidate.Metadata?.Uid == observation.Uid);
+            return current != null && IsSameStoppedPod(current, ticketId, observation.Uid)
+                && RetireStoppedScriptPod(ticketId, current, ns, ledger);
+        }
 
         return false;
     }

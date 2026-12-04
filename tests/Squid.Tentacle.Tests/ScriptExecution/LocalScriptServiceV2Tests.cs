@@ -270,6 +270,7 @@ public class LocalScriptServiceV2Tests : IDisposable
     {
         var ticket = NewTicket();
         SaveState(ticket, new ScriptState { TicketId = ticket.TaskId, Progress = ScriptProgress.Complete, ExitCode = -1, CreatedAt = DateTimeOffset.UtcNow, CompletedAt = DateTimeOffset.UtcNow });
+        new ScriptTombstoneStore(_tombstoneDir).RecordLocalProcessGroupExit(ticket.TaskId);
         var service = NewService();
 
         var status = service.GetStatus(new ScriptStatusRequestV2(ticket, 0));

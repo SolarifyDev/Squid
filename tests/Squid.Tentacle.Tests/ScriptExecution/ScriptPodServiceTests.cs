@@ -168,7 +168,7 @@ public class ScriptPodServiceTests : IDisposable
 
         service.CompleteScript(new CompleteScriptCommand(ticket, 0));
 
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -200,7 +200,7 @@ public class ScriptPodServiceTests : IDisposable
         status.State.ShouldBe(ProcessState.Complete);
         status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
 
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -516,7 +516,7 @@ public class ScriptPodServiceTests : IDisposable
 
         status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         service.PendingScripts.ShouldBeEmpty();
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -1890,12 +1890,10 @@ public class ScriptPodServiceTests : IDisposable
     private void SetupPodExitCode(int exitCode)
     {
         _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
-            .Returns(new V1Pod
+            .Returns((string name, string _) =>
             {
-                Status = new V1PodStatus
-                {
-                    Phase = "Succeeded",
-                    ContainerStatuses = new List<V1ContainerStatus>
+                var pod = _ops.ReadScriptPod(name, "Succeeded");
+                pod.Status.ContainerStatuses = new List<V1ContainerStatus>
                     {
                         new()
                         {
@@ -1905,8 +1903,8 @@ public class ScriptPodServiceTests : IDisposable
                                 Terminated = new V1ContainerStateTerminated { ExitCode = exitCode }
                             }
                         }
-                    }
-                }
+                    };
+                return pod;
             });
     }
 

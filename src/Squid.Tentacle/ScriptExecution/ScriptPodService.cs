@@ -318,7 +318,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             // ImagePullSecrets are namespace-scoped and only exist in the agent namespace.
             // TargetNamespace is for kubectl context wrapping (handled by the intent renderer).
             _ticketLedger.RecordLaunchIntent(ticketId);
-            var podName = _podManager.CreatePod(ticketId, additionalLabels: command.Labels);
+            var podName = _podManager.CreatePod(ticketId, targetNamespace: null, command.Labels, _ticketLedger);
             RemovePendingSecret(ticketId);
 
             var ctx = new ScriptPodContext(ticketId, podName, workDir, eosMarkerToken);
@@ -679,11 +679,6 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
         var final = new ScriptStatusResponse(ticket, ProcessState.Complete, exitCode, logs, ctx.LogSequence);
 
-        // A real container exit survives cleanup as a normal completion. A
-        // missing pod or a timeout is insufficient evidence to clear the intent.
-        if (exitCode != ScriptExitCodes.PodNotFound)
-            _ticketLedger.ClearLaunchIntent(ticket.TaskId);
-
         if (deferred == null) DeleteScriptPod(ctx);
 
         if (deferred?.RecordFinal(final) ?? true)
@@ -702,7 +697,18 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private int ReadPodExitCode(ScriptPodContext ctx)
         => _podManager.GetScriptContainerTermination(ctx.PodName)?.ExitCode ?? _podManager.GetPodExitCode(ctx.PodName);
 
-    private void DeleteScriptPod(ScriptPodContext ctx) => _podManager.DeletePod(ctx.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+    private void DeleteScriptPod(ScriptPodContext ctx)
+    {
+        if (_podManager.TryRecordStoppedPodByName(ctx.TicketId, ctx.PodName, _ticketLedger, out var pod))
+        {
+            _ticketLedger.ClearLaunchIntent(ctx.TicketId);
+            _podManager.DeleteStoppedPod(pod!, _kubernetesSettings.TentacleNamespace, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+        }
+    }
+
+    internal bool RetireTerminatedPod(V1Pod pod)
+        => pod.Metadata?.Labels?.TryGetValue("squid.io/ticket-id", out var ticketId) == true
+            && _podManager.RetireStoppedScriptPod(ticketId, pod, _kubernetesSettings.TentacleNamespace, _ticketLedger);
 
     private static readonly TimeSpan PodTerminationWait = TimeSpan.FromSeconds(30);
 
@@ -751,13 +757,17 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         BeforeCancelCoreHookForTests?.Invoke();
         ScriptPodContext? pod;
         bool queued;
+        bool legacyFence;
         lock (_ticketLocks.For(ticketId))
         {
             if (TryHandCancelToLauncher(ticketId))
                 return PendingPodStop(ticket, lastLogSequence);
 
-            if (_ticketLedger.IsStartFenced(ticketId))
-                return ConfirmedPodStop(ticket, lastLogSequence, _ticketLedger.HasKnownTicketStop(ticketId));
+            var knownStop = _ticketLedger.HasKnownTicketStop(ticketId);
+            var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticketId);
+            if (knownStop || fenceEpoch != null)
+                return ConfirmedPodStop(ticket, lastLogSequence, knownStop, fenceEpoch);
+            legacyFence = _ticketLedger.IsStartFenced(ticketId);
 
             if (!_podStopsInProgress.TryAdd(ticketId, 0))
                 return PendingPodStop(ticket, lastLogSequence);
@@ -773,7 +783,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
             // An untracked pod may belong to an earlier agent instance. Consult
             // the API directly, even if today's workspace and status cache are empty.
-            var mayHaveLaunched = _ticketLedger.HasLaunchIntent(ticketId)
+            var mayHaveLaunched = legacyFence || _ticketLedger.HasLaunchIntent(ticketId)
+                || Tombstones.TryRead(ticketId) != null || _terminalResults.ContainsKey(ticketId)
                 || _stateStoreFactory.Create(Path.Combine(_tentacleSettings.WorkspacePath, ticketId)).Exists();
             var knownPod = false;
             if ((!queued || mayHaveLaunched) && !_podManager.TryStopScriptPod(ticketId, pod?.PodName,
@@ -783,12 +794,13 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             var knownTicket = queued || knownPod;
             if (pod != null) StopLogStream(pod);
             var stopped = pod == null
-                ? ConfirmedPodStop(ticket, lastLogSequence, knownTicket)
+                ? ConfirmedPodStop(ticket, lastLogSequence, knownTicket, knownTicket ? null : ScriptTombstoneStore.StopFenceEpoch)
                 : new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled,
                     DrainLogs(pod), pod.LogSequence) { StopConfirmed = true, KnownTicketStopConfirmed = knownTicket };
             lock (_ticketLocks.For(ticketId))
             {
-                _ticketLedger.FenceStart(ticketId, knownTicket);
+                if (knownTicket) _ticketLedger.FenceStart(ticketId, knownTicket: true);
+                else _ticketLedger.ConfirmStartFence(ticketId);
                 _ticketLedger.ClearLaunchIntent(ticketId);
                 _ticketLedger.ClearPodStopObservations(ticketId);
                 if (_terminalResults.TryGetValue(ticketId, out var terminal) && !_lostResults.ContainsKey(ticketId))
@@ -826,11 +838,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private static ScriptStatusResponse PendingPodStop(ScriptTicket ticket, long lastLogSequence)
         => new(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), lastLogSequence);
 
-    private static ScriptStatusResponse ConfirmedPodStop(ScriptTicket ticket, long lastLogSequence, bool knownTicket = false)
+    private static ScriptStatusResponse ConfirmedPodStop(ScriptTicket ticket, long lastLogSequence, bool knownTicket = false, string? fenceEpoch = null)
         => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), lastLogSequence)
         {
             StopConfirmed = true,
-            KnownTicketStopConfirmed = knownTicket
+            KnownTicketStopConfirmed = knownTicket,
+            StartFenceEpoch = fenceEpoch
         };
 
     public string WorkspaceBasePath => _tentacleSettings.WorkspacePath;

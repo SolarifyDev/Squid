@@ -112,11 +112,10 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
 
         var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time));
         var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
-        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, new ScriptTicket(script.Ticket)), ct, waitForStop).ConfigureAwait(false);
+        var ticket = new ScriptTicket(script.Ticket);
+        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, ticket), ct, waitForStop).ConfigureAwait(false);
 
-        var stopped = outcome.Status.State == AgentScriptState.Completed && outcome.Status.StopConfirmed
-            && outcome.Status.Ticket?.TaskId == script.Ticket
-            && (script.Endpoint != null || outcome.Status.KnownTicketStopConfirmed);
+        var stopped = outcome.Status.ConfirmsStopFor(ticket, script.Endpoint?.StopFenceEpoch);
 
         if (waitForStop && !stopped && outcome.Status.IsTerminal)
             Log.Warning("[Cancel] Agent did not provide verified stop evidence for ticket {Ticket} of task {TaskId}. The checkpoint is retained. For a legacy ticket, retry on an upgraded agent that still owns the ticket", script.Ticket, serverTaskId);

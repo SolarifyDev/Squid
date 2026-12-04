@@ -48,6 +48,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     private readonly RpcRetryHandler _rpcRetry;
     private readonly IScriptDispatcherSelector _dispatcherSelector;
     private readonly IMachineCapabilitiesRefresher _capabilitiesRefresher;
+    private readonly IMachineRuntimeCapabilitiesCache _capabilitiesCache;
     private readonly TimeProvider _time;
     private readonly TimeSpan _defaultScriptTimeout;
 
@@ -69,6 +70,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         _breakerRegistry = breakerRegistry;
         _inFlightStore = inFlightStore;
         _capabilitiesRefresher = capabilitiesRefresher;
+        _capabilitiesCache = capabilitiesCache;
         _time = time;
         _rpcRetry = rpcRetry ?? new RpcRetryHandler(halibutSetting.RpcRetry);
 
@@ -291,9 +293,16 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         if (owner != null && _inFlightStore == null)
             throw new InvalidOperationException("Dispatch requires a durable script ticket store.");
 
-        if (_inFlightStore != null)
-            await _inFlightStore.RecordEndpointDispatchAsync(dispatch.Request.ServerTaskId, slot, dispatch.Spec.Ticket.TaskId, dispatch.Session.Version,
-                new ScriptDispatchEndpoint(dispatch.Endpoint.BaseUri.AbsoluteUri, dispatch.Endpoint.RemoteThumbprint), owner, ct).ConfigureAwait(false);
+        if (_inFlightStore == null) return;
+
+        var fenceCapability = _capabilitiesCache?.TryGet(dispatch.Request.Machine.Id)?.SupportedServices
+            .FirstOrDefault(service => service.StartsWith(ScriptServiceCapabilities.StopFenceEpochPrefix, StringComparison.Ordinal));
+        var endpoint = new ScriptDispatchEndpoint(dispatch.Endpoint.BaseUri.AbsoluteUri, dispatch.Endpoint.RemoteThumbprint)
+        {
+            StopFenceEpoch = fenceCapability?[ScriptServiceCapabilities.StopFenceEpochPrefix.Length..]
+        };
+        await _inFlightStore.RecordEndpointDispatchAsync(dispatch.Request.ServerTaskId, slot, dispatch.Spec.Ticket.TaskId,
+            dispatch.Session.Version, endpoint, owner, ct).ConfigureAwait(false);
     }
 
     private sealed record StartedDispatch(DispatchContext Dispatch, AgentScriptStatus Status);
@@ -406,7 +415,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             if (recorded.Endpoint != null)
             {
                 var stop = await session.CancelAsync(existingTicket).WaitAsync(ct).ConfigureAwait(false);
-                if (stop.State != AgentScriptState.Completed || !stop.StopConfirmed)
+                if (!stop.ConfirmsStopFor(existingTicket, recorded.Endpoint.StopFenceEpoch))
                     return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());
             }
             await _inFlightStore.ClearIfCurrentAsync(request.ServerTaskId, slot, existingTicket.TaskId, ct).ConfigureAwait(false);

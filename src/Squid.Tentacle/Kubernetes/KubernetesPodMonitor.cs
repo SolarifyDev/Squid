@@ -158,7 +158,7 @@ public class KubernetesPodMonitor
             Log.Warning("Pod {PodName} stuck in Pending for {AgeMinutes:F0}m, marking as failed (ticket {TicketId})",
                 podName, age.TotalMinutes, ticketId);
 
-            _podManager.DeletePod(podName, 0);
+            _podManager.DeleteObservedPod(pod, _orphanGracePeriod);
 
             var startupDiag = _podManager.GetPodStartupDiagnostics(podName);
             var errorMessage = startupDiag != null
@@ -219,7 +219,12 @@ public class KubernetesPodMonitor
             return;
 
         Log.Information("Cleaning up orphaned pod {PodName} (phase={Phase}, age={AgeMinutes:F0}m)", podName, pod.Status?.Phase, age.TotalMinutes);
-        _podManager.DeletePod(podName, 0);
+        if (ticketId != null)
+        {
+            if (!_scriptPodService.RetireTerminatedPod(pod)) return;
+        }
+        else
+            _podManager.DeleteObservedPod(pod, 0);
         TentacleMetrics.OrphanedPodCleaned();
     }
 
@@ -241,7 +246,7 @@ public class KubernetesPodMonitor
 
         Log.Information("Cleaning up stale running pod {PodName} (phase={Phase}, age={AgeMinutes:F0}m, no active ticket)",
             podName, pod.Status?.Phase, age.TotalMinutes);
-        _podManager.DeletePod(podName, _orphanGracePeriod);
+        _podManager.DeleteObservedPod(pod, _orphanGracePeriod);
         TentacleMetrics.OrphanedPodCleaned();
     }
 

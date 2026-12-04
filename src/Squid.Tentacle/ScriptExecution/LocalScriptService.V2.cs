@@ -88,9 +88,10 @@ public partial class LocalScriptService
 
             if (_scripts.TryGetValue(ticket.TaskId, out var running))
             {
-                if (!running.Process.HasExited || running.CancelRequested)
+                if (!CanCompleteTrackedScript(running))
                     return ScriptV2Mapping.NotYetComplete(ScriptV2Mapping.Pending(ticket, command.LastLogSequence));
 
+                RecordLocalProcessGroupExit(running);
                 _scripts.TryRemove(ticket.TaskId, out _);
                 return CompleteRunningV2(ticket, command.LastLogSequence, running);
             }
@@ -117,7 +118,7 @@ public partial class LocalScriptService
     // running until the next poll instead of stalling every ticket in the stripe.
     private void DrainOutputOutsideTicketLock(ScriptTicket ticket)
     {
-        if (_scripts.TryGetValue(ticket.TaskId, out var running)) AwaitOutputDrained(running);
+        if (_scripts.TryGetValue(ticket.TaskId, out var running) && HasExecutionExited(running)) AwaitOutputDrained(running);
 
         AfterPreLockDrainHookForTests?.Invoke();
     }
@@ -136,9 +137,9 @@ public partial class LocalScriptService
     private ScriptStatusResponseV2 BuildStatusV2(ScriptTicket ticket, RunningScript running, long lastLogSequence, bool drain = true)
     {
         // Read before draining: see BuildStatus.
-        var exited = running.Process.HasExited;
+        var exited = drain ? HasExecutionExited(running) : running.ExitConfirmed;
 
-        if (drain) AwaitOutputDrained(running);
+        if (drain && exited) PersistNaturalExit(running);
 
         // Without a drain, "exited" is only trustworthy once the output is complete; otherwise the final lines could be missing from a Complete.
         if (!drain && !running.OutputDrained) exited = false;
@@ -183,12 +184,16 @@ public partial class LocalScriptService
         {
             var finalNext = state.NextLogSequence > 0 ? state.NextLogSequence : derivedNext;
 
+            if (NeedsLocalExitProof(ticket))
+                return ScriptV2Mapping.Running(ticket, logs, finalNext);
+
             return state.ExitCode is { } code
                 ? ScriptV2Mapping.Completed(ticket, code, logs, finalNext)
                 : ScriptV2Mapping.Lost(ticket, logs, finalNext);
         }
 
         if (_startsInFlight.ContainsKey(ticket.TaskId)) return ScriptV2Mapping.Pending(ticket, derivedNext);
+        if (NeedsLocalExitProof(ticket)) return ScriptV2Mapping.Running(ticket, logs, derivedNext);
 
         return IsRecordedProcessAlive(state)
             ? ScriptV2Mapping.Running(ticket, logs, derivedNext)
@@ -218,12 +223,14 @@ public partial class LocalScriptService
     // Outside the ticket lock: lets a finishing script exit and its output drain (both bounded) before the lock is taken.
     private static void AwaitExitAndOutputV2(RunningScript running)
     {
+        if (running.CancelRequested) return;
+
         try
         {
             if (!running.Process.HasExited)
                 running.Process.WaitForExit(TimeSpan.FromSeconds(30));
 
-            AwaitOutputDrained(running);
+            if (HasExecutionExited(running)) AwaitOutputDrained(running);
         }
         catch (Exception ex)
         {
@@ -233,7 +240,7 @@ public partial class LocalScriptService
 
     private CompleteScriptResponseV2 CompleteRunningV2(ScriptTicket ticket, long lastLogSequence, RunningScript running)
     {
-        var v1 = CompleteRunning(ticket, lastLogSequence, running, onFinalExitCode: code => TryWriteTombstone(ticket, ScriptStateV2.Completed, code), exitWait: TimeSpan.Zero);
+        var v1 = CompleteRunning(ticket, lastLogSequence, running, code => TryWriteTombstone(ticket, ScriptStateV2.Completed, code));
 
         _cancellationRegistry.Cleanup(ticket);
 
@@ -243,6 +250,8 @@ public partial class LocalScriptService
     private CompleteScriptResponseV2 CompleteNotRunningV2(ScriptTicket ticket, long lastLogSequence)
     {
         if (_ticketLedger.IsStartFenced(ticket.TaskId)) return ScriptV2Mapping.AlreadyReleased(ticket);
+        if (NeedsLocalExitProof(ticket))
+            return ScriptV2Mapping.NotYetComplete(ScriptV2Mapping.Pending(ticket, lastLogSequence));
         if (TryBuildPersistedStatusV2(ticket, lastLogSequence, out var persisted)) return ReleasePersistedV2(ticket, persisted!);
 
         return _tombstones.TryRead(ticket.TaskId) != null ? ScriptV2Mapping.AlreadyReleased(ticket) : ScriptV2Mapping.NotKnown(ticket);
@@ -251,13 +260,16 @@ public partial class LocalScriptService
     private CompleteScriptResponseV2 ReleasePersistedV2(ScriptTicket ticket, ScriptStatusResponseV2 persisted)
     {
         if (persisted.State is ScriptStateV2.Running or ScriptStateV2.Pending) return ScriptV2Mapping.NotYetComplete(persisted);
-
-        if (persisted.State == ScriptStateV2.Completed)
-            _ticketLedger.ClearLaunchIntent(ticket.TaskId);
+        if (IsPosix && persisted.State == ScriptStateV2.Completed && !_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId))
+            return ScriptV2Mapping.NotYetComplete(ScriptV2Mapping.Pending(ticket, persisted.NextLogSequence));
 
         // Without a durable tombstone the persisted state is the only record of the result: keep it (a repeated Complete retries).
         if (TryWriteTombstone(ticket, persisted.State, persisted.ExitCode))
+        {
+            if (persisted.State == ScriptStateV2.Completed)
+                _ticketLedger.ClearLaunchIntent(ticket.TaskId, preserveLocalExitProof: true);
             CleanupWorkDir(ResolveWorkDir(ticket.TaskId));
+        }
         else
             StateOnlyWorkspace.Scrub(ResolveWorkDir(ticket.TaskId));
 

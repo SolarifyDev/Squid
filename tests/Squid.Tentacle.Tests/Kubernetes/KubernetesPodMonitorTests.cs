@@ -65,7 +65,7 @@ public class KubernetesPodMonitorTests : IDisposable
 
         InvokeCleanup();
 
-        _ops.Verify(o => o.DeletePod("orphan-pod", "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("orphan-pod", "test-ns", It.IsAny<int?>(), "uid-orphan-pod"), Times.Once);
     }
 
     [Fact]
@@ -100,7 +100,7 @@ public class KubernetesPodMonitorTests : IDisposable
 
         InvokeCleanup();
 
-        _ops.Verify(o => o.DeletePod("stale-running", "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("stale-running", "test-ns", It.IsAny<int?>(), "uid-stale-running"), Times.Once);
     }
 
     [Fact]
@@ -150,7 +150,7 @@ public class KubernetesPodMonitorTests : IDisposable
 
         _monitor.FailPendingPods();
 
-        _ops.Verify(o => o.DeletePod("squid-script-stuck", "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("squid-script-stuck", "test-ns", It.IsAny<int?>(), "uid-squid-script-stuck"), Times.Once);
     }
 
     [Fact]
@@ -446,6 +446,8 @@ public class KubernetesPodMonitorTests : IDisposable
             Metadata = new V1ObjectMeta
             {
                 Name = name,
+                Uid = "uid-" + name,
+                ResourceVersion = "1",
                 Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId }
             },
             Status = new V1PodStatus
@@ -473,6 +475,8 @@ public class KubernetesPodMonitorTests : IDisposable
             Metadata = new V1ObjectMeta
             {
                 Name = name,
+                Uid = "uid-" + name,
+                ResourceVersion = "1",
                 Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId }
             },
             Status = new V1PodStatus
@@ -490,6 +494,8 @@ public class KubernetesPodMonitorTests : IDisposable
             Metadata = new V1ObjectMeta
             {
                 Name = name,
+                Uid = "uid-" + name,
+                ResourceVersion = "1",
                 Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId },
                 CreationTimestamp = createdAt
             },
