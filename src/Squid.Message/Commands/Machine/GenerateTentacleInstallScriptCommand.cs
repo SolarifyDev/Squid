@@ -78,7 +78,11 @@ public class TentacleInstallScript
     public string OperatingSystem { get; set; }
     public string InstallationMethod { get; set; }
     public string ScriptType { get; set; }
+
+    /// <summary>The script, with the shared Tentacle bootstrap API key in it: answered to the caller, never stored (an idempotent replay leaves it out).</summary>
+    [SecretField]
     public string Content { get; set; }
+
     public bool IsRecommended { get; set; }
 }
 

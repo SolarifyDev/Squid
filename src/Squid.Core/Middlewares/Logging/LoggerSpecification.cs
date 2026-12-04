@@ -1,9 +1,11 @@
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Mediator.Net.Pipeline;
 using Squid.Core.Extensions;
 using Squid.Core.Services.OctopusImport;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.OctopusImport;
 
@@ -16,7 +18,8 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         ReferenceHandler = ReferenceHandler.IgnoreCycles,
-        MaxDepth = 16
+        MaxDepth = 16,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { SecretJson.OmitSecretFields } }
     };
 
     private readonly ILogger _logger;
@@ -73,7 +76,7 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
 
         try
         {
-            var json = JsonSerializer.Serialize(value, value.GetType(), SafeJsonOptions);
+            var json = SecretJson.Redact(value, SafeJsonOptions).ToJsonString();
             var redactedJson = OctopusImportRedaction.RedactJson(json);
             using var document = JsonDocument.Parse(redactedJson);
             return ToLogValue(document.RootElement);

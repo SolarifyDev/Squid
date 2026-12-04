@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http;
+using Squid.Core.Services.Security;
 using Squid.Message.Attributes;
 
 namespace Squid.Core.Services.Idempotency;
@@ -18,7 +19,7 @@ public static class IdempotencyJson
 
     public static readonly JsonSerializerOptions RequestOptions = Options(IncludeIgnoredProperties, SkipUnserializable);
 
-    public static readonly JsonSerializerOptions ResponseOptions = Options(OmitSecrets, SkipUnserializable);
+    public static readonly JsonSerializerOptions ResponseOptions = Options(SecretJson.OmitSecretFields, SkipUnserializable);
 
     public static string SerializeRequest(object message) => JsonSerializer.Serialize(message, message.GetType(), RequestOptions);
 
@@ -58,15 +59,6 @@ public static class IdempotencyJson
 
         return info;
     }
-
-    private static void OmitSecrets(JsonTypeInfo typeInfo)
-    {
-        if (typeInfo.Kind != JsonTypeInfoKind.Object) return;
-
-        foreach (var property in typeInfo.Properties.Where(IsSecret)) property.ShouldSerialize = static (_, _) => false;
-    }
-
-    private static bool IsSecret(JsonPropertyInfo property) => property.AttributeProvider?.IsDefined(typeof(SecretFieldAttribute), true) == true;
 
     private static void SkipUnserializable(JsonTypeInfo typeInfo)
     {

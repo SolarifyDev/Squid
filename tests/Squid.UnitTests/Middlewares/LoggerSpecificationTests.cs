@@ -6,8 +6,12 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Squid.Core.Middlewares.Logging;
+using Squid.Message.Attributes;
 using Squid.Message.Commands.Account;
 using Squid.Message.Commands.Deployments.Certificate;
+using Squid.Message.Commands.Machine;
+using Squid.Message.Commands.Plans;
+using Squid.Message.Models.Plans;
 using Squid.Message.Commands.OctopusImport;
 
 namespace Squid.UnitTests.Middlewares;
@@ -106,6 +110,107 @@ public class LoggerSpecificationTests
         rendered.ShouldNotContain("API-INURL");
         rendered.ShouldNotContain("/octo");
         rendered.ShouldContain("octopus.example.com:8443");
+    }
+
+    private const string BootstrapKey = "bootstrap-key-in-script-value";
+
+    public static IEnumerable<object[]> InstallScriptResponses()
+    {
+        yield return [new GenerateTentacleInstallScriptCommand { MachineName = "web-1" }, new GenerateTentacleInstallScriptResponse { Data = new GenerateTentacleInstallScriptData { ServerThumbprint = "THUMB-SHOWN", Scripts = [new TentacleInstallScript { Label = "Linux (bash)", Content = $"install --apiKey=\"{BootstrapKey}\"" }] } }, new[] { "THUMB-SHOWN", "Linux (bash)" }];
+        yield return [new GenerateKubernetesAgentInstallScriptCommand { AgentName = "k8s-1" }, new GenerateKubernetesAgentInstallScriptResponse { Data = new GenerateKubernetesAgentInstallScriptData { SubscriptionId = "subscription-shown", NfsCsiDriverRequired = true, AgentInstallScript = $"helm upgrade --set bootstrap.apiKey=\"{BootstrapKey}\"" } }, new[] { "subscription-shown" }];
+    }
+
+    [Theory]
+    [MemberData(nameof(InstallScriptResponses))]
+    public async Task AfterExecute_WhenAnInstallScriptCarriesTheBootstrapKey_LeavesTheScriptOut_AndLogsTheRest(IMessage command, object response, string[] shown)
+    {
+        var (sink, context, sut) = CreateHarness(command);
+        context.SetupGet(c => c.Result).Returns(response);
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain(BootstrapKey);
+        foreach (var value in shown) rendered.ShouldContain(value);
+    }
+
+    [Fact]
+    public async Task AfterExecute_WhenAPlanAppliedAnInstallScriptOperation_LeavesTheNestedScriptOut()
+    {
+        var data = new GenerateTentacleInstallScriptData { ServerThumbprint = "THUMB-SHOWN", Scripts = [new TentacleInstallScript { Label = "Linux (bash)", Content = $"install --apiKey=\"{BootstrapKey}\"" }] };
+        var (sink, context, sut) = CreateHarness(new ApplyPlanCommand());
+        context.SetupGet(c => c.Result).Returns(new ApplyPlanResponse { Data = new ApplyPlanResultDto { PlanId = "plan-shown", Operations = [new PlanOperationResultDto { Ref = "script", Data = data }] } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain(BootstrapKey);
+        rendered.ShouldContain("plan-shown");
+        rendered.ShouldContain("THUMB-SHOWN");
+    }
+
+    [Fact]
+    public async Task AfterExecute_LeavesTheResponseTheCallerGetsUntouched()
+    {
+        var script = new TentacleInstallScript { Label = "Linux (bash)", Content = $"install --apiKey=\"{BootstrapKey}\"" };
+        var (_, context, sut) = CreateHarness(new GenerateTentacleInstallScriptCommand());
+        context.SetupGet(c => c.Result).Returns(new GenerateTentacleInstallScriptResponse { Data = new GenerateTentacleInstallScriptData { Scripts = [script] } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        script.Content.ShouldBe($"install --apiKey=\"{BootstrapKey}\"");
+    }
+
+    [Fact]
+    public async Task BeforeExecute_LeavesOutSecretFields_NestedAndInCollections_AndSecretWhenFieldsWhoseFlagIsSet()
+    {
+        var (sink, context, sut) = CreateHarness(new MarkedCommand
+        {
+            Name = "top-shown",
+            Hidden = "top-hidden",
+            Child = new MarkedPart { Label = "nested-shown", Hidden = "nested-hidden" },
+            Parts = [new MarkedPart { Label = "listed-shown", Hidden = "listed-hidden" }],
+            Notes = [new FlaggedNote { Flag = true, Note = "flagged-note" }, new FlaggedNote { Flag = false, Note = "plain-note" }]
+        });
+
+        await sut.BeforeExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain("top-hidden");
+        rendered.ShouldNotContain("nested-hidden");
+        rendered.ShouldNotContain("listed-hidden");
+        rendered.ShouldNotContain("flagged-note");
+        rendered.ShouldContain("top-shown");
+        rendered.ShouldContain("nested-shown");
+        rendered.ShouldContain("listed-shown");
+        rendered.ShouldContain("plain-note");
+    }
+
+    private sealed class MarkedCommand : ICommand
+    {
+        public string Name { get; set; }
+
+        [SecretField] public string Hidden { get; set; }
+
+        public MarkedPart Child { get; set; }
+
+        public List<MarkedPart> Parts { get; set; }
+
+        public List<FlaggedNote> Notes { get; set; }
+    }
+
+    private sealed class MarkedPart
+    {
+        public string Label { get; set; }
+
+        [SecretField] public string Hidden { get; set; }
+    }
+
+    private sealed class FlaggedNote
+    {
+        public bool Flag { get; set; }
+
+        [SecretWhen(nameof(Flag))] public string Note { get; set; }
     }
 
     private static (CollectingSink Sink, Mock<IContext<IMessage>> Context, LoggerSpecification<IContext<IMessage>> Sut)

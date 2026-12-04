@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Idempotency;
+using Squid.Core.Services.Security;
 using Squid.Message.Attributes;
 using Squid.Message.Models.Plans;
 
@@ -27,7 +27,7 @@ public static class PlanDiff
     public static PlanDiffDto Compute(object current, object message, IReadOnlyCollection<string> routeProperties, bool deletes)
     {
         var requested = JsonSerializer.SerializeToNode(message, message.GetType(), RequestOptions) as JsonObject ?? new JsonObject();
-        var currentNode = BestMatch(Masked(JsonSerializer.SerializeToNode(current, current.GetType(), IdempotencyJson.ResponseOptions), current.GetType()) as JsonObject, requested);
+        var currentNode = BestMatch(SecretJson.Redact(current, IdempotencyJson.ResponseOptions) as JsonObject, requested);
         var changes = new List<PlanFieldChangeDto>();
 
         if (deletes) Removed(currentNode, changes);
@@ -59,13 +59,13 @@ public static class PlanDiff
         {
             if (pointer.Length == 0 && skipped.Contains(name)) continue;
 
-            CompareField(current, name, value, PropertyOf(type, name), $"{pointer}/{name}", skipped, changes);
+            CompareField(current, name, value, SecretJson.PropertyOf(type, name), $"{pointer}/{name}", skipped, changes);
         }
     }
 
     private static void CompareField(JsonObject current, string name, JsonNode value, PropertyInfo property, string path, HashSet<string> skipped, List<PlanFieldChangeDto> changes)
     {
-        if (IsHidden(property, value?.Parent as JsonObject) || IsHidden(property, current))
+        if (SecretJson.IsHidden(property, value?.Parent as JsonObject) || SecretJson.IsHidden(property, current))
         {
             if (IsSet(value)) changes.Add(SecretChange(path));
             return;
@@ -86,7 +86,7 @@ public static class PlanDiff
     // equal but the request sets a hidden value, the field is listed as set: whether that value equals the stored one is never told.
     private static void CompareValue(JsonNode existing, JsonNode value, Type type, string path, List<PlanFieldChangeDto> changes)
     {
-        var (current, masked) = (Masked(existing, type), Masked(value, type));
+        var (current, masked) = (SecretJson.Masked(existing, type), SecretJson.Masked(value, type));
 
         if (!JsonNode.DeepEquals(current, masked)) changes.Add(new PlanFieldChangeDto { Path = path, Current = ToElement(current), Requested = ToElement(masked) });
         else if (SetsAHiddenValue(value, type)) changes.Add(SecretChange(path));
@@ -94,39 +94,12 @@ public static class PlanDiff
 
     private static bool SetsAHiddenValue(JsonNode node, Type type) => node switch
     {
-        JsonObject obj => obj.Any(p => IsHidden(PropertyOf(type, p.Key), obj) ? IsSet(p.Value) : SetsAHiddenValue(p.Value, PropertyOf(type, p.Key)?.PropertyType)),
+        JsonObject obj => obj.Any(p => SecretJson.IsHidden(SecretJson.PropertyOf(type, p.Key), obj) ? IsSet(p.Value) : SetsAHiddenValue(p.Value, SecretJson.PropertyOf(type, p.Key)?.PropertyType)),
         JsonArray array => array.Any(item => SetsAHiddenValue(item, type == null ? null : MessageScopeDeclarations.ElementTypeOf(type))),
         _ => false
     };
 
     private static PlanFieldChangeDto SecretChange(string path) => new() { Path = path, IsSecret = true };
-
-    /// <summary>
-    /// A copy of <paramref name="node"/> with the value of every secret field (as declared on <paramref name="type"/>) replaced by null: a
-    /// <see cref="SecretFieldAttribute"/> field always, a <see cref="SecretWhenAttribute"/> field on each object whose flag is true.
-    /// </summary>
-    public static JsonNode Masked(JsonNode node, Type type) => node switch
-    {
-        JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, IsHidden(PropertyOf(type, p.Key), obj) ? null : Masked(p.Value, PropertyOf(type, p.Key)?.PropertyType)))),
-        JsonArray array => new JsonArray(array.Select(item => Masked(item, type == null ? null : MessageScopeDeclarations.ElementTypeOf(type))).ToArray()),
-        _ => node?.DeepClone()
-    };
-
-    private static PropertyInfo PropertyOf(Type type, string jsonName) => type == null ? null : MessageScopeDeclarations.ScannableProperties(type).FirstOrDefault(p => string.Equals(p.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? p.Name, jsonName, StringComparison.OrdinalIgnoreCase));
-
-    private static bool IsHidden(PropertyInfo property, JsonObject owner) => IsSecret(property) || IsSecretOn(property, owner);
-
-    private static bool IsSecret(PropertyInfo property) => property?.IsDefined(typeof(SecretFieldAttribute), true) == true;
-
-    // A value that is a secret only where its object's flag is set (a sensitive variable's value). The flag is read under the owner's JSON name for it.
-    private static bool IsSecretOn(PropertyInfo property, JsonObject owner)
-    {
-        if (owner == null || property?.GetCustomAttribute<SecretWhenAttribute>() is not { } when) return false;
-
-        var flag = owner.FirstOrDefault(p => string.Equals(p.Key, when.FlagProperty, StringComparison.OrdinalIgnoreCase)).Value;
-
-        return flag is JsonValue value && value.TryGetValue<bool>(out var set) && set;
-    }
 
     private static bool IsSet(JsonNode value) => value switch
     {
