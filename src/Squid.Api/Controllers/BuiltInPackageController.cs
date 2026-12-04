@@ -36,6 +36,19 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>
+    /// Issues a one-time upload URL for one file of the given size and SHA-256 (canonical only). The file is then sent to that URL as the raw body,
+    /// without an API key, within ten minutes, once; the answer carries a ready curl command. Needs <c>FeedEdit</c>.
+    /// </summary>
+    [CanonicalRoute("POST", "{packageId}/upload-tickets")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreatePackageUploadTicketResponse))]
+    public async Task<IActionResult> CreatePackageUploadTicketAsync([FromBody] CreatePackageUploadTicketCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<CreatePackageUploadTicketCommand, CreatePackageUploadTicketResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("packages")]
     [SucceededBy(nameof(ListBuiltInPackagePageAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListBuiltInPackagesResponse))]

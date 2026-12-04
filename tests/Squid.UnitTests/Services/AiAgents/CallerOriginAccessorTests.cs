@@ -29,7 +29,8 @@ public sealed class CallerOriginAccessorTests
         JwtCarryingAnAiAgentKindClaim,
         McpEntryWithUserKey,
         AssistantEntryWithJwt,
-        NoneEntryWithAiAgentKey
+        NoneEntryWithAiAgentKey,
+        PackageUploadTicket
     }
 
     [Theory]
@@ -48,6 +49,7 @@ public sealed class CallerOriginAccessorTests
     [InlineData(Caller.McpEntryWithUserKey, CallerOrigin.Mcp)]
     [InlineData(Caller.AssistantEntryWithJwt, CallerOrigin.Assistant)]
     [InlineData(Caller.NoneEntryWithAiAgentKey, CallerOrigin.AiAgentKey)]
+    [InlineData(Caller.PackageUploadTicket, CallerOrigin.None)]
     public void Current_EntryFeatureFirst_ThenTheKindOfThePrimaryApiKey_ElseNone(Caller caller, CallerOrigin expected)
     {
         var accessor = new HttpCallerOriginAccessor(AccessorFor(caller));
@@ -72,6 +74,7 @@ public sealed class CallerOriginAccessorTests
     [InlineData(Caller.McpEntryWithUserKey, false)]
     [InlineData(Caller.AssistantEntryWithJwt, false)]
     [InlineData(Caller.NoneEntryWithAiAgentKey, false)]
+    [InlineData(Caller.PackageUploadTicket, false)]
     public void IsInteractiveSession_OnlyForAJwtSession_WithNoApiKeyAnywhere_AndNoAiAgentEntry(Caller caller, bool expected)
     {
         new HttpCallerOriginAccessor(AccessorFor(caller)).IsInteractiveSession.ShouldBe(expected);
@@ -104,6 +107,8 @@ public sealed class CallerOriginAccessorTests
         Caller.McpEntryWithUserKey => Accessor(WithEntry(Request(KeyIdentity(nameof(ApiKeyKind.User))), CallerOrigin.Mcp)),
         Caller.AssistantEntryWithJwt => Accessor(WithEntry(Request(JwtIdentity()), CallerOrigin.Assistant)),
         Caller.NoneEntryWithAiAgentKey => Accessor(WithEntry(Request(KeyIdentity(nameof(ApiKeyKind.AiAgent))), CallerOrigin.None)),
+        // A one-time upload URL authenticates the caller it was issued to for one upload: never a session, and not an AI agent's key (the gate decided at issue).
+        Caller.PackageUploadTicket => Accessor(Request(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "11")], AuthenticationSchemeConstants.PackageUploadTicketScheme))),
         _ => throw new ArgumentOutOfRangeException(nameof(caller))
     };
 

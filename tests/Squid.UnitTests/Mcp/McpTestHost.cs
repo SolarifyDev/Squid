@@ -97,7 +97,8 @@ public sealed class McpTestHost
         (typeof(ApplyPlanCommand), typeof(ApplyPlanResponse)),
         (typeof(CreateProjectCommand), typeof(CreateProjectResponse)),
         (typeof(CreateReleaseCommand), typeof(CreateReleaseResponse)),
-        (typeof(CreateDeploymentCommand), typeof(CreateDeploymentResponse))
+        (typeof(CreateDeploymentCommand), typeof(CreateDeploymentResponse)),
+        (typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand), typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketResponse))
     ];
 
     private static Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescription[] Routes() =>
@@ -115,7 +116,8 @@ public sealed class McpTestHost
         Canonical("POST", "api/v2/plans/apply", typeof(ApplyPlanCommand), "Plan_ApplyPlan"),
         Canonical("POST", "api/v2/projects", typeof(CreateProjectCommand), "Project_CreateProject"),
         Canonical("POST", "api/v2/releases", typeof(CreateReleaseCommand), "Release_CreateRelease"),
-        Canonical("POST", "api/v2/deployments", typeof(CreateDeploymentCommand), "Deployment_CreateDeployment")
+        Canonical("POST", "api/v2/deployments", typeof(CreateDeploymentCommand), "Deployment_CreateDeployment"),
+        Canonical("POST", "api/v2/packages/{packageId}/upload-tickets", typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand), "BuiltInPackage_CreatePackageUploadTicket")
     ];
 
     private static Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescription Canonical(string method, string path, Type message, string operationId) => FakeApiDescriptions.Of(method, path, message, "List", new CanonicalRouteMetadata(operationId));

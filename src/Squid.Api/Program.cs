@@ -1,5 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using Autofac.Extensions.DependencyInjection;
+using Squid.Api.Logging;
 using Squid.Api.Setup;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Settings.Logging;
@@ -70,15 +71,15 @@ public class Program
         var apiKey = new SerilogApiKeySetting(configuration).Value;
         var serverUrl = new SerilogServerUrlSetting(configuration).Value;
 
-        var logger = new LoggerConfiguration()
-            .Enrich.FromLogContext()
-            .Enrich.WithProperty("Application", application)
-            .WriteTo.Console();
+        var logger = BaseLoggerConfiguration(application).WriteTo.Console();
 
         if (!string.IsNullOrWhiteSpace(serverUrl)) logger.WriteTo.Seq(serverUrl, apiKey: apiKey);
 
         return logger.CreateLogger();
     }
+
+    /// <summary>The process logger's enrichment, before its sinks: the log context, the application, and the masking of credentials in URL paths.</summary>
+    internal static LoggerConfiguration BaseLoggerConfiguration(string application) => new LoggerConfiguration().Enrich.FromLogContext().Enrich.With<SensitivePathEnricher>().Enrich.WithProperty("Application", application);
 
     internal static IHostBuilder CreateHostBuilder(string[] args, IConfiguration configuration) =>
         Host.CreateDefaultBuilder(args)

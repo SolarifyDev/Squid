@@ -69,6 +69,15 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
         return GetSafeValue(message);
     }
 
+    // A one-time upload URL lets anyone holding it store the file it names: the log shows when it expires, never the URL or the curl that carries it.
+    private static object GetSafeResult(object result)
+    {
+        if (result is CreatePackageUploadTicketResponse ticket)
+            return new { ticket.Code, ticket.Msg, ticket.Data?.Method, ticket.Data?.ExpiresAt, ticket.Data?.Warning };
+
+        return GetSafeValue(result);
+    }
+
     private static object GetSafeValue(object value)
     {
         if (value == null)
@@ -114,7 +123,7 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
     public Task AfterExecute(TContext context, CancellationToken cancellationToken)
     {
         _logger.Information("----- Message {MessageName} handled - response: {@Response}",
-            context.Message.GetGenericTypeName(), GetSafeValue(context.Result));
+            context.Message.GetGenericTypeName(), GetSafeResult(context.Result));
         
         return Task.CompletedTask;
     }
