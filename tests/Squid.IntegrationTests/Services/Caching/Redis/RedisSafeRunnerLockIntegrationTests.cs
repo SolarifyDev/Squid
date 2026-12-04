@@ -12,6 +12,7 @@ namespace Squid.IntegrationTests.Services.Caching.Redis;
 /// against a closed port with abortConnect=False (outage) - the exact configuration production uses. Pins that an outage surfaces as
 /// <see cref="LockAcquireFailedException"/> while genuine contention still returns null.
 /// </summary>
+[Collection(Squid.IntegrationTests.Helpers.SharedRedisCollection.Name)]
 public class RedisSafeRunnerLockIntegrationTests
 {
     private const string RealRedis = "127.0.0.1:6379,password=,ssl=False,abortConnect=False,syncTimeout=5000";

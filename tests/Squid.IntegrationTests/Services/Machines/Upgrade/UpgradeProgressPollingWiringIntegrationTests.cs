@@ -16,6 +16,7 @@ namespace Squid.IntegrationTests.Services.Machines.Upgrade;
 /// timeline store it reads the pre-dispatch baseline from. A missing registration would only show in production, where a
 /// poll job fails to activate or every upgrade loses its baseline.
 /// </summary>
+[Collection(Squid.IntegrationTests.Helpers.SharedRedisCollection.Name)]
 public sealed class UpgradeProgressPollingWiringIntegrationTests : IntegrationTestBase<UpgradeProgressPollingWiringIntegrationTests>
 {
     private static readonly string RedisConnectionString = System.Environment.GetEnvironmentVariable("SQUID_TEST_REDIS_CONN_STRING") ?? "127.0.0.1:6379,password=,ssl=False,abortConnect=False,syncTimeout=5000";
