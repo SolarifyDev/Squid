@@ -161,7 +161,7 @@ public class McpPlanToolsTests
     }
 
     [Theory]
-    [InlineData(Squid.Message.Enums.Plans.PlanApplyStatus.Applied, "squid_get_task")]
+    [InlineData(Squid.Message.Enums.Plans.PlanApplyStatus.Applied, "squid_wait_task")]
     [InlineData(Squid.Message.Enums.Plans.PlanApplyStatus.Failed, "new idempotencyKey")]
     [InlineData(Squid.Message.Enums.Plans.PlanApplyStatus.PartiallyApplied, "new idempotencyKey")]
     [InlineData(Squid.Message.Enums.Plans.PlanApplyStatus.Interrupted, "new idempotencyKey")]

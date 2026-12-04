@@ -48,6 +48,42 @@ public class GlobalExceptionFilterTests
         response.FieldErrors.ShouldBe(new[] { new SquidFieldError("ProviderConfig.ClusterName", "Enter the EKS cluster name."), new SquidFieldError("ClusterUrl", "Enter the URL.") });
     }
 
+    // A client that closed the request (a long poll it stopped waiting for) is not a server failure: no error envelope, a 499 nobody reads.
+    [Fact]
+    public void OnException_CancelledBecauseTheClientClosedTheRequest_IsHandledQuietly()
+    {
+        using var aborted = new CancellationTokenSource();
+        aborted.Cancel();
+
+        var context = Execute(new OperationCanceledException(aborted.Token), aborted.Token);
+
+        context.ExceptionHandled.ShouldBeTrue();
+        context.Result.ShouldBeOfType<EmptyResult>();
+        context.HttpContext.Response.StatusCode.ShouldBe(GlobalExceptionFilter.ClientClosedRequestStatus);
+    }
+
+    [Fact]
+    public void OnException_ClosedByTheClient_AfterTheResponseStarted_LeavesTheStatusAlone()
+    {
+        using var aborted = new CancellationTokenSource();
+        aborted.Cancel();
+
+        var context = Execute(new OperationCanceledException(aborted.Token), aborted.Token, responseStarted: true);
+
+        context.ExceptionHandled.ShouldBeTrue();
+        context.HttpContext.Response.StatusCode.ShouldBe(200);
+    }
+
+    // A cancellation the client did not cause (a timeout inside the server) keeps the error path.
+    [Fact]
+    public void OnException_CancelledWhileTheClientIsStillThere_KeepsTheErrorEnvelope()
+    {
+        var context = Execute(new OperationCanceledException());
+
+        context.Result.ShouldBeOfType<OkObjectResult>();
+        context.HttpContext.Response.StatusCode.ShouldNotBe(GlobalExceptionFilter.ClientClosedRequestStatus);
+    }
+
     [Fact]
     public void OnException_OtherFailure_HasNoFieldErrors()
     {
@@ -171,9 +207,11 @@ public class GlobalExceptionFilterTests
 
     private static SquidResponse Response(ExceptionContext context) => context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
 
-    private static ExceptionContext Execute(Exception exception)
+    private static ExceptionContext Execute(Exception exception, CancellationToken requestAborted = default, bool responseStarted = false)
     {
-        var httpContext = new DefaultHttpContext();
+        var httpContext = new DefaultHttpContext { RequestAborted = requestAborted };
+
+        if (responseStarted) httpContext.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpResponseFeature>(new StartedResponse());
         httpContext.Request.Method = HttpMethods.Get;
         httpContext.Request.Path = "/api/octopus-import/session";
         var actionContext = new ActionContext(
@@ -300,5 +338,10 @@ public class GlobalExceptionFilterTests
         var context = Execute(exception);
 
         AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
+    }
+
+    private sealed class StartedResponse : Microsoft.AspNetCore.Http.Features.HttpResponseFeature
+    {
+        public override bool HasStarted => true;
     }
 }

@@ -6,6 +6,7 @@ using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Plans;
 using Squid.Message.Enums.Plans;
+using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Models.Plans;
 using Squid.Message.Response;
 
@@ -27,17 +28,47 @@ public static class McpNextSteps
     /// A retry of an apply under the key derived from its token that no longer matches what was stored: the plan was already applied with the
     /// confirmation it got then (when Squid asked the person, the model cannot send that answer again). Its result stands.
     /// </summary>
-    public const string AlreadyApplied = "This plan was already applied, with the confirmation it got then (which this call does not repeat). Do not apply it again: follow a deployment with squid_get_task (its taskId was in the first result) or read what it created with the list tools.";
+    public const string AlreadyApplied = "This plan was already applied, with the confirmation it got then (which this call does not repeat). Do not apply it again: follow a deployment with squid_wait_task (its taskId was in the first result) or read what it created with the list tools.";
 
     public static string For(SquidResponse envelope, Exception exception) => ForErrorKind(envelope, exception) ?? ForStatus(envelope);
 
     /// <summary>What to do after an apply: follow what it started, or, when an operation failed or the call was interrupted, resume it with a new key.</summary>
     public static string ForApplied(ApplyPlanResultDto applied) => applied.Status switch
     {
-        PlanApplyStatus.Applied => "Applied. Follow a deployment it started with squid_get_task (taskId in that operation's data).",
+        PlanApplyStatus.Applied => "Applied. Follow a deployment it started with squid_wait_task (taskId in that operation's data), and tell the user what it is doing.",
         PlanApplyStatus.Interrupted => "The apply was interrupted; what ran stays applied. To resume, call squid_apply_plan again with the same arguments and a new idempotencyKey.",
         _ => "An operation failed (see its errors) and the ones after it did not run; what ran before it stays applied. Calling again with the same arguments answers this same result: fix the cause, then call squid_apply_plan with the same arguments and a new idempotencyKey to resume, or preview the plan again."
     };
+
+    /// <summary>What to do after reading data that runs on (a task, or a wait on one): follow it until it finishes, then report how it ended. Null for other data.</summary>
+    public static string ForRead(object data) => data switch
+    {
+        ServerTaskProgressUpdateDto update => ForProgress(update),
+        ServerTaskSummaryDto task => ForTask(task),
+        _ => null
+    };
+
+    private static string ForTask(ServerTaskSummaryDto task) => task.IsCompleted ? Finished(task.State) : $"The task is {task.State}: follow it with squid_wait_task (taskId {task.Id}) and tell the user what it is doing.";
+
+    // Lines left over come first (the next call answers at once); a task waiting for a person will not move on its own.
+    private static string ForProgress(ServerTaskProgressUpdateDto update)
+    {
+        if (update.HasMoreLines) return $"More lines follow: call squid_wait_task again with {CursorOf(update)}.";
+
+        if (update.IsCompleted) return Finished(update.State);
+
+        if (update.HasPendingInterruptions) return $"The task waits for a person (a manual intervention or a failure to decide): tell the user to answer it in Squid, then call squid_wait_task again with {CursorOf(update)}.";
+
+        if (IsPaused(update.State)) return $"The task is paused and will not move until a person resumes it in Squid (or the server resumes it after a restart): tell the user. Wait less often: call squid_wait_task again with {CursorOf(update)} and waitSeconds 25 only while the user wants you to follow it.";
+
+        return $"Tell the user what the task is doing, then call squid_wait_task again with {CursorOf(update)}.";
+    }
+
+    private static bool IsPaused(string state) => string.Equals(state, Squid.Core.Services.Deployments.ServerTask.TaskState.Paused, StringComparison.OrdinalIgnoreCase);
+
+    private static string CursorOf(ServerTaskProgressUpdateDto update) => update.NextSequenceNumber is { } cursor ? $"afterSequenceNumber {cursor}" : "no afterSequenceNumber";
+
+    private static string Finished(string state) => $"The task finished: {state}. Tell the user how it ended (the log lines say why when it failed); do not wait for it again.";
 
     /// <summary>What to do with a plan just previewed: fix its blockers, or apply it (a High plan only once a person confirms it).</summary>
     public static string ForPlan(PlanDto plan)

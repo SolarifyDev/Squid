@@ -125,7 +125,7 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
     {
         CreatePlanRequest preview => McpToolResults.Preview(_ctx.Response, preview, setting.MaxResultChars),
         ApplyPlanCommand => McpToolResults.Applied(_ctx.Response, setting.MaxResultChars),
-        _ => McpToolResults.Success(_ctx.Response, setting.MaxResultChars)
+        _ => McpToolResults.Read(_ctx.Response, setting.MaxResultChars)
     };
 
     private CallToolResult ToErrorResult(Exception exception)

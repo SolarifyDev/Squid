@@ -45,7 +45,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy"]);
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void ThereAre14Tools() => McpTools.All.Count.ShouldBe(14);
+    public void ThereAre15Tools() => McpTools.All.Count.ShouldBe(15);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()
@@ -175,6 +175,19 @@ public class McpToolTableTests
         projects["properties"]!["spaceId"]!["type"]!.GetValue<string>().ShouldBe("integer");
         projects["properties"]!["keyword"].ShouldNotBeNull();
         projects.ToJsonString().ShouldNotContain("$ref");
+    }
+
+    [Fact]
+    public void TheWaitTool_TakesTheTaskTheCursorAndTheWait_AndDefaultsToTheLogTail()
+    {
+        var wait = Schema(McpTools.WaitTask);
+
+        wait["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldContain("taskId");
+        wait["properties"]!["afterSequenceNumber"].ShouldNotBeNull();
+        wait["properties"]!["waitSeconds"].ShouldNotBeNull();
+        wait["properties"]!["take"]!["default"]!.GetValue<int>().ShouldBe(200);
+        wait["properties"]!["spaceId"].ShouldBeNull("a task is not space-scoped");
+        _host.Catalog.Find(McpTools.WaitTask).ProtocolTool.Description.ShouldContain("untrusted");
     }
 
     [Fact]
