@@ -524,7 +524,10 @@ public class IntegrationServerTaskLease : IntegrationTestBase<IntegrationServerT
             var keeper = new ServerTaskLeaseKeeper(scope, TimeProvider.System, new ServerTaskLeaseOptions { RenewInterval = TimeSpan.FromMilliseconds(100), Stale = TimeSpan.FromMinutes(5) });
             await using var releasing = keeper.Start(paused, runA);
             await using var losing = keeper.Start(takenOver, runA);
-            await Task.Delay(300).ConfigureAwait(false);
+
+            // The takeover below must hit a lease the keeper HOLDS: one still being acquired reads a denial as "another live run holds it" and keeps trying
+            // (by design, until the self-fence window). A fixed delay assumed a beat had succeeded; on a loaded machine the first beats can exceed the interval.
+            await WaitUntilHeldAsync(releasing, losing).ConfigureAwait(false);
 
             releasing.Release();
             await Run<IServerTaskService>(s => s.TransitionStateAsync(paused, TaskState.Executing, TaskState.Paused, runA)).ConfigureAwait(false);
@@ -551,6 +554,19 @@ public class IntegrationServerTaskLease : IntegrationTestBase<IntegrationServerT
         {
             if (DateTimeOffset.UtcNow > deadline)
                 throw new TimeoutException($"Could not take over the lease of task {id} within 10s: every attempt met a renewal that had just landed");
+
+            await Task.Delay(20).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task WaitUntilHeldAsync(params IServerTaskLease[] leases)
+    {
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(30);
+
+        while (!leases.All(l => ((ServerTaskLeaseKeeper.Lease)l).IsHeld))
+        {
+            if (DateTimeOffset.UtcNow > deadline)
+                throw new TimeoutException("The keeper did not hold every lease within 30s: no acquire beat succeeded within its interval; check the '[Lease] ... renewal failed' log lines");
 
             await Task.Delay(20).ConfigureAwait(false);
         }

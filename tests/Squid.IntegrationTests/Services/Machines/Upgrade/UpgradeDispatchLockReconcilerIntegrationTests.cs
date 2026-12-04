@@ -32,6 +32,7 @@ namespace Squid.IntegrationTests.Services.Machines.Upgrade;
 /// (<c>99042</c>) deliberately outside any realistic range used by other
 /// tests, so no cross-test interference with real machine records.</para>
 /// </summary>
+[Collection(Squid.IntegrationTests.Helpers.SharedRedisCollection.Name)]
 public sealed class UpgradeDispatchLockReconcilerIntegrationTests
 {
     // Default matches src/Squid.Api/appsettings.json RedisCacheConnectionString,

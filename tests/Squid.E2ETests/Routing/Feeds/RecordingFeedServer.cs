@@ -51,7 +51,7 @@ public sealed class RecordingFeedServer : IDisposable
 
     public void Dispose()
     {
-        _listener.Stop();
+        // Close() alone: on Linux a Close() after Stop() binds the port again to release it, and throws if another test took the port meanwhile.
         _listener.Close();
     }
 

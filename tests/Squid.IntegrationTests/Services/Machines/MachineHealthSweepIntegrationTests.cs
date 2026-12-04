@@ -22,6 +22,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// DbContexts). Only the transport strategy is substituted so probes can be gated / hung deterministically. "Two replicas" are
 /// simulated with separate in-process lock instances, so ONLY the Redis lock can serialise them.
 /// </summary>
+[Collection(Squid.IntegrationTests.Helpers.SharedRedisCollection.Name)]
 public class MachineHealthSweepIntegrationTests : IntegrationTestBase<MachineHealthSweepIntegrationTests>
 {
     private static readonly string RedisConnectionString =
