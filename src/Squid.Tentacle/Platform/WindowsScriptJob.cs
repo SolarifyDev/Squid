@@ -42,6 +42,21 @@ internal sealed class WindowsScriptJob : IDisposable
 
     internal static (Process Process, WindowsScriptJob Job) Start(ProcessStartInfo info)
     {
+        var processMayHaveBeenCreated = false;
+        try
+        {
+            return StartCore(info, ref processMayHaveBeenCreated);
+        }
+        catch (Exception ex) when (!processMayHaveBeenCreated)
+        {
+            throw new NotStartedException(ex);
+        }
+    }
+
+    internal sealed class NotStartedException(Exception cause) : Exception(cause.Message, cause);
+
+    private static (Process Process, WindowsScriptJob Job) StartCore(ProcessStartInfo info, ref bool processMayHaveBeenCreated)
+    {
         var job = CreateJobObjectW(0, null);
         try
         {
@@ -60,7 +75,8 @@ internal sealed class WindowsScriptJob : IDisposable
                 {
                     using var errorHandleOwner = childStderr;
                     using var childStdin = OpenInputHandle();
-                    var process = StartInJob(info, job, childStdin, childStdout.SafePipeHandle, childStderr.SafePipeHandle);
+                    var process = StartInJob(info, job, childStdin, childStdout.SafePipeHandle, childStderr.SafePipeHandle,
+                        ref processMayHaveBeenCreated);
                     return (process, new WindowsScriptJob(job, stdout, stderr));
                 }
                 catch
@@ -83,7 +99,7 @@ internal sealed class WindowsScriptJob : IDisposable
     }
 
     private static Process StartInJob(ProcessStartInfo info, SafeFileHandle job, SafeFileHandle input,
-        SafePipeHandle output, SafePipeHandle error)
+        SafePipeHandle output, SafePipeHandle error, ref bool processMayHaveBeenCreated)
     {
         var size = (nuint)0;
         InitializeProcThreadAttributeList(0, 2, 0, ref size);
@@ -99,7 +115,7 @@ internal sealed class WindowsScriptJob : IDisposable
             try
             {
                 values = Marshal.AllocHGlobal(4 * IntPtr.Size);
-                return StartWithAttributes(info, job, input, output, error, attributes, values);
+                return StartWithAttributes(info, job, input, output, error, attributes, values, ref processMayHaveBeenCreated);
             }
             finally
             {
@@ -111,7 +127,7 @@ internal sealed class WindowsScriptJob : IDisposable
     }
 
     private static Process StartWithAttributes(ProcessStartInfo info, SafeFileHandle job, SafeFileHandle input,
-        SafePipeHandle output, SafePipeHandle error, nint attributes, nint values)
+        SafePipeHandle output, SafePipeHandle error, nint attributes, nint values, ref bool processMayHaveBeenCreated)
     {
         nint environment = 0;
         try
@@ -147,8 +163,13 @@ internal sealed class WindowsScriptJob : IDisposable
 
             var flags = CreateSuspended | CreateUnicodeEnvironment | ExtendedStartupInfoPresent;
             if (info.CreateNoWindow) flags |= CreateNoWindow;
+            // Once the call is made, only an explicit failure return proves that no process was created.
+            processMayHaveBeenCreated = true;
             if (!CreateProcessW(null, command, 0, 0, true, flags, environment, info.WorkingDirectory, ref startup, out var native))
+            {
+                processMayHaveBeenCreated = false;
                 throw NativeError("CreateProcess (script job)");
+            }
 
             using var processHandle = new SafeFileHandle(native.Process, ownsHandle: true);
             using var threadHandle = new SafeFileHandle(native.Thread, ownsHandle: true);

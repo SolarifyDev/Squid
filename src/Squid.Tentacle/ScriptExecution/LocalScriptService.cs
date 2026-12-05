@@ -65,6 +65,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// <summary>Test-only — runs in a start after its files are written, before its process is started.</summary>
     internal Action? AfterFilesWrittenHookForTests { get; set; }
 
+    /// <summary>Test-only — configures the executable used by the Windows job launcher.</summary>
+    internal Action<ProcessStartInfo>? ConfigureWindowsStartInfoForTests { get; set; }
+
     /// <summary>Test-only — runs in a Cancel that saw the ticket being started, before it records its cancel request.</summary>
     internal Action? BeforeCancelRequestRecordedHookForTests { get; set; }
 
@@ -316,7 +319,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     {
         var ticketId = command.ScriptTicket.TaskId;
         var workDir = ResolveWorkDir(ticketId);
-        var processStartAttempted = false;
+        var keepWorkspaceOnFailure = false;
 
         // P0-T.5 (2026-04-24 audit): ownership of isolationHandle stays with the local until RunningScript is constructed — every
         // step before that can throw, and a leaked handle would hold the mutex forever. Past the construction RunningScript owns
@@ -334,10 +337,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             try
             {
                 _ticketLedger.RecordLaunchIntent(ticketId);
-                processStartAttempted = true;
+                keepWorkspaceOnFailure = true;
                 var startInfo = BuildScriptStartInfo(workDir, command);
                 if (OperatingSystem.IsWindows() && IsServerTaskDispatch(command))
+                {
+                    ConfigureWindowsStartInfoForTests?.Invoke(startInfo);
                     (process, windowsJob) = WindowsScriptJob.Start(startInfo);
+                }
                 else
                     (process, processGroup) = UnixScriptProcessGroup.Start(startInfo);
             }
@@ -370,10 +376,25 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             return running;
         }
-        catch
+        catch (Exception ex)
         {
+            if (ex is WindowsScriptJob.NotStartedException)
+            {
+                try
+                {
+                    // Fence retries before dropping the launch intent or releasing the in-flight claim.
+                    _ticketLedger.ConfirmStartFence(ticketId);
+                    keepWorkspaceOnFailure = false;
+                    _ticketLedger.ClearLaunchIntent(ticketId);
+                    _cancellationRegistry.Cleanup(command.ScriptTicket);
+                }
+                catch (Exception fenceError)
+                {
+                    Log.Warning(fenceError, "Could not finish recording failed launch for ticket {TicketId}", ticketId);
+                }
+            }
             isolationHandle?.Dispose();
-            if (!processStartAttempted) CleanupWorkDir(workDir);
+            if (!keepWorkspaceOnFailure) CleanupWorkDir(workDir);
             throw;
         }
     }
@@ -1911,6 +1932,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     {
         running.NoteExitObserved();
 
+        if (running.WindowsJob != null)
+        {
+            if (Interlocked.Exchange(ref running.WindowsExitObserverStarted, 1) == 0)
+                _ = Task.Run(() => ObserveWindowsJobExitAsync(running));
+            return;
+        }
+
         if (running.OutputEof.Task.IsCompleted)
         {
             PersistNaturalExit(running);
@@ -1919,6 +1947,24 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         Task.WhenAny(running.OutputEof.Task, Task.Delay(running.RemainingDrainBudget()))
             .ContinueWith(_ => PersistNaturalExit(running), TaskScheduler.Default);
+    }
+
+    private static async Task ObserveWindowsJobExitAsync(RunningScript running)
+    {
+        // The root can exit while job members are still running, even after the output drain deadline.
+        while (true)
+        {
+            lock (running.TerminalGate)
+                if (running.Finalized || running.CancelRequested || running.NaturalExitPersisted) return;
+
+            if (HasExecutionExited(running))
+            {
+                PersistNaturalExit(running);
+                return;
+            }
+
+            await Task.Delay(250).ConfigureAwait(false);
+        }
     }
 
     private static void PersistNaturalExit(RunningScript running)
@@ -2165,6 +2211,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         public volatile bool OutputDrained;
         public volatile bool ExitConfirmed;
 
+        public int WindowsExitObserverStarted;
         private int _openStreams = 2;
         private long _exitObservedAt;
 

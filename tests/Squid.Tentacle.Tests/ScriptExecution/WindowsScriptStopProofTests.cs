@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
@@ -24,11 +26,110 @@ public sealed class WindowsScriptStopProofTests : IDisposable
     public WindowsScriptStopProofTests() => _service = NewService();
 
     [WindowsStopTheory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void FailedWindowsLaunch_FencesRetriesAndConfirmsOnlyTheDispatchEpoch(bool v2, bool failPipeSetup)
+    {
+        var launchAttempts = 0;
+        _service.ConfigureWindowsStartInfoForTests = info =>
+        {
+            launchAttempts++;
+            var inFlight = Cancel(_service, !v2);
+            inFlight.StopConfirmed.ShouldBeFalse();
+            inFlight.ConfirmsStopFor(_ticket, ScriptTombstoneStore.StopFenceEpoch).ShouldBeFalse();
+            if (failPipeSetup)
+                info.StandardOutputEncoding = new FailingOutputEncoding();
+            else
+                info.FileName = Path.Combine(_ledgerPath, "missing-script-executable.exe");
+        };
+
+        var error = Should.Throw<WindowsScriptJob.NotStartedException>(() => Start(_service, v2, "exit 42"));
+        if (failPipeSetup)
+            error.InnerException.ShouldBeOfType<IOException>().Message.ShouldBe(FailingOutputEncoding.ErrorMessage);
+        else
+            error.InnerException.ShouldBeOfType<Win32Exception>().NativeErrorCode.ShouldBe(2);
+
+        var stop = Cancel(_service, v2);
+        stop.State.ShouldBe(AgentScriptState.Completed);
+        stop.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        stop.KnownTicketStopConfirmed.ShouldBeFalse();
+        stop.ConfirmsStopFor(_ticket).ShouldBeFalse();
+        stop.ConfirmsStopFor(_ticket, Guid.NewGuid().ToString("N")).ShouldBeFalse();
+        stop.ConfirmsStopFor(_ticket, ScriptTombstoneStore.StopFenceEpoch).ShouldBeTrue();
+
+        Start(_service, !v2, "exit 42");
+        launchAttempts.ShouldBe(1);
+        _service.IsRunningScript(_ticket.TaskId).ShouldBeFalse();
+        new ScriptTombstoneStore(_ledgerPath).HasLaunchIntent(_ticket.TaskId).ShouldBeFalse();
+        Directory.Exists(LocalScriptService.ResolveWorkDir(_ticket.TaskId)).ShouldBeFalse();
+        Cancel(NewService(), !v2).ConfirmsStopFor(_ticket, ScriptTombstoneStore.StopFenceEpoch).ShouldBeTrue();
+    }
+
+    [WindowsStopFact]
+    public async Task NaturalChildExit_ReleasesIsolationAndPersistsRootResultWithoutAnRpc()
+    {
+        var drainTimeout = TimeSpan.FromMilliseconds(100);
+        var service = NewService(drainTimeout);
+        var nextTicket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        const string mutex = "windows-job-exit";
+        var workDir = LocalScriptService.ResolveWorkDir(_ticket.TaskId);
+        var ledger = new ScriptTombstoneStore(_ledgerPath);
+
+        try
+        {
+            Start(service, true, """
+                @'
+                $deadline = [DateTime]::UtcNow.AddSeconds(30)
+                while (-not (Test-Path release-child)) {
+                    if ([DateTime]::UtcNow -ge $deadline) { exit 1 }
+                    Start-Sleep -Milliseconds 50
+                }
+                exit 0
+                '@ | Set-Content -Path child.ps1
+                $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File child.ps1' -NoNewWindow -PassThru
+                Set-Content -Path child.pid -Value $child.Id
+                Set-Content -Path root.pid -Value $PID
+                exit 42
+                """, isolationMutex: mutex);
+
+            using var child = Process.GetProcessById(await WaitForPid("child.pid"));
+            var rootPid = await WaitForPid("root.pid");
+            await WaitUntil(() => HasExited(rootPid));
+
+            // A competing script keeps timing out until the child has exited, even past the root's drain deadline.
+            var blocked = Should.Throw<InvalidOperationException>(() =>
+                Start(service, false, "exit 0", nextTicket, mutex, TimeSpan.FromSeconds(1)));
+            blocked.Message.ShouldContain("isolation mutex");
+            child.HasExited.ShouldBeFalse();
+            ledger.HasLocalProcessGroupExit(_ticket.TaskId).ShouldBeFalse();
+
+            File.WriteAllText(Path.Combine(workDir, "release-child"), "");
+            using var cts = new CancellationTokenSource(Timeout);
+            await child.WaitForExitAsync(cts.Token);
+            child.ExitCode.ShouldBe(0);
+
+            // No GetStatus, Complete or Cancel on the first ticket has driven its exit handling.
+            Start(service, false, "exit 0", nextTicket, mutex, TimeSpan.FromSeconds(5));
+            ledger.HasLocalProcessGroupExit(_ticket.TaskId).ShouldBeTrue();
+            var state = new ScriptStateStore(workDir).Load();
+            state.Progress.ShouldBe(ScriptProgress.Complete);
+            state.ExitCode.ShouldBe(42);
+        }
+        finally
+        {
+            Cancel(service, true);
+            service.CancelScript(new CancelScriptCommand(nextTicket, 0));
+        }
+    }
+
+    [WindowsStopTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Cancel_AfterRootExit_StopsLiveChildAndGrandchild_AndPersistsProof(bool v2)
     {
-        Start(v2, """
+        Start(_service, v2, """
             @'
             $child = Start-Process -FilePath "$env:SystemRoot\System32\ping.exe" -ArgumentList '-n 120 127.0.0.1' -NoNewWindow -PassThru
             Set-Content -Path grandchild.pid -Value $child.Id
@@ -71,7 +172,7 @@ public sealed class WindowsScriptStopProofTests : IDisposable
     [InlineData(true)]
     public async Task Complete_PreservesWorkingDirectoryOutputAndExitCode_ThenCancelUsesReceipt(bool v2)
     {
-        Start(v2, """
+        Start(_service, v2, """
             Set-Content -Path working-dir.txt -Value 'in workspace'
             Write-Output 'stdout marker'
             [Console]::Error.WriteLine('stderr marker')
@@ -139,22 +240,31 @@ public sealed class WindowsScriptStopProofTests : IDisposable
         }
     }
 
-    private LocalScriptService NewService()
-        => new(new ScriptStateStoreFactory(), null, new ScriptTombstoneStore(_ledgerPath));
+    private LocalScriptService NewService(TimeSpan? drainTimeout = null)
+        => new(new ScriptStateStoreFactory(), null, new ScriptTombstoneStore(_ledgerPath))
+        {
+            OutputDrainTimeout = drainTimeout ?? LocalScriptService.DefaultOutputDrainTimeout
+        };
 
-    private void Start(bool v2, string script)
+    private void Start(LocalScriptService service, bool v2, string script, ScriptTicket ticket = null,
+        string isolationMutex = null, TimeSpan? mutexTimeout = null)
     {
+        ticket ??= _ticket;
+        var isolation = isolationMutex == null ? ScriptIsolationLevel.NoIsolation : ScriptIsolationLevel.FullIsolation;
         if (v2)
-            _service.StartScript(new StartScriptCommandV2
+            service.StartScript(new StartScriptCommandV2
             {
-                ScriptTicket = _ticket,
+                ScriptTicket = ticket,
                 ScriptBody = script,
                 TaskId = "123",
-                ScriptSyntax = ScriptType.PowerShell
+                ScriptSyntax = ScriptType.PowerShell,
+                Isolation = isolation,
+                IsolationMutexName = isolationMutex,
+                ScriptIsolationMutexTimeout = mutexTimeout ?? Timeout
             });
         else
-            _service.StartScript(new StartScriptCommand(_ticket, script, ScriptIsolationLevel.NoIsolation,
-                Timeout, null, [], "123", TimeSpan.Zero) { ScriptSyntax = ScriptType.PowerShell });
+            service.StartScript(new StartScriptCommand(ticket, script, isolation,
+                mutexTimeout ?? Timeout, isolationMutex, [], "123", TimeSpan.Zero) { ScriptSyntax = ScriptType.PowerShell });
     }
 
     private AgentScriptStatus Cancel(LocalScriptService service, bool v2)
@@ -201,6 +311,13 @@ public sealed class WindowsScriptStopProofTests : IDisposable
     {
         _service.CancelScript(new CancelScriptCommand(_ticket, 0));
         Directory.Delete(_ledgerPath, recursive: true);
+    }
+
+    private sealed class FailingOutputEncoding : UTF8Encoding
+    {
+        public const string ErrorMessage = "Injected Windows pipe reader setup failure";
+
+        public override Decoder GetDecoder() => throw new IOException(ErrorMessage);
     }
 }
 
