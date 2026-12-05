@@ -58,9 +58,10 @@ public class IntegrationScriptServiceV2Downgrade : DeploymentFixtureBase
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Downgrade_UnknownV2Ticket_NeverReruns_AndRequiresStopConfirmation(bool stopConfirmed)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Downgrade_UnknownV2Ticket_NeverReruns_AndRequiresStopConfirmation(bool verifiedStop, bool legacyStopConfirmed)
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         var agents = new Agents();
@@ -71,14 +72,16 @@ public class IntegrationScriptServiceV2Downgrade : DeploymentFixtureBase
 
         agents.V2.Downgrade();
         agents.Capabilities.Services = V1Only;
-        agents.V1.StopConfirmed = stopConfirmed;
+        // V1 cannot recover the result, but may retain a stop receipt for the V2 dispatch.
+        if (verifiedStop) agents.V1.StoppedTicket = agents.V2.StartedTickets.Single();
+        agents.V1.LegacyStopConfirmed = legacyStopConfirmed;
         await Should.ThrowAsync<Exception>(() => RunPipelineAsync(seeded, agents, cache, TimeSpan.FromSeconds(60))).ConfigureAwait(false);
 
-        await AssertStateAsync(seeded.TaskId, stopConfirmed ? TaskState.Failed : TaskState.Paused).ConfigureAwait(false);
+        await AssertStateAsync(seeded.TaskId, verifiedStop ? TaskState.Failed : TaskState.Paused).ConfigureAwait(false);
         agents.V2.StartedTickets.Count.ShouldBe(1);
         agents.V1.StartedTickets.ShouldBeEmpty("a V2 ticket V1 cannot find may have run: it fails the action instead of running again");
         var inFlight = await InFlightJsonAsync(seeded).ConfigureAwait(false);
-        if (stopConfirmed) inFlight.ShouldBeNull();
+        if (verifiedStop) inFlight.ShouldBeNull();
         else InFlightScriptMap.TryGet(inFlight!, seeded.DispatchSlot).ShouldBe(agents.V2.StartedTickets.Single());
         await AssertBreakerClosedAsync(seeded).ConfigureAwait(false);
     }
@@ -301,7 +304,8 @@ public class IntegrationScriptServiceV2Downgrade : DeploymentFixtureBase
 
         public List<string> StartedTickets { get; } = new();
         public List<string> ProbedTickets { get; } = new();
-        public bool StopConfirmed { get; set; }
+        public string StoppedTicket { get; set; }
+        public bool LegacyStopConfirmed { get; set; }
 
         public void Know(string ticket)
         {
@@ -333,7 +337,8 @@ public class IntegrationScriptServiceV2Downgrade : DeploymentFixtureBase
         public Task<ScriptStatusResponse> CancelScriptAsync(CancelScriptCommand command)
         {
             var response = Resp(command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled);
-            response.StopConfirmed = StopConfirmed;
+            response.StopConfirmed = LegacyStopConfirmed;
+            response.KnownTicketStopConfirmed = StoppedTicket == command.Ticket.TaskId;
             return Task.FromResult(response);
         }
 

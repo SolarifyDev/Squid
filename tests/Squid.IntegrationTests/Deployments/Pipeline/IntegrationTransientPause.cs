@@ -90,16 +90,18 @@ public class IntegrationTransientPause : DeploymentFixtureBase
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PermanentObservationFailure_KeepsCheckpointUntilTheAgentConfirmsStop(bool stopConfirmed)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task PermanentObservationFailure_KeepsCheckpointUntilTheAgentConfirmsStop(bool verifiedStop, bool legacyStopConfirmed)
     {
         // Start succeeds before a permanent GetStatus error. Failing the task
         // terminally still requires confirmation that the started process exited.
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         await ResetFixtureBreakerAsync(seeded.DispatchSlot.MachineId).ConfigureAwait(false);
 
-        var factory = new FaultInjectingHalibutClientFactory(() => new ServiceNotFoundHalibutClientException("permanent: agent exposes no such service"), stopConfirmed);
+        var factory = new FaultInjectingHalibutClientFactory(
+            () => new ServiceNotFoundHalibutClientException("permanent: agent exposes no such service"), verifiedStop, legacyStopConfirmed);
 
         await Should.ThrowAsync<Exception>(() => Run<IDeploymentTaskExecutor>(
             executor => executor.ProcessAsync(seeded.TaskId, CancellationToken.None),
@@ -110,10 +112,10 @@ public class IntegrationTransientPause : DeploymentFixtureBase
             var task = await taskProvider.GetServerTaskByIdAsync(seeded.TaskId, CancellationToken.None).ConfigureAwait(false);
 
             task.ShouldNotBeNull();
-            task.State.ShouldBe(stopConfirmed ? TaskState.Failed : TaskState.Paused);
+            task.State.ShouldBe(verifiedStop ? TaskState.Failed : TaskState.Paused);
 
             var checkpoint = await checkpointService.LoadAsync(seeded.TaskId).ConfigureAwait(false);
-            if (stopConfirmed) checkpoint.ShouldBeNull();
+            if (verifiedStop) checkpoint.ShouldBeNull();
             else InFlightScriptMap.TryGet(checkpoint!.InFlightScriptsJson, seeded.DispatchSlot).ShouldBe(factory.DispatchedTicket);
         }).ConfigureAwait(false);
     }
@@ -129,14 +131,16 @@ public class IntegrationTransientPause : DeploymentFixtureBase
     //    the in-flight pointer + we capture the dispatched ticket), then GetStatus
     //    throws the injected fault (transient OR permanent). ──
 
-    private sealed class FaultInjectingHalibutClientFactory(Func<Exception> getStatusFault, bool stopConfirmed = false) : IHalibutClientFactory
+    private sealed class FaultInjectingHalibutClientFactory(
+        Func<Exception> getStatusFault, bool verifiedStop = false, bool legacyStopConfirmed = false) : IHalibutClientFactory
     {
         // The server-generated ScriptTicket the strategy ALSO records into the
         // in-flight pointer; the transient test asserts the preserved pointer
         // holds exactly this value.
         public string? DispatchedTicket { get; private set; }
 
-        public IAsyncScriptService CreateClient(ServiceEndPoint endpoint) => new FaultInjectingScriptService(getStatusFault, t => DispatchedTicket = t, stopConfirmed);
+        public IAsyncScriptService CreateClient(ServiceEndPoint endpoint) => new FaultInjectingScriptService(
+            getStatusFault, t => DispatchedTicket = t, t => verifiedStop && t == DispatchedTicket, legacyStopConfirmed);
 
         public IAsyncCapabilitiesService CreateCapabilitiesClient(ServiceEndPoint endpoint) => new NoOpCapabilitiesService();
 
@@ -158,33 +162,23 @@ public class IntegrationTransientPause : DeploymentFixtureBase
         }
     }
 
-    private sealed class FaultInjectingScriptService : IAsyncScriptService
+    private sealed class FaultInjectingScriptService(
+        Func<Exception> getStatusFault, Action<string> onDispatched, Func<string, bool> hasStopProof, bool legacyStopConfirmed) : IAsyncScriptService
     {
-        private readonly Func<Exception> _getStatusFault;
-        private readonly Action<string> _onDispatched;
-        private readonly bool _stopConfirmed;
-
-        public FaultInjectingScriptService(Func<Exception> getStatusFault, Action<string> onDispatched, bool stopConfirmed)
-        {
-            _getStatusFault = getStatusFault;
-            _onDispatched = onDispatched;
-            _stopConfirmed = stopConfirmed;
-        }
-
         public Task<ScriptStatusResponse> StartScriptAsync(StartScriptCommand command)
         {
-            _onDispatched(command.ScriptTicket.TaskId);
+            onDispatched(command.ScriptTicket.TaskId);
             return Task.FromResult(Resp(command.ScriptTicket, ProcessState.Running, 0));
         }
 
-        public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request) => throw _getStatusFault();
+        public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request) => throw getStatusFault();
 
         public Task<ScriptStatusResponse> CompleteScriptAsync(CompleteScriptCommand command)
             => Task.FromResult(Resp(command.Ticket, ProcessState.Complete, 0));
 
         public Task<ScriptStatusResponse> CancelScriptAsync(CancelScriptCommand command)
             => Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), 0)
-                { StopConfirmed = _stopConfirmed });
+                { StopConfirmed = legacyStopConfirmed, KnownTicketStopConfirmed = hasStopProof(command.Ticket.TaskId) });
 
         private static ScriptStatusResponse Resp(ScriptTicket ticket, ProcessState state, int exitCode)
             => new(ticket, state, exitCode, new List<ProcessOutput>(), 0);

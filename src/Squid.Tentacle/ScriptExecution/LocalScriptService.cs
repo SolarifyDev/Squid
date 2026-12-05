@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -328,12 +329,17 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             var logWriter = new SequencedLogWriter(Path.Combine(workDir, "output.log"));
             Process process;
-            UnixScriptProcessGroup? processGroup;
+            UnixScriptProcessGroup? processGroup = null;
+            WindowsScriptJob? windowsJob = null;
             try
             {
                 _ticketLedger.RecordLaunchIntent(ticketId);
                 processStartAttempted = true;
-                (process, processGroup) = UnixScriptProcessGroup.Start(BuildScriptStartInfo(workDir, command));
+                var startInfo = BuildScriptStartInfo(workDir, command);
+                if (OperatingSystem.IsWindows() && IsServerTaskDispatch(command))
+                    (process, windowsJob) = WindowsScriptJob.Start(startInfo);
+                else
+                    (process, processGroup) = UnixScriptProcessGroup.Start(startInfo);
             }
             catch
             {
@@ -344,6 +350,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             var running = new RunningScript(process, workDir, isolationHandle!, stateStore, logWriter, command, ResolveParentTraceId(command))
             {
                 ProcessGroup = processGroup,
+                WindowsJob = windowsJob,
                 RecordGroupExit = () => _ticketLedger.RecordLocalProcessGroupExit(ticketId),
                 OutputDrainTimeout = OutputDrainTimeout
             };
@@ -370,6 +377,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             throw;
         }
     }
+
+    // Both server dispatchers send a GUID ticket and numeric ServerTask id.
+    // The upgrade wrapper has its own correlation id and lifecycle.
+    private static bool IsServerTaskDispatch(StartScriptCommand command)
+        => Guid.TryParseExact(command.ScriptTicket.TaskId, "N", out _)
+            && int.TryParse(command.TaskId, NumberStyles.None, CultureInfo.InvariantCulture, out var taskId) && taskId > 0;
 
     private IScriptStateStore PrepareWorkspace(string workDir, StartScriptCommand command, CancellationToken softCancelToken)
     {
@@ -606,8 +619,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         try
         {
-            running.Process.CancelOutputRead();
-            running.Process.CancelErrorRead();
+            if (running.WindowsJob is { } job)
+                job.StopReadingOutput();
+            else
+            {
+                running.Process.CancelOutputRead();
+                running.Process.CancelErrorRead();
+            }
         }
         catch (InvalidOperationException)
         {
@@ -870,6 +888,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         {
             StateOnlyWorkspace.Scrub(running.WorkDir);
         }
+        running.WindowsJob?.Dispose();
         running.Process.Dispose();
 
         // : release the per-ticket soft-cancel CTS now the
@@ -984,8 +1003,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             lock (_ticketLocks.For(ticket.TaskId))
             {
-                var verifiedGroupExit = running.ProcessGroup != null;
-                _ticketLedger.FenceStart(ticket.TaskId, knownTicket: verifiedGroupExit);
+                var verifiedStop = running.TracksProcessTree;
+                _ticketLedger.FenceStart(ticket.TaskId, knownTicket: verifiedStop);
                 _ticketLedger.ClearLaunchIntent(ticket.TaskId);
                 var (logs, next) = ReadLogsAndCursor(running, lastLogSequence - 1);
                 var exitCode = naturalExitCode ?? ScriptExitCodes.Canceled;
@@ -994,12 +1013,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 running.LogWriter?.Dispose();
                 running.IsolationHandle?.Dispose();
                 CleanupWorkDir(running.WorkDir);
+                running.WindowsJob?.Dispose();
                 running.Process.Dispose();
                 _cancellationRegistry.Cleanup(ticket);
                 return new ScriptStatusResponse(ticket, ProcessState.Complete, exitCode, logs, next)
                 {
                     StopConfirmed = true,
-                    KnownTicketStopConfirmed = verifiedGroupExit
+                    KnownTicketStopConfirmed = verifiedStop
                 };
             }
         }
@@ -1017,6 +1037,10 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         {
             if (StopProcessForTests is { } stop)
                 stop(running.Process);
+            else if (running.WindowsJob is { } job)
+            {
+                if (!job.StopAndVerify(TimeSpan.FromSeconds(5))) return false;
+            }
             else if (running.ProcessGroup is { } group && !HasExecutionExited(running))
                 group.Kill();
             else if (!running.Process.HasExited)
@@ -1031,7 +1055,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             }
             if (!drainOutput) return true;
             AwaitOutputDrained(running);
-            return running.ProcessGroup != null || running.OutputEof.Task.IsCompletedSuccessfully;
+            return running.TracksProcessTree || running.OutputEof.Task.IsCompletedSuccessfully;
         }
         catch (Exception ex)
         {
@@ -1182,7 +1206,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
                 try
                 {
-                    if (running.ProcessGroup != null)
+                    if (running.TracksProcessTree)
                     {
                         if (StopProcess(new ScriptTicket(ticketId), running, drainOutput: false))
                             RecordLocalProcessGroupExit(running);
@@ -1832,21 +1856,31 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
     private static void BeginReadOutput(Process process, RunningScript running)
     {
-        process.OutputDataReceived += (_, e) =>
+        void OnOutput(string? line, bool isError)
         {
-            if (e.Data == null) running.NoteStreamEof();
-            if (e.Data == null || running.LogWriter == null) return;
-            var parsed = PodLogLineParser.Parse(e.Data);
-            running.LogWriter.Append(parsed.Source, parsed.Text);
-        };
+            if (line == null)
+            {
+                running.NoteStreamEof();
+                return;
+            }
 
-        process.ErrorDataReceived += (_, e) =>
+            if (isError)
+                running.LogWriter?.Append(ProcessOutputSource.StdErr, line);
+            else
+            {
+                var parsed = PodLogLineParser.Parse(line);
+                running.LogWriter?.Append(parsed.Source, parsed.Text);
+            }
+        }
+
+        if (running.WindowsJob is { } job)
         {
-            if (e.Data == null) running.NoteStreamEof();
-            if (e.Data == null || running.LogWriter == null) return;
-            running.LogWriter.Append(ProcessOutputSource.StdErr, e.Data);
-        };
+            job.BeginReadOutput(OnOutput, ex => Log.Warning(ex, "Could not read script output for {WorkDir}", running.WorkDir));
+            return;
+        }
 
+        process.OutputDataReceived += (_, e) => OnOutput(e.Data, isError: false);
+        process.ErrorDataReceived += (_, e) => OnOutput(e.Data, isError: true);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
     }
@@ -1948,7 +1982,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         try
         {
-            if (!running.Process.HasExited || running.ProcessGroup?.HasExited() == false) return false;
+            if (!running.Process.HasExited || running.ProcessGroup?.HasExited() == false
+                || running.WindowsJob?.HasExited() == false) return false;
             running.ExitConfirmed = true;
             return true;
         }
@@ -1964,8 +1999,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
     private static void RecordLocalProcessGroupExit(RunningScript running)
     {
-        // Called only after HasExecutionExited has verified this group.
-        if (running.ProcessGroup != null)
+        // Called only after HasExecutionExited has verified this process group or job.
+        if (running.TracksProcessTree)
             running.RecordGroupExit?.Invoke();
     }
 
@@ -2105,6 +2140,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     {
         public Process Process { get; }
         public UnixScriptProcessGroup? ProcessGroup { get; init; }
+        public WindowsScriptJob? WindowsJob { get; init; }
+        public bool TracksProcessTree => ProcessGroup != null || WindowsJob != null;
         public Action? RecordGroupExit { get; init; }
         public string WorkDir { get; }
         public string LogFilePath { get; }

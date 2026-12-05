@@ -3,6 +3,8 @@ using System.Diagnostics;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.E2ETests.Helpers;
+using Squid.Tentacle.Platform;
+using Squid.Tentacle.ScriptExecution.V2;
 
 namespace Squid.E2ETests.Infrastructure;
 
@@ -13,6 +15,7 @@ public partial class TentacleStub
         private readonly string _kubeconfigPath;
         private readonly ConcurrentDictionary<string, RunningScript> _scripts = new();
         private readonly ConcurrentDictionary<string, byte> _stopped = new();
+        private readonly TicketLockStripes _ticketLocks = new();
 
         public ScriptRunner(string kubeconfigPath)
         {
@@ -24,7 +27,14 @@ public partial class TentacleStub
             if (command.ScriptTicket == null)
                 throw new ArgumentException("StartScriptCommand.ScriptTicket is required", nameof(command));
 
+            lock (_ticketLocks.For(command.ScriptTicket.TaskId)) return StartTrackedScript(command);
+        }
+
+        private ScriptStatusResponse StartTrackedScript(StartScriptCommand command)
+        {
             var ticketId = command.ScriptTicket.TaskId;
+
+            if (_stopped.ContainsKey(ticketId)) return Stopped(command.ScriptTicket, [], 0);
 
             if (_scripts.ContainsKey(ticketId))
                 return new ScriptStatusResponse(command.ScriptTicket, ProcessState.Running, 0, new List<ProcessOutput>(), 0);
@@ -35,16 +45,10 @@ public partial class TentacleStub
             WriteScriptFile(workDir, command.ScriptBody);
             WriteAdditionalFiles(workDir, command.Files);
 
-            // Build process and a RunningScript shell BEFORE Start, so output handlers
-            // can be wired onto the not-yet-started process. Calling BeginOutputReadLine
-            // AFTER process.Start can race with the bash exiting before any read is
-            // posted on the redirected pipes — on fast scripts (echo + exit) the data
-            // can be missed entirely. Handlers attached pre-Start fire reliably.
-            var process = BuildBashProcess(workDir);
-            var running = new RunningScript(process, workDir);
+            var (process, group) = UnixScriptProcessGroup.Start(BuildBashStartInfo(workDir));
+            var running = new RunningScript(process, group, workDir);
             AttachOutputHandlers(process, running);
 
-            process.Start();
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
@@ -54,6 +58,11 @@ public partial class TentacleStub
         }
 
         public ScriptStatusResponse GetStatus(ScriptStatusRequest request)
+        {
+            lock (_ticketLocks.For(request.Ticket.TaskId)) return GetTrackedStatus(request);
+        }
+
+        private ScriptStatusResponse GetTrackedStatus(ScriptStatusRequest request)
         {
             if (!_scripts.TryGetValue(request.Ticket.TaskId, out var running))
             {
@@ -70,6 +79,11 @@ public partial class TentacleStub
         }
 
         public ScriptStatusResponse CompleteScript(CompleteScriptCommand command)
+        {
+            lock (_ticketLocks.For(command.Ticket.TaskId)) return CompleteTrackedScript(command);
+        }
+
+        private ScriptStatusResponse CompleteTrackedScript(CompleteScriptCommand command)
         {
             if (!_scripts.TryRemove(command.Ticket.TaskId, out var running))
             {
@@ -102,31 +116,55 @@ public partial class TentacleStub
 
         public ScriptStatusResponse CancelScript(CancelScriptCommand command)
         {
-            if (!_scripts.TryRemove(command.Ticket.TaskId, out var running))
-            {
-                return new ScriptStatusResponse(
-                    command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), 0)
-                { StopConfirmed = _stopped.ContainsKey(command.Ticket.TaskId) };
-            }
+            lock (_ticketLocks.For(command.Ticket.TaskId)) return CancelTrackedScript(command);
+        }
+
+        private ScriptStatusResponse CancelTrackedScript(CancelScriptCommand command)
+        {
+            var ticketId = command.Ticket.TaskId;
+            if (_stopped.ContainsKey(ticketId)) return Stopped(command.Ticket, [], command.LastLogSequence);
+
+            var pending = new ScriptStatusResponse(command.Ticket, ProcessState.Pending, 0, [], command.LastLogSequence);
+            if (!_scripts.TryGetValue(ticketId, out var running)) return pending;
 
             try
             {
-                if (!running.Process.HasExited)
-                    running.Process.Kill(entireProcessTree: true);
+                if (running.Group is not { } group)
+                {
+                    if (!running.Process.HasExited)
+                        running.Process.Kill(entireProcessTree: true);
+                    return pending;
+                }
+
+                if (!group.HasExited()) group.Kill();
+                var wait = Stopwatch.StartNew();
+                while (!running.Process.HasExited || !group.HasExited())
+                {
+                    if (wait.Elapsed >= TimeSpan.FromSeconds(5)) return pending;
+                    Thread.Sleep(50);
+                }
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                return pending;
+            }
 
-            var stopped = running.Process.HasExited || running.Process.WaitForExit(TimeSpan.FromSeconds(5));
-            if (stopped) _stopped[command.Ticket.TaskId] = 0;
-
+            _stopped[ticketId] = 0;
+            _scripts.TryRemove(ticketId, out _);
             var logs = DrainLogs(running, command.LastLogSequence);
 
             CleanupWorkDir(running.WorkDir);
             running.Process.Dispose();
 
-            return new ScriptStatusResponse(
-                command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, logs, running.LogSequence) { StopConfirmed = stopped };
+            return Stopped(command.Ticket, logs, running.LogSequence);
         }
+
+        private static ScriptStatusResponse Stopped(ScriptTicket ticket, List<ProcessOutput> logs, long next)
+            => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, logs, next)
+            {
+                StopConfirmed = true,
+                KnownTicketStopConfirmed = true
+            };
 
         private static void WriteScriptFile(string workDir, string scriptBody)
         {
@@ -164,7 +202,7 @@ public partial class TentacleStub
             }
         }
 
-        private Process BuildBashProcess(string workDir)
+        private ProcessStartInfo BuildBashStartInfo(string workDir)
         {
             var homeBin = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "bin");
@@ -188,32 +226,28 @@ public partial class TentacleStub
                 pathParts.Add(inheritedPath);
             var pathValue = string.Join(":", pathParts);
 
-            var process = new Process
+            var startInfo = new ProcessStartInfo
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = "bash",
-                    Arguments = "script.sh",
-                    WorkingDirectory = workDir,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                },
-                EnableRaisingEvents = true
+                FileName = "bash",
+                WorkingDirectory = workDir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
             };
+            startInfo.ArgumentList.Add("script.sh");
 
             // Only set KUBECONFIG when a kubeconfig was supplied — Listening / Polling
             // E2E for non-K8s scripts (echo, exit) doesn't have one. Setting null here
             // throws ArgumentNullException, which prevents the script from running and
             // leaves the LogSink empty — surfacing as "ContainsMessage was false".
             if (!string.IsNullOrEmpty(_kubeconfigPath))
-                process.StartInfo.Environment["KUBECONFIG"] = _kubeconfigPath;
-            process.StartInfo.Environment["PATH"] = pathValue;
-            process.StartInfo.Environment["HOME"] =
+                startInfo.Environment["KUBECONFIG"] = _kubeconfigPath;
+            startInfo.Environment["PATH"] = pathValue;
+            startInfo.Environment["HOME"] =
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-            return process;
+            return startInfo;
         }
 
         private static void AttachOutputHandlers(Process process, RunningScript running)
@@ -259,13 +293,15 @@ public partial class TentacleStub
         private sealed class RunningScript
         {
             public Process Process { get; }
+            public UnixScriptProcessGroup Group { get; }
             public string WorkDir { get; }
             public ConcurrentQueue<ProcessOutput> OutputQueue { get; } = new();
             public long LogSequence { get; set; }
 
-            public RunningScript(Process process, string workDir)
+            public RunningScript(Process process, UnixScriptProcessGroup group, string workDir)
             {
                 Process = process;
+                Group = group;
                 WorkDir = workDir;
             }
         }

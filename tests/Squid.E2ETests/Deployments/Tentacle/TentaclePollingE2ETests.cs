@@ -122,7 +122,8 @@ public class TentaclePollingE2ETests
 
                 using var process = System.Diagnostics.Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(marker)));
                 process.HasExited.ShouldBeFalse();
-                await _fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
+                await _fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId))
+                    .WaitAsync(TimeSpan.FromSeconds(30));
                 await delivery.WaitAsync(TimeSpan.FromSeconds(30));
 
                 using var stopped = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -131,12 +132,25 @@ public class TentaclePollingE2ETests
             finally
             {
                 if (!delivery.IsCompleted)
-                    await _fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
-                File.Delete(marker);
+                {
+                    try
+                    {
+                        await _fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId))
+                            .WaitAsync(TimeSpan.FromSeconds(10));
+                        await delivery.WaitAsync(TimeSpan.FromSeconds(10));
+                    }
+                    catch (Exception ex)
+                    {
+                        Serilog.Log.Warning(ex, "Polling E2E cleanup failed for runbook task {TaskId}", run.TaskId);
+                    }
+                }
+
+                try { File.Delete(marker); }
+                catch (IOException ex) { Serilog.Log.Warning(ex, "Could not remove Polling E2E marker"); }
             }
         }
 
-        await delivery;
+        await delivery.WaitAsync(TimeSpan.FromSeconds(60));
 
         await _fixture.Run<IServerTaskService>(async tasks =>
         {
