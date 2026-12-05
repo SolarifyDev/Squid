@@ -6,7 +6,9 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
+using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
@@ -950,6 +952,13 @@ public class RunbookApiIntegrationTests : TestBase
         var old = DateTimeOffset.UtcNow.AddMinutes(-5);
         await Run<SquidDbContext>(db => db.Set<ServerTask>().Where(task => task.Id == run.ServerTaskId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.LastModifiedDate, old)));
+        await Run<IDeploymentLogWriter, IDeploymentCheckpointService, IInFlightScriptStore>(async (logs, checkpoints, scripts) =>
+        {
+            await logs.AddActivityNodeAsync(run.ServerTaskId, null, "Runbook", DeploymentActivityLogNodeType.Task,
+                DeploymentActivityLogNodeStatus.Running, 0);
+            await checkpoints.EnsureExistsAsync(run.ServerTaskId, deploymentId: null);
+            await scripts.RecordDispatchedAsync(run.ServerTaskId, new DispatchSlot(1, 2, 3), "force-cancel-ticket");
+        });
 
         await AssignPermissionsInScopeAsync(ViewerUserId, null, null, null, [Permission.TaskCancel]);
         await AssignPermissionsInScopeAsync(EditorUserId, null, null, null, [Permission.AdministerSystem]);
@@ -971,6 +980,13 @@ public class RunbookApiIntegrationTests : TestBase
             var task = await db.Set<ServerTask>().SingleAsync(task => task.Id == run.ServerTaskId);
             task.State.ShouldBe(TaskState.Cancelled);
             task.ErrorMessage.ShouldContain("remote script outcome is unknown");
+        });
+        await Run<IDeploymentLogWriter, IInFlightScriptStore>(async (logs, scripts) =>
+        {
+            var root = (await logs.GetTreeByTaskIdAsync(run.ServerTaskId)).ShouldHaveSingleItem();
+            root.Status.ShouldBe(DeploymentActivityLogNodeStatus.Failed);
+            root.EndedAt.ShouldNotBeNull();
+            (await scripts.ListAsync(run.ServerTaskId)).ShouldHaveSingleItem().Ticket.ShouldBe("force-cancel-ticket");
         });
     }
 

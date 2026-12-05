@@ -6,8 +6,7 @@ namespace Squid.Core.Services.DeploymentExecution;
 /// by every path that finishes a task without a running pipeline — cancelling a Paused task, the lease reaper completing a Cancelling task whose
 /// owner died, the operator's force-cancel — immediately before the checkpoint (the only record of the tickets) is deleted.
 ///
-/// <para>Best effort and bounded: an unreachable agent, an unknown machine or an unrecognised protocol is logged and skipped, never thrown, so a
-/// cancel is never held hostage by an agent that is down.</para>
+/// <para>Calls are bounded. A skipped or unconfirmed stop keeps the task active on the ordinary cancellation path.</para>
 /// </summary>
 public interface IInFlightScriptCanceller : IScopedDependency
 {

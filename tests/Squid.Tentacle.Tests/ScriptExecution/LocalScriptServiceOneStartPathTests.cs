@@ -26,6 +26,82 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
 
     public LocalScriptServiceOneStartPathTests() => Directory.CreateDirectory(_root);
 
+    [Theory]
+    [InlineData(StartProtocol.V1, StartProtocol.V2)]
+    [InlineData(StartProtocol.V2, StartProtocol.V1)]
+    public void CancelBeforeStart_FencesTheTicketAcrossAgentRestart(StartProtocol cancelProtocol, StartProtocol startProtocol)
+    {
+        var service = NewService();
+        var ticket = NewTicket();
+        var marker = Path.Combine(_root, "late-start");
+
+        ConfirmedStop(service, ticket, cancelProtocol).ShouldBeTrue();
+        StartIsTerminal(NewService(), startProtocol, ticket, $"echo started > '{marker}'").ShouldBeTrue();
+        File.Exists(marker).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(StartProtocol.V1)]
+    [InlineData(StartProtocol.V2)]
+    public async Task CancelWhileAnotherCancelIsStoppingTheProcess_WaitsForAConfirmedExit(StartProtocol protocol)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var pidFile = Path.Combine(_root, "pid");
+        var ticket = NewTicket();
+        StartIsTerminal(service, protocol, ticket, $"echo $$ > '{pidFile}'; exec sleep 300").ShouldBeFalse();
+        WaitUntil(() => ProcessIsAlive(pidFile), "script process did not start");
+
+        using var cancelStarted = new ManualResetEventSlim();
+        using var releaseCancel = new ManualResetEventSlim();
+        service.AfterCancelFlaggedHookForTests = () =>
+        {
+            cancelStarted.Set();
+            releaseCancel.Wait(WaitLimit).ShouldBeTrue();
+        };
+        var first = Task.Run(() => ConfirmedStop(service, ticket, protocol));
+        try
+        {
+            cancelStarted.Wait(WaitLimit).ShouldBeTrue();
+            ConfirmedStop(service, ticket, protocol).ShouldBeFalse();
+            ProcessIsAlive(pidFile).ShouldBeTrue();
+        }
+        finally
+        {
+            releaseCancel.Set();
+            (await first.WaitAsync(WaitLimit)).ShouldBeTrue();
+        }
+
+        ProcessIsAlive(pidFile).ShouldBeFalse();
+        ConfirmedStop(service, ticket, protocol).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(StartProtocol.V1)]
+    [InlineData(StartProtocol.V2)]
+    public void FailedKill_DoesNotConfirmStop_AndLaterCancelCanRetry(StartProtocol protocol)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var ticket = NewTicket();
+        StartIsTerminal(service, protocol, ticket, "exec sleep 300").ShouldBeFalse();
+        service.StopProcessForTests = _ => throw new IOException("Injected process stop failure");
+
+        ConfirmedStop(service, ticket, protocol).ShouldBeFalse();
+        service.IsRunningScript(ticket.TaskId).ShouldBeTrue();
+
+        service.StopProcessForTests = null;
+        ConfirmedStop(service, ticket, protocol).ShouldBeTrue();
+        service.IsRunningScript(ticket.TaskId).ShouldBeFalse();
+    }
+
+    private static bool ConfirmedStop(LocalScriptService service, ScriptTicket ticket, StartProtocol protocol) =>
+        protocol == StartProtocol.V1
+            ? service.CancelScript(new CancelScriptCommand(ticket, 0)).StopConfirmed
+            : service.CancelScript(new CancelScriptCommandV2(ticket, 0)).StopConfirmed;
+
     [Fact]
     public void V1Cancel_LandingBetweenFilesWrittenAndTracking_KillsTheProcess_AndKeepsTheStartersState()
     {
@@ -46,8 +122,8 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
         var started = service.StartScript(command);
 
         cancelAnswer.ShouldNotBeNull("the cancel must land inside the start, between its file writes and its process start");
-        cancelAnswer.State.ShouldBe(ProcessState.Complete);
-        cancelAnswer.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        cancelAnswer.State.ShouldBe(ProcessState.Pending);
+        cancelAnswer.StopConfirmed.ShouldBeFalse();
         stateKept.ShouldBeTrue("a Cancel meeting a start must not delete the Starting state the starter is about to use");
         started.State.ShouldBe(ProcessState.Complete, "the starter must carry out the cancel handed to it instead of reporting the script Running");
         started.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
@@ -77,8 +153,7 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
 
         var completed = service.CompleteScript(new CompleteScriptCommandV2(command.ScriptTicket, 0));
 
-        completed.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
-        completed.FinalStatus!.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        completed.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
     }
 
     [Theory]

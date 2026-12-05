@@ -30,6 +30,12 @@ public sealed partial class ExecuteStepsPhase
         if (IsSyntheticStep(step))
             return await ExecuteSyntheticStepAsync(step, stepSortOrder, ct).ConfigureAwait(false);
 
+        if (_ctx.RequiredTargetsByStepOrder?.TryGetValue(stepSortOrder, out var requiredTargets) == true && requiredTargets.Count == 0)
+        {
+            var name = step.Actions.Count == 1 ? step.Actions[0].Name : step.Name;
+            throw new DeploymentTargetException($"No eligible target was found for '{name}'.");
+        }
+
         var planned = LookupPlannedStep(step);
 
         if (planned != null && IsSkippedByPlanner(planned.Status))
@@ -69,7 +75,7 @@ public sealed partial class ExecuteStepsPhase
                     return stepResult;
                 }
 
-                var maxParallelism = TargetParallelExecutor.ParseMaxParallelism(step);
+                var maxParallelism = _ctx.TargetParallelismOverride ?? TargetParallelExecutor.ParseMaxParallelism(step);
 
                 using var failFastCts = step.IsRequired ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
                 var effectiveCt = failFastCts?.Token ?? ct;
@@ -165,6 +171,9 @@ public sealed partial class ExecuteStepsPhase
 
     private List<DeploymentTargetContext> ResolveMatchingTargets(DeploymentStepDto step, PlannedStep planned)
     {
+        if (_ctx.RequiredTargetsByStepOrder?.TryGetValue(step.StepOrder, out var requiredTargets) == true)
+            return _ctx.AllTargetsContext.Where(tc => requiredTargets.Contains(tc.Machine.Id) && !tc.IsExcluded).ToList();
+
         if (planned == null)
         {
             var legacy = TargetStepMatcher.FindMatchingTargetsForStep(step, _ctx.AllTargetsContext);
@@ -212,7 +221,9 @@ public sealed partial class ExecuteStepsPhase
         var baseScopeContext = BuildTargetScopeContext(tc, targetRoles);
         var stepEffectiveVars = EffectiveVariableBuilder.BuildEffectiveVariables(_ctx.Variables, tc, baseScopeContext);
 
-        var eligibility = StepEligibilityEvaluator.EvaluateStep(step, targetRoles, previousStepSucceeded: !_ctx.FailureEncountered, stepEffectiveVars);
+        // Explicit target IDs already encode the caller's role selection. The shared evaluator still checks the step condition.
+        var eligibilityRoles = _ctx.RequiredTargetsByStepOrder?.ContainsKey(step.StepOrder) == true ? null : targetRoles;
+        var eligibility = StepEligibilityEvaluator.EvaluateStep(step, eligibilityRoles, previousStepSucceeded: !_ctx.FailureEncountered, stepEffectiveVars);
 
         if (!eligibility.ShouldExecute)
         {
@@ -252,12 +263,12 @@ public sealed partial class ExecuteStepsPhase
     {
         return new VariableScopeContext
         {
-            EnvironmentId = _ctx.Deployment.EnvironmentId,
+            EnvironmentId = _ctx.ExecutionEnvironmentId,
             EnvironmentName = _ctx.Environment?.Name,
             MachineId = tc.Machine.Id,
             MachineName = tc.Machine.Name,
             Roles = targetRoles,
-            ChannelId = _ctx.Deployment.ChannelId,
+            ChannelId = _ctx.ExecutionChannelId,
             ChannelName = _ctx.Channel?.Name,
             ProcessId = _ctx.ProcessSnapshot?.OriginalProcessId,
         };
@@ -309,12 +320,12 @@ public sealed partial class ExecuteStepsPhase
     {
         return new VariableScopeContext
         {
-            EnvironmentId = _ctx.Deployment.EnvironmentId,
+            EnvironmentId = _ctx.ExecutionEnvironmentId,
             EnvironmentName = _ctx.Environment?.Name,
             MachineId = 0,
             MachineName = "Squid Server",
             Roles = null,
-            ChannelId = _ctx.Deployment.ChannelId,
+            ChannelId = _ctx.ExecutionChannelId,
             ChannelName = _ctx.Channel?.Name,
             ProcessId = _ctx.ProcessSnapshot?.OriginalProcessId,
         };
@@ -362,6 +373,7 @@ public sealed partial class ExecuteStepsPhase
 
         for (var attempt = 1; attempt <= retryPolicy.MaxAttempts; attempt++)
         {
+            var stopUnconfirmed = false;
             try
             {
                 var strategy = tc.Transport?.Strategy;
@@ -377,8 +389,14 @@ public sealed partial class ExecuteStepsPhase
                     new ScriptProgressReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptOutputChunk = lines }), sinkCt);
 
                 request.ShouldCancelRemoteScript = _ctx.ShouldCancelRemoteScript;
+                if (_ctx.RequireDispatchTicket || _ctx.Lease != null)
+                {
+                    request.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;
+                    request.RetainTicketOnTimeout = true;
+                }
 
                 var execResult = await strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
+                stopUnconfirmed = execResult.RemoteStopConfirmed == false && request.RetainTicketOnTimeout;
 
                 // P1-B.7: cross-reference output-variable values against the
                 // sensitive values that flowed INTO this script, so an agent that
@@ -390,7 +408,7 @@ public sealed partial class ExecuteStepsPhase
                 await lifecycle.EmitAsync(new ScriptOutputReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptResult = execResult }), ct).ConfigureAwait(false);
 
                 if (!execResult.Success)
-                    throw new DeploymentScriptException(execResult.BuildErrorSummary(), _ctx.Deployment.Id);
+                    throw new DeploymentScriptException(execResult.BuildErrorSummary(), _ctx.Deployment?.Id);
 
                 await lifecycle.EmitAsync(new ActionSucceededEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ActionName = actionName, ExitCode = execResult.ExitCode }), ct).ConfigureAwait(false);
 
@@ -425,7 +443,7 @@ public sealed partial class ExecuteStepsPhase
                 // action failure, so no retry, no guided-failure interruption for a task that is being cancelled.
                 throw;
             }
-            catch (Exception ex) when (attempt < retryPolicy.MaxAttempts && StepRetryPolicy.IsRetryable(ex, ct))
+            catch (Exception ex) when (!stopUnconfirmed && attempt < retryPolicy.MaxAttempts && StepRetryPolicy.IsRetryable(ex, ct))
             {
                 Log.Warning(ex, "[Deploy] Step {StepName} action {ActionName} failed attempt {Attempt}/{MaxAttempts}; retrying",
                     step.Name, actionName, attempt, retryPolicy.MaxAttempts);
@@ -437,6 +455,9 @@ public sealed partial class ExecuteStepsPhase
                 Log.Error(ex, "[Deploy] Action failed in step {StepName}", step.Name);
 
                 await lifecycle.EmitAsync(new ActionFailedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, Error = ex.Message }), ct).ConfigureAwait(false);
+
+                if (stopUnconfirmed && !step.IsRequired)
+                    throw new DeploymentSuspendedException(_ctx.ServerTaskId, "The agent could not confirm that the script stopped. The checkpoint is kept for recovery.");
 
                 if (step.IsRequired && _ctx.UseGuidedFailure)
                 {
@@ -882,8 +903,8 @@ public sealed partial class ExecuteStepsPhase
     private ActionEvaluationContext BuildActionEvaluationContext()
     {
         return new ActionEvaluationContext(
-            _ctx.Deployment.EnvironmentId,
-            _ctx.Deployment.ChannelId,
+            _ctx.ExecutionEnvironmentId,
+            _ctx.ExecutionChannelId ?? 0,
             _ctx.Deployment?.DeploymentRequestPayload?.SkipActionIds?.ToHashSet());
     }
 

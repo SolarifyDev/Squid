@@ -124,7 +124,12 @@ public class CapabilitiesService : ICapabilitiesService
 
     private List<string> BuildSupportedServices()
     {
-        var services = new List<string> { "IScriptService/v1", "ICapabilitiesService/v1" };
+        var services = new List<string>
+        {
+            "IScriptService/v1",
+            "ICapabilitiesService/v1",
+            ScriptServiceCapabilities.StopFenceEpochPrefix + ScriptExecution.V2.ScriptTombstoneStore.StopFenceEpoch
+        };
 
         if (_advertiseScriptServiceV2)
             services.Add(ScriptServiceCapabilities.V2);

@@ -51,6 +51,7 @@ public class ScriptPodServiceStatusRaceParityTests : IDisposable
 
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Returns((V1Pod pod, string ns) => pod);
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1PodList { Items = new List<V1Pod>() });
+        _ops.SetupTermination();
         _ops.Setup(o => o.ReadPodLog(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>())).Returns(() => new MemoryStream());
     }
 
@@ -118,12 +119,20 @@ public class ScriptPodServiceStatusRaceParityTests : IDisposable
         SetupContainer("Succeeded", 0);
         var completing = CompleteInBackground(service, holder, gate);
 
-        ArmOnce(service, () => FinishLaunch(gate, completing));
+        service.LaunchSettleTimeoutForTests = TimeSpan.FromMilliseconds(50);
+        service.BeforeCancelLockHookForTests = () =>
+        {
+            service.BeforeCancelLockHookForTests = null;
+            FinishLaunch(gate, completing);
+            var podName = service.ActiveScripts[waiter.ScriptTicket.TaskId].PodName;
+            _ops.Setup(o => o.ReadPodStatus(podName, It.IsAny<string>()))
+                .Returns((string name, string _) => _ops.ReadScriptPod(name, "Running"));
+        };
         var cancel = service.CancelScript(new CancelScriptCommandV2(waiter.ScriptTicket, 0));
         await completing;
 
-        service.LaunchStateReadHookForTests.ShouldBeNull("the interleaving hook must run inside CancelScript");
-        cancel.State.ShouldNotBe(ScriptStateV2.ResultLost);
+        service.BeforeCancelLockHookForTests.ShouldBeNull("the interleaving hook must run inside CancelScript");
+        cancel.StopConfirmed.ShouldBeTrue();
         service.IsRunningScript(waiter.ScriptTicket.TaskId).ShouldBeFalse("a Cancel that lands as the pod is tracked must cancel it, not be answered as if the ticket were gone");
     }
 

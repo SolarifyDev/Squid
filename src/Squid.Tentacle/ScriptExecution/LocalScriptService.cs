@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -38,14 +39,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// </summary>
     private readonly ScriptCancellationRegistry _cancellationRegistry = new();
     private readonly ScriptTombstoneStore _tombstones;
+    private readonly ScriptTombstoneStore _ticketLedger;
     private readonly TicketLockStripes _ticketLocks = new();
     // Tickets being started right now (V1 or V2 Start), from the claim under the ticket lock until the script is tracked or the launch failed.
     private readonly ConcurrentDictionary<string, byte> _startsInFlight = new();
     // Cancels that met a ticket being started: its starter carries them out once the script is tracked, so a Cancel is never lost.
-    private readonly ConcurrentDictionary<string, CancelOrigin> _cancelRequests = new();
-
-    // Which protocol's cancel the starter carries out: V1 releases the ticket, V2 keeps its Canceled result for the V2 Complete.
-    private enum CancelOrigin { V1, V2 }
+    private readonly ConcurrentDictionary<string, byte> _cancelRequests = new();
 
     /// <summary>Test-only — observe the per-ticket CTS registry's live entry count.
     /// Used to verify Cleanup is called on every exit path of LocalScriptService.</summary>
@@ -65,6 +64,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
     /// <summary>Test-only — runs in a start after its files are written, before its process is started.</summary>
     internal Action? AfterFilesWrittenHookForTests { get; set; }
+
+    /// <summary>Test-only — configures the executable used by the Windows job launcher.</summary>
+    internal Action<ProcessStartInfo>? ConfigureWindowsStartInfoForTests { get; set; }
 
     /// <summary>Test-only — runs in a Cancel that saw the ticket being started, before it records its cancel request.</summary>
     internal Action? BeforeCancelRequestRecordedHookForTests { get; set; }
@@ -143,11 +145,17 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     {
     }
 
-    internal LocalScriptService(IScriptStateStoreFactory stateStoreFactory, IAdmissionPolicySource? admissionPolicySource, ScriptTombstoneStore tombstones)
+    internal static LocalScriptService ForWorkspace(string workspacePath)
+        => string.IsNullOrWhiteSpace(workspacePath) ? new LocalScriptService()
+            : new LocalScriptService(new ScriptStateStoreFactory(), null, ScriptTombstoneStore.ForTempRoot(), ScriptTombstoneStore.ForWorkspace(workspacePath));
+
+    internal LocalScriptService(IScriptStateStoreFactory stateStoreFactory, IAdmissionPolicySource? admissionPolicySource, ScriptTombstoneStore tombstones,
+        ScriptTombstoneStore? ticketLedger = null)
     {
         _stateStoreFactory = stateStoreFactory ?? throw new ArgumentNullException(nameof(stateStoreFactory));
         _admissionPolicySource = admissionPolicySource;
         _tombstones = tombstones;
+        _ticketLedger = ticketLedger ?? tombstones;
     }
 
     public ScriptStatusResponse StartScript(StartScriptCommand command)
@@ -173,7 +181,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         var ticket = command.ScriptTicket;
 
-        return StartOnce(command, () => PeekKnownV1(ticket), () => InFlightStatusV1(ticket, 0), () => LaunchClaimed(command));
+        return StartOnce(command, () => PeekKnownV1(ticket), () => InFlightStatusV1(ticket, 0), () => Stopped(ticket, 0), () => LaunchClaimed(command));
     }
 
     /// <summary>
@@ -182,7 +190,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// V1 Cancel or Complete, which decide under the same lock, find it in flight or not, never in between. The launch itself (mutex wait, file
     /// writes, process start) runs outside the lock, see <see cref="LaunchClaimed"/>.
     /// </summary>
-    private T StartOnce<T>(StartScriptCommand command, Func<T?> peekKnown, Func<T> inFlight, Func<T> launchClaimed) where T : class
+    private T StartOnce<T>(StartScriptCommand command, Func<T?> peekKnown, Func<T> inFlight, Func<T> fenced, Func<T> launchClaimed) where T : class
     {
         var ticketId = command.ScriptTicket.TaskId;
 
@@ -192,11 +200,16 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         {
             // In flight first: a start ends its claim only after it tracked its script, so a ticket not in flight here is tracked or was never launched.
             if (_startsInFlight.ContainsKey(ticketId)) return inFlight();
+            if (_ticketLedger.IsStartFenced(ticketId)) return fenced();
 
             var known = peekKnown();
 
             if (known != null) return known;
+            if (_ticketLedger.HasLaunchIntent(ticketId)) return inFlight();
 
+            // A legacy V1 caller may reuse a completed ticket. Its previous
+            // process-group receipt cannot prove exit of a new launch.
+            _ticketLedger.ClearLocalProcessGroupExit(ticketId);
             _startsInFlight[ticketId] = 0;
         }
 
@@ -222,7 +235,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private ScriptStatusResponse LaunchClaimed(StartScriptCommand command)
     {
         RunningScript running;
-        CancelOrigin? handedCancel;
+        bool handedCancel;
 
         try
         {
@@ -233,7 +246,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             handedCancel = EndStartClaim(command.ScriptTicket.TaskId);
         }
 
-        if (handedCancel is { } origin) return CancelHandedToStarter(command.ScriptTicket, origin);
+        if (handedCancel) return CancelHandedToStarter(command.ScriptTicket);
 
         WaitForEarlyCompletion(running, command.DurationToWaitForScriptToFinish);
 
@@ -243,32 +256,25 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     // Claim first, request second: a Cancel records its request before it re-reads the claim, so either it still sees the ticket in flight and
     // this take finds the request, or it sees the claim gone and takes the request back itself. Whoever removes the request owns the cancel.
     // A failed launch takes (and drops) the request too: there is nothing to cancel.
-    private CancelOrigin? EndStartClaim(string ticketId)
+    private bool EndStartClaim(string ticketId)
     {
         _startsInFlight.TryRemove(ticketId, out _);
 
-        return _cancelRequests.TryRemove(ticketId, out var origin) ? origin : null;
+        return _cancelRequests.TryRemove(ticketId, out _);
     }
 
-    private ScriptStatusResponse CancelHandedToStarter(ScriptTicket ticket, CancelOrigin origin)
+    private ScriptStatusResponse CancelHandedToStarter(ScriptTicket ticket)
     {
         Log.Information("Cancel requested while ticket {TicketId} was starting, cancelling its script", ticket.TaskId);
 
-        if (origin == CancelOrigin.V2)
-        {
-            CancelOutsideStartV2(ticket, 0);
-            return CompletedResponse(ticket, ScriptExitCodes.Canceled);
-        }
-
-        // A later Cancel or Complete may have taken the script meanwhile: it is then theirs to finish.
-        return _scripts.TryRemove(ticket.TaskId, out var running) ? CancelRunning(ticket, 0, running) : CompletedResponse(ticket, ScriptExitCodes.Canceled);
+        return CancelLocal(ticket, 0);
     }
 
     /// <summary>
     /// A ticket being started has nothing this Cancel may take yet: record the request for the starter. True when the starter took the cancel
     /// over; false when no start is in flight (the caller cancels whatever is tracked itself).
     /// </summary>
-    private bool TryHandCancelToStarter(ScriptTicket ticket, CancelOrigin origin)
+    private bool TryHandCancelToStarter(ScriptTicket ticket)
     {
         var ticketId = ticket.TaskId;
 
@@ -279,7 +285,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         BeforeCancelRequestRecordedHookForTests?.Invoke();
 
-        _cancelRequests[ticketId] = origin;
+        _cancelRequests[ticketId] = 0;
 
         if (_startsInFlight.ContainsKey(ticketId)) return true;
 
@@ -313,6 +319,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     {
         var ticketId = command.ScriptTicket.TaskId;
         var workDir = ResolveWorkDir(ticketId);
+        var keepWorkspaceOnFailure = false;
 
         // P0-T.5 (2026-04-24 audit): ownership of isolationHandle stays with the local until RunningScript is constructed — every
         // step before that can throw, and a leaked handle would hold the mutex forever. Past the construction RunningScript owns
@@ -323,14 +330,41 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             AfterFilesWrittenHookForTests?.Invoke();
 
-            var process = StartProcess(workDir, command);
             var logWriter = new SequencedLogWriter(Path.Combine(workDir, "output.log"));
-            var running = new RunningScript(process, workDir, isolationHandle!, stateStore, logWriter, command, ResolveParentTraceId(command)) { OutputDrainTimeout = OutputDrainTimeout };
+            Process process;
+            UnixScriptProcessGroup? processGroup = null;
+            WindowsScriptJob? windowsJob = null;
+            try
+            {
+                _ticketLedger.RecordLaunchIntent(ticketId);
+                keepWorkspaceOnFailure = true;
+                var startInfo = BuildScriptStartInfo(workDir, command);
+                if (OperatingSystem.IsWindows() && IsServerTaskDispatch(command))
+                {
+                    ConfigureWindowsStartInfoForTests?.Invoke(startInfo);
+                    (process, windowsJob) = WindowsScriptJob.Start(startInfo);
+                }
+                else
+                    (process, processGroup) = UnixScriptProcessGroup.Start(startInfo);
+            }
+            catch
+            {
+                logWriter.Dispose();
+                throw;
+            }
+
+            var running = new RunningScript(process, workDir, isolationHandle!, stateStore, logWriter, command, ResolveParentTraceId(command))
+            {
+                ProcessGroup = processGroup,
+                WindowsJob = windowsJob,
+                RecordGroupExit = () => _ticketLedger.RecordLocalProcessGroupExit(ticketId),
+                OutputDrainTimeout = OutputDrainTimeout
+            };
 
             isolationHandle = null;
 
-            BeginReadOutput(process, running);
             _scripts[ticketId] = running;
+            BeginReadOutput(process, running);
 
             SaveRunningState(stateStore, ticketId, process);
 
@@ -342,12 +376,34 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             return running;
         }
-        catch
+        catch (Exception ex)
         {
+            if (ex is WindowsScriptJob.NotStartedException)
+            {
+                try
+                {
+                    // Fence retries before dropping the launch intent or releasing the in-flight claim.
+                    _ticketLedger.ConfirmStartFence(ticketId);
+                    keepWorkspaceOnFailure = false;
+                    _ticketLedger.ClearLaunchIntent(ticketId);
+                    _cancellationRegistry.Cleanup(command.ScriptTicket);
+                }
+                catch (Exception fenceError)
+                {
+                    Log.Warning(fenceError, "Could not finish recording failed launch for ticket {TicketId}", ticketId);
+                }
+            }
             isolationHandle?.Dispose();
+            if (!keepWorkspaceOnFailure) CleanupWorkDir(workDir);
             throw;
         }
     }
+
+    // Both server dispatchers send a GUID ticket and numeric ServerTask id.
+    // The upgrade wrapper has its own correlation id and lifecycle.
+    private static bool IsServerTaskDispatch(StartScriptCommand command)
+        => Guid.TryParseExact(command.ScriptTicket.TaskId, "N", out _)
+            && int.TryParse(command.TaskId, NumberStyles.None, CultureInfo.InvariantCulture, out var taskId) && taskId > 0;
 
     private IScriptStateStore PrepareWorkspace(string workDir, StartScriptCommand command, CancellationToken softCancelToken)
     {
@@ -510,7 +566,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     {
         // Exit is read ONCE, before draining. Reading it after the log file let a process that exited in between be
         // reported Complete with logs read while it was still running, i.e. without its final lines.
-        var exited = running.Process.HasExited;
+        var exited = drain ? HasExecutionExited(running) : running.ExitConfirmed;
 
         // Drain AsyncStreamReader callbacks on the FIRST poll that observes
         // HasExited=true. Without this, GetStatus can return state=Complete
@@ -528,7 +584,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         // at its source so single-poll callers also get the full output.
         //
         // Idempotent and bounded — see AwaitOutputDrained.
-        if (drain) AwaitOutputDrained(running);
+        if (drain && exited) PersistNaturalExit(running);
 
         // Without a drain (under a ticket lock), "exited" is only trustworthy once the output is complete; otherwise the final lines could be missing from a Complete.
         if (!drain && !running.OutputDrained) exited = false;
@@ -539,6 +595,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         var (logs, nextSequence) = ReadLogsAndCursor(running, afterSequence);
 
         StatusLogsReadHookForTests?.Invoke();
+
+        if (running.CancelRequested) return new ScriptStatusResponse(ticket, ProcessState.Running, 0, logs, nextSequence);
 
         var state = exited ? ProcessState.Complete : ProcessState.Running;
         var exitCode = exited ? running.Process.ExitCode : 0;
@@ -582,8 +640,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         try
         {
-            running.Process.CancelOutputRead();
-            running.Process.CancelErrorRead();
+            if (running.WindowsJob is { } job)
+                job.StopReadingOutput();
+            else
+            {
+                running.Process.CancelOutputRead();
+                running.Process.CancelErrorRead();
+            }
         }
         catch (InvalidOperationException)
         {
@@ -604,6 +667,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             return BuildStatus(request.Ticket, running, request.LastLogSequence - 1);
 
         if (startInFlight) return InFlightStatusV1(request.Ticket, request.LastLogSequence);
+        if (_ticketLedger.IsStartFenced(request.Ticket.TaskId)) return Stopped(request.Ticket, request.LastLogSequence);
 
         var workDir = ResolveWorkDir(request.Ticket.TaskId);
 
@@ -631,6 +695,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         // mid-restart poll) advanced the cursor past entries the first read
         // didn't see, so the next poll skipped them. See ReadLogsAndCursor.
         var (logs, derivedNextSeq) = ReadLogsAndCursor(Path.Combine(workDir, "output.log"), lastSeq - 1);
+
+        if (NeedsLocalExitProof(ticket))
+        {
+            response = new ScriptStatusResponse(ticket, ProcessState.Running, 0, logs, derivedNextSeq);
+            return true;
+        }
 
         // Orphan-state detection (1.6.x fix): if the state file says
         // Progress=Running but the recorded process is gone or has been
@@ -765,36 +835,35 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         if (command.Ticket == null)
             throw new ArgumentException("CompleteScriptCommand.Ticket is required", nameof(command));
 
-        var running = TakeForCompleteV1(command, out var notRunning);
-
-        return running == null ? notRunning! : CompleteRunning(command.Ticket, command.LastLogSequence, running);
-    }
-
-    /// <summary>
-    /// Under the ticket lock, serialized with Start's claim: the tracked script is taken; a ticket whose start is in flight keeps its Starting
-    /// state and soft-cancel token (the starter still needs both) and gets the unchanged V1 answer for nothing to release; any other ticket is
-    /// released from disk.
-    /// </summary>
-    private RunningScript? TakeForCompleteV1(CompleteScriptCommand command, out ScriptStatusResponse? notRunning)
-    {
-        notRunning = null;
-
+        if (_scripts.TryGetValue(command.Ticket.TaskId, out var live)) AwaitExitAndOutputV2(live);
         lock (_ticketLocks.For(command.Ticket.TaskId))
         {
             var startInFlight = _startsInFlight.ContainsKey(command.Ticket.TaskId);
 
-            if (_scripts.TryRemove(command.Ticket.TaskId, out var running)) return running;
+            if (_scripts.TryGetValue(command.Ticket.TaskId, out var running))
+            {
+                if (!CanCompleteTrackedScript(running))
+                    return PendingStop(command.Ticket, command.LastLogSequence);
 
-            notRunning = startInFlight ? CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult) : ReleaseNotRunningV1(command);
+                RecordLocalProcessGroupExit(running);
+                _scripts.TryRemove(command.Ticket.TaskId, out _);
+                return CompleteRunning(command.Ticket, command.LastLogSequence, running);
+            }
 
-            return null;
+            return startInFlight ? CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult) : ReleaseNotRunningV1(command);
         }
     }
 
     private ScriptStatusResponse ReleaseNotRunningV1(CompleteScriptCommand command)
     {
+        if (_ticketLedger.IsStartFenced(command.Ticket.TaskId)) return Stopped(command.Ticket, command.LastLogSequence);
+
         var workDir = ResolveWorkDir(command.Ticket.TaskId);
         var recovered = RecoverPersistedCompletion(command, workDir);
+        if (NeedsLocalExitProof(command.Ticket) || (recovered != null && IsPosix && !_ticketLedger.HasLocalProcessGroupExit(command.Ticket.TaskId)))
+            return PendingStop(command.Ticket, command.LastLogSequence);
+        if (recovered != null) _ticketLedger.ClearLaunchIntent(command.Ticket.TaskId, preserveLocalExitProof: true);
+        else if (_ticketLedger.HasLaunchIntent(command.Ticket.TaskId)) return PendingStop(command.Ticket, command.LastLogSequence);
         DeletePersistedStateIfAny(workDir);
         //  audit follow-up (#1): CompleteScript early-return
         // path was missing _cancellationRegistry.Cleanup. The leak
@@ -810,18 +879,11 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         return recovered ?? CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult);
     }
 
-    private ScriptStatusResponse CompleteRunning(ScriptTicket ticket, long lastLogSequence, RunningScript running, int? forcedExitCode = null, Func<int, bool>? onFinalExitCode = null, TimeSpan? exitWait = null)
+    private ScriptStatusResponse CompleteRunning(ScriptTicket ticket, long lastLogSequence, RunningScript running, Func<int, bool>? onFinalExitCode = null)
     {
-        if (!running.Process.HasExited)
-            running.Process.WaitForExit(exitWait ?? TimeSpan.FromSeconds(30));
-
-        // ALWAYS drain the output readers before reading logs, even if the process exited before this call: the
-        // timed WaitForExit above does not wait for them, and a late callback would hit a disposed LogWriter.
-        // Bounded — see AwaitOutputDrained.
-        AwaitOutputDrained(running);
-
+        // The caller verified exit and drained output before claiming the ticket.
         var logs = ReadLogs(running, lastLogSequence - 1);
-        var exitCode = forcedExitCode ?? (running.Process.HasExited ? running.Process.ExitCode : ScriptExitCodes.Timeout);
+        var exitCode = running.Process.ExitCode;
 
         FinalizeState(running, exitCode);
 
@@ -839,10 +901,15 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         running.IsolationHandle?.Dispose();
 
         if (releaseWorkspace)
+        {
+            _ticketLedger.ClearLaunchIntent(ticket.TaskId, preserveLocalExitProof: true);
             CleanupWorkDir(running.WorkDir);
+        }
         else
+        {
             StateOnlyWorkspace.Scrub(running.WorkDir);
-
+        }
+        running.WindowsJob?.Dispose();
         running.Process.Dispose();
 
         // : release the per-ticket soft-cancel CTS now the
@@ -892,92 +959,142 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
     public ScriptStatusResponse CancelScript(CancelScriptCommand command)
     {
-        //  audit follow-up (#2): null-ticket NRE defence. Pre-fix
-        // a malformed RPC with null Ticket caused NullReferenceException
-        // inside the registry's TaskId access. Match StartScript's pattern.
         if (command.Ticket == null)
             throw new ArgumentException("CancelScriptCommand.Ticket is required", nameof(command));
 
-        //  (audit ARCH.9 F2.x soft-cancel): flip the registry's
-        // CTS BEFORE attempting to remove from _scripts. This signals any
-        // in-flight async work (mutex acquire, file save) that's NOT yet
-        // tracked in _scripts — a CancelScript that races a slow StartScript
-        // can short-circuit it via the soft-cancel token. The early-cancel
-        // sentinel pattern (see ScriptCancellationRegistry.Cancel) handles
-        // the out-of-order case where Cancel arrives BEFORE the matching
-        // GetOrCreate.
-        _cancellationRegistry.Cancel(command.Ticket);
-
-        var running = ClaimForCancelV1(command.Ticket);
-
-        return running == null ? CompletedResponse(command.Ticket, ScriptExitCodes.Canceled) : CancelRunning(command.Ticket, command.LastLogSequence, running);
+        return CancelLocal(command.Ticket, command.LastLogSequence);
     }
 
-    /// <summary>
-    /// Under the ticket lock, serialized with Start's claim: a start in flight takes the cancel over (null), a tracked script is taken, and only a
-    /// ticket that is neither has its persisted state and soft-cancel token released (null) — never the state a start in flight is about to use.
-    /// </summary>
-    private RunningScript? ClaimForCancelV1(ScriptTicket ticket)
+    private ScriptStatusResponse CancelLocal(ScriptTicket ticket, long lastLogSequence, bool reportNaturalExit = false)
     {
+        if (TryHandCancelToStarter(ticket)) return PendingStop(ticket, lastLogSequence);
+
+        RunningScript running;
+        int? naturalExitCode;
         lock (_ticketLocks.For(ticket.TaskId))
         {
-            if (TryHandCancelToStarter(ticket, CancelOrigin.V1)) return null;
+            // A Start may have claimed the ticket immediately after the handoff check.
+            if (_startsInFlight.ContainsKey(ticket.TaskId))
+            {
+                _cancellationRegistry.Cancel(ticket);
+                _cancelRequests[ticket.TaskId] = 0;
+                if (_startsInFlight.ContainsKey(ticket.TaskId)) return PendingStop(ticket, lastLogSequence);
+                _cancelRequests.TryRemove(ticket.TaskId, out _);
+            }
 
-            if (_scripts.TryRemove(ticket.TaskId, out var running)) return running;
+            if (_ticketLedger.IsStartFenced(ticket.TaskId))
+            {
+                var knownStop = _ticketLedger.HasKnownTicketStop(ticket.TaskId);
+                var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticket.TaskId);
+                if (knownStop || fenceEpoch != null) return Stopped(ticket, lastLogSequence, knownStop, fenceEpoch);
 
-            DeletePersistedStateIfAny(ResolveWorkDir(ticket.TaskId));
-            _cancellationRegistry.Cleanup(ticket);
+                if (!_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId))
+                    return PendingStop(ticket, lastLogSequence);
+            }
 
-            return null;
+            if (!_scripts.TryGetValue(ticket.TaskId, out var tracked))
+            {
+                // A previous agent process may have started it. Its recorded
+                // exit code only describes the main process.
+                var store = _stateStoreFactory.Create(ResolveWorkDir(ticket.TaskId));
+                var known = _ticketLedger.HasLocalProcessGroupExit(ticket.TaskId);
+                if (!known && (store.Exists() || _ticketLedger.HasLaunchIntent(ticket.TaskId) || _tombstones.TryRead(ticket.TaskId) != null))
+                    return PendingStop(ticket, lastLogSequence);
+
+                if (known) _ticketLedger.FenceStart(ticket.TaskId, knownTicket: true);
+                else _ticketLedger.ConfirmStartFence(ticket.TaskId);
+                _ticketLedger.ClearLaunchIntent(ticket.TaskId);
+                _cancellationRegistry.Cleanup(ticket);
+                return Stopped(ticket, lastLogSequence, known, known ? null : ScriptTombstoneStore.StopFenceEpoch);
+            }
+
+            running = tracked;
+            if (running.CancelInProgress) return PendingStop(ticket, lastLogSequence);
+            naturalExitCode = reportNaturalExit && !running.CancelRequested && HasExecutionExited(running)
+                ? running.Process.ExitCode : null;
+            running.CancelInProgress = true;
+            MarkCancelRequested(running);
+        }
+
+        try
+        {
+            _cancellationRegistry.Cancel(ticket);
+            AfterCancelFlaggedHookForTests?.Invoke();
+            if (!StopProcess(ticket, running)) return PendingStop(ticket, lastLogSequence);
+
+            lock (_ticketLocks.For(ticket.TaskId))
+            {
+                var verifiedStop = running.TracksProcessTree;
+                _ticketLedger.FenceStart(ticket.TaskId, knownTicket: verifiedStop);
+                _ticketLedger.ClearLaunchIntent(ticket.TaskId);
+                var (logs, next) = ReadLogsAndCursor(running, lastLogSequence - 1);
+                var exitCode = naturalExitCode ?? ScriptExitCodes.Canceled;
+                FinalizeState(running, exitCode);
+                _scripts.TryRemove(ticket.TaskId, out _);
+                running.LogWriter?.Dispose();
+                running.IsolationHandle?.Dispose();
+                CleanupWorkDir(running.WorkDir);
+                running.WindowsJob?.Dispose();
+                running.Process.Dispose();
+                _cancellationRegistry.Cleanup(ticket);
+                return new ScriptStatusResponse(ticket, ProcessState.Complete, exitCode, logs, next)
+                {
+                    StopConfirmed = true,
+                    KnownTicketStopConfirmed = verifiedStop
+                };
+            }
+        }
+        finally
+        {
+            lock (_ticketLocks.For(ticket.TaskId)) running.CancelInProgress = false;
         }
     }
 
-    private ScriptStatusResponse CancelRunning(ScriptTicket ticket, long lastLogSequence, RunningScript running)
+    internal Action<Process>? StopProcessForTests { get; set; }
+
+    private bool StopProcess(ScriptTicket ticket, RunningScript running, bool drainOutput = true)
     {
-        // Cancel wins over a racing natural exit: the server asked for it and is told Canceled, so
-        // the recorded result must say Canceled too. Flag BEFORE Kill so the exit callback (which
-        // would otherwise record the kill signal's exit code) stands down.
-        MarkCancelRequested(running);
-
         try
         {
-            if (!running.Process.HasExited)
+            if (StopProcessForTests is { } stop)
+                stop(running.Process);
+            else if (running.WindowsJob is { } job)
+            {
+                if (!job.StopAndVerify(TimeSpan.FromSeconds(5))) return false;
+            }
+            else if (running.ProcessGroup is { } group && !HasExecutionExited(running))
+                group.Kill();
+            else if (!running.Process.HasExited)
                 running.Process.Kill(entireProcessTree: true);
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Failed to kill process for ticket {TicketId}", ticket.TaskId);
-        }
 
-        // Drain the output readers (same rationale as CompleteScript). Kill is best-effort, so first give the
-        // process a brief moment to go away.
-        try
-        {
-            if (!running.Process.HasExited)
-                running.Process.WaitForExit(TimeSpan.FromSeconds(5));
-
+            if (!running.Process.HasExited && !running.Process.WaitForExit(TimeSpan.FromSeconds(5))) return false;
+            var wait = Stopwatch.StartNew();
+            while (!HasExecutionExited(running))
+            {
+                if (wait.Elapsed >= TimeSpan.FromSeconds(5)) return false;
+                Thread.Sleep(50);
+            }
+            if (!drainOutput) return true;
             AwaitOutputDrained(running);
+            return running.TracksProcessTree || running.OutputEof.Task.IsCompletedSuccessfully;
         }
         catch (Exception ex)
         {
-            Log.Debug(ex, "Failed to wait for process exit on cancel for ticket {TicketId}", ticket.TaskId);
+            Log.Warning(ex, "Could not confirm process exit for ticket {TicketId}", ticket.TaskId);
+            return false;
         }
-
-        var logs = ReadLogs(running, lastLogSequence - 1);
-
-        FinalizeState(running, ScriptExitCodes.Canceled);
-
-        running.LogWriter?.Dispose();
-        running.IsolationHandle?.Dispose();
-        CleanupWorkDir(running.WorkDir);
-        running.Process.Dispose();
-
-        // : dispose the per-ticket CTS now the script has been
-        // cancelled. Idempotent — safe even if Cancel was a no-op above.
-        _cancellationRegistry.Cleanup(ticket);
-
-        return new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, logs, running.LogSequence);
     }
+
+    private static ScriptStatusResponse PendingStop(ScriptTicket ticket, long next)
+        => new(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), next);
+
+    private static ScriptStatusResponse Stopped(ScriptTicket ticket, long next, bool knownTicket = false, string? fenceEpoch = null)
+        => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), next)
+        {
+            StopConfirmed = true,
+            KnownTicketStopConfirmed = knownTicket,
+            StartFenceEpoch = fenceEpoch
+        };
 
     private static void PersistCompleteState(RunningScript running, int exitCode)
     {
@@ -1095,12 +1212,33 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             {
                 if (!HoldsDrain(running)) continue;
 
+                lock (_ticketLocks.For(ticketId))
+                {
+                    if (!_scripts.TryGetValue(ticketId, out var current) || current != running
+                        || running.CancelInProgress || running.ExitConfirmed)
+                        continue;
+
+                    running.CancelInProgress = true;
+                    // A signal exit code is not an action result after shutdown.
+                    MarkCancelRequested(running);
+                }
+
                 Log.Warning("Drain timeout — killing script {TicketId}", ticketId);
 
-                // The kill signal's exit code is not a result: suppress natural-exit persistence so the
-                // state stays Running and a restarted agent reports UnknownResult (resumable), as before.
-                MarkCancelRequested(running);
-                running.Process.Kill(entireProcessTree: true);
+                try
+                {
+                    if (running.TracksProcessTree)
+                    {
+                        if (StopProcess(new ScriptTicket(ticketId), running, drainOutput: false))
+                            RecordLocalProcessGroupExit(running);
+                    }
+                    else
+                        running.Process.Kill(entireProcessTree: true);
+                }
+                finally
+                {
+                    lock (_ticketLocks.For(ticketId)) running.CancelInProgress = false;
+                }
             }
             catch (Exception ex)
             {
@@ -1109,7 +1247,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         }
     }
 
-    private static bool HoldsDrain(RunningScript running) => IsProcessRunning(running) && !IsDrainExempt(running);
+    private static bool HoldsDrain(RunningScript running) => !HasExecutionExited(running) && !IsDrainExempt(running);
 
     private static bool IsDrainExempt(RunningScript running) => File.Exists(Path.Combine(running.WorkDir, DrainExemptMarkerFileName));
 
@@ -1435,7 +1573,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// </summary>
     internal const string CalamariSensitivePasswordEnvVar = "SQUID_CALAMARI_SENSITIVE_PASSWORD";
 
-    private static Process StartProcess(string workDir, StartScriptCommand command)
+    private static ProcessStartInfo BuildScriptStartInfo(string workDir, StartScriptCommand command)
     {
         var variablesPath = Path.Combine(workDir, "variables.json");
         var sensitiveVariablesPath = Path.Combine(workDir, "sensitiveVariables.json");
@@ -1481,19 +1619,20 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 .FirstOrDefault(f => string.Equals(Path.GetFileName(f.Name), "sensitiveVariables.json", StringComparison.Ordinal))
                 ?.EncryptionPassword;
 
-            return StartCalamariProcess(workDir, variablesPath, sensitiveVariablesPath, sensitivePassword, command.ScriptSyntax, command.Arguments);
+            return BuildCalamariProcessStartInfo(workDir, variablesPath, sensitiveVariablesPath, sensitivePassword,
+                File.Exists(sensitiveVariablesPath), command.ScriptSyntax, command.Arguments);
         }
 
         return command.ScriptSyntax switch
         {
-            ScriptType.PowerShell => StartViaLauncher(workDir, ScriptType.PowerShell, command.Arguments),
-            ScriptType.Python => StartPythonProcess(workDir, command.Arguments),
-            ScriptType.CSharp => StartCSharpProcess(workDir, command.Arguments),
-            ScriptType.FSharp => StartFSharpProcess(workDir, command.Arguments),
+            ScriptType.PowerShell => ProcessLauncherFactory.Resolve(ScriptType.PowerShell).BuildStartInfo(workDir, command.Arguments),
+            ScriptType.Python => BuildPythonStartInfo(workDir, command.Arguments),
+            ScriptType.CSharp => BuildCSharpStartInfo(workDir, command.Arguments),
+            ScriptType.FSharp => BuildFSharpStartInfo(workDir, command.Arguments),
             // Default arm matches Bash AND any future ScriptType not in the
             // explicit list — preserves behaviour where unknown
             // syntaxes silently fell through to bash. Kept verbatim for Rule 1.
-            _ => StartViaLauncher(workDir, ScriptType.Bash, command.Arguments)
+            _ => ProcessLauncherFactory.Resolve(ScriptType.Bash).BuildStartInfo(workDir, command.Arguments)
         };
     }
 
@@ -1561,42 +1700,6 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         var raw = Environment.GetEnvironmentVariable(CalamariPowerShellEnvVar);
         if (string.IsNullOrWhiteSpace(raw)) return false;
         return raw.Trim().ToLowerInvariant() is "1" or "true" or "yes" or "on";
-    }
-
-    /// <summary>
-    /// dispatches to the platform-resolved
-    /// <see cref="IProcessLauncher"/>.  this method's body
-    /// was duplicated across <c>StartBashProcess</c> + <c>StartPwshProcess</c>
-    /// (both bit-for-bit identical PSI shapes minus FileName + ArgumentList).
-    /// Now the per-syntax PSI shape lives in
-    /// <see cref="Platform.IProcessLauncher.BuildStartInfo"/>; this method
-    /// owns only the lifecycle (Start, EnableRaisingEvents) which is the same
-    /// across all syntaxes.
-    /// </summary>
-    private static Process StartViaLauncher(string workDir, ScriptType syntax, string[] arguments)
-    {
-        var psi = ProcessLauncherFactory.Resolve(syntax).BuildStartInfo(workDir, arguments);
-
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
-    }
-
-    private static Process StartCalamariProcess(
-        string workDir, string variablesPath, string sensitiveVariablesPath, string? sensitivePassword, ScriptType syntax, string[] arguments)
-    {
-        var psi = BuildCalamariProcessStartInfo(
-            workDir,
-            variablesPath,
-            sensitiveVariablesPath,
-            sensitivePassword,
-            sensitiveCiphertextExists: File.Exists(sensitiveVariablesPath),
-            syntax,
-            arguments);
-
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
     }
 
     /// <summary>
@@ -1678,7 +1781,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// that case the process exits 127 with a clear "command not found"
     /// message routed through the standard exit-code translator.
     /// </summary>
-    private static Process StartPythonProcess(string workDir, string[] arguments)
+    private static ProcessStartInfo BuildPythonStartInfo(string workDir, string[] arguments)
     {
         var psi = new ProcessStartInfo
         {
@@ -1704,9 +1807,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         // the line-buffered pipe for tens of seconds.
         psi.Environment["PYTHONUNBUFFERED"] = "1";
 
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
+        return psi;
     }
 
     /// <summary>
@@ -1714,7 +1815,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// tool. The Tentacle image bundles it via <c>dotnet tool install -g
     /// dotnet-script</c>; check the <c>Dockerfile.Tentacle.Linux</c>.
     /// </summary>
-    private static Process StartCSharpProcess(string workDir, string[] arguments)
+    private static ProcessStartInfo BuildCSharpStartInfo(string workDir, string[] arguments)
     {
         var psi = new ProcessStartInfo
         {
@@ -1734,9 +1835,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             foreach (var arg in arguments)
                 psi.ArgumentList.Add(arg);
 
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
+        return psi;
     }
 
     /// <summary>
@@ -1745,7 +1844,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// on the agent — verified at agent build time via the SDK image base
     /// in <c>Dockerfile.Tentacle.Linux</c>.
     /// </summary>
-    private static Process StartFSharpProcess(string workDir, string[] arguments)
+    private static ProcessStartInfo BuildFSharpStartInfo(string workDir, string[] arguments)
     {
         var psi = new ProcessStartInfo
         {
@@ -1766,9 +1865,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             foreach (var arg in arguments)
                 psi.ArgumentList.Add(arg);
 
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.Start();
-        return process;
+        return psi;
     }
 
     internal static string ShellEscape(string arg)
@@ -1780,21 +1877,31 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
     private static void BeginReadOutput(Process process, RunningScript running)
     {
-        process.OutputDataReceived += (_, e) =>
+        void OnOutput(string? line, bool isError)
         {
-            if (e.Data == null) running.NoteStreamEof();
-            if (e.Data == null || running.LogWriter == null) return;
-            var parsed = PodLogLineParser.Parse(e.Data);
-            running.LogWriter.Append(parsed.Source, parsed.Text);
-        };
+            if (line == null)
+            {
+                running.NoteStreamEof();
+                return;
+            }
 
-        process.ErrorDataReceived += (_, e) =>
+            if (isError)
+                running.LogWriter?.Append(ProcessOutputSource.StdErr, line);
+            else
+            {
+                var parsed = PodLogLineParser.Parse(line);
+                running.LogWriter?.Append(parsed.Source, parsed.Text);
+            }
+        }
+
+        if (running.WindowsJob is { } job)
         {
-            if (e.Data == null) running.NoteStreamEof();
-            if (e.Data == null || running.LogWriter == null) return;
-            running.LogWriter.Append(ProcessOutputSource.StdErr, e.Data);
-        };
+            job.BeginReadOutput(OnOutput, ex => Log.Warning(ex, "Could not read script output for {WorkDir}", running.WorkDir));
+            return;
+        }
 
+        process.OutputDataReceived += (_, e) => OnOutput(e.Data, isError: false);
+        process.ErrorDataReceived += (_, e) => OnOutput(e.Data, isError: true);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
     }
@@ -1825,6 +1932,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     {
         running.NoteExitObserved();
 
+        if (running.WindowsJob != null)
+        {
+            if (Interlocked.Exchange(ref running.WindowsExitObserverStarted, 1) == 0)
+                _ = Task.Run(() => ObserveWindowsJobExitAsync(running));
+            return;
+        }
+
         if (running.OutputEof.Task.IsCompleted)
         {
             PersistNaturalExit(running);
@@ -1835,8 +1949,28 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             .ContinueWith(_ => PersistNaturalExit(running), TaskScheduler.Default);
     }
 
+    private static async Task ObserveWindowsJobExitAsync(RunningScript running)
+    {
+        // The root can exit while job members are still running, even after the output drain deadline.
+        while (true)
+        {
+            lock (running.TerminalGate)
+                if (running.Finalized || running.CancelRequested || running.NaturalExitPersisted) return;
+
+            if (HasExecutionExited(running))
+            {
+                PersistNaturalExit(running);
+                return;
+            }
+
+            await Task.Delay(250).ConfigureAwait(false);
+        }
+    }
+
     private static void PersistNaturalExit(RunningScript running)
     {
+        if (!HasExecutionExited(running)) return;
+
         try
         {
             // The persisted Complete state must never be visible before the final log lines are on disk
@@ -1849,15 +1983,23 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             return;
         }
 
-        ReleaseIsolationAfterExit(running);
-
         lock (running.TerminalGate)
         {
             // Exit can be delivered twice (the Exited event and the post-subscribe HasExited check): persist once, or a second
             // delivery re-creates a state the server has already consumed through another instance.
             if (running.Finalized || running.CancelRequested || running.NaturalExitPersisted) return;
 
+            try
+            {
+                RecordLocalProcessGroupExit(running);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not persist process group exit for {WorkDir}", running.WorkDir);
+                return;
+            }
             PersistCompleteState(running, running.Process.ExitCode);
+            ReleaseIsolationAfterExit(running);
 
             running.NaturalExitPersisted = true;
         }
@@ -1879,6 +2021,39 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         lock (running.TerminalGate)
             running.CancelRequested = true;
     }
+
+    private static bool HasExecutionExited(RunningScript running)
+    {
+        if (running.ExitConfirmed) return true;
+
+        try
+        {
+            if (!running.Process.HasExited || running.ProcessGroup?.HasExited() == false
+                || running.WindowsJob?.HasExited() == false) return false;
+            running.ExitConfirmed = true;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Could not verify process-group exit for {WorkDir}", running.WorkDir);
+            return false;
+        }
+    }
+
+    private static bool CanCompleteTrackedScript(RunningScript running)
+        => !running.CancelRequested && running.OutputDrained && running.ExitConfirmed;
+
+    private static void RecordLocalProcessGroupExit(RunningScript running)
+    {
+        // Called only after HasExecutionExited has verified this process group or job.
+        if (running.TracksProcessTree)
+            running.RecordGroupExit?.Invoke();
+    }
+
+    private static bool IsPosix => OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
+
+    private bool NeedsLocalExitProof(ScriptTicket ticket)
+        => IsPosix && _ticketLedger.HasLaunchIntent(ticket.TaskId) && !_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId);
 
     private static void FinalizeState(RunningScript running, int exitCode)
     {
@@ -2010,6 +2185,10 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private sealed class RunningScript
     {
         public Process Process { get; }
+        public UnixScriptProcessGroup? ProcessGroup { get; init; }
+        public WindowsScriptJob? WindowsJob { get; init; }
+        public bool TracksProcessTree => ProcessGroup != null || WindowsJob != null;
+        public Action? RecordGroupExit { get; init; }
         public string WorkDir { get; }
         public string LogFilePath { get; }
         public IDisposable IsolationHandle { get; }
@@ -2030,7 +2209,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         /// <summary>Set once the drain finished (EOF reached or output capture stopped).</summary>
         public volatile bool OutputDrained;
+        public volatile bool ExitConfirmed;
 
+        public int WindowsExitObserverStarted;
         private int _openStreams = 2;
         private long _exitObservedAt;
 
@@ -2058,22 +2239,14 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         public readonly object TerminalGate = new();
 
         /// <summary>Set (under <see cref="TerminalGate"/>) when CancelScript starts; suppresses the natural-exit write.</summary>
-        public bool CancelRequested;
+        public volatile bool CancelRequested;
+
+        // Acquired under the ticket lock. A failed kill leaves the process tracked so a later cancel can retry.
+        public bool CancelInProgress;
 
         /// <summary>Set (under <see cref="TerminalGate"/>) once CompleteScript/CancelScript recorded the final result.</summary>
         public bool Finalized;
         public bool NaturalExitPersisted;
-
-        /// <summary>Set by V2 CancelScript so later status/complete calls report Canceled instead of the kill signal's exit code.</summary>
-        public volatile bool V2Canceled;
-
-        /// <summary>Set (before the kill) when a V2 cancel is being carried out; the outcome is recorded once the cancel finishes.</summary>
-        public volatile bool V2CancelIssued;
-
-        public int? V2CancelExitCode => V2Canceled ? ScriptExitCodes.Canceled : null;
-
-        /// <summary>A cancel was issued or recorded, so a racing Complete must report Canceled rather than the kill signal's exit code.</summary>
-        public bool V2CancelWins => V2CancelIssued || V2Canceled;
 
         public long LogSequence => LogWriter?.NextSequence ?? 0;
 

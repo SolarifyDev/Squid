@@ -236,6 +236,15 @@ public class ScriptStatusResponse
     public ProcessState State { get; }
 
     public int ExitCode { get; }
+
+    /// <summary>The agent verified the script is stopped and fenced future starts of this ticket.</summary>
+    public bool StopConfirmed { get; set; }
+
+    /// <summary>The stop was confirmed for a ticket this agent had accepted before cancellation.</summary>
+    public bool KnownTicketStopConfirmed { get; set; }
+
+    /// <summary>Cancel durably fenced a ticket for which this agent found no launch. Valid only at the dispatch endpoint.</summary>
+    public string StartFenceEpoch { get; set; }
 }
 
 [DebuggerDisplay("{Occurred} | {Source} | {Text}")]

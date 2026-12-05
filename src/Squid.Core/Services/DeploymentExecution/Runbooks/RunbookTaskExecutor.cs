@@ -5,26 +5,22 @@ using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.DeploymentExecution.Pipeline;
 using Squid.Core.Services.Jobs;
+using Squid.Core.Services.DeploymentExecution.Handlers;
+using Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 using Squid.Core.Services.DeploymentExecution.Script;
-using Squid.Core.Services.DeploymentExecution.Transport;
-using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Machines;
-using Squid.Message.Constants;
-using Squid.Message.Enums;
-using Squid.Message.Enums.Deployments;
-using Squid.Message.Models.Deployments.Execution;
+using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Snapshots;
 
 namespace Squid.Core.Services.DeploymentExecution.Runbooks;
 
 /// <summary>
-/// Executes the deliberately narrow first Runbook path. This worker never creates
-/// a Release or Deployment and never enters the deployment pipeline.
+/// Owns Runbook task delivery and completion. Published actions execute through the shared process phases.
 /// </summary>
 public sealed class RunbookTaskExecutor(
     IRunbookRunDataProvider runbookRunDataProvider,
@@ -32,8 +28,10 @@ public sealed class RunbookTaskExecutor(
     IProjectDataProvider projects,
     IEnvironmentDataProvider environments,
     IMachineDataProvider machineDataProvider,
-    ITransportRegistry transportRegistry,
-    IEndpointContextBuilder endpointContextBuilder,
+    PrepareTargetsPhase prepareTargets,
+    ExecuteStepsPhase executeSteps,
+    IDeploymentLifecycle lifecycle,
+    IDeploymentLogWriter logWriter,
     IServerTaskService serverTaskService,
     IRunbookDataProvider runbooks,
     IServerTaskDataProvider tasks,
@@ -99,89 +97,25 @@ public sealed class RunbookTaskExecutor(
     private async Task ExecuteClaimedAsync(RunbookRun run, string owner, IServerTaskLease lease, CancellationToken cancellationToken)
     {
         var serverTaskId = run.ServerTaskId;
+        var lifecycleStarted = false;
         try
         {
-            var runbook = await runbooks.GetRunbookByIdAndProjectAsync(run.RunbookId, run.ProjectId, cancellationToken).ConfigureAwait(false);
-            if (runbook == null || runbook.SpaceId != run.SpaceId || !runbook.AllowsEnvironment(run.EnvironmentId))
-                throw new InvalidOperationException("This environment is no longer allowed by the Runbook settings.");
+            var context = await LoadExecutionContextAsync(run, owner, cancellationToken).ConfigureAwait(false);
+            lifecycle.Initialize(context);
+            lifecycleStarted = true;
+            await lifecycle.EmitAsync(new DeploymentStartingEvent(new DeploymentEventContext()), cancellationToken).ConfigureAwait(false);
 
-            var project = await projects.GetProjectByIdAsync(run.ProjectId, cancellationToken).ConfigureAwait(false);
-            var environment = await environments.GetEnvironmentByIdAsync(run.EnvironmentId, cancellationToken).ConfigureAwait(false);
-            if (project?.SpaceId != run.SpaceId || environment?.SpaceId != run.SpaceId)
-                throw new InvalidOperationException("The Runbook project or environment no longer exists in this space.");
+            await prepareTargets.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
+            await executeSteps.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
 
-            var published = await publicationDataProvider
-                .GetPublishedDataAsync(run.RunbookId, run.SnapshotId, cancellationToken)
-                .ConfigureAwait(false);
-
-            if (published?.Process == null)
-                throw new InvalidOperationException("The pinned Runbook snapshot is unavailable.");
-
-            RunbookPublicationValidator.EnsureSupported(published.Process);
-
-            var machines = await machineDataProvider
-                .GetMachinesInSpaceInListOrderAsync(run.SpaceId, cancellationToken)
-                .ConfigureAwait(false);
-
-            var actions = published.Process.StepSnapshots
-                .Where(step => !step.IsDisabled)
-                .OrderBy(step => step.StepOrder)
-                .SelectMany(step => step.ActionSnapshots
-                    .Where(action => !action.IsDisabled)
-                    .OrderBy(action => action.ActionOrder)
-                    .Select(action => (Step: step, Action: action)))
-                .ToList();
-
-            if (actions.Count == 0)
-                throw new InvalidOperationException("The pinned Runbook snapshot has no enabled actions.");
-
-            await checkpoints.EnsureExistsAsync(serverTaskId, deploymentId: null, cancellationToken).ConfigureAwait(false);
-
-            var sequence = 0L;
-            foreach (var pair in actions)
-            {
-                var targets = RunbookTargetEligibility
-                    .FindTargets(machines, run.SpaceId, run.EnvironmentId, pair.Step, pair.Action)
-                    .OrderBy(machine => machine.Name, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(machine => machine.Id)
-                    .ToList();
-
-                if (targets.Count == 0)
-                    throw new InvalidOperationException($"No eligible Tentacle target was found for action '{pair.Action.Name}'.");
-
-                foreach (var machine in targets)
-                {
-                    var result = await ExecuteScriptAsync(
-                            run.Task,
-                            machine,
-                            pair.Step,
-                            pair.Action,
-                            owner,
-                        async (lines, ct) =>
-                        {
-                            var entries = lines.Select(line => new ServerTaskLogWriteEntry
-                            {
-                                SequenceNumber = ++sequence,
-                                Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
-                                MessageText = line.Text,
-                                Source = "Runbook"
-                            }).ToList();
-                            await serverTaskService.AddLogsAsync(serverTaskId, entries, ct).ConfigureAwait(false);
-                        },
-                            cancellationToken)
-                        .ConfigureAwait(false);
-
-                    if (!result.OutputStreamed)
-                        sequence = await WriteResultLogsAsync(run.Task.Id, result, sequence, cancellationToken).ConfigureAwait(false);
-
-                    if (!result.Success)
-                        throw new InvalidOperationException(result.BuildErrorSummary());
-                }
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (context.FailureEncountered) throw new InvalidOperationException("One or more Runbook actions failed.");
 
             await serverTaskService
                 .TransitionStateAsync(serverTaskId, TaskState.Executing, TaskState.Success, owner, cancellationToken)
                 .ConfigureAwait(false);
+
+            await AnnounceOutcomeAsync(new DeploymentSucceededEvent(new DeploymentEventContext())).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -199,82 +133,89 @@ public sealed class RunbookTaskExecutor(
                 return; // The lease reaper retries with the slot and ledger still held.
             }
 
-            if (!await runbookRunDataProvider.FailExecutionAsync(serverTaskId, owner, message, ct).ConfigureAwait(false))
+            DeploymentLifecycleEvent outcome;
+            if (await runbookRunDataProvider.FailExecutionAsync(serverTaskId, owner, message, ct).ConfigureAwait(false))
+                outcome = new DeploymentFailedEvent(new DeploymentEventContext { Error = message });
+            else
             {
                 var task = await tasks.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
                 if (task?.State != TaskState.Cancelling || task.LeaseOwner != owner) return;
                 await serverTaskService.TransitionStateAsync(serverTaskId, TaskState.Cancelling, TaskState.Cancelled, owner, ct).ConfigureAwait(false);
+                outcome = new DeploymentCancelledEvent(new DeploymentEventContext());
+            }
+
+            if (lifecycleStarted)
+            {
+                await AnnounceOutcomeAsync(outcome).ConfigureAwait(false);
+                await logWriter.TryCloseRunningNodesAsync(serverTaskId).ConfigureAwait(false);
             }
         }
 
         await checkpoints.DeleteAsync(serverTaskId, CancellationToken.None).ConfigureAwait(false);
     }
 
-    private async Task<ScriptExecutionResult> ExecuteScriptAsync(
-        ServerTask task,
-        Machine machine,
-        DeploymentStepSnapshotDataDto step,
-        DeploymentActionSnapshotDataDto action,
-        string owner,
-        ScriptOutputSink outputSink,
-        CancellationToken cancellationToken)
+    private async Task<DeploymentTaskContext> LoadExecutionContextAsync(RunbookRun run, string owner, CancellationToken ct)
     {
-        var style = CommunicationStyleParser.Parse(machine.Endpoint);
-        var transport = transportRegistry.Resolve(style);
-        if (transport == null)
-            throw new InvalidOperationException($"The '{style}' transport for machine '{machine.Name}' is unavailable.");
+        var runbook = await runbooks.GetRunbookByIdAndProjectAsync(run.RunbookId, run.ProjectId, ct).ConfigureAwait(false);
+        if (runbook == null || runbook.SpaceId != run.SpaceId || !runbook.AllowsEnvironment(run.EnvironmentId))
+            throw new InvalidOperationException("This environment is no longer allowed by the Runbook settings.");
 
-        var endpoint = await endpointContextBuilder
-            .BuildAsync(machine, transport.Variables, cancellationToken)
-            .ConfigureAwait(false);
+        var project = await projects.GetProjectByIdAsync(run.ProjectId, ct).ConfigureAwait(false);
+        var environment = await environments.GetEnvironmentByIdAsync(run.EnvironmentId, ct).ConfigureAwait(false);
+        if (project?.SpaceId != run.SpaceId || environment?.SpaceId != run.SpaceId)
+            throw new InvalidOperationException("The Runbook project or environment no longer exists in this space.");
 
-        var current = await tasks.GetServerTaskByIdNoTrackingAsync(task.Id, cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (current?.State != TaskState.Executing || current.LeaseOwner != owner)
-            throw new InvalidOperationException("The Runbook task is no longer executing.");
+        var published = await publicationDataProvider.GetPublishedDataAsync(run.RunbookId, run.SnapshotId, ct).ConfigureAwait(false);
+        if (published?.Process == null)
+            throw new InvalidOperationException("The pinned Runbook snapshot is unavailable.");
 
-        var variables = transport.Variables.ContributeVariables(endpoint);
-        var masker = new SensitiveValueMasker(variables.Where(v => v.IsSensitive).Select(v => v.Value));
-        return await transport.Strategy.ExecuteScriptAsync(new ScriptExecutionRequest
+        RunbookPublicationValidator.EnsureSupported(published.Process);
+
+        var machines = await machineDataProvider.GetMachinesInSpaceInListOrderAsync(run.SpaceId, ct).ConfigureAwait(false);
+
+        // Existing snapshots complete each action on all its targets before starting the next.
+        // Assign unique execution order while preserving the original step/action IDs for tickets.
+        var steps = new List<DeploymentStepDto>();
+        var requiredTargets = new Dictionary<int, HashSet<int>>();
+        foreach (var (step, action) in RunbookTargetEligibility.GetEnabledActions(published.Process))
         {
-            Machine = machine,
-            EndpointContext = endpoint,
-            Variables = variables,
-            Masker = masker,
-            OutputSink = (lines, ct) => outputSink(lines.Select(line => line with { Text = masker.Mask(line.Text) }).ToList(), ct),
-            ScriptBody = action.Properties[SpecialVariables.Action.ScriptBody],
-            Syntax = ScriptSyntax.Bash,
-            ExecutionMode = ExecutionMode.DirectScript,
-            ContextPreparationPolicy = ContextPreparationPolicy.Apply,
-            PayloadKind = PayloadKind.None,
-            ActionType = SpecialVariables.ActionTypes.Script,
-            StepName = step.Name,
-            ActionName = action.Name,
-            StepId = step.Id,
-            ActionId = action.Id,
-            ServerTaskId = task.Id,
-            // The worker cancels the persisted ticket and checks the agent's response before completing the task.
-            ShouldCancelRemoteScript = () => false,
-            RetainTicketOnTimeout = true
-        }, cancellationToken).ConfigureAwait(false);
+            var order = steps.Count + 1;
+            steps.Add(ProcessSnapshotStepConverter.ConvertStep(run.SnapshotId, step, order, [action]));
+            requiredTargets.Add(order, RunbookTargetEligibility.FindTargets(machines, run.SpaceId, run.EnvironmentId, step, action)
+                .Select(machine => machine.Id).ToHashSet());
+        }
+
+        var targetIds = requiredTargets.Values.SelectMany(ids => ids).ToHashSet();
+        return new DeploymentTaskContext
+        {
+            ServerTaskId = run.ServerTaskId,
+            Task = run.Task,
+            Project = project,
+            Environment = environment,
+            TaskDisplayName = $"Run Runbook {runbook.Name} version {published.Snapshot.Version} in {environment.Name}",
+            ProcessSnapshot = new DeploymentProcessSnapshotDto
+            {
+                Id = run.SnapshotId,
+                OriginalProcessId = runbook.ProcessId,
+                Version = published.Snapshot.Version,
+                Data = published.Process
+            },
+            Steps = steps,
+            Variables = [],
+            AllTargets = machines.Where(machine => targetIds.Contains(machine.Id))
+                .OrderBy(machine => machine.Name, StringComparer.OrdinalIgnoreCase).ThenBy(machine => machine.Id).ToList(),
+            RequiredTargetsByStepOrder = requiredTargets,
+            TargetParallelismOverride = 1,
+            LeaseOwner = owner,
+            RequireDispatchTicket = true,
+            PersistBatchProgress = false,
+            ShouldCancelRemoteScript = () => false // Completion confirms remote stop using the persisted ticket.
+        };
     }
 
-    private async Task<long> WriteResultLogsAsync(
-        int taskId,
-        ScriptExecutionResult result,
-        long sequence,
-        CancellationToken cancellationToken)
+    private async Task AnnounceOutcomeAsync(DeploymentLifecycleEvent outcome)
     {
-        var stderr = result.StderrLines.ToHashSet(StringComparer.Ordinal);
-        var entries = result.LogLines.Select(line => new ServerTaskLogWriteEntry
-        {
-            SequenceNumber = ++sequence,
-            Category = stderr.Contains(line) ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
-            MessageText = line,
-            Source = "Runbook"
-        }).ToList();
-
-        await serverTaskService.AddLogsAsync(taskId, entries, cancellationToken).ConfigureAwait(false);
-        return sequence;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await lifecycle.EmitAsync(outcome, timeout.Token).ConfigureAwait(false);
     }
 }

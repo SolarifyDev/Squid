@@ -87,8 +87,7 @@ public class IntegrationPausePreservesRemoteScript : DeploymentFixtureBase
 
         await AssertStateAsync(seeded.TaskId, TaskState.Failed, "one required target failing fails the task").ConfigureAwait(false);
         agent.StartedTickets.Count.ShouldBe(2, "both targets must have dispatched before the failure");
-        agent.CancelledTickets.Count.ShouldBe(1, "exactly the still-running peer must be sent CancelScript; the failed target must not");
-        agent.CancelledTickets[0].ShouldBe(agent.BlockerTicket, "CancelScript must target the peer's ticket");
+        agent.CancelledTickets.Distinct().ShouldBe(new[] { agent.BlockerTicket }, "the observer and completion handler must address the same peer ticket");
     }
 
     [Fact]
@@ -100,7 +99,7 @@ public class IntegrationPausePreservesRemoteScript : DeploymentFixtureBase
         await RunPipelineAsync(seeded.TaskId, agent, timeout: TimeSpan.FromSeconds(2), resumable: false).ConfigureAwait(false);
 
         await AssertStateAsync(seeded.TaskId, TaskState.Failed, "a fail-fast timeout fails the task").ConfigureAwait(false);
-        agent.CancelCalls.ShouldBe(1, "the task is terminal, its pointer is obsolete, so the still-running script must be cancelled");
+        agent.CancelCalls.ShouldBeGreaterThanOrEqualTo(1, "the script must be confirmed stopped before the task fails");
     }
 
     [Fact]
@@ -299,7 +298,10 @@ public class IntegrationPausePreservesRemoteScript : DeploymentFixtureBase
         {
             Interlocked.Increment(ref _cancelCalls);
 
-            return Task.FromResult(Resp(command.Ticket, ProcessState.Complete, 0));
+            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0)
+            {
+                StopConfirmed = true, KnownTicketStopConfirmed = true
+            });
         }
 
         private static ScriptStatusResponse Resp(ScriptTicket ticket, ProcessState state, int exitCode) => new(ticket, state, exitCode, new List<ProcessOutput>(), 0);
@@ -347,7 +349,10 @@ public class IntegrationPausePreservesRemoteScript : DeploymentFixtureBase
         {
             lock (_gate) CancelledTickets.Add(command.Ticket.TaskId);
 
-            return Task.FromResult(Resp(command.Ticket, ProcessState.Complete, 0));
+            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0)
+            {
+                StopConfirmed = true, KnownTicketStopConfirmed = true
+            });
         }
 
         private static ScriptStatusResponse Resp(ScriptTicket ticket, ProcessState state, int exitCode) => new(ticket, state, exitCode, new List<ProcessOutput>(), 0);

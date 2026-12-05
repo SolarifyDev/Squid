@@ -62,6 +62,9 @@ public class ScriptExecutionRequest
     // The caller owns remote cleanup after an observer timeout and needs the recorded ticket to confirm it.
     public bool RetainTicketOnTimeout { get; set; }
 
+    // When supplied, the transport must record the ticket under this active lease before starting the script.
+    public string RequiredDispatchLeaseOwner { get; set; }
+
     public ExecutionMode ResolveExecutionMode()
     {
         if (ExecutionMode == ExecutionMode.Unspecified)

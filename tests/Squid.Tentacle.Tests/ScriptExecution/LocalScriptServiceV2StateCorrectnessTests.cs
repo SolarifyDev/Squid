@@ -185,7 +185,8 @@ public class LocalScriptServiceV2StateCorrectnessTests : IDisposable
         var blocker = Path.Combine(_blockedTombstoneParent, "not-a-directory");
         if (!File.Exists(blocker)) File.WriteAllText(blocker, "x");
 
-        var service = new LocalScriptService(new ScriptStateStoreFactory(), null, new ScriptTombstoneStore(Path.Combine(blocker, "tombstones")));
+        var service = new LocalScriptService(new ScriptStateStoreFactory(), null,
+            new ScriptTombstoneStore(Path.Combine(blocker, "tombstones")), new ScriptTombstoneStore(_tombstoneDir));
         _services.Add(service);
         return service;
     }

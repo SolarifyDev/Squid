@@ -136,15 +136,17 @@ public class KubernetesPodManagerLifecycleTests
     [Fact]
     public void DeletePod_Success_CallsOps()
     {
+        _ops.Setup(o => o.ReadPodStatus("pod-1", "test-ns"))
+            .Returns(new V1Pod { Metadata = new V1ObjectMeta { Uid = "original-uid" } });
         _manager.DeletePod("pod-1");
 
-        _ops.Verify(o => o.DeletePod("pod-1", "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("pod-1", "test-ns", It.IsAny<int?>(), "original-uid"), Times.Once);
     }
 
     [Fact]
     public void DeletePod_NotFound_DoesNotThrow()
     {
-        _ops.Setup(o => o.DeletePod("missing", "test-ns", It.IsAny<int?>()))
+        _ops.Setup(o => o.ReadPodStatus("missing", "test-ns"))
             .Throws(CreateHttpOperationException(HttpStatusCode.NotFound));
 
         Should.NotThrow(() => _manager.DeletePod("missing"));
@@ -153,7 +155,9 @@ public class KubernetesPodManagerLifecycleTests
     [Fact]
     public void DeletePod_OtherException_DoesNotThrow()
     {
-        _ops.Setup(o => o.DeletePod("pod-1", "test-ns", It.IsAny<int?>()))
+        _ops.Setup(o => o.ReadPodStatus("pod-1", "test-ns"))
+            .Returns(new V1Pod { Metadata = new V1ObjectMeta { Uid = "original-uid" } });
+        _ops.Setup(o => o.DeletePod("pod-1", "test-ns", It.IsAny<int?>(), "original-uid"))
             .Throws(new Exception("network error"));
 
         Should.NotThrow(() => _manager.DeletePod("pod-1"));
@@ -236,11 +240,11 @@ public class KubernetesPodManagerLifecycleTests
     }
 
     [Theory]
-    [InlineData("Running", false)]
-    [InlineData("Pending", false)]
-    [InlineData("Succeeded", true)]
-    [InlineData("Failed", true)]
-    public void CreatePod_PodAlreadyExists_ChecksPhaseBeforeReuse(string phase, bool shouldRecreate)
+    [InlineData("Running")]
+    [InlineData("Pending")]
+    [InlineData("Succeeded")]
+    [InlineData("Failed")]
+    public void CreatePod_PodAlreadyExists_ReusesTheOriginalExecution(string phase)
     {
         var ticketId = "abcdef123456extra";
 
@@ -261,18 +265,9 @@ public class KubernetesPodManagerLifecycleTests
 
         var podName = _manager.CreatePod(ticketId);
 
-        if (shouldRecreate)
-        {
-            _ops.Verify(o => o.DeletePod("squid-script-existing", "test-ns", It.IsAny<int?>()), Times.Once);
-            _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns"), Times.Once);
-            podName.ShouldStartWith("squid-script-");
-        }
-        else
-        {
-            podName.ShouldBe("squid-script-existing");
-            _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()), Times.Never);
-            _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
-        }
+        podName.ShouldBe("squid-script-existing");
+        _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -367,9 +362,11 @@ public class KubernetesPodManagerLifecycleTests
     [Fact]
     public void DeletePod_WithOverride_UsesProvided()
     {
+        _ops.Setup(o => o.ReadPodStatus("pod-1", "custom-ns"))
+            .Returns(new V1Pod { Metadata = new V1ObjectMeta { Uid = "original-uid" } });
         _manager.DeletePod("pod-1", targetNamespace: "custom-ns");
 
-        _ops.Verify(o => o.DeletePod("pod-1", "custom-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("pod-1", "custom-ns", It.IsAny<int?>(), "original-uid"), Times.Once);
     }
 
     [Fact]

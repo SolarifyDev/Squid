@@ -8,6 +8,10 @@ namespace Squid.Calamari.Variables;
 /// </summary>
 public static class VariableBootstrapper
 {
+    // Leave room for the inherited environment and for both alias names.
+    // Long bodies remain in the script file and the variable collection.
+    private const int MaxExportedScriptBodyBytes = 32 * 1024;
+
     public static string GeneratePreamble(IEnumerable<KeyValuePair<string, string>> variables)
     {
         var sb = new StringBuilder();
@@ -21,6 +25,11 @@ public static class VariableBootstrapper
                 continue;
 
             var envName = SanitizeName(name);
+            if ((envName.Equals("Squid_Action_Script_ScriptBody", StringComparison.OrdinalIgnoreCase)
+                    || envName.Equals("Octopus_Action_Script_ScriptBody", StringComparison.OrdinalIgnoreCase))
+                && value != null && Encoding.UTF8.GetByteCount(value) > MaxExportedScriptBodyBytes)
+                continue;
+
             var escapedValue = EscapeValue(value ?? string.Empty);
 
             sb.AppendLine($"export {envName}={escapedValue}");

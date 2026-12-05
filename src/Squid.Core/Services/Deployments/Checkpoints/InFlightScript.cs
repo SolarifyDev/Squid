@@ -7,4 +7,13 @@ namespace Squid.Core.Services.Deployments.Checkpoints;
 /// <see cref="Protocol"/> is <see langword="null"/> when the record names a version this server does not know — the script lives in a dialect
 /// this server cannot speak, so callers must neither guess V1 nor drop the entry silently.
 /// </summary>
-public sealed record InFlightScript(DispatchSlot Slot, string Ticket, ScriptProtocolVersion? Protocol);
+public sealed record InFlightScript(DispatchSlot Slot, string Ticket, ScriptProtocolVersion? Protocol)
+{
+    public ScriptDispatchEndpoint? Endpoint { get; init; }
+}
+
+public sealed record ScriptDispatchEndpoint(string Uri, string Thumbprint)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string StopFenceEpoch { get; init; }
+}

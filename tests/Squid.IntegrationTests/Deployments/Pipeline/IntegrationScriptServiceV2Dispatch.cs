@@ -97,8 +97,11 @@ public class IntegrationScriptServiceV2Dispatch : DeploymentFixtureBase
         agents.V1.StartedTickets.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task V2_ResultLostOnResume_FailsTheAction_WithoutRedispatching()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task V2_ResultLostOnResume_DoesNotRedispatch_AndKeepsTheTicketUnlessStopped(bool verifiedStop, bool legacyStopConfirmed)
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         var agents = new Agents { V2 = new BlockingV2Agent(), V1 = new IntegrationPausePreservesRemoteScript.BlockingAgent() };
@@ -107,11 +110,16 @@ public class IntegrationScriptServiceV2Dispatch : DeploymentFixtureBase
         await AssertStateAsync(seeded.TaskId, TaskState.Paused).ConfigureAwait(false);
 
         agents.V2.LoseResult();
+        agents.V2.VerifiedStop = verifiedStop;
+        agents.V2.LegacyStopConfirmed = legacyStopConfirmed;
         await Should.ThrowAsync<Exception>(() => RunPipelineAsync(seeded, agents, advertiseV2: true, timeout: TimeSpan.FromSeconds(30))).ConfigureAwait(false);
 
-        await AssertStateAsync(seeded.TaskId, TaskState.Failed).ConfigureAwait(false);
+        await AssertStateAsync(seeded.TaskId, verifiedStop ? TaskState.Failed : TaskState.Paused).ConfigureAwait(false);
         agents.V2.StartedTickets.Count.ShouldBe(1, "a script whose result was lost may have run: it must never be dispatched again");
         agents.V1.StartedTickets.ShouldBeEmpty();
+        var inFlight = await InFlightJsonAsync(seeded).ConfigureAwait(false);
+        if (verifiedStop) inFlight.ShouldBeNull();
+        else InFlightScriptMap.TryGet(inFlight!, seeded.DispatchSlot).ShouldBe(agents.V2.StartedTickets.Single());
     }
 
     [Fact]
@@ -238,6 +246,8 @@ public class IntegrationScriptServiceV2Dispatch : DeploymentFixtureBase
         public void Finish() => _finished = true;
 
         public void LoseResult() => _lost = true;
+        public bool VerifiedStop { get; set; }
+        public bool LegacyStopConfirmed { get; set; }
 
         public Task<ScriptStatusResponseV2> StartScriptAsync(StartScriptCommandV2 command)
         {
@@ -266,7 +276,13 @@ public class IntegrationScriptServiceV2Dispatch : DeploymentFixtureBase
         {
             Interlocked.Increment(ref _cancelCalls);
 
-            return Task.FromResult(Resp(command.Ticket, ScriptStateV2.Completed));
+            bool known;
+            lock (_known) known = _known.Contains(command.Ticket.TaskId);
+
+            var response = Resp(command.Ticket, ScriptStateV2.Completed);
+            response.StopConfirmed = LegacyStopConfirmed;
+            response.KnownTicketStopConfirmed = known && VerifiedStop;
+            return Task.FromResult(response);
         }
 
         public Task<CompleteScriptResponseV2> CompleteScriptAsync(CompleteScriptCommandV2 command)

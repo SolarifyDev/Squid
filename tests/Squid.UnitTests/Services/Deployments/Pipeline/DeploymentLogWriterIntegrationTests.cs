@@ -15,13 +15,12 @@ namespace Squid.UnitTests.Services.Deployments.Pipeline;
 
 /// <summary>
 /// Integration tests: real DeploymentLogWriter (InMemory DB) + real DeploymentActivityLogger +
-/// real lifecycle publisher. Verifies eventual consistency — all buffered logs are persisted
-/// to DB after flush on deployment completion.
+/// real lifecycle publisher. Verifies persisted task logs and activity node associations.
 ///
 /// Note: ActivityLog status update assertions are excluded because InMemory provider
 /// does not reliably support ExecuteUpdateAsync. Status updates are covered by mock-based tests.
 /// </summary>
-public class DeploymentLogWriterIntegrationTests : IAsyncDisposable
+public class DeploymentLogWriterIntegrationTests
 {
     private readonly DbContextOptions<SquidDbContext> _dbOptions;
     private readonly DeploymentLogWriter _logWriter;
@@ -38,8 +37,6 @@ public class DeploymentLogWriterIntegrationTests : IAsyncDisposable
         var logger = new DeploymentActivityLogger(_logWriter);
         _lifecycle = new DeploymentLifecyclePublisher(new IDeploymentLifecycleHandler[] { logger });
     }
-
-    public async ValueTask DisposeAsync() => await _logWriter.DisposeAsync();
 
     // === Successful deployment: full lifecycle → all logs flushed ===
 

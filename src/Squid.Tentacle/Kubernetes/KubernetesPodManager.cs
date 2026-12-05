@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using k8s.Models;
 using Squid.Message.Constants;
 using Squid.Tentacle.Configuration;
+using Squid.Tentacle.ScriptExecution.V2;
 using Serilog;
 
 namespace Squid.Tentacle.Kubernetes;
@@ -9,6 +10,7 @@ namespace Squid.Tentacle.Kubernetes;
 public partial class KubernetesPodManager
 {
     public const string PhaseNotFound = "NotFound";
+    public const string ScriptStopEvidenceFinalizer = "squid.io/script-stop-evidence";
 
     private readonly IKubernetesPodOperations _ops;
     private readonly KubernetesSettings _settings;
@@ -29,6 +31,9 @@ public partial class KubernetesPodManager
     private string ResolveNamespace(string? targetNamespace) => targetNamespace ?? _settings.TentacleNamespace;
 
     public string CreatePod(string ticketId, string? targetNamespace = null, Dictionary<string, string>? additionalLabels = null)
+        => CreatePod(ticketId, targetNamespace, additionalLabels, ledger: null);
+
+    internal string CreatePod(string ticketId, string? targetNamespace, Dictionary<string, string>? additionalLabels, ScriptTombstoneStore? ledger)
     {
         var semaphore = _createLocks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
 
@@ -44,22 +49,14 @@ public partial class KubernetesPodManager
 
             if (existingPod != null)
             {
-                var phase = GetPodPhase(existingPod, targetNamespace);
-
-                if (phase is "Succeeded" or "Failed")
-                {
-                    Log.Information("Pod {PodName} is terminal ({Phase}), recreating for ticket {TicketId}", existingPod, phase, ticketId);
-                    DeletePod(existingPod, targetNamespace: targetNamespace);
-                }
-                else
-                {
-                    Log.Information("Reusing existing pod {PodName} (phase: {Phase}) for ticket {TicketId}", existingPod, phase, ticketId);
-                    return existingPod;
-                }
+                if (ledger != null && ReadPodForStop(existingPod, ns) is { } existing)
+                    ObservePod(ticketId, existing, ledger);
+                return existingPod;
             }
 
             var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels);
-            _ops.CreatePod(pod, ns);
+            var created = _ops.CreatePod(pod, ns);
+            if (created != null && ledger != null) ObservePod(ticketId, created, ledger);
 
             Log.Information("Created script pod {PodName} for ticket {TicketId} in namespace {Namespace}", podName, ticketId, ns);
 
@@ -168,7 +165,14 @@ public partial class KubernetesPodManager
         try
         {
             var ns = ResolveNamespace(targetNamespace);
-            _ops.DeletePod(podName, ns, gracePeriodSeconds);
+            var pod = ReadPodForStop(podName, ns);
+            if (pod == null) return;
+            if (string.IsNullOrWhiteSpace(pod.Metadata?.Uid))
+            {
+                Log.Warning("Refusing to delete pod {PodName} without a UID precondition", podName);
+                return;
+            }
+            _ops.DeletePod(podName, ns, gracePeriodSeconds, pod.Metadata.Uid);
 
             Log.Information("Deleted script pod {PodName} (gracePeriod={GracePeriod})", podName, gracePeriodSeconds?.ToString() ?? "default");
         }
@@ -181,6 +185,225 @@ public partial class KubernetesPodManager
             Log.Warning(ex, "Failed to delete pod {PodName}", podName);
         }
     }
+
+    internal void DeletePod(string podName, string ns, int? gracePeriodSeconds, string expectedUid)
+    {
+        if (string.IsNullOrWhiteSpace(expectedUid)) return;
+
+        try { _ops.DeletePod(podName, ns, gracePeriodSeconds, expectedUid); }
+        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+        catch (Exception ex) { Log.Warning(ex, "Failed to delete pod {PodName} with UID {PodUid}", podName, expectedUid); }
+    }
+
+    internal void DeleteObservedPod(V1Pod pod, int? gracePeriodSeconds)
+        => DeletePod(pod.Metadata.Name, ResolveNamespace(pod.Metadata.NamespaceProperty), gracePeriodSeconds, pod.Metadata.Uid);
+
+    internal bool RecordPodStopEvidence(string ticketId, V1Pod pod, ScriptTombstoneStore ledger)
+    {
+        if (!HasStopped(pod) || ledger.ReadPodStopObservations(ticketId)
+                .Any(item => item.Name == pod.Metadata?.Name && item.Uid != pod.Metadata?.Uid)
+            || !ObservePod(ticketId, pod, ledger))
+            return false;
+
+        ledger.RecordPodExit(ticketId, pod.Metadata.Uid);
+        return true;
+    }
+
+    private static bool ObservePod(string ticketId, V1Pod pod, ScriptTombstoneStore ledger)
+    {
+        if (!IsScriptPodFor(pod, ticketId) || string.IsNullOrWhiteSpace(pod.Metadata.Name)
+            || string.IsNullOrWhiteSpace(pod.Metadata.Uid) || string.IsNullOrWhiteSpace(pod.Metadata.ResourceVersion))
+            return false;
+
+        ledger.RecordPodObservation(ticketId, new PodStopObservation(pod.Metadata.Name, pod.Metadata.Uid, pod.Metadata.ResourceVersion));
+        return true;
+    }
+
+    internal bool RetireStoppedScriptPod(string ticketId, V1Pod pod, string ns, ScriptTombstoneStore ledger, int? gracePeriodSeconds = 0)
+    {
+        if (!RecordPodStopEvidence(ticketId, pod, ledger)) return false;
+
+        DeleteStoppedPod(pod, ns, gracePeriodSeconds);
+        return true;
+    }
+
+    internal void DeleteStoppedPod(V1Pod pod, string ns, int? gracePeriodSeconds)
+    {
+        if (pod.Metadata.Finalizers?.Contains(ScriptStopEvidenceFinalizer) == true)
+            ReleaseScriptStopFinalizer(pod.Metadata.Name, ns, pod.Metadata.Uid);
+        if (pod.Metadata.DeletionTimestamp == null)
+            DeletePod(pod.Metadata.Name, ns, gracePeriodSeconds, pod.Metadata.Uid);
+    }
+
+    internal bool TryRecordStoppedPodByName(string ticketId, string podName, ScriptTombstoneStore ledger, out V1Pod? pod)
+    {
+        pod = null;
+        try
+        {
+            pod = ReadPodForStop(podName, ResolveNamespace(null));
+            return pod != null && RecordPodStopEvidence(ticketId, pod, ledger);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not persist stop evidence for pod {PodName} of ticket {TicketId}", podName, ticketId);
+            return false;
+        }
+    }
+
+    internal bool ReleaseScriptStopFinalizer(string podName, string ns, string uid)
+    {
+        try { return _ops.RemovePodFinalizer(podName, ns, uid, ScriptStopEvidenceFinalizer); }
+        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { return false; }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not release stop-evidence finalizer for pod {PodName} UID {PodUid}", podName, uid);
+            return false;
+        }
+    }
+
+    internal bool TryStopScriptPod(string ticketId, string? podName, bool mayHaveLaunched, int gracePeriodSeconds,
+        ScriptTombstoneStore ledger, out bool knownTicket, string? expectedPodUid = null)
+    {
+        var ns = ResolveNamespace(null);
+        knownTicket = false;
+
+        try
+        {
+            var previous = ledger.ReadPodStopObservations(ticketId);
+            var pod = podName == null ? null : ReadPodForStop(podName, ns);
+            // A recovered or already missing pod needs a fresh lookup, as well
+            // as the window we recorded before requesting deletion.
+            var pods = pod != null ? new[] { pod } : _ops.ListPods(ns, $"squid.io/ticket-id={ticketId}")?.Items;
+            if (pods == null) return false;
+            if (pods.Any(candidate => !IsScriptPodFor(candidate, ticketId))) return false;
+            if (expectedPodUid != null && pods.Any(candidate => candidate.Metadata.Uid != expectedPodUid))
+                return false;
+
+            foreach (var candidate in pods)
+            {
+                // A name can now refer to a replacement, even when its labels were copied.
+                if (previous.Any(item => item.Name == candidate.Metadata.Name && item.Uid != candidate.Metadata.Uid))
+                    return false;
+                if (!ObservePod(ticketId, candidate, ledger)) return false;
+            }
+            var observations = ledger.ReadPodStopObservations(ticketId);
+            if (expectedPodUid != null && !observations.Any(observation => observation.Uid == expectedPodUid))
+                return false;
+
+            knownTicket = observations.Length > 0 || pods.Count > 0;
+            if (!knownTicket) return !mayHaveLaunched && podName == null;
+
+            var stopped = true;
+            foreach (var current in pods)
+                stopped &= RequestPodStop(ticketId, current, ns, gracePeriodSeconds,
+                    observations.FirstOrDefault(observation => observation.Uid == current.Metadata.Uid), ledger);
+
+            foreach (var missing in observations.Where(observation => pods.All(p => p.Metadata.Uid != observation.Uid)))
+                stopped &= ledger.HasPodExit(ticketId, missing.Uid)
+                    || ConfirmPodStopFromWatchAsync(ticketId, ns, missing, ledger).GetAwaiter().GetResult();
+
+            if (!stopped || expectedPodUid == null) return stopped;
+
+            // A 404 here is safe only after the original UID was independently proven stopped.
+            var remaining = ReadPodForStop(podName!, ns);
+            return remaining == null || (remaining.Metadata.Uid == expectedPodUid
+                && remaining.Metadata.Finalizers?.Contains(ScriptStopEvidenceFinalizer) != true);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not confirm termination of script pod for ticket {TicketId}", ticketId);
+            return false;
+        }
+    }
+
+    private V1Pod? ReadPodForStop(string podName, string ns)
+    {
+        try
+        {
+            return _ops.ReadPodStatus(podName, ns);
+        }
+        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    internal V1Pod? RecheckPendingPod(V1Pod observed, string ticketId)
+    {
+        if (string.IsNullOrEmpty(observed.Metadata.Uid)) return null;
+
+        try
+        {
+            var current = ReadPodForStop(observed.Metadata.Name, ResolveNamespace(observed.Metadata.NamespaceProperty));
+            return IsScriptPodFor(current, ticketId) && current!.Metadata.Uid == observed.Metadata.Uid
+                && current.Status?.Phase == "Pending" ? current : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not recheck pending pod {PodName} of ticket {TicketId}", observed.Metadata.Name, ticketId);
+            return null;
+        }
+    }
+
+    private bool RequestPodStop(string ticketId, V1Pod pod, string ns, int gracePeriodSeconds, PodStopObservation? observation, ScriptTombstoneStore ledger)
+    {
+        if (observation != null && ledger.HasPodExit(ticketId, observation.Uid))
+        {
+            DeleteStoppedPod(pod, ns, 0);
+            return true;
+        }
+
+        if (HasStopped(pod)) return RetireStoppedScriptPod(ticketId, pod, ns, ledger);
+
+        // A delete acknowledgement or 404 does not establish that kubelet has stopped the script.
+        if (pod.Metadata.DeletionTimestamp == null)
+            DeletePod(pod.Metadata.Name, ns, Math.Max(1, gracePeriodSeconds), pod.Metadata.Uid);
+
+        var current = ReadPodForStop(pod.Metadata.Name, ns);
+        if (IsSameStoppedPod(current, ticketId, pod.Metadata.Uid))
+            return RetireStoppedScriptPod(ticketId, current!, ns, ledger);
+
+        return observation != null
+            && ConfirmPodStopFromWatchAsync(ticketId, ns, observation, ledger).GetAwaiter().GetResult();
+    }
+
+    private async Task<bool> ConfirmPodStopFromWatchAsync(string ticketId, string ns, PodStopObservation observation, ScriptTombstoneStore ledger)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        try
+        {
+            await foreach (var (type, pod) in _ops.WatchPodsAsync(ns, $"squid.io/ticket-id={ticketId}", timeout.Token, observation.ResourceVersion).ConfigureAwait(false))
+                if (IsSameStoppedPod(pod, ticketId, observation.Uid))
+                    return type == k8s.WatchEventType.Deleted ? RecordPodStopEvidence(ticketId, pod, ledger)
+                        : RetireStoppedScriptPod(ticketId, pod, ns, ledger);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is k8s.Autorest.HttpOperationException { Response.StatusCode: System.Net.HttpStatusCode.Gone }
+                                   or k8s.KubernetesException { Status.Code: 410 })
+        {
+            var current = _ops.ListPods(ns, $"squid.io/ticket-id={ticketId}")?.Items?
+                .FirstOrDefault(candidate => candidate.Metadata?.Uid == observation.Uid);
+            return current != null && IsSameStoppedPod(current, ticketId, observation.Uid)
+                && RetireStoppedScriptPod(ticketId, current, ns, ledger);
+        }
+
+        return false;
+    }
+
+    private static bool IsSameStoppedPod(V1Pod? pod, string ticketId, string uid)
+        => IsScriptPodFor(pod, ticketId) && pod!.Metadata.Uid == uid && HasStopped(pod);
+
+    private static bool IsScriptPodFor(V1Pod? pod, string ticketId)
+        => pod?.Metadata?.Labels?.TryGetValue("squid.io/ticket-id", out var recorded) == true && recorded == ticketId;
+
+    private static bool HasStopped(V1Pod pod)
+        => pod.Status?.Phase == "Succeeded"
+            || (pod.Status?.Phase == "Failed" && string.IsNullOrEmpty(pod.Spec?.NodeName))
+            // The scheduler cannot bind a still-unassigned Pod once deletion starts.
+            || (pod.Status?.Phase == "Pending" && pod.Metadata?.DeletionTimestamp != null
+                && pod.Spec is { NodeName: null or "" })
+            || (pod.Spec?.RestartPolicy == "Never" && pod.Status?.ContainerStatuses?.Any(
+                container => container.Name == "script" && container.State?.Terminated is { Reason: not "ContainerStatusUnknown" }) == true);
 
     public async Task WaitForPodTerminationAsync(string podName, TimeSpan timeout, string? targetNamespace = null, CancellationToken ct = default)
     {
@@ -281,15 +504,7 @@ public partial class KubernetesPodManager
             else
                 pod = _ops.ReadPodStatus(podName, ns);
 
-            if (pod?.Status == null) return null;
-
-            var initDiag = CheckInitContainerWaiting(pod);
-            if (initDiag != null) return initDiag;
-
-            var scriptDiag = CheckScriptContainerWaiting(pod);
-            if (scriptDiag != null) return scriptDiag;
-
-            return CheckUnschedulable(pod);
+            return GetPodStartupDiagnostics(pod);
         }
         catch (Exception ex)
         {
@@ -297,6 +512,10 @@ public partial class KubernetesPodManager
             return null;
         }
     }
+
+    internal static PodStartupDiagnostic? GetPodStartupDiagnostics(V1Pod? pod)
+        => pod?.Status == null ? null : CheckInitContainerWaiting(pod)
+            ?? CheckScriptContainerWaiting(pod) ?? CheckUnschedulable(pod);
 
     private static bool IsNormalWaitingReason(string reason)
     {

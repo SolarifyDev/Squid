@@ -120,6 +120,13 @@ public class ScriptRecoveryService
 
     private static void RecoverScript(ScriptStateFile state, string workDir, ScriptPodService service, KubernetesPodManager podManager, ScriptIsolationMutex mutex)
     {
+        var timeout = service.ReadPendingPodTimeout(state.TicketId);
+        if (timeout != null)
+        {
+            RestoreScriptContext(state, workDir, service, mutex, timeout);
+            return;
+        }
+
         var phase = podManager.GetPodPhase(state.PodName);
 
         if (phase is KubernetesPodManager.PhaseNotFound)
@@ -159,9 +166,11 @@ public class ScriptRecoveryService
         RestoreScriptContext(state, workDir, service, mutex);
     }
 
-    private static void RestoreScriptContext(ScriptStateFile state, string workDir, ScriptPodService service, ScriptIsolationMutex mutex)
+    private static void RestoreScriptContext(ScriptStateFile state, string workDir, ScriptPodService service, ScriptIsolationMutex mutex,
+        PendingPodTimeout? timeout = null)
     {
         var ctx = new ScriptPodContext(state.TicketId, state.PodName, workDir, state.EosMarkerToken);
+        ctx.PendingTimeout = timeout;
         ctx.LastLogTimestamp = state.LastLogTimestamp;
         ctx.SensitiveValues = SensitiveVariableDecryptor.ExtractSensitiveValues(workDir);
 

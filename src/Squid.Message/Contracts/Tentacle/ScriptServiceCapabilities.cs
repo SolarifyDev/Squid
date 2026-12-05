@@ -8,4 +8,5 @@ namespace Squid.Message.Contracts.Tentacle;
 public static class ScriptServiceCapabilities
 {
     public const string V2 = "IScriptService/v2";
+    public const string StopFenceEpochPrefix = "IScriptService/stop-fence/";
 }

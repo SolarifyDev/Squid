@@ -9,6 +9,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Settings.Halibut;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Helpers;
+using Squid.Message.Contracts.Tentacle;
 
 namespace Squid.E2ETests.Deployments.Tentacle;
 
@@ -28,6 +29,13 @@ public class TentacleListeningE2EFixture<TTestClass> : E2EFixtureBase<TTestClass
     public string EnvironmentName { get; private set; }
 
     private TentacleStub _stub;
+
+    public TentacleStub StartListeningAgent(IScriptService service, Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null)
+    {
+        var agent = TentacleStub.CreateListening(GetAvailablePort(), service: service, beforeStart: beforeStart, afterStart: afterStart);
+        agent.Trust(GetServerThumbprint());
+        return agent;
+    }
 
     protected override void RegisterOverrides(ContainerBuilder builder, IConfiguration configuration)
     {

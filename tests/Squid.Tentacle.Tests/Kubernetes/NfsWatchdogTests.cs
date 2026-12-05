@@ -12,7 +12,10 @@ public class NfsWatchdogTests : IDisposable
 {
     private readonly string _tempDir;
     private readonly Mock<IKubernetesPodOperations> _podOps = new();
-    private readonly KubernetesSettings _settings = new() { TentacleNamespace = "test-ns" };
+    private readonly KubernetesSettings _settings = new()
+    {
+        TentacleNamespace = "test-ns", TentaclePodName = "self", TentaclePodUid = "self-uid"
+    };
 
     public NfsWatchdogTests()
     {
@@ -117,7 +120,7 @@ public class NfsWatchdogTests : IDisposable
         watchdog.CheckWorkspaceHealth();
 
         watchdog.ConsecutiveFailures.ShouldBe(1);
-        _podOps.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
+        _podOps.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -130,7 +133,7 @@ public class NfsWatchdogTests : IDisposable
         watchdog.CheckWorkspaceHealth();
 
         watchdog.ConsecutiveFailures.ShouldBe(2);
-        _podOps.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
+        _podOps.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -143,7 +146,7 @@ public class NfsWatchdogTests : IDisposable
         watchdog.CheckWorkspaceHealth();
         watchdog.CheckWorkspaceHealth();
 
-        _podOps.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _podOps.Verify(o => o.DeletePod("self", "test-ns", It.IsAny<int?>(), "self-uid"), Times.Once);
     }
 
     [Fact]
@@ -160,7 +163,7 @@ public class NfsWatchdogTests : IDisposable
         watchdog.CheckWorkspaceHealth();
         watchdog.ConsecutiveFailures.ShouldBe(0);
 
-        _podOps.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
+        _podOps.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -183,7 +186,46 @@ public class NfsWatchdogTests : IDisposable
         Directory.Delete(_tempDir, true);
         watchdog.CheckWorkspaceHealth();
 
-        _podOps.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", 45), Times.Once);
+        _podOps.Verify(o => o.DeletePod("self", "test-ns", 45, "self-uid"), Times.Once);
+        _podOps.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("", "self-uid")]
+    [InlineData("self", "")]
+    public void MissingPodIdentity_DoesNotCallKubernetes(string name, string uid)
+    {
+        _settings.TentaclePodName = name;
+        _settings.TentaclePodUid = uid;
+        var watchdog = CreateWatchdog(forceKillThreshold: 1);
+        Directory.Delete(_tempDir, true);
+
+        watchdog.CheckWorkspaceHealth();
+
+        watchdog.IsHealthy.ShouldBeFalse();
+        _podOps.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.Conflict)]
+    [InlineData(System.Net.HttpStatusCode.ServiceUnavailable)]
+    public void SelfDeleteFails_RetriesTheSameUidWithoutLookingUpAReplacement(System.Net.HttpStatusCode statusCode)
+    {
+        var watchdog = CreateWatchdog(forceKillThreshold: 1);
+        Directory.Delete(_tempDir, true);
+        _podOps.Setup(o => o.DeletePod("self", "test-ns", 30, "self-uid"))
+            .Throws(new k8s.Autorest.HttpOperationException
+            {
+                Response = new k8s.Autorest.HttpResponseMessageWrapper(new System.Net.Http.HttpResponseMessage(statusCode), "")
+            });
+
+        watchdog.CheckWorkspaceHealth();
+        watchdog.CheckWorkspaceHealth();
+
+        watchdog.IsHealthy.ShouldBeFalse();
+        watchdog.ConsecutiveFailures.ShouldBe(2);
+        _podOps.Verify(o => o.DeletePod("self", "test-ns", 30, "self-uid"), Times.Exactly(2));
+        _podOps.VerifyNoOtherCalls();
     }
 
     public void Dispose()

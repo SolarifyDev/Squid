@@ -1,6 +1,10 @@
+using Microsoft.EntityFrameworkCore;
+using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.ActivityLog;
+using Squid.Core.Services.Deployments.ServerTask;
 using ActivityLogEntity = Squid.Core.Persistence.Entities.Deployments.ActivityLog;
 using Squid.Message.Enums.Deployments;
 
@@ -8,6 +12,30 @@ namespace Squid.IntegrationTests.Deployments.Logs;
 
 public class IntegrationActivityLog : ActivityLogFixtureBase
 {
+    [Fact]
+    public async Task AcknowledgedLogBatchesAreAvailableFromAnotherDatabaseContext()
+    {
+        var taskId = await CreateServerTaskAsync().ConfigureAwait(false);
+        const int batchSize = 300;
+        const int batchCount = 30;
+
+        await Run<IDeploymentLogWriter>(writer => Task.WhenAll(Enumerable.Range(0, batchCount).Select(batch =>
+            writer.AddLogsAsync(taskId, Enumerable.Range(batch * batchSize, batchSize).Select(sequence => new ServerTaskLogWriteEntry
+            {
+                Category = ServerTaskLogCategory.Info,
+                SequenceNumber = sequence,
+                MessageText = $"script output {sequence}",
+                Source = "agent"
+            }).ToArray())))).ConfigureAwait(false);
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var entries = await db.Set<ServerTaskLog>().AsNoTracking().Where(entry => entry.ServerTaskId == taskId)
+                .OrderBy(entry => entry.SequenceNumber).Select(entry => entry.SequenceNumber).ToListAsync().ConfigureAwait(false);
+            entries.ShouldBe(Enumerable.Range(0, batchCount * batchSize).Select(sequence => (long)sequence));
+        }).ConfigureAwait(false);
+    }
+
     private async Task<int> CreateServerTaskAsync()
     {
         var taskId = 0;
