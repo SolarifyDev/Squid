@@ -285,9 +285,23 @@ public sealed class WindowsScriptStopProofTests : IDisposable
 
     private async Task<int> WaitForPid(string file, string directory = null)
     {
+        const int SharingViolation = unchecked((int)0x80070020);
         var path = Path.Combine(directory ?? LocalScriptService.ResolveWorkDir(_ticket.TaskId), file);
         var pid = 0;
-        await WaitUntil(() => File.Exists(path) && int.TryParse(File.ReadAllText(path).Trim(), out pid));
+        await WaitUntil(() =>
+        {
+            if (!File.Exists(path)) return false;
+
+            try
+            {
+                return int.TryParse(File.ReadAllText(path).Trim(), out pid);
+            }
+            catch (IOException ex) when (ex.HResult == SharingViolation)
+            {
+                // Set-Content can create the file before it closes the write handle.
+                return false;
+            }
+        });
         return pid;
     }
 
