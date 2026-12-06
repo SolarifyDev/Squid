@@ -11,12 +11,13 @@ public interface IPackageUploadTicketIssuer : IScopedDependency
 {
     /// <summary>
     /// A one-time upload URL for the file the command names, bound to the caller (user, API key, origin), the space, the package id, the version,
-    /// the size and the SHA-256. Writes nothing: the space must have its built-in feed and the file must fit its limit, or nothing is issued.
+    /// the size and the SHA-256; in page mode without size and SHA-256, bound to the mode and the largest file the feed takes instead. Writes only
+    /// the ticket's record (pending): the space must have its built-in feed and the file must fit its limit, or nothing is issued.
     /// </summary>
     Task<PackageUploadTicketDto> IssueAsync(CreatePackageUploadTicketCommand command, CancellationToken ct);
 }
 
-internal sealed class PackageUploadTicketIssuer(PackageUploadTicketCodec codec, IBuiltInPackageCatalog catalog, PackageUploadUrls urls, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, TimeProvider time = null) : IPackageUploadTicketIssuer
+internal sealed class PackageUploadTicketIssuer(PackageUploadTicketCodec codec, IBuiltInPackageCatalog catalog, IPackageUploadTicketRecords records, PackageUploadUrls urls, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, TimeProvider time = null) : IPackageUploadTicketIssuer
 {
     public async Task<PackageUploadTicketDto> IssueAsync(CreatePackageUploadTicketCommand command, CancellationToken ct)
     {
@@ -28,10 +29,12 @@ internal sealed class PackageUploadTicketIssuer(PackageUploadTicketCodec codec, 
 
         var payload = BuildPayload(command, packageId);
 
+        await records.RecordIssuedAsync(payload, ct).ConfigureAwait(false);
+
         return BuildTicket(codec.Issue(payload), payload);
     }
 
-    private static void EnsureWithinLimit(long sizeBytes)
+    private static void EnsureWithinLimit(long? sizeBytes)
     {
         if (sizeBytes > BuiltInFeed.MaxPackageSizeBytes)
             throw new PackageTooLargeException(BuiltInFeed.MaxPackageSizeBytes);
@@ -50,16 +53,23 @@ internal sealed class PackageUploadTicketIssuer(PackageUploadTicketCodec codec, 
             SpaceId = command.SpaceId,
             PackageId = packageId,
             PackageVersion = string.IsNullOrWhiteSpace(command.Version) ? null : command.Version.Trim(),
-            SizeBytes = command.SizeBytes,
-            Sha256 = command.Sha256.Trim().ToLowerInvariant(),
-            ExpiresAt = (time ?? TimeProvider.System).GetUtcNow().Add(PackageUploadTicketCodec.Lifetime).ToUnixTimeSeconds()
+            SizeBytes = command.SizeBytes ?? 0,
+            Sha256 = NamesFile(command) ? command.Sha256.Trim().ToLowerInvariant() : null,
+            ExpiresAt = (time ?? TimeProvider.System).GetUtcNow().Add(PackageUploadTicketCodec.Lifetime).ToUnixTimeSeconds(),
+            Mode = command.Mode,
+            MaxSizeBytes = NamesFile(command) ? 0 : BuiltInFeed.MaxPackageSizeBytes
         };
     }
 
+    // Curl always names the file (the validator requires it); page mode names it only when the caller gave its size and SHA-256.
+    private static bool NamesFile(CreatePackageUploadTicketCommand command) => !string.IsNullOrWhiteSpace(command.Sha256);
+
+    // A ticket that names no file has no curl: the page declares the file it sends.
     private PackageUploadTicketDto BuildTicket(string ticket, PackageUploadTicketPayload payload)
     {
         var uploadUrl = urls.For(ticket);
+        var curl = payload.BindsFile ? PackageUploadUrls.CurlFor(uploadUrl) : null;
 
-        return new PackageUploadTicketDto { UploadUrl = uploadUrl, PageUrl = urls.PageFor(ticket), Method = PackageUploadUrls.Method, Curl = PackageUploadUrls.CurlFor(uploadUrl), ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAt), Warning = urls.Warning() };
+        return new PackageUploadTicketDto { TicketId = payload.Id, Mode = payload.Mode, UploadUrl = uploadUrl, PageUrl = urls.PageFor(ticket), Method = PackageUploadUrls.Method, Curl = curl, ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAt), Warning = urls.Warning() };
     }
 }

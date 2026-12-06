@@ -38,7 +38,8 @@ public class BuiltInPackageController(IMediator mediator) : ControllerBase
 
     /// <summary>
     /// Issues a one-time upload URL for one file of the given size and SHA-256 (canonical only). The file is then sent to that URL as the raw body,
-    /// without an API key, within ten minutes, once; the answer carries a ready curl command. Needs <c>FeedEdit</c>.
+    /// without an API key, within ten minutes, once; the answer carries a ready curl command. In page mode the size and SHA-256 may be left out: a
+    /// person chooses the file on the upload page, which declares both with the upload. Needs <c>FeedEdit</c>.
     /// </summary>
     [CanonicalRoute("POST", "{packageId}/upload-tickets")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreatePackageUploadTicketResponse))]

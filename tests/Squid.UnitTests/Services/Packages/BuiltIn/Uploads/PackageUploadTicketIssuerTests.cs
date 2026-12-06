@@ -7,7 +7,9 @@ using Squid.Core.Settings.Server;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Constants;
 using Squid.Message.Enums.AiAgents;
+using Squid.Message.Enums.BuiltInPackages;
 using Squid.Message.Enums.Events;
+using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Models.Events;
 
 namespace Squid.UnitTests.Services.Packages.BuiltIn.Uploads;
@@ -20,6 +22,7 @@ public class PackageUploadTicketIssuerTests
 
     private readonly PushHarness _harness = new();
     private readonly PackageUploadTicketCodec _codec = PackageUploadTicketCodecTests.Codec("unit-test-jwt-key");
+    private readonly RecordedTickets _records = new();
 
     [Fact]
     public async Task TheTicket_BindsTheCaller_TheSpace_AndTheFile_AndLivesTenMinutes()
@@ -153,6 +156,75 @@ public class PackageUploadTicketIssuerTests
         issued.Warning.ShouldBe($"{PackageUploadUrls.PlainHttpWarning} {PackageUploadUrls.PagePathOnlyWarning}");
     }
 
+    // ── The ticket's record and public id ───────────────────────────────────
+
+    [Fact]
+    public async Task EveryIssuedTicket_IsRecordedAsPending_UnderItsPublicId()
+    {
+        var issued = await Issuer().IssueAsync(Command(), CancellationToken.None);
+        var ticket = _codec.ReadSigned(TicketOf(issued.UploadUrl));
+
+        issued.TicketId.ShouldBe(ticket.Id);
+        issued.UploadUrl.ShouldNotContain(issued.TicketId, Case.Insensitive, "the public id is not the credential: the ticket carries it base64url-encoded inside its signed payload only");
+        _records.Issued.ShouldHaveSingleItem().Id.ShouldBe(ticket.Id);
+    }
+
+    [Fact]
+    public async Task AFileOverTheLimit_IsNotRecorded()
+    {
+        var command = Command();
+        command.SizeBytes = BuiltInFeed.MaxPackageSizeBytes + 1;
+
+        await Should.ThrowAsync<PackageTooLargeException>(() => Issuer().IssueAsync(command, CancellationToken.None));
+
+        _records.Issued.ShouldBeEmpty();
+    }
+
+    // ── Page mode ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task APageTicket_WithoutAFile_BindsTheModeAndTheFeedsLimit_AndHasNoCurl()
+    {
+        var command = Command();
+        (command.Mode, command.SizeBytes, command.Sha256) = (PackageUploadMode.Page, null, null);
+
+        var issued = await Issuer().IssueAsync(command, CancellationToken.None);
+        var ticket = _codec.ReadSigned(TicketOf(issued.UploadUrl));
+
+        (ticket.Mode, ticket.SizeBytes, ticket.Sha256, ticket.MaxSizeBytes, ticket.BindsFile).ShouldBe((PackageUploadMode.Page, 0L, (string)null, BuiltInFeed.MaxPackageSizeBytes, false));
+        (ticket.UserId, ticket.SpaceId, ticket.PackageId, ticket.PackageVersion).ShouldBe((7, PushHarness.SpaceId, "Acme.Web", "1.2.3"));
+        issued.Mode.ShouldBe(PackageUploadMode.Page);
+        issued.Curl.ShouldBeNull("the page declares the file; a curl without its declaration would be refused");
+        issued.PageUrl.ShouldContain(TicketOf(issued.UploadUrl));
+        issued.ExpiresAt.ShouldBe(Now.Add(PackageUploadTicketCodec.Lifetime));
+    }
+
+    [Fact]
+    public async Task APageTicket_WithAFile_BindsItAsCurlDoes()
+    {
+        var command = Command();
+        command.Mode = PackageUploadMode.Page;
+
+        var ticket = _codec.ReadSigned(TicketOf((await Issuer().IssueAsync(command, CancellationToken.None)).UploadUrl));
+
+        (ticket.Mode, ticket.SizeBytes, ticket.Sha256, ticket.MaxSizeBytes).ShouldBe((PackageUploadMode.Page, 42L, new string('a', 64), 0L));
+    }
+
+    // Pin: a curl ticket is written exactly as before page mode existed (no mode, no limit in its payload).
+    [Fact]
+    public async Task ACurlTicketsPayload_HasNoModeOrLimit()
+    {
+        var issued = await Issuer().IssueAsync(Command(), CancellationToken.None);
+        var payload = System.Text.Encoding.UTF8.GetString(Base64Url(TicketOf(issued.UploadUrl).Split('.')[1]));
+
+        payload.ShouldNotContain("\"mode\"");
+        payload.ShouldNotContain("\"max\"");
+        issued.Curl.ShouldNotBeNull();
+        issued.Mode.ShouldBe(PackageUploadMode.Curl);
+    }
+
+    private static byte[] Base64Url(string segment) => Convert.FromBase64String(segment.Replace('-', '+').Replace('_', '/').PadRight(segment.Length + (4 - segment.Length % 4) % 4, '='));
+
     private PackageUploadTicketIssuer Issuer(int? apiKeyId = 12, string externalUrl = "", string scheme = "https", string host = "squid.example.test", string remoteIp = "127.0.0.1")
     {
         var user = new Mock<ICurrentUser>();
@@ -164,7 +236,7 @@ public class PackageUploadTicketIssuerTests
         var urls = new PackageUploadUrls(new HttpContextAccessor { HttpContext = Request(scheme, host, remoteIp) }, new ServerUrlSetting { ExternalUrl = externalUrl });
         var catalog = new BuiltInPackageCatalog(new FakeFeedLocator(_harness.Feed), _harness.Packages);
 
-        return new PackageUploadTicketIssuer(_codec, catalog, urls, user.Object, provenance.Object, new FixedTime(Now));
+        return new PackageUploadTicketIssuer(_codec, catalog, _records, urls, user.Object, provenance.Object, new FixedTime(Now));
     }
 
     private static DefaultHttpContext Request(string scheme, string host, string remoteIp)
@@ -187,5 +259,19 @@ public class PackageUploadTicketIssuerTests
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class RecordedTickets : IPackageUploadTicketRecords
+    {
+        public List<PackageUploadTicketPayload> Issued { get; } = new();
+
+        public Task RecordIssuedAsync(PackageUploadTicketPayload ticket, CancellationToken ct)
+        {
+            Issued.Add(ticket);
+
+            return Task.CompletedTask;
+        }
+
+        public Task<PackageUploadTicketStatusDto> GetAsync(string ticketId, int userId, CancellationToken ct) => Task.FromResult<PackageUploadTicketStatusDto>(null);
     }
 }

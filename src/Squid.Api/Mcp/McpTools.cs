@@ -7,6 +7,7 @@ using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Requests.AiAgents;
+using Squid.Message.Requests.BuiltInPackages;
 using Squid.Message.Requests.Deployments.ActionTypes;
 using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Project;
@@ -65,13 +66,15 @@ public static class McpTools
 
     public const string PreparePackageUpload = "squid_prepare_package_upload";
 
+    public const string WaitUpload = "squid_wait_upload";
+
     public const string RecommendRecipes = "squid_recommend_recipes";
 
     public const string PlanPublish = "squid_plan_publish";
 
     private const string StepFlow = "To add or change a step: squid_list_step_types, then squid_describe_step_type for the chosen type; put the type in the action's actionType and its required properties in properties (requiredWhen: required when that other key has that value; a key left out takes its default); commonProperties are the settings every step has, each written where its location says (the step's properties, a step field or an action field); then preview the create or update step operation with squid_preview_plan.";
 
-    private const string PublishFlow = "To publish an app: squid_prepare_package_upload and its curl, squid_recommend_recipes, squid_plan_publish (show its details to the user), squid_apply_plan once they confirm, then follow the taskId with squid_wait_task.";
+    private const string PublishFlow = "To publish an app: squid_prepare_package_upload and its curl, squid_recommend_recipes, squid_plan_publish (show its details to the user), squid_apply_plan once they confirm, then follow the taskId with squid_wait_task. Without a shell, prepare the upload with mode \"page\": the person uploads on its pageUrl and squid_wait_upload says which version was stored.";
 
     private const string PreviewsOnly = "Previews it only, nothing changes: apply the plan it answers with squid_apply_plan. Takes ids (the list tools and squid_search_operations find them).";
 
@@ -95,7 +98,8 @@ public static class McpTools
         McpToolDefinition.Plans<CreateProjectCommand>(PlanCreateProject, "Plan a new project", PreviewsOnly),
         McpToolDefinition.Plans<CreateReleaseCommand>(PlanCreateRelease, "Plan a new release", $"{PreviewsOnly} projectId is enough: channelId defaults to the project's default channel (defaultChannelId on the project); version to the next after the channel's latest release (give one for its first release); and each enabled package step's version to the version the step names, else the highest version (not a tag like latest) its feed holds that the channel's rules allow, pre-releases only when a channel rule names a pre-release tag. Pass selectedPackages only to pin a version (actionName, packageReferenceName, feedId, version); the ones you pass win. The preview's details list every package, its version and why: show them to the user. Once applied, deploy it with {PlanDeploy} (releaseId is the result's id)."),
         McpToolDefinition.Plans<CreateDeploymentCommand>(PlanDeploy, "Plan a deployment", $"{PreviewsOnly} A deployment is High risk: a person confirms it before it runs; follow it with squid_wait_task."),
-        McpToolDefinition.Changes<CreatePackageUploadTicketCommand>(PreparePackageUpload, "Prepare a package upload", $"Give the .zip or .tar.gz file's exact sizeBytes (wc -c) and sha256 (sha256sum); answers a one-time uploadUrl, a curl command and a pageUrl. If you can run a shell, run the curl with <file> replaced by the file's path, before expiresAt; its answer is the stored package version. Otherwise ask the person to open pageUrl and choose the file. Then publish it with {RecommendRecipes} and {PlanPublish}. Calling again with the same arguments answers the same URL while it lives; pass a new idempotencyKey for a new one once it was used.", PackageUploadTicketCodec.Lifetime),
+        McpToolDefinition.Changes<CreatePackageUploadTicketCommand>(PreparePackageUpload, "Prepare a package upload", $"If you can run a shell, give the .zip or .tar.gz file's exact sizeBytes (wc -c) and sha256 (sha256sum); answers a one-time uploadUrl and a curl command: run it with <file> replaced by the file's path, before expiresAt; its answer is the stored package version. Without a shell, pass mode \"page\" and leave both out: such a ticket uploads only for the person who owns this API key, signed in to Squid, so ask them to open pageUrl, sign in as themselves and choose the file (the page measures it), then follow the ticketId with {WaitUpload}, which says when it is stored and as which version. Then publish it with {RecommendRecipes} and {PlanPublish}. A service account's key (no person signs in as it) must pass sizeBytes and sha256, in page mode too. Calling again with the same arguments answers the same URL while it lives; pass a new idempotencyKey for a new one once it was used.", PackageUploadTicketCodec.Lifetime),
+        McpToolDefinition.Sends<WaitPackageUploadRequest>(WaitUpload, "Wait for a package upload", $"Follows an upload ticket by its ticketId (from {PreparePackageUpload}): waits up to waitSeconds (default 20) and answers as soon as the file is stored, an upload starts or fails, or the ticket expires, with its state (Pending, Uploaded, Failed), the stored packageId and version, size and sha256, or the error. Call again while it is Pending; tell the user what happened between calls."),
         McpToolDefinition.Sends<GetRecipeRecommendationsRequest>(RecommendRecipes, "Recommend recipes", $"Takes the packageId and version of an uploaded package; answers what was detected in it (facts) and the recipes that fit, best first, each with its reasons and the inputs publishing with it asks for. {PublishFlow}"),
         McpToolDefinition.Plans<PublishPackageCommand>(PlanPublish, "Plan a publish", $"{PreviewsOnly} Give the packageId and version, the environmentId, the targetRoles to run on and the recipe's inputs (recipeKind picks a recipe other than the best). The preview's details say what it creates: the project, its steps, the release and the deployment. A publish is High risk: a person confirms it before it runs. {PublishFlow}")
     ];

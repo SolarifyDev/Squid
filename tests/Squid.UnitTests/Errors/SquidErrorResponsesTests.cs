@@ -147,6 +147,8 @@ public class SquidErrorResponsesTests
         { typeof(PackageUploadTicketUsedException), HttpStatusCode.Conflict },
         { typeof(PackageUploadSizeMismatchException), HttpStatusCode.BadRequest },
         { typeof(PackageUploadDigestMismatchException), HttpStatusCode.BadRequest },
+        { typeof(PackageUploadDeclarationMissingException), HttpStatusCode.BadRequest },
+        { typeof(PackageUploadSignInRequiredException), HttpStatusCode.Unauthorized },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotNotFoundException), HttpStatusCode.NotFound },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotClosedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotLimitReachedException), HttpStatusCode.Conflict },
@@ -248,6 +250,8 @@ public class SquidErrorResponsesTests
     [InlineData(typeof(PackageUploadTicketUsedException), "UploadTicketUsed")]
     [InlineData(typeof(PackageUploadSizeMismatchException), "UploadSizeMismatch")]
     [InlineData(typeof(PackageUploadDigestMismatchException), "UploadDigestMismatch")]
+    [InlineData(typeof(PackageUploadDeclarationMissingException), "UploadDeclarationMissing")]
+    [InlineData(typeof(PackageUploadSignInRequiredException), "UploadSignInRequired")]
     [InlineData(typeof(InvalidOperationException), null)]
     public void From_CarriesTheErrorKind(Type exceptionType, string expected)
     {

@@ -41,7 +41,10 @@ public class AgentContextDto
             "releases from a projectId alone on squid_plan_create_release: the default channel, the next version and each package step's version are worked out and previewed (rich and details); selectedPackages only pins versions",
             "defaultChannelId on a project read; version filter on the release list",
             "squid_describe_resource_type",
-            "account credentials secret per field: plain fields (user names, ids) take values, only secret fields take {\"$secret\": …}"
+            "account credentials secret per field: plain fields (user names, ids) take values, only secret fields take {\"$secret\": …}",
+            "squid_wait_upload",
+            "mode \"page\" on squid_prepare_package_upload: no sizeBytes or sha256, the person who asked uploads on the page, signed in, and it measures the file",
+            "ticketId on squid_prepare_package_upload and the upload ticket status read (pending, uploaded with the stored version, failed)"
         ]
     };
 
