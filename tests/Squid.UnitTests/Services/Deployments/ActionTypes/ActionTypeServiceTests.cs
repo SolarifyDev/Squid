@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.Deployments.ActionTypes;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
@@ -102,7 +103,26 @@ public class ActionTypeServiceTests
     [InlineData("squid.script")]
     public void Get_AnswersTheFullSpec_IgnoringCase(string type)
     {
-        _service.Get(type).ShouldBeSameAs(ActionTypeCatalog.Spec(SpecialVariables.ActionTypes.Script));
+        var described = _service.Get(type);
+
+        (described with { CommonProperties = null }).ShouldBe(ActionTypeCatalog.Spec(SpecialVariables.ActionTypes.Script));
+        described.CommonProperties.ShouldBeSameAs(StepCommonPropertySpecs.All);
+    }
+
+    // Every type answers the same settings every step has, each saying where it is written; a type's own properties never carry a location.
+    [Fact]
+    public void ADescribedTypesJson_CarriesTheCommonProperties_WithTheirLocations()
+    {
+        var json = JsonSerializer.SerializeToNode(_service.Get(SpecialVariables.ActionTypes.Manual), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var common = json["commonProperties"]!.AsArray();
+        var roles = common.Single(p => p!["key"]!.GetValue<string>() == SpecialVariables.Step.TargetRoles)!;
+        var condition = common.Single(p => p!["key"]!.GetValue<string>() == StepCommonPropertySpecs.ConditionField)!;
+
+        roles["location"]!.GetValue<string>().ShouldBe("StepProperty");
+        condition["location"]!.GetValue<string>().ShouldBe("StepField");
+        condition["allowedValues"]!.AsArray().Count.ShouldBe(4);
+        common.Single(p => p!["key"]!.GetValue<string>() == StepCommonPropertySpecs.EnvironmentsField)!["type"]!.GetValue<string>().ShouldBe("IdList");
+        json["properties"]!.AsArray().ShouldAllBe(p => !p!.AsObject().ContainsKey("location"));
     }
 
     [Theory]

@@ -10,8 +10,32 @@ namespace Squid.Message.Models.AiAgents;
 /// </summary>
 public class AgentContextDto
 {
-    /// <summary>The version of the agent contract (context, operation search and description) this server speaks; raised only on a breaking change.</summary>
-    public const int CurrentContractVersion = 1;
+    /// <summary>
+    /// The version of the agent contract (context, operation search and description, the MCP tools) this server speaks. Raised when the contract
+    /// grows by something a skill relies on, so a skill checks it is at least the version that added what it uses (<see cref="ContractChanges"/>).
+    /// </summary>
+    public const int CurrentContractVersion = 2;
+
+    /// <summary>
+    /// What each contract version added, by version: the MCP tools (by name) and the features agents rely on. A version is never edited once a
+    /// server shipped it; a new tool goes into a new version.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<int, IReadOnlyList<string>> ContractChanges = new Dictionary<int, IReadOnlyList<string>>
+    {
+        [1] =
+        [
+            "squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan",
+            "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log",
+            "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy"
+        ],
+        [2] =
+        [
+            "squid_prepare_package_upload", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_recommend_recipes", "squid_plan_publish",
+            "secret slots: {\"$secret\": …} in plan arguments, secretsNeeded and previewAgainWith",
+            "commonProperties on a described step type",
+            "path (a camelCase JSON pointer) on fieldErrors, blockers and warnings over MCP"
+        ]
+    };
 
     public int AgentContractVersion { get; set; }
 

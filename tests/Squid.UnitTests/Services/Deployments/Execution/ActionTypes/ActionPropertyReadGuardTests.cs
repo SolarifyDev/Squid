@@ -1,4 +1,5 @@
 using System.Linq;
+using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ActionTypes;
@@ -21,13 +22,11 @@ namespace Squid.UnitTests.Services.Deployments.Execution.ActionTypes;
 public class ActionPropertyReadGuardTests(ITestOutputHelper output)
 {
     /// <summary>
-    /// <c>Squid.Action.*</c> names that are read at execution but are not action properties, so no spec declares them.
+    /// <c>Squid.Action.*</c> names that are read at execution but are not action properties, so no action type's spec declares them: the step
+    /// properties every type shares (<see cref="StepCommonPropertySpecs"/>, the one list of them), and the variables below.
     /// </summary>
-    internal static readonly IReadOnlySet<string> NotActionProperties = new[]
+    internal static readonly IReadOnlySet<string> NotActionProperties = StepCommonPropertySpecs.StepPropertyKeys.Concat(new[]
         {
-            // Step properties, stored on the step and read for every action type (DeploymentStepDto.Properties).
-            SpecialVariables.Step.TargetRoles, SpecialVariables.Step.RunOnServer, SpecialVariables.Step.WorkerPoolId, SpecialVariables.Step.Container,
-
             // Variables a target's endpoint contributes (Kubernetes, SSH, OpenClaw endpoint contributors) or an operator sets as a project or
             // machine variable (CustomKubectlExecutable, SuppressEnvironmentLogging): read from the variable set, never written by a step.
             SpecialVariables.Kubernetes.ClusterUrl, SpecialVariables.Kubernetes.SkipTlsVerification, SpecialVariables.Kubernetes.ClusterCertificate, SpecialVariables.Kubernetes.OutputKubectlVersion,
@@ -40,7 +39,7 @@ public class ActionPropertyReadGuardTests(ITestOutputHelper output)
             // staged package's hash, path segments and original file name.
             SpecialVariables.Action.PackageVersion, SpecialVariables.Action.InstallationDirectoryPath,
             "Squid.Action.Package.Hash", "Squid.Action.Package.OriginalPath", "Squid.Action.Package.Path.Environment", "Squid.Action.Package.Path.Project", "Squid.Action.Package.Path.Package", "Squid.Action.Package.Path.Version"
-        }
+        })
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The pipeline and the step-level handlers, which run for every action type.</summary>
@@ -132,7 +131,7 @@ public class ActionPropertyReadGuardTests(ITestOutputHelper output)
         var consumer = Consumers.Single(c => c.Name == consumerName);
         var violations = ConsumerViolations(consumer, ActionTypeCatalog.Specs);
 
-        violations.ShouldBeEmpty($"{consumerName} reads keys no action type it serves declares (file: keys). Declare each on the type that uses it, or, if it is not a step property, add it to NotActionProperties with the reason");
+        violations.ShouldBeEmpty($"{consumerName} reads keys no action type it serves declares (file: keys). Declare each on the type that uses it, a step property in StepCommonPropertySpecs, or, if it is a variable no step sets, add it to NotActionProperties with the reason");
     }
 
     [Fact]

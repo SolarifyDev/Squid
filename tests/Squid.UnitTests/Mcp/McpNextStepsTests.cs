@@ -36,7 +36,7 @@ public class McpNextStepsTests
         [new PlanOperationRejectedException(PlanIssueCodes.UnknownOperation, "no"), HttpStatusCode.BadRequest, "squid_search_operations"],
         [new PlanOperationRejectedException(PlanIssueCodes.MissingRouteValue, "no"), HttpStatusCode.BadRequest, "squid_describe_operation"],
         [new PermissionDeniedException(Permission.ProjectView, "no"), HttpStatusCode.Forbidden, "ProjectView"],
-        [new ValidationException([new ValidationFailure("Take", "too big")]), HttpStatusCode.BadRequest, "Fix Take"],
+        [new ValidationException([new ValidationFailure("Take", "too big")]), HttpStatusCode.BadRequest, "Fix /take"],
         [new InvalidOperationException("boom"), HttpStatusCode.InternalServerError, "do not retry blindly"]
     ];
 
