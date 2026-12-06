@@ -26,6 +26,12 @@ public class ServerTaskProgressUpdateDto
 
     public ServerTaskProgressDto Progress { get; set; }
 
+    /// <summary>Every step that has started, in process order, each with its status, times, targets and error; empty before the first step starts.</summary>
+    public List<ServerTaskStepStatusDto> Steps { get; set; } = [];
+
+    /// <summary>How many of the earliest finished steps were left out of <see cref="Steps"/> so the answer stays whole (a very long process).</summary>
+    public int EarlierStepsOmitted { get; set; }
+
     /// <summary>The lines after the cursor, bounded by count and by characters; a single line too long for one answer is cut and marked.</summary>
     public List<ServerTaskLogElementDto> NewLines { get; set; } = [];
 }

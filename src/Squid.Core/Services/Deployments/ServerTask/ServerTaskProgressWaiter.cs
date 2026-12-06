@@ -39,9 +39,11 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     private readonly IActivityLogDataProvider _activityLogDataProvider;
     private readonly ServerTaskProgressWaitSetting _setting;
     private readonly McpSetting _mcpSetting;
+    private readonly IServerTaskStepReader _stepReader;
 
-    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting)
+    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting)
     {
+        _stepReader = stepReader;
         _mcpSetting = mcpSetting;
         _taskDataProvider = taskDataProvider;
         _logDataProvider = logDataProvider;
@@ -125,8 +127,9 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     private async Task<ServerTaskProgressUpdateDto> BuildUpdateAsync(Observation latest, long? cursor, int take, CancellationToken ct)
     {
         var nodes = await _activityLogDataProvider.GetTreeByTaskIdAsync(latest.Task.Id, ct).ConfigureAwait(false);
+        var (steps, omitted) = StepsWithinBudget(await _stepReader.ReadAsync(latest.Task.Id, nodes, ct).ConfigureAwait(false), StepBudget());
         var page = latest.Lines.Take(take).Select(ServerTaskService.MapLog).ToList();
-        var lines = WithinBudget(page, LineBudget());
+        var lines = WithinBudget(page, LineBudget(SizeOf(steps)));
 
         return new ServerTaskProgressUpdateDto
         {
@@ -136,14 +139,35 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
             HasPendingInterruptions = latest.Task.HasPendingInterruptions,
             CurrentStep = CurrentStepOf(nodes),
             Progress = ServerTaskService.BuildProgress(latest.Task, nodes),
+            Steps = steps,
+            EarlierStepsOmitted = omitted,
             NewLines = lines,
             HasMoreLines = latest.Lines.Count > take || lines.Count < page.Count,
             NextSequenceNumber = NextCursor(lines, cursor)
         };
     }
 
-    // The lines' share of an answer an MCP client is sent whole: what is left of MaxResultChars after the rest of the answer and the next step.
-    private int LineBudget() => Math.Max(_mcpSetting.MaxResultChars - AnswerHeadroomChars, MinLineBudgetChars);
+    // The lines' share of an answer an MCP client is sent whole: what is left of MaxResultChars after the steps, the rest of the answer and the next step.
+    private int LineBudget(int stepChars) => Math.Max(_mcpSetting.MaxResultChars - AnswerHeadroomChars - stepChars, MinLineBudgetChars);
+
+    // The steps never take more than half of what the answer has besides its headroom, so the lines always keep the other half.
+    private int StepBudget() => Math.Max((_mcpSetting.MaxResultChars - AnswerHeadroomChars) / 2, 0);
+
+    /// <summary>
+    /// The steps that fit <paramref name="budget"/> characters of JSON: the earliest are left out first (a run is followed from where it is), and
+    /// how many were left out is answered with them.
+    /// </summary>
+    internal static (List<ServerTaskStepStatusDto> Steps, int Omitted) StepsWithinBudget(List<ServerTaskStepStatusDto> steps, int budget)
+    {
+        var sizes = steps.Select(s => JsonSerializer.Serialize(s).Length + 1).ToList();
+        var skip = 0;
+
+        for (var total = sizes.Sum() + 2; skip < steps.Count && total > budget; skip++) total -= sizes[skip];
+
+        return (steps.Skip(skip).ToList(), skip);
+    }
+
+    private static int SizeOf(List<ServerTaskStepStatusDto> steps) => JsonSerializer.Serialize(steps).Length;
 
     /// <summary>
     /// The first lines that fit <paramref name="budget"/> characters of JSON (measured with every non-ASCII character escaped, the most it can take).

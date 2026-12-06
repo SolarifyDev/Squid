@@ -38,6 +38,7 @@ public class SecretInputsDocumentedE2ETests : IClassFixture<ApiHostE2EFixture<Se
     [InlineData("CreateUserCommand", "password")]
     [InlineData("ChangePasswordCommand", "newPassword")]
     [InlineData("ApplyPlanCommand", "token")]
+    [InlineData("CreateDeploymentCommand", "sensitiveFormValues")]
     public async Task TheCanonicalDocument_MarksTheSecretInput(string schema, string property)
     {
         var document = OpenApiHttp.Parse(await OpenApiHttp.ReadDocumentJsonAsync(_fixture, OpenApiDocuments.Canonical)).Document;

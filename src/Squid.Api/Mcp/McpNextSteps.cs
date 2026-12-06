@@ -15,6 +15,7 @@ using Squid.Message.Commands.Machine;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.BuiltInPackages;
+using Squid.Message.Models.Deployments.Interruption;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.Publishing;
@@ -56,6 +57,7 @@ public static class McpNextSteps
     {
         ServerTaskProgressUpdateDto update => ForProgress(update),
         ServerTaskSummaryDto task => ForTask(task),
+        PagedResult<InterruptionDto> interruptions => ForInterruptions(interruptions),
         PackageUploadTicketDto ticket => ForUploadTicket(ticket),
         PackageUploadTicketStatusDto upload => ForUpload(upload),
         RecipeRecommendationsDto recommendations => ForRecommendations(recommendations),
@@ -131,12 +133,15 @@ public static class McpNextSteps
 
         if (update.IsCompleted) return Finished(update.State);
 
-        if (update.HasPendingInterruptions) return $"The task waits for a person (a manual intervention or a failure to decide): tell the user to answer it in Squid, then call squid_wait_task again with {CursorOf(update)}.";
+        if (update.HasPendingInterruptions) return $"The task waits for a person (a manual intervention or a failure to decide): read what it asks with {McpTools.ListInterruptions} (taskId {update.TaskId}), tell the user its instructions and options and ask them to answer it in Squid (you cannot), then call squid_wait_task again with {CursorOf(update)}.";
 
         if (IsPaused(update.State)) return $"The task is paused and will not move until a person resumes it in Squid (or the server resumes it after a restart): tell the user. Wait less often: call squid_wait_task again with {CursorOf(update)} and waitSeconds 25 only while the user wants you to follow it.";
 
         return $"Tell the user what the task is doing, then call squid_wait_task again with {CursorOf(update)}.";
     }
+
+    // Answering is a person's: the submit is human-only, whatever the agent's key may do.
+    private static string ForInterruptions(PagedResult<InterruptionDto> interruptions) => interruptions.Items.Count == 0 ? "Nothing waits for a person now: follow the task with squid_wait_task." : $"Only a person answers these, in Squid (on the deployment's page); you cannot. Tell the user each one's instructions and options{(interruptions.Items.Any(i => i.ResponsibleTeams is { Count: > 0 }) ? " and that a member of its responsible teams must answer it" : string.Empty)}, then follow the task with squid_wait_task.";
 
     private static bool IsPaused(string state) => string.Equals(state, Squid.Core.Services.Deployments.ServerTask.TaskState.Paused, StringComparison.OrdinalIgnoreCase);
 
@@ -256,6 +261,7 @@ public static class McpNextSteps
         [PlanIssueCodes.EnvironmentNotAllowedByLifecycle] = "The lifecycle does not let this release reach that environment yet: ask the user for another environment; do not change the lifecycle unasked.",
         [PlanIssueCodes.DeploymentBlocked] = "Squid would refuse this deployment (the message says why); explain it to the user.",
         [PlanIssueCodes.PreviewFailed] = "The operation's checks could not run on the server; report the message to the user, and do not retry blindly.",
+        [PlanIssueCodes.PromptedVariableMissing] = "Ask the user for each named prompted variable's value (its label says what it is), then preview again with it in formValues by variable name; a sensitive one goes in sensitiveFormValues as {\"$secret\": \"new\", \"label\": \"<its label>\"} and the user enters it in Squid: never ask for that value in the conversation.",
         [PlanIssueCodes.AmbiguousProperty] = "A property is named twice in spellings that differ only by case: name each property once, then call again.",
 
         // Secrets

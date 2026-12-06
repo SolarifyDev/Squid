@@ -49,7 +49,11 @@ public class AgentContextDto
             "environmentId on squid_recommend_recipes: each recipe lists the actionTypes and targetKinds it produces and says runsInEnvironment (environmentMismatch says why not); those that run there come first, and nextStep names the recipe and its inputs",
             "the kubernetes-containers recipe: a Dockerfile app as a Kubernetes containers step (and a Service when its port is known) on Kubernetes API or agent targets, from an image input the agent builds and pushes to a registry, and an optional namespace input (empty: the target's own namespace)",
             "RecipeTargetMismatch blocker on squid_plan_publish: the recipe runs on none of the target kinds the publish deploys to; the message names a recipe that does",
-            "secrets masked in every answer to an AI agent (REST and MCP), a value it must act on (a plan token) excepted; a new API key comes as revealUrl, the page where the person views it once"
+            "secrets masked in every answer to an AI agent (REST and MCP), a value it must act on (a plan token) excepted; a new API key comes as revealUrl, the page where the person views it once",
+            "squid_list_interruptions",
+            "steps on squid_wait_task and squid_get_task: each started step's status, start and end, targets and error",
+            "promptedVariables on a deployment preview, the PromptedVariableMissing blocker, and sensitiveFormValues on a deployment, which takes {\"$secret\": …}",
+            "instructions, options and responsibleTeams on a task's interruptions"
         ]
     };
 

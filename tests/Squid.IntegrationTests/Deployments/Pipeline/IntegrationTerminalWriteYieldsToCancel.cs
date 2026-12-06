@@ -216,6 +216,8 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
             return task;
         }
 
+        public Task<ServerTaskSummaryDto> GetTaskWithStepsAsync(int taskId, CancellationToken ct = default) => inner.GetTaskWithStepsAsync(taskId, ct);
+
         public Task<StartExecutingResult> StartExecutingAsync(int taskId, CancellationToken ct = default) => inner.StartExecutingAsync(taskId, ct);
 
         public Task<StartExecutingResult> StartExecutingAsync(int taskId, string leaseOwner, CancellationToken ct = default) => inner.StartExecutingAsync(taskId, leaseOwner, ct);
