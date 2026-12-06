@@ -166,6 +166,8 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
             var all = Data(await CallAsync(client, McpTools.ListStepTypes, new { }));
             var script = Data(await CallAsync(client, McpTools.DescribeStepType, new { type = "Squid.Script" }));
             var reserved = Error(await CallAsync(client, McpTools.DescribeStepType, new { type = "Squid.HttpRequest" }, expectError: true));
+            var containers = Data(await CallAsync(client, McpTools.DescribeStepType, new { type = "Squid.KubernetesDeployContainers" }));
+            var containersSchema = containers["properties"]!.AsArray().Single(p => p!["key"]!.GetValue<string>() == "Squid.Action.KubernetesContainers.Containers")!["jsonSchema"]!;
 
             kubernetes.Count.ShouldBe(8);
             kubernetesPage["totalCount"]!.GetValue<int>().ShouldBe(8);
@@ -178,6 +180,10 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
             script["commonProperties"]!.AsArray().Single(p => p!["key"]!.GetValue<string>() == "Squid.Action.TargetRoles")!["location"]!.GetValue<string>().ShouldBe("StepProperty");
             script["commonProperties"]!.AsArray().Single(p => p!["key"]!.GetValue<string>() == "startTrigger")!["location"]!.GetValue<string>().ShouldBe("StepField");
             reserved["code"]!.GetValue<int>().ShouldBe(404);
+            containersSchema["type"]!.GetValue<string>().ShouldBe("array");
+            containersSchema["items"]!["properties"]!["Ports"]!["items"]!["properties"]!["value"]!["type"]!.GetValue<string>().ShouldBe("string");
+            containersSchema["items"]!["additionalProperties"]!.GetValue<bool>().ShouldBeFalse();
+            script["properties"]!.AsArray().ShouldAllBe(p => !p!.AsObject().ContainsKey("jsonSchema"), "only Json and Yaml properties carry a schema");
         }
         finally
         {

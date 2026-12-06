@@ -134,7 +134,104 @@
       {
         "key": "Squid.Action.IISWebSite.Bindings",
         "type": "Json",
-        "help": "List bindings as JSON: [{protocol, ipAddress, port, host, thumbprint|certificateVariable, requireSni, enabled}]; enabled and requireSni are required."
+        "help": "List bindings as JSON: [{protocol, ipAddress, port, host, thumbprint|certificateVariable, requireSni, enabled}]; enabled required, requireSni when enabled.",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "protocol": {
+                "type": "string",
+                "description": "http (default), https, net.tcp, net.pipe, net.msmq or msmq.formatname."
+              },
+              "ipAddress": {
+                "type": "string",
+                "description": "An IP address, or * (default) for all."
+              },
+              "port": {
+                "description": "The port.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "host": {
+                "type": "string",
+                "description": "The host name; empty for any."
+              },
+              "thumbprint": {
+                "type": "string",
+                "description": "For https: the thumbprint of a certificate in LocalMachine on the target."
+              },
+              "certificateVariable": {
+                "type": "string",
+                "description": "For https: the name of a certificate variable; wins over thumbprint."
+              },
+              "requireSni": {
+                "description": "true/false, or \"True\"/\"False\".",
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "True",
+                      "False"
+                    ],
+                    "caseInsensitive": true
+                  }
+                ]
+              },
+              "enabled": {
+                "description": "False skips the binding.",
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "True",
+                      "False"
+                    ],
+                    "caseInsensitive": true
+                  }
+                ]
+              }
+            },
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "requireSni"
+                ],
+                "caseInsensitive": true
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "enum": [
+                      false,
+                      "False"
+                    ],
+                    "caseInsensitive": true
+                  }
+                },
+                "caseInsensitive": true
+              }
+            ],
+            "caseInsensitive": true
+          }
+        }
       },
       {
         "key": "Squid.Action.IISWebSite.ExistingBindings",
@@ -697,12 +794,43 @@
       {
         "key": "Squid.Action.Helm.ValueSources",
         "type": "Json",
-        "help": "List value sources as JSON: [{Type: InlineYaml|KeyValues, Value}]; a KeyValues Value is a JSON object of strings."
+        "help": "List value sources as JSON: [{Type: InlineYaml|KeyValues, Value}]; for per-environment values, scope a variable and use it as the Value.",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "Type": {
+                "type": "string",
+                "description": "InlineYaml: Value is a values.yaml text. KeyValues: Value is a JSON object of strings, encoded as a string.",
+                "enum": [
+                  "InlineYaml",
+                  "KeyValues"
+                ],
+                "caseInsensitive": true
+              },
+              "Value": {
+                "type": "string",
+                "description": "A string: YAML for InlineYaml, a JSON object of strings for KeyValues; may hold #{Variables}."
+              }
+            },
+            "required": [
+              "Type",
+              "Value"
+            ],
+            "additionalProperties": false,
+            "caseInsensitive": true
+          }
+        }
       },
       {
         "key": "Squid.Action.Helm.YamlValues",
         "type": "Yaml",
-        "help": "Paste a values.yaml; ignored when ValueSources is set."
+        "help": "Paste a values.yaml; ignored when ValueSources is set.",
+        "jsonSchema": {
+          "type": "object",
+          "description": "Helm values: a YAML mapping."
+        }
       },
       {
         "key": "Squid.Action.Helm.KeyValues",
@@ -815,7 +943,39 @@
         "key": "Squid.Action.KubernetesContainers.ConfigMapValues",
         "type": "Json",
         "required": "Always",
-        "help": "Set the ConfigMap data as a JSON object of key to value."
+        "help": "Set the ConfigMap data as a JSON object of key to value.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.Namespace",
@@ -879,7 +1039,591 @@
       {
         "key": "Squid.Action.KubernetesContainers.Containers",
         "type": "Json",
-        "help": "List the containers as JSON (Name, Image or FeedId+PackageId, Ports, Resources, env, probes); none means no workload."
+        "help": "List the containers as JSON (Name, Image or FeedId+PackageId, Ports, Resources, env, probes); none means no workload.",
+        "jsonSchema": {
+          "type": "array",
+          "description": "One entry per container; each needs Image, or PackageId (+ FeedId) whose version the release picks.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "Name": {
+                "type": "string",
+                "description": "The container name; default container. Also the package reference name a release selects its version under."
+              },
+              "Image": {
+                "type": "string",
+                "description": "A full image reference, e.g. nginx:1.27."
+              },
+              "PackageId": {
+                "type": "string",
+                "description": "The image name in the feed; the release picks its tag."
+              },
+              "FeedId": {
+                "description": "The id of the container registry feed holding PackageId.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "CreateFeedSecrets": {
+                "type": "string",
+                "description": "True to create an image pull secret from the feed's credentials."
+              },
+              "IsInitContainer": {
+                "type": "string",
+                "description": "True for an init container."
+              },
+              "Ports": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "description": "The port name; default http."
+                    },
+                    "value": {
+                      "type": "string",
+                      "description": "The container port number, as a string."
+                    },
+                    "option": {
+                      "type": "string",
+                      "description": "TCP (default), UDP or SCTP."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "Resources": {
+                "type": "object",
+                "properties": {
+                  "requests": {
+                    "type": "object",
+                    "description": "cpu, memory, …: string quantities such as \"250m\" or \"256Mi\".",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "limits": {
+                    "type": "object",
+                    "description": "cpu, memory, …: string quantities.",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "VolumeMounts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "description": "The volume name."
+                    },
+                    "value": {
+                      "type": "string",
+                      "description": "The mount path."
+                    },
+                    "option": {
+                      "type": "string",
+                      "description": "The sub path."
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "EnvironmentVariables": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "description": "The variable name."
+                    },
+                    "value": {
+                      "type": "string",
+                      "description": "The value."
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "ConfigMapEnvironmentVariables": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/EnvVarSource"
+                }
+              },
+              "SecretEnvironmentVariables": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/EnvVarSource"
+                }
+              },
+              "FieldRefEnvironmentVariables": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "description": "The variable name."
+                    },
+                    "value": {
+                      "type": "string",
+                      "description": "The field path, e.g. metadata.name."
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "ConfigMapEnvFromSource": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "description": "The ConfigMap name."
+                    },
+                    "value": {
+                      "type": "string",
+                      "description": "A variable name prefix."
+                    },
+                    "option": {
+                      "type": "string",
+                      "description": "True or False."
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "SecretEnvFromSource": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "description": "The Secret name."
+                    },
+                    "value": {
+                      "type": "string",
+                      "description": "A variable name prefix."
+                    },
+                    "option": {
+                      "type": "string",
+                      "description": "True or False."
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "LivenessProbe": {
+                "$ref": "#/$defs/Probe"
+              },
+              "ReadinessProbe": {
+                "$ref": "#/$defs/Probe"
+              },
+              "StartupProbe": {
+                "$ref": "#/$defs/Probe"
+              },
+              "SecurityContext": {
+                "type": "object",
+                "properties": {
+                  "runAsUser": {
+                    "type": "string",
+                    "description": "A user id, as a string."
+                  },
+                  "runAsGroup": {
+                    "type": "string",
+                    "description": "A group id, as a string."
+                  },
+                  "runAsNonRoot": {
+                    "type": "string",
+                    "description": "True or False."
+                  },
+                  "readOnlyRootFilesystem": {
+                    "type": "string",
+                    "description": "True or False."
+                  },
+                  "allowPrivilegeEscalation": {
+                    "type": "string",
+                    "description": "True or False."
+                  },
+                  "privileged": {
+                    "type": "string",
+                    "description": "True or False."
+                  },
+                  "capabilities": {
+                    "type": "object",
+                    "properties": {
+                      "add": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "drop": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "seLinuxOptions": {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      },
+                      "user": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              },
+              "Lifecycle": {
+                "type": "object",
+                "properties": {
+                  "postStart": {
+                    "$ref": "#/$defs/LifecycleHook"
+                  },
+                  "preStop": {
+                    "$ref": "#/$defs/LifecycleHook"
+                  }
+                },
+                "additionalProperties": false,
+                "caseInsensitive": true
+              },
+              "ImagePullPolicy": {
+                "type": "string",
+                "description": "Always, IfNotPresent or Never."
+              },
+              "TerminationMessagePath": {
+                "type": "string"
+              },
+              "TerminationMessagePolicy": {
+                "type": "string",
+                "description": "File or FallbackToLogsOnError."
+              },
+              "Command": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "string",
+                    "description": "One entry per line."
+                  }
+                ]
+              },
+              "Args": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "string",
+                    "description": "One entry per line."
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "Image": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "Image"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "PackageId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "PackageId"
+                ]
+              }
+            ]
+          },
+          "$defs": {
+            "EnvVarSource": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "The variable name."
+                },
+                "value": {
+                  "type": "string",
+                  "description": "The ConfigMap or Secret name."
+                },
+                "option": {
+                  "type": "string",
+                  "description": "The key in it."
+                },
+                "optional": {
+                  "type": "string",
+                  "description": "True or False."
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "additionalProperties": false
+            },
+            "Probe": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "description": "exec, httpGet or tcpSocket; informational."
+                },
+                "exec": {
+                  "$ref": "#/$defs/ExecAction"
+                },
+                "httpGet": {
+                  "$ref": "#/$defs/HttpGetAction"
+                },
+                "tcpSocket": {
+                  "$ref": "#/$defs/TcpSocketAction"
+                },
+                "initialDelaySeconds": {
+                  "type": "string",
+                  "description": "Seconds, as a string."
+                },
+                "periodSeconds": {
+                  "type": "string",
+                  "description": "Seconds, as a string."
+                },
+                "timeoutSeconds": {
+                  "type": "string",
+                  "description": "Seconds, as a string."
+                },
+                "successThreshold": {
+                  "type": "string",
+                  "description": "A count, as a string."
+                },
+                "failureThreshold": {
+                  "type": "string",
+                  "description": "A count, as a string."
+                }
+              },
+              "additionalProperties": false
+            },
+            "LifecycleHook": {
+              "description": "{type, command} / {type, host, path, port, …} (flat), or {type?, exec|httpGet|tcpSocket: {…}} (nested).",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "exec",
+                        "httpGet",
+                        "tcpSocket"
+                      ],
+                      "caseInsensitive": true
+                    },
+                    "exec": {
+                      "$ref": "#/$defs/ExecAction"
+                    },
+                    "httpGet": {
+                      "$ref": "#/$defs/HttpGetAction"
+                    },
+                    "tcpSocket": {
+                      "$ref": "#/$defs/TcpSocketAction"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "exec",
+                        "httpGet",
+                        "tcpSocket"
+                      ],
+                      "caseInsensitive": true
+                    },
+                    "command": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "string",
+                          "description": "One entry per line."
+                        }
+                      ]
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "port": {
+                      "type": "string",
+                      "description": "The port number or name, as a string."
+                    },
+                    "scheme": {
+                      "type": "string",
+                      "description": "HTTP or HTTPS."
+                    },
+                    "httpHeaders": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "ExecAction": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "string",
+                      "description": "One entry per line."
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "HttpGetAction": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "string",
+                  "description": "The port number or name, as a string."
+                },
+                "scheme": {
+                  "type": "string",
+                  "description": "HTTP or HTTPS."
+                },
+                "httpHeaders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "TcpSocketAction": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "string",
+                  "description": "The port number or name, as a string."
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.DeploymentResourceType",
@@ -965,22 +1709,174 @@
       {
         "key": "Squid.Action.KubernetesContainers.DeploymentLabels",
         "type": "Json",
-        "help": "Set labels as a JSON object; they also form the selector (default app=<name>)."
+        "help": "Set labels as a JSON object; they also form the selector (default app=<name>).",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.DeploymentAnnotations",
         "type": "Json",
-        "help": "Set workload annotations as a JSON object."
+        "help": "Set workload annotations as a JSON object.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.PodAnnotations",
         "type": "Json",
-        "help": "Set pod annotations as a JSON object."
+        "help": "Set pod annotations as a JSON object.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.CombinedVolumes",
         "type": "Json",
-        "help": "List volumes as JSON: [{Name, Type, ReferenceName, ResourceNameMode, Items}]."
+        "help": "List volumes as JSON: [{Name, Type, ReferenceName, ResourceNameMode, Items}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "Name": {
+                "type": "string",
+                "description": "The volume name containers mount."
+              },
+              "Type": {
+                "type": "string",
+                "enum": [
+                  "ConfigMap",
+                  "Secret",
+                  "EmptyDir",
+                  "PVC",
+                  "HostPath"
+                ],
+                "caseInsensitive": true
+              },
+              "ReferenceName": {
+                "type": "string",
+                "description": "The ConfigMap, Secret or claim name, or the host path."
+              },
+              "ResourceNameMode": {
+                "type": "string",
+                "description": "LinkedResource with no ReferenceName uses this step's own ConfigMap or Secret.",
+                "enum": [
+                  "LinkedResource",
+                  "CustomResource"
+                ],
+                "caseInsensitive": true
+              },
+              "Items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "Name",
+              "Type"
+            ],
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.PodTerminationGracePeriodSeconds",
@@ -1017,7 +1913,25 @@
       {
         "key": "Squid.Action.KubernetesContainers.DnsConfigOptions",
         "type": "Json",
-        "help": "List DNS options as JSON: [{name, value}]."
+        "help": "List DNS options as JSON: [{name, value}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.PodReadinessGates",
@@ -1084,37 +1998,138 @@
       {
         "key": "Squid.Action.KubernetesContainers.PodSecuritySysctls",
         "type": "Json",
-        "help": "List sysctls as JSON: [{name, value}]."
+        "help": "List sysctls as JSON: [{name, value}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.PodSecurityImagePullSecrets",
         "type": "Json",
-        "help": "List image pull secrets as JSON: [{name}]."
+        "help": "List image pull secrets as JSON: [{name}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.HostAliases",
         "type": "Json",
-        "help": "List host aliases as JSON: [{ip, hostnames:[...]}]."
+        "help": "List host aliases as JSON: [{ip, hostnames:[...]}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ip": {
+                "type": "string"
+              },
+              "hostnames": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "string",
+                    "description": "Space-separated."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "ip"
+            ],
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.Tolerations",
         "type": "Json",
-        "help": "List tolerations as JSON: [{key, operator, value, effect}]."
+        "help": "List tolerations as JSON: [{key, operator, value, effect}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "operator": {
+                "type": "string",
+                "description": "Equal or Exists."
+              },
+              "value": {
+                "type": "string"
+              },
+              "effect": {
+                "type": "string",
+                "description": "NoSchedule, PreferNoSchedule or NoExecute."
+              },
+              "tolerationSeconds": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.NodeAffinity",
         "type": "Json",
-        "help": "Set node affinity as JSON."
+        "help": "Set node affinity as JSON.",
+        "jsonSchema": {
+          "type": "object",
+          "description": "A Kubernetes NodeAffinity object, as in a pod spec."
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.PodAffinity",
         "type": "Json",
-        "help": "Set pod affinity as JSON."
+        "help": "Set pod affinity as JSON.",
+        "jsonSchema": {
+          "type": "object",
+          "description": "A Kubernetes PodAffinity object, as in a pod spec."
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.PodAntiAffinity",
         "type": "Json",
-        "help": "Set pod anti-affinity as JSON."
+        "help": "Set pod anti-affinity as JSON.",
+        "jsonSchema": {
+          "type": "object",
+          "description": "A Kubernetes PodAntiAffinity object, as in a pod spec."
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.ServiceName",
@@ -1124,7 +2139,60 @@
       {
         "key": "Squid.Action.KubernetesContainers.ServicePorts",
         "type": "Json",
-        "help": "List ports as JSON: [{\"name\",\"port\",\"targetPort\",\"nodePort\",\"protocol\"}]."
+        "help": "List ports as JSON: [{\"name\",\"port\",\"targetPort\",\"nodePort\",\"protocol\"}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The port name; default http."
+              },
+              "port": {
+                "description": "The Service port.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "targetPort": {
+                "description": "The container port number or name.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "nodePort": {
+                "description": "The node port, for NodePort and LoadBalancer.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "protocol": {
+                "type": "string",
+                "description": "TCP (default), UDP or SCTP."
+              }
+            },
+            "required": [
+              "port"
+            ],
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.ServiceType",
@@ -1140,7 +2208,39 @@
       {
         "key": "Squid.Action.KubernetesContainers.ServiceAnnotations",
         "type": "Json",
-        "help": "Set Service annotations as a JSON object."
+        "help": "Set Service annotations as a JSON object.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.ConfigMapName",
@@ -1150,7 +2250,39 @@
       {
         "key": "Squid.Action.KubernetesContainers.ConfigMapValues",
         "type": "Json",
-        "help": "Set the ConfigMap data as a JSON object of key to value."
+        "help": "Set the ConfigMap data as a JSON object of key to value.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.SecretName",
@@ -1161,12 +2293,205 @@
         "key": "Squid.Action.KubernetesContainers.SecretValues",
         "type": "Json",
         "secret": true,
-        "help": "Set the Secret data as a JSON object (or [{Key,Value}]); reference sensitive variables."
+        "help": "Set the Secret data as a JSON object (or [{Key,Value}]); reference sensitive variables.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.IngressRules",
         "type": "Json",
-        "help": "List Ingress rules as JSON: [{host, http:{paths:[{path, pathType, backend}]}}]."
+        "help": "List Ingress rules as JSON: [{host, http:{paths:[{path, pathType, backend}]}}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "http": {
+                "type": "object",
+                "properties": {
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "description": "Default /."
+                        },
+                        "pathType": {
+                          "type": "string",
+                          "description": "Prefix (default), Exact or ImplementationSpecific."
+                        },
+                        "backend": {
+                          "type": "object",
+                          "description": "{serviceName, servicePort} or {service: {name, port: {number}}}.",
+                          "properties": {
+                            "serviceName": {
+                              "type": "string"
+                            },
+                            "servicePort": {
+                              "description": "A port number or name.",
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "service": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "port": {
+                                  "type": "object",
+                                  "properties": {
+                                    "number": {
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "serviceName": {
+                          "type": "string",
+                          "description": "Flat form of backend.serviceName."
+                        },
+                        "servicePort": {
+                          "description": "Flat form of backend.servicePort.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "integer"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "paths": {
+                "type": "array",
+                "description": "Flat form of http.paths.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Default /."
+                    },
+                    "pathType": {
+                      "type": "string",
+                      "description": "Prefix (default), Exact or ImplementationSpecific."
+                    },
+                    "backend": {
+                      "type": "object",
+                      "description": "{serviceName, servicePort} or {service: {name, port: {number}}}.",
+                      "properties": {
+                        "serviceName": {
+                          "type": "string"
+                        },
+                        "servicePort": {
+                          "description": "A port number or name.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "integer"
+                            }
+                          ]
+                        },
+                        "service": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "port": {
+                              "type": "object",
+                              "properties": {
+                                "number": {
+                                  "type": "integer"
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "serviceName": {
+                      "type": "string",
+                      "description": "Flat form of backend.serviceName."
+                    },
+                    "servicePort": {
+                      "description": "Flat form of backend.servicePort.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.IngressName",
@@ -1182,17 +2507,71 @@
       {
         "key": "Squid.Action.KubernetesContainers.IngressAnnotations",
         "type": "Json",
-        "help": "Set Ingress annotations as a JSON object."
+        "help": "Set Ingress annotations as a JSON object.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.IngressTlsCertificates",
         "type": "Json",
-        "help": "List TLS entries as JSON: [{secretName, hosts:[...]}]."
+        "help": "List TLS entries as JSON: [{secretName, hosts:[...]}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "secretName": {
+                "type": "string"
+              },
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.CustomResourceYaml",
         "type": "Yaml",
-        "help": "Paste extra resource YAML to apply verbatim."
+        "help": "Paste extra resource YAML to apply verbatim.",
+        "jsonSchema": {
+          "type": "object",
+          "description": "Kubernetes manifests: YAML documents separated by ---, each a mapping with apiVersion, kind and metadata."
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.Namespace",
@@ -1264,7 +2643,168 @@
         "key": "Squid.Action.KubernetesContainers.IngressRules",
         "type": "Json",
         "required": "Always",
-        "help": "List Ingress rules as JSON: [{host, http:{paths:[{path, pathType, backend}]}}]."
+        "help": "List Ingress rules as JSON: [{host, http:{paths:[{path, pathType, backend}]}}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "http": {
+                "type": "object",
+                "properties": {
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "description": "Default /."
+                        },
+                        "pathType": {
+                          "type": "string",
+                          "description": "Prefix (default), Exact or ImplementationSpecific."
+                        },
+                        "backend": {
+                          "type": "object",
+                          "description": "{serviceName, servicePort} or {service: {name, port: {number}}}.",
+                          "properties": {
+                            "serviceName": {
+                              "type": "string"
+                            },
+                            "servicePort": {
+                              "description": "A port number or name.",
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "service": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "port": {
+                                  "type": "object",
+                                  "properties": {
+                                    "number": {
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "serviceName": {
+                          "type": "string",
+                          "description": "Flat form of backend.serviceName."
+                        },
+                        "servicePort": {
+                          "description": "Flat form of backend.servicePort.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "integer"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "paths": {
+                "type": "array",
+                "description": "Flat form of http.paths.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Default /."
+                    },
+                    "pathType": {
+                      "type": "string",
+                      "description": "Prefix (default), Exact or ImplementationSpecific."
+                    },
+                    "backend": {
+                      "type": "object",
+                      "description": "{serviceName, servicePort} or {service: {name, port: {number}}}.",
+                      "properties": {
+                        "serviceName": {
+                          "type": "string"
+                        },
+                        "servicePort": {
+                          "description": "A port number or name.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "integer"
+                            }
+                          ]
+                        },
+                        "service": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "port": {
+                              "type": "object",
+                              "properties": {
+                                "number": {
+                                  "type": "integer"
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "serviceName": {
+                      "type": "string",
+                      "description": "Flat form of backend.serviceName."
+                    },
+                    "servicePort": {
+                      "description": "Flat form of backend.servicePort.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.IngressName",
@@ -1280,12 +2820,62 @@
       {
         "key": "Squid.Action.KubernetesContainers.IngressAnnotations",
         "type": "Json",
-        "help": "Set Ingress annotations as a JSON object."
+        "help": "Set Ingress annotations as a JSON object.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.IngressTlsCertificates",
         "type": "Json",
-        "help": "List TLS entries as JSON: [{secretName, hosts:[...]}]."
+        "help": "List TLS entries as JSON: [{secretName, hosts:[...]}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "secretName": {
+                "type": "string"
+              },
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.Namespace",
@@ -1349,7 +2939,11 @@
       {
         "key": "Squid.Action.KubernetesYaml.InlineYaml",
         "type": "Yaml",
-        "help": "Paste the manifests to apply. Set this or FeedId + PackageId; when set, the package is ignored."
+        "help": "Paste the manifests to apply. Set this or FeedId + PackageId; when set, the package is ignored.",
+        "jsonSchema": {
+          "type": "object",
+          "description": "Kubernetes manifests: YAML documents separated by ---, each a mapping with apiVersion, kind and metadata."
+        }
       },
       {
         "key": "Squid.Action.Package.FeedId",
@@ -1450,7 +3044,39 @@
         "type": "Json",
         "required": "Always",
         "secret": true,
-        "help": "Set the Secret data as a JSON object (or [{Key,Value}]); reference sensitive variables."
+        "help": "Set the Secret data as a JSON object (or [{Key,Value}]); reference sensitive variables.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.Namespace",
@@ -1521,7 +3147,60 @@
         "key": "Squid.Action.KubernetesContainers.ServicePorts",
         "type": "Json",
         "required": "Always",
-        "help": "List ports as JSON: [{\"name\",\"port\",\"targetPort\",\"nodePort\",\"protocol\"}]."
+        "help": "List ports as JSON: [{\"name\",\"port\",\"targetPort\",\"nodePort\",\"protocol\"}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The port name; default http."
+              },
+              "port": {
+                "description": "The Service port.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "targetPort": {
+                "description": "The container port number or name.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "nodePort": {
+                "description": "The node port, for NodePort and LoadBalancer.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "protocol": {
+                "type": "string",
+                "description": "TCP (default), UDP or SCTP."
+              }
+            },
+            "required": [
+              "port"
+            ],
+            "additionalProperties": false
+          }
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.ServiceType",
@@ -1537,7 +3216,39 @@
       {
         "key": "Squid.Action.KubernetesContainers.ServiceAnnotations",
         "type": "Json",
-        "help": "Set Service annotations as a JSON object."
+        "help": "Set Service annotations as a JSON object.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.DeploymentName",
@@ -1547,7 +3258,39 @@
       {
         "key": "Squid.Action.KubernetesContainers.DeploymentLabels",
         "type": "Json",
-        "help": "Set the selector labels as a JSON object; they replace the app=<name> selector."
+        "help": "Set the selector labels as a JSON object; they replace the app=<name> selector.",
+        "jsonSchema": {
+          "description": "An object of string values, or a list of {Key, Value}.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Key": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
       },
       {
         "key": "Squid.Action.KubernetesContainers.Namespace",
@@ -1797,7 +3540,23 @@
       {
         "key": "Squid.Action.OpenClaw.MessagesJson",
         "type": "Json",
-        "help": "List prior messages as JSON: [{\"role\":\"...\",\"content\":\"...\"}]."
+        "help": "List prior messages as JSON: [{\"role\":\"...\",\"content\":\"...\"}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "Role": {
+                "type": "string"
+              },
+              "Content": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "caseInsensitive": true
+          }
+        }
       },
       {
         "key": "Squid.Action.OpenClaw.AgentId",
@@ -1856,7 +3615,23 @@
       {
         "key": "Squid.Action.OpenClaw.FieldMappings",
         "type": "Json",
-        "help": "List mappings as JSON: [{\"JsonPath\":\"...\",\"OutputName\":\"...\"}]."
+        "help": "List mappings as JSON: [{\"JsonPath\":\"...\",\"OutputName\":\"...\"}].",
+        "jsonSchema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "JsonPath": {
+                "type": "string"
+              },
+              "OutputName": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "caseInsensitive": true
+          }
+        }
       },
       {
         "key": "Squid.Action.OpenClaw.TimeoutSeconds",
@@ -1895,7 +3670,11 @@
       {
         "key": "Squid.Action.OpenClaw.ArgsJson",
         "type": "Json",
-        "help": "Set the tool arguments as a JSON object."
+        "help": "Set the tool arguments as a JSON object.",
+        "jsonSchema": {
+          "type": "object",
+          "description": "The tool's arguments, passed to the gateway as they are."
+        }
       },
       {
         "key": "Squid.Action.OpenClaw.SessionKey",

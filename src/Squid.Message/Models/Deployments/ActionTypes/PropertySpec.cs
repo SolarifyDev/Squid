@@ -45,6 +45,11 @@ public record PropertySpec
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Deprecated { get; init; }
+
+    /// <summary>The shape of a Json or Yaml value, as its reader parses it; null for every other type.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(PropertySchemaJsonConverter))]
+    public PropertySchema JsonSchema { get; init; }
 }
 
 public record PropertyAllowedValue

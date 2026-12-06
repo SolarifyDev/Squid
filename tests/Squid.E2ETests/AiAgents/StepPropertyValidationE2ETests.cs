@@ -134,6 +134,23 @@ public class StepPropertyValidationE2ETests : IClassFixture<ApiHostE2EFixture<St
         updated.Body!["warnings"]!.AsArray().Select(w => w!["field"]!.GetValue<string>()).ShouldBe(["Step.Actions[0].Properties[1].PropertyName"], updated.Raw);
     }
 
+    // ── A Json value's shape: the agent refused at the pointer, a person warned ─
+
+    private const string MalformedContainers = "[{\"Name\":\"web\",\"image\":\"nginx:1.27\"}]";
+
+    [Fact]
+    public async Task MalformedContainers_AgentIsRefusedAtThePointer_APersonIsSavedWithTheSameWarning()
+    {
+        var step = Step("containers", Action("Squid.KubernetesDeployContainers", ("Squid.Action.KubernetesContainers.Containers", MalformedContainers)));
+        var refused = await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, Steps, new { step });
+        var saved = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Steps, new { step });
+
+        refused.Status.ShouldBe(HttpStatusCode.BadRequest, refused.Raw);
+        refused.Body!["fieldErrors"]!.AsArray().Select(e => e!["message"]!.GetValue<string>()).ShouldBe(["Squid.Action.KubernetesContainers.Containers at /0/image: is not a key this object takes. Did you mean 'Image'?", "Squid.Action.KubernetesContainers.Containers at /0: needs 'Image'."], ignoreOrder: true, refused.Raw);
+        saved.Status.ShouldBe(HttpStatusCode.Created, saved.Raw);
+        saved.Body!["warnings"]!.AsArray().Select(w => w!["field"]!.GetValue<string>()).Distinct().ShouldBe(["Step.Actions[0].Properties[0].PropertyValue"], saved.Raw);
+    }
+
     // ── An AI agent updating a step a person made: only what it changes is refused ─
 
     [Fact]
@@ -169,6 +186,25 @@ public class StepPropertyValidationE2ETests : IClassFixture<ApiHostE2EFixture<St
         blocker["code"]!.GetValue<string>().ShouldBe("ValidationFailed");
         blocker["field"]!.GetValue<string>().ShouldBe(field, preview.Raw);
         unchanged.Data!["operations"]![0]!["outcome"]!.GetValue<int>().ShouldBe(1, unchanged.Raw);
+    }
+
+    // Containers as an import from an older Octopus mapping left them (keys and types Squid's reader does not take), saved by a person; an
+    // agent that only reorders them is not refused for issues the step already had, at whatever index they now sit.
+    [Fact]
+    public async Task AgentUpdate_ReorderingImportedContainersWithLeftoverIssues_IsSaved_WithWarnings()
+    {
+        static string Container(string name) => $"{{\"Name\":\"{name}\",\"Image\":\"nginx\",\"IsNew\":true,\"Ports\":[{{\"key\":\"http\",\"value\":80}}]}}";
+
+        var created = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Steps, new { step = Step("imported", Action("Squid.KubernetesDeployContainers", ("Squid.Action.KubernetesContainers.Containers", $"[{Container("a")},{Container("b")}]"))) });
+        var id = created.Data!["id"]!.GetValue<int>();
+        var step = (await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Steps}/{id}")).Data!.DeepClone();
+
+        SetValue(step, 0, "Squid.Action.KubernetesContainers.Containers", $"[{Container("b")},{Container("a")}]");
+
+        var answer = await AgentSendAsync(HttpMethod.Put, $"{Steps}/{id}", new { step });
+
+        answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
+        answer.Body!["warnings"]!.AsArray().Select(w => w!["message"]!.GetValue<string>()).ShouldContain(m => m.StartsWith("Squid.Action.KubernetesContainers.Containers at /1/IsNew: is not a key", StringComparison.Ordinal), answer.Raw);
     }
 
     // A containers action and a package action as the UI saves them: values and keys the spec does not accept, written by a person (JWT).

@@ -15,7 +15,7 @@ public sealed class OpenClawFetchResultActionTypeDescriptor : IActionTypeDescrip
         "Copy values from a JSON result into output variables.",
         [
             SourceVariable,
-            JsonKey(SpecialVariables.OpenClaw.PropFieldMappings, "List mappings as JSON: [{\"JsonPath\":\"...\",\"OutputName\":\"...\"}]."),
+            JsonKey(SpecialVariables.OpenClaw.PropFieldMappings, "List mappings as JSON: [{\"JsonPath\":\"...\",\"OutputName\":\"...\"}].").WithSchema(PropertySchemas.ArrayOf(PropertySchemas.FromModel(typeof(FieldMapping), OpenClawExecutionStrategy.ModelJson))),
             TimeoutSeconds
         ],
         new Dictionary<string, string> { [SpecialVariables.OpenClaw.PropFieldMappings] = "[{\"JsonPath\":\"result.id\",\"OutputName\":\"RunId\"}]" });

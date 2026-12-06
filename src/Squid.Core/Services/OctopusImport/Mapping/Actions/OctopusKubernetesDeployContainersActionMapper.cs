@@ -285,6 +285,9 @@ public sealed class OctopusKubernetesDeployContainersActionMapper : IOctopusImpo
         JsonObject container,
         List<OctopusImportDiagnosticDto> diagnostics)
     {
+        RenameInitContainerFlag(container);
+        DropOctopusEditorKeys(container);
+
         var containerName = container[KubernetesContainerPayloadProperties.Name]?.GetValue<string>();
         var package = FindPackage(action, containerName);
 
@@ -315,6 +318,27 @@ public sealed class OctopusKubernetesDeployContainersActionMapper : IOctopusImpo
             action));
     }
 
+    // Octopus stores a container's init flag as InitContainer ("True"/"False"); Squid reads IsInitContainer as a string.
+    private const string OctopusInitContainer = "InitContainer";
+
+    // Keys Octopus's editor keeps on each container for itself; no reader uses them.
+    private static readonly string[] OctopusEditorKeys = ["IsNew", "Properties", "AcquisitionLocation"];
+
+    private static void RenameInitContainerFlag(JsonObject container)
+    {
+        if (!container.TryGetPropertyValue(OctopusInitContainer, out var flag)) return;
+
+        container.Remove(OctopusInitContainer);
+
+        if (container[KubernetesContainerPayloadProperties.IsInitContainer] == null && flag != null)
+            container[KubernetesContainerPayloadProperties.IsInitContainer] = string.Equals(GetString(flag), KubernetesBooleanValues.True, StringComparison.OrdinalIgnoreCase) ? KubernetesBooleanValues.True : KubernetesBooleanValues.False;
+    }
+
+    private static void DropOctopusEditorKeys(JsonObject container)
+    {
+        foreach (var key in OctopusEditorKeys) container.Remove(key);
+    }
+
     private static OctopusActionPackageDto FindPackage(OctopusDeploymentActionDto action, string containerName)
     {
         var packages = action.Packages ?? [];
@@ -335,6 +359,7 @@ public sealed class OctopusKubernetesDeployContainersActionMapper : IOctopusImpo
         {
             JsonValue value when value.TryGetValue<string>(out var text) => text,
             JsonValue value when value.TryGetValue<int>(out var number) => number.ToString(),
+            JsonValue value when value.TryGetValue<bool>(out var flag) => flag ? KubernetesBooleanValues.True : KubernetesBooleanValues.False,
             _ => null
         };
 
