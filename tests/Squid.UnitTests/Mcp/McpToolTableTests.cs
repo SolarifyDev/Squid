@@ -40,6 +40,7 @@ public class McpToolTableTests
         setting.MaxResultChars.ShouldBe(60_000);
         setting.SearchLimit.ShouldBe(20);
         setting.LogTailLines.ShouldBe(200);
+        setting.StepTypeLimit.ShouldBe(100);
     }
 
     [Fact]
@@ -233,6 +234,14 @@ public class McpToolTableTests
         var host = new McpTestHost(new McpSetting { SearchLimit = 7 });
 
         JsonNodeOf(host, McpTools.SearchOperations)["properties"]!["take"]!["default"]!.GetValue<int>().ShouldBe(7);
+    }
+
+    [Fact]
+    public void TheStepTypeListTool_DefaultsToTheStepTypeLimit()
+    {
+        var host = new McpTestHost(new McpSetting { StepTypeLimit = 9 });
+
+        JsonNodeOf(host, McpTools.ListStepTypes)["properties"]!["take"]!["default"]!.GetValue<int>().ShouldBe(9);
     }
 
     [Fact]
