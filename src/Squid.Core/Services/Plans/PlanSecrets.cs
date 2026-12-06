@@ -7,6 +7,7 @@ using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Messaging;
 using Squid.Core.Services.Security;
+using Squid.Message.Attributes;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.Secrets;
 
@@ -15,10 +16,10 @@ namespace Squid.Core.Services.Plans;
 /// <summary>
 /// Secrets in a plan: <c>{"$secret": "new", "label": "…", "purpose": "…"}</c> where a secret value goes asks a person to enter it on Squid's own
 /// page; <c>{"$secret": "&lt;slotId&gt;"}</c> uses the value they entered; <c>{"$secret": "generate"}</c> has the server make a strong one up.
-/// Only a secret field takes one (a <c>[SecretField]</c> property, inside one, or a <c>[SecretWhen]</c> property whose flag is set), and never a
-/// route value. The request, and so the token, the idempotency of the apply call, the events and the logs, only ever hold the marker: the value
-/// replaces it right before an operation is bound for real, and a <see cref="Placeholder"/> replaces it whenever an operation is bound to be looked
-/// at.
+/// Only a secret field takes one (a <c>[SecretField]</c> property, inside one, a <c>[SecretWhen]</c> property whose flag is set, or a
+/// <c>[SecretWhenKey]</c> step property value whose key the action type catalog marks Secret), and never a route value. The request, and so the
+/// token, the idempotency of the apply call, the events and the logs, only ever hold the marker: the value replaces it right before an operation
+/// is bound for real, and a <see cref="Placeholder"/> replaces it whenever an operation is bound to be looked at.
 /// </summary>
 public static partial class PlanSecrets
 {
@@ -263,11 +264,14 @@ public static partial class PlanSecrets
         var property = inBlob ? null : SecretJson.PropertyOf(type, name);
         var secret = inBlob || SecretJson.IsHidden(property, owner);
 
-        if (secret && IsWrittenOut(value)) found.Add(pointer);
+        if (secret && IsWrittenOut(value, property)) found.Add(pointer);
         else CollectLiterals(value, property?.PropertyType, pointer, secret, found);
     }
 
-    private static bool IsWrittenOut(JsonNode value) => value is JsonValue literal && literal.TryGetValue<string>(out var text) && !string.IsNullOrEmpty(text) && !ReadMasks.Contains(text);
+    private static bool IsWrittenOut(JsonNode value, PropertyInfo property) => value is JsonValue literal && literal.TryGetValue<string>(out var text) && !string.IsNullOrEmpty(text) && !ReadMasks.Contains(text) && !IsStepPropertyWithoutSecret(property, text);
+
+    // A secret step property may hold a #{Variable} reference (what its help asks for) or what a read answered (a masked map), neither a secret.
+    private static bool IsStepPropertyWithoutSecret(PropertyInfo property, string text) => property?.IsDefined(typeof(SecretWhenKeyAttribute), true) == true && SecretActionProperties.HoldsNoSecret(text);
 
     private static readonly string[] ReadMasks = [MaskedSensitiveValues.Mask, EndpointSecretFields.MaskedValue];
 

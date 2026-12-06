@@ -138,8 +138,11 @@ public sealed class ActionPropertiesValidator(IActionTypeDescriptorRegistry regi
 
         if (ignoreCase && DeclaredSpelling(spec, value) != null) return null;
 
-        return IsAccepted(spec, value) ? null : new ActionPropertyIssue { Message = $"{spec.Key} takes {Expected(spec)}, not '{value}'." };
+        return IsAccepted(spec, value) ? null : new ActionPropertyIssue { Message = $"{spec.Key} takes {Expected(spec)}{Quoted(spec, value)}." };
     }
+
+    // An issue never quotes a secret's value: it is answered, logged and stored as a warning.
+    private static string Quoted(PropertySpec spec, string value) => spec.Secret ? string.Empty : $", not '{value}'";
 
     // A JSON or YAML value is parsed only when it is small enough, and only as deep as MaxNestingDepth: YAML's parser slows down
     // superlinearly on deep nesting, so the parse stops at the first level past it.

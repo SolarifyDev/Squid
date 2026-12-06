@@ -12,6 +12,7 @@ using Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Core.Services.Security;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Snapshots;
@@ -136,7 +137,7 @@ public sealed class PrepareDeploymentCreatorVariablesTests
         var variableResolver = new Mock<IDeploymentVariableResolver>();
         variableResolver.Setup(r => r.ResolveVariablesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(resolvedVariables.ToList());
 
-        var phase = new PrepareDeploymentPhase(snapshotService.Object, variableResolver.Object, new Mock<IDeploymentTargetFinder>().Object, new Mock<IDeploymentDataProvider>().Object, new Mock<IActionHandlerRegistry>().Object, repository);
+        var phase = new PrepareDeploymentPhase(snapshotService.Object, variableResolver.Object, new Mock<IDeploymentTargetFinder>().Object, new Mock<IDeploymentDataProvider>().Object, new Mock<IActionHandlerRegistry>().Object, new Lazy<IAtRestSecretProtector>(Mock.Of<IAtRestSecretProtector>), repository);
 
         var ctx = new DeploymentTaskContext
         {

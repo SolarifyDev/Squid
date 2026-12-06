@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Action;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Events.Deployments.Step;
 using Squid.Message.Models.Deployments.Process;
@@ -57,6 +58,7 @@ public class DeploymentStepService : IDeploymentStepService
     private readonly IActionMachineRoleDataProvider _actionMachineRoleDataProvider;
     private readonly IDeploymentStepSpaceReferences _spaceReferences;
     private readonly IDeploymentActionSpecCheck _actionSpecCheck;
+    private readonly Lazy<IAtRestSecretProtector> _protector;
 
     public DeploymentStepService(
         IMapper mapper,
@@ -69,7 +71,8 @@ public class DeploymentStepService : IDeploymentStepService
         IActionChannelDataProvider actionChannelDataProvider,
         IActionMachineRoleDataProvider actionMachineRoleDataProvider,
         IDeploymentStepSpaceReferences spaceReferences,
-        IDeploymentActionSpecCheck actionSpecCheck)
+        IDeploymentActionSpecCheck actionSpecCheck,
+        Lazy<IAtRestSecretProtector> protector)
     {
         _mapper = mapper;
         _stepDataProvider = stepDataProvider;
@@ -82,6 +85,7 @@ public class DeploymentStepService : IDeploymentStepService
         _actionMachineRoleDataProvider = actionMachineRoleDataProvider;
         _spaceReferences = spaceReferences;
         _actionSpecCheck = actionSpecCheck;
+        _protector = protector;
     }
 
     public async Task<DeploymentStepCreatedEvent> CreateDeploymentStepAsync(CreateDeploymentStepCommand command, CancellationToken cancellationToken)
@@ -332,6 +336,7 @@ public class DeploymentStepService : IDeploymentStepService
 
         var properties = await _actionPropertyDataProvider.GetDeploymentActionPropertiesByActionIdAsync(action.Id, cancellationToken).ConfigureAwait(false);
         actionDto.Properties = _mapper.Map<List<DeploymentActionPropertyDto>>(properties);
+        SecretActionProperties.Mask(actionDto.Properties, _protector);
 
         var environments = await _actionEnvironmentDataProvider.GetActionEnvironmentsByActionIdAsync(action.Id, cancellationToken).ConfigureAwait(false);
         actionDto.Environments = environments.Select(e => e.EnvironmentId).ToList();
