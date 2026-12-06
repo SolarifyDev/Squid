@@ -33,7 +33,8 @@ public class AgentContextDto
             "squid_prepare_package_upload", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_recommend_recipes", "squid_plan_publish",
             "secret slots: {\"$secret\": …} in plan arguments, secretsNeeded and previewAgainWith",
             "commonProperties on a described step type",
-            "path (a camelCase JSON pointer) on fieldErrors, blockers and warnings over MCP"
+            "path (a camelCase JSON pointer) on fieldErrors, blockers and warnings over MCP",
+            "pageUrl on squid_prepare_package_upload: the upload page a person opens when the agent has no shell"
         ]
     };
 

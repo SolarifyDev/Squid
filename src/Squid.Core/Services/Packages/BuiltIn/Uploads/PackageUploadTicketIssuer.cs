@@ -60,6 +60,6 @@ internal sealed class PackageUploadTicketIssuer(PackageUploadTicketCodec codec, 
     {
         var uploadUrl = urls.For(ticket);
 
-        return new PackageUploadTicketDto { UploadUrl = uploadUrl, Method = PackageUploadUrls.Method, Curl = PackageUploadUrls.CurlFor(uploadUrl), ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAt), Warning = urls.Warning() };
+        return new PackageUploadTicketDto { UploadUrl = uploadUrl, PageUrl = urls.PageFor(ticket), Method = PackageUploadUrls.Method, Curl = PackageUploadUrls.CurlFor(uploadUrl), ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAt), Warning = urls.Warning() };
     }
 }

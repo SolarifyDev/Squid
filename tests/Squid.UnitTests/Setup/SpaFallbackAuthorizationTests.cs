@@ -60,6 +60,8 @@ public sealed class SpaFallbackAuthorizationTests : IAsyncLifetime
     [InlineData("/users/sign-in")]
     [InlineData("/Spaces-1/projects/123")]
     [InlineData("/setup")]
+    [InlineData("/secrets/AbCdEf0123456789")]
+    [InlineData("/uploads/squ1.eyJ2IjoxfQ.c2lnbmF0dXJl")]   // a ticket holds dots, which the general fallback reads as a file name
     public async Task ClientRoute_WithoutToken_ServesTheUi(string path)
     {
         var response = await _client.GetAsync(path);
