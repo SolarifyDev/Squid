@@ -82,6 +82,7 @@ public static class SquidErrorResponses
         DeploymentAccountNotFoundException => HttpStatusCode.NotFound,
         CertificateInUseException => HttpStatusCode.Conflict,
         MachineEndpointUpdateNotApplicableException => HttpStatusCode.BadRequest,
+        Squid.Core.Services.Security.Exceptions.EndpointSecretOriginChangedException => HttpStatusCode.BadRequest,
         OctopusImportSessionNotFoundException => HttpStatusCode.NotFound,
         OctopusImportSessionStateTransitionException => HttpStatusCode.Conflict,
         OctopusImportSessionConcurrencyException => HttpStatusCode.Conflict,

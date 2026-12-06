@@ -375,7 +375,10 @@ public class MachineService : IMachineService
         e.UsePodServiceAccount = c.UsePodServiceAccount ?? e.UsePodServiceAccount;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
 
-        Security.EndpointSecretFields.RestoreMasked(e, Deserialise<KubernetesApiEndpointDto>(json));
+        var stored = Deserialise<KubernetesApiEndpointDto>(json);
+
+        Security.EndpointSecretFields.RestoreMasked(e, stored);
+        Security.EndpointSecretFields.EnsureKeptSecretsStayAtTheirOrigin(e, stored);
 
         // Idempotent: a plaintext from the command (or a legacy plaintext row) is encrypted, a stored envelope passes through.
         // A connection test applies a draft without a protector and never persists it.
@@ -421,7 +424,10 @@ public class MachineService : IMachineService
         e.InlineHooksToken = c.InlineHooksToken ?? e.InlineHooksToken;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
 
-        Security.EndpointSecretFields.RestoreMasked(e, Deserialise<OpenClawEndpointDto>(json));
+        var stored = Deserialise<OpenClawEndpointDto>(json);
+
+        Security.EndpointSecretFields.RestoreMasked(e, stored);
+        Security.EndpointSecretFields.EnsureKeptSecretsStayAtTheirOrigin(e, stored);
 
         // Encrypt the merged tokens at rest. Idempotent: a plaintext from the command (or a legacy plaintext row) is
         // encrypted; an unchanged value carried from the stored (already-encrypted) endpoint passes through untouched.
@@ -445,7 +451,10 @@ public class MachineService : IMachineService
         e.ProxyPassword = c.ProxyPassword ?? e.ProxyPassword;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
 
-        Security.EndpointSecretFields.RestoreMasked(e, Deserialise<SshEndpointDto>(json));
+        var stored = Deserialise<SshEndpointDto>(json);
+
+        Security.EndpointSecretFields.RestoreMasked(e, stored);
+        Security.EndpointSecretFields.EnsureKeptSecretsStayAtTheirOrigin(e, stored);
 
         // Encrypt the merged proxy password at rest. Protect is idempotent: a plaintext from the command
         // is encrypted; an unchanged value carried from the existing (already-encrypted) endpoint passes

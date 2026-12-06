@@ -83,12 +83,12 @@ public class IntegrationOpenClawSecretsAtRest : IntegrationTestBase<IntegrationO
         (await ContributedTokensAsync(id)).ShouldBe(("legacy-gw", "legacy-hk"));
         (await RawEndpointAsync(id)).ShouldContain("legacy-gw", customMessage: "a read must not rewrite the row.");
 
-        await UpdateAsync(id, "https://moved.example");
+        await UpdateAsync(id, "https://oc.example/moved");
 
         var raw = await RawEndpointAsync(id);
         raw.ShouldNotContain("legacy-gw");
         raw.ShouldNotContain("legacy-hk");
-        raw.ShouldContain("moved.example");
+        raw.ShouldContain("oc.example/moved");
         (await ContributedTokensAsync(id)).ShouldBe(("legacy-gw", "legacy-hk"));
     }
 
@@ -96,10 +96,10 @@ public class IntegrationOpenClawSecretsAtRest : IntegrationTestBase<IntegrationO
     public async Task ReSave_OfAProtectedRow_KeepsTheEnvelopeByteIdentical()
     {
         var id = await SeedAsync(EndpointJson("gw", "hk"));
-        await UpdateAsync(id, "https://one.example");
+        await UpdateAsync(id, "https://oc.example/one");
         var first = JsonSerializer.Deserialize<OpenClawEndpointDto>(await RawEndpointAsync(id));
 
-        await UpdateAsync(id, "https://two.example");
+        await UpdateAsync(id, "https://oc.example/two");
 
         var second = JsonSerializer.Deserialize<OpenClawEndpointDto>(await RawEndpointAsync(id));
         second.InlineGatewayToken.ShouldBe(first.InlineGatewayToken);
@@ -110,7 +110,7 @@ public class IntegrationOpenClawSecretsAtRest : IntegrationTestBase<IntegrationO
     public async Task Api_GetMachine_NeverReturnsTheTokens()
     {
         var protectedId = await SeedAsync(EndpointJson("gw-secret-9", "hk-secret-9"));
-        await UpdateAsync(protectedId, "https://protected.example");
+        await UpdateAsync(protectedId, "https://oc.example/protected");
         var legacyId = await SeedAsync(EndpointJson("legacy-gw-9", "legacy-hk-9"));
 
         foreach (var id in new[] { protectedId, legacyId })
@@ -132,7 +132,7 @@ public class IntegrationOpenClawSecretsAtRest : IntegrationTestBase<IntegrationO
 
         var writers = Enumerable.Range(0, 4).Select(n => Task.Run(async () =>
         {
-            try { await UpdateAsync(id, $"https://w{n}.example").ConfigureAwait(false); }
+            try { await UpdateAsync(id, $"https://oc.example/w{n}").ConfigureAwait(false); }
             catch (DbUpdateException) { /* a lost race on the same row is acceptable; what matters is the stored value */ }
         }));
 

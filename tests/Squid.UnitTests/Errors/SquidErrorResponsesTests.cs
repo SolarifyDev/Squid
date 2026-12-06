@@ -62,6 +62,7 @@ public class SquidErrorResponsesTests
         { typeof(DeploymentAccountNotFoundException), HttpStatusCode.NotFound },
         { typeof(CertificateInUseException), HttpStatusCode.Conflict },
         { typeof(MachineEndpointUpdateNotApplicableException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Core.Services.Security.Exceptions.EndpointSecretOriginChangedException), HttpStatusCode.BadRequest },
         { typeof(OctopusImportSessionNotFoundException), HttpStatusCode.NotFound },
         { typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.Conflict },
         { typeof(OctopusImportSessionConcurrencyException), HttpStatusCode.Conflict },

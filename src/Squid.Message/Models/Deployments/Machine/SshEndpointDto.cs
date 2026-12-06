@@ -24,6 +24,6 @@ public class SshEndpointDto
     public string ProxyHost { get; set; }
     public int ProxyPort { get; set; }
     public string ProxyUsername { get; set; }
-    [SecretField] public string ProxyPassword { get; set; }
+    [SecretField(BoundTo = [nameof(ProxyType), nameof(ProxyHost), nameof(ProxyPort)])] public string ProxyPassword { get; set; }
     public List<EndpointResourceReference> ResourceReferences { get; set; }
 }

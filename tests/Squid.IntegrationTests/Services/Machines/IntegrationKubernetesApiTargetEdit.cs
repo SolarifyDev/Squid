@@ -254,19 +254,47 @@ public class IntegrationKubernetesApiTargetEdit : IntegrationTestBase<Integratio
     {
         var id = await RegisterTokenTargetAsync("k8s-proxy", new KubernetesApiEndpointProxyConfig { Host = "proxy.corp", Port = "3128", Username = "u", Password = "proxy-secret-42" });
 
-        await UpdateAsync(new UpdateMachineCommand { SpaceId = SpaceId, MachineId = id, ClusterUrl = "https://kube2.example:6443", Proxy = new KubernetesApiEndpointProxyConfig { Port = "8080", Password = "" } });
+        await UpdateAsync(new UpdateMachineCommand { SpaceId = SpaceId, MachineId = id, ClusterUrl = "https://kube2.example:6443", Proxy = new KubernetesApiEndpointProxyConfig { Username = "u2", Password = "" } });
 
         var endpoint = EndpointOf(await LoadAsync(id));
         endpoint.ClusterUrl.ShouldBe("https://kube2.example:6443");
-        endpoint.Proxy.Port.ShouldBe("8080");
+        endpoint.Proxy.Username.ShouldBe("u2");
         endpoint.Proxy.Password.ShouldNotBe("proxy-secret-42", "the proxy password is stored encrypted at rest");
         (await Run<IAtRestSecretProtector, string>(p => p.UnprotectAsync(endpoint.Proxy.Password, EndpointSecretFields.KdfScope))).ShouldBe("proxy-secret-42", "a blank password on edit keeps the stored one");
 
         var modified = await Run<IRepository, Event>(r => r.QueryNoTracking<Event>(e => e.MachineId == id && e.Category == EventCategory.DocumentModified).OrderByDescending(e => e.Id).FirstAsync());
         var changes = JsonSerializer.Deserialize<DocumentEventReferences>(modified.ReferencesJson).Changes;
 
-        changes.Select(c => c.Field).ShouldBe(new[] { "Endpoint.ClusterUrl", "Endpoint.Proxy.Port" }, ignoreOrder: true);
+        changes.Select(c => c.Field).ShouldBe(new[] { "Endpoint.ClusterUrl", "Endpoint.Proxy.Username" }, ignoreOrder: true);
         modified.ReferencesJson.ShouldNotContain("proxy-secret-42");
+    }
+
+    // The stored proxy password only ever goes to the proxy it was entered for: moving the proxy while keeping it is refused and the row is untouched.
+    [Theory]
+    [InlineData("attacker.example", null, EndpointSecretFields.MaskedValue)]
+    [InlineData("attacker.example", null, "")]
+    [InlineData(null, "8080", null)]
+    public async Task Update_MovingTheProxyWhileKeepingItsPassword_IsRefused_AndTheRowIsUnchanged(string host, string port, string password)
+    {
+        var id = await RegisterTokenTargetAsync($"k8s-proxy-move-{Guid.NewGuid():N}"[..30], new KubernetesApiEndpointProxyConfig { Host = "proxy.corp", Port = "3128", Username = "u", Password = "proxy-secret-42" });
+        var before = (await LoadAsync(id)).Endpoint;
+
+        var ex = await Should.ThrowAsync<Squid.Core.Services.Security.Exceptions.EndpointSecretOriginChangedException>(() => UpdateAsync(new UpdateMachineCommand { SpaceId = SpaceId, MachineId = id, Proxy = new KubernetesApiEndpointProxyConfig { Host = host, Port = port, Password = password } }));
+
+        ex.SecretField.ShouldBe("Password");
+        (await LoadAsync(id)).Endpoint.ShouldBe(before, "a refused edit must not change the stored target");
+    }
+
+    [Fact]
+    public async Task Update_MovingTheProxyWithItsPasswordGivenAgain_IsAccepted()
+    {
+        var id = await RegisterTokenTargetAsync("k8s-proxy-move-ok", new KubernetesApiEndpointProxyConfig { Host = "proxy.corp", Port = "3128", Username = "u", Password = "proxy-secret-42" });
+
+        await UpdateAsync(new UpdateMachineCommand { SpaceId = SpaceId, MachineId = id, Proxy = new KubernetesApiEndpointProxyConfig { Host = "proxy2.corp", Password = "proxy-secret-43" } });
+
+        var endpoint = EndpointOf(await LoadAsync(id));
+        endpoint.Proxy.Host.ShouldBe("proxy2.corp");
+        (await Run<IAtRestSecretProtector, string>(p => p.UnprotectAsync(endpoint.Proxy.Password, EndpointSecretFields.KdfScope))).ShouldBe("proxy-secret-43");
     }
 
     [Fact]
