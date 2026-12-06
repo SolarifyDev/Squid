@@ -1,3 +1,4 @@
+using Squid.Core.Services.Security;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Variable;
@@ -36,7 +37,8 @@ public static class EffectiveVariableBuilder
                 variables.Add(new VariableDto
                 {
                     Name = property.PropertyName,
-                    Value = property.PropertyValue ?? string.Empty
+                    Value = property.PropertyValue ?? string.Empty,
+                    IsSensitive = SecretActionProperties.IsSecret(property.PropertyName)
                 });
             }
         }

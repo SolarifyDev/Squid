@@ -361,6 +361,17 @@ public class ActionPropertiesValidatorTests
         issues.Select(i => i.Field).ShouldBe(["Properties[0].PropertyName", "Properties[1].PropertyValue", "Properties", "Properties"]);
     }
 
+    // A warning is answered, logged and stored: an issue about a secret's value names the key and what it takes, never the value.
+    [Fact]
+    public void AnIssueAboutASecretsValue_NeverQuotesIt()
+    {
+        var issue = Validate(SpecialVariables.ActionTypes.KubernetesDeploySecret, ("Squid.Action.KubernetesContainers.SecretName", "app"), ("Squid.Action.KubernetesContainers.SecretValues", "not-json-s3cret")).ShouldHaveSingleItem();
+
+        issue.Field.ShouldBe("Properties[1].PropertyValue");
+        issue.Message.ShouldBe("Squid.Action.KubernetesContainers.SecretValues takes valid JSON.");
+        issue.Message.ShouldNotContain("s3cret");
+    }
+
     private static List<ActionPropertyIssue> Validate(string actionType, params (string Key, string Value)[] properties) => ActionSpecChecks.Validator.Validate(actionType, ActionSpecChecks.Properties(properties), ignoreValueCase: false).ToList();
 
     private static List<ActionPropertyIssue> ValidateIgnoringCase(string actionType, params (string Key, string Value)[] properties) => ActionSpecChecks.Validator.Validate(actionType, ActionSpecChecks.Properties(properties), ignoreValueCase: true).ToList();

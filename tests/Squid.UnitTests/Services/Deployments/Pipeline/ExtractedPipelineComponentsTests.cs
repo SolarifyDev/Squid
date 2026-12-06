@@ -74,6 +74,26 @@ public class ExtractedPipelineComponentsTests
         result.ShouldContain(v => v.Name == SpecialVariables.Action.PackageVersion && v.Value == "1.2.3");
     }
 
+    // A secret step property reaches the agent like any other, but sensitive: every log masker hides its value and it is never echoed.
+    [Fact]
+    public void EffectiveVariableBuilder_BuildActionVariables_ASecretStepProperty_IsSensitive_AndOthersAreNot()
+    {
+        var action = new DeploymentActionDto
+        {
+            Name = "IIS",
+            Properties =
+            [
+                new() { PropertyName = "Squid.Action.IISWebSite.ApplicationPoolPassword", PropertyValue = "pool-pw" },
+                new() { PropertyName = "Squid.Action.IISWebSite.WebSiteName", PropertyValue = "Orders" }
+            ]
+        };
+
+        var result = EffectiveVariableBuilder.BuildActionVariables([], action, []);
+
+        result.Single(v => v.Name == "Squid.Action.IISWebSite.ApplicationPoolPassword").ShouldSatisfyAllConditions(v => v.Value.ShouldBe("pool-pw"), v => v.IsSensitive.ShouldBeTrue());
+        result.Single(v => v.Name == "Squid.Action.IISWebSite.WebSiteName").IsSensitive.ShouldBeFalse();
+    }
+
     [Fact]
     public void EffectiveVariableBuilder_BuildActionVariables_InjectsActionPropertiesAsVariables()
     {

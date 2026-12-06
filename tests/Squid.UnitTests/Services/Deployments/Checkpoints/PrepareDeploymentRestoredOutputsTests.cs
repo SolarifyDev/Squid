@@ -9,6 +9,7 @@ using Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Core.Services.Security;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Snapshots;
@@ -96,7 +97,8 @@ public sealed class PrepareDeploymentRestoredOutputsTests
             variableResolver.Object,
             new Mock<IDeploymentTargetFinder>().Object,
             new Mock<IDeploymentDataProvider>().Object,
-            new Mock<IActionHandlerRegistry>().Object);
+            new Mock<IActionHandlerRegistry>().Object,
+            new Lazy<IAtRestSecretProtector>(Mock.Of<IAtRestSecretProtector>));
 
         var ctx = new DeploymentTaskContext
         {

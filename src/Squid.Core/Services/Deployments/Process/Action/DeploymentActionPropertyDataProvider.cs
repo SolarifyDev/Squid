@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Security;
 
 namespace Squid.Core.Services.Deployments.Process.Action;
 
@@ -18,31 +19,42 @@ public interface IDeploymentActionPropertyDataProvider : IScopedDependency
     Task<List<DeploymentActionProperty>> GetDeploymentActionPropertiesByActionIdsAsync(List<int> actionIds, CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// The one write seam of step action properties: a secret one (<see cref="SecretActionProperties"/>) is stored encrypted, and a write that sends
+/// back the mask a read answered keeps the stored value. Reads return the values as stored (encrypted, or plain from before): a reader masks them
+/// for an answer, and only the deployment that runs them decrypts them.
+/// </summary>
 public class DeploymentActionPropertyDataProvider : IDeploymentActionPropertyDataProvider
 {
     private readonly IRepository _repository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly Lazy<IAtRestSecretProtector> _protector;
 
-    public DeploymentActionPropertyDataProvider(IRepository repository, IUnitOfWork unitOfWork)
+    public DeploymentActionPropertyDataProvider(IRepository repository, IUnitOfWork unitOfWork, Lazy<IAtRestSecretProtector> protector)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
+        _protector = protector;
     }
 
-    public async Task AddDeploymentActionPropertiesAsync(List<DeploymentActionProperty> properties, CancellationToken cancellationToken = default)
-    {
-        var normalized = NormalizeProperties(properties);
-
-        if (normalized.Count == 0) return;
-
-        await _repository.InsertAllAsync(normalized, cancellationToken).ConfigureAwait(false);
-        await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-    }
+    public Task AddDeploymentActionPropertiesAsync(List<DeploymentActionProperty> properties, CancellationToken cancellationToken = default) => InsertAsync(properties, [], cancellationToken);
 
     public async Task UpdateDeploymentActionPropertiesAsync(int actionId, List<DeploymentActionProperty> properties, CancellationToken cancellationToken = default)
     {
+        var stored = await _repository.QueryNoTracking<DeploymentActionProperty>(p => p.ActionId == actionId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
         await DeleteDeploymentActionPropertiesByActionIdAsync(actionId, cancellationToken).ConfigureAwait(false);
-        await AddDeploymentActionPropertiesAsync(properties, cancellationToken).ConfigureAwait(false);
+        await InsertAsync(properties, stored, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task InsertAsync(List<DeploymentActionProperty> properties, List<DeploymentActionProperty> stored, CancellationToken cancellationToken)
+    {
+        var protectedProperties = SecretActionProperties.Protect(NormalizeProperties(properties), stored, _protector);
+
+        if (protectedProperties.Count == 0) return;
+
+        await _repository.InsertAllAsync(protectedProperties, cancellationToken).ConfigureAwait(false);
+        await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DeleteDeploymentActionPropertiesByActionIdAsync(int actionId, CancellationToken cancellationToken = default)

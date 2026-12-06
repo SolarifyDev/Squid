@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Squid.Api.OpenApi;
 using Squid.Message.Attributes;
+using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Variable;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
@@ -28,6 +29,17 @@ public class OpenApiSchemaFlattenerTests
         schema["properties"]!["ownerType"]!["enum"]!.AsArray().Count.ShouldBeGreaterThan(1);
         schema["properties"]!["ownerType"]![EnumNamesSchemaFilter.Extension]!.AsArray().Select(n => n!.GetValue<string>()).ShouldContain("Project");
         variable["properties"]!["scopes"]!["items"]!["properties"]!["scopeType"]!["enum"].ShouldNotBeNull();
+    }
+
+    // A step property's value is secret where its key is: the schema names the key property, and the step type's spec says which keys are Secret.
+    [Fact]
+    public void AStepPropertysValue_IsMarkedSecretWhenItsKeyIs()
+    {
+        var schema = OpenApiSchemaFlattener.Generate(Generator(), typeof(CreateDeploymentStepCommand));
+        var property = schema["properties"]!["step"]!["properties"]!["actions"]!["items"]!["properties"]!["properties"]!["items"]!["properties"]!;
+
+        property["propertyValue"]![SecretFieldSchemaFilter.WhenKeyExtension]!.GetValue<string>().ShouldBe("propertyName");
+        property["propertyName"]![SecretFieldSchemaFilter.WhenKeyExtension].ShouldBeNull();
     }
 
     [Fact]

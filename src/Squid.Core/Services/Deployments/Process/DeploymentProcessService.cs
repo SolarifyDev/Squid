@@ -2,6 +2,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Deployments.Process.Step;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process;
 using Squid.Message.Events.Deployments.Process;
 using Squid.Message.Models.Deployments.Process;
@@ -33,6 +34,7 @@ public class DeploymentProcessService : IDeploymentProcessService
     private readonly IDeploymentStepPropertyDataProvider _stepPropertyDataProvider;
     private readonly IDeploymentActionPropertyDataProvider _actionPropertyDataProvider;
     private readonly IMapper _mapper;
+    private readonly Lazy<IAtRestSecretProtector> _protector;
 
     public DeploymentProcessService(
         IMapper mapper,
@@ -40,7 +42,8 @@ public class DeploymentProcessService : IDeploymentProcessService
         IDeploymentActionDataProvider actionDataProvider,
         IDeploymentProcessDataProvider processDataProvider,
         IDeploymentStepPropertyDataProvider stepPropertyDataProvider,
-        IDeploymentActionPropertyDataProvider actionPropertyDataProvider)
+        IDeploymentActionPropertyDataProvider actionPropertyDataProvider,
+        Lazy<IAtRestSecretProtector> protector)
     {
         _mapper = mapper;
         _stepDataProvider = stepDataProvider;
@@ -48,6 +51,7 @@ public class DeploymentProcessService : IDeploymentProcessService
         _processDataProvider = processDataProvider;
         _stepPropertyDataProvider = stepPropertyDataProvider;
         _actionPropertyDataProvider = actionPropertyDataProvider;
+        _protector = protector;
     }
 
     public async Task<DeploymentProcessCreatedEvent> CreateDeploymentProcessAsync(CreateDeploymentProcessCommand command, CancellationToken cancellationToken)
@@ -183,6 +187,7 @@ public class DeploymentProcessService : IDeploymentProcessService
 
         var properties = await _actionPropertyDataProvider.GetDeploymentActionPropertiesByActionIdAsync(action.Id, cancellationToken).ConfigureAwait(false);
         actionDto.Properties = _mapper.Map<List<DeploymentActionPropertyDto>>(properties);
+        SecretActionProperties.Mask(actionDto.Properties, _protector);
 
         return actionDto;
     }
