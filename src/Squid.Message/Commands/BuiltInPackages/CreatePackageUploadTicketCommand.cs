@@ -40,6 +40,12 @@ public class PackageUploadTicketDto
     /// <summary>The one-time URL to send the file to, as the raw request body (not multipart).</summary>
     public string UploadUrl { get; set; }
 
+    /// <summary>
+    /// The page a person opens to choose the file and upload it with this ticket, for a caller that cannot run the curl (no shell). Absolute when
+    /// Squid knows its address; otherwise only the path, to open on Squid (see <see cref="Warning"/>). As sensitive as <see cref="UploadUrl"/>.
+    /// </summary>
+    public string PageUrl { get; set; }
+
     public string Method { get; set; }
 
     /// <summary>Headers the upload needs; none beyond the body today.</summary>

@@ -20,6 +20,7 @@ using Squid.Core.Services.Packages.BuiltIn.Uploads;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
 using Squid.E2ETests.Routing.Feeds;
+using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Models.BuiltInPackages;
@@ -31,7 +32,7 @@ namespace Squid.E2ETests.PackageUploads;
 /// High fidelity: one-time package upload tickets end to end on the production API host on real Kestrel (free loopback port) over a real,
 /// isolated Postgres database and a real FileSystem package store. An AI-agent key gets a ticket through the built-in MCP endpoint (official
 /// ModelContextProtocol C# client), then the file goes to the returned URL over plain HTTP with no API key (and once through the returned curl
-/// command itself, when curl is installed): the version is stored by the real push ingestion and its event names the agent's key and entry.
+/// command itself, when curl is installed), and once as a browser on the returned upload page sends it: the version is stored by the real push ingestion and its event names the agent's key and entry.
 /// The wrong digest, the wrong size, a reused, expired or tampered ticket, one for another package or space, and one whose key was revoked are
 /// refused with their error kinds and store nothing; the ticket authenticates no other route and the upload route takes no other credential;
 /// REST issuance keeps the gate's Low rule (Idempotency-Key) and a ReadOnly space refuses it.
@@ -96,6 +97,45 @@ public class PackageUploadTicketE2ETests : IClassFixture<KestrelApiHostE2EFixtur
         read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
         (await ScalarAsync($"SELECT count(*)::text FROM event e JOIN user_account_api_key k ON k.id = e.api_key_id AND k.user_account_id = e.user_id WHERE e.category = {DocumentCreatedCategory} AND e.origin = {(int)CallerOrigin.Mcp} AND e.established_with = 2 AND k.kind = {(int)ApiKeyKind.AiAgent} AND e.references_json->>'Name' LIKE '{packageId} 1.0.0 (uploaded with a one-time ticket%'")).ShouldBe("1", "the event names the agent's key, its user and the MCP entry");
         (await ScalarAsync($"SELECT count(*)::text FROM builtin_package p JOIN user_account_api_key k ON k.user_account_id = p.published_by WHERE p.package_id = '{packageId}' AND k.kind = {(int)ApiKeyKind.AiAgent}")).ShouldBe("1", "published by the ticket's caller");
+    }
+
+    // A harness without a shell: the person opens pageUrl (served by the bundled UI without a sign-in, despite the dots in the ticket) and the
+    // page sends the file as a browser does, from Squid's own origin with the file's own content type and no credential but the ticket.
+    [Fact]
+    public async Task WithoutAShell_ThePersonOpensThePageUrl_AndABrowserUploadFromIt_StoresTheVersion()
+    {
+        var packageId = Unique("Acme.Page");
+        var file = PackageFiles.Zip(packageId);
+        var origin = _fixture.BaseAddress.ToString().TrimEnd('/');
+
+        var result = await CallPrepareOverMcpAsync(_agentKey, packageId, "2.0.0", file);
+        var ticket = Structured(result)["data"]!;
+        var pageUrl = ticket["pageUrl"]!.GetValue<string>();
+        var uploadUrl = ticket["uploadUrl"]!.GetValue<string>();
+
+        pageUrl.ShouldBe($"{origin}{PackageUploadPages.Prefix}{TicketOf(uploadUrl)}", "a request from this machine gets a full link on its own origin, for the same ticket");
+        ticket["warning"].ShouldBeNull();
+        Structured(result)["nextStep"]!.GetValue<string>().ShouldContain($"ask the user to open {pageUrl} and choose the file");
+
+        using var page = new HttpRequestMessage(HttpMethod.Get, pageUrl);
+        page.Headers.Accept.ParseAdd("text/html");
+        using var pageResponse = await _anonymous.SendAsync(page);
+
+        pageResponse.StatusCode.ShouldBe(HttpStatusCode.OK, "the bundled UI serves the upload page to a browser that is not signed in");
+        (await pageResponse.Content.ReadAsStringAsync()).ShouldContain(ApiHostE2EFixture<PackageUploadTicketE2ETests>.SpaIndexMarker);
+
+        using var upload = new HttpRequestMessage(HttpMethod.Post, uploadUrl) { Content = new ByteArrayContent(file) };
+        upload.Content.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
+        upload.Headers.TryAddWithoutValidation("Origin", origin);
+        upload.Headers.Referrer = new Uri(pageUrl);
+        upload.Headers.TryAddWithoutValidation("Sec-Fetch-Site", "same-origin");
+        upload.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "cors");
+        using var uploaded = await _anonymous.SendAsync(upload);
+        var raw = await uploaded.Content.ReadAsStringAsync();
+
+        uploaded.StatusCode.ShouldBe(HttpStatusCode.OK, raw);
+        JsonNode.Parse(raw)!["data"]!["package"]!["version"]!.GetValue<string>().ShouldBe("2.0.0", raw);
+        (await VersionsAsync(packageId)).ShouldBe("1");
     }
 
     // The returned command as an agent's shell runs it: the file streamed from a path with a space; a refused file prints the error envelope and fails.
@@ -376,7 +416,9 @@ public class PackageUploadTicketE2ETests : IClassFixture<KestrelApiHostE2EFixtur
 
     // ── Calls ───────────────────────────────────────────────────────────────
 
-    private async Task<JsonNode> PrepareOverMcpAsync(string apiKey, string packageId, string version, byte[] file, string idempotencyKey = null)
+    private async Task<JsonNode> PrepareOverMcpAsync(string apiKey, string packageId, string version, byte[] file, string idempotencyKey = null) => Structured(await CallPrepareOverMcpAsync(apiKey, packageId, version, file, idempotencyKey))["data"]!;
+
+    private async Task<CallToolResult> CallPrepareOverMcpAsync(string apiKey, string packageId, string version, byte[] file, string idempotencyKey = null)
     {
         await using var client = await ConnectAsync(apiKey);
         var arguments = Arguments(packageId, version, file);
@@ -387,7 +429,7 @@ public class PackageUploadTicketE2ETests : IClassFixture<KestrelApiHostE2EFixtur
 
         result.IsError.GetValueOrDefault().ShouldBeFalse(string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text)));
 
-        return Structured(result)["data"]!;
+        return result;
     }
 
     private static Dictionary<string, object> Arguments(string packageId, string version, byte[] file) => new() { ["packageId"] = packageId, ["version"] = version, ["sizeBytes"] = file.LongLength, ["sha256"] = Sha(file), ["spaceId"] = 1 };

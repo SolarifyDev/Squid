@@ -8,6 +8,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Secrets.Exceptions;
+using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Deployments.ServerTask;
@@ -44,13 +45,20 @@ public static class McpNextSteps
         _ => "An operation failed (see its errors) and the ones after it did not run; what ran before it stays applied. Calling again with the same arguments answers this same result: fix the cause, then call squid_apply_plan with the same arguments and a new idempotencyKey to resume, or preview the plan again."
     };
 
-    /// <summary>What to do after reading data that runs on (a task, or a wait on one): follow it until it finishes, then report how it ended. Null for other data.</summary>
+    /// <summary>What to do after an answer that runs on: a task or a wait on one (follow it until it finishes, then report how it ended), or an upload ticket (upload the file). Null for other data.</summary>
     public static string ForRead(object data) => data switch
     {
         ServerTaskProgressUpdateDto update => ForProgress(update),
         ServerTaskSummaryDto task => ForTask(task),
+        PackageUploadTicketDto ticket => ForUploadTicket(ticket),
         _ => null
     };
+
+    /// <summary>Upload the file: from the agent's shell with the curl, or, without a shell, by the person on the upload page. Then recommend recipes.</summary>
+    public static string ForUploadTicket(PackageUploadTicketDto ticket) => $"If you can run a shell, run the curl with <file> replaced by the file's path, before {ticket.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC; otherwise ask the user to {WhereToUpload(ticket)} and choose the file. Then call {McpTools.RecommendRecipes} with the package id and version.";
+
+    // A full link when Squid knows its own address; otherwise the page's path in Squid, and why there is no full link.
+    private static string WhereToUpload(PackageUploadTicketDto ticket) => McpToolInvoker.IsWebLink(ticket.PageUrl) ? $"open {ticket.PageUrl}" : $"open Squid in their browser at {ticket.PageUrl} (Squid cannot give a full link: {McpToolResults.ExternalUrlMissing})";
 
     private static string ForTask(ServerTaskSummaryDto task) => task.IsCompleted ? Finished(task.State) : $"The task is {task.State}: follow it with squid_wait_task (taskId {task.Id}) and tell the user what it is doing.";
 
@@ -124,7 +132,7 @@ public static class McpNextSteps
         _ => Rows.GetValueOrDefault(kind)
     };
 
-    private const string ResendUpload = "Call squid_prepare_package_upload again (with a new idempotencyKey when the URL was used) and run the new curl at once.";
+    private const string ResendUpload = "Call squid_prepare_package_upload again (with a new idempotencyKey when the URL was used) and run the new curl at once (or, without a shell, send the person to its new pageUrl).";
 
     private const string MeasureAgain = "The file sent is not the one the ticket names: measure the exact file again (wc -c, sha256sum), ask for a new URL with its size and sha256, and upload that file.";
 

@@ -10,6 +10,7 @@ using Shouldly;
 using Squid.Api;
 using Squid.Api.Logging;
 using Squid.Core.Services.Packages.BuiltIn.Uploads;
+using Squid.Message.Constants;
 using Xunit;
 
 namespace Squid.E2ETests.Logging;
@@ -17,7 +18,8 @@ namespace Squid.E2ETests.Logging;
 /// <summary>
 /// High fidelity for the logging seam: a real ASP.NET Core host on a TestServer logging through the production logger configuration
 /// (<c>Program.BaseLoggerConfiguration</c>) into a capturing sink, with ASP.NET Core's own hosting log and Serilog's request log, as the API
-/// host has them. A request to a package upload URL is logged with its path, but never with the ticket in it; other paths are untouched.
+/// host has them. A request to a package upload URL or to the upload page is logged with its path, but never with the ticket in it; other paths
+/// are untouched.
 /// </summary>
 [Trait("Category", "E2E")]
 public class UploadTicketPathLogMaskingE2ETests
@@ -32,6 +34,18 @@ public class UploadTicketPathLogMaskingE2ETests
 
         rendered.ShouldContain(m => m.Contains("Request starting") && m.Contains($"{PackageUploadUrls.Path}/{SensitivePathEnricher.Mask}"), "ASP.NET Core's hosting log still names the route");
         rendered.ShouldContain(m => m.Contains("responded") && m.Contains($"{PackageUploadUrls.Path}/{SensitivePathEnricher.Mask}"), "Serilog's request log still names the route");
+        rendered.Where(m => m.Contains("c2lnbmF0dXJlLWluLXRoZS11cmw")).ShouldBeEmpty("no rendered log line holds the ticket");
+        events.SelectMany(e => e.Properties.Values).Select(v => v.ToString()).Where(v => v.Contains("c2lnbmF0dXJlLWluLXRoZS11cmw")).ShouldBeEmpty("no log property holds the ticket");
+    }
+
+    // The bundled UI serves the upload page at /uploads/{ticket}; its request is logged like any other, without the ticket.
+    [Fact]
+    public async Task AnUploadPageRequest_IsLogged_WithTheTicketMasked()
+    {
+        var events = await LogOfRequestAsync(PackageUploadPages.PagePath(Ticket));
+        var rendered = events.Select(e => e.RenderMessage()).ToList();
+
+        rendered.ShouldContain(m => m.Contains("responded") && m.Contains($"{PackageUploadPages.Prefix}{SensitivePathEnricher.Mask}"), "Serilog's request log still names the page");
         rendered.Where(m => m.Contains("c2lnbmF0dXJlLWluLXRoZS11cmw")).ShouldBeEmpty("no rendered log line holds the ticket");
         events.SelectMany(e => e.Properties.Values).Select(v => v.ToString()).Where(v => v.Contains("c2lnbmF0dXJlLWluLXRoZS11cmw")).ShouldBeEmpty("no log property holds the ticket");
     }

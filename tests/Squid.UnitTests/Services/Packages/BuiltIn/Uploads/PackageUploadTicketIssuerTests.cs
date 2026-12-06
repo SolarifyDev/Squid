@@ -128,7 +128,32 @@ public class PackageUploadTicketIssuerTests
         else issued.Warning.ShouldBeNull();
     }
 
-    private PackageUploadTicketIssuer Issuer(int? apiKeyId = 12, string externalUrl = "", string scheme = "https", string host = "squid.example.test")
+    // The page a person opens takes the request's origin only from this machine: elsewhere the Host header is the client's word.
+    [Theory]
+    [InlineData("", "127.0.0.1", "https://squid.example.test:8443/base/uploads/", false)]
+    [InlineData("", "::1", "https://squid.example.test:8443/base/uploads/", false)]
+    [InlineData("", "203.0.113.7", "/uploads/", true)]
+    [InlineData("https://squid.example.com/", "203.0.113.7", "https://squid.example.com/uploads/", false)]
+    public async Task ThePageUrl_IsAbsolute_UnderTheExternalUrl_OrForARequestFromThisMachine_ElseOnlyThePath(string externalUrl, string remoteIp, string expectedPrefix, bool warned)
+    {
+        var issued = await Issuer(externalUrl: externalUrl, remoteIp: remoteIp).IssueAsync(Command(), CancellationToken.None);
+
+        issued.PageUrl.ShouldStartWith($"{expectedPrefix}squ1.");
+        TicketOf(issued.PageUrl).ShouldBe(TicketOf(issued.UploadUrl), "the page uploads with the same ticket");
+
+        if (warned) issued.Warning.ShouldBe(PackageUploadUrls.PagePathOnlyWarning);
+        else issued.Warning.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task APlainHttpRequestFromAnotherMachine_WithoutAnExternalUrl_GetsBothWarnings()
+    {
+        var issued = await Issuer(scheme: "http", remoteIp: "203.0.113.7").IssueAsync(Command(), CancellationToken.None);
+
+        issued.Warning.ShouldBe($"{PackageUploadUrls.PlainHttpWarning} {PackageUploadUrls.PagePathOnlyWarning}");
+    }
+
+    private PackageUploadTicketIssuer Issuer(int? apiKeyId = 12, string externalUrl = "", string scheme = "https", string host = "squid.example.test", string remoteIp = "127.0.0.1")
     {
         var user = new Mock<ICurrentUser>();
         user.SetupGet(u => u.Id).Returns(7);
@@ -136,15 +161,17 @@ public class PackageUploadTicketIssuerTests
         var provenance = new Mock<IRequestProvenanceAccessor>();
         provenance.SetupGet(p => p.Current).Returns(new RequestProvenance(apiKeyId == null ? EventIdentityEstablishedWith.SessionCookie : EventIdentityEstablishedWith.ApiKey, apiKeyId, null) { Origin = CallerOrigin.Mcp });
 
-        var urls = new PackageUploadUrls(new HttpContextAccessor { HttpContext = Request(scheme, host) }, new ServerUrlSetting { ExternalUrl = externalUrl });
+        var urls = new PackageUploadUrls(new HttpContextAccessor { HttpContext = Request(scheme, host, remoteIp) }, new ServerUrlSetting { ExternalUrl = externalUrl });
         var catalog = new BuiltInPackageCatalog(new FakeFeedLocator(_harness.Feed), _harness.Packages);
 
         return new PackageUploadTicketIssuer(_codec, catalog, urls, user.Object, provenance.Object, new FixedTime(Now));
     }
 
-    private static DefaultHttpContext Request(string scheme, string host)
+    private static DefaultHttpContext Request(string scheme, string host, string remoteIp)
     {
         var context = new DefaultHttpContext();
+
+        context.Connection.RemoteIpAddress = System.Net.IPAddress.Parse(remoteIp);
 
         context.Request.Scheme = scheme;
         context.Request.Host = new HostString(host, 8443);

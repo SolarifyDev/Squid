@@ -90,6 +90,25 @@ public class McpToolInvokerTests
         _host.CallContext.DeclaredCredentials[_host.Mediator.Sent.Single()].IdempotencyKey.ShouldBe("fresh-1");
     }
 
+    // A harness without a shell hands the person the page; either way the next tool is the recipe recommendation.
+    [Theory]
+    [InlineData("https://squid.example/uploads/squ1.a.b", "ask the user to open https://squid.example/uploads/squ1.a.b and choose the file")]
+    [InlineData("/uploads/squ1.a.b", "ask the user to open Squid in their browser at /uploads/squ1.a.b (Squid cannot give a full link: ServerUrl:ExternalUrl is not set")]
+    public async Task ThePrepareUploadTool_SaysToRunTheCurl_OrToSendThePersonToThePage_ThenToRecommendRecipes(string pageUrl, string expectedPage)
+    {
+        _host.Mediator.Answer = _ => new Squid.Message.Commands.BuiltInPackages.PackageUploadTicketDto { UploadUrl = "https://squid.example/api/v2/package-uploads/squ1.a.b", PageUrl = pageUrl, Curl = "curl", ExpiresAt = new DateTimeOffset(2026, 12, 6, 10, 0, 0, TimeSpan.Zero) };
+
+        var result = await _host.CallAsync(McpTools.PreparePackageUpload, UploadArguments());
+        var nextStep = Structured(result)[McpToolResults.NextStepProperty]!.GetValue<string>();
+
+        result.IsError.ShouldBe(false, Text(result));
+        Structured(result)["data"]!["pageUrl"]!.GetValue<string>().ShouldBe(pageUrl);
+        nextStep.ShouldStartWith("If you can run a shell, run the curl with <file> replaced by the file's path, before 2026-12-06 10:00:00 UTC; otherwise ");
+        nextStep.ShouldContain(expectedPage);
+        nextStep.ShouldEndWith("Then call squid_recommend_recipes with the package id and version.");
+        Text(result).ShouldContain($"Next step: {nextStep}");
+    }
+
     [Fact]
     public async Task AReadTool_StillCarriesNoKey()
     {
