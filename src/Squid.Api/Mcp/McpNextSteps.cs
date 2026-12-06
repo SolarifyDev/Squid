@@ -17,6 +17,7 @@ using Squid.Message.Enums.Plans;
 using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Models.Plans;
+using Squid.Message.Models.Publishing;
 using Squid.Message.Response;
 
 namespace Squid.Api.Mcp;
@@ -57,6 +58,7 @@ public static class McpNextSteps
         ServerTaskSummaryDto task => ForTask(task),
         PackageUploadTicketDto ticket => ForUploadTicket(ticket),
         PackageUploadTicketStatusDto upload => ForUpload(upload),
+        RecipeRecommendationsDto recommendations => ForRecommendations(recommendations),
         _ => null
     };
 
@@ -65,6 +67,33 @@ public static class McpNextSteps
     /// ticket (as secret as a password). Then confirm the target with the list tool. A stored replay of the apply holds no commands: plan a new ticket.
     /// </summary>
     public static string ForEnrollmentTicket(TargetEnrollmentTicketDto ticket) => ticket.InstallCommands is { Count: > 0 } ? $"Run the recommended install command for the target's system (or the one the user picks) before {ticket.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC: from your shell if you can reach that host or cluster, otherwise give it to the user to run there. It carries a one-time ticket: treat it as a password, never write it to files or chat logs beyond handing it over. Then call {McpTools.ListTargets} until the target is listed and healthy." : $"This answer holds no install commands (a stored replay never keeps them): plan a new ticket with {McpTools.PlanEnrollTarget}.";
+
+    /// <summary>
+    /// Publish with the best recipe that can render a plan and runs in the environment, giving each of its inputs as the input describes it (an image is built and
+    /// pushed by the agent or the person first); or why none can: never inspected, squid.yaml names no real recipe, none renders, or none runs on the environment's targets.
+    /// </summary>
+    public static string ForRecommendations(RecipeRecommendationsDto recommendations)
+    {
+        var selection = recommendations.Selection;
+        var usable = selection.Candidates.Where(c => c.Problem == null).ToList();
+        var best = usable.FirstOrDefault(c => c.RunsInEnvironment != false);
+
+        if (!recommendations.Inspected) return $"This version was pushed before packages were inspected: upload it again ({McpTools.PreparePackageUpload}), or build the steps yourself (squid_list_step_types).";
+
+        if (selection.UnknownRecipe != null) return $"squid.yaml names the recipe '{selection.UnknownRecipe}', which does not exist: pass recipeKind (one of validKinds) to {McpTools.PlanPublish}, or fix squid.yaml and upload again.";
+
+        if (usable.Count == 0) return "No recipe can render a plan for this version (each candidate's problem says why): fix the package and upload it again, or build the steps yourself (squid_list_step_types).";
+
+        if (best == null) return $"No recipe runs in this environment: {usable[0].EnvironmentMismatch} Add a target of a kind a recipe runs on, or publish to another environment; do not change targets unasked.{PinNote(selection)}";
+
+        var inputs = best.Inputs.Count == 0 ? string.Empty : $" and inputs {string.Join("; ", best.Inputs.Select(i => $"{i.Name}: {i.Description}"))}";
+        var unverified = recommendations.EnvironmentId == null ? " Pass environmentId to check the recipes against the targets of the environment you publish to." : string.Empty;
+
+        return $"Publish with {McpTools.PlanPublish}, recipeKind \"{best.Kind}\"{inputs}.{unverified}{PinNote(selection)}";
+    }
+
+    // A recipe squid.yaml names is listed first whatever its score or fit, so the agent is told why the order is not the ranking.
+    private static string PinNote(RecipeSelection selection) => string.IsNullOrWhiteSpace(selection.RequestedKind) ? string.Empty : $" squid.yaml pins the recipe '{selection.RequestedKind.Trim()}', so it is listed first whatever its score or where it runs; pass recipeKind to use another.";
 
     /// <summary>
     /// Upload the file: from the agent's shell with the curl, or, without a shell, by the person on the upload page. Then recommend recipes. A
@@ -243,6 +272,7 @@ public static class McpNextSteps
         [PlanIssueCodes.RecipeUnknown] = "Use a recipe kind that squid_recommend_recipes lists, then preview again.",
         [PlanIssueCodes.NoRecipeFits] = "Pass recipeKind from the kinds squid_recommend_recipes lists, upload again if the version was never inspected, or build the steps yourself (squid_list_step_types).",
         [PlanIssueCodes.InputInvalid] = "Fix the named input as the recipe's inputs describe it (squid_recommend_recipes), or ask the user, then preview again.",
+        [PlanIssueCodes.RecipeTargetMismatch] = "The recipe does not run on the targets this publish deploys to (the message names one that does, if any): preview again with that recipeKind, or ask the user which targets to use; do not change targets unasked.",
         [PlanIssueCodes.TargetRolesConflict] = "The app's process already targets other roles: use one of those, or ask the user; do not change the process unasked.",
 
         // Releases

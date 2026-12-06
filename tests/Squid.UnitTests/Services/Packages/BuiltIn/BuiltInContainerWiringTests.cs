@@ -131,12 +131,14 @@ public class BuiltInContainerWiringTests
         using var container = Build();
         using var scope = container.BeginLifetimeScope();
 
-        scope.Resolve<IEnumerable<IDeployRecipe>>().Select(r => r.Kind).ShouldBe(["static-site", "dockerfile"], ignoreOrder: true);
+        scope.Resolve<IEnumerable<IDeployRecipe>>().Select(r => r.Kind).ShouldBe(["static-site", "dockerfile", "kubernetes-containers"], ignoreOrder: true);
+        scope.Resolve<IEnumerable<IDeployRecipe>>().Select(r => r.Kind).ShouldBe(Squid.UnitTests.Services.Publishing.Recipes.RecipeCatalogGuardTests.Recipes().Select(r => r.Kind), ignoreOrder: true, "every recipe class in Squid.Core is registered");
 
         var registry = scope.Resolve<IDeployRecipeRegistry>();
 
         registry.Find("static-site").ShouldBeOfType<Squid.Core.Services.Publishing.Recipes.StaticSite.StaticSiteRecipe>();
         registry.Find("Dockerfile").ShouldBeOfType<Squid.Core.Services.Publishing.Recipes.Dockerfile.DockerfileRecipe>();
+        registry.Find("kubernetes-containers").ShouldBeOfType<Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe>();
         registry.Find("nope").ShouldBeNull();
     }
 

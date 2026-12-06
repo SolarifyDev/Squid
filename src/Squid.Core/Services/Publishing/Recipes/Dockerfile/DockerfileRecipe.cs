@@ -15,6 +15,8 @@ public sealed class DockerfileRecipe : IDeployRecipe
     
     public string Kind => RecipeKind;
 
+    public RecipeDeclaration Declaration => ContainerAppPlan.Declaration;
+
     public RecipeMatch Match(PackageFacts facts)
     {
         if (!facts.Is(PackageFactKeys.MarkerDockerfile)) return new RecipeMatch { Reasons = ["The package has no Dockerfile"] };
@@ -34,14 +36,6 @@ public sealed class DockerfileRecipe : IDeployRecipe
 
     private static int ResolveContainerPort(PackageFacts facts)
     {
-        var declared = facts.Get(PackageFactKeys.SquidRunPort);
-
-        if (!string.IsNullOrWhiteSpace(declared)) return ContainerAppPlan.ParsePort(PackageFactKeys.SquidRunPort, declared.Trim());
-
-        var exposed = facts.Get(PackageFactKeys.DockerfileExposePort);
-
-        if (!string.IsNullOrWhiteSpace(exposed)) return ContainerAppPlan.ParsePort(PackageFactKeys.DockerfileExposePort, exposed.Trim());
-
-        throw new RecipeInputInvalidException("containerPort", "the Dockerfile has no EXPOSE and squid.yaml has no run.port, so the port the app listens on is unknown. Add 'run: { port: ... }' to squid.yaml or an EXPOSE to the Dockerfile");
+        return ContainerAppPlan.DeclaredPort(facts) ?? throw new RecipeInputInvalidException("containerPort", "the Dockerfile has no EXPOSE and squid.yaml has no run.port, so the port the app listens on is unknown. Add 'run: { port: ... }' to squid.yaml or an EXPOSE to the Dockerfile");
     }
 }

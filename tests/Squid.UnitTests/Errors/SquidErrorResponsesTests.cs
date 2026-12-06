@@ -112,6 +112,7 @@ public class SquidErrorResponsesTests
         { typeof(PublishDefaultsMissingException), HttpStatusCode.BadRequest },
         { typeof(PublishProjectNameConflictException), HttpStatusCode.Conflict },
         { typeof(PublishTargetRolesConflictException), HttpStatusCode.Conflict },
+        { typeof(PublishRecipeTargetMismatchException), HttpStatusCode.Conflict },
         { typeof(PackageStoreConcurrentChangeException), HttpStatusCode.Conflict },
         { typeof(InvalidPackageBlobKeyException), HttpStatusCode.BadRequest },
         { typeof(PackageBlobNotFoundException), HttpStatusCode.NotFound },

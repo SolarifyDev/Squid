@@ -35,7 +35,7 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
 
     public List<string> TargetRoles { get; set; } = new();
 
-    /// <summary>The values the chosen recipe asked for, by input name (the static-site and Dockerfile recipes ask for <c>hostPort</c>), kept for the environment being published to.</summary>
+    /// <summary>The values the chosen recipe asked for, by input name (the static-site and Dockerfile recipes ask for <c>hostPort</c>, the Kubernetes one for <c>image</c>), kept for the environment being published to.</summary>
     public Dictionary<string, string> Inputs { get; set; } = new();
 
     /// <summary>Optional: used only when the project is created; the space's first project group when absent.</summary>

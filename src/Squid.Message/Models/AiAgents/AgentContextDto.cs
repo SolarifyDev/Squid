@@ -45,7 +45,10 @@ public class AgentContextDto
             "account credentials secret per field: plain fields (user names, ids) take values, only secret fields take {\"$secret\": …}",
             "squid_wait_upload",
             "mode \"page\" on squid_prepare_package_upload: no sizeBytes or sha256, the person who asked uploads on the page, signed in, and it measures the file",
-            "ticketId on squid_prepare_package_upload and the upload ticket status read (pending, uploaded with the stored version, failed)"
+            "ticketId on squid_prepare_package_upload and the upload ticket status read (pending, uploaded with the stored version, failed)",
+            "environmentId on squid_recommend_recipes: each recipe lists the actionTypes and targetKinds it produces and says runsInEnvironment (environmentMismatch says why not); those that run there come first, and nextStep names the recipe and its inputs",
+            "the kubernetes-containers recipe: a Dockerfile app as a Kubernetes containers step (and a Service when its port is known) on Kubernetes API or agent targets, from an image input the agent builds and pushes to a registry, and an optional namespace input (empty: the target's own namespace)",
+            "RecipeTargetMismatch blocker on squid_plan_publish: the recipe runs on none of the target kinds the publish deploys to; the message names a recipe that does"
         ]
     };
 

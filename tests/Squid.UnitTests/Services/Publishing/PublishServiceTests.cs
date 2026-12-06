@@ -50,7 +50,7 @@ public partial class PublishServiceTests
 
     private PublishService Service()
     {
-        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe()]);
+        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe()]);
 
         return new PublishService(_feeds.Object, _packages.Object, registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, Readers());
     }
@@ -205,7 +205,7 @@ public partial class PublishServiceTests
         var ex = await Should.ThrowAsync<PublishRecipeUnknownException>(() => Service().PublishAsync(Command("node"), CancellationToken.None));
 
         ex.Requested.ShouldBe("node");
-        ex.ValidKinds.ShouldBe(["dockerfile", "static-site"]);
+        ex.ValidKinds.ShouldBe(["dockerfile", "kubernetes-containers", "static-site"]);
         ex.Message.ShouldContain("static-site");
     }
 
@@ -229,7 +229,7 @@ public partial class PublishServiceTests
 
         var ex = await Should.ThrowAsync<PublishNoRecipeFitsException>(() => Service().PublishAsync(Command(), CancellationToken.None));
 
-        ex.ValidKinds.ShouldBe(["dockerfile", "static-site"]);
+        ex.ValidKinds.ShouldBe(["dockerfile", "kubernetes-containers", "static-site"]);
         _applier.VerifyNoOtherCalls();
     }
 
