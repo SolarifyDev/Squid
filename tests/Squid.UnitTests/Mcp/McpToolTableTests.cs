@@ -283,7 +283,7 @@ public class McpToolTableTests
         var list = Schema(McpTools.ListStepTypes);
         var describe = Schema(McpTools.DescribeStepType);
 
-        list["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["category", "targetKind"], ignoreOrder: true);
+        list["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["category", "targetKind", "skip", "take"], ignoreOrder: true, "the filters plus the paging every canonical list takes");
         list["properties"]!["spaceId"].ShouldBeNull("the catalog is server-level");
         describe["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldBe(["type"]);
 

@@ -60,11 +60,13 @@ public class ActionTypeCatalogE2ETests : IClassFixture<ApiHostE2EFixture<ActionT
     public async Task AnAgent_InAReadOnlySpace_ListsTheSupportedTypes_TerseWithEnumNames()
     {
         var list = await SendAsync(null, _agentKey, ActionTypes);
-        var types = list.Data!.AsArray().Select(t => t!["type"]!.GetValue<string>()).ToList();
-        var script = list.Data.AsArray().Single(t => t!["type"]!.GetValue<string>() == SpecialVariables.ActionTypes.Script)!.AsObject();
+        var items = list.Data!["items"]!.AsArray();
+        var types = items.Select(t => t!["type"]!.GetValue<string>()).ToList();
+        var script = items.Single(t => t!["type"]!.GetValue<string>() == SpecialVariables.ActionTypes.Script)!.AsObject();
 
         list.Status.ShouldBe(HttpStatusCode.OK, list.Raw);
-        types.Count.ShouldBe(21);
+        list.Data["totalCount"]!.GetValue<int>().ShouldBe(21);
+        types.Count.ShouldBe(21, "the default page (30) holds the whole catalog today");
         types.ShouldNotContain(SpecialVariables.ActionTypes.HttpRequest);
         types.ShouldNotContain(SpecialVariables.ActionTypes.DeployRelease);
         types.ShouldNotContain(SpecialVariables.ActionTypes.DeployIngress);
@@ -83,7 +85,21 @@ public class ActionTypeCatalogE2ETests : IClassFixture<ApiHostE2EFixture<ActionT
         var list = await SendAsync(null, _agentKey, ActionTypes + query);
 
         list.Status.ShouldBe(HttpStatusCode.OK, list.Raw);
-        list.Data!.AsArray().Count.ShouldBe(count, list.Raw);
+        list.Data!["items"]!.AsArray().Count.ShouldBe(count, list.Raw);
+        list.Data["totalCount"]!.GetValue<int>().ShouldBe(count, list.Raw);
+    }
+
+    // A canonical list answers SquidResponse<PagedResult<T>> and takes skip/take like every other one.
+    [Fact]
+    public async Task TheList_IsPaged_LikeEveryCanonicalList()
+    {
+        var all = (await SendAsync(null, _agentKey, $"{ActionTypes}?take=500")).Data!["items"]!.AsArray().Select(t => t!["type"]!.GetValue<string>()).ToList();
+        var page = await SendAsync(null, _agentKey, $"{ActionTypes}?skip=5&take=5");
+
+        page.Status.ShouldBe(HttpStatusCode.OK, page.Raw);
+        page.Data!["totalCount"]!.GetValue<int>().ShouldBe(all.Count);
+        page.Data["items"]!.AsArray().Select(t => t!["type"]!.GetValue<string>()).ShouldBe(all.Skip(5).Take(5));
+        (await SendAsync(null, _agentKey, $"{ActionTypes}?take=501")).Status.ShouldBe(HttpStatusCode.BadRequest, "take is capped like every PagedRequest");
     }
 
     [Fact]
