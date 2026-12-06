@@ -105,10 +105,10 @@ public class ConnectTargetPlanE2ETests : IClassFixture<ApiHostE2EFixture<Connect
         (await ScalarAsync($"SELECT name FROM machine WHERE id = {machineId}")).ShouldBe(name);
     }
 
-    // What a registration's secret inputs are kept as once applied through a plan: the target's endpoint holds them (as the legacy route
-    // stores them); no idempotency record (the operation's or the apply call's) and no event does.
+    // An AI agent never writes a registration's secret inputs out itself: a plan that does is blocked on each of them (it must ask the person
+    // through {"$secret": "new"}), gets no token, and nothing keeps the values (no target, idempotency record or event).
     [Fact]
-    public async Task ARegistrationsSecretInputs_AreNeverStoredByThePlanOrItsIdempotencyRecordsOrEvents()
+    public async Task ARegistrationsSecretInputs_WrittenOutByAnAgent_AreBlocked_AndNeverStored()
     {
         var (proxyPassword, gatewayToken, hooksToken) = ($"proxy-{Guid.NewGuid():N}", $"gateway-{Guid.NewGuid():N}", $"hooks-{Guid.NewGuid():N}");
         var operations = new object[]
@@ -116,21 +116,17 @@ public class ConnectTargetPlanE2ETests : IClassFixture<ApiHostE2EFixture<Connect
             new { @ref = "ssh", operationId = "Machine_CreateSshRegistration", body = new { machineName = $"agent-ssh-{Guid.NewGuid():N}", host = "10.0.0.10", proxyType = 1, proxyHost = "proxy.example", proxyPort = 3128, proxyUsername = "squid", proxyPassword, spaceId = 1 } },
             new { @ref = "claw", operationId = "Machine_CreateOpenClawRegistration", body = new { machineName = $"agent-claw-{Guid.NewGuid():N}", baseUrl = "https://claw.example", inlineGatewayToken = gatewayToken, inlineHooksToken = hooksToken, spaceId = 1 } }
         };
+
         var plan = await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, Plans, new { operations });
-        var token = plan.Data!["token"]!.GetValue<string>();
-        var unconfirmed = await ApplyAsync(operations, token);
-        var applyKey = $"apply-{Guid.NewGuid():N}";
 
-        var applied = await ApplyAsync(operations, token, unconfirmed.Data!["planId"]!.GetValue<string>(), "harness-prompt", applyKey);
-
-        applied.Status.ShouldBe(HttpStatusCode.OK, applied.Raw);
-        applied.Data!["status"]!.GetValue<int>().ShouldBe(1, applied.Raw);
+        plan.Status.ShouldBe(HttpStatusCode.OK, plan.Raw);
+        plan.Data!["token"].ShouldBeNull(plan.Raw);
+        plan.Data["operations"]!.AsArray().SelectMany(o => o!["blockers"]!.AsArray()).Select(b => (b!["code"]!.GetValue<string>(), b["field"]!.GetValue<string>())).ShouldBe([("SecretInPlainArgument", "/body/proxyPassword"), ("SecretInPlainArgument", "/body/inlineGatewayToken"), ("SecretInPlainArgument", "/body/inlineHooksToken")]);
 
         foreach (var secret in new[] { proxyPassword, gatewayToken, hooksToken })
         {
             plan.Raw.ShouldNotContain(secret, Case.Sensitive);
-            applied.Raw.ShouldNotContain(secret, Case.Sensitive);
-            (await ScalarAsync($"SELECT count(*)::text FROM idempotency_record r WHERE position('{secret}' in r::text) > 0")).ShouldBe("0", "an idempotency record keeps a keyed hash of the request, never its secrets");
+            (await ScalarAsync($"SELECT count(*)::text FROM idempotency_record r WHERE position('{secret}' in r::text) > 0")).ShouldBe("0");
             (await ScalarAsync($"SELECT count(*)::text FROM event e WHERE position('{secret}' in e::text) > 0")).ShouldBe("0");
         }
     }

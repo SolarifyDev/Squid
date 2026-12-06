@@ -60,6 +60,24 @@ public static class PlanIssueCodes
     public const string DeploymentBlocked = "DeploymentBlocked";
 
     public const string PreviewFailed = "PreviewFailed";
+
+    /// <summary>A secret the operation needs that no person entered yet; the plan's <c>secretsNeeded</c> says where to enter it.</summary>
+    public const string SecretNeeded = "SecretNeeded";
+
+    /// <summary>A <c>{"$secret": …}</c> where no secret goes (a field that is not secret, or a route value), or one that is malformed.</summary>
+    public const string SecretNotAllowed = "SecretNotAllowed";
+
+    /// <summary>A secret slot this caller cannot use here: unknown, another caller's or another space's, expired, or already used.</summary>
+    public const string SecretSlotUnavailable = "SecretSlotUnavailable";
+
+    /// <summary>The person has too many secrets waiting to be entered; nothing new is asked for until some are entered or expire.</summary>
+    public const string SecretSlotLimitReached = "SecretSlotLimitReached";
+
+    /// <summary>An AI agent wrote a secret value itself where only a <c>{"$secret": …}</c> may go; the value has passed through the model.</summary>
+    public const string SecretInPlainArgument = "SecretInPlainArgument";
+
+    /// <summary>The body names one property twice, its spellings differing only by case: which one binds is not what a check reads.</summary>
+    public const string AmbiguousProperty = "AmbiguousProperty";
 }
 
 /// <summary>

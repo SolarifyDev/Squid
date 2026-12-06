@@ -10,7 +10,9 @@ using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Exceptions;
+using Squid.Core.Services.Secrets;
 using Squid.Core.Settings.Mcp;
+using Squid.Core.Settings.Secrets;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Contracts;
 using Squid.Message.Models.AiAgents;
@@ -22,14 +24,15 @@ namespace Squid.Api.Mcp;
 
 /// <summary>
 /// <see cref="IMcpToolInvoker"/> over the request's own scope: the operation binder (the one binding rule of canonical routes), the agent call
-/// context and the Mediator. Each call is one flat pipeline: BindArguments → BuildMessage → EnsureKind → AssignSpace → ConfirmPlan → Submit →
-/// Dispatch → ToToolResult. The message is declared submitted, so the AI-agent gate checks it as a top-level call, and it runs through the same
-/// pipe as REST (authorization, space scope, validation, the gate, idempotency). A read carries no credentials; the apply of a plan and a tool's
-/// direct (Low) change carry an idempotency key (McpToolInvoker.Confirmation.cs says how its confirmation is handled). A plan's operations are read exactly as sent, so a
-/// reference to an earlier operation's result stays a reference. Any failure becomes an <c>isError</c> result; a malformed call is a protocol
-/// error and is left to the SDK, and so is a question for the person (MRTR).
+/// context and the Mediator. Each call is one flat pipeline: EnsureNoPlainSecrets → BindArguments → BuildMessage → EnsureKind → AssignSpace →
+/// ResumeAskedSecretsAsync → ConfirmPlan → Submit → Dispatch → AskForSecrets → ToToolResult (McpToolInvoker.Secrets.cs says how secrets are asked
+/// for). The message is declared submitted, so the AI-agent gate checks it as a top-level call, and it runs through the same pipe as REST
+/// (authorization, space scope, validation, the gate, idempotency). A read carries no credentials; the apply of a plan and a tool's direct (Low)
+/// change carry an idempotency key (McpToolInvoker.Confirmation.cs says how its confirmation is handled). A plan's operations are read exactly as
+/// sent, so a reference to an earlier operation's result stays a reference. Any failure becomes an <c>isError</c> result; a malformed call is a
+/// protocol error and is left to the SDK, and so is a question for the person (MRTR).
 /// </summary>
-public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext callContext, IOperationBinder binder, McpToolCatalog catalog, McpSetting setting, MediatorMessageCatalog messages, McpRequestStateCodec states, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, TimeProvider time = null) : IMcpToolInvoker
+public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext callContext, IOperationBinder binder, McpToolCatalog catalog, McpSetting setting, MediatorMessageCatalog messages, McpRequestStateCodec states, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, McpSecretStateCodec secretStates, ISecretSlotService slots, SecretSlotSetting slotSetting, IHttpContextAccessor httpContext, TimeProvider time = null) : IMcpToolInvoker
 {
     private static readonly JsonSerializerOptions PlanBodyOptions = new(JsonSerializerDefaults.Web);
 
@@ -41,13 +44,16 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
         {
             _ctx = new McpToolCall(tool, request);
 
+            EnsureNoPlainSecrets();
             BindArguments();
             BuildMessage();
             EnsureKind();
             AssignSpace();
+            await ResumeAskedSecretsAsync(ct).ConfigureAwait(false);
             ConfirmPlan();
             Submit();
             await DispatchAsync(ct).ConfigureAwait(false);
+            AskForSecrets();
 
             return ToToolResult();
         }
@@ -166,5 +172,8 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
         public BoundOperation Bound { get; set; }
 
         public SquidResponse Response { get; set; }
+
+        /// <summary>The secret slots a request state brought back (McpToolInvoker.Secrets.cs).</summary>
+        public List<McpSecretStateSlot> AskedSlots { get; } = [];
     }
 }

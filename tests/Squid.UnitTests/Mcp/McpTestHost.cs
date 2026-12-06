@@ -11,6 +11,8 @@ using Squid.Api.Routing;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Plans;
 using Squid.Core.Settings.Mcp;
+using Squid.Core.Settings.Secrets;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Squid.Core.Settings.Authentication;
 using Squid.Message.Commands.Deployments.Deployment;
@@ -50,7 +52,7 @@ public sealed class McpTestHost
         Operations = operations;
         AgentCatalog = catalog;
         Catalog = new McpToolCatalog(operations, catalog, Setting, definitions ?? McpTools.All);
-        Invoker = new McpToolInvoker(Mediator, CallContext, new OperationBinder(operations, messages), Catalog, Setting, messages, States, User, Provenance);
+        Invoker = new McpToolInvoker(Mediator, CallContext, new OperationBinder(operations, messages), Catalog, Setting, messages, States, User, Provenance, SecretStates, Slots.Object, SlotSetting, Http);
     }
 
     public McpSetting Setting { get; }
@@ -69,6 +71,14 @@ public sealed class McpTestHost
 
     public McpRequestStateCodec States { get; } = StatesFor(JwtKey);
 
+    public McpSecretStateCodec SecretStates { get; } = new(JwtKeySetting(JwtKey));
+
+    public Moq.Mock<Squid.Core.Services.Secrets.ISecretSlotService> Slots { get; } = new();
+
+    public SecretSlotSetting SlotSetting { get; } = new();
+
+    public HttpContextAccessor Http { get; } = new() { HttpContext = new DefaultHttpContext { Request = { Scheme = "https", Host = new HostString("squid.example") }, Connection = { RemoteIpAddress = System.Net.IPAddress.Loopback } } };
+
     public TestUser User { get; } = new() { Id = 7 };
 
     public TestProvenance Provenance { get; } = new() { Current = new RequestProvenance(EventIdentityEstablishedWith.ApiKey, 12, null) };
@@ -79,7 +89,9 @@ public sealed class McpTestHost
 
     public Task<ModelContextProtocol.Protocol.CallToolResult> CallAsync(string tool, McpToolRequest request) => Invoker.InvokeAsync(Catalog.Find(tool), request, CancellationToken.None);
 
-    public static McpRequestStateCodec StatesFor(string jwtKey) => new(new JwtSymmetricKeySetting(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = jwtKey }).Build()));
+    public static McpRequestStateCodec StatesFor(string jwtKey) => new(JwtKeySetting(jwtKey));
+
+    public static JwtSymmetricKeySetting JwtKeySetting(string jwtKey) => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = jwtKey }).Build());
 
     public static IDictionary<string, JsonElement> Arguments(object arguments) => arguments == null ? null : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(arguments));
 

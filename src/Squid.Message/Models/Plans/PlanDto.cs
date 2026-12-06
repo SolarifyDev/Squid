@@ -23,4 +23,10 @@ public class PlanDto
     public string StateFingerprint { get; set; }
 
     public List<PlanOperationPreviewDto> Operations { get; set; } = [];
+
+    /// <summary>
+    /// The secrets the plan waits for a person to enter (<c>{"$secret": "new"}</c>, or a slot not filled yet); while any is listed, the plan gets no
+    /// token.
+    /// </summary>
+    public List<PlanSecretNeededDto> SecretsNeeded { get; set; } = [];
 }

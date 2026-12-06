@@ -25,10 +25,13 @@ public sealed class SquidMcpTool(string name, McpToolCatalog catalog) : McpServe
         return await invoker.InvokeAsync(Tool, ToolRequestOf(request), cancellationToken).ConfigureAwait(false);
     }
 
-    private static McpToolRequest ToolRequestOf(RequestContext<CallToolRequestParams> request) => new(request.Params?.Arguments, CanElicit(request.Server), request.Params?.RequestState, request.Params?.InputResponses);
+    private static McpToolRequest ToolRequestOf(RequestContext<CallToolRequestParams> request) => new(request.Params?.Arguments, CanElicit(request.Server), request.Params?.RequestState, request.Params?.InputResponses, CanElicitUrl(request.Server));
 
     // Stateless, the server can only ask through MRTR, and only in a mode the client declared on this very request (form: a yes/no question).
     private static bool CanElicit(McpServer server) => server is { IsMrtrSupported: true, ClientCapabilities.Elicitation.Form: not null };
+
+    // URL mode: the person is sent to a Squid page (a secret is only ever asked for this way, never in a form the client can read).
+    private static bool CanElicitUrl(McpServer server) => server is { IsMrtrSupported: true, ClientCapabilities.Elicitation.Url: not null };
 
     private static IServiceProvider RequestServicesOf(RequestContext<CallToolRequestParams> request)
     {

@@ -73,12 +73,27 @@ public static class McpNextSteps
     /// <summary>What to do with a plan just previewed: fix its blockers, or apply it (a High plan only once a person confirms it).</summary>
     public static string ForPlan(PlanDto plan)
     {
+        if (plan.SecretsNeeded.Count > 0) return EnterSecrets(plan);
+
         if (plan.Token == null) return "Nothing changed. The plan has blockers (see each operation's blockers): fix the operations and preview again.";
 
         var apply = $"Nothing changed yet. To apply it, call squid_apply_plan with the arguments in {McpToolResults.ApplyWithProperty}, exactly as given, before {plan.ExpiresAt?.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC.";
 
         return plan.RequiresConfirmation ? $"{apply} The plan is {plan.Risk} risk: a person must confirm it, and squid_apply_plan will say how." : apply;
     }
+
+    /// <summary>A plan that waits for secrets: a person enters each on its Squid page, never in the conversation.</summary>
+    public static string EnterSecrets(PlanDto plan) => $"Nothing changed. The plan needs {plan.SecretsNeeded.Count} secret(s) that a person enters in Squid, never in this conversation: ask the user to {WhereToEnter(plan)} and enter it there. Do not ask them for the value. Once they say they did, call squid_preview_plan with the arguments in {McpToolResults.PreviewAgainWithProperty}.";
+
+    // A full link when Squid knows its own address; otherwise the page's path in Squid, and why there is no full link.
+    private static string WhereToEnter(PlanDto plan)
+    {
+        var pages = string.Join(", ", plan.SecretsNeeded.Select(n => $"{n.Url} ({n.Label}, slot {n.SlotId})"));
+
+        return plan.SecretsNeeded.All(n => McpToolInvoker.IsWebLink(n.Url)) ? $"open {pages}" : $"open Squid in their browser at {pages} (Squid cannot give a full link: {McpToolResults.ExternalUrlMissing})";
+    }
+
+    public const string UseASecretSlot = "Never put a secret in a tool argument: where a password, key or token goes, put {\"$secret\":\"new\",\"label\":\"<what it is>\"} and Squid asks the user for it on its own page (or {\"$secret\":\"generate\"} to have Squid make one up). Call again without the value.";
 
     // The resend path: the agent shows the summary to the person, and applies only on their yes.
     private static string ConfirmFirst(PlanConfirmationRequiredException exception) => $"Show this summary to the user and ask them whether to apply the plan. Only if they confirm, call squid_apply_plan again with the same arguments and confirmedPlanId \"{exception?.Confirmation.PlanId}\". If they do not, do not apply it.";
@@ -90,6 +105,8 @@ public static class McpNextSteps
         AiAgentWritesDisabledException.ErrorKind => "AI agents may only read in this space; tell the user, and do not retry the change.",
         AiAgentSpaceUnresolvedException.ErrorKind => "Pass spaceId (squid_get_context lists your spaces), then call again.",
         PlanRequiredException.ErrorKind or IdempotencyKeyRequiredException.ErrorKind or OperationChangesStateException.ErrorKind => PreviewFirst,
+        SecretInPlainArgumentException.ErrorKind => UseASecretSlot,
+        PlanIssueCodes.SecretNotAllowed => "Put {\"$secret\": …} only where a password, key or token goes (squid_describe_operation marks secret fields); put other values in as they are, then call again.",
         PlanConfirmationRequiredException.ErrorKind => ConfirmFirst(exception as PlanConfirmationRequiredException),
         PlanDriftedException.ErrorKind or PlanExpiredException.ErrorKind or PlanRequestMismatchException.ErrorKind or PlanTokenInvalidException.ErrorKind => PreviewAgain,
         McpRequestStateInvalidException.ErrorKind => "The confirmation could not be verified (it expired, or was for another plan or caller) and nothing ran; call squid_apply_plan again with the same arguments to ask again.",

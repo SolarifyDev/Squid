@@ -13,6 +13,7 @@ using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Settings.Authentication;
 using Squid.Core.Settings.Plans;
 using Squid.Message.Commands.Deployments.Environment;
+using Squid.Message.Commands.Deployments.Variable;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
@@ -35,6 +36,8 @@ public class PlanApplyRunTests
     private readonly Mock<IAppliedPlans> _applied = new();
     private readonly Mock<IEventService> _events = new();
     private readonly Mock<IUnitOfWork> _unitOfWork = new();
+    private readonly Mock<IPlanSecretResolver> _secrets = new();
+    private readonly Mock<IResourceStateStamps> _stamps = new();
     private readonly PlanRequestHash _requestHash = new(JwtKey());
     private readonly PlanTokenCodec _tokens = new(JwtKey());
     private readonly List<PlanOperationDto> _operations = [Operation("a"), Operation("b"), Operation("c")];
@@ -46,6 +49,7 @@ public class PlanApplyRunTests
         _applied.Setup(a => a.TryTakeAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>())).ReturnsAsync(Lock);
         _applied.Setup(a => a.HoldAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync(Lock);
         _applied.Setup(a => a.FinishAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _stamps.Setup(s => s.StampAsync(It.IsAny<ResourceKind>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<int, string>());
         _service = Service();
     }
 
@@ -166,6 +170,90 @@ public class PlanApplyRunTests
         if (expected == PlanOperationStatus.Failed) result.Operations[1].Errors.ShouldHaveSingleItem().Code.ShouldBe(PlanConfirmationRequiredException.ErrorKind);
     }
 
+    // ── Secrets ─────────────────────────────────────────────────────────────
+
+    private const string EnteredValue = "the-value-a-person-entered-42";
+
+    // The backstop: a binder that drops the flag a secret depends on (the first spelling checked, another bound) would store the value in clear.
+    [Theory]
+    [InlineData(true, PlanOperationStatus.Applied)]
+    [InlineData(false, PlanOperationStatus.Failed)]
+    public async Task ASecretThatWouldBindIntoAFieldThatIsNotSecret_FailsItsOperation_AndIsNeverSent(bool flagBinds, PlanOperationStatus expected)
+    {
+        UsesSecretVariable();
+        _service = Service(new FixedBinder(o => BoundVariables(o, flagBinds)));
+        _mediator.Setup(m => m.SendAsync<UpdateVariableSetCommand, UpdateVariableSetResponse>(It.IsAny<UpdateVariableSetCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(new UpdateVariableSetResponse { Data = new UpdateVariableSetResponseData() });
+
+        var result = await _service.ApplyAsync(Command(), CancellationToken.None);
+
+        result.Operations.Single().Status.ShouldBe(expected);
+
+        if (expected != PlanOperationStatus.Failed) return;
+
+        result.Operations.Single().Errors.ShouldHaveSingleItem().Code.ShouldBe(PlanIssueCodes.SecretNotAllowed);
+        JsonSerializer.Serialize(result).ShouldNotContain(EnteredValue);
+        _mediator.Verify(m => m.SendAsync<UpdateVariableSetCommand, UpdateVariableSetResponse>(It.IsAny<UpdateVariableSetCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // A failure that quotes what it was sent (a parser naming the text it could not read) never brings the secret back, whole or in part.
+    [Fact]
+    public async Task AFailureQuotingTheSecret_IsScrubbed_InTheResult()
+    {
+        UsesSecretVariable();
+        _service = Service(new FixedBinder(o => BoundVariables(o, true)));
+        _mediator.Setup(m => m.SendAsync<UpdateVariableSetCommand, UpdateVariableSetResponse>(It.IsAny<UpdateVariableSetCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException($"cannot read '{EnteredValue}' (near '{EnteredValue[5..14]}')"));
+
+        var result = await _service.ApplyAsync(Command(), CancellationToken.None);
+        var message = result.Operations.Single().Errors.ShouldHaveSingleItem().Message;
+
+        message.ShouldBe("cannot read '***' (near '***')");
+    }
+
+    // Checked before the token is taken: a slot that expired or was used since the preview stops the whole plan, so nothing partly applies.
+    [Fact]
+    public async Task ASlotNoLongerUsable_RefusesTheWholeApply_BeforeTheTokenIsTaken()
+    {
+        UsesSecretVariable(usable: false);
+        _service = Service(new FixedBinder(o => BoundVariables(o, true)));
+
+        var refused = await Should.ThrowAsync<PlanOperationRejectedException>(() => _service.ApplyAsync(Command(), CancellationToken.None));
+
+        refused.Issues.ShouldHaveSingleItem().Code.ShouldBe(PlanIssueCodes.SecretSlotUnavailable);
+        _applied.Verify(a => a.TryTakeAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mediator.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(false, 1)] // every operation applied: nothing left to resume, the values go
+    [InlineData(true, 0)]  // one failed: the plan may be resumed, the values stay until they expire
+    public async Task TheValuesAPlanUsed_AreClearedOnceItApplied(bool fails, int released)
+    {
+        Sends(_ => fails ? throw new InvalidOperationException("refused") : Created());
+
+        await _service.ApplyAsync(Command(), CancellationToken.None);
+
+        _secrets.Verify(s => s.ReleaseAsync("plan-1", CancellationToken.None), Times.Exactly(released));
+    }
+
+    private void UsesSecretVariable(bool usable = true)
+    {
+        _operations.Clear();
+        _operations.Add(new PlanOperationDto { Ref = "vars", OperationId = "VariableSet_UpdateVariableSet", Body = JsonDocument.Parse("""{"id":5,"variables":[{"name":"DbPassword","value":{"$secret":"slot-1"},"isSensitive":true}]}""").RootElement.Clone() });
+        _secrets.Setup(s => s.IsUsableAsync(It.IsAny<PlanSecretSite>(), It.IsAny<Squid.Message.Models.Secrets.SecretSlotUse>(), It.IsAny<CancellationToken>())).ReturnsAsync(usable);
+        _secrets.Setup(s => s.ValueOfAsync(It.IsAny<PlanSecretSite>(), It.IsAny<Squid.Message.Models.Secrets.SecretSlotUse>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(EnteredValue);
+    }
+
+    private static BoundOperation BoundVariables(PlanOperationDto operation, bool flagBinds)
+    {
+        var command = operation.Body!.Value.Deserialize<UpdateVariableSetCommand>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+        foreach (var variable in command.Variables) variable.IsSensitive = flagBinds;
+
+        command.SpaceId = 1;
+
+        return new BoundOperation(command, "PUT", typeof(UpdateVariableSetResponse), [], []);
+    }
+
     // ── Fixture ─────────────────────────────────────────────────────────────
 
     private void Sends(params Func<CreateEnvironmentCommand, CreateEnvironmentResponse>[] answers)
@@ -197,7 +285,7 @@ public class PlanApplyRunTests
         user.Setup(u => u.Id).Returns(UserId);
         provenance.Setup(p => p.Current).Returns(new RequestProvenance(Squid.Message.Enums.Events.EventIdentityEstablishedWith.SessionCookie, null, null));
 
-        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), Mock.Of<IResourceStateStamps>(), _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object);
+        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), _stamps.Object, _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object, _secrets.Object);
     }
 
     private static JwtSymmetricKeySetting JwtKey() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "plan-apply-run-tests" }).Build());

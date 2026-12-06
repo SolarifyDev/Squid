@@ -146,6 +146,10 @@ public class SquidErrorResponsesTests
         { typeof(PackageUploadTicketUsedException), HttpStatusCode.Conflict },
         { typeof(PackageUploadSizeMismatchException), HttpStatusCode.BadRequest },
         { typeof(PackageUploadDigestMismatchException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotNotFoundException), HttpStatusCode.NotFound },
+        { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotClosedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Api.Mcp.Exceptions.SecretInPlainArgumentException), HttpStatusCode.BadRequest },
     };
 
     [Theory]
