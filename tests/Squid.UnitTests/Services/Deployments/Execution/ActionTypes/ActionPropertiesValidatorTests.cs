@@ -95,6 +95,20 @@ public class ActionPropertiesValidatorTests
 
     // ── Keys ────────────────────────────────────────────────────────────────
 
+    // A step property sent among an action's properties is read by nothing there: the issue says where it goes instead of calling it unknown.
+    [Theory]
+    [InlineData(SpecialVariables.Step.TargetRoles)]
+    [InlineData(SpecialVariables.Step.RunOnServer)]
+    [InlineData(SpecialVariables.Step.MaxParallelism)]
+    public void AStepPropertyAmongTheActionsProperties_IsNamedAsAStepProperty(string key)
+    {
+        var issue = Validate(Script, (SpecialVariables.Action.ScriptBody, "echo"), (key, "web")).ShouldHaveSingleItem();
+
+        issue.Field.ShouldBe("Properties[1].PropertyName");
+        issue.Key.ShouldBe(key);
+        issue.Message.ShouldBe($"{key} is a step property: put it in the step's properties, not the action's.");
+    }
+
     [Theory]
     [InlineData("Squid.Action.Script.Sytnax", "Squid.Action.Script.Syntax")]
     [InlineData("Squid.Action.script.syntax", "Squid.Action.Script.Syntax")]

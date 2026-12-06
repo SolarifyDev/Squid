@@ -33,6 +33,13 @@ public record ActionTypeSpec
 
     public IReadOnlyList<PropertySpec> Properties { get; init; } = [];
 
+    /// <summary>
+    /// The settings every step has whatever its type (target tags, run on the server, condition, start trigger, environments …), each with its
+    /// <see cref="PropertySpec.Location"/>: the same list for every type, answered when one type is described; null in the catalog itself.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PropertySpec> CommonProperties { get; init; }
+
     /// <summary>The action properties of a minimal valid step of this type.</summary>
     public IReadOnlyDictionary<string, string> Example { get; init; } = new Dictionary<string, string>();
 

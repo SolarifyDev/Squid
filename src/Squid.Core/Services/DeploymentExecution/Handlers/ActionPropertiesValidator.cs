@@ -16,7 +16,8 @@ public interface IActionPropertiesValidator : ISingletonDependency
 {
     /// <summary>
     /// Every way the action differs from its spec, empty when it matches: the type is unknown, an alias or Reserved; a key is not one the type
-    /// reads; a value is not one its reader accepts; a required key is missing. A value holding a <c>#{Variable}</c> is taken as valid (it is
+    /// reads (a step property, <see cref="StepCommonPropertySpecs"/>, is named as one that belongs on the step); a value is not one its reader
+    /// accepts; a required key is missing. A value holding a <c>#{Variable}</c> is taken as valid (it is
     /// only known at deploy time). An empty action type is left to the message's own validation. With <paramref name="ignoreValueCase"/>, a bool or
     /// enum value spelled in another case is accepted (the caller then stores it in the declared spelling, <see cref="CanonicalizeValueSpelling"/>).
     /// </summary>
@@ -120,6 +121,8 @@ public sealed class ActionPropertiesValidator(IActionTypeDescriptorRegistry regi
 
     private static string UnknownKeyMessage(ActionTypeSpec spec, string key)
     {
+        if (StepCommonPropertySpecs.StepPropertyKeys.Contains(key)) return $"{key} is a step property: put it in the step's properties, not the action's.";
+
         if (spec.Properties.Count == 0) return $"{spec.Type} reads no properties, so not '{key}'.";
 
         return $"{spec.Type} does not read '{key}'.{Suggestion(key, spec.Properties.Select(p => p.Key))}";

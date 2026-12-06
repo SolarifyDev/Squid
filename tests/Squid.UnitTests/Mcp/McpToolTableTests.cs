@@ -338,6 +338,7 @@ public class McpToolTableTests
             description.ShouldContain(McpTools.ListStepTypes);
             description.ShouldContain(McpTools.DescribeStepType);
             description.ShouldContain("requiredWhen");
+            description.ShouldContain("commonProperties");
             description.ShouldContain(McpTools.PreviewPlan);
             _host.Catalog.Find(name).Definition.Kind.ShouldBe(AgentCallKind.Read);
         }

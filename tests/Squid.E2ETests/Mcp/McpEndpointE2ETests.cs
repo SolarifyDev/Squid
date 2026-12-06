@@ -95,6 +95,7 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
 
         var data = Data(await CallAsync(client, McpTools.GetContext));
 
+        data["agentContractVersion"]!.GetValue<int>().ShouldBe(2, "the contract that added upload, wait, step types and secret slots");
         data["caller"]!["origin"]!.GetValue<string>().ShouldBe("Mcp");
         data["caller"]!["apiKeyKind"]!.GetValue<string>().ShouldBe(nameof(ApiKeyKind.User));
         data["defaultSpaceId"]!.GetValue<int>().ShouldBe(1);
@@ -174,12 +175,26 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
             script["properties"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");
             script["properties"]![1]!.AsObject().ContainsKey("required").ShouldBeFalse("a default is not written");
             script["example"].ShouldNotBeNull();
+            script["commonProperties"]!.AsArray().Single(p => p!["key"]!.GetValue<string>() == "Squid.Action.TargetRoles")!["location"]!.GetValue<string>().ShouldBe("StepProperty");
+            script["commonProperties"]!.AsArray().Single(p => p!["key"]!.GetValue<string>() == "startTrigger")!["location"]!.GetValue<string>().ShouldBe("StepField");
             reserved["code"]!.GetValue<int>().ShouldBe(404);
         }
         finally
         {
             await SetPolicyAsync(1);
         }
+    }
+
+    // A later operation of a plan refers to an earlier one's result by a JSON pointer into its data: the description shows where each id is.
+    [Fact]
+    public async Task DescribingTheCreateProjectOperation_ShowsItsDataSchema_WithTheDeploymentProcessId()
+    {
+        await using var client = await ConnectAsync(ApiKeyHeaders(_agentKey));
+
+        var data = Data(await CallAsync(client, McpTools.DescribeOperation, new { operationId = "Project_CreateProject" }))["dataSchema"]!;
+
+        data["properties"]!["id"].ShouldNotBeNull(data.ToJsonString());
+        data["properties"]!["deploymentProcessId"].ShouldNotBeNull(data.ToJsonString());
     }
 
     [Fact]

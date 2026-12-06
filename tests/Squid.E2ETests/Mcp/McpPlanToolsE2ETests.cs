@@ -115,6 +115,24 @@ public class McpPlanToolsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpPl
         (await ScalarAsync($"SELECT count(*)::text FROM idempotency_record WHERE idempotency_key = '{McpIdempotencyKeys.DefaultFor(plan.Token)}'")).ShouldBe("1");
     }
 
+    // An agent writes camelCase JSON: a blocker names its field as the JSON pointer into what it sent, next to the C# path REST answers.
+    [Fact]
+    public async Task AnInvalidStep_PreviewedOverMcp_IsBlocked_WithTheJsonPointerOfEachField()
+    {
+        await using var client = await ConnectAsync(_agentKey);
+        var processId = int.Parse(await ScalarAsync($"SELECT deployment_process_id::text FROM project WHERE id = {_world.ProjectId}"));
+        var step = new { name = $"mcp-step-{Guid.NewGuid():N}", actions = new[] { new { actionType = "Squid.Script", properties = new[] { new { propertyName = "Squid.Action.Script.ScriptBody", propertyValue = "echo hi" }, new { propertyName = "Squid.Action.TargetRoles", propertyValue = "web" } } } } };
+
+        var result = await CallAsync(client, McpTools.PreviewPlan, new { operations = new[] { new { @ref = "step", operationId = "DeploymentStep_CreateDeploymentStep", routeValues = new { processId }, body = new { step } } }, spaceId = 1 });
+        var blocker = Data(result)["operations"]![0]!["blockers"]!.AsArray().ShouldHaveSingleItem()!;
+
+        blocker["code"]!.GetValue<string>().ShouldBe(PlanIssueCodes.ValidationFailed, Text(result));
+        blocker["field"]!.GetValue<string>().ShouldBe("Step.Actions[0].Properties[1].PropertyName");
+        blocker["path"]!.GetValue<string>().ShouldBe("/step/actions/0/properties/1/propertyName");
+        blocker["message"]!.GetValue<string>().ShouldBe("Squid.Action.TargetRoles is a step property: put it in the step's properties, not the action's.");
+        Structured(result)["nextStep"]!.GetValue<string>().ShouldContain($"{PlanIssueCodes.ValidationFailed}: Fix the named field");
+    }
+
     // ── High: confirmation ──────────────────────────────────────────────────
 
     [Fact]

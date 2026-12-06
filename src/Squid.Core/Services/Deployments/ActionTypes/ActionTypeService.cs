@@ -15,7 +15,7 @@ public sealed class ActionTypeService(IActionTypeDescriptorRegistry registry) : 
         return new PagedResult<ActionTypeSummaryDto> { Items = matching.Skip(request.Skip).Take(request.Take).ToList(), TotalCount = matching.Count };
     }
 
-    public ActionTypeSpec Get(string actionType) => registry.Find(actionType) is { } spec && IsSupported(spec) ? spec : null;
+    public ActionTypeSpec Get(string actionType) => registry.Find(actionType) is { } spec && IsSupported(spec) ? spec with { CommonProperties = StepCommonPropertySpecs.All } : null;
 
     private static bool IsSupported(ActionTypeSpec spec) => spec.Status == ActionTypeStatus.Supported;
 

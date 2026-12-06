@@ -81,7 +81,23 @@ public enum ActionPropertyType
     Json = 5,
     Yaml = 6,
     Path = 7,
-    Script = 8
+    Script = 8,
+
+    /// <summary>A JSON array of ids (a field such as an action's environments), not a string property.</summary>
+    IdList = 9
+}
+
+/// <summary>
+/// Where a property is written in a step: a key of the action's <c>properties</c> (every type-specific property), a key of the step's
+/// <c>properties</c>, or a field of the step or of the action itself, named by its JSON name.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum PropertyLocation
+{
+    ActionProperty = 0,
+    StepProperty = 1,
+    StepField = 2,
+    ActionField = 3
 }
 
 /// <summary>When a property must be set.</summary>

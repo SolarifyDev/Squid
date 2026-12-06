@@ -4,12 +4,17 @@ using Squid.Message.Enums.Deployments;
 namespace Squid.Message.Models.Deployments.ActionTypes;
 
 /// <summary>
-/// One action property an action type reads. Every property accepts <c>#{Variable}</c> references (they are expanded before the handler
+/// One property an action type reads: an action property unless <see cref="Location"/> says otherwise. Every property accepts <c>#{Variable}</c> references (they are expanded before the handler
 /// reads them). Fields left at their default are omitted from the JSON to keep the catalog terse.
 /// </summary>
 public record PropertySpec
 {
+    /// <summary>The property's key, or, for a field (<see cref="Location"/>), its JSON name.</summary>
     public string Key { get; init; }
+
+    /// <summary>Where the property is written; left out for an action property, which every type-specific property is.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public PropertyLocation Location { get; init; }
 
     public ActionPropertyType Type { get; init; }
 
