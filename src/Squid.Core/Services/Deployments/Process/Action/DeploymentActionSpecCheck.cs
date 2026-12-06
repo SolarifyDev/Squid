@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Message.Models.Deployments.ActionTypes;
@@ -42,7 +43,7 @@ public sealed class DeploymentActionSpecCheck(IActionPropertiesValidator validat
     {
         if (!IsAgentCall(message)) return [];
 
-        return Issues(actions, prefix, ignoreValueCase: true).Where(i => !i.Issue.Advisory).Select(ToError).ToList();
+        return Shown(Issues(actions, prefix, ignoreValueCase: true).Where(i => !i.Issue.Advisory)).Select(ToError).ToList();
     }
 
     public async Task<IReadOnlyList<SquidFieldError>> AgentErrorsAsync(int stepId, IReadOnlyList<CreateOrUpdateDeploymentActionModel> actions, string prefix, CancellationToken ct)
@@ -56,7 +57,7 @@ public sealed class DeploymentActionSpecCheck(IActionPropertiesValidator validat
 
             var tolerated = StoredIssues(StoredFor(actions, i, stored));
 
-            errors.AddRange(ActionIssues(actions[i], i, prefix, ignoreValueCase: true).Where(x => !x.Issue.Advisory && !tolerated.Contains((x.Issue.Key, x.Issue.Message))).Select(ToError));
+            errors.AddRange(Shown(ActionIssues(actions[i], i, prefix, ignoreValueCase: true).Where(x => !x.Issue.Advisory && !tolerated.Contains(Identity(x.Issue)))).Select(ToError));
         }
 
         return errors;
@@ -68,7 +69,7 @@ public sealed class DeploymentActionSpecCheck(IActionPropertiesValidator validat
 
         if (agentCall) CanonicalizeValueSpellings(actions);
 
-        var warnings = Issues(actions, prefix, agentCall).Select(i => new SquidWarning(i.Field, i.Issue.Key, i.Issue.Message)).ToList();
+        var warnings = Shown(Issues(actions, prefix, agentCall)).Select(i => new SquidWarning(i.Field, i.Issue.Key, i.Issue.Message)).ToList();
 
         foreach (var warning in warnings)
             Log.Information("Saving step action {Field} with a spec warning for {Key}: {Warning}", warning.Field, warning.Key, warning.Message);
@@ -89,6 +90,28 @@ public sealed class DeploymentActionSpecCheck(IActionPropertiesValidator validat
     }
 
     private IEnumerable<(string Field, ActionPropertyIssue Issue)> ActionIssues(CreateOrUpdateDeploymentActionModel action, int index, string prefix, bool ignoreValueCase) => validator.Validate(action.ActionType, action.Properties, ignoreValueCase).Select(issue => ($"{prefix}[{index}].{issue.Field}", issue));
+
+    /// <summary>The most issues answered for one property value (a JSON value's schema issues): enough to fix it in one round without flooding the answer.</summary>
+    internal const int MaxIssuesPerValue = 10;
+
+    // Applied after tolerance, so what is tolerated is decided over every issue, not over a capped list.
+    private static IEnumerable<(string Field, ActionPropertyIssue Issue)> Shown(IEnumerable<(string Field, ActionPropertyIssue Issue)> issues)
+    {
+        var shown = new Dictionary<string, int>();
+
+        foreach (var issue in issues)
+        {
+            if (!issue.Field.EndsWith(".PropertyValue", StringComparison.Ordinal) || (shown[issue.Field] = shown.GetValueOrDefault(issue.Field) + 1) <= MaxIssuesPerValue) yield return issue;
+        }
+    }
+
+    /// <summary>
+    /// What makes two issues the same issue: the key and the message with the array indices of its JSON pointer left out, so containers or
+    /// ports an agent only reordered keep the issues they had (<c>/0/Ports/1/value</c> and <c>/1/Ports/0/value</c> are one issue).
+    /// </summary>
+    internal static (string Key, string Message) Identity(ActionPropertyIssue issue) => (issue.Key, ArrayIndex.Replace(issue.Message ?? string.Empty, "/*"));
+
+    private static readonly Regex ArrayIndex = new(@"/\d+(?=[/:])", RegexOptions.Compiled);
 
     private static SquidFieldError ToError((string Field, ActionPropertyIssue Issue) issue) => new(issue.Field, issue.Issue.Message);
 
@@ -122,7 +145,7 @@ public sealed class DeploymentActionSpecCheck(IActionPropertiesValidator validat
     {
         if (stored == null) return [];
 
-        return validator.Validate(stored.ActionType, stored.Properties, ignoreValueCase: true).Select(i => (i.Key, i.Message)).ToHashSet();
+        return validator.Validate(stored.ActionType, stored.Properties, ignoreValueCase: true).Select(Identity).ToHashSet();
     }
 
     // ── Canonical forms ─────────────────────────────────────────────────────

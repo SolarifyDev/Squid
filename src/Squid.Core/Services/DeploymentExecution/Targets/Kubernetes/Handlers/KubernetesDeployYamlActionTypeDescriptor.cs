@@ -16,7 +16,7 @@ public sealed class KubernetesDeployYamlActionTypeDescriptor : IActionTypeDescri
         "Apply raw Kubernetes manifests, inline or from a feed package, with kubectl.",
         ActionPackageModel.Action,
         [
-            YamlKey(KubernetesRawYamlProperties.InlineYaml, "Paste the manifests to apply. Set this or FeedId + PackageId; when set, the package is ignored."),
+            YamlKey(KubernetesRawYamlProperties.InlineYaml, "Paste the manifests to apply. Set this or FeedId + PackageId; when set, the package is ignored.").WithSchema(KubernetesPropertySchemas.Manifests),
             PackageFeedId,
             PackageId,
             Syntax,

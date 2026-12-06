@@ -1,3 +1,4 @@
+using Squid.Core.Services.Http.Clients;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.ActionTypes;
@@ -16,7 +17,7 @@ public sealed class OpenClawChatCompletionActionTypeDescriptor : IActionTypeDesc
         [
             TextKey(SpecialVariables.OpenClaw.PropPrompt, "Enter the user prompt."),
             TextKey(SpecialVariables.OpenClaw.PropSystemPrompt, "Enter the system prompt."),
-            JsonKey(SpecialVariables.OpenClaw.PropMessagesJson, "List prior messages as JSON: [{\"role\":\"...\",\"content\":\"...\"}]."),
+            JsonKey(SpecialVariables.OpenClaw.PropMessagesJson, "List prior messages as JSON: [{\"role\":\"...\",\"content\":\"...\"}].").WithSchema(PropertySchemas.ArrayOf(PropertySchemas.FromModel(typeof(OpenClawChatMessage), OpenClawExecutionStrategy.ModelJson))),
             AgentId,
             Model,
             SessionKey,

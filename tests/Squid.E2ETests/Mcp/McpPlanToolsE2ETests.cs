@@ -133,6 +133,24 @@ public class McpPlanToolsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpPl
         Structured(result)["nextStep"]!.GetValue<string>().ShouldContain($"{PlanIssueCodes.ValidationFailed}: Fix the named field");
     }
 
+    // A containers step whose JSON has the wrong shape is blocked at preview, naming where inside the value, not failed (or emptied) at deploy.
+    [Fact]
+    public async Task AMalformedContainersValue_PreviewedOverMcp_IsBlocked_NamingThePointerIntoTheValue()
+    {
+        await using var client = await ConnectAsync(_agentKey);
+        var processId = int.Parse(await ScalarAsync($"SELECT deployment_process_id::text FROM project WHERE id = {_world.ProjectId}"));
+        var containers = "[{\"Name\":\"web\",\"Image\":\"nginx:1.27\",\"Ports\":[{\"key\":\"http\",\"value\":80}]}]";
+        var step = new { name = $"mcp-k8s-{Guid.NewGuid():N}", actions = new[] { new { actionType = "Squid.KubernetesDeployContainers", properties = new[] { new { propertyName = "Squid.Action.KubernetesContainers.Containers", propertyValue = containers } } } } };
+
+        var result = await CallAsync(client, McpTools.PreviewPlan, new { operations = new[] { new { @ref = "step", operationId = "DeploymentStep_CreateDeploymentStep", routeValues = new { processId }, body = new { step } } }, spaceId = 1 });
+        var blocker = Data(result)["operations"]![0]!["blockers"]!.AsArray().ShouldHaveSingleItem()!;
+
+        blocker["code"]!.GetValue<string>().ShouldBe(PlanIssueCodes.ValidationFailed, Text(result));
+        blocker["field"]!.GetValue<string>().ShouldBe("Step.Actions[0].Properties[0].PropertyValue");
+        blocker["path"]!.GetValue<string>().ShouldBe("/step/actions/0/properties/0/propertyValue");
+        blocker["message"]!.GetValue<string>().ShouldBe("Squid.Action.KubernetesContainers.Containers at /0/Ports/0/value: expected a string, not an integer.");
+    }
+
     // ── High: confirmation ──────────────────────────────────────────────────
 
     [Fact]

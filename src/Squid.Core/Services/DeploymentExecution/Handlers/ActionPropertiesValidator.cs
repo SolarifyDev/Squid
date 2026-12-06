@@ -100,21 +100,23 @@ public sealed class ActionPropertiesValidator(IActionTypeDescriptorRegistry regi
     {
         for (var i = 0; i < values.Properties.Count; i++)
         {
-            if (PropertyIssue(values, values.Properties[i], i) is { } issue) yield return issue;
+            foreach (var issue in PropertyIssues(values, values.Properties[i], i)) yield return issue;
         }
     }
 
-    private static ActionPropertyIssue PropertyIssue(ActionValues values, ActionPropertyModel property, int index)
+    private static IEnumerable<ActionPropertyIssue> PropertyIssues(ActionValues values, ActionPropertyModel property, int index)
     {
         var key = property?.PropertyName;
 
-        if (string.IsNullOrWhiteSpace(key)) return KeyIssue(index, key, "Give every property a name.");
+        if (string.IsNullOrWhiteSpace(key)) return [KeyIssue(index, key, "Give every property a name.")];
 
         var spec = values.Declared(key);
 
-        if (spec == null) return KeyIssue(index, key, UnknownKeyMessage(values.Spec, key));
+        if (spec == null) return [KeyIssue(index, key, UnknownKeyMessage(values.Spec, key))];
 
-        return ValueIssue(spec, property.PropertyValue, values.IgnoreValueCase) is { } issue ? issue with { Field = $"Properties[{index}].PropertyValue", Key = key } : null;
+        var issues = ValueIssue(spec, property.PropertyValue, values.IgnoreValueCase) is { } issue ? [issue] : SchemaIssues(spec, property.PropertyValue);
+
+        return issues.Select(i => i with { Field = $"Properties[{index}].PropertyValue", Key = key });
     }
 
     private static ActionPropertyIssue KeyIssue(int index, string key, string message) => new() { Field = $"Properties[{index}].PropertyName", Key = key, Message = message };
@@ -250,6 +252,40 @@ public sealed class ActionPropertiesValidator(IActionTypeDescriptorRegistry regi
             return false;
         }
     }
+
+    // ── Schemas ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Where a Json or Yaml value disagrees with its <see cref="PropertySpec.JsonSchema"/>, one issue per place, each naming a JSON pointer into the
+    /// value. Called once the value is known to parse within the size and depth caps; a value holding <c>#{Variable}</c> is checked only when it
+    /// still parses (the variable sits inside a string) and within the same caps.
+    /// </summary>
+    private static IReadOnlyList<ActionPropertyIssue> SchemaIssues(PropertySpec spec, string value)
+    {
+        if (spec.JsonSchema == null || string.IsNullOrWhiteSpace(value) || value.Length > MaxParsedLength) return [];
+
+        var violations = spec.Type == ActionPropertyType.Yaml ? YamlViolations(spec.JsonSchema, value) : JsonViolations(spec.JsonSchema, value);
+
+        return violations.Select(v => new ActionPropertyIssue { Message = SchemaMessage(spec.Key, v) }).ToList();
+    }
+
+    private static IReadOnlyList<SchemaViolation> JsonViolations(PropertySchema schema, string value)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(value, new JsonDocumentOptions { MaxDepth = MaxNestingDepth });
+
+            return PropertySchemaChecker.CheckJson(schema, document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static IReadOnlyList<SchemaViolation> YamlViolations(PropertySchema schema, string value) => value.Contains(Variable, StringComparison.Ordinal) || YamlDepthExceeds(value) ? [] : PropertySchemaChecker.CheckYamlRoots(schema, value);
+
+    private static string SchemaMessage(string key, SchemaViolation violation) => violation.Pointer.Length == 0 ? $"{key}: {violation.Message}" : $"{key} at {violation.Pointer}: {violation.Message}";
 
     // ── Required keys ───────────────────────────────────────────────────────
 

@@ -12,6 +12,9 @@ namespace Squid.Core.Services.DeploymentExecution.OpenClaw;
 
 public class OpenClawExecutionStrategy : IExecutionStrategy
 {
+    /// <summary>How the FieldMappings and MessagesJson properties are deserialized (keys matched without regard to case); their schemas are derived from the same models.</summary>
+    internal static readonly JsonSerializerOptions ModelJson = new() { PropertyNameCaseInsensitive = true };
+
     private readonly OpenClawClient _client;
 
     public OpenClawExecutionStrategy(ISquidHttpClientFactory httpClientFactory)
@@ -249,7 +252,7 @@ public class OpenClawExecutionStrategy : IExecutionStrategy
 
         try
         {
-            var mappings = JsonSerializer.Deserialize<List<FieldMapping>>(mappingsJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            var mappings = JsonSerializer.Deserialize<List<FieldMapping>>(mappingsJson, ModelJson);
 
             if (mappings == null)
                 return new ScriptExecutionResult { Success = true, ExitCode = 0, LogLines = lines };
@@ -322,7 +325,7 @@ public class OpenClawExecutionStrategy : IExecutionStrategy
         {
             try
             {
-                var parsed = JsonSerializer.Deserialize<List<OpenClawChatMessage>>(messagesJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var parsed = JsonSerializer.Deserialize<List<OpenClawChatMessage>>(messagesJson, ModelJson);
 
                 if (parsed != null && parsed.Count > 0)
                     return parsed;

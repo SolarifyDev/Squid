@@ -196,7 +196,7 @@ public class ActionPropertiesValidatorTests
     }
 
     [Theory]
-    [InlineData("[{\"Name\":\"web\"}]", true)]
+    [InlineData("[{\"Name\":\"web\",\"Image\":\"nginx\"}]", true)]
     [InlineData("[{\"Name\":", false)]
     [InlineData("not json", false)]
     public void Json_MustParse(string value, bool accepted)
@@ -247,7 +247,7 @@ public class ActionPropertiesValidatorTests
     [InlineData(65, true)]
     public void YamlNesting_IsRefusedOnlyPastTheCap(int depth, bool refused)
     {
-        var value = new string('[', depth) + new string(']', depth);
+        var value = string.Concat(Enumerable.Repeat("{a: ", depth)) + "1" + new string('}', depth);
 
         Validate(SpecialVariables.ActionTypes.KubernetesDeployRawYaml, ("Squid.Action.KubernetesYaml.InlineYaml", value)).Count.ShouldBe(refused ? 1 : 0);
     }

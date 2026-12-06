@@ -10,6 +10,9 @@ namespace Squid.Core.Services.DeploymentExecution.Kubernetes;
 /// <summary>Spec of <see cref="HelmUpgradeActionHandler"/>: a chart from a Helm feed (FeedId + PackageId) or a local chart path.</summary>
 public sealed class HelmUpgradeActionTypeDescriptor : IActionTypeDescriptor
 {
+    /// <summary>Derived from the model the handler deserializes ValueSources into, so the two cannot drift; an unknown Type is an issue, not a silent skip.</summary>
+    internal static readonly PropertySchema ValueSourcesSchema = PropertySchemas.ArrayOf(PropertySchemas.FromModel(typeof(HelmUpgradeActionHandler.HelmValueSource), HelmUpgradeActionHandler.ValueSourceJson).Require(nameof(HelmUpgradeActionHandler.HelmValueSource.Type), nameof(HelmUpgradeActionHandler.HelmValueSource.Value)));
+
     public static readonly ActionTypeSpec Definition = Resource(
         SpecialVariables.ActionTypes.HelmChartUpgrade,
         "Deploy a Helm Chart",
@@ -20,8 +23,8 @@ public sealed class HelmUpgradeActionTypeDescriptor : IActionTypeDescriptor
             IntKey(KubernetesHelmProperties.ChartFeedId, "Set the id of the Helm feed that holds the chart."),
             StringKey(KubernetesHelmProperties.ChartPackageId, "Set the chart name in the Helm feed; the release picks its version."),
             PathKey(KubernetesHelmProperties.ChartPath, "Set a chart reference (e.g. oci://...) or a path that already exists on the target; used when no feed is set.") with { Default = "." },
-            JsonKey(KubernetesHelmProperties.ValueSources, "List value sources as JSON: [{Type: InlineYaml|KeyValues, Value}]; a KeyValues Value is a JSON object of strings."),
-            YamlKey(KubernetesHelmProperties.YamlValues, "Paste a values.yaml; ignored when ValueSources is set."),
+            JsonKey(KubernetesHelmProperties.ValueSources, "List value sources as JSON: [{Type: InlineYaml|KeyValues, Value}]; for per-environment values, scope a variable and use it as the Value.").WithSchema(ValueSourcesSchema),
+            YamlKey(KubernetesHelmProperties.YamlValues, "Paste a values.yaml; ignored when ValueSources is set.").WithSchema(PropertySchemas.AnyObject("Helm values: a YAML mapping.")),
             StringKey(KubernetesHelmProperties.KeyValues, "Set --set overrides as a JSON object of strings, or k1=v1,k2=v2."),
             BoolKey(KubernetesHelmProperties.ResetValues, "Set False to keep the values of the previous release (--reset-values off).", True),
             BoolKey(KubernetesHelmProperties.HelmWait, "Set True to wait until the release's resources are ready (--wait)."),

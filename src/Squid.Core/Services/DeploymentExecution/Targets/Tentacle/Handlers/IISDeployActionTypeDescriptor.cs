@@ -14,6 +14,24 @@ public sealed class IISDeployActionTypeDescriptor : IActionTypeDescriptor
 {
     internal const string SpecificUser = "SpecificUser";
 
+    /// <summary>
+    /// What the embedded script reads of each binding (<c>$binding.&lt;key&gt;</c>, PowerShell: keys match without regard to case). enabled and
+    /// requireSni go through <c>[Bool]::Parse</c>, so they take true/false or "True"/"False"; a binding without enabled fails the deployment, and
+    /// so does an enabled one without requireSni (a disabled binding is skipped before requireSni is read).
+    /// </summary>
+    internal static readonly PropertySchema BindingsSchema = PropertySchemas.ArrayOf(PropertySchemas.Obj(
+            ("protocol", PropertySchemas.Str("http (default), https, net.tcp, net.pipe, net.msmq or msmq.formatname.")),
+            ("ipAddress", PropertySchemas.Str("An IP address, or * (default) for all.")),
+            ("port", PropertySchemas.StrOrInt("The port.")),
+            ("host", PropertySchemas.Str("The host name; empty for any.")),
+            ("thumbprint", PropertySchemas.Str("For https: the thumbprint of a certificate in LocalMachine on the target.")),
+            ("certificateVariable", PropertySchemas.Str("For https: the name of a certificate variable; wins over thumbprint.")),
+            ("requireSni", BooleanLike),
+            ("enabled", BooleanLike.Describe("False skips the binding.")))
+        .IgnoringCase().Require("enabled") with { AnyOf = [new PropertySchema { Required = ["requireSni"], CaseInsensitive = true }, PropertySchemas.Obj(("enabled", new PropertySchema { Enum = [false, "False"], CaseInsensitive = true })).Opened().IgnoringCase()] });
+
+    private static PropertySchema BooleanLike => PropertySchemas.Any("true/false, or \"True\"/\"False\".", new PropertySchema { Type = PropertySchemas.Boolean }, PropertySchemas.OneOf(null, "True", "False").IgnoringCase());
+
     private static readonly PropertyAllowedValue[] IdentityTypes = [Value("ApplicationPoolIdentity"), Value("LocalService"), Value("LocalSystem"), Value("NetworkService"), Value(SpecificUser, "Specific user")];
 
     private const string IdentityHelp = "Choose the application pool identity (no default: unset writes an empty identity); SpecificUser needs a user and password.";
@@ -45,7 +63,7 @@ public sealed class IISDeployActionTypeDescriptor : IActionTypeDescriptor
             StringKey(IISDeployProperties.ApplicationPoolUsername, "Set the pool user as DOMAIN\\user or .\\user.").RequiredWhen(IISDeployProperties.ApplicationPoolIdentityType, SpecificUser),
             StringKey(IISDeployProperties.ApplicationPoolPassword, "Set the pool user's password; reference a sensitive variable.").RequiredWhen(IISDeployProperties.ApplicationPoolIdentityType, SpecificUser).AsSecret(),
             EnumKey(IISDeployProperties.ApplicationPoolFrameworkVersion, FrameworkHelp, null, FrameworkVersions).RequiredWhen(IISDeployProperties.CreateOrUpdateWebSite, True),
-            JsonKey(IISDeployProperties.Bindings, "List bindings as JSON: [{protocol, ipAddress, port, host, thumbprint|certificateVariable, requireSni, enabled}]; enabled and requireSni are required."),
+            JsonKey(IISDeployProperties.Bindings, "List bindings as JSON: [{protocol, ipAddress, port, host, thumbprint|certificateVariable, requireSni, enabled}]; enabled required, requireSni when enabled.").WithSchema(BindingsSchema),
             EnumKey(IISDeployProperties.ExistingBindings, "Choose Replace to drop unlisted bindings or Merge to keep them.", "Replace", Value("Replace"), Value("Merge")),
             PathKey(IISDeployProperties.WebRoot, "Set the physical path the web site serves."),
             BoolKey(IISDeployProperties.EnableAnonymousAuthentication, "Set True or False for anonymous authentication; the script always applies it.", null).RequiredWhen(IISDeployProperties.CreateOrUpdateWebSite, True),

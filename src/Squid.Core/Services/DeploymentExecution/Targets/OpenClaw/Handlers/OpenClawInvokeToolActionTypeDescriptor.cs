@@ -16,7 +16,7 @@ public sealed class OpenClawInvokeToolActionTypeDescriptor : IActionTypeDescript
         [
             StringKey(SpecialVariables.OpenClaw.PropTool, "Name the tool to invoke.").Required(),
             StringKey(SpecialVariables.OpenClaw.PropToolAction, "Set the tool action."),
-            JsonKey(SpecialVariables.OpenClaw.PropArgsJson, "Set the tool arguments as a JSON object."),
+            JsonKey(SpecialVariables.OpenClaw.PropArgsJson, "Set the tool arguments as a JSON object.").WithSchema(PropertySchemas.AnyObject("The tool's arguments, passed to the gateway as they are.")),
             SessionKey,
             TimeoutSeconds
         ],
