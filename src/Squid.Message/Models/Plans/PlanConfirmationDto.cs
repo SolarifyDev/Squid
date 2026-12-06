@@ -20,7 +20,7 @@ public class PlanConfirmationDto
 /// <summary>
 /// One operation of a plan to confirm, as the server sees it when the apply asks for confirmation (never as the client describes it): its ref,
 /// operation id, what sending it does, its declared risk and why it weighs more (each protected environment it touches), the existing resources
-/// it names (where they sit) and, for an update or delete, what it changes in the resource as it is now (secret fields only shown as set).
+/// it names (where they sit), what its previewer says it will do and, for an update or delete, what it changes in the resource as it is now (secret fields only shown as set).
 /// </summary>
 public class PlanOperationSummaryDto
 {
@@ -38,4 +38,7 @@ public class PlanOperationSummaryDto
     public List<PlanTargetDto> Targets { get; set; } = [];
 
     public PlanDiffDto Diff { get; set; }
+
+    /// <summary>What the operation will do, one line each, as its previewer describes it to a person (what a publish creates); empty when it gives none.</summary>
+    public List<string> Details { get; set; } = [];
 }

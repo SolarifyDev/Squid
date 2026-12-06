@@ -5,6 +5,7 @@ using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Plans;
+using Squid.Message.Commands.Publishing;
 using Squid.Message.Requests.AiAgents;
 using Squid.Message.Requests.Deployments.ActionTypes;
 using Squid.Message.Requests.Deployments.Environment;
@@ -12,6 +13,7 @@ using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
 using Squid.Message.Requests.Machines;
 using Squid.Message.Requests.Plans;
+using Squid.Message.Requests.Publishing;
 
 namespace Squid.Api.Mcp;
 
@@ -60,7 +62,13 @@ public static class McpTools
 
     public const string PreparePackageUpload = "squid_prepare_package_upload";
 
+    public const string RecommendRecipes = "squid_recommend_recipes";
+
+    public const string PlanPublish = "squid_plan_publish";
+
     private const string StepFlow = "To add or change a step: squid_list_step_types, then squid_describe_step_type for the chosen type; put the type in the action's actionType and its required properties in properties (requiredWhen: required when that other key has that value; a key left out takes its default); then preview the create or update step operation with squid_preview_plan.";
+
+    private const string PublishFlow = "To publish an app: squid_prepare_package_upload and its curl, squid_recommend_recipes, squid_plan_publish (show its details to the user), squid_apply_plan once they confirm, then follow the taskId with squid_wait_task.";
 
     private const string PreviewsOnly = "Previews it only, nothing changes: apply the plan it answers with squid_apply_plan. Takes ids (the list tools and squid_search_operations find them).";
 
@@ -83,7 +91,9 @@ public static class McpTools
         McpToolDefinition.Plans<CreateProjectCommand>(PlanCreateProject, "Plan a new project", PreviewsOnly),
         McpToolDefinition.Plans<CreateReleaseCommand>(PlanCreateRelease, "Plan a new release", PreviewsOnly),
         McpToolDefinition.Plans<CreateDeploymentCommand>(PlanDeploy, "Plan a deployment", $"{PreviewsOnly} A deployment is High risk: a person confirms it before it runs; follow it with squid_wait_task."),
-        McpToolDefinition.Changes<CreatePackageUploadTicketCommand>(PreparePackageUpload, "Prepare a package upload", "Give the .zip or .tar.gz file's exact sizeBytes (wc -c) and sha256 (sha256sum); answers a one-time uploadUrl and a curl command. Run the curl from your shell with <file> replaced by the file's path, before expiresAt; its answer is the stored package version. Calling again with the same arguments answers the same URL while it lives; pass a new idempotencyKey for a new one once it was used.", PackageUploadTicketCodec.Lifetime)
+        McpToolDefinition.Changes<CreatePackageUploadTicketCommand>(PreparePackageUpload, "Prepare a package upload", "Give the .zip or .tar.gz file's exact sizeBytes (wc -c) and sha256 (sha256sum); answers a one-time uploadUrl and a curl command. Run the curl from your shell with <file> replaced by the file's path, before expiresAt; its answer is the stored package version, to publish with squid_recommend_recipes and squid_plan_publish. Calling again with the same arguments answers the same URL while it lives; pass a new idempotencyKey for a new one once it was used.", PackageUploadTicketCodec.Lifetime),
+        McpToolDefinition.Sends<GetRecipeRecommendationsRequest>(RecommendRecipes, "Recommend recipes", $"Takes the packageId and version of an uploaded package; answers what was detected in it (facts) and the recipes that fit, best first, each with its reasons and the inputs publishing with it asks for. {PublishFlow}"),
+        McpToolDefinition.Plans<PublishPackageCommand>(PlanPublish, "Plan a publish", $"{PreviewsOnly} Give the packageId and version, the environmentId, the targetRoles to run on and the recipe's inputs (recipeKind picks a recipe other than the best). The preview's details say what it creates: the project, its steps, the release and the deployment. A publish is High risk: a person confirms it before it runs. {PublishFlow}")
     ];
 
     public static McpToolDefinition Find(string name) => All.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.Ordinal));

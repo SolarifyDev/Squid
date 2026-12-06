@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using ModelContextProtocol.Protocol;
+using Squid.Core.Services.Plans;
 using Squid.Message.Models.Plans;
 
 namespace Squid.Api.Mcp;
@@ -45,25 +46,28 @@ public static class McpConfirmation
 
     public static string Summary(PlanConfirmationDto confirmation)
     {
-        var text = new StringBuilder($"Plan {confirmation.PlanId} ({confirmation.Risk} risk, expires {confirmation.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC) will:\n");
+        var text = new StringBuilder($"Plan {PersonText.Value(confirmation.PlanId)} ({confirmation.Risk} risk, expires {confirmation.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC) will:\n");
 
         for (var index = 0; index < confirmation.Operations.Count; index++) AppendOperation(text, index + 1, confirmation.Operations[index]);
 
         return text.ToString();
     }
 
+    // Every value is written through PersonText, so nothing in it (a project name, a role, a step property) can start a line of its own.
     private static void AppendOperation(StringBuilder text, int number, PlanOperationSummaryDto operation)
     {
-        text.Append($"{number}. {operation.Summary} ({operation.OperationId}, {operation.Risk?.ToString() ?? "undeclared"} risk)\n");
+        text.Append($"{number}. {PersonText.Line(operation.Summary)} ({PersonText.Value(operation.OperationId)}, {operation.Risk?.ToString() ?? "undeclared"} risk)\n");
 
-        foreach (var reason in operation.RiskReasons) text.Append($"   - touches protected environment {reason.EnvironmentName} (#{reason.EnvironmentId})\n");
+        foreach (var detail in operation.Details) text.Append($"   - {PersonText.Line(detail)}\n");
+
+        foreach (var reason in operation.RiskReasons) text.Append($"   - touches protected environment {PersonText.Value(reason.EnvironmentName)} (#{reason.EnvironmentId})\n");
 
         foreach (var target in operation.Targets) text.Append($"   - names {target.Kind} #{target.Id}{(target.Found ? string.Empty : " (not found)")}\n");
 
         foreach (var change in operation.Diff?.Changes ?? []) text.Append($"   - {Change(change)}\n");
     }
 
-    private static string Change(PlanFieldChangeDto change) => change.IsSecret ? $"{change.Path}: set (secret, not shown)" : $"{change.Path}: {Value(change.Current)} -> {Value(change.Requested)}";
+    private static string Change(PlanFieldChangeDto change) => change.IsSecret ? $"{PersonText.Value(change.Path)}: set (secret, not shown)" : $"{PersonText.Value(change.Path)}: {Value(change.Current)} -> {Value(change.Requested)}";
 
-    private static string Value(JsonElement? value) => value is { ValueKind: not JsonValueKind.Undefined } element ? element.GetRawText() : "(none)";
+    private static string Value(JsonElement? value) => value is { ValueKind: not JsonValueKind.Undefined } element ? PersonText.Value(element.GetRawText()) : "(none)";
 }

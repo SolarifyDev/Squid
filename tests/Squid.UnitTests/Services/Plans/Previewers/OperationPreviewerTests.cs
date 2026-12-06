@@ -112,7 +112,7 @@ public class OperationPreviewerTests
     {
         var messageTypes = PreviewerMessageTypes().ToList();
 
-        messageTypes.ShouldBe([typeof(CreateDeploymentCommand), typeof(CreateVariableSetCommand), typeof(UpdateVariableSetCommand), typeof(DeleteVariableSetCommand), typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand)], ignoreOrder: true);
+        messageTypes.ShouldBe([typeof(CreateDeploymentCommand), typeof(CreateVariableSetCommand), typeof(UpdateVariableSetCommand), typeof(DeleteVariableSetCommand), typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageCommand)], ignoreOrder: true);
         messageTypes.Distinct().Count().ShouldBe(messageTypes.Count, "a command has one previewer; the plan service looks it up by message type");
     }
 
@@ -122,8 +122,8 @@ public class OperationPreviewerTests
     public void NewCodes_ArePinned()
     {
         // Clients branch on these codes: renaming one is a breaking change of the plan response.
-        new[] { PlanIssueCodes.ReleaseNotFound, PlanIssueCodes.EnvironmentNotFound, PlanIssueCodes.EnvironmentNotAllowedByLifecycle, PlanIssueCodes.DeploymentBlocked, PlanIssueCodes.PreviewFailed, PlanRiskReasonDto.ProtectedEnvironment }
-            .ShouldBe(["ReleaseNotFound", "EnvironmentNotFound", "EnvironmentNotAllowedByLifecycle", "DeploymentBlocked", "PreviewFailed", "ProtectedEnvironment"]);
+        new[] { PlanIssueCodes.ReleaseNotFound, PlanIssueCodes.EnvironmentNotFound, PlanIssueCodes.EnvironmentNotAllowedByLifecycle, PlanIssueCodes.DeploymentBlocked, PlanIssueCodes.PreviewFailed, PlanRiskReasonDto.ProtectedEnvironment, PlanIssueCodes.PackageNotFound, PlanIssueCodes.RecipeUnknown, PlanIssueCodes.NoRecipeFits, PlanIssueCodes.InputInvalid, PlanIssueCodes.TargetRolesConflict, PlanIssueCodes.BuiltInFeedNotFound }
+            .ShouldBe(["ReleaseNotFound", "EnvironmentNotFound", "EnvironmentNotAllowedByLifecycle", "DeploymentBlocked", "PreviewFailed", "ProtectedEnvironment", "PackageNotFound", "RecipeUnknown", "NoRecipeFits", "InputInvalid", "TargetRolesConflict", "BuiltInFeedNotFound"]);
         ((int)PreviewCompleteness.Generic, (int)PreviewCompleteness.Rich).ShouldBe((1, 2));
         new PlanOperationPreviewDto().Completeness.ShouldBe(PreviewCompleteness.Generic);
     }

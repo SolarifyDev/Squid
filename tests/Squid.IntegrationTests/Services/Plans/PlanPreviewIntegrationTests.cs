@@ -345,7 +345,8 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         [typeof(CreateVariableSetCommand)] = world => new CreateVariableSetCommand { Name = "guard", OwnerId = world.Project, OwnerType = VariableSetOwnerType.Project },
         [typeof(UpdateVariableSetCommand)] = world => new UpdateVariableSetCommand { Id = world.VariableSet, Name = "guard", OwnerId = world.Project, OwnerType = VariableSetOwnerType.Project },
         [typeof(DeleteVariableSetCommand)] = world => new DeleteVariableSetCommand { Id = world.VariableSet },
-        [typeof(UpdateDeploymentStepCommand)] = world => new UpdateDeploymentStepCommand { Id = world.Step, ProcessId = world.Process, Step = new CreateOrUpdateDeploymentStepModel { Name = "guard", Actions = [new CreateOrUpdateDeploymentActionModel { Name = "guard", ActionType = SpecialVariables.ActionTypes.Script, Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.ScriptBody, PropertyValue = "echo" }] }] } }
+        [typeof(UpdateDeploymentStepCommand)] = world => new UpdateDeploymentStepCommand { Id = world.Step, ProcessId = world.Process, Step = new CreateOrUpdateDeploymentStepModel { Name = "guard", Actions = [new CreateOrUpdateDeploymentActionModel { Name = "guard", ActionType = SpecialVariables.ActionTypes.Script, Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.ScriptBody, PropertyValue = "echo" }] }] } },
+        [typeof(Squid.Message.Commands.Publishing.PublishPackageCommand)] = world => new Squid.Message.Commands.Publishing.PublishPackageCommand { PackageId = "guard", Version = "1.0.0", EnvironmentId = world.Environment, TargetRoles = ["web"], Inputs = new() { ["hostPort"] = "8080" } }
     };
 
     private static string MethodOf(Type commandType) => commandType.Name.StartsWith("Create") ? "POST" : commandType.Name.StartsWith("Delete") ? "DELETE" : "PUT";

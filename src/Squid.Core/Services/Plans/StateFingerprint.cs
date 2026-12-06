@@ -11,10 +11,15 @@ namespace Squid.Core.Services.Plans;
 /// </summary>
 public static class StateFingerprint
 {
-    public static string Of(IEnumerable<StampedResource> resources)
+    /// <summary>
+    /// With <paramref name="operationStamps"/> (by operation index: what an operation's own checks found, <c>IOperationStateStamper</c>) each is an entry
+    /// too; without any, the fingerprint is exactly the one of the resources alone.
+    /// </summary>
+    public static string Of(IEnumerable<StampedResource> resources, IReadOnlyDictionary<int, string> operationStamps = null)
     {
         var ordered = resources.Distinct().OrderBy(r => r.Kind).ThenBy(r => r.Id).ThenBy(r => r.Stamp, StringComparer.Ordinal);
-        var document = new JsonArray(ordered.Select(Entry).ToArray<JsonNode>());
+        var operations = (operationStamps ?? new Dictionary<int, string>()).OrderBy(s => s.Key).Select(s => new JsonObject { ["operation"] = s.Key, ["stamp"] = s.Value });
+        var document = new JsonArray(ordered.Select(Entry).Concat(operations).ToArray<JsonNode>());
 
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CanonicalJson.Of(document)))).ToLowerInvariant();
     }

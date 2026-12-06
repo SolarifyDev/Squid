@@ -128,10 +128,17 @@ public partial class PlanService
     {
         foreach (var bound in _ctx.Previewed) _ctx.Named.AddRange(NamedBy(bound.Message));
 
+        await StampOperationsAsync(ct).ConfigureAwait(false);
         await FingerprintStateAsync(ct).ConfigureAwait(false);
 
         if (_ctx.StateFingerprint != _ctx.Token.StateFingerprint)
             throw new PlanDriftedException();
+    }
+
+    private async Task StampOperationsAsync(CancellationToken ct)
+    {
+        for (var index = 0; index < _ctx.Previewed.Count; index++)
+            if (await StampOperationAsync(_ctx.Previewed[index].Message, ct).ConfigureAwait(false) is { } stamp) _ctx.OperationStamps[index] = stamp;
     }
 
     private async Task EnsureStateToRunUnchangedAsync(CancellationToken ct)
@@ -219,7 +226,7 @@ public partial class PlanService
         await PreviewRichAsync(op, ct).ConfigureAwait(false);
         await ReportProtectedEnvironmentsAsync(op, ct).ConfigureAwait(false);
 
-        return new PlanOperationSummaryDto { Ref = operation.Ref, OperationId = operation.OperationId, Summary = MessageMetadata.SummaryOf(type), Risk = MessageMetadata.RiskOf(type), RiskReasons = op.Preview.RiskReasons, Targets = op.Preview.Targets, Diff = op.Preview.Diff };
+        return new PlanOperationSummaryDto { Ref = operation.Ref, OperationId = operation.OperationId, Summary = MessageMetadata.SummaryOf(type), Risk = MessageMetadata.RiskOf(type), RiskReasons = op.Preview.RiskReasons, Targets = op.Preview.Targets, Diff = op.Preview.Diff, Details = op.Preview.Details };
     }
 
     // ── Operations ──────────────────────────────────────────────────────────

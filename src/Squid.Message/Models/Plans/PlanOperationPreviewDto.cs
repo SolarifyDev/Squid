@@ -9,7 +9,8 @@ namespace Squid.Message.Models.Plans;
 /// (<see cref="Targets"/>), the permissions it needs, whatever would refuse it (<see cref="Blockers"/>), the checks that wait for an earlier
 /// result (<see cref="Deferred"/>) and, for an update or delete, the <see cref="Diff"/> against the resource as it is now. An operation with a
 /// previewer of its own that passed the pipeline is <see cref="PreviewCompleteness.Rich"/>: its own read-only checks ran too, adding blockers and
-/// <see cref="RiskReasons"/>, and <see cref="Rich"/> holds what they found (a deployment's preview). Every other operation is <see cref="PreviewCompleteness.Generic"/>.
+/// <see cref="RiskReasons"/>, and <see cref="Rich"/> holds what they found (a deployment's preview); a previewer may also say it in <see cref="Details"/>,
+/// lines a person reads (the confirmation shows them). Every other operation is <see cref="PreviewCompleteness.Generic"/>.
 /// </summary>
 public class PlanOperationPreviewDto
 {
@@ -40,4 +41,7 @@ public class PlanOperationPreviewDto
     public PreviewCompleteness Completeness { get; set; } = PreviewCompleteness.Generic;
 
     public JsonElement? Rich { get; set; }
+
+    /// <summary>What the operation will do, one line each, for a person to read before it is applied; empty when its previewer gives none.</summary>
+    public List<string> Details { get; set; } = [];
 }

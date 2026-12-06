@@ -30,6 +30,7 @@ public class McpPlanToolsTests
     [InlineData(McpTools.PlanCreateProject, "Project_CreateProject")]
     [InlineData(McpTools.PlanCreateRelease, "Release_CreateRelease")]
     [InlineData(McpTools.PlanDeploy, "Deployment_CreateDeployment")]
+    [InlineData(McpTools.PlanPublish, "BuiltInPackage_PublishPackage")]
     public async Task ACuratedPlanTool_SendsAOneOperationPreview_OfItsCommand_NeverTheCommand(string tool, string operationId)
     {
         await _host.CallAsync(tool, McpToolInvokerTests.SampleArguments(tool));
@@ -52,6 +53,23 @@ public class McpPlanToolsTests
         preview.SpaceId.ShouldBe(3);
         body.GetProperty("releaseId").GetInt32().ShouldBe(7);
         body.GetProperty("environmentId").GetInt32().ShouldBe(8);
+    }
+
+    // The publish tool takes the command's arguments by their names; packageId and version are its route values, the rest its body.
+    [Fact]
+    public async Task ThePublishPlanTool_BindsThePackageAndItsBody_AndTheSpaceToThePlan()
+    {
+        await _host.CallAsync(McpTools.PlanPublish, McpToolInvokerTests.SampleArguments(McpTools.PlanPublish));
+
+        var preview = (CreatePlanRequest)_host.Mediator.Sent.Single();
+        var operation = preview.Operations.Single();
+        var body = operation.Body!.Value;
+
+        preview.SpaceId.ShouldBe(3);
+        (operation.RouteValues["packageId"].ToString(), operation.RouteValues["version"].ToString()).ShouldBe(("Acme.Web", "1.2.3"));
+        body.GetProperty("environmentId").GetInt32().ShouldBe(8);
+        body.GetProperty("targetRoles")[0].GetString().ShouldBe("web");
+        body.GetProperty("inputs").GetProperty("hostPort").GetString().ShouldBe("8080");
     }
 
     [Fact]

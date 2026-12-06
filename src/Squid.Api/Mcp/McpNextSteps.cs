@@ -88,7 +88,7 @@ public static class McpNextSteps
     // A full link when Squid knows its own address; otherwise the page's path in Squid, and why there is no full link.
     private static string WhereToEnter(PlanDto plan)
     {
-        var pages = string.Join(", ", plan.SecretsNeeded.Select(n => $"{n.Url} ({n.Label}, slot {n.SlotId})"));
+        var pages = string.Join(", ", plan.SecretsNeeded.Select(n => $"{n.Url} ({PersonText.Value(n.Label)}, slot {n.SlotId})"));
 
         return plan.SecretsNeeded.All(n => McpToolInvoker.IsWebLink(n.Url)) ? $"open {pages}" : $"open Squid in their browser at {pages} (Squid cannot give a full link: {McpToolResults.ExternalUrlMissing})";
     }

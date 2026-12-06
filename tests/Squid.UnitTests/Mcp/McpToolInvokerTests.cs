@@ -386,6 +386,8 @@ public class McpToolInvokerTests
         McpTools.PlanCreateRelease => new { projectId = 5, channelId = 6, version = "1.0.0" },
         McpTools.PlanDeploy => new { releaseId = 7, environmentId = 8 },
         McpTools.PreparePackageUpload => UploadArguments(),
+        McpTools.RecommendRecipes => new { packageId = "Acme.Web", version = "1.2.3", spaceId = 3 },
+        McpTools.PlanPublish => new { packageId = "Acme.Web", version = "1.2.3", environmentId = 8, targetRoles = new[] { "web" }, inputs = new { hostPort = "8080" }, spaceId = 3 },
         _ => null
     };
 

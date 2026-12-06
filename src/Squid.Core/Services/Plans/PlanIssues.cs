@@ -78,6 +78,18 @@ public static class PlanIssueCodes
 
     /// <summary>The body names one property twice, its spellings differing only by case: which one binds is not what a check reads.</summary>
     public const string AmbiguousProperty = "AmbiguousProperty";
+
+    public const string PackageNotFound = "PackageNotFound";
+
+    public const string RecipeUnknown = "RecipeUnknown";
+
+    public const string NoRecipeFits = "NoRecipeFits";
+
+    public const string InputInvalid = "InputInvalid";
+
+    public const string TargetRolesConflict = "TargetRolesConflict";
+
+    public const string BuiltInFeedNotFound = "BuiltInFeedNotFound";
 }
 
 /// <summary>
@@ -98,7 +110,8 @@ public static class PlanIssues
     /// <summary>The blocker of an operation whose own checks could not run. What failed stays in the server log: it may name internals.</summary>
     public static PlanIssueDto PreviewFailed(string message) => new() { Code = PlanIssueCodes.PreviewFailed, Message = $"The checks of {message} could not run; it cannot be planned until they can. The server log has the details." };
 
-    private static PlanIssueDto Single(Exception exception) => new() { Code = CodeOf(exception), ErrorKind = ErrorKindOf(exception), Message = exception.Message };
+    /// <summary>The one issue of an exception that is not a validation failure: its code by kind (<see cref="PlanIssueCodes.Rejected"/> when no kind fits) and its message.</summary>
+    public static PlanIssueDto Single(Exception exception) => new() { Code = CodeOf(exception), ErrorKind = ErrorKindOf(exception), Message = exception.Message };
 
     private static string CodeOf(Exception exception) => exception switch
     {
