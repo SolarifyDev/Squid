@@ -38,6 +38,7 @@ public partial class PlanService
         public ChangeRisk Risk { get; set; }
         public List<PlanOperationSummaryDto> Summaries { get; set; }
         public Dictionary<string, JsonNode> Results { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, IReadOnlyList<string>> WithheldPaths { get; } = new(StringComparer.Ordinal);
         public List<PlanOperationResultDto> OperationResults { get; } = [];
     }
 

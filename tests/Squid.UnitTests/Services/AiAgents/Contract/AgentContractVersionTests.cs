@@ -44,4 +44,10 @@ public class AgentContractVersionTests
         AgentContextDto.ContractChanges[3].ShouldContain(e => e.Contains("mode \"page\"", StringComparison.Ordinal));
         AgentContextDto.ContractChanges[3].ShouldContain(e => e.Contains("ticketId", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Version3_MasksSecretsForAgents()
+    {
+        AgentContextDto.ContractChanges[3].Count(e => e.StartsWith("secrets masked in every answer to an AI agent", StringComparison.Ordinal)).ShouldBe(1, "answers masked for agents");
+    }
 }

@@ -22,6 +22,7 @@ public class HumanOnlyMessagesGuardTests
         "DeleteTeamRoleAssignmentCommand",
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
+        "RevealSecretSlotValueCommand",
         "RotateBootstrapApiKeyCommand",
         "SaveSecretSlotValueCommand",
         "SubmitInterruptionCommand",
@@ -32,8 +33,8 @@ public class HumanOnlyMessagesGuardTests
         "UpdateUserRoleCommand"
     ];
 
-    // The approval commands will be the first.
-    private static readonly string[] InteractiveSessionOnly = [];
+    // A reveal shows a value an AI agent's call produced to its person, in the browser only.
+    private static readonly string[] InteractiveSessionOnly = ["RevealSecretSlotValueCommand"];
 
     [Fact]
     public void HumanOnlyMessages_AreExactlyTheListed()

@@ -159,6 +159,8 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketNotFoundException), HttpStatusCode.NotFound },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotNotFoundException), HttpStatusCode.NotFound },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotClosedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Secrets.Exceptions.SecretRevealClosedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Secrets.Exceptions.RevealNeedsAPersonException), HttpStatusCode.Forbidden },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotLimitReachedException), HttpStatusCode.Conflict },
         { typeof(Squid.Api.Mcp.Exceptions.SecretInPlainArgumentException), HttpStatusCode.BadRequest },
     };

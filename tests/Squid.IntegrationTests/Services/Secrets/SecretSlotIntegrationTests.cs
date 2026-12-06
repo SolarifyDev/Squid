@@ -29,6 +29,7 @@ namespace Squid.IntegrationTests.Services.Secrets;
 public class SecretSlotIntegrationTests : IntegrationTestBase<SecretSlotIntegrationTests>
 {
     private const string MigrationScript = "20261204_add_secret_slot.sql";
+    private const string KindMigrationScript = "20261206_add_secret_slot_kind.sql";
     private const string Value = "slot-integration-value-42";
 
     private static readonly RecordingCacheManager Cache = new();
@@ -218,6 +219,83 @@ public class SecretSlotIntegrationTests : IntegrationTestBase<SecretSlotIntegrat
         (await ScalarAsync<long>($"SELECT count(*) FROM secret_slot WHERE id = '{recent.Id}'")).ShouldBe(1L);
     }
 
+    // ── Reveal slots ────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task KindMigration_IsRepeatable_AndEveryExistingSlotIsAFillSlot()
+    {
+        var slot = await AskAsync();
+
+        await ExecuteSqlAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, DbUpRunner.ScriptFolder, KindMigrationScript)));
+
+        (await ScalarAsync<short>($"SELECT kind FROM secret_slot WHERE id = '{slot.Id}'")).ShouldBe((short)SecretSlotKind.Fill);
+        (await RequestAsync(Agent.UserId, slot.Id)).Data.Kind.ShouldBe(SecretSlotKind.Fill);
+    }
+
+    [Fact]
+    public async Task AKeptValue_IsStoredEncrypted_WithItsChange_AndItsOwnerRevealsIt_Once()
+    {
+        var slot = await KeepAsync(Value);
+
+        (slot.Kind, slot.State).ShouldBe((SecretSlotKind.Reveal, SecretSlotState.Filled));
+        (await ScalarAsync<long>("SELECT count(*) FROM secret_slot s WHERE position(@p in s::text) > 0", Value)).ShouldBe(0L, "no column may hold the value");
+        (await RequestAsync(Agent.UserId, slot.Id)).Data.Kind.ShouldBe(SecretSlotKind.Reveal);
+
+        var revealed = await RevealAsync(Agent.UserId, slot.Id);
+
+        (revealed.Data.Value, revealed.Data.Slot.State).ShouldBe((Value, SecretSlotState.Consumed));
+        (await ScalarAsync<string>($"SELECT (encrypted_value IS NULL)::text FROM secret_slot WHERE id = '{slot.Id}'")).ShouldBe("true", "a shown value is gone");
+        (await ScalarAsync<long>($"SELECT count(*) FROM event WHERE category = 32 AND user_id = {Agent.UserId}")).ShouldBeGreaterThanOrEqualTo(1L, "a reveal is audited");
+        await Should.ThrowAsync<SecretRevealClosedException>(() => RevealAsync(Agent.UserId, slot.Id));
+    }
+
+    [Fact]
+    public async Task OnlyItsOwner_RevealsIt_AndAFillSlotRevealsNothing()
+    {
+        var kept = await KeepAsync(Value);
+        var filled = await FilledAsync();
+
+        await Should.ThrowAsync<SecretSlotNotFoundException>(() => RevealAsync(Agent.UserId + 1, kept.Id));
+        await Should.ThrowAsync<SecretSlotNotFoundException>(() => RevealAsync(Agent.UserId, filled.Id));
+        (await RevealAsync(Agent.UserId, kept.Id)).Data.Value.ShouldBe(Value);
+    }
+
+    [Fact]
+    public async Task AnExpiredValue_IsNeverShown()
+    {
+        var slot = await KeepAsync(Value);
+
+        await ExecuteSqlAsync($"UPDATE secret_slot SET expires_at = now() - interval '1 minute' WHERE id = '{slot.Id}'");
+
+        await Should.ThrowAsync<SecretRevealClosedException>(() => RevealAsync(Agent.UserId, slot.Id));
+    }
+
+    [Fact]
+    public async Task TwoRevealsAtOnce_ShowItOnce()
+    {
+        var slot = await KeepAsync(Value);
+
+        var outcomes = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(async () =>
+        {
+            try { return (await RevealAsync(Agent.UserId, slot.Id)).Data.Value; }
+            catch (SecretRevealClosedException) { return null; }
+        })));
+
+        outcomes.Count(v => v == Value).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AKeptValue_IsNeverFilledOverNorTakenByAPlan()
+    {
+        var slot = await KeepAsync(Value);
+        var use = new SecretSlotUse(slot.Id, Agent, 1, Target, "plan-r");
+
+        await Should.ThrowAsync<SecretSlotClosedException>(() => SendAsync(Agent.UserId, new SaveSecretSlotValueCommand { SlotId = slot.Id, Value = "another" }));
+        (await TakeAsync(use)).ShouldBeNull();
+        (await IsUsableAsync(use)).ShouldBeFalse();
+        (await RevealAsync(Agent.UserId, slot.Id)).Data.Value.ShouldBe(Value);
+    }
+
     private static void Register(ContainerBuilder builder)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "squid-integration-secret-slots-key" }).Build();
@@ -239,6 +317,23 @@ public class SecretSlotIntegrationTests : IntegrationTestBase<SecretSlotIntegrat
 
         return slot;
     }
+
+    // As the reveal step keeps it: within the unit of work of the call, saved with it.
+    private async Task<SecretSlotDto> KeepAsync(string value)
+    {
+        SecretSlotDto slot = null;
+
+        await Run<ISecretSlotService, IUnitOfWork>(async (slots, unitOfWork) =>
+        {
+            slot = await slots.KeepForRevealAsync(Agent, new SecretSlotAsk(1, "API key", "made by the agent", Target), value, CancellationToken.None);
+
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        return slot;
+    }
+
+    private Task<RevealSecretSlotValueResponse> RevealAsync(int userId, string slotId) => AsUserAsync(userId, () => Run<IMediator, RevealSecretSlotValueResponse>(m => m.SendAsync<RevealSecretSlotValueCommand, RevealSecretSlotValueResponse>(new RevealSecretSlotValueCommand { SlotId = slotId })));
 
     private Task<string> TakeAsync(SecretSlotUse use) => Run<ISecretSlotService, string>(slots => slots.TakeValueAsync(use, CancellationToken.None));
 

@@ -10,8 +10,8 @@ namespace Squid.Message.Models.Plans;
 /// </summary>
 public class PlanDto
 {
-    /// <summary>Lets the caller apply the plan, so it is never stored: a stored copy of a response (an idempotent replay) leaves it out.</summary>
-    [SecretField]
+    /// <summary>Lets the caller apply the plan, so it is never stored: a stored copy of a response (an idempotent replay) leaves it out. An AI agent's answer carries it: the agent applies the plan with it.</summary>
+    [SecretField, DeliveredToCaller]
     public string Token { get; set; }
 
     public DateTimeOffset? ExpiresAt { get; set; }

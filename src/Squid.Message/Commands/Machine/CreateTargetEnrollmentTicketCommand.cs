@@ -84,13 +84,36 @@ public class TargetEnrollmentTicketDto
 
     public string ServerThumbprint { get; set; }
 
-    /// <summary>The ticket itself, for an installer run by hand (as its API key): answered to the caller, never stored or logged.</summary>
-    [SecretField]
+    /// <summary>
+    /// The ticket itself, for an installer run by hand (as its API key): answered to the caller, an AI agent included (it runs the command or
+    /// hands it to the person), never stored or logged.
+    /// </summary>
+    [SecretField, DeliveredToCaller]
     public string Ticket { get; set; }
 
-    /// <summary>Ready commands, one per install method, each carrying the ticket (their content is secret like the ticket).</summary>
-    public List<TentacleInstallScript> InstallCommands { get; set; } = [];
+    /// <summary>Ready commands, one per install method, each carrying the ticket (their content is secret like the ticket, and delivered like it).</summary>
+    public List<EnrollmentInstallCommand> InstallCommands { get; set; } = [];
 
     /// <summary>Set when an address in the commands may not reach Squid as the target sees it; null otherwise.</summary>
     public string Warning { get; set; }
+}
+
+/// <summary>
+/// One ready command of an enrollment ticket, shaped as a <see cref="TentacleInstallScript"/>. Its content carries the one-time, narrowly bound
+/// ticket, so it is delivered to the caller, an AI agent included, to run or hand over; a <see cref="TentacleInstallScript"/> of the legacy
+/// install-script commands carries the shared, long-lived bootstrap key and stays masked for an AI agent. A type of its own, so each keeps its rule.
+/// </summary>
+public class EnrollmentInstallCommand
+{
+    public string Id { get; set; }
+    public string Label { get; set; }
+    public string OperatingSystem { get; set; }
+    public string InstallationMethod { get; set; }
+    public string ScriptType { get; set; }
+
+    /// <summary>The command, with the enrollment ticket in it: answered to the caller, never stored (an idempotent replay leaves it out).</summary>
+    [SecretField, DeliveredToCaller]
+    public string Content { get; set; }
+
+    public bool IsRecommended { get; set; }
 }

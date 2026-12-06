@@ -179,6 +179,8 @@ public static class SquidErrorResponses
         OperationChangesStateException => HttpStatusCode.BadRequest,
         SecretSlotNotFoundException => HttpStatusCode.NotFound,
         SecretSlotClosedException => HttpStatusCode.Conflict,
+        SecretRevealClosedException => HttpStatusCode.Conflict,
+        RevealNeedsAPersonException => HttpStatusCode.Forbidden,
         SecretSlotLimitReachedException => HttpStatusCode.Conflict,
         SecretInPlainArgumentException => HttpStatusCode.BadRequest,
         _ => HttpStatusCode.InternalServerError
@@ -224,6 +226,8 @@ public static class SquidErrorResponses
         McpRequestStateInvalidException => McpRequestStateInvalidException.ErrorKind,
         OperationChangesStateException => OperationChangesStateException.ErrorKind,
         SecretSlotClosedException => SecretSlotClosedException.ErrorKind,
+        SecretRevealClosedException => SecretRevealClosedException.ErrorKind,
+        RevealNeedsAPersonException => RevealNeedsAPersonException.ErrorKind,
         SecretSlotLimitReachedException => SecretSlotLimitReachedException.ErrorKind,
         SecretInPlainArgumentException => SecretInPlainArgumentException.ErrorKind,
         _ => null

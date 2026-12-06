@@ -66,6 +66,7 @@ public class AgentSpaceRuleGuardTests
         "PurgeSecretSlotsCommand",
         "ReapStaleServerTasksCommand",
         "RecoverInterruptedOctopusImportConfirmationsCommand",
+        "RevealSecretSlotValueCommand",
         "RotateBootstrapApiKeyCommand",
         "SaveSecretSlotValueCommand",
         "SearchOperationsRequest",

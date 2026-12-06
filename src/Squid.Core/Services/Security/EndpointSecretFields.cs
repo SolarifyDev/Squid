@@ -102,7 +102,7 @@ public static class EndpointSecretFields
 
     private static void RestoreSecret(PropertyInfo property, object merged, object storedValue)
     {
-        if ((string)property.GetValue(merged) == MaskedValue) property.SetValue(merged, storedValue);
+        if (SecretMasks.IsMask((string)property.GetValue(merged))) property.SetValue(merged, storedValue);
     }
 
     private static bool MaskSecrets(JsonObject node, Type type)

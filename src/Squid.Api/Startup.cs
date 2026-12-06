@@ -38,10 +38,12 @@ public class Startup
         services.AddCustomAuthentication(Configuration);
         services.AddSquidHangfire(Configuration);
         services.AddSquidMcp();
+        services.AddSingleton<AgentAnswerMaskingFilter>();
         services.AddMvc(options =>
         {
             options.Filters.Add<GlobalExceptionFilter>();
             options.AddCanonicalRoutes();
+            options.Filters.AddService<AgentAnswerMaskingFilter>();
         });
     }
 

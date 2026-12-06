@@ -36,7 +36,7 @@ public partial class PlanService(IOperationBinder binder, IMediator mediator, ID
 
     private async Task PreviewOperationsAsync(CancellationToken ct)
     {
-        var earlierRefs = new HashSet<string>(StringComparer.Ordinal);
+        var earlierRefs = new Dictionary<string, Type>(StringComparer.Ordinal);
 
         foreach (var operation in _ctx.Operations)
         {
@@ -48,8 +48,17 @@ public partial class PlanService(IOperationBinder binder, IMediator mediator, ID
 
             if (op.Stamp != null) _ctx.OperationStamps[_ctx.Previews.Count - 1] = op.Stamp;
 
-            if (!string.IsNullOrEmpty(operation.Ref)) earlierRefs.Add(operation.Ref);
+            if (!string.IsNullOrEmpty(operation.Ref)) earlierRefs[operation.Ref] = ResultDataTypeOf(op.Bound?.ResponseType);
         }
+    }
+
+    // The T of the SquidResponse<T> an operation answers: what a later reference into its result is read against.
+    private static Type ResultDataTypeOf(Type responseType)
+    {
+        for (var type = responseType; type != null; type = type.BaseType)
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Squid.Message.Response.SquidResponse<>)) return type.GetGenericArguments()[0];
+
+        return null;
     }
 
     private PlanDto BuildPlan()

@@ -1,3 +1,4 @@
+using Squid.Core.Services.Security;
 using Squid.Message.Models.Deployments.Variable;
 
 namespace Squid.Core.Services.Deployments.Variables;
@@ -11,7 +12,8 @@ public static class MaskedSensitiveValues
 {
     public const string Mask = "***SENSITIVE***";
 
-    public static bool IsMasked(VariableModel variable) => variable.IsSensitive && string.Equals(variable.Value, Mask, StringComparison.Ordinal);
+    /// <summary>A sensitive variable sent back holding any mask Squid writes (<see cref="SecretMasks"/>): this one, or an AI agent's answer's.</summary>
+    public static bool IsMasked(VariableModel variable) => variable.IsSensitive && SecretMasks.IsMask(variable.Value);
 
     public static bool AnyMasked(IEnumerable<VariableModel> variables) => (variables ?? []).Any(IsMasked);
 

@@ -10,7 +10,8 @@ namespace Squid.Api.Controllers;
 /// Secret slots, <c>api/v2/secret-slots</c>: a value a person enters for a plan their AI agent previewed, so it never passes through the agent.
 /// Only the slot's owner reads it (label, purpose, state; never the value) and only a person enters it: the JSON route serves the
 /// <c>/secrets/&lt;slotId&gt;</c> page, the raw route a command line that pipes the value in (<c>op read … | curl --data-binary @- …</c>).
-/// The page shows <c>target</c>, the server's own wording of where the value goes, next to the agent's label.
+/// The page shows <c>target</c>, the server's own wording of where the value goes, next to the agent's label. A reveal slot (<c>kind</c> 2) goes
+/// the other way: the page shows the person, once, a value their AI agent's call produced.
 /// </summary>
 [ApiController]
 [Authorize]
@@ -32,6 +33,19 @@ public class SecretSlotController(IMediator mediator) : ControllerBase
     public async Task<IActionResult> SaveSecretSlotValueAsync([FromBody] SaveSecretSlotValueCommand command, CancellationToken ct)
     {
         var response = await mediator.SendAsync<SaveSecretSlotValueCommand, SaveSecretSlotValueResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// A reveal slot's value, for the person who owns it to view once on the <c>/secrets/&lt;slotId&gt;</c> page: a value an AI agent's call
+    /// produced that the agent never saw (a new API key). Only a person signed in interactively; a second reveal is refused.
+    /// </summary>
+    [CanonicalRoute("POST", "{slotId}/reveal")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RevealSecretSlotValueResponse))]
+    public async Task<IActionResult> RevealSecretSlotValueAsync([FromBody] RevealSecretSlotValueCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<RevealSecretSlotValueCommand, RevealSecretSlotValueResponse>(command, ct).ConfigureAwait(false);
 
         return Ok(response);
     }

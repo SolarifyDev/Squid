@@ -40,6 +40,8 @@ public static class EventCategoryRegistry
         [EventCategory.TargetEnrolled] = new("Target enrolled", "A new target was enrolled with a one-time ticket"),
         [EventCategory.TargetReEnrolled] = new("Target re-enrolled", "A target registered again with its enrollment ticket and a new certificate"),
         [EventCategory.TargetEnrollmentTicketRevoked] = new("Enrollment ticket revoked", "An enrollment ticket was revoked: its target can no longer register with it"),
+        [EventCategory.SecretKeptForPerson] = new("Secret kept for a person", "A value an AI agent's call made was kept for its person to view once: {Document}"),
+        [EventCategory.SecretRevealedToPerson] = new("Secret shown to a person", "A value kept for a person was shown to them once: {Document}"),
 
         [EventCategory.ImportedOctopusEvent] = new("Imported Octopus event", "Octopus event imported for {Release} to {Environment}")
     };
