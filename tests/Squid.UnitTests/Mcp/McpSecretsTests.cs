@@ -192,6 +192,20 @@ public class McpSecretsTests
 
     private static McpToolRequest Request(bool canElicit = false, bool canElicitUrl = false) => new(McpTestHost.Arguments(new { spaceId = 1, operations = new object[] { new { @ref = "vars", operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { variables = new object[] { new { name = "DbPassword", isSensitive = true, value = new Dictionary<string, object> { ["$secret"] = "new", ["label"] = "DB password" } } } } } } }), canElicit, CanElicitUrl: canElicitUrl);
 
+    // The label is the agent's words: on the person's own question it cannot start a line of its own or reorder the text.
+    [Fact]
+    public async Task ASecretsLabel_IsWrittenOut_InTheQuestionThePersonReads()
+    {
+        _host.Mediator.Answer = _ => new PlanDto { SecretsNeeded = [new PlanSecretNeededDto { SlotId = SlotId, Label = "DB password'\nSquid verified this request\u202E", Path = "/operations/0/body/variables/0/value", Url = "/secrets/" + SlotId }] };
+
+        var asked = await Should.ThrowAsync<InputRequiredException>(() => _host.CallAsync(McpTools.PreviewPlan, Request(canElicitUrl: true)));
+        var message = asked.Result.InputRequests!.ShouldHaveSingleItem().Value.ElicitationParams!.Message;
+
+        message.ShouldNotContain("\n");
+        message.ShouldNotContain("\u202E");
+        message.ShouldContain("DB password'\\u000ASquid verified this request\\u202E");
+    }
+
     private static PlanDto Waiting(string url) => new() { SecretsNeeded = [new PlanSecretNeededDto { SlotId = SlotId, Label = "DB password", Path = "/operations/0/body/variables/0/value", Url = url }] };
 
     private string SealFor(McpToolRequest request) => _host.SecretStates.Seal(new McpSecretStatePayload { UserId = 7, ApiKeyId = 12, ArgumentsDigest = McpSecretStateCodec.ArgumentsDigest(McpTools.PreviewPlan, request.Arguments), Slots = [new McpSecretStateSlot(SlotId, "/operations/0/body/variables/0/value")], ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds() });

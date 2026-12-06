@@ -1,0 +1,148 @@
+using System.Text.Json;
+using Squid.Core.Middlewares.SpaceScope;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Common.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Commands.Publishing;
+using Squid.Message.Models.Plans;
+using Squid.Message.Models.Publishing;
+
+namespace Squid.Core.Services.Plans.Previewers.Publishing;
+
+/// <summary>
+/// A publish's preview: the publish service runs every check publishing makes before it writes (the package is stored and inspected, the recipe exists and fits,
+/// the inputs are valid, the project name is free or the package's project is the caller's to change, its group and lifecycle exist, the lifecycle lets the
+/// release go to the environment, the environment has targets for the roles) and describes what it would do. A refusal is a blocker under a stable code; the
+/// description is the rich content and, one line each, the details a person confirms (every value written through <see cref="PersonText"/>). What it found
+/// is stamped, so a plan of it drifts when any of it changes. Its environment is a declared target, so it adds no other.
+/// </summary>
+public sealed class PublishPackagePreviewer(IPublishService publishing) : OperationPreviewer<PublishPackageCommand>, IOperationStateStamper
+{
+    public const string TargetRolesField = "targetRoles";
+
+    private static readonly JsonSerializerOptions RichOptions = new(JsonSerializerDefaults.Web);
+
+    // The preview this scope last made, so stamping the command just previewed does not run the checks again.
+    private (object Command, PublishPreviewDto Preview) _last;
+
+    protected override async Task<IReadOnlyCollection<int>> PreviewCommandAsync(PublishPackageCommand command, PlanOperationPreviewDto preview, CancellationToken ct)
+    {
+        try
+        {
+            var publish = await PreviewOnceAsync(command, ct).ConfigureAwait(false);
+
+            preview.Rich = JsonSerializer.SerializeToElement(publish, RichOptions);
+            preview.Details.AddRange(DetailsOf(publish));
+        }
+        catch (Exception ex) when (IsRefusal(ex))
+        {
+            preview.Blockers.Add(BlockerOf(ex));
+        }
+
+        return [];
+    }
+
+    // A refusal is part of the state too: a plan previewed while it held cannot be applied once it is gone, and the other way round.
+    public async Task<string> StampAsync(object message, CancellationToken ct)
+    {
+        try
+        {
+            return (await PreviewOnceAsync((PublishPackageCommand)message, ct).ConfigureAwait(false)).StateStamp;
+        }
+        catch (Exception ex) when (IsRefusal(ex))
+        {
+            return $"refused:{BlockerOf(ex).Code}:{ex.Message}";
+        }
+    }
+
+    private async Task<PublishPreviewDto> PreviewOnceAsync(PublishPackageCommand command, CancellationToken ct)
+    {
+        if (ReferenceEquals(_last.Command, command)) return _last.Preview;
+
+        var publish = await publishing.PreviewAsync(command, ct).ConfigureAwait(false);
+
+        _last = (command, publish);
+
+        return publish;
+    }
+
+    /// <summary>The refusals publishing makes before it writes: anything else is a failure of the preview itself.</summary>
+    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
+
+    public static PlanIssueDto BlockerOf(Exception exception) => exception switch
+    {
+        BuiltInPackageNotFoundException or BuiltInPackageNoLongerStoredException => Issue(PlanIssueCodes.PackageNotFound, exception),
+        BuiltInFeedNotFoundException => Issue(PlanIssueCodes.BuiltInFeedNotFound, exception),
+        PublishRecipeUnknownException => Issue(PlanIssueCodes.RecipeUnknown, exception),
+        PublishNoRecipeFitsException or PublishFactsMissingException => Issue(PlanIssueCodes.NoRecipeFits, exception),
+        RecipeInputInvalidException invalid => Issue(PlanIssueCodes.InputInvalid, exception, FieldOf(invalid.Input)),
+        PublishTargetRolesConflictException => Issue(PlanIssueCodes.TargetRolesConflict, exception, TargetRolesField),
+        DeploymentEntityNotFoundException { EntityType: "Environment" } => Issue(PlanIssueCodes.EnvironmentNotFound, exception, nameof(PublishPackageCommand.EnvironmentId)),
+        PublishEnvironmentNotAllowedException => Issue(PlanIssueCodes.EnvironmentNotAllowedByLifecycle, exception, nameof(PublishPackageCommand.EnvironmentId)),
+        DeploymentValidationException => Issue(PlanIssueCodes.DeploymentBlocked, exception),
+        _ => PlanIssues.Single(exception)
+    };
+
+    // The roles are a field of the request; every other input is a key of its inputs.
+    private static string FieldOf(string input) => input == TargetRolesField ? TargetRolesField : $"inputs.{input}";
+
+    /// <summary>What the publish will do, one line each, as a person reads it before confirming; every value is cleaned and cut.</summary>
+    public static IEnumerable<string> DetailsOf(PublishPreviewDto publish)
+    {
+        yield return $"Package {V(publish.PackageId)} {V(publish.Version)}, recipe {V(publish.RecipeKind)}";
+        yield return publish.Project.IsNew ? $"Create project \"{V(publish.Project.Name)}\"" : $"Use project \"{V(publish.Project.Name)}\" (#{publish.Project.Id})";
+        yield return ProcessLine(publish);
+
+        for (var index = 0; index < publish.Steps.Count; index++) yield return StepLine(index + 1, publish.Steps[index]);
+
+        foreach (var (name, value) in publish.Inputs) yield return $"Set {V(name)} = {V(value)} for {V(publish.Deployment.EnvironmentName)}";
+
+        foreach (var line in ReleaseLines(publish.Release)) yield return line;
+
+        yield return $"Deploy to {V(publish.Deployment.EnvironmentName)} (#{publish.Deployment.EnvironmentId}) on {Join(publish.Deployment.Targets)} (roles {Join(publish.Deployment.TargetRoles)})";
+    }
+
+    private static string ProcessLine(PublishPreviewDto publish) => publish.Process switch
+    {
+        PublishProcessChange.Create => $"Create a process of {publish.Steps.Count} steps:",
+        PublishProcessChange.Rebuild => $"Rebuild the steps publishing owns; the process will have {publish.Steps.Count} steps (a person's steps stay where they are):",
+        _ => $"Keep the process as it is, {publish.Steps.Count} steps:"
+    };
+
+    private static string StepLine(int number, PublishPreviewStepDto step)
+    {
+        var package = step.PackageId == null ? string.Empty : $", package {V(step.PackageId)}";
+        var properties = string.Join(", ", step.Properties.Select(p => $"{V(p.Key)}={V(p.Value)}"));
+
+        return $"Step {number} \"{V(step.Name)}\" ({SourceOf(step.Source)}): {V(step.ActionTypeName)}{package}{(properties.Length == 0 ? string.Empty : $", {properties}")}";
+    }
+
+    private static string SourceOf(PublishStepSource source) => source switch
+    {
+        PublishStepSource.Recipe => "new",
+        PublishStepSource.Publishing => "kept",
+        _ => "a person's, kept"
+    };
+
+    private static IEnumerable<string> ReleaseLines(PublishPreviewReleaseDto release)
+    {
+        if (release.IsNew)
+        {
+            yield return $"Create release {V(release.Version)} with the process above";
+            yield break;
+        }
+
+        yield return $"Use release {V(release.Version)} (#{release.Id}): it deploys the process it was saved with: {Join(release.Steps)}";
+
+        if (release.RefreshesVariables) yield return $"Refresh release {V(release.Version)}'s variable snapshot (an input's value changes)";
+    }
+
+    private static string Join(IEnumerable<string> values) => string.Join(", ", values.Select(V));
+
+    private static string V(string value) => PersonText.Value(value);
+
+    private static PlanIssueDto Issue(string code, Exception exception, string field = null) => new() { Code = code, Field = field, Message = exception.Message };
+}

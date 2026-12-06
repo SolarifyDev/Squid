@@ -25,6 +25,12 @@ public interface IDeploymentPlanApplier : IScopedDependency
     /// structural. Steps a person added are kept, the roles other environments deploy to are never changed, and a version that already has a release leaves the process as that release was made with it.
     /// </summary>
     Task<AppliedPlan> ApplyAsync(PlanApplication application, CancellationToken ct);
+
+    /// <summary>
+    /// What <see cref="ApplyAsync"/> would do, found by the same checks without writing anything: the project it finds or would create (its name free, its group and
+    /// lifecycle found, the caller allowed on them), and whether the process would be created, rebuilt or kept. Throws what the apply would throw for the same reasons.
+    /// </summary>
+    Task<PlanApplicationPreview> PreviewAsync(PlanApplication application, CancellationToken ct);
 }
 
 public sealed class DeploymentPlanApplier(IProjectService projects, IProjectDataProvider projectData, IPublishedProjectDataProvider publishedProjects, IDeploymentStepService steps, IDeploymentStepDataProvider stepData, IDeploymentStepPropertyDataProvider stepProperties, IReleaseDataProvider releaseData, IChannelDataProvider channels, IResourceScopeGuard scopeGuard) : IDeploymentPlanApplier
@@ -52,6 +58,68 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         return BuildResult();
     }
 
+    public async Task<PlanApplicationPreview> PreviewAsync(PlanApplication application, CancellationToken ct)
+    {
+        _ctx = new ApplierContext { Application = application, Plan = application.Plan };
+
+        await LoadExistingProjectAsync(ct).ConfigureAwait(false);
+        EnsureExistingProjectInScope();
+
+        if (_ctx.Project == null) return await PreviewNewProjectAsync(ct).ConfigureAwait(false);
+
+        await ResolveChannelAsync(ct).ConfigureAwait(false);
+        await LoadOwnedStepsAsync(ct).ConfigureAwait(false);
+        KeepTheRolesOtherEnvironmentsUse();
+
+        return await PreviewExistingProjectAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<PlanApplicationPreview> PreviewNewProjectAsync(CancellationToken ct)
+    {
+        var name = NewProjectName();
+
+        await EnsureProjectNameFreeAsync(name, ct).ConfigureAwait(false);
+
+        var model = await BuildProjectModelAsync(name, ct).ConfigureAwait(false);
+
+        return new PlanApplicationPreview { ProjectName = name, ProjectCreated = true, LifecycleId = model.LifecycleId, Process = PublishProcessChange.Create, Plan = _ctx.Plan };
+    }
+
+    private async Task<PlanApplicationPreview> PreviewExistingProjectAsync(CancellationToken ct)
+    {
+        var rebuilds = NeedsRebuild(DeploymentPlanFingerprint.Of(_ctx.Plan)) && !await ReleaseOfThisVersionExistsAsync(ct).ConfigureAwait(false);
+
+        return new PlanApplicationPreview
+        {
+            ProjectId = _ctx.Project.Id,
+            ProjectName = _ctx.Project.Name,
+            ProjectLastModified = _ctx.Project.LastModifiedDate,
+            ChannelId = _ctx.ChannelId,
+            Process = rebuilds ? PublishProcessChange.Rebuild : PublishProcessChange.Keep,
+            Plan = _ctx.Plan,
+            ExistingSteps = ExistingSteps(),
+            InputsChanged = await InputsChangeAsync(ct).ConfigureAwait(false)
+        };
+    }
+
+    private List<ExistingProcessStep> ExistingSteps()
+    {
+        var owned = _ctx.OwnedSteps.Select(s => s.Id).ToHashSet();
+
+        return _ctx.AllSteps.OrderBy(s => s.StepOrder).Select(s => new ExistingProcessStep { Id = s.Id, Order = s.StepOrder, Owned = owned.Contains(s.Id), TargetRoles = RolesOf(s.Id) }).ToList();
+    }
+
+    private List<string> RolesOf(int stepId) => _ctx.StepProperties.Where(p => p.StepId == stepId && p.PropertyName == SpecialVariables.Step.TargetRoles).SelectMany(p => (p.PropertyValue ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToList();
+
+    // As ApplyInputsAsync would find it: a value that differs from the one stored for the environment is written.
+    private async Task<bool> InputsChangeAsync(CancellationToken ct)
+    {
+        foreach (var (name, value) in _ctx.Application.InputValues)
+            if (await publishedProjects.FindEnvironmentVariableValueAsync(_ctx.Project.VariableSetId, PlanInputVariables.Name(name), _ctx.Application.EnvironmentId, ct).ConfigureAwait(false) != value) return true;
+
+        return false;
+    }
+
     private async Task LoadExistingProjectAsync(CancellationToken ct)
     {
         _ctx.Project = await publishedProjects.FindByPackageAsync(_ctx.Application.SpaceId, _ctx.Application.PackageId, ct).ConfigureAwait(false);
@@ -69,16 +137,23 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     {
         if (_ctx.Project != null) return;
 
-        var name = string.IsNullOrWhiteSpace(_ctx.Application.ProjectName) ? _ctx.Application.PackageId : _ctx.Application.ProjectName.Trim();
+        var name = NewProjectName();
 
-        if (await publishedProjects.ProjectNameExistsAsync(_ctx.Application.SpaceId, name, ct).ConfigureAwait(false))
-            throw new PublishProjectNameConflictException(name);
+        await EnsureProjectNameFreeAsync(name, ct).ConfigureAwait(false);
 
         var model = await BuildProjectModelAsync(name, ct).ConfigureAwait(false);
         var created = await projects.CreateProjectAsync(new CreateProjectCommand { Project = model }, ct).ConfigureAwait(false);
 
         _ctx.Project = await projectData.GetProjectByIdAsync(created.Data.Id, ct).ConfigureAwait(false);
         _ctx.ProjectCreated = true;
+    }
+
+    private string NewProjectName() => string.IsNullOrWhiteSpace(_ctx.Application.ProjectName) ? _ctx.Application.PackageId : _ctx.Application.ProjectName.Trim();
+
+    private async Task EnsureProjectNameFreeAsync(string name, CancellationToken ct)
+    {
+        if (await publishedProjects.ProjectNameExistsAsync(_ctx.Application.SpaceId, name, ct).ConfigureAwait(false))
+            throw new PublishProjectNameConflictException(name);
     }
 
     private async Task<CreateOrUpdateProjectModel> BuildProjectModelAsync(string name, CancellationToken ct)
@@ -102,6 +177,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         var marked = properties.Where(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty).Select(p => p.StepId).ToHashSet();
 
         _ctx.StepProperties = properties;
+        _ctx.AllSteps = existing;
         _ctx.OwnedSteps = existing.Where(s => marked.Contains(s.Id)).ToList();
         _ctx.KeptStepCount = existing.Count - _ctx.OwnedSteps.Count;
     }
@@ -261,6 +337,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         public DeploymentPlan Plan { get; set; }
 
         // Process
+        public List<DeploymentStep> AllSteps { get; set; } = new();
         public List<DeploymentStep> OwnedSteps { get; set; } = new();
         public List<DeploymentStepProperty> StepProperties { get; set; } = new();
         public int KeptStepCount { get; set; }

@@ -48,6 +48,9 @@ public class PlanInput
     public string Description { get; set; }
 
     public PlanInputType Type { get; set; }
+
+    /// <summary>The value is a secret: a preview or a confirmation only says it is set.</summary>
+    public bool Secret { get; set; }
 }
 
 public enum PlanInputType

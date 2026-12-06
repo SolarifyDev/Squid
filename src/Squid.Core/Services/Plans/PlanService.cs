@@ -46,6 +46,8 @@ public partial class PlanService(IOperationBinder binder, IMediator mediator, ID
 
             await PreviewOperationAsync(op, earlierRefs, ct).ConfigureAwait(false);
 
+            if (op.Stamp != null) _ctx.OperationStamps[_ctx.Previews.Count - 1] = op.Stamp;
+
             if (!string.IsNullOrEmpty(operation.Ref)) earlierRefs.Add(operation.Ref);
         }
     }

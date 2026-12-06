@@ -1,0 +1,28 @@
+using Squid.Core.Services.DeploymentExecution.Handlers;
+using Squid.Core.Services.Deployments.Environments;
+using Squid.Core.Services.Deployments.LifeCycle;
+using Squid.Core.Services.Deployments.Process.Action;
+using Squid.Core.Services.Machines;
+
+namespace Squid.Core.Services.Publishing;
+
+/// <summary>
+/// What the publish preview reads besides what publishing itself reads: the action type specs (to name a step's type and tell its secret keys), the
+/// environment, its targets, the lifecycle a new release would follow, and the actions of an existing process.
+/// </summary>
+public sealed class PublishPreviewReaders(IActionTypeDescriptorRegistry actionTypes, IEnvironmentDataProvider environments, IMachineDataProvider machines, ILifecycleResolver lifecycles, ILifecycleProgressionEvaluator progression, IDeploymentActionDataProvider actions, IDeploymentActionPropertyDataProvider actionProperties) : IScopedDependency
+{
+    public IActionTypeDescriptorRegistry ActionTypes { get; } = actionTypes;
+
+    public IEnvironmentDataProvider Environments { get; } = environments;
+
+    public IMachineDataProvider Machines { get; } = machines;
+
+    public ILifecycleResolver Lifecycles { get; } = lifecycles;
+
+    public ILifecycleProgressionEvaluator Progression { get; } = progression;
+
+    public IDeploymentActionDataProvider Actions { get; } = actions;
+
+    public IDeploymentActionPropertyDataProvider ActionProperties { get; } = actionProperties;
+}

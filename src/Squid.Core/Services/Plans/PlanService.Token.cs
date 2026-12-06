@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.WebUtilities;
 using Squid.Core.Services.AiAgents;
+using Squid.Core.Services.Plans.Previewers;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
@@ -16,7 +17,24 @@ public partial class PlanService
     private async Task FingerprintStateAsync(CancellationToken ct)
     {
         _ctx.Stamped = await StampAsync(_ctx.Named, ct).ConfigureAwait(false);
-        _ctx.StateFingerprint = StateFingerprint.Of(_ctx.Stamped);
+        _ctx.StateFingerprint = StateFingerprint.Of(_ctx.Stamped, _ctx.OperationStamps);
+    }
+
+    // What an operation's own checks found, stamped by its previewer when it stamps state; the stamp of one that cannot be stamped now never matches.
+    private async Task<string> StampOperationAsync(object message, CancellationToken ct)
+    {
+        if (PreviewerOf(message.GetType()) is not IOperationStateStamper stamper) return null;
+
+        try
+        {
+            return await stamper.StampAsync(message, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warning(ex, "Could not stamp the state of {Message} for a plan", message.GetType().Name);
+
+            return $"unavailable:{Guid.NewGuid():N}";
+        }
     }
 
     private async Task<List<StampedResource>> StampAsync(IEnumerable<(ResourceKind Kind, int Id)> named, CancellationToken ct)

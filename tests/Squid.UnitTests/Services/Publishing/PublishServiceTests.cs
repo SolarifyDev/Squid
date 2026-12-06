@@ -20,7 +20,7 @@ using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
 namespace Squid.UnitTests.Services.Publishing;
 
-public class PublishServiceTests
+public partial class PublishServiceTests
 {
     private const int SpaceId = 3;
     private const int FeedId = 9;
@@ -51,7 +51,7 @@ public class PublishServiceTests
     {
         var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe()]);
 
-        return new PublishService(_feeds.Object, _packages.Object, registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object);
+        return new PublishService(_feeds.Object, _packages.Object, registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, Readers());
     }
 
     private void StoredPackage(PackageFacts facts, string packageId = "Acme.Web", string version = "1.2.3")

@@ -43,6 +43,7 @@ public partial class PlanService
             await DiffAsync(op, ct).ConfigureAwait(false);
             await PreviewRichAsync(op, ct).ConfigureAwait(false);
             await ReportProtectedEnvironmentsAsync(op, ct).ConfigureAwait(false);
+            await StampAsync(op, ct).ConfigureAwait(false);
         }
         catch (PlanOperationRejectedException rejected)
         {
@@ -249,6 +250,14 @@ public partial class PlanService
     }
 
     private IOperationPreviewer PreviewerOf(Type messageType) => previewers.SingleOrDefault(p => p.MessageType == messageType);
+
+    // Only an operation every check let through gets a token, so only its state is stamped.
+    private async Task StampAsync(OperationContext op, CancellationToken ct)
+    {
+        if (!op.Halted || op.Preview.Blockers.Count > 0) return;
+
+        op.Stamp = await StampOperationAsync(op.Bound.Message, ct).ConfigureAwait(false);
+    }
 
     // ── Protected environments ──────────────────────────────────────────────
 

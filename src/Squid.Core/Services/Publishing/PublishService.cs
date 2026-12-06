@@ -21,9 +21,15 @@ public interface IPublishService : IScopedDependency
     /// this version and starts the deployment. Publishing the same package again reuses the project; a version published twice (or promoted to another environment) reuses its release, which keeps the process it was made with.
     /// </summary>
     Task<PublishPackageResponseData> PublishAsync(PublishPackageCommand command, CancellationToken ct);
+
+    /// <summary>
+    /// What <see cref="PublishAsync"/> would do for the same command, found by the same checks without writing anything: the recipe, the project it uses or creates and
+    /// what happens to its process, the steps, the inputs, the release and the deployment. Throws what publishing would throw for the same reasons.
+    /// </summary>
+    Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -93,7 +99,12 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
 
     private async Task ApplyPlanAsync(CancellationToken ct)
     {
-        var application = new PlanApplication
+        _ctx.Applied = await applier.ApplyAsync(BuildApplication(), ct).ConfigureAwait(false);
+    }
+
+    private PlanApplication BuildApplication()
+    {
+        return new PlanApplication
         {
             SpaceId = _ctx.Package.SpaceId,
             FeedId = _ctx.FeedId,
@@ -107,8 +118,6 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
             Plan = _ctx.Plan,
             InputValues = _ctx.InputValues
         };
-
-        _ctx.Applied = await applier.ApplyAsync(application, ct).ConfigureAwait(false);
     }
 
     private async Task EnsureReleaseAsync(CancellationToken ct)
@@ -208,10 +217,16 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
         public DeploymentPlan Plan { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
         public AppliedPlan Applied { get; set; }
+        public PlanApplicationPreview Previewed { get; set; }
 
         // Release and deployment
         public int ReleaseId { get; set; }
         public int DeploymentId { get; set; }
         public int TaskId { get; set; }
+        public Persistence.Entities.Deployments.Release ExistingRelease { get; set; }
+        public DeploymentPreviewResult ReleasePreview { get; set; }
+        public string EnvironmentName { get; set; }
+        public List<Persistence.Entities.Deployments.Machine> Targets { get; set; }
+        public List<PublishPreviewStepDto> Steps { get; set; }
     }
 }

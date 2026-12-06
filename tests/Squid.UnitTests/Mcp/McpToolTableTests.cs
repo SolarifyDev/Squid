@@ -46,7 +46,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_recommend_recipes", "squid_plan_publish"]);
     }
 
     [Fact]
@@ -106,6 +106,7 @@ public class McpToolTableTests
     [InlineData(McpTools.PlanCreateProject, typeof(Squid.Message.Commands.Deployments.Project.CreateProjectCommand), Squid.Message.Enums.ChangeRisk.Low)]
     [InlineData(McpTools.PlanCreateRelease, typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand), Squid.Message.Enums.ChangeRisk.Medium)]
     [InlineData(McpTools.PlanDeploy, typeof(Squid.Message.Commands.Deployments.Deployment.CreateDeploymentCommand), Squid.Message.Enums.ChangeRisk.High)]
+    [InlineData(McpTools.PlanPublish, typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), Squid.Message.Enums.ChangeRisk.High)]
     public void ACuratedPlanTool_PreviewsItsCommand_AsAPlan(string name, Type command, Squid.Message.Enums.ChangeRisk risk)
     {
         var tool = _host.Catalog.Find(name);
@@ -128,6 +129,8 @@ public class McpToolTableTests
     [InlineData(McpTools.PlanDeploy, true, false, true, false)]
     [InlineData(McpTools.ApplyPlan, false, true, true, true)]
     [InlineData(McpTools.PreparePackageUpload, false, false, true, false)]
+    [InlineData(McpTools.RecommendRecipes, true, false, true, false)]
+    [InlineData(McpTools.PlanPublish, true, false, true, false)]
     public void EachToolGroup_HasItsAnnotations(string name, bool readOnly, bool destructive, bool idempotent, bool openWorld)
     {
         var annotations = _host.Catalog.Find(name).ProtocolTool.Annotations!;
@@ -168,8 +171,27 @@ public class McpToolTableTests
         (apply["required"]?.AsArray().Select(r => r!.GetValue<string>()) ?? []).ShouldNotContain("confirmationMethod");
     }
 
+    // The publish tools: the recommendation takes the version's route values; the plan takes the command's route values and body; both name the whole flow.
     [Fact]
-    public void ThereAre18Tools() => McpTools.All.Count.ShouldBe(18);
+    public void ThePublishTools_TakeThePackageVersion_AndExplainTheFlow()
+    {
+        var recommend = Schema(McpTools.RecommendRecipes);
+        var publish = Schema(McpTools.PlanPublish);
+
+        recommend["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldBe(["packageId", "version"], ignoreOrder: true);
+        publish["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldContain("packageId");
+        publish["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldContain("version");
+        publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("environmentId");
+        publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("targetRoles");
+        publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("inputs");
+        publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("spaceId");
+
+        foreach (var name in new[] { McpTools.RecommendRecipes, McpTools.PlanPublish })
+            _host.Catalog.Find(name).ProtocolTool.Description.ShouldContain("squid_prepare_package_upload and its curl, squid_recommend_recipes, squid_plan_publish");
+    }
+
+    [Fact]
+    public void ThereAre20Tools() => McpTools.All.Count.ShouldBe(20);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()

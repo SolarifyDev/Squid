@@ -26,6 +26,7 @@ public partial class PlanService
 
         // Applying only: the secret values put into the operation running now, scrubbed from whatever its failure says.
         public IReadOnlyCollection<string> SecretValues { get; set; } = [];
+        public Dictionary<int, string> OperationStamps { get; } = [];
 
         // Applying only
         public PlanTokenPayload Token { get; set; }
@@ -56,5 +57,8 @@ public partial class PlanService
 
         /// <summary>Environments the operation touches that its targets do not name (found by its previewer).</summary>
         public List<int> EnvironmentIds { get; } = [];
+
+        /// <summary>What the operation's own checks found, stamped (<see cref="Previewers.IOperationStateStamper"/>); null when it has none.</summary>
+        public string Stamp { get; set; }
     }
 }

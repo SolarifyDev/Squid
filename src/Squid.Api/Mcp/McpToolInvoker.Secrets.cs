@@ -67,7 +67,7 @@ public sealed partial class McpToolInvoker
         return new InputRequiredException(inputs, state);
     }
 
-    private static ElicitRequestParams SecretPage(PlanSecretNeededDto needed) => new() { Mode = "url", Url = needed.Url, ElicitationId = needed.SlotId, Message = $"Squid needs '{needed.Label}' for the plan your assistant prepared. Enter it on this Squid page, signed in as yourself; it is never shown to the assistant." };
+    private static ElicitRequestParams SecretPage(PlanSecretNeededDto needed) => new() { Mode = "url", Url = needed.Url, ElicitationId = needed.SlotId, Message = $"Squid needs '{PersonText.Value(needed.Label)}' for the plan your assistant prepared. Enter it on this Squid page, signed in as yourself; it is never shown to the assistant." };
 
     // An answer other than accept (decline, cancel) for any slot: the person is not sent again; the plain result tells the agent what is missing.
     private bool PersonDeclined() => _ctx.Request.RequestState != null && _ctx.Request.InputResponses?.Values.Any(r => r.Deserialize(InputResponse.ElicitResultJsonTypeInfo) is not { IsAccepted: true }) == true;
