@@ -160,11 +160,15 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
         {
             await using var client = await ConnectAsync(ApiKeyHeaders(_agentKey));
 
-            var kubernetes = Data(await CallAsync(client, McpTools.ListStepTypes, new { category = "Kubernetes", targetKind = "KubernetesAgent" })).AsArray();
+            var kubernetesPage = Data(await CallAsync(client, McpTools.ListStepTypes, new { category = "Kubernetes", targetKind = "KubernetesAgent" }));
+            var kubernetes = kubernetesPage["items"]!.AsArray();
+            var all = Data(await CallAsync(client, McpTools.ListStepTypes, new { }));
             var script = Data(await CallAsync(client, McpTools.DescribeStepType, new { type = "Squid.Script" }));
             var reserved = Error(await CallAsync(client, McpTools.DescribeStepType, new { type = "Squid.HttpRequest" }, expectError: true));
 
             kubernetes.Count.ShouldBe(8);
+            kubernetesPage["totalCount"]!.GetValue<int>().ShouldBe(8);
+            all["items"]!.AsArray().Count.ShouldBe(all["totalCount"]!.GetValue<int>(), "the tool's default take lists the whole catalog");
             kubernetes.ShouldAllBe(t => t!["category"]!.GetValue<string>() == "Kubernetes");
             kubernetes[0]!.AsObject().ContainsKey("properties").ShouldBeFalse("a list line has no properties");
             script["properties"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");

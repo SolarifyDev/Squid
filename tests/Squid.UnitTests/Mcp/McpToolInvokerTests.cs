@@ -240,6 +240,7 @@ public class McpToolInvokerTests
 
         list.Category.ShouldBe(ActionTypeCategory.Kubernetes);
         list.TargetKind.ShouldBe(ActionTargetKind.KubernetesAgent);
+        list.Take.ShouldBe(McpSetting.DefaultStepTypeLimit, "an agent sees the whole catalog without paging");
         ((GetActionTypeRequest)_host.Mediator.Sent[1]).Type.ShouldBe("Squid.Script");
 
         _host.Mediator.Answer = _ => RunScriptActionTypeDescriptor.Definition;
