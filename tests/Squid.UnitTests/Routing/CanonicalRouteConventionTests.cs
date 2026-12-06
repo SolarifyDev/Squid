@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.ActionConstraints;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Squid.Api.Routing;
@@ -93,15 +94,66 @@ public class CanonicalRouteConventionTests
     }
 
     [Theory]
+    [InlineData("GET", "api/gadgets/list", "GET", "api/v2/widgets")]
+    [InlineData("POST", "api/gadgets/create", "POST", "api/v2/widgets")]
+    public void LegacyRouteOfAnUnmigratedController_CanNameASuccessorInAnotherController(string method, string template, string successorMethod, string successorTemplate)
+    {
+        var routes = Build(true, typeof(GadgetsController), typeof(WidgetsController));
+
+        Metadata<LegacyRouteMetadata>(Single(routes, method, template)).ShouldBe(new LegacyRouteMetadata(successorMethod, successorTemplate, DeprecatedSince), "the date comes from the successor's controller, since this one is not migrated");
+        routes.Where(a => a.ControllerName == "Gadgets").ShouldAllBe(a => Metadata<CanonicalRouteMetadata>(a) == null, "a successor link alone migrates nothing: the controller gets no canonical route");
+        Metadata<LegacyRouteMetadata>(Single(routes, "POST", "api/gadgets/archive")).ShouldBeNull();
+    }
+
+    [Theory]
     [InlineData(typeof(CanonicalWithoutMarkerController), "is not marked [CanonicalRoutes]")]
+    [InlineData(typeof(SameControllerSuccessorWithoutMarkerController), "is not marked [CanonicalRoutes]")]
+    [InlineData(typeof(SuccessorInUnmarkedControllerController), "which is not a [CanonicalRoutes] controller")]
+    [InlineData(typeof(UnknownCrossControllerSuccessorController), "names no action that declares a [CanonicalRoute] (looked in Widgets)")]
     [InlineData(typeof(UnknownSuccessorController), "names no action that declares a [CanonicalRoute]")]
     [InlineData(typeof(UnboundRouteParameterController), "matches no action parameter")]
     [InlineData(typeof(BadDateController), "needs DeprecatedSince as yyyy-MM-dd")]
+    [InlineData(typeof(CreatedAtOnPutController), "belongs on a POST route, not PUT")]
+    [InlineData(typeof(CreatedAtUnknownController), "names no action of CreatedAtUnknown with a canonical GET route")]
+    [InlineData(typeof(CreatedAtUnresolvedController), "route parameter 'id' of api/v2/unresolved/{id:int} is neither a property of ThingWithoutId nor of exactly one object it wraps (up to 3 deep)")]
+    [InlineData(typeof(CreatedAtUntypedController), "needs a typed 200 response")]
+    [InlineData(typeof(NotFoundWhenNullOnDeleteController), "NotFoundWhenNull on NotFoundWhenNullOnDelete.Delete belongs on a GET route, not DELETE")]
     public void Misconfiguration_FailsAtStartup(Type controller, string expectedMessage)
     {
-        var exception = Should.Throw<InvalidOperationException>(() => Build(true, controller));
+        var exception = Should.Throw<InvalidOperationException>(() => Build(true, controller, typeof(WidgetsController), typeof(UntouchedController)));
 
         exception.Message.ShouldContain(expectedMessage);
+    }
+
+    [Theory]
+    [InlineData("POST", "api/v2/things", "api/v2/things/{id:int}")]   // a create names its resource's canonical GET
+    [InlineData("GET", "api/v2/things/{id:int}", null)]
+    [InlineData("POST", "api/things/create", null)]                   // the legacy route is not a canonical create
+    public void CreatedAt_IsResolvedToTheFullTemplateOfTheCanonicalGet(string method, string template, string expected)
+    {
+        var action = Single(Build(true, typeof(ThingsController)), method, template);
+
+        Metadata<CanonicalRouteMetadata>(action)?.CreatedAtTemplate.ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("POST", "api/v2/widgets", EmptyBodyBehavior.Allow)]            // canonical copy: inputs may all come from the route
+    [InlineData("PUT", "api/v2/widgets/{id:int}", EmptyBodyBehavior.Allow)]
+    [InlineData("POST", "api/widgets/create", EmptyBodyBehavior.Default)]      // legacy action keeps its binding exactly
+    [InlineData("POST", "api/widgets/update", EmptyBodyBehavior.Default)]
+    public void CanonicalCopy_AllowsAnEmptyBody_TheLegacyActionDoesNot(string method, string template, EmptyBodyBehavior expected)
+    {
+        var action = Single(Build(true, typeof(WidgetsController)), method, template);
+
+        action.Parameters.Single(p => p.BindingInfo?.BindingSource?.Id == "Body").BindingInfo!.EmptyBodyBehavior.ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("GET", "api/v2/things/{id:int}", true)]   // declared on the resource GET
+    [InlineData("POST", "api/v2/things", false)]
+    public void NotFoundWhenNull_IsCarriedOnlyByTheRouteThatDeclaresIt(string method, string template, bool expected)
+    {
+        Metadata<CanonicalRouteMetadata>(Single(Build(true, typeof(ThingsController)), method, template)).NotFoundWhenNull.ShouldBe(expected);
     }
 
     private static T Metadata<T>(ControllerActionDescriptor action) where T : class => action.EndpointMetadata.OfType<T>().SingleOrDefault();
@@ -192,6 +244,49 @@ public class CanonicalRouteConventionTests
     }
 
     [ApiController]
+    [Route("api/gadgets")]
+    public class GadgetsController : ControllerBase
+    {
+        [HttpGet("list")]
+        [SucceededBy(typeof(WidgetsController), nameof(WidgetsController.ListWidgetsAsync))]
+        public IActionResult GetGadgetsAsync() => Ok();
+
+        [HttpPost("create")]
+        [SucceededBy(typeof(WidgetsController), nameof(WidgetsController.CreateWidgetAsync))]
+        public IActionResult CreateGadgetAsync([FromBody] WidgetCommand command) => Ok();
+
+        [HttpPost("archive")]
+        public IActionResult ArchiveGadgetAsync([FromBody] WidgetCommand command) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/same-controller-successor-without-marker")]
+    public class SameControllerSuccessorWithoutMarkerController : ControllerBase
+    {
+        [HttpGet("list")]
+        [SucceededBy("ListAsync")]
+        public IActionResult GetAsync() => Ok();
+    }
+
+    [ApiController]
+    [Route("api/successor-in-unmarked-controller")]
+    public class SuccessorInUnmarkedControllerController : ControllerBase
+    {
+        [HttpGet("list")]
+        [SucceededBy(typeof(UntouchedController), nameof(UntouchedController.CreateAsync))]
+        public IActionResult GetAsync() => Ok();
+    }
+
+    [ApiController]
+    [Route("api/unknown-cross-controller-successor")]
+    public class UnknownCrossControllerSuccessorController : ControllerBase
+    {
+        [HttpGet("list")]
+        [SucceededBy(typeof(WidgetsController), nameof(WidgetsController.ArchiveWidgetAsync))]
+        public IActionResult GetAsync() => Ok();
+    }
+
+    [ApiController]
     [Route("api/untouched")]
     public class UntouchedController : ControllerBase
     {
@@ -226,6 +321,100 @@ public class CanonicalRouteConventionTests
         [HttpPost("delete")]
         [CanonicalRoute("DELETE", "{widgetKey}")]
         public IActionResult DeleteAsync([FromBody] WidgetCommand command) => Ok();
+    }
+
+    public class Thing
+    {
+        public int Id { get; set; }
+    }
+
+    public class ThingWithoutId
+    {
+        public string Name { get; set; }
+    }
+
+    public class ThingResponse : Squid.Message.Response.SquidResponse<Thing>
+    {
+    }
+
+    public class ThingWithoutIdResponse : Squid.Message.Response.SquidResponse<ThingWithoutId>
+    {
+    }
+
+    public class GetThingRequest
+    {
+        public int Id { get; set; }
+    }
+
+    [ApiController]
+    [Route("api/things")]
+    [CanonicalRoutes("2026-11-29")]
+    public class ThingsController : ControllerBase
+    {
+        [HttpPost("create")]
+        [CanonicalRoute("POST", "", CreatedAt = nameof(GetThingAsync))]
+        [ProducesResponseType(200, Type = typeof(ThingResponse))]
+        public IActionResult CreateThingAsync([FromBody] WidgetCommand command) => Ok();
+
+        [CanonicalRoute("GET", "{id:int}", NotFoundWhenNull = true)]
+        public IActionResult GetThingAsync([FromQuery] GetThingRequest request) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/not-found-when-null-on-delete")]
+    [CanonicalRoutes("2026-11-29")]
+    public class NotFoundWhenNullOnDeleteController : ControllerBase
+    {
+        [CanonicalRoute("DELETE", "{id:int}", NotFoundWhenNull = true)]
+        public IActionResult DeleteAsync([FromQuery] GetThingRequest request) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/created-at-on-put")]
+    [CanonicalRoutes("2026-11-29")]
+    public class CreatedAtOnPutController : ControllerBase
+    {
+        [CanonicalRoute("PUT", "{id:int}", CreatedAt = nameof(GetAsync))]
+        [ProducesResponseType(200, Type = typeof(ThingResponse))]
+        public IActionResult UpdateAsync([FromBody] WidgetCommand command) => Ok();
+
+        [CanonicalRoute("GET", "{id:int}")]
+        public IActionResult GetAsync([FromQuery] GetThingRequest request) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/created-at-unknown")]
+    [CanonicalRoutes("2026-11-29")]
+    public class CreatedAtUnknownController : ControllerBase
+    {
+        [CanonicalRoute("POST", "", CreatedAt = "NoSuchAction")]
+        [ProducesResponseType(200, Type = typeof(ThingResponse))]
+        public IActionResult CreateAsync([FromBody] WidgetCommand command) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/unresolved")]
+    [CanonicalRoutes("2026-11-29")]
+    public class CreatedAtUnresolvedController : ControllerBase
+    {
+        [CanonicalRoute("POST", "", CreatedAt = nameof(GetAsync))]
+        [ProducesResponseType(200, Type = typeof(ThingWithoutIdResponse))]
+        public IActionResult CreateAsync([FromBody] WidgetCommand command) => Ok();
+
+        [CanonicalRoute("GET", "{id:int}")]
+        public IActionResult GetAsync([FromQuery] GetThingRequest request) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/created-at-untyped")]
+    [CanonicalRoutes("2026-11-29")]
+    public class CreatedAtUntypedController : ControllerBase
+    {
+        [CanonicalRoute("POST", "", CreatedAt = nameof(GetAsync))]
+        public IActionResult CreateAsync([FromBody] WidgetCommand command) => Ok();
+
+        [CanonicalRoute("GET", "{id:int}")]
+        public IActionResult GetAsync([FromQuery] GetThingRequest request) => Ok();
     }
 
     [ApiController]

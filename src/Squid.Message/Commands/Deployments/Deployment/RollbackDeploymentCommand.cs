@@ -22,6 +22,8 @@ namespace Squid.Message.Commands.Deployments.Deployment;
 /// deployment.</para>
 /// </summary>
 [RequiresPermission(Permission.DeploymentCreate)]
+[MessageSummary("Roll an environment back by deploying an earlier release.")]
+[ChangeRisk(ChangeRisk.High)]
 public class RollbackDeploymentCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

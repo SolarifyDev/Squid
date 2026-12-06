@@ -5,10 +5,11 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedView)]
-[SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("Search the versions of a package in a feed.")]
 public class SearchFeedPackageVersionsRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [ResourceScope(ResourceKind.ExternalFeed)]
     public int FeedId { get; set; }
     public string PackageId { get; set; }
     public int Take { get; set; } = 30;

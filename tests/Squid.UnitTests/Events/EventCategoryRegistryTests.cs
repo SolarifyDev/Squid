@@ -30,6 +30,9 @@ public class EventCategoryRegistryTests
     [InlineData(EventCategory.DeploymentSucceeded, "Deployment succeeded")]
     [InlineData(EventCategory.DeploymentFailed, "Deployment failed")]
     [InlineData(EventCategory.DeploymentTimedOut, "Deployment timed out")]
+    [InlineData(EventCategory.EnvironmentProtectionChanged, "Environment protection changed")]
+    [InlineData(EventCategory.AgentPlanApplied, "Plan applied")]
+    [InlineData(EventCategory.SpaceAgentPolicyChanged, "AI agent policy changed")]
     public void Describe_ReturnsExpectedDisplayName(EventCategory category, string expectedDisplayName)
     {
         EventCategoryRegistry.Describe(category).DisplayName.ShouldBe(expectedDisplayName);
@@ -45,5 +48,8 @@ public class EventCategoryRegistryTests
         ((short)EventCategory.DeploymentFailed).ShouldBe((short)17);
         ((short)EventCategory.DeploymentCanceled).ShouldBe((short)18);
         ((short)EventCategory.DeploymentTimedOut).ShouldBe((short)19);
+        ((short)EventCategory.EnvironmentProtectionChanged).ShouldBe((short)24);
+        ((short)EventCategory.AgentPlanApplied).ShouldBe((short)25);
+        ((short)EventCategory.SpaceAgentPolicyChanged).ShouldBe((short)26);
     }
 }

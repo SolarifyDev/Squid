@@ -1,7 +1,9 @@
 using Squid.Message.Response;
+using Squid.Message.Attributes;
 
 namespace Squid.Message.Requests.Account;
 
+[MessageSummary("List the signed-in user's API keys.")]
 public class GetMyApiKeysRequest : IRequest
 {
 }

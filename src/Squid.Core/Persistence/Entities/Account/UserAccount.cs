@@ -18,6 +18,9 @@ public class UserAccount : IEntity<int>, IAuditable
 
     public bool MustChangePassword { get; set; }
 
+    /// <summary>A service account: login always refuses it, it has no usable password and acts only through API keys.</summary>
+    public bool IsService { get; set; }
+
     // IAuditable
     public DateTimeOffset CreatedDate { get; set; }
     public int CreatedBy { get; set; }

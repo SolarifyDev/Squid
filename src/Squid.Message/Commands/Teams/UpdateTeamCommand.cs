@@ -7,9 +7,11 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Teams;
 
 [RequiresPermission(Permission.TeamEdit)]
-[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
+[MessageSummary("Update a team.")]
+[ChangeRisk(ChangeRisk.High)]
 public class UpdateTeamCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Team)]
     public int Id { get; set; }
     public string Name { get; set; }
     public string Description { get; set; }

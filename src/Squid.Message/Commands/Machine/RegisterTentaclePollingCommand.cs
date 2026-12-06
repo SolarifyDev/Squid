@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
 [SpaceLevelResource("names its environments by name; the registration service checks them against the caller's scope as it resolves them, before anything is written")]
+[MessageSummary("Register a polling Tentacle target.")]
+[ChangeRisk(ChangeRisk.High)]
 public class RegisterTentaclePollingCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
 {
     public string MachineName { get; set; }
@@ -17,5 +19,6 @@ public class RegisterTentaclePollingCommand : ICommand, ISpaceScoped, IMachinePo
     public string Roles { get; set; }
     public string Environments { get; set; }
     public string AgentVersion { get; set; }
+    [ResourceScopeExempt("the registration service refuses a policy of another space than the machine's; with none named the machine gets its space's default policy")]
     public int? MachinePolicyId { get; set; }
 }

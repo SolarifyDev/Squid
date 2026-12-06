@@ -6,6 +6,7 @@ using Npgsql;
 using Serilog;
 using Microsoft.AspNetCore.Http;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
@@ -24,7 +25,11 @@ public partial class TestBase
     public void Dispose()
     {
         ClearDatabaseRecords();
+        ForgetResourceSpaces();
     }
+
+    // Truncation restarts ids, which production never does: the next test's rows reuse ids whose space the process-wide cache remembers.
+    private void ForgetResourceSpaces() => CurrentScope.Resolve<IResourceSpaceCache>().Clear();
 
     // Lets a test class that runs beside log-capturing fixtures keep its sink on the process-wide Log.Logger this base replaces.
     protected virtual void ConfigureLogger(LoggerConfiguration configuration)
@@ -35,7 +40,7 @@ public partial class TestBase
     {
         var configuration = new ConfigurationBuilder()
             .SetBasePath(Directory.GetCurrentDirectory())
-            .AddJsonFile("appsettings.json", false, true)
+            .AddJsonFile("appsettings.json", false, false)
             .Build();
 
         var loggerConfiguration = new LoggerConfiguration()
@@ -83,28 +88,19 @@ public partial class TestBase
 
         var configuration = new ConfigurationBuilder()
             .SetBasePath(Directory.GetCurrentDirectory())
-            .AddJsonFile("appsettings.json", false, true)
+            .AddJsonFile("appsettings.json", false, false)
             .Build();
 
         var isolatedConnectionString = GetIsolatedConnectionString(configuration);
 
-        TestDatabaseNames.SweepLeftoversOnce(isolatedConnectionString);
+        TestDatabaseLifetime.SweepLeftoversOnce(isolatedConnectionString);
+        TestDatabaseLifetime.Claim(isolatedConnectionString, _databaseName);
 
         new DbUpRunner(isolatedConnectionString).Run();
         ShouldRunDbUpDatabases[_databaseName] = true;
-
-        DropAtProcessExit(isolatedConnectionString);
     }
 
-    /// <summary>The database is unique to this test process, so nothing reuses it after the process ends; drop it then (best effort, the sweep catches what is left).</summary>
-    private void DropAtProcessExit(string connectionString)
-    {
-        var databaseName = _databaseName;
-
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => TestDatabaseNames.DropQuietly(connectionString, databaseName);
-    }
-
-    private void ClearDatabaseRecords()
+    protected void ClearDatabaseRecords()
     {
         using var scope = CurrentScope.BeginLifetimeScope();
         var context = scope.Resolve<SquidDbContext>();

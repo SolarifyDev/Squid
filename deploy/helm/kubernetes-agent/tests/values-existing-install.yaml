@@ -1,0 +1,29 @@
+# Values of an install made BEFORE the RBAC/image/securityContext hardening: only keys that existed then
+# (no tentacle.rbac, no tentacle.securityContext, no watchdog.securityContext), as an operator would have
+# kept them in their own values file. `helm upgrade` with this file must keep rendering and keep every
+# immutable field (selectors, roleRef) unchanged. See template-test.sh.
+tentacle:
+  image:
+    repository: squidcd/squid-tentacle
+    tag: "1.9.12"
+  serverUrl: "https://squid.example.com"
+  serverCommsUrl: "https://polling.example.com:10943"
+  bearerToken: "test-bearer-token"
+  roles: ["k8s", "prod"]
+  machineName: "prod-cluster"
+  environments: ["Production"]
+  subscriptionId: "0123456789abcdef"
+  serverCertificate: "TESTTHUMBPRINT"
+kubernetes:
+  namespace: "default"
+scriptPod:
+  # Operators who never touched the image keep the chart default; one who pinned their own tag keeps it.
+  image: bitnami/kubectl:latest
+  isolateWorkspace: false
+  rbac:
+    useNamespacedRoles: false
+    targetNamespaces: []
+workspace:
+  storageClassName: ""
+watchdog:
+  enabled: true

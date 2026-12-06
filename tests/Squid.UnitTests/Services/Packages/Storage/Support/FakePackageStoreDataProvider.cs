@@ -26,6 +26,8 @@ internal sealed class FakePackageStoreDataProvider : IPackageStoreDataProvider
 
     public Task<List<PackageStore>> GetAllAsync(CancellationToken ct) => Task.FromResult(_rows.Select(Clone).ToList());
 
+    public Task<Squid.Message.Response.PagedResult<PackageStore>> GetPageAsync(int skip, int take, CancellationToken ct) => Task.FromResult(new Squid.Message.Response.PagedResult<PackageStore> { Items = _rows.OrderBy(r => r.Name, StringComparer.Ordinal).ThenBy(r => r.Id).Skip(skip).Take(take).Select(Clone).ToList(), TotalCount = _rows.Count });
+
     public Task<PackageStore> GetByIdAsync(int id, CancellationToken ct)
     {
         Reads++;

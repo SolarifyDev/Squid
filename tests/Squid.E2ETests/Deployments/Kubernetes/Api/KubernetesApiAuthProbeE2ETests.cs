@@ -96,6 +96,46 @@ public class KubernetesApiAuthProbeE2ETests : KubernetesApiE2ETestBase
         }
     }
 
+    // A pod securityContext (runAsUser / fsGroup) mounts the token readable only by that user or group. The script must stop before kubectl and say who it runs as,
+    // what the file looks like and how to fix it, instead of the misleading "does not exist" a bare -f test gives. Root reads every file, so this skips as root.
+    [Theory]
+    [InlineData(false)]   // the token itself is mode 000
+    [InlineData(true)]    // its directory cannot be entered (the token then looks absent to -f)
+    public async Task PodServiceAccount_TokenTheScriptCannotRead_FailsNamingTheAccountTheFileAndTheFix(bool closeDirectory)
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess) return;
+
+        var saDir = Path.Combine(Path.GetTempPath(), $"squid-e2e-sa-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(saDir);
+
+        try
+        {
+            var token = Path.Combine(saDir, "token");
+            await File.WriteAllTextAsync(token, "token-the-script-cannot-read");
+
+            if (closeDirectory) File.SetUnixFileMode(saDir, UnixFileMode.UserWrite);
+            else File.SetUnixFileMode(token, UnixFileMode.None);
+
+            var endpoint = new EndpointContext { TargetName = "kind-e2e", EndpointJson = JsonSerializer.Serialize(new KubernetesApiEndpointDto { ClusterUrl = await GetClusterUrlAsync(), Namespace = "default", SkipTlsVerification = "True", UsePodServiceAccount = true }) };
+            var script = _builder.WrapWithContext(KubernetesApiHealthCheckStrategy.HealthCheckScript, new ScriptContext { Endpoint = endpoint, Syntax = ScriptSyntax.Bash });
+
+            var result = await ExecuteBashScriptAsync(script.Replace(ShellEscapeHelper.Base64Encode(KubernetesApiAuthentication.PodServiceAccountDirectory), ShellEscapeHelper.Base64Encode(saDir), StringComparison.Ordinal));
+
+            result.ExitCode.ShouldNotBe(0, customMessage: "a token the script cannot read must fail the connection");
+            result.StdErr.ShouldContain($"this script runs as {Environment.UserName} (uid ", customMessage: result.StdErr);
+            result.StdErr.ShouldContain($"cannot read {saDir}/token", customMessage: result.StdErr);
+            result.StdErr.ShouldContain("runAsUser or fsGroup", customMessage: result.StdErr);
+            result.StdErr.ShouldContain("ScriptEnvironment:RunAsRunnerUser=false", customMessage: result.StdErr);
+            result.StdErr.ShouldNotContain("does not exist", customMessage: result.StdErr);
+            result.StdOut.ShouldNotContain("Health check completed");
+        }
+        finally
+        {
+            File.SetUnixFileMode(saDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(saDir, recursive: true);
+        }
+    }
+
     // `kubectl auth whoami` needs kubectl and the API server at 1.28+ (CI pins kubectl 1.31); on older
     // pairs the probe stays green and silently omits the identity line, which is also asserted.
     private async Task AssertIdentityReportedWhenSupportedAsync(ScriptResult result)

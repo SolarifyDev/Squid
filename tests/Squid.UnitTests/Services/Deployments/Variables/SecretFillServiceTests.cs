@@ -255,7 +255,7 @@ public class SecretFillServiceTests
             var encryption = new Mock<IVariableEncryptionService>();
             encryption.Setup(e => e.EncryptAsync(It.IsAny<string>(), It.IsAny<int>())).Returns((string plain, int setId) => $"enc[{setId}]:{plain}");
 
-            var service = new VariableService(Mock.Of<IMapper>(), _provider.Object, Mock.Of<IVariableScopeDataProvider>(), Mock.Of<ILibraryVariableSetDataProvider>(), new VariableSecretCollaborators(new SensitiveVariableHandler(), encryption.Object));
+            var service = new VariableService(Mock.Of<IMapper>(), _provider.Object, Mock.Of<IVariableScopeDataProvider>(), Mock.Of<ILibraryVariableSetDataProvider>(), new VariableSecretCollaborators(new SensitiveVariableHandler(), encryption.Object), Mock.Of<IVariableScopeSpaceReferences>());
 
             return service.FillEmptySensitiveValueAsync(SetId, DbPassword, value, CancellationToken.None);
         }

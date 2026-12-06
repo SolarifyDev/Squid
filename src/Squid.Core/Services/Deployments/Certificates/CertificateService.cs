@@ -5,12 +5,14 @@ using System.Text.Json;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.Usage;
+using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.Deployments.Certificate;
 using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.Certificate;
 using Squid.Message.Models.Deployments.Certificate;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Deployments.Certificate;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Certificates;
 
@@ -25,12 +27,18 @@ public interface ICertificateService : IScopedDependency
     Task<CertificateDeletedEvent> DeleteCertificatesAsync(DeleteCertificatesCommand command, CancellationToken cancellationToken);
 
     Task<GetCertificatesResponse> GetCertificatesAsync(GetCertificatesRequest request, CancellationToken cancellationToken);
+
+    Task<ListCertificatesResponse> ListCertificatesAsync(ListCertificatesRequest request, CancellationToken cancellationToken);
+
+    Task<GetCertificateResponse> GetCertificateAsync(GetCertificateRequest request, CancellationToken cancellationToken);
 }
 
-public class CertificateService(IMapper mapper, ICertificateDataProvider certificateDataProvider, IDocumentChangeAnnotator annotator = null, IResourceUsageFinder usageFinder = null) : ICertificateService
+public class CertificateService(IMapper mapper, ICertificateDataProvider certificateDataProvider, ISpaceReferenceValidator spaceReferences, IDocumentChangeAnnotator annotator = null, IResourceUsageFinder usageFinder = null) : ICertificateService
 {
     public async Task<CertificateCreatedEvent> CreateCertificateAsync(CreateCertificateCommand command, CancellationToken cancellationToken)
     {
+        await spaceReferences.EnsureInSpaceAsync(command.SpaceId, ResourceKind.Environment, command.EnvironmentIds, [], cancellationToken).ConfigureAwait(false);
+
         var entity = string.IsNullOrEmpty(command.CertificateData)
             ? GenerateSelfSignedEntity(command)
             : ImportCertificateEntity(command);
@@ -104,12 +112,11 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
 
     public async Task<CertificateUpdatedEvent> UpdateCertificateAsync(UpdateCertificateCommand command, CancellationToken cancellationToken)
     {
-        var entity = await certificateDataProvider.GetCertificateByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
-
-        if (entity == null)
-            throw new Exception("Certificate not found");
+        var entity = await certificateDataProvider.GetCertificateByIdAsync(command.Id, cancellationToken).ConfigureAwait(false) ?? throw new CertificateNotFoundException(command.Id);
 
         var before = (entity.Name, entity.Notes, entity.EnvironmentIds);
+
+        await spaceReferences.EnsureInSpaceAsync(entity.SpaceId, ResourceKind.Environment, command.EnvironmentIds, StoredEnvironmentIds(entity), cancellationToken).ConfigureAwait(false);
 
         entity.Name = command.Name;
         entity.Notes = command.Notes;
@@ -125,6 +132,8 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
         };
     }
 
+    private List<int> StoredEnvironmentIds(Persistence.Entities.Deployments.Certificate entity) => mapper.Map<CertificateDto>(entity).EnvironmentIds;
+
     // An update edits only the descriptive fields; the certificate and its password change through Replace.
     private static List<DocumentFieldChange> DescribeChanges((string Name, string Notes, string EnvironmentIds) before, Persistence.Entities.Deployments.Certificate after) => new[]
     {
@@ -135,10 +144,7 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
 
     public async Task<CertificateReplacedEvent> ReplaceCertificateAsync(ReplaceCertificateCommand command, CancellationToken cancellationToken)
     {
-        var original = await certificateDataProvider.GetCertificateByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
-
-        if (original == null)
-            throw new Exception("Certificate not found");
+        var original = await certificateDataProvider.GetCertificateByIdAsync(command.Id, cancellationToken).ConfigureAwait(false) ?? throw new CertificateNotFoundException(command.Id);
 
         var certBytes = Convert.FromBase64String(command.CertificateData);
         var newEntity = ParseCertificate(certBytes, command.Password);
@@ -202,6 +208,23 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
                 Certificates = mapper.Map<List<CertificateDto>>(data)
             }
         };
+    }
+
+    public async Task<ListCertificatesResponse> ListCertificatesAsync(ListCertificatesRequest request, CancellationToken cancellationToken)
+    {
+        var page = await certificateDataProvider.GetCertificatePageAsync(request.SpaceId!.Value, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        return new ListCertificatesResponse { Data = new PagedResult<CertificateDto> { Items = mapper.Map<List<CertificateDto>>(page.Items), TotalCount = page.TotalCount } };
+    }
+
+    public async Task<GetCertificateResponse> GetCertificateAsync(GetCertificateRequest request, CancellationToken cancellationToken)
+    {
+        var certificate = await certificateDataProvider.GetCertificateByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
+
+        if (certificate == null || certificate.SpaceId != request.SpaceId)
+            throw new CertificateNotFoundException(request.Id);
+
+        return new GetCertificateResponse { Data = mapper.Map<CertificateDto>(certificate) };
     }
 
     private static Persistence.Entities.Deployments.Certificate ParseCertificate(byte[] data, string password)

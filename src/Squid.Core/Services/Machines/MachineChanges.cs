@@ -50,7 +50,7 @@ public static class MachineChanges
         return DocumentChangeDiff.Compare(Read(before, type), Read(after, type), nameof(Machine.Endpoint));
     }
 
-    private static Type EndpointType(CommunicationStyle style) => style switch
+    internal static Type EndpointType(CommunicationStyle style) => style switch
     {
         CommunicationStyle.KubernetesApi => typeof(KubernetesApiEndpointDto),
         CommunicationStyle.KubernetesAgent => typeof(KubernetesAgentEndpointDto),

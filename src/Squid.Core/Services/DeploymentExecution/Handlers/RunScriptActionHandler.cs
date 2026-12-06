@@ -36,8 +36,9 @@ public class RunScriptActionHandler : IActionHandler
 
     /// <summary>
     /// Produces a <see cref="RunScriptIntent"/> with <c>InjectRuntimeBundle = true</c> so the
-    /// runtime bundle (<c>set_squidvariable</c>, <c>new_squidartifact</c>,
-    /// <c>fail_step</c>) is always injected by the renderer.
+    /// runtime helpers (<c>set_squidvariable</c>, <c>new_squidartifact</c>, <c>fail_step</c>) are
+    /// injected by the SSH and Kubernetes renderers. Tentacle and server-local scripts run the
+    /// user's script as written (it comes first, so a shebang or a <c>param()</c> block keeps working).
     ///
     /// <para><b>P0-1 fix</b> — validates that <see cref="SpecialVariables.Action.ScriptBody"/>
     /// is non-blank. The pre-fix behaviour silently emitted an empty intent and let the shell

@@ -2,12 +2,16 @@ using Microsoft.AspNetCore.Identity;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account.ApiKeys;
+using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Account;
+using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
+using Squid.Message.Requests;
 using Squid.Message.Requests.Account;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Account;
 
@@ -16,12 +20,17 @@ public interface IAccountService : IScopedDependency
     Task<CreateUserResponseData> CreateUserAsync(CreateUserCommand command, CancellationToken cancellationToken = default);
     Task<LoginResponseData> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default);
     Task<List<UserAccountDto>> GetAllAsync(CancellationToken cancellationToken = default);
+    /// <summary>One page of the users <see cref="GetAllAsync"/> lists, in id order.</summary>
+    Task<PagedResult<UserAccountDto>> ListAsync(PagedRequest page, CancellationToken cancellationToken = default);
     Task<UserAccountDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default);
     Task<UserAccountDto?> GetByApiKeyAsync(string apiKey, CancellationToken cancellationToken = default);
     Task ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default);
     Task UpdateUserStatusAsync(int userId, bool isDisabled, int currentUserId, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, string description, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default);
+    /// <summary>Creates a key of <paramref name="kind"/>; the internal user's install-script keys are always bootstrap keys, whatever is asked for.</summary>
+    Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, ApiKeyKind kind, CancellationToken ct = default);
+    /// <summary>Revokes key <paramref name="apiKeyId"/> of <paramref name="currentUserId"/>. Another user's key and a bootstrap key are reported as not found, exactly like an id that does not exist.</summary>
     Task DeleteApiKeyAsync(int apiKeyId, int currentUserId, CancellationToken ct = default);
     Task<List<ApiKeyDto>> GetApiKeysAsync(int userId, CancellationToken ct = default);
 
@@ -59,6 +68,9 @@ public class AccountService : IAccountService
     private readonly IUserTokenService _userTokenService;
     private readonly ITeamDataProvider _teamDataProvider;
     private readonly ICacheManager _cacheManager;
+    /// <summary>What a service account stores as its password hash: no password verifies against it, and login refuses service accounts before trying.</summary>
+    private const string UnusablePasswordHash = "";
+
     private readonly PasswordHasher<UserAccount> _passwordHasher = new();
 
     public AccountService(IRepository repository, IUnitOfWork unitOfWork, IUserTokenService userTokenService, ITeamDataProvider teamDataProvider, ICacheManager cacheManager)
@@ -78,11 +90,7 @@ public class AccountService : IAccountService
         if (string.IsNullOrWhiteSpace(userName))
             throw new ArgumentException("UserName is required");
 
-        if (string.IsNullOrWhiteSpace(password))
-            throw new ArgumentException("Password is required");
-
-        if (password.Length < 6)
-            throw new ArgumentException("Password length must be at least 6 characters");
+        if (!command.IsService) EnsurePasswordAcceptable(password);
 
         var normalizedUserName = userName.ToUpperInvariant();
         var exists = await _repository.AnyAsync<UserAccount>(x => x.NormalizedUserName == normalizedUserName, cancellationToken).ConfigureAwait(false);
@@ -99,11 +107,12 @@ public class AccountService : IAccountService
             DisplayName = displayName,
             IsDisabled = false,
             IsSystem = false,
+            IsService = command.IsService,
             CreatedDate = DateTime.UtcNow,
             LastModifiedDate = DateTime.UtcNow
         };
 
-        user.PasswordHash = _passwordHasher.HashPassword(user, password);
+        user.PasswordHash = command.IsService ? UnusablePasswordHash : _passwordHasher.HashPassword(user, password);
 
         await _repository.InsertAsync(user, cancellationToken).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -128,7 +137,7 @@ public class AccountService : IAccountService
         var user = await _repository.FirstOrDefaultAsync<UserAccount>(
             x => x.NormalizedUserName == userName.ToUpperInvariant(), cancellationToken).ConfigureAwait(false);
 
-        if (user == null || user.IsDisabled)
+        if (user == null || user.IsDisabled || user.IsService)
             throw new UnauthorizedAccessException("Invalid username or password");
 
         var verifyResult = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
@@ -157,10 +166,23 @@ public class AccountService : IAccountService
 
     public async Task<List<UserAccountDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        var users = await _repository.Query<UserAccount>(x => !x.IsSystem).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var users = await ListableUsers().ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return users.Select(ToDto).ToList();
     }
+
+    public async Task<PagedResult<UserAccountDto>> ListAsync(PagedRequest page, CancellationToken cancellationToken = default)
+    {
+        var users = ListableUsers();
+
+        var totalCount = await users.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await users.OrderBy(u => u.Id).Skip(page.Skip).Take(page.Take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<UserAccountDto> { Items = items.Select(ToDto).ToList(), TotalCount = totalCount };
+    }
+
+    // The users every user list shows: everyone but the system accounts.
+    private IQueryable<UserAccount> ListableUsers() => _repository.Query<UserAccount>(x => !x.IsSystem);
 
     public async Task<UserAccountDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default)
     {
@@ -190,7 +212,7 @@ public class AccountService : IAccountService
         var user = await _repository.FirstOrDefaultAsync<UserAccount>(x => x.Id == userId, ct).ConfigureAwait(false);
 
         if (user == null)
-            throw new InvalidOperationException($"User {userId} not found");
+            throw new UserNotFoundException(userId);
 
         if (isSelf)
         {
@@ -216,7 +238,7 @@ public class AccountService : IAccountService
         var user = await _repository.FirstOrDefaultAsync<UserAccount>(x => x.Id == userId, ct).ConfigureAwait(false);
 
         if (user == null)
-            throw new InvalidOperationException($"User {userId} not found");
+            throw new UserNotFoundException(userId);
 
         if (user.IsSystem)
             throw new InvalidOperationException("Cannot disable a system user");
@@ -236,10 +258,15 @@ public class AccountService : IAccountService
         return CreateApiKeyAsync(userId, new CreateApiKeyCommand { Description = description }, ct);
     }
 
-    public async Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default)
+    public Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default)
+    {
+        return CreateApiKeyAsync(userId, command, ApiKeyKind.User, ct);
+    }
+
+    public async Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, ApiKeyKind kind, CancellationToken ct = default)
     {
         var rawKey = ApiKeyMaterial.Generate();
-        var entity = BuildApiKeyEntity(userId, command, rawKey);
+        var entity = BuildApiKeyEntity(userId, command, ApiKeyKinds.Resolve(userId, command.Description, kind), rawKey);
 
         await _repository.InsertAsync(entity, ct).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -254,7 +281,7 @@ public class AccountService : IAccountService
 
     public async Task DeleteApiKeyAsync(int apiKeyId, int currentUserId, CancellationToken ct = default)
     {
-        var apiKey = await _repository.FirstOrDefaultAsync<UserAccountApiKey>(x => x.Id == apiKeyId, ct).ConfigureAwait(false);
+        var apiKey = await _repository.FirstOrDefaultAsync<UserAccountApiKey>(x => x.Id == apiKeyId && x.UserAccountId == currentUserId && x.Kind != ApiKeyKind.Bootstrap, ct).ConfigureAwait(false);
 
         if (apiKey == null)
             throw new InvalidOperationException($"API Key {apiKeyId} not found");
@@ -273,17 +300,7 @@ public class AccountService : IAccountService
         var keys = await _repository.Query<UserAccountApiKey>(x => x.UserAccountId == userId && !x.IsDisabled)
             .ToListAsync(ct).ConfigureAwait(false);
 
-        return keys.Select(k => new ApiKeyDto
-        {
-            Id = k.Id,
-            MaskedKey = MaskStoredKey(k),
-            Description = k.Description,
-            CreatedDate = k.CreatedDate,
-            Hint = k.KeyHint,
-            ExpiresAt = k.ExpiresAt,
-            LastUsedAt = k.LastUsedAt,
-            IsExpired = ApiKeyExpiry.IsExpired(k.ExpiresAt, DateTimeOffset.UtcNow)
-        }).ToList();
+        return keys.Select(k => ApiKeyProjection.ToDto(k, DateTimeOffset.UtcNow)).ToList();
     }
 
     public async Task<ApiKeyWithSecret?> FindApiKeyByDescriptionAsync(int userId, string description, CancellationToken ct = default)
@@ -331,11 +348,10 @@ public class AccountService : IAccountService
             await _cacheManager.RemoveAsync(cacheKey, new RedisCachingSetting(), ct).ConfigureAwait(false);
     }
 
-    private static UserAccountApiKey BuildApiKeyEntity(int userId, CreateApiKeyCommand command, string rawKey)
+    private static UserAccountApiKey BuildApiKeyEntity(int userId, CreateApiKeyCommand command, ApiKeyKind kind, string rawKey)
     {
         var now = DateTimeOffset.UtcNow;
         var keyHash = ApiKeyMaterial.Hash(rawKey);
-        var kind = ApiKeyKinds.Resolve(userId, command.Description);
 
         return new UserAccountApiKey
         {
@@ -352,15 +368,13 @@ public class AccountService : IAccountService
         };
     }
 
-    private static string MaskStoredKey(UserAccountApiKey key)
+    private static void EnsurePasswordAcceptable(string password)
     {
-        return ApiKeyMaterial.IsHashedPlaceholder(key.ApiKey) ? $"{key.KeyHint}****" : MaskApiKey(key.ApiKey);
-    }
+        if (string.IsNullOrWhiteSpace(password))
+            throw new ArgumentException("Password is required");
 
-    private static string MaskApiKey(string apiKey)
-    {
-        if (string.IsNullOrEmpty(apiKey) || apiKey.Length <= 8) return "****";
-        return string.Concat(apiKey.AsSpan(0, 4), "****", apiKey.AsSpan(apiKey.Length - 4));
+        if (password.Length < 6)
+            throw new ArgumentException("Password length must be at least 6 characters");
     }
 
     private async Task AddToEveryoneTeamAsync(int userId, CancellationToken ct)
@@ -387,6 +401,7 @@ public class AccountService : IAccountService
             DisplayName = user.DisplayName,
             IsSystem = user.IsSystem,
             IsDisabled = user.IsDisabled,
+            IsService = user.IsService,
             CreatedDate = user.CreatedDate
         };
     }

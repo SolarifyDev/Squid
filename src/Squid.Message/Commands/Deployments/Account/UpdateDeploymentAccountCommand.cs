@@ -7,15 +7,17 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Account;
 
 [RequiresPermission(Permission.AccountEdit)]
-[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
+[MessageSummary("Update a deployment account and its credentials.")]
+[ChangeRisk(ChangeRisk.High)]
 public class UpdateDeploymentAccountCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.DeploymentAccount)]
     public int Id { get; set; }
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
     public string Name { get; set; }
     public AccountType AccountType { get; set; }
-    public JsonElement? Credentials { get; set; }
+    [SecretField] public JsonElement? Credentials { get; set; }
     [ResourceScopeExempt("the environments the account or certificate may be used in; it is managed at space level")]
     public List<int> EnvironmentIds { get; set; }
 

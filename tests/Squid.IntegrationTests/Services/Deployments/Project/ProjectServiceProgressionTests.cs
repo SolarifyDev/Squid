@@ -8,7 +8,7 @@ using Squid.Message.Requests.Deployments.Project;
 
 namespace Squid.IntegrationTests.Services.Deployments.Project;
 
-public class ProjectServiceProgressionTests : TestBase
+public class ProjectServiceProgressionTests : IntegrationTestBase<ProjectServiceProgressionTests>
 {
     public ProjectServiceProgressionTests()
         : base("ProjectServiceProgression", "squid_it_project_progression")

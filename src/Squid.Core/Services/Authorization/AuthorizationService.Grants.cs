@@ -20,6 +20,11 @@ public partial class AuthorizationService
     {
         var caller = await LoadCallerRolesAsync(userId, ct).ConfigureAwait(false);
 
+        return GrantsIn(caller, permissions, spaceId);
+    }
+
+    private static IReadOnlyList<PermissionGrants> GrantsIn(CallerRoles caller, IReadOnlyList<Permission> permissions, int? spaceId)
+    {
         if (caller.DenialReason != null) return permissions.Select(p => PermissionGrants.Denied(p, caller.DenialReason)).ToList();
 
         if (HasAdministerSystem(caller)) return permissions.Select(p => new PermissionGrants(p, [RoleScopeGrant.Unrestricted])).ToList();
@@ -48,10 +53,15 @@ public partial class AuthorizationService
 
         if (inSpace.Count == 0) return PermissionGrants.Denied(permission, "No roles match the requested space context");
 
-        var granting = inSpace.Where(r => Holds(caller, r.Role, permission.ToString())).Select(r => r.Scope).ToList();
+        var granting = inSpace.Where(r => Holds(caller, r.Role, permission.ToString())).ToList();
 
-        return granting.Count == 0 ? PermissionGrants.Denied(permission, NotGrantedReason(permission)) : new PermissionGrants(permission, granting);
+        if (granting.Count == 0) return PermissionGrants.Denied(permission, NotGrantedReason(permission));
+
+        return new PermissionGrants(permission, granting.Select(r => r.Scope).ToList()) { SpaceId = granting.Any(r => r.Role.SpaceId != null) ? spaceId : null };
     }
+
+    // Whether any role, in any space, grants the permission: a caller holding it nowhere is refused without looking at the resources.
+    private static bool HoldsAnywhere(CallerRoles caller, Permission permission) => caller.DenialReason == null && caller.Roles.Any(r => IsApplicable(r.Role, permission) && Holds(caller, r.Role, permission.ToString()));
 
     private static bool HasAdministerSystem(CallerRoles caller) => caller.Roles.Any(r => r.Role.SpaceId == null && Holds(caller, r.Role, nameof(Permission.AdministerSystem)));
 
@@ -59,11 +69,15 @@ public partial class AuthorizationService
 
     private static List<ScopedUserRoleWithScope> FilterBySpace(List<ScopedUserRoleWithScope> roles, Permission permission, int? spaceId)
     {
-        if (permission.CanApplyAtSystemLevel() && !permission.CanApplyAtSpaceLevel())
+        if (IsSystemOnly(permission))
             return roles.Where(r => r.Role.SpaceId == null).ToList();
 
         return roles.Where(r => r.Role.SpaceId == null || r.Role.SpaceId == spaceId).ToList();
     }
+
+    private static bool IsApplicable(ScopedUserRole role, Permission permission) => !IsSystemOnly(permission) || role.SpaceId == null;
+
+    private static bool IsSystemOnly(Permission permission) => permission.CanApplyAtSystemLevel() && !permission.CanApplyAtSpaceLevel();
 
     private async Task<Dictionary<int, List<string>>> BatchLoadPermissionsAsync(List<ScopedUserRoleWithScope> roles, CancellationToken ct)
     {

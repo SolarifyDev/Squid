@@ -20,7 +20,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Retention;
 /// (the lifecycle default) prunes nothing, so the feature is opt-in / non-breaking.
 /// Each test seeds its own isolated project graph.
 /// </summary>
-public class ReleaseRetentionTests : TestBase
+public class ReleaseRetentionTests : IntegrationTestBase<ReleaseRetentionTests>
 {
     public ReleaseRetentionTests() : base("ReleaseRetention", "squid_it_release_retention")
     {

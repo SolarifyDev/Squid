@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ProjectGroup;
 
 [RequiresPermission(Permission.ProjectEdit)]
+[MessageSummary("Update a project group.")]
+[ChangeRisk(ChangeRisk.Low)]
 public class UpdateProjectGroupCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.ProjectGroup)]

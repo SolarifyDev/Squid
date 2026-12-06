@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedView)]
 [SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("List the package feeds of the current space.")]
 public class GetExternalFeedsRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

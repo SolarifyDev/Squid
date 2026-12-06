@@ -1,3 +1,4 @@
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
 
 namespace Squid.Core.Persistence.Entities.Events;
@@ -60,6 +61,9 @@ public class Event : IEntity<long>
 
     /// <summary>The API key that authenticated the request, when one did. No foreign key: the audit row outlives the key.</summary>
     public int? ApiKeyId { get; set; }
+
+    /// <summary>Whether the request came from an AI agent. Null on events written before the column existed, or by a replica that does not know it.</summary>
+    public CallerOrigin? Origin { get; set; }
 
     public DateTimeOffset Occurred { get; set; }
 }

@@ -1,69 +1,60 @@
-using System.Security.Cryptography.X509Certificates;
-using Squid.Core.Settings.Halibut;
-using Squid.Core.Settings.Server;
-using Squid.Core.Settings.SelfCert;
 using Microsoft.AspNetCore.Authorization;
+using Squid.Api.Routing;
+using Squid.Message.Models.Server;
+using Squid.Message.Requests.Server;
 
 namespace Squid.Api.Controllers;
 
 [Authorize]
 [ApiController]
 [Route("api/server-configuration")]
+[CanonicalRoutes("2026-12-02", Resource = "server-settings")]
 public class ServerConfigurationController : ControllerBase
 {
-    private readonly ServerUrlSetting _serverUrlSetting;
-    private readonly HalibutSetting _halibutSetting;
-    private readonly SelfCertSetting _selfCertSetting;
+    private readonly IMediator _mediator;
 
-    public ServerConfigurationController(ServerUrlSetting serverUrlSetting, HalibutSetting halibutSetting, SelfCertSetting selfCertSetting)
+    public ServerConfigurationController(IMediator mediator)
     {
-        _serverUrlSetting = serverUrlSetting;
-        _halibutSetting = halibutSetting;
-        _selfCertSetting = selfCertSetting;
+        _mediator = mediator;
     }
 
+    // Answers the bare configuration object, not an envelope, exactly as it always has.
     [HttpGet]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    public IActionResult Get()
+    [SucceededBy(nameof(GetServerConfigurationAsync))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ServerConfigurationResponse))]
+    public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
-        var serverUrl = _serverUrlSetting.ExternalUrl;
-        var commsUrl = ResolveCommsUrl(serverUrl);
-        var thumbprint = ResolveThumbprint();
+        var response = await _mediator.RequestAsync<GetServerConfigurationRequest, GetServerConfigurationResponse>(new GetServerConfigurationRequest(), cancellationToken).ConfigureAwait(false);
 
-        return Ok(new ServerConfigurationResponse
-        {
-            ServerUrl = serverUrl,
-            CommsUrl = commsUrl,
-            ServerThumbprint = thumbprint,
-            PollingEnabled = _halibutSetting.Polling.Enabled,
-            PollingPort = _halibutSetting.Polling.Port
-        });
+        return Ok(ToLegacyResponse(response.Data));
     }
 
-    private string ResolveCommsUrl(string serverUrl)
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerConfigurationResponse))]
+    public async Task<IActionResult> GetServerConfigurationAsync(CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(_serverUrlSetting.CommsUrl))
-            return _serverUrlSetting.CommsUrl;
+        var response = await _mediator.RequestAsync<GetServerConfigurationRequest, GetServerConfigurationResponse>(new GetServerConfigurationRequest(), cancellationToken).ConfigureAwait(false);
 
-        if (string.IsNullOrWhiteSpace(serverUrl))
-            return string.Empty;
-
-        if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var uri))
-            return string.Empty;
-
-        return $"https://{uri.Host}:{_halibutSetting.Polling.Port}/";
+        return Ok(response);
     }
 
-    private string ResolveThumbprint()
+    [CanonicalRoute("GET", "certificate-rotation")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerCertificateRotationResponse))]
+    public async Task<IActionResult> GetServerCertificateRotationAsync(CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(_selfCertSetting.Base64))
-            return string.Empty;
+        var response = await _mediator.RequestAsync<GetServerCertificateRotationRequest, GetServerCertificateRotationResponse>(new GetServerCertificateRotationRequest(), cancellationToken).ConfigureAwait(false);
 
-        var certBytes = Convert.FromBase64String(_selfCertSetting.Base64);
-        var cert = X509CertificateLoader.LoadPkcs12(certBytes, _selfCertSetting.Password, X509KeyStorageFlags.MachineKeySet);
-
-        return cert.Thumbprint;
+        return Ok(response);
     }
+
+    private static ServerConfigurationResponse ToLegacyResponse(ServerConfigurationDto configuration) => new()
+    {
+        ServerUrl = configuration.ServerUrl,
+        CommsUrl = configuration.CommsUrl,
+        ServerThumbprint = configuration.ServerThumbprint,
+        PollingEnabled = configuration.PollingEnabled,
+        PollingPort = configuration.PollingPort
+    };
 }
 
 public class ServerConfigurationResponse

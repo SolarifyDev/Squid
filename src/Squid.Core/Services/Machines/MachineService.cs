@@ -7,19 +7,26 @@ using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.Machines.Validation;
+using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Enums;
 using Squid.Message.Events.Machine;
 using Squid.Message.Json;
 using Squid.Message.Models.Events;
 using Squid.Message.Models.Deployments.Machine;
+using Squid.Message.Requests;
 using Squid.Message.Requests.Machines;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Machines;
 
 public interface IMachineService : IScopedDependency
 {
     Task<GetMachinesResponse> GetMachinesAsync(GetMachinesRequest request, CancellationToken cancellationToken);
+
+    Task<ListMachinesResponse> ListMachinesAsync(ListMachinesRequest request, CancellationToken cancellationToken);
+
+    Task<GetMachineResponse> GetMachineAsync(GetMachineRequest request, CancellationToken cancellationToken);
 
     Task<UpdateMachineResponse> UpdateMachineAsync(UpdateMachineCommand command, CancellationToken cancellationToken);
 
@@ -36,17 +43,19 @@ public class MachineService : IMachineService
     private readonly IKubernetesApiTargetValidator _targetValidator;
     private readonly IDocumentChangeAnnotator _annotator;
     private readonly IResourceScopeFilter _scopeFilter;
+    private readonly ISpaceReferenceValidator _spaceReferences;
 
     // Protector optional: DI supplies the real one so an updated SSH proxy password is re-encrypted at
     // rest. Without one (tests), the value is stored as-is (pre-feature behaviour). The target validator and
     // change annotator are optional the same way: without them an edit is neither checked nor described.
-    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null)
+    public MachineService(IMapper mapper, IMachineDataProvider machineDataProvider, IPollingTrustDistributor trustDistributor, IMachineRuntimeCapabilitiesCache runtimeCache, ISpaceReferenceValidator spaceReferences, Security.IAtRestSecretProtector protector = null, IKubernetesApiTargetValidator targetValidator = null, IDocumentChangeAnnotator annotator = null, IResourceScopeFilter scopeFilter = null)
     {
         _scopeFilter = scopeFilter;
         _mapper = mapper;
         _machineDataProvider = machineDataProvider;
         _trustDistributor = trustDistributor;
         _runtimeCache = runtimeCache;
+        _spaceReferences = spaceReferences;
         _protector = protector;
         _targetValidator = targetValidator;
         _annotator = annotator;
@@ -69,6 +78,7 @@ public class MachineService : IMachineService
 
         var machines = _mapper.Map<List<MachineDto>>(data);
 
+        machines.ForEach(MaskEndpointSecrets);
         EnrichWithRuntimeCache(machines);
 
         return new GetMachinesResponse
@@ -99,6 +109,47 @@ public class MachineService : IMachineService
             ? await _machineDataProvider.GetMachinesInSpacePagingAsync(spaceId.Value, pageIndex, pageSize, ct).ConfigureAwait(false)
             : await _machineDataProvider.GetMachinesAllSpacesPagingAsync(pageIndex, pageSize, ct).ConfigureAwait(false);
     }
+
+    public async Task<ListMachinesResponse> ListMachinesAsync(ListMachinesRequest request, CancellationToken cancellationToken)
+    {
+        var page = await LoadVisibleMachinesPageAsync(request.SpaceId!.Value, request, cancellationToken).ConfigureAwait(false);
+
+        var machines = _mapper.Map<List<MachineDto>>(page.Items);
+
+        machines.ForEach(MaskEndpointSecrets);
+        EnrichWithRuntimeCache(machines);
+
+        return new ListMachinesResponse { Data = new PagedResult<MachineDto> { Items = machines, TotalCount = page.TotalCount } };
+    }
+
+    // Same visibility as the legacy list: a scoped caller's page is cut in memory from the space's machines its scope lets it see.
+    private async Task<PagedResult<Machine>> LoadVisibleMachinesPageAsync(int spaceId, PagedRequest page, CancellationToken ct)
+    {
+        if (_scopeFilter == null || !await _scopeFilter.RestrictsAsync<Machine>(ct).ConfigureAwait(false)) return await _machineDataProvider.GetMachinesInSpacePageAsync(spaceId, page.Skip, page.Take, ct).ConfigureAwait(false);
+
+        var all = await _machineDataProvider.GetMachinesInSpaceInListOrderAsync(spaceId, ct).ConfigureAwait(false);
+        var visible = await _scopeFilter.FilterAsync(all, ct).ConfigureAwait(false);
+
+        return new PagedResult<Machine> { Items = visible.Skip(page.Skip).Take(page.Take).ToList(), TotalCount = visible.Count };
+    }
+
+    public async Task<GetMachineResponse> GetMachineAsync(GetMachineRequest request, CancellationToken cancellationToken)
+    {
+        var machine = await _machineDataProvider.GetMachinesByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
+
+        if (machine == null || machine.SpaceId != request.SpaceId)
+            throw new MachineNotFoundException(request.Id);
+
+        var dto = _mapper.Map<MachineDto>(machine);
+
+        MaskEndpointSecrets(dto);
+        EnrichWithRuntimeCache(dto);
+
+        return new GetMachineResponse { Data = dto };
+    }
+
+    // A secret field of the endpoint (a token, a proxy password) is never echoed back: a stored one shows as the masked value, and an edit that sends the masked value (or leaves it out) keeps the stored one.
+    private static void MaskEndpointSecrets(MachineDto machine) => machine.Endpoint = Security.EndpointSecretFields.Mask(machine.Endpoint, MachineChanges.EndpointType(CommunicationStyleParser.Parse(machine.Endpoint)));
 
     private static List<Machine> PageInMemory(List<Machine> machines, int? pageIndex, int? pageSize) => pageIndex.HasValue && pageSize.HasValue ? machines.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value).ToList() : machines;
 
@@ -142,6 +193,7 @@ public class MachineService : IMachineService
         // entirely on rename-only / role-only updates.
         var hasStyleFieldToApply = EnsureCommandFieldsBelongToMachineStyle(machine.Id, style, command);
         var before = MachineChanges.Capture(machine);
+        var storedReferences = MachineReferences.Of(machine);
 
         ApplyCommonFields(machine, command);
 
@@ -150,6 +202,7 @@ public class MachineService : IMachineService
         var changes = MachineChanges.Describe(before, machine, style);
 
         await ValidateKubernetesApiEndpointAsync(machine, style, changes, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesInSpaceAsync(machine, storedReferences, cancellationToken).ConfigureAwait(false);
 
         _annotator?.Annotate(machine, changes);
 
@@ -161,6 +214,7 @@ public class MachineService : IMachineService
         Log.Information("Updated machine {MachineName} (Id={MachineId})", machine.Name, machine.Id);
 
         var dto = _mapper.Map<MachineDto>(machine);
+        MaskEndpointSecrets(dto);
         EnrichWithRuntimeCache(dto);
 
         return new UpdateMachineResponse { Data = dto };
@@ -185,6 +239,13 @@ public class MachineService : IMachineService
         var endpoint = Deserialise<KubernetesApiEndpointDto>(machine.Endpoint);
 
         await _targetValidator.ValidateAsync(endpoint, machine.SpaceId, DeserialiseEnvironmentIds(machine.EnvironmentIds), ct).ConfigureAwait(false);
+    }
+
+    // Every environment, account and certificate the edit adds must be of the machine's stored space; what it already stores keeps saving.
+    private async Task EnsureReferencesInSpaceAsync(Persistence.Entities.Deployments.Machine machine, IReadOnlyDictionary<ResourceKind, List<int>> stored, CancellationToken ct)
+    {
+        foreach (var (kind, ids) in MachineReferences.Of(machine))
+            await _spaceReferences.EnsureInSpaceAsync(machine.SpaceId, kind, ids, stored[kind], ct).ConfigureAwait(false);
     }
 
     private static List<int> DeserialiseEnvironmentIds(string json) => string.IsNullOrWhiteSpace(json) ? new() : JsonSerializer.Deserialize<List<int>>(json) ?? new();
@@ -292,7 +353,7 @@ public class MachineService : IMachineService
     {
         machine.Endpoint = style switch
         {
-            CommunicationStyle.KubernetesApi => MergeKubernetesApi(machine.Endpoint, c),
+            CommunicationStyle.KubernetesApi => MergeKubernetesApi(machine.Endpoint, c, _protector),
             CommunicationStyle.KubernetesAgent => MergeKubernetesAgent(machine.Endpoint, c),
             CommunicationStyle.OpenClaw => MergeOpenClaw(machine.Endpoint, c),
             CommunicationStyle.Ssh => MergeSsh(machine.Endpoint, c),
@@ -302,7 +363,7 @@ public class MachineService : IMachineService
         };
     }
 
-    internal static string MergeKubernetesApi(string json, UpdateMachineCommand c)
+    internal static string MergeKubernetesApi(string json, UpdateMachineCommand c, Security.IAtRestSecretProtector protector = null)
     {
         var e = Deserialise<KubernetesApiEndpointDto>(json);
         e.ClusterUrl = c.ClusterUrl ?? e.ClusterUrl;
@@ -313,6 +374,16 @@ public class MachineService : IMachineService
         e.Proxy = MergeKubernetesApiProxy(e.Proxy, c.Proxy);
         e.UsePodServiceAccount = c.UsePodServiceAccount ?? e.UsePodServiceAccount;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
+
+        var stored = Deserialise<KubernetesApiEndpointDto>(json);
+
+        Security.EndpointSecretFields.RestoreMasked(e, stored);
+        Security.EndpointSecretFields.EnsureKeptSecretsStayAtTheirOrigin(e, stored);
+
+        // Idempotent: a plaintext from the command (or a legacy plaintext row) is encrypted, a stored envelope passes through.
+        // A connection test applies a draft without a protector and never persists it.
+        if (protector != null) Security.EndpointSecretFields.Protect(e, protector);
+
         return JsonSerializer.Serialize(e);
     }
 
@@ -345,13 +416,23 @@ public class MachineService : IMachineService
         return JsonSerializer.Serialize(e);
     }
 
-    private static string MergeOpenClaw(string json, UpdateMachineCommand c)
+    private string MergeOpenClaw(string json, UpdateMachineCommand c)
     {
         var e = Deserialise<OpenClawEndpointDto>(json);
         e.BaseUrl = c.BaseUrl ?? e.BaseUrl;
         e.InlineGatewayToken = c.InlineGatewayToken ?? e.InlineGatewayToken;
         e.InlineHooksToken = c.InlineHooksToken ?? e.InlineHooksToken;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
+
+        var stored = Deserialise<OpenClawEndpointDto>(json);
+
+        Security.EndpointSecretFields.RestoreMasked(e, stored);
+        Security.EndpointSecretFields.EnsureKeptSecretsStayAtTheirOrigin(e, stored);
+
+        // Encrypt the merged tokens at rest. Idempotent: a plaintext from the command (or a legacy plaintext row) is
+        // encrypted; an unchanged value carried from the stored (already-encrypted) endpoint passes through untouched.
+        if (_protector != null) Security.EndpointSecretFields.Protect(e, _protector);
+
         return JsonSerializer.Serialize(e);
     }
 
@@ -361,6 +442,7 @@ public class MachineService : IMachineService
         e.Host = c.Host ?? e.Host;
         e.Port = c.Port ?? e.Port;
         e.Fingerprint = c.Fingerprint ?? e.Fingerprint;
+        if (c.Fingerprint != null) e.LearnedFingerprint = null;   // the operator touched the fingerprint: what was learned is forgotten and re-learned
         e.RemoteWorkingDirectory = c.RemoteWorkingDirectory ?? e.RemoteWorkingDirectory;
         e.ProxyType = c.ProxyType ?? e.ProxyType;
         e.ProxyHost = c.ProxyHost ?? e.ProxyHost;
@@ -369,10 +451,15 @@ public class MachineService : IMachineService
         e.ProxyPassword = c.ProxyPassword ?? e.ProxyPassword;
         e.ResourceReferences = c.ResourceReferences ?? e.ResourceReferences;
 
+        var stored = Deserialise<SshEndpointDto>(json);
+
+        Security.EndpointSecretFields.RestoreMasked(e, stored);
+        Security.EndpointSecretFields.EnsureKeptSecretsStayAtTheirOrigin(e, stored);
+
         // Encrypt the merged proxy password at rest. Protect is idempotent: a plaintext from the command
         // is encrypted; an unchanged value carried from the existing (already-encrypted) endpoint passes
         // through untouched. Without a protector (tests), the value is stored as-is.
-        if (_protector != null) e.ProxyPassword = _protector.Protect(e.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope);
+        if (_protector != null) Security.EndpointSecretFields.Protect(e, _protector);
 
         return JsonSerializer.Serialize(e);
     }

@@ -204,6 +204,9 @@ public partial class DeploymentService : IDeploymentService
         };
     }
 
+    // The checks CreateDeploymentAsync makes before it writes anything, on the very payload it would store; nothing is created.
+    public Task<DeploymentPreviewResult> PreviewCreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default) => PreviewInternalAsync(BuildDeploymentRequestPayload(command), DeploymentValidationStage.Create, cancellationToken);
+
     private static HashSet<int> NormalizeMachineIds(IEnumerable<string> machineIds)
     {
         if (machineIds == null)

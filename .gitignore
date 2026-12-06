@@ -277,3 +277,6 @@ __pycache__/
 
 # macos
 .DS_Store
+
+# Action type catalog snapshot mismatches (written by ActionTypeCatalogSnapshotTests)
+*.received.json

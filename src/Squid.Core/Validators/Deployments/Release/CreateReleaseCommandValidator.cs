@@ -7,9 +7,11 @@ public class CreateReleaseCommandValidator : FluentMessageValidator<CreateReleas
 {
     public CreateReleaseCommandValidator()
     {
-        RuleFor(c => c.Version).NotEmpty().MaximumLength(349);
+        // An empty version is worked out from the channel's latest release, and channel 0 is the project's default channel (ReleaseDraftResolver).
+        RuleFor(c => c.Version).MaximumLength(349);
+        RuleFor(c => c.Version).NotEmpty().When(c => c.IsHistoricalImport);
         RuleFor(c => c.ProjectId).GreaterThan(0);
-        RuleFor(c => c.ChannelId).GreaterThan(0);
+        RuleFor(c => c.ChannelId).GreaterThanOrEqualTo(0);
 
         RuleForEach(c => c.SelectedPackages).ChildRules(pkg =>
         {

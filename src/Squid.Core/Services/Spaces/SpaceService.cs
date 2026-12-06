@@ -3,10 +3,14 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.BuiltIn;
+using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Spaces;
 using Squid.Message.Models.Spaces;
+using Squid.Message.Requests;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Spaces;
 
@@ -17,10 +21,11 @@ public interface ISpaceService : IScopedDependency
     Task DeleteAsync(int id, CancellationToken ct = default);
     Task<SpaceDto> GetByIdAsync(int id, CancellationToken ct = default);
     Task<List<SpaceDto>> GetAllAsync(CancellationToken ct = default);
+    Task<PagedResult<SpaceDto>> ListAsync(PagedRequest page, CancellationToken ct = default);
     Task<SpaceManagersDto> GetManagersAsync(int spaceId, CancellationToken ct = default);
 }
 
-public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, IRepository repository, ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IBuiltInFeedProvisioner builtInFeeds) : ISpaceService
+public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, IRepository repository, ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IBuiltInFeedProvisioner builtInFeeds, IDefaultMachinePolicyProvisioner defaultMachinePolicies) : ISpaceService
 {
     private const string SpaceOwnerRoleName = "Space Owner";
 
@@ -32,6 +37,7 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
         await AssignOwnerTeamsAsync(space.Id, command.OwnerTeamIds, ct).ConfigureAwait(false);
         await SyncOwnerUsersAsync(space, command.OwnerUserIds, ct).ConfigureAwait(false);
         await builtInFeeds.EnsureAsync(space.Id, ct).ConfigureAwait(false);
+        await defaultMachinePolicies.EnsureAsync(space.Id, ct).ConfigureAwait(false);
 
         return mapper.Map<SpaceDto>(space);
     }
@@ -41,7 +47,7 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
         var space = await spaceDataProvider.GetByIdAsync(command.Id, ct).ConfigureAwait(false);
 
         if (space == null)
-            throw new InvalidOperationException($"Space {command.Id} not found");
+            throw new SpaceNotFoundException(command.Id);
 
         mapper.Map(command, space);
 
@@ -57,10 +63,10 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
         var space = await spaceDataProvider.GetByIdAsync(id, ct).ConfigureAwait(false);
 
         if (space == null)
-            throw new InvalidOperationException($"Space {id} not found");
+            throw new SpaceNotFoundException(id);
 
         if (space.IsDefault)
-            throw new InvalidOperationException("Cannot delete the default space");
+            throw new DefaultSpaceDeletionException();
 
         await CleanupSpaceManagersAsync(space, ct).ConfigureAwait(false);
         await spaceDataProvider.DeleteAsync(space, ct: ct).ConfigureAwait(false);
@@ -71,7 +77,7 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
         var space = await spaceDataProvider.GetByIdAsync(id, ct).ConfigureAwait(false);
 
         if (space == null)
-            throw new InvalidOperationException($"Space {id} not found");
+            throw new SpaceNotFoundException(id);
 
         return mapper.Map<SpaceDto>(space);
     }
@@ -83,12 +89,19 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
         return mapper.Map<List<SpaceDto>>(spaces);
     }
 
+    public async Task<PagedResult<SpaceDto>> ListAsync(PagedRequest page, CancellationToken ct = default)
+    {
+        var spaces = await spaceDataProvider.GetPageAsync(page.Skip, page.Take, ct).ConfigureAwait(false);
+
+        return new PagedResult<SpaceDto> { Items = mapper.Map<List<SpaceDto>>(spaces.Items), TotalCount = spaces.TotalCount };
+    }
+
     public async Task<SpaceManagersDto> GetManagersAsync(int spaceId, CancellationToken ct = default)
     {
         var space = await spaceDataProvider.GetByIdAsync(spaceId, ct).ConfigureAwait(false);
 
         if (space == null)
-            throw new InvalidOperationException($"Space {spaceId} not found");
+            throw new SpaceNotFoundException(spaceId);
 
         var spaceOwnerRoleId = await ResolveSpaceOwnerRoleIdAsync(ct).ConfigureAwait(false);
 

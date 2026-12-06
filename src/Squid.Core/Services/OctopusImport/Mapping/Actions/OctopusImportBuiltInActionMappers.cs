@@ -1,5 +1,5 @@
 using Squid.Core.Services.OctopusImport.Secrets;
-using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Tentacle.Handlers;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Octopus;
@@ -15,13 +15,7 @@ public sealed class OctopusImportIisActionMapper : IOctopusImportActionMapper
     private static readonly IReadOnlySet<string> AllowedProperties =
         IISDeployScriptBuilder.RecognisedProperties.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly IReadOnlySet<string> SensitiveProperties = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        IISDeployProperties.ApplicationPoolPassword,
-        IISDeployProperties.WebApplicationApplicationPoolPassword,
-        IISDeployProperties.CertificatePfxBase64,
-        IISDeployProperties.CertificatePfxPassword
-    };
+    private static readonly IReadOnlySet<string> SensitiveProperties = IISDeployActionTypeDescriptor.Definition.SecretKeys();
 
     public string OctopusActionType => "Octopus.IIS";
 
@@ -52,10 +46,7 @@ public sealed class OctopusImportWindowsServiceActionMapper : IOctopusImportActi
     private static readonly IReadOnlySet<string> AllowedProperties =
         WindowsServiceDeployScriptBuilder.RecognisedProperties.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly IReadOnlySet<string> SensitiveProperties = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        WindowsServiceDeployProperties.CustomAccountPassword
-    };
+    private static readonly IReadOnlySet<string> SensitiveProperties = WindowsServiceDeployActionTypeDescriptor.Definition.SecretKeys();
 
     public string OctopusActionType => "Octopus.WindowsService";
 

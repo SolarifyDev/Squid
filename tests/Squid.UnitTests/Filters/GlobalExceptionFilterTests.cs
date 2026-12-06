@@ -48,6 +48,42 @@ public class GlobalExceptionFilterTests
         response.FieldErrors.ShouldBe(new[] { new SquidFieldError("ProviderConfig.ClusterName", "Enter the EKS cluster name."), new SquidFieldError("ClusterUrl", "Enter the URL.") });
     }
 
+    // A client that closed the request (a long poll it stopped waiting for) is not a server failure: no error envelope, a 499 nobody reads.
+    [Fact]
+    public void OnException_CancelledBecauseTheClientClosedTheRequest_IsHandledQuietly()
+    {
+        using var aborted = new CancellationTokenSource();
+        aborted.Cancel();
+
+        var context = Execute(new OperationCanceledException(aborted.Token), aborted.Token);
+
+        context.ExceptionHandled.ShouldBeTrue();
+        context.Result.ShouldBeOfType<EmptyResult>();
+        context.HttpContext.Response.StatusCode.ShouldBe(GlobalExceptionFilter.ClientClosedRequestStatus);
+    }
+
+    [Fact]
+    public void OnException_ClosedByTheClient_AfterTheResponseStarted_LeavesTheStatusAlone()
+    {
+        using var aborted = new CancellationTokenSource();
+        aborted.Cancel();
+
+        var context = Execute(new OperationCanceledException(aborted.Token), aborted.Token, responseStarted: true);
+
+        context.ExceptionHandled.ShouldBeTrue();
+        context.HttpContext.Response.StatusCode.ShouldBe(200);
+    }
+
+    // A cancellation the client did not cause (a timeout inside the server) keeps the error path.
+    [Fact]
+    public void OnException_CancelledWhileTheClientIsStillThere_KeepsTheErrorEnvelope()
+    {
+        var context = Execute(new OperationCanceledException());
+
+        context.Result.ShouldBeOfType<OkObjectResult>();
+        context.HttpContext.Response.StatusCode.ShouldNotBe(GlobalExceptionFilter.ClientClosedRequestStatus);
+    }
+
     [Fact]
     public void OnException_OtherFailure_HasNoFieldErrors()
     {
@@ -171,9 +207,11 @@ public class GlobalExceptionFilterTests
 
     private static SquidResponse Response(ExceptionContext context) => context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
 
-    private static ExceptionContext Execute(Exception exception)
+    private static ExceptionContext Execute(Exception exception, CancellationToken requestAborted = default, bool responseStarted = false)
     {
-        var httpContext = new DefaultHttpContext();
+        var httpContext = new DefaultHttpContext { RequestAborted = requestAborted };
+
+        if (responseStarted) httpContext.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpResponseFeature>(new StartedResponse());
         httpContext.Request.Method = HttpMethods.Get;
         httpContext.Request.Path = "/api/octopus-import/session";
         var actionContext = new ActionContext(
@@ -203,6 +241,95 @@ public class GlobalExceptionFilterTests
         response.Msg.ShouldBe(expectedMessage);
     }
 
+    public static TheoryData<Exception, HttpStatusCode, string, string> IdempotencyFailures => new()
+    {
+        { new Squid.Core.Services.Idempotency.Exceptions.IdempotencyKeyInvalidException(), HttpStatusCode.BadRequest, "IdempotencyKeyInvalid", null },
+        { new Squid.Core.Services.Idempotency.Exceptions.IdempotencyKeyReusedException("CreateEnvironmentCommand"), HttpStatusCode.UnprocessableEntity, "IdempotencyKeyReused", null },
+        { new Squid.Core.Services.Idempotency.Exceptions.IdempotentRequestInFlightException("CreateEnvironmentCommand"), HttpStatusCode.Conflict, "IdempotentRequestInFlight", "1" },
+    };
+
+    [Theory]
+    [MemberData(nameof(IdempotencyFailures))]
+    public void IdempotencyFailures_MapToTheirStatus_ErrorKind_AndRetryAfter(Exception exception, HttpStatusCode code, string errorKind, string retryAfter)
+    {
+        var context = Execute(exception);
+
+        AssertEnvelope(context, code, exception.Message);
+        Response(context).ErrorKind.ShouldBe(errorKind);
+        (string.IsNullOrEmpty(context.HttpContext.Response.Headers.RetryAfter) ? null : context.HttpContext.Response.Headers.RetryAfter.ToString()).ShouldBe(retryAfter);
+    }
+
+    public static TheoryData<Exception, string> AgentGateRefusals => new()
+    {
+        { new Squid.Core.Services.AiAgents.Exceptions.HumanOnlyOperationException("SubmitInterruptionCommand"), "HumanOnlyOperation" },
+        { new Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException("SubmitInterruptionCommand"), "InteractiveSessionRequired" },
+        { new Squid.Core.Services.AiAgents.Exceptions.AiAgentAccessDisabledException(1), "AiAgentAccessDisabled" },
+        { new Squid.Core.Services.AiAgents.Exceptions.AiAgentWritesDisabledException(1, "SubmitInterruptionCommand"), "AiAgentWritesDisabled" },
+        { new Squid.Core.Services.AiAgents.Exceptions.NotAvailableToAiAgentsException("SubmitInterruptionCommand"), "NotAvailableToAiAgents" },
+    };
+
+    public static TheoryData<Exception, string> AgentPreconditions => new()
+    {
+        { new Squid.Core.Services.AiAgents.Exceptions.PlanRequiredException("CreateDeploymentCommand", Squid.Message.Enums.ChangeRisk.High), "PlanRequired" },
+        { new Squid.Core.Services.AiAgents.Exceptions.IdempotencyKeyRequiredException("CreateDeploymentCommand"), "IdempotencyKeyRequired" },
+    };
+
+    [Theory]
+    [MemberData(nameof(AgentPreconditions))]
+    public void AgentPreconditions_Map428_WithTheirErrorKind_AndTellWhatToDo(Exception exception, string errorKind)
+    {
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.PreconditionRequired, exception.Message);
+        Response(context).ErrorKind.ShouldBe(errorKind);
+        Response(context).Msg.ShouldNotContain("CreateDeploymentCommand");
+        Response(context).Msg.ShouldContain(errorKind == "PlanRequired" ? "api/v2/plans" : "Idempotency-Key");
+    }
+
+    [Theory]
+    [MemberData(nameof(AgentGateRefusals))]
+    public void AgentGateRefusals_Map403_WithTheirErrorKind_AndNoPermissionHints(Exception exception, string errorKind)
+    {
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.Forbidden, exception.Message);
+        Response(context).ErrorKind.ShouldBe(errorKind);
+        Response(context).MissingPermission.ShouldBeNull("no permission would let an AI agent do this");
+        Response(context).Msg.ShouldNotContain("SubmitInterruptionCommand");
+    }
+
+    public static TheoryData<Exception, HttpStatusCode, string> PlanRefusals => new()
+    {
+        { new Squid.Core.Services.Plans.Exceptions.PlanTokenInvalidException(), HttpStatusCode.BadRequest, "PlanTokenInvalid" },
+        { new Squid.Core.Services.Plans.Exceptions.PlanExpiredException(DateTimeOffset.UnixEpoch), HttpStatusCode.Conflict, "PlanExpired" },
+        { new Squid.Core.Services.Plans.Exceptions.PlanRequestMismatchException(), HttpStatusCode.UnprocessableEntity, "PlanRequestMismatch" },
+        { new Squid.Core.Services.Plans.Exceptions.PlanDriftedException(), HttpStatusCode.Conflict, "PlanDrifted" },
+        { new Squid.Core.Services.Plans.Exceptions.PlanApplyInProgressException("abc"), HttpStatusCode.Conflict, "PlanApplyInProgress" },
+    };
+
+    [Theory]
+    [MemberData(nameof(PlanRefusals))]
+    public void PlanRefusals_MapToTheirStatus_AndStableErrorKind(Exception exception, HttpStatusCode code, string errorKind)
+    {
+        var context = Execute(exception);
+
+        AssertEnvelope(context, code, exception.Message);
+        Response(context).ErrorKind.ShouldBe(errorKind);
+    }
+
+    [Fact]
+    public void ConfirmationRequired_Is409_AndCarriesThePlanSummaryAsData()
+    {
+        var confirmation = new Squid.Message.Models.Plans.PlanConfirmationDto { PlanId = "plan-1", Risk = Squid.Message.Enums.ChangeRisk.High, Operations = [new() { Ref = "drop", OperationId = "Environment_DeleteEnvironments", Summary = "Delete environments." }] };
+
+        var context = Execute(new Squid.Core.Services.Plans.Exceptions.PlanConfirmationRequiredException(confirmation));
+
+        var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse<Squid.Message.Models.Plans.PlanConfirmationDto>>();
+        response.Code.ShouldBe(HttpStatusCode.Conflict);
+        response.ErrorKind.ShouldBe("ConfirmationRequired");
+        response.Data.ShouldBeSameAs(confirmation);
+    }
+
     [Fact]
     public void ImportedReadOnly_409()
     {
@@ -211,5 +338,10 @@ public class GlobalExceptionFilterTests
         var context = Execute(exception);
 
         AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
+    }
+
+    private sealed class StartedResponse : Microsoft.AspNetCore.Http.Features.HttpResponseFeature
+    {
+        public override bool HasStarted => true;
     }
 }

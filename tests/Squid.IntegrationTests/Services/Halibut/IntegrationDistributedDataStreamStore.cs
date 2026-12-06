@@ -17,7 +17,7 @@ namespace Squid.IntegrationTests.Services.HalibutStorage;
 /// fake cannot: the transaction really rolls back, chunks really leave the database sealed, the sweep and the cascade delete really remove rows, and a
 /// 48 MB stream really moves one chunk at a time.
 /// </summary>
-public class IntegrationDistributedDataStreamStore : TestBase
+public class IntegrationDistributedDataStreamStore : IntegrationTestBase<IntegrationDistributedDataStreamStore>
 {
     private const string Marker = "PLAINTEXT-MARKER-sensitive-variable-value-9f3a";
 

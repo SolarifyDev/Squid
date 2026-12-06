@@ -73,13 +73,14 @@ public sealed class ServerTaskLeaseKeeper : IServerTaskLeaseKeeper
             : await provider.AcquireAsync(serverTaskId, owner, _options.Stale, ct).ConfigureAwait(false);
     }
 
-    private sealed class Lease : IServerTaskLease
+    internal sealed class Lease : IServerTaskLease
     {
         private readonly CancellationTokenSource _stop = new();
         private readonly CancellationTokenSource _lostSource = new();
         private readonly Task _loop;
         private long _provenAt;
         private volatile bool _lost;
+        private volatile bool _held;
         private bool _warnedDenied;
 
         public Lease(ServerTaskLeaseKeeper keeper, int serverTaskId, string owner)
@@ -89,6 +90,9 @@ public sealed class ServerTaskLeaseKeeper : IServerTaskLeaseKeeper
         }
 
         public bool IsLost => _lost;
+
+        /// <summary>The last beat proved this run holds the lease (renewing, not still acquiring). Only a held lease reads a renewal that updates nothing as lost.</summary>
+        internal bool IsHeld => _held;
 
         public CancellationToken LostToken => _lostSource.Token;
 
@@ -122,6 +126,7 @@ public sealed class ServerTaskLeaseKeeper : IServerTaskLeaseKeeper
                 do
                 {
                     held = await TryBeatAsync(keeper, serverTaskId, owner, held, ct).ConfigureAwait(false);
+                    _held = held;
                 }
                 while (!_lost && await timer.WaitForNextTickAsync(ct).ConfigureAwait(false));
             }

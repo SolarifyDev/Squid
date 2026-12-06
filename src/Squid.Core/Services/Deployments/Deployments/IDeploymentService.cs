@@ -18,5 +18,8 @@ public interface IDeploymentService : IScopedDependency
 
     Task<DeploymentPreviewResult> PreviewDeploymentAsync(DeploymentRequestPayload deploymentRequestPayload, CancellationToken cancellationToken = default);
 
+    /// <summary>The checks <see cref="CreateDeploymentAsync"/> makes before it writes anything, on the payload it would store, without creating anything.</summary>
+    Task<DeploymentPreviewResult> PreviewCreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default);
+
     Task<GetDeploymentResponse> GetDeploymentByIdAsync(GetDeploymentRequest request, CancellationToken cancellationToken = default);
 }

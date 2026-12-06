@@ -1,3 +1,5 @@
+using Squid.Core.Services.Common.Exceptions;
+
 namespace Squid.Core.Services.Deployments.Rollback.Exceptions;
 
 /// <summary>
@@ -8,7 +10,7 @@ namespace Squid.Core.Services.Deployments.Rollback.Exceptions;
 /// so the global exception filter maps it to a client-actionable 4xx with the
 /// message below.
 /// </summary>
-public class RollbackNotAvailableException : InvalidOperationException
+public class RollbackNotAvailableException : InvalidOperationException, IResourceConflictException
 {
     public int ProjectId { get; }
 

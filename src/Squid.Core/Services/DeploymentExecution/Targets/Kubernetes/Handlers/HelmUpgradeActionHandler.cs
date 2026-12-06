@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Text;
 using System.Text.Json;
 using Squid.Core.Extensions;
@@ -24,11 +26,22 @@ public class HelmUpgradeActionHandler : IActionHandler
 
     public string ActionType => SpecialVariables.ActionTypes.HelmChartUpgrade;
 
+    /// <summary>One entry of the ValueSources property, as it is deserialized (<see cref="ValueSourceJson"/>); the schema agents see is derived from it.</summary>
     internal class HelmValueSource
     {
+        internal const string InlineYaml = "InlineYaml";
+        internal const string KeyValues = "KeyValues";
+
+        [AllowedValues(InlineYaml, KeyValues)]
+        [Description("InlineYaml: Value is a values.yaml text. KeyValues: Value is a JSON object of strings, encoded as a string.")]
         public string Type { get; set; }
+
+        [Description("A string: YAML for InlineYaml, a JSON object of strings for KeyValues; may hold #{Variables}.")]
         public string Value { get; set; }
     }
+
+    /// <summary>How ValueSources is deserialized: keys matched without regard to case.</summary>
+    internal static readonly JsonSerializerOptions ValueSourceJson = SquidJsonDefaults.CaseInsensitive;
 
     private static readonly IReadOnlyDictionary<string, string> EmptyInlineValues = new Dictionary<string, string>();
 
@@ -137,7 +150,7 @@ public class HelmUpgradeActionHandler : IActionHandler
     {
         try
         {
-            var sources = JsonSerializer.Deserialize<List<HelmValueSource>>(valueSources, SquidJsonDefaults.CaseInsensitive);
+            var sources = JsonSerializer.Deserialize<List<HelmValueSource>>(valueSources, ValueSourceJson);
 
             if (sources == null) return Array.Empty<DeploymentFile>();
 
@@ -147,7 +160,7 @@ public class HelmUpgradeActionHandler : IActionHandler
             foreach (var source in sources)
             {
                 if (string.IsNullOrWhiteSpace(source.Value)) continue;
-                if (!string.Equals(source.Type, "InlineYaml", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(source.Type, HelmValueSource.InlineYaml, StringComparison.OrdinalIgnoreCase)) continue;
 
                 files.Add(DeploymentFile.Asset($"values-{fileIndex++}.yaml", Encoding.UTF8.GetBytes(source.Value)));
             }
@@ -190,14 +203,14 @@ public class HelmUpgradeActionHandler : IActionHandler
 
         try
         {
-            var sources = JsonSerializer.Deserialize<List<HelmValueSource>>(valueSources, SquidJsonDefaults.CaseInsensitive);
+            var sources = JsonSerializer.Deserialize<List<HelmValueSource>>(valueSources, ValueSourceJson);
 
             if (sources == null) return;
 
             foreach (var source in sources)
             {
                 if (string.IsNullOrWhiteSpace(source.Value)) continue;
-                if (!string.Equals(source.Type, "KeyValues", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(source.Type, HelmValueSource.KeyValues, StringComparison.OrdinalIgnoreCase)) continue;
 
                 var kvp = JsonSerializer.Deserialize<Dictionary<string, string>>(source.Value, SquidJsonDefaults.CaseInsensitive);
 

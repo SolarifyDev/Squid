@@ -20,7 +20,7 @@ using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
 namespace Squid.UnitTests.Services.Publishing;
 
-public class PublishServiceTests
+public partial class PublishServiceTests
 {
     private const int SpaceId = 3;
     private const int FeedId = 9;
@@ -34,6 +34,7 @@ public class PublishServiceTests
     private readonly Mock<IPublishedProjectDataProvider> _data = new();
     private readonly List<PlanApplication> _applications = new();
     private readonly List<CreateReleaseCommand> _releaseCommands = new();
+    private readonly List<ReleaseDraftOptions> _releaseOptions = new();
     private readonly List<CreateDeploymentCommand> _deploymentCommands = new();
     private AppliedPlan _applied = new() { ProjectId = 7, ChannelId = 70, ProjectCreated = true, PackageActionNames = ["Deploy package"] };
 
@@ -41,7 +42,7 @@ public class PublishServiceTests
     {
         _feeds.Setup(f => f.GetAsync(SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new ExternalFeed { Id = FeedId });
         _applier.Setup(a => a.ApplyAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>())).Callback<PlanApplication, CancellationToken>((a, _) => _applications.Add(a)).ReturnsAsync(() => _applied);
-        _releases.Setup(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<CancellationToken>())).Callback<CreateReleaseCommand, CancellationToken>((c, _) => _releaseCommands.Add(c)).ReturnsAsync(new ReleaseCreatedEvent { Release = new ReleaseDto { Id = 700 } });
+        _releases.Setup(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<ReleaseDraftOptions>(), It.IsAny<CancellationToken>())).Callback<CreateReleaseCommand, ReleaseDraftOptions, CancellationToken>((c, o, _) => { _releaseCommands.Add(c); _releaseOptions.Add(o); }).ReturnsAsync(new ReleaseCreatedEvent { Release = new ReleaseDto { Id = 700 } });
         _data.Setup(d => d.RunInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>())).Returns((Func<CancellationToken, Task> work, CancellationToken token) => work(token));
         _deployments.Setup(d => d.PreviewDeploymentAsync(It.IsAny<DeploymentRequestPayload>(), It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentPreviewResult { CanDeploy = true });
         _deployments.Setup(d => d.CreateDeploymentAsync(It.IsAny<CreateDeploymentCommand>(), It.IsAny<CancellationToken>())).Callback<CreateDeploymentCommand, CancellationToken>((c, _) => _deploymentCommands.Add(c)).ReturnsAsync(new DeploymentCreatedEvent { TaskId = 9000, Deployment = new DeploymentDto { Id = 800 } });
@@ -51,7 +52,7 @@ public class PublishServiceTests
     {
         var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe()]);
 
-        return new PublishService(_feeds.Object, _packages.Object, registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object);
+        return new PublishService(_feeds.Object, _packages.Object, registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, Readers());
     }
 
     private void StoredPackage(PackageFacts facts, string packageId = "Acme.Web", string version = "1.2.3")
@@ -92,6 +93,7 @@ public class PublishServiceTests
 
         release.ShouldSatisfyAllConditions(r => r.ProjectId.ShouldBe(7), r => r.ChannelId.ShouldBe(70), r => r.Version.ShouldBe("1.2.3"), r => r.SpaceId.ShouldBe(SpaceId));
         release.SelectedPackages.Single().ShouldSatisfyAllConditions(p => p.ActionName.ShouldBe("Deploy package"), p => p.PackageReferenceName.ShouldBe("Acme.Web"), p => p.Version.ShouldBe("1.2.3"), p => p.FeedId.ShouldBe(FeedId));
+        _releaseOptions.Single().OnlyActions.ShouldBe(["Deploy package"], "publishing works out only the steps it owns; a person's steps keep today's behaviour");
 
         _deploymentCommands.Single().ShouldSatisfyAllConditions(d => d.ReleaseId.ShouldBe(700), d => d.EnvironmentId.ShouldBe(5), d => d.SpaceId.ShouldBe(SpaceId));
         result.ShouldSatisfyAllConditions(r => r.ProjectId.ShouldBe(7), r => r.ReleaseId.ShouldBe(700), r => r.DeploymentId.ShouldBe(800), r => r.TaskId.ShouldBe(9000), r => r.RecipeKind.ShouldBe("static-site"), r => r.ProjectCreated.ShouldBeTrue());
@@ -123,7 +125,7 @@ public class PublishServiceTests
             order.Add("commit");
         });
         _applier.Setup(a => a.ApplyAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>())).Callback(() => order.Add("apply")).ReturnsAsync(_applied);
-        _releases.Setup(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<CancellationToken>())).Callback(() => order.Add("release")).ReturnsAsync(new ReleaseCreatedEvent { Release = new ReleaseDto { Id = 700 } });
+        _releases.Setup(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<ReleaseDraftOptions>(), It.IsAny<CancellationToken>())).Callback(() => order.Add("release")).ReturnsAsync(new ReleaseCreatedEvent { Release = new ReleaseDto { Id = 700 } });
         _deployments.Setup(d => d.PreviewDeploymentAsync(It.IsAny<DeploymentRequestPayload>(), It.IsAny<CancellationToken>())).Callback(() => order.Add("preview")).ReturnsAsync(new DeploymentPreviewResult { CanDeploy = true });
         _deployments.Setup(d => d.CreateDeploymentAsync(It.IsAny<CreateDeploymentCommand>(), It.IsAny<CancellationToken>())).Callback(() => order.Add("deploy")).ReturnsAsync(new DeploymentCreatedEvent { TaskId = 1, Deployment = new DeploymentDto { Id = 2 } });
 
@@ -322,7 +324,7 @@ public class PublishServiceTests
         var result = await Service().PublishAsync(Command(), CancellationToken.None);
 
         result.ReleaseId.ShouldBe(555);
-        _releases.Verify(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        _releases.Verify(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<ReleaseDraftOptions>(), It.IsAny<CancellationToken>()), Times.Never);
         _deploymentCommands.Single().ReleaseId.ShouldBe(555);
     }
 

@@ -13,7 +13,7 @@ namespace Squid.UnitTests.Services.Authorization;
 /// permission check would run against that body value — not the header-injected
 /// one — letting the caller drift to any Space they wanted.
 ///
-/// <para>These tests pin every one of the 10 commands to the <see cref="ISpaceScoped"/>
+/// <para>These tests pin every one of the 11 commands to the <see cref="ISpaceScoped"/>
 /// contract AND to the reflection contract the middleware depends on (writable
 /// <c>int? SpaceId</c> property). Removing either requirement would silently re-open
 /// the body-drift vector without any other test catching it.</para>
@@ -32,6 +32,7 @@ public sealed class TeamRoleCommandsSpaceScopedTests
         yield return new object[] { typeof(UpdateUserRoleCommand) };
         yield return new object[] { typeof(DeleteUserRoleCommand) };
         yield return new object[] { typeof(RemoveRoleFromTeamCommand) };
+        yield return new object[] { typeof(DeleteTeamRoleAssignmentCommand) };
     }
 
     [Theory]

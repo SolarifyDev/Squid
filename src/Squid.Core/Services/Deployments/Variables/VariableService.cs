@@ -5,6 +5,7 @@ using Squid.Message.Commands.Deployments.Variable;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Requests.Deployments.Variable;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Variables;
 
@@ -19,6 +20,11 @@ public interface IVariableService : IScopedDependency
     Task<VariableSetDto> GetVariableSetByIdAsync(int id, CancellationToken cancellationToken);
 
     Task<GetVariableSetsResponse> GetVariableSetsAsync(GetVariableSetsRequest request, CancellationToken cancellationToken);
+
+    Task<ListVariableSetsResponse> ListVariableSetsAsync(ListVariableSetsRequest request, CancellationToken cancellationToken);
+
+    /// <summary>The set with its variables, sensitive values masked as on every read; a set of another space, or none, is not found.</summary>
+    Task<GetVariableSetDetailResponse> GetVariableSetDetailAsync(GetVariableSetDetailRequest request, CancellationToken cancellationToken);
 
     /// <summary>The sensitive variables of the sets by identity and whether each holds a value; values are never read.</summary>
     Task<IReadOnlyList<SensitiveVariableSlot>> GetSensitiveVariableSlotsAsync(IReadOnlyCollection<int> variableSetIds, CancellationToken cancellationToken);
@@ -47,19 +53,24 @@ public class VariableService : IVariableService
     private readonly ILibraryVariableSetDataProvider _libraryVariableSetDataProvider;
 
     private readonly VariableSecretCollaborators _secrets;
+    private readonly IVariableScopeSpaceReferences _scopeSpaceReferences;
 
-    public VariableService(IMapper mapper, IVariableDataProvider variableDataProvider, IVariableScopeDataProvider variableScopeDataProvider, ILibraryVariableSetDataProvider libraryVariableSetDataProvider, VariableSecretCollaborators secrets)
+    public VariableService(IMapper mapper, IVariableDataProvider variableDataProvider, IVariableScopeDataProvider variableScopeDataProvider, ILibraryVariableSetDataProvider libraryVariableSetDataProvider, VariableSecretCollaborators secrets, IVariableScopeSpaceReferences scopeSpaceReferences)
     {
         _mapper = mapper;
         _variableDataProvider = variableDataProvider;
         _variableScopeDataProvider = variableScopeDataProvider;
         _libraryVariableSetDataProvider = libraryVariableSetDataProvider;
         _secrets = secrets;
+        _scopeSpaceReferences = scopeSpaceReferences;
     }
 
     public async Task<VariableSetDto> CreateVariableSetAsync(CreateVariableSetCommand command, CancellationToken cancellationToken)
     {
         var variableSet = _mapper.Map<VariableSet>(command);
+
+        await _scopeSpaceReferences.EnsureInSpaceAsync(variableSet.SpaceId, command.Variables, 0, cancellationToken).ConfigureAwait(false);
+
         await _variableDataProvider.AddVariableSetAsync(variableSet, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         await CreateLibraryVariableSetIfApplicableAsync(variableSet, command, cancellationToken).ConfigureAwait(false);
@@ -79,11 +90,12 @@ public class VariableService : IVariableService
 
         EnsureVersionUnchanged(variableSet, command.Version);
 
+        await _scopeSpaceReferences.EnsureInSpaceAsync(variableSet.SpaceId, command.Variables, variableSet.Id, cancellationToken).ConfigureAwait(false);
+
         variableSet.Name = command.Name;
         variableSet.Description = command.Description;
         variableSet.OwnerId = command.OwnerId;
         variableSet.OwnerType = command.OwnerType;
-        variableSet.SpaceId = command.SpaceId;
         variableSet.Version++;
 
         await KeepStoredValuesOfMaskedSecretsAsync(variableSet.Id, command.Variables, cancellationToken).ConfigureAwait(false);
@@ -102,7 +114,7 @@ public class VariableService : IVariableService
     }
 
     // Read under the set's lock: a save based on an older version would delete and re-insert over another writer's variables.
-    private static void EnsureVersionUnchanged(VariableSet variableSet, int? expectedVersion)
+    internal static void EnsureVersionUnchanged(VariableSet variableSet, int? expectedVersion)
     {
         if (expectedVersion is { } expected && expected != variableSet.Version)
             throw new VariableSetVersionConflictException(variableSet.Id, expected, variableSet.Version);
@@ -167,6 +179,25 @@ public class VariableService : IVariableService
         };
     }
 
+    public async Task<ListVariableSetsResponse> ListVariableSetsAsync(ListVariableSetsRequest request, CancellationToken cancellationToken)
+    {
+        var page = await _variableDataProvider.GetVariableSetPageAsync(request.OwnerType, request.OwnerId, request.SpaceId!.Value, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        await EnsureLibraryVariableSetsAsync(page.Items, cancellationToken).ConfigureAwait(false);
+
+        return new ListVariableSetsResponse { Data = new PagedResult<VariableSetDto> { Items = _mapper.Map<List<VariableSetDto>>(page.Items), TotalCount = page.TotalCount } };
+    }
+
+    public async Task<GetVariableSetDetailResponse> GetVariableSetDetailAsync(GetVariableSetDetailRequest request, CancellationToken cancellationToken)
+    {
+        var variableSet = await GetVariableSetByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
+
+        if (variableSet == null || variableSet.SpaceId != request.SpaceId)
+            throw new VariableSetNotFoundException(request.Id);
+
+        return new GetVariableSetDetailResponse { Data = new GetVariableSetResponseData { VariableSet = variableSet } };
+    }
+
     public async Task<IReadOnlyList<SensitiveVariableSlot>> GetSensitiveVariableSlotsAsync(IReadOnlyCollection<int> variableSetIds, CancellationToken cancellationToken)
         => await _variableDataProvider.GetSensitiveVariableSlotsAsync(variableSetIds, cancellationToken).ConfigureAwait(false);
 
@@ -211,6 +242,10 @@ public class VariableService : IVariableService
 
     private async Task<IReadOnlyList<int>> AppendVariablesAsync(int variableSetId, IReadOnlyList<VariableModel> variables, CancellationToken cancellationToken)
     {
+        var variableSet = await GetAndValidateVariableSet(variableSetId, cancellationToken).ConfigureAwait(false);
+
+        await _scopeSpaceReferences.EnsureInSpaceAsync(variableSet.SpaceId, variables, variableSet.Id, cancellationToken).ConfigureAwait(false);
+
         var existing = await _variableDataProvider.GetVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
         var nextSortOrder = existing.Count == 0 ? 0 : existing.Max(v => v.SortOrder) + 1;
 
@@ -297,7 +332,7 @@ public class VariableService : IVariableService
         var variableSet = await _variableDataProvider.GetVariableSetByIdAsync(id, cancellationToken).ConfigureAwait(false);
 
         if (variableSet == null)
-            throw new Exception($"VariableSet {id} not found");
+            throw new VariableSetNotFoundException(id);
 
         return variableSet;
     }

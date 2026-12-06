@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// Integration tier (REAL Postgres) for the session file store: chunked, sealed rows; whole-file replace in one transaction; reads that
 /// never mix two versions; writes refused once a session is purged; the purge serialised against writes and taking the key with it.
 /// </summary>
-public class OctopusImportSessionFileStoreIntegrationTests : TestBase
+public class OctopusImportSessionFileStoreIntegrationTests : IntegrationTestBase<OctopusImportSessionFileStoreIntegrationTests>
 {
     private const int SpaceId = 7;
     private const string UploadPath = "/tmp/squid-it-session-files/export.zip";

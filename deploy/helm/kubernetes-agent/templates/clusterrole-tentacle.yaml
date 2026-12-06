@@ -5,27 +5,16 @@ metadata:
   labels:
     {{- include "kubernetes-agent.labels" . | nindent 4 }}
 rules:
-- apiGroups: [""]
-  resources: ["pods"]
-  verbs: ["create", "get", "list", "watch", "delete"]
-- apiGroups: [""]
-  resources: ["pods/log"]
-  verbs: ["get"]
-- apiGroups: [""]
-  resources: ["pods/status"]
-  verbs: ["get"]
-- apiGroups: [""]
-  resources: ["events"]
-  verbs: ["list", "watch"]
-- apiGroups: [""]
-  resources: ["secrets"]
-  verbs: ["create", "get", "list", "update", "delete"]
-- apiGroups: [""]
-  resources: ["configmaps"]
-  verbs: ["create", "get", "list", "update", "delete"]
-- apiGroups: ["policy"]
-  resources: ["poddisruptionbudgets"]
-  verbs: ["get", "create"]
+{{- if (include "kubernetes-agent.tentacle-cluster-wide" .) }}
+{{ include "kubernetes-agent.tentacle-namespaced-rules" . }}
 - apiGroups: [""]
   resources: ["namespaces"]
   verbs: ["get"]
+{{- else }}
+# The namespaced rules live in the Role in the release namespace. Only the cluster-scoped namespace
+# existence probe (health check) stays here, limited to the release namespace.
+- apiGroups: [""]
+  resources: ["namespaces"]
+  resourceNames: [{{ .Release.Namespace | quote }}]
+  verbs: ["get"]
+{{- end }}

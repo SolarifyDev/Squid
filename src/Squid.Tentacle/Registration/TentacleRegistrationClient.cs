@@ -44,6 +44,8 @@ public class TentacleRegistrationClient
     public async Task<RegistrationResult> RegisterAsync(
         string subscriptionId, string thumbprint, CancellationToken ct)
     {
+        EnsureSchemeSafeForCredential();
+
         var maxRetries = _options.MaxRetries;
         var delay = _options.InitialDelay;
         var maxDelay = _options.MaxDelay;
@@ -70,6 +72,13 @@ public class TentacleRegistrationClient
         }
 
         throw new InvalidOperationException("Registration failed after maximum retries");
+    }
+
+    private void EnsureSchemeSafeForCredential()
+    {
+        var hasSecret = !string.IsNullOrEmpty(_settings.ApiKey) || !string.IsNullOrEmpty(_settings.BearerToken);
+
+        RegistrationSchemeGuard.EnsureForCurrentEnvironment(_settings.ServerUrl, hasSecret);
     }
 
     private async Task<RegistrationResult> SendRegistrationAsync(
@@ -239,6 +248,22 @@ public class TentacleRegistrationClient
     private static HttpStatusCode MapCodeToHttpStatus(int code)
         => Enum.IsDefined(typeof(HttpStatusCode), code) ? (HttpStatusCode)code : HttpStatusCode.InternalServerError;
 
+    // A pinned agent also trusts the certificates its server announced it will switch to (persisted next to the agent's certificate),
+    // so a restart right after the server promotes its new certificate can still register. An UNPINNED agent (no ServerCertificate) is
+    // left exactly as it was: adding a pin there would turn "accept + warn" into "reject".
+    internal IReadOnlyCollection<string> ResolveTrustedServerThumbprints()
+    {
+        var configured = ServerCertificateValidator.ParseThumbprints(_settings.ServerCertificate);
+
+        if (configured.Count == 0) return configured;
+
+        var trust = new ServerTrustSet(new ServerTrustStore(_settings.CertsPath));
+
+        trust.SetConfigured(configured);
+
+        return trust.Effective;
+    }
+
     private HttpMessageHandler BuildHandler()
     {
         if (_options.HttpMessageHandlerFactory != null)
@@ -246,7 +271,7 @@ public class TentacleRegistrationClient
 
         var handler = new HttpClientHandler
         {
-            ServerCertificateCustomValidationCallback = ServerCertificateValidator.Create(_settings.ServerCertificate)
+            ServerCertificateCustomValidationCallback = ServerCertificateValidator.Create(ResolveTrustedServerThumbprints())
         };
 
         var proxy = Squid.Tentacle.Halibut.ProxyConfigurationBuilder.BuildHttpClientProxy(_settings.Proxy);

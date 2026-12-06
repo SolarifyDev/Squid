@@ -58,6 +58,11 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
     internal const string HostShutdownPauseReason = "the server is shutting down; the deployment is paused and will resume when the job is re-delivered (or can be resumed manually)";
 
     internal TimeSpan DeploymentTimeout { get; init; } = ResolveDeploymentTimeout();
+
+    /// <summary>The most the lines before an outcome's state write may take; the write keeps its own full budget.</summary>
+    internal TimeSpan CompletingBudget { get; init; } = DefaultCompletingBudget;
+
+    internal static readonly TimeSpan DefaultCompletingBudget = TimeSpan.FromSeconds(10);
     internal bool TimeoutResumable { get; init; } = ResolveTimeoutResumable();
 
     public async Task ProcessAsync(int serverTaskId, CancellationToken ct, bool resume = false)
@@ -448,14 +453,33 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
 
     // Writes the outcome, then announces what was written. The announcement (lifecycle event → audit history, task log, activity node) is the intended one
     // only when the write landed as intended; otherwise it is the outcome that was actually written (a racing user cancel ends Cancelled and is announced
-    // Cancelled), and nothing at all when this run recorded nothing (the task belongs to another run, which announces its own outcome).
+    // Cancelled), and nothing at all when this run recorded nothing (the task belongs to another run, which announces its own outcome). Before the write,
+    // DeploymentCompletingEvent lets the task log commit every buffered line (with a provisional line naming the outcome being recorded).
     private async Task CompleteAsync(Func<Task<DeploymentOutcome>> write, DeploymentOutcome intended, DeploymentLifecycleEvent announcement, CancellationToken ct)
     {
+        await AnnounceCompletingAsync(announcement).ConfigureAwait(false);
+
         var outcome = await write().ConfigureAwait(false);
 
         var actual = outcome == intended ? announcement : AnnouncementOf(outcome);
 
         if (actual != null) await lifecycle.EmitAsync(actual, ct).ConfigureAwait(false);
+    }
+
+    // Best effort, on its own budget, unlinked from the write's: the flush is pod-wide and may be slow, and the outcome is written whatever happens to
+    // the lines before it. A handler that ignores its token is not waited for past the budget either.
+    private async Task AnnounceCompletingAsync(DeploymentLifecycleEvent announcement)
+    {
+        using var budget = new CancellationTokenSource(CompletingBudget);
+
+        try
+        {
+            await lifecycle.EmitAsync(new DeploymentCompletingEvent(announcement), budget.Token).WaitAsync(CompletingBudget).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "[Deploy] Could not commit the lines before the {Announcement} state write", announcement.GetType().Name);
+        }
     }
 
     private static DeploymentLifecycleEvent AnnouncementOf(DeploymentOutcome outcome) => outcome switch

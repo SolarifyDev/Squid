@@ -16,7 +16,7 @@ public sealed class BuiltInPackageMigrationIntegrationTests : IDisposable
 
     public BuiltInPackageMigrationIntegrationTests()
     {
-        var configuration = new ConfigurationBuilder().SetBasePath(Directory.GetCurrentDirectory()).AddJsonFile("appsettings.json", false, true).Build();
+        var configuration = new ConfigurationBuilder().SetBasePath(Directory.GetCurrentDirectory()).AddJsonFile("appsettings.json", false, false).Build();
         var builder = new NpgsqlConnectionStringBuilder(new SquidConnectionString(configuration).Value) { Database = _databaseName, Pooling = false };
 
         _connectionString = builder.ToString();

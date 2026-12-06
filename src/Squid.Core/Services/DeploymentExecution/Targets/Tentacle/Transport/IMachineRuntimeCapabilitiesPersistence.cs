@@ -110,7 +110,8 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
             Architecture = capabilities.Architecture,
             AgentVersion = capabilities.AgentVersion,
             SupportedServices = capabilities.SupportedServices?.ToArray() ?? Array.Empty<string>(),
-            InstalledRoles = capabilities.InstalledRoles
+            InstalledRoles = capabilities.InstalledRoles,
+            ServerTrust = capabilities.ServerTrust
         }, SerializerOptions);
 
         return await _dbGate.RunAsync(() => StampAsync(machineId, json, ct), ct).ConfigureAwait(false);
@@ -203,6 +204,7 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
             AgentVersion = persisted.AgentVersion ?? string.Empty,
             SupportedServices = persisted.SupportedServices ?? Array.Empty<string>(),
             InstalledRoles = persisted.InstalledRoles ?? string.Empty,
+            ServerTrust = persisted.ServerTrust ?? string.Empty,
             ObservedAt = updatedAt
         };
     }
@@ -230,5 +232,8 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
         /// projection coalesces null to empty string.
         /// </summary>
         public string InstalledRoles { get; set; }
+
+        /// <summary>Comma-separated server thumbprints the agent reports trusting. Nullable: blobs written before server-certificate rotation lack it.</summary>
+        public string ServerTrust { get; set; }
     }
 }

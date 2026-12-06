@@ -1,0 +1,17 @@
+using FluentValidation;
+using Squid.Message.Commands.BuiltInPackages;
+
+namespace Squid.Core.Validators.BuiltInPackages;
+
+/// <summary>A ticket names one exact file: a package id, a size of at least one byte and a SHA-256 as 64 hex characters (either case).</summary>
+public class CreatePackageUploadTicketCommandValidator : FluentMessageValidator<CreatePackageUploadTicketCommand>
+{
+    public const string Sha256Pattern = "^[0-9a-fA-F]{64}$";
+
+    public CreatePackageUploadTicketCommandValidator()
+    {
+        RuleFor(c => c.PackageId).NotEmpty();
+        RuleFor(c => c.SizeBytes).GreaterThan(0).WithMessage("Give the file's exact size in bytes");
+        RuleFor(c => c.Sha256).NotEmpty().Matches(Sha256Pattern).WithMessage("Give the file's SHA-256 as 64 hex characters (sha256sum or shasum -a 256 prints it)");
+    }
+}

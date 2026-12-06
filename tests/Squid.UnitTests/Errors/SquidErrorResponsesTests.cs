@@ -1,0 +1,279 @@
+using System.Linq;
+using System.Net;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using FluentValidation;
+using FluentValidation.Results;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
+using Squid.Api.Errors;
+using Squid.Api.Filters;
+using Squid.Core.Middlewares.DryRun;
+using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Deployments.Account.Exceptions;
+using Squid.Core.Services.Deployments.Certificates.Exceptions;
+using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask.Exceptions;
+using Squid.Core.Services.Deployments.Variables.Exceptions;
+using Squid.Core.Services.Idempotency.Exceptions;
+using Squid.Core.Services.Machines.Exceptions;
+using Squid.Core.Services.OctopusImport.Exceptions;
+using Squid.Core.Services.OctopusImport.Rest;
+using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Core.Services.Packages.Storage.Exceptions;
+using Squid.Core.Services.Packages.Versioning.Exceptions;
+using Squid.Core.Services.Plans.Exceptions;
+using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Spaces.Exceptions;
+using Squid.Core.Services.TargetTags.Exceptions;
+using Squid.Message.Enums;
+using Squid.Message.Models.Plans;
+using Squid.Message.Response;
+
+namespace Squid.UnitTests.Errors;
+
+/// <summary>
+/// The shared exception → envelope mapping. REST (<see cref="GlobalExceptionFilter"/>) and every other entry point answer failures through
+/// <see cref="SquidErrorResponses.From"/>; these tests pin the mapping and prove the filter adds nothing to it on legacy routes, so a second
+/// surface built on the mapper answers byte-for-byte what REST answers.
+/// </summary>
+public class SquidErrorResponsesTests
+{
+    public static TheoryData<Type, HttpStatusCode> MappedStatuses => new()
+    {
+        { typeof(ValidationException), HttpStatusCode.BadRequest },
+        { typeof(UnauthorizedAccessException), HttpStatusCode.Unauthorized },
+        { typeof(PermissionDeniedException), HttpStatusCode.Forbidden },
+        { typeof(ResourceNotFoundException), HttpStatusCode.NotFound },
+        { typeof(RoleAssignmentInAnotherSpaceException), HttpStatusCode.BadRequest },
+        { typeof(SystemRoleAssignmentToSpaceTeamException), HttpStatusCode.BadRequest },
+        { typeof(RoleScopeInAnotherSpaceException), HttpStatusCode.BadRequest },
+        { typeof(MachineNotFoundException), HttpStatusCode.NotFound },
+        { typeof(PackageVersionFeedNotFoundException), HttpStatusCode.NotFound },
+        { typeof(PackageVersionTemplateException), HttpStatusCode.BadRequest },
+        { typeof(MachineNameConflictException), HttpStatusCode.Conflict },
+        { typeof(DeploymentAccountInUseException), HttpStatusCode.Conflict },
+        { typeof(DeploymentAccountNotFoundException), HttpStatusCode.NotFound },
+        { typeof(CertificateInUseException), HttpStatusCode.Conflict },
+        { typeof(MachineEndpointUpdateNotApplicableException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Core.Services.Security.Exceptions.EndpointSecretOriginChangedException), HttpStatusCode.BadRequest },
+        { typeof(OctopusImportSessionNotFoundException), HttpStatusCode.NotFound },
+        { typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.Conflict },
+        { typeof(OctopusImportSessionConcurrencyException), HttpStatusCode.Conflict },
+        { typeof(OctopusImportSessionExpiredException), HttpStatusCode.Conflict },
+        { typeof(ImportedServerTaskReadOnlyException), HttpStatusCode.Conflict },
+        { typeof(VariableSetVersionConflictException), HttpStatusCode.Conflict },
+        { typeof(OctopusRestException), HttpStatusCode.BadRequest },
+        { typeof(OctopusImportSessionNotServerSourceException), HttpStatusCode.BadRequest },
+        { typeof(OctopusImportHistoryServerMismatchException), HttpStatusCode.BadRequest },
+        { typeof(OctopusImportApiKeyRestrictedException), HttpStatusCode.BadRequest },
+        { typeof(OctopusImportProjectSelectionInvalidException), HttpStatusCode.BadRequest },
+        { typeof(OctopusImportProjectSelectionBeyondReadException), HttpStatusCode.Conflict },
+        { typeof(OctopusImportHistoryStagingLostException), HttpStatusCode.Conflict },
+        { typeof(OctopusImportStorageException), HttpStatusCode.InsufficientStorage },
+        { typeof(PackageStoreNotFoundException), HttpStatusCode.NotFound },
+        { typeof(NoDefaultPackageStoreException), HttpStatusCode.NotFound },
+        { typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict },
+        { typeof(DefaultPackageStoreDeletionException), HttpStatusCode.Conflict },
+        { typeof(PackageStoreConfigurationInvalidException), HttpStatusCode.BadRequest },
+        { typeof(PackageStoreProviderNotFoundException), HttpStatusCode.BadRequest },
+        { typeof(PackageStoreInUseException), HttpStatusCode.Conflict },
+        { typeof(PackageStoreLocationChangeException), HttpStatusCode.Conflict },
+        { typeof(BuiltInFeedNotFoundException), HttpStatusCode.NotFound },
+        { typeof(BuiltInPackageNotFoundException), HttpStatusCode.NotFound },
+        { typeof(PackageTooLargeException), HttpStatusCode.RequestEntityTooLarge },
+        { typeof(EmptyPackageUploadException), HttpStatusCode.BadRequest },
+        { typeof(UnsupportedPackageFormatException), HttpStatusCode.BadRequest },
+        { typeof(PackageArchiveRejectedException), HttpStatusCode.BadRequest },
+        { typeof(PackageIdRequiredException), HttpStatusCode.BadRequest },
+        { typeof(InvalidPackageIdException), HttpStatusCode.BadRequest },
+        { typeof(PackageVersionAlreadyExistsException), HttpStatusCode.Conflict },
+        { typeof(PackageVersionInUseException), HttpStatusCode.Conflict },
+        { typeof(BuiltInPackageNoLongerStoredException), HttpStatusCode.Conflict },
+        { typeof(BuiltInFeedStoreInvalidException), HttpStatusCode.BadRequest },
+        { typeof(BuiltInPackageTooLargeToDeployException), HttpStatusCode.Conflict },
+        { typeof(BuiltInPackageIntegrityException), HttpStatusCode.InternalServerError },
+        { typeof(PackageArchiveLimitExceededException), HttpStatusCode.RequestEntityTooLarge },
+        { typeof(BuiltInFeedConflictException), HttpStatusCode.Conflict },
+        { typeof(BuiltInFeedDeletionException), HttpStatusCode.Conflict },
+        { typeof(BuiltInFeedTypeChangeException), HttpStatusCode.Conflict },
+        { typeof(BuiltInFeedCreationException), HttpStatusCode.Conflict },
+        { typeof(DeploymentValidationException), HttpStatusCode.BadRequest },
+        { typeof(RecipeInputInvalidException), HttpStatusCode.BadRequest },
+        { typeof(PublishFactsMissingException), HttpStatusCode.Conflict },
+        { typeof(PublishRecipeUnknownException), HttpStatusCode.BadRequest },
+        { typeof(PublishNoRecipeFitsException), HttpStatusCode.BadRequest },
+        { typeof(PublishDefaultsMissingException), HttpStatusCode.BadRequest },
+        { typeof(PublishProjectNameConflictException), HttpStatusCode.Conflict },
+        { typeof(PublishTargetRolesConflictException), HttpStatusCode.Conflict },
+        { typeof(PackageStoreConcurrentChangeException), HttpStatusCode.Conflict },
+        { typeof(InvalidPackageBlobKeyException), HttpStatusCode.BadRequest },
+        { typeof(PackageBlobNotFoundException), HttpStatusCode.NotFound },
+        { typeof(ApiKeyNotFoundException), HttpStatusCode.NotFound },
+        { typeof(ApiKeyOwnerNotFoundException), HttpStatusCode.NotFound },
+        { typeof(ApiKeyForAnotherPersonException), HttpStatusCode.Forbidden },
+        { typeof(ApiKeyForSystemUserException), HttpStatusCode.Forbidden },
+        { typeof(BootstrapApiKeyNotRevocableException), HttpStatusCode.Conflict },
+        { typeof(TargetTagNotFoundException), HttpStatusCode.NotFound },
+        { typeof(ReferencesOutsideSpaceException), HttpStatusCode.BadRequest },
+        { typeof(IdempotencyKeyInvalidException), HttpStatusCode.BadRequest },
+        { typeof(IdempotencyKeyReusedException), HttpStatusCode.UnprocessableEntity },
+        { typeof(IdempotentRequestInFlightException), HttpStatusCode.Conflict },
+        { typeof(HumanOnlyOperationException), HttpStatusCode.Forbidden },
+        { typeof(InteractiveSessionRequiredException), HttpStatusCode.Forbidden },
+        { typeof(AiAgentAccessDisabledException), HttpStatusCode.Forbidden },
+        { typeof(AiAgentWritesDisabledException), HttpStatusCode.Forbidden },
+        { typeof(NotAvailableToAiAgentsException), HttpStatusCode.Forbidden },
+        { typeof(AiAgentSpaceUnresolvedException), HttpStatusCode.Forbidden },
+        { typeof(PlanRequiredException), HttpStatusCode.PreconditionRequired },
+        { typeof(IdempotencyKeyRequiredException), HttpStatusCode.PreconditionRequired },
+        { typeof(PlanTokenInvalidException), HttpStatusCode.BadRequest },
+        { typeof(PlanExpiredException), HttpStatusCode.Conflict },
+        { typeof(PlanRequestMismatchException), HttpStatusCode.UnprocessableEntity },
+        { typeof(PlanDriftedException), HttpStatusCode.Conflict },
+        { typeof(PlanConfirmationRequiredException), HttpStatusCode.Conflict },
+        { typeof(PlanApplyInProgressException), HttpStatusCode.Conflict },
+        { typeof(PlanOperationRejectedException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Api.Mcp.Exceptions.OperationChangesStateException), HttpStatusCode.BadRequest },
+        { typeof(McpRequestStateInvalidException), HttpStatusCode.BadRequest },
+        { typeof(PackageUploadTicketInvalidException), HttpStatusCode.Forbidden },
+        { typeof(PackageUploadTicketExpiredException), HttpStatusCode.Gone },
+        { typeof(PackageUploadTicketUsedException), HttpStatusCode.Conflict },
+        { typeof(PackageUploadSizeMismatchException), HttpStatusCode.BadRequest },
+        { typeof(PackageUploadDigestMismatchException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotNotFoundException), HttpStatusCode.NotFound },
+        { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotClosedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Api.Mcp.Exceptions.SecretInPlainArgumentException), HttpStatusCode.BadRequest },
+    };
+
+    [Theory]
+    [MemberData(nameof(MappedStatuses))]
+    public void From_MapsEachKnownException_ToItsStatus(Type exceptionType, HttpStatusCode expected)
+    {
+        SquidErrorResponses.From(Instance(exceptionType)).Code.ShouldBe(expected);
+    }
+
+    public static IEnumerable<object[]> UnmappedExceptionTypes() => AllExceptionTypes().Where(t => !MappedTypes().Any(m => m.IsAssignableFrom(t))).Select(t => new object[] { t });
+
+    [Theory]
+    [MemberData(nameof(UnmappedExceptionTypes))]
+    public void From_AnyOtherException_Is500(Type exceptionType)
+    {
+        SquidErrorResponses.From(Instance(exceptionType)).Code.ShouldBe(HttpStatusCode.InternalServerError);
+    }
+
+    public static IEnumerable<object[]> EveryExceptionType() => AllExceptionTypes().Select(t => new object[] { t });
+
+    // Drift guard: on a legacy route the filter answers exactly the shared envelope (same type, same JSON) and adds only the Retry-After it names.
+    [Theory]
+    [MemberData(nameof(EveryExceptionType))]
+    public void Filter_AnswersTheSharedEnvelope_ForEveryExceptionType(Type exceptionType)
+    {
+        var exception = Instance(exceptionType);
+
+        var shared = SquidErrorResponses.From(exception);
+        var (filtered, retryAfter) = Filter(exception);
+
+        filtered.GetType().ShouldBe(shared.GetType());
+        Json(filtered).ShouldBe(Json(shared));
+        retryAfter.ShouldBe(SquidErrorResponses.RetryAfterSeconds(exception)?.ToString());
+    }
+
+    [Fact]
+    public void Filter_AnswersTheSharedEnvelope_ForAValidationFailure()
+    {
+        var exception = new ValidationException(new[] { new ValidationFailure("ClusterUrl", "Enter the URL.") });
+
+        Json(Filter(exception).Response).ShouldBe(Json(SquidErrorResponses.From(exception)));
+    }
+
+    [Theory]
+    [InlineData(typeof(IdempotentRequestInFlightException), 1)]
+    [InlineData(typeof(PlanApplyInProgressException), 5)]
+    [InlineData(typeof(PlanDriftedException), null)]
+    [InlineData(typeof(InvalidOperationException), null)]
+    public void RetryAfterSeconds_OnlyForRequestsWorthRetrying(Type exceptionType, int? expected)
+    {
+        SquidErrorResponses.RetryAfterSeconds(Instance(exceptionType)).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void From_JoinsTheInnerExceptionMessage()
+    {
+        SquidErrorResponses.From(new InvalidOperationException("outer", new Exception("inner"))).Msg.ShouldBe("outer → inner");
+    }
+
+    [Fact]
+    public void From_ValidationFailure_ListsEachFieldError()
+    {
+        var exception = new ValidationException(new[] { new ValidationFailure("ProviderConfig.ClusterName", "Enter the EKS cluster name."), new ValidationFailure("ClusterUrl", "Enter the URL.") });
+
+        SquidErrorResponses.From(exception).FieldErrors.ShouldBe(new[] { new SquidFieldError("ProviderConfig.ClusterName", "Enter the EKS cluster name."), new SquidFieldError("ClusterUrl", "Enter the URL.") });
+    }
+
+    [Fact]
+    public void From_PermissionDenied_NamesThePermission_AndTheRolesThatGrantIt()
+    {
+        var response = SquidErrorResponses.From(new PermissionDeniedException(Permission.ProjectView, "denied"));
+
+        response.MissingPermission.ShouldBe("ProjectView");
+        response.SuggestedRoles.ShouldContain("Project Viewer");
+        response.Msg.ShouldEndWith("add 'ProjectView' to their existing role.");
+    }
+
+    [Fact]
+    public void From_ConfirmationRequired_CarriesThePlanSummaryAsData()
+    {
+        var confirmation = new PlanConfirmationDto { PlanId = "plan-1", Risk = ChangeRisk.High };
+
+        var response = SquidErrorResponses.From(new PlanConfirmationRequiredException(confirmation)).ShouldBeOfType<SquidResponse<PlanConfirmationDto>>();
+
+        response.ErrorKind.ShouldBe("ConfirmationRequired");
+        response.Data.ShouldBeSameAs(confirmation);
+    }
+
+    [Theory]
+    [InlineData(typeof(IdempotencyKeyReusedException), "IdempotencyKeyReused")]
+    [InlineData(typeof(HumanOnlyOperationException), "HumanOnlyOperation")]
+    [InlineData(typeof(PlanDriftedException), "PlanDrifted")]
+    [InlineData(typeof(PackageUploadTicketInvalidException), "UploadTicketInvalid")]
+    [InlineData(typeof(PackageUploadTicketExpiredException), "UploadTicketExpired")]
+    [InlineData(typeof(PackageUploadTicketUsedException), "UploadTicketUsed")]
+    [InlineData(typeof(PackageUploadSizeMismatchException), "UploadSizeMismatch")]
+    [InlineData(typeof(PackageUploadDigestMismatchException), "UploadDigestMismatch")]
+    [InlineData(typeof(InvalidOperationException), null)]
+    public void From_CarriesTheErrorKind(Type exceptionType, string expected)
+    {
+        SquidErrorResponses.From(Instance(exceptionType)).ErrorKind.ShouldBe(expected);
+    }
+
+    private static IEnumerable<Type> MappedTypes() => MappedStatuses.Select(row => (Type)row[0]);
+
+    private static IEnumerable<Type> AllExceptionTypes() => typeof(DryRunHaltException).Assembly.GetTypes().Concat(typeof(SquidResponse).Assembly.GetTypes()).Where(IsConcreteException).Concat([typeof(UnauthorizedAccessException), typeof(InvalidOperationException)]).OrderBy(t => t.FullName);
+
+    private static bool IsConcreteException(Type type) => typeof(Exception).IsAssignableFrom(type) && !type.IsAbstract && !type.ContainsGenericParameters;
+
+    // Built without running a constructor, so every exception type gets an instance; an abstract type stands in through a concrete subclass.
+    // A validation failure is built for real: the mapper reads its list of errors.
+    private static Exception Instance(Type type) => type == typeof(ValidationException) ? new ValidationException("invalid") : (Exception)RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => type.IsAssignableFrom(t) && !t.IsAbstract) : type);
+
+    private static string Json(SquidResponse response) => JsonSerializer.Serialize(response, response.GetType());
+
+    private static (SquidResponse Response, string RetryAfter) Filter(Exception exception)
+    {
+        var context = new ExceptionContext(new ActionContext(new DefaultHttpContext(), new RouteData(), new ActionDescriptor()), []) { Exception = exception };
+
+        new GlobalExceptionFilter().OnException(context);
+
+        var retryAfter = context.HttpContext.Response.Headers.RetryAfter.ToString();
+
+        return ((SquidResponse)context.Result.ShouldBeOfType<OkObjectResult>().Value, retryAfter == string.Empty ? null : retryAfter);
+    }
+}

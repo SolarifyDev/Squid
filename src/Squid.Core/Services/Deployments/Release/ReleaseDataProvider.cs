@@ -1,5 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Message.Requests.Deployments.Release;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Release;
 
@@ -14,6 +16,8 @@ public interface IReleaseDataProvider : IScopedDependency
     Task<Persistence.Entities.Deployments.Release> GetReleaseByIdAsync(int releaseId, CancellationToken cancellationToken = default);
 
     Task<(int, List<Persistence.Entities.Deployments.Release>)> GetReleasesAsync(int pageIndex, int pageSize, int projectId, int? channelId = null, CancellationToken cancellationToken = default);
+
+    Task<PagedResult<Persistence.Entities.Deployments.Release>> GetReleasePageAsync(ListReleasesRequest request, CancellationToken cancellationToken = default);
 
     Task<List<int>> GetReleaseIdsByDeploymentIdsAsync(List<int> deploymentIds, CancellationToken cancellationToken = default);
 
@@ -58,6 +62,32 @@ public class ReleaseDataProvider : IReleaseDataProvider
 
     public async Task<(int, List<Persistence.Entities.Deployments.Release>)> GetReleasesAsync(int pageIndex, int pageSize, int projectId, int? channelId = null, CancellationToken cancellationToken = default)
     {
+        var query = await BuildListQueryAsync(projectId, channelId, cancellationToken).ConfigureAwait(false);
+
+        var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+
+        query = query.OrderByDescending(x => x.CreatedDate).Skip((pageIndex - 1) * pageSize).Take(pageSize);
+
+        return (count, await query.ToListAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    public async Task<PagedResult<Persistence.Entities.Deployments.Release>> GetReleasePageAsync(ListReleasesRequest request, CancellationToken cancellationToken = default)
+    {
+        var query = await BuildListQueryAsync(request.ProjectId, request.ChannelId, cancellationToken).ConfigureAwait(false);
+
+        query = query.Where(x => x.SpaceId == request.SpaceId);
+
+        if (!string.IsNullOrWhiteSpace(request.Version)) query = query.Where(x => x.Version == request.Version.Trim());
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await query.OrderByDescending(x => x.CreatedDate).ThenByDescending(x => x.Id).Skip(request.Skip).Take(request.Take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<Persistence.Entities.Deployments.Release> { Items = items, TotalCount = totalCount };
+    }
+
+    // The project, channel and role-scope filters every release list shares; each list adds only its own space, ordering and paging.
+    private async Task<IQueryable<Persistence.Entities.Deployments.Release>> BuildListQueryAsync(int projectId, int? channelId, CancellationToken cancellationToken)
+    {
         var query = _repository.Query<Persistence.Entities.Deployments.Release>();
 
         if (channelId.HasValue)
@@ -65,13 +95,7 @@ public class ReleaseDataProvider : IReleaseDataProvider
 
         query = query.Where(x => x.ProjectId == projectId);
 
-        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
-
-        var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
-
-        query = query.OrderByDescending(x => x.CreatedDate).Skip((pageIndex - 1) * pageSize).Take(pageSize);
-
-        return (count, await query.ToListAsync(cancellationToken).ConfigureAwait(false));
+        return await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<Persistence.Entities.Deployments.Release> GetReleaseByVersionAsync(int projectId, int channelId, string version, CancellationToken cancellationToken = default)

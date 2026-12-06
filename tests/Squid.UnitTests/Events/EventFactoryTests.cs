@@ -1,5 +1,6 @@
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Events;
 
@@ -23,6 +24,24 @@ public sealed class EventFactoryTests
         @event.UserAgent.ShouldBe(userAgent);
         @event.UserId.ShouldBe(7);
         @event.Username.ShouldBe("alice");
+    }
+
+    [Theory]
+    [InlineData(CallerOrigin.None)]
+    [InlineData(CallerOrigin.AiAgentKey)]
+    [InlineData(CallerOrigin.Mcp)]
+    [InlineData(CallerOrigin.Assistant)]
+    public void Build_RecordsTheCallerOrigin(CallerOrigin origin)
+    {
+        var provenance = new RequestProvenance(EventIdentityEstablishedWith.ApiKey, 42, "agent/1.0") { Origin = origin };
+
+        EventFactory.Build(Request, ActingUser(7, "alice"), provenance).Origin.ShouldBe(origin);
+    }
+
+    [Fact]
+    public void Build_OnServer_RecordsNoAgentOrigin()
+    {
+        EventFactory.Build(Request, new InternalUser(), RequestProvenance.Server).Origin.ShouldBe(CallerOrigin.None);
     }
 
     [Fact]

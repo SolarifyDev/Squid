@@ -830,12 +830,13 @@ internal static class KubernetesPropertyParser
         var handler = new LifecycleHandlerSpec();
         var type = GetOptionalString(handlerElement, KubernetesContainerLifecyclePayloadProperties.Type) ?? string.Empty;
 
+        // With a type, the handler's fields sit next to it (flat) or, as the editor saves them, under the type's own key (nested).
         if (string.Equals(type, KubernetesContainerProbePayloadProperties.Exec, StringComparison.OrdinalIgnoreCase))
-            handler.Exec = ParseExecAction(handlerElement);
+            handler.Exec = ParseExecAction(handlerElement) ?? NestedOf(handlerElement, KubernetesContainerProbePayloadProperties.Exec, ParseExecAction);
         else if (string.Equals(type, KubernetesContainerProbePayloadProperties.HttpGet, StringComparison.OrdinalIgnoreCase))
-            handler.HttpGet = ParseHttpGetAction(handlerElement);
+            handler.HttpGet = ParseHttpGetAction(handlerElement) ?? NestedOf(handlerElement, KubernetesContainerProbePayloadProperties.HttpGet, ParseHttpGetAction);
         else if (string.Equals(type, KubernetesContainerProbePayloadProperties.TcpSocket, StringComparison.OrdinalIgnoreCase))
-            handler.TcpSocket = ParseTcpSocketAction(handlerElement);
+            handler.TcpSocket = ParseTcpSocketAction(handlerElement) ?? NestedOf(handlerElement, KubernetesContainerProbePayloadProperties.TcpSocket, ParseTcpSocketAction);
         else
         {
             if (handlerElement.TryGetProperty(KubernetesContainerProbePayloadProperties.Exec, out var execElement))
@@ -853,6 +854,8 @@ internal static class KubernetesPropertyParser
 
         return handler;
     }
+
+    private static T? NestedOf<T>(JsonElement handlerElement, string key, Func<JsonElement, T?> parse) where T : class => handlerElement.TryGetProperty(key, out var nested) ? parse(nested) : null;
 
     internal static void AppendKeyValueIfNotNullOrWhiteSpace(StringBuilder sb, string indent, string key, string? value)
     {

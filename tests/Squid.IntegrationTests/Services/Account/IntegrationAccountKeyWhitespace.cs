@@ -24,7 +24,8 @@ namespace Squid.IntegrationTests.Services.Account;
 /// signs with the trimmed key and says it ignored the whitespace; the kubectl context script carries the trimmed key),
 /// and re-saving such an account stores it trimmed.
 /// </summary>
-public class IntegrationAccountKeyWhitespace : TestBase
+[Collection(Squid.IntegrationTests.Helpers.SharedRedisCollection.Name)]
+public class IntegrationAccountKeyWhitespace : IntegrationTestBase<IntegrationAccountKeyWhitespace>
 {
     private const int SpaceId = 871;
     private const string AccessKey = "AKIAWHITESPACE0001";

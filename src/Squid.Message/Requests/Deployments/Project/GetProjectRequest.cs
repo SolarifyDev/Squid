@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Project;
 
 [RequiresPermission(Permission.ProjectView)]
+[MessageSummary("Get a project.")]
 public class GetProjectRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

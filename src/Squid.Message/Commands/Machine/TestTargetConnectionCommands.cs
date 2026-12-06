@@ -12,6 +12,8 @@ namespace Squid.Message.Commands.Machine;
 /// Runs the real health check against the cluster and records nothing.
 /// </summary>
 [RequiresPermission(Permission.MachineCreate)]
+[MessageSummary("Test the connection of an unsaved Kubernetes API target.")]
+[ChangeRisk(ChangeRisk.High)]
 public class TestKubernetesApiConnectionCommand : ICommand, ISpaceScoped, IKubernetesApiConnectionSettings
 {
     public int SpaceId { get; set; }
@@ -35,6 +37,8 @@ public class TestKubernetesApiConnectionCommand : ICommand, ISpaceScoped, IKuber
 /// target). Runs the real health check and records nothing. Environments left out are the saved target's.
 /// </summary>
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Test unsaved edits to a Kubernetes API target's connection.")]
+[ChangeRisk(ChangeRisk.High)]
 public record TestMachineConnectionDraftCommand : ICommand, ISpaceScoped, IKubernetesApiConnectionSettings
 {
     public int SpaceId { get; set; }
@@ -56,6 +60,8 @@ public record TestMachineConnectionDraftCommand : ICommand, ISpaceScoped, IKuber
 
 /// <summary>Tests the connection of a saved target: the same check as its manual health check, which it records.</summary>
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Test the connection of a saved machine.")]
+[ChangeRisk(ChangeRisk.High)]
 public class TestMachineConnectionCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
@@ -64,5 +70,19 @@ public class TestMachineConnectionCommand : ICommand, ISpaceScoped
 }
 
 public class TestConnectionResponse : SquidResponse<ConnectionTestResult>
+{
+}
+
+// One response type per command, each the shared envelope with no members of its own: the JSON is the same, and every action's 200 type
+// names the one message that produces it.
+public class TestKubernetesApiConnectionResponse : TestConnectionResponse
+{
+}
+
+public class TestMachineConnectionDraftResponse : TestConnectionResponse
+{
+}
+
+public class TestMachineConnectionResponse : TestConnectionResponse
 {
 }

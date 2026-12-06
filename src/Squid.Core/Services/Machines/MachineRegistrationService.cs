@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Machines.Exceptions;
+using Squid.Core.Services.Spaces;
 using Squid.Core.Settings.SelfCert;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Models.Authorization;
@@ -33,6 +34,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
     private readonly IEnvironmentDataProvider _environmentDataProvider;
     private readonly IPollingTrustDistributor _trustDistributor;
     private readonly SelfCertSetting _selfCertSetting;
+    private readonly ISpaceReferenceValidator _spaceReferences;
     private readonly Security.IAtRestSecretProtector _protector;
     private readonly Validation.IKubernetesApiTargetValidator _targetValidator;
     private readonly IResourceScopeGuard _scopeGuard;
@@ -45,6 +47,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         IEnvironmentDataProvider environmentDataProvider,
         IPollingTrustDistributor trustDistributor,
         SelfCertSetting selfCertSetting,
+        ISpaceReferenceValidator spaceReferences,
         Security.IAtRestSecretProtector protector = null,
         Validation.IKubernetesApiTargetValidator targetValidator = null,
         IResourceScopeGuard scopeGuard = null)
@@ -55,6 +58,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         _environmentDataProvider = environmentDataProvider;
         _trustDistributor = trustDistributor;
         _selfCertSetting = selfCertSetting;
+        _spaceReferences = spaceReferences;
         _protector = protector;
         _targetValidator = targetValidator;
     }
@@ -82,7 +86,22 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         };
     }
 
-    private async Task<string> ResolveEnvironmentIdsAsync(string environmentNames, CancellationToken ct)
+    // Registration is called by scripts in the field: an id that matches nothing is stored as it always was, one of another space is refused.
+    private async Task EnsureReferencesNotInOtherSpaceAsync(Machine machine, CancellationToken ct)
+    {
+        foreach (var (kind, ids) in MachineReferences.Of(machine))
+            await _spaceReferences.EnsureNoneInOtherSpaceAsync(machine.SpaceId, kind, ids, [], ct).ConfigureAwait(false);
+    }
+
+    // Re-registering updates the agent's existing machine, so the caller must be acting in that machine's space.
+    private void EnsureExistingMachineInCallersSpace(Machine existing)
+    {
+        if (existing == null) return;
+
+        _scopeGuard?.Ensure(existing.SpaceId, []);
+    }
+
+    private async Task<string> ResolveEnvironmentIdsAsync(string environmentNames, int spaceId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(environmentNames))
             return "[]";
@@ -94,12 +113,26 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         if (names.Count == 0)
             return "[]";
 
-        var environments = await _environmentDataProvider.GetEnvironmentsByNamesAsync(names, ct).ConfigureAwait(false);
+        var environments = await _environmentDataProvider.GetEnvironmentsByNamesAsync(names, spaceId, ct).ConfigureAwait(false);
 
         // Named environments only become ids here: a scoped caller may register a machine only into environments in their scope.
-        _scopeGuard?.Ensure(environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
+        _scopeGuard?.Ensure(spaceId, environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
 
         return JsonSerializer.Serialize(environments.Select(e => e.Id).ToList());
+    }
+
+    // Agents register again on every start. When a named environment is not found (renamed, deleted, or in another space than the one the agent
+    // names), keep what the machine has rather than silently leaving it in fewer environments, where deployments stop finding it.
+    private static string ReRegisteredEnvironmentIds(Machine existing, string environmentNames, string resolvedEnvironmentIds)
+    {
+        var requested = (environmentNames ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var found = JsonSerializer.Deserialize<List<int>>(resolvedEnvironmentIds).Count;
+
+        if (found >= requested) return resolvedEnvironmentIds;
+
+        Log.Warning("Machine {MachineName} re-registered naming environments {EnvironmentNames}, {Found} of {Requested} found in its space; keeping its environments {EnvironmentIds}", existing.Name, environmentNames, found, requested, existing.EnvironmentIds);
+
+        return existing.EnvironmentIds;
     }
 
     private static string SerializeRolesFromCsv(string csvRoles)
@@ -111,11 +144,12 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         return JsonSerializer.Serialize(roles);
     }
 
+    // A machine naming no policy gets the default policy of its own space.
     private async Task AssignDefaultPolicyAsync(Machine machine, CancellationToken cancellationToken)
     {
         if (machine.MachinePolicyId != null) return;
 
-        var defaultPolicy = await _policyDataProvider.GetDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var defaultPolicy = await _policyDataProvider.GetDefaultAsync(machine.SpaceId, cancellationToken).ConfigureAwait(false);
 
         if (defaultPolicy == null) return;
 

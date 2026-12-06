@@ -14,6 +14,8 @@ namespace Squid.Message.Commands.Publishing;
 [RequiresPermission(Permission.ReleaseCreate)]
 [RequiresPermission(Permission.ReleaseEdit)]
 [RequiresPermission(Permission.DeploymentCreate)]
+[MessageSummary("Publish a built-in package as an app: create its project and release, then deploy it.")]
+[ChangeRisk(ChangeRisk.High)]
 public class PublishPackageCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
@@ -41,6 +43,7 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
     public int? ProjectGroupId { get; set; }
 
     /// <summary>Optional: used only when the project is created; the space's first lifecycle that lists the environment when absent.</summary>
+    [ResourceScope(ResourceKind.Lifecycle)]
     public int? LifecycleId { get; set; }
 }
 

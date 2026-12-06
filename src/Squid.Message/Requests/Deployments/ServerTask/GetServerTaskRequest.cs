@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.ServerTask;
 
 [RequiresPermission(Permission.TaskView)]
+[MessageSummary("Get a task.")]
 public class GetServerTaskRequest : IRequest
 {
     [ResourceScope(ResourceKind.ServerTask)]
@@ -15,6 +16,7 @@ public class GetServerTaskRequest : IRequest
 public class GetServerTaskResponse : SquidResponse<ServerTaskSummaryDto>;
 
 [RequiresPermission(Permission.TaskView)]
+[MessageSummary("Get a task with its activity tree and logs.")]
 public class GetServerTaskDetailsRequest : IRequest
 {
     [ResourceScope(ResourceKind.ServerTask)]
@@ -28,6 +30,7 @@ public class GetServerTaskDetailsRequest : IRequest
 public class GetServerTaskDetailsResponse : SquidResponse<ServerTaskDetailsDto>;
 
 [RequiresPermission(Permission.TaskView)]
+[MessageSummary("Get a page of a task's log.")]
 public class GetServerTaskLogsRequest : IRequest
 {
     [ResourceScope(ResourceKind.ServerTask)]
@@ -41,6 +44,7 @@ public class GetServerTaskLogsRequest : IRequest
 public class GetServerTaskLogsResponse : SquidResponse<ServerTaskLogPageDto>;
 
 [RequiresPermission(Permission.TaskView)]
+[MessageSummary("Get a page of the log of one step of a task.")]
 public class GetServerTaskNodeLogsRequest : IRequest
 {
     [ResourceScope(ResourceKind.ServerTask)]

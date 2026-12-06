@@ -25,6 +25,9 @@ public sealed class KubectlContextScriptHarness : IDisposable
         #!/bin/bash
         echo "kubectl $*" >> "$STUB_LOG"
         if [ "$1" = "config" ] && [ -n "${STUB_REAL_KUBECTL:-}" ]; then exec "$STUB_REAL_KUBECTL" "$@"; fi
+        # Without a real kubectl the stub still "writes" the credentials the way kubectl does, so the script's own step of
+        # putting each secret into the kubeconfig (in place of its placeholder) has a file to work on.
+        if [ "$1 $2" = "config set-credentials" ] && [ -n "${KUBECONFIG:-}" ]; then printf '# %s\n' "$*" >> "$KUBECONFIG"; fi
         case "$1 $2" in
           "get --raw")
             if [ -n "${STUB_API_ERROR:-}" ]; then echo "$STUB_API_ERROR" >&2; exit 1; fi
@@ -44,6 +47,8 @@ public sealed class KubectlContextScriptHarness : IDisposable
         tool="$(basename "$0")"
         echo "$tool $*" >> "$STUB_LOG"
         if [ "$tool" = "aws" ]; then
+          # What `--cli-input-json file://...` hands the AWS CLI (the file is gone once the script ends).
+          for arg in "$@"; do case "$arg" in file://*) echo "aws-input $(cat "${arg#file://}")" >> "$STUB_LOG" ;; esac; done
           echo "aws-env AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-<unset>} AWS_PROFILE=${AWS_PROFILE:-<unset>} AWS_DEFAULT_PROFILE=${AWS_DEFAULT_PROFILE:-<unset>}" >> "$STUB_LOG"
           region=""; prev=""
           for arg in "$@"; do if [ "$prev" = "--region" ]; then region="$arg"; fi; prev="$arg"; done

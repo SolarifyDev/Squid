@@ -20,7 +20,7 @@ using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 
 namespace Squid.UnitTests.Services.Publishing;
 
-public class DeploymentPlanApplierTests
+public partial class DeploymentPlanApplierTests
 {
     private const int SpaceId = 3;
     private const int ProcessId = 50;
@@ -298,11 +298,11 @@ public class DeploymentPlanApplierTests
     public async Task ExistingProject_IsCheckedAgainstTheCallersScopeInTheTargetEnvironment_BeforeAnyWrite()
     {
         ProjectExistsWithMarker("old");
-        _scopeGuard.Setup(g => g.Ensure(It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new PermissionDeniedException(Permission.ProcessEdit, "out of scope"));
+        _scopeGuard.Setup(g => g.Ensure(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new PermissionDeniedException(Permission.ProcessEdit, "out of scope"));
 
         await Should.ThrowAsync<PermissionDeniedException>(() => Applier().ApplyAsync(Application(Plan()), CancellationToken.None));
 
-        _scopeGuard.Verify(g => g.Ensure(It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Single() == new ResourceScopeTarget(ProjectId, 0, EnvironmentId))), Times.Once);
+        _scopeGuard.Verify(g => g.Ensure(SpaceId, It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Single() == new ResourceScopeTarget(ProjectId, 0, EnvironmentId))), Times.Once);
         _steps.VerifyNoOtherCalls();
         _published.Verify(p => p.UpsertEnvironmentVariableAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }

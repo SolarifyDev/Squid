@@ -10,6 +10,7 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.OctopusImport.Secrets;
+using Squid.Core.Services.Security;
 using Squid.Message.Constants;
 
 namespace Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
@@ -20,6 +21,7 @@ public sealed class PrepareDeploymentPhase(
     IDeploymentTargetFinder targetFinder,
     IDeploymentDataProvider deploymentDataProvider,
     IActionHandlerRegistry actionHandlerRegistry,
+    Lazy<IAtRestSecretProtector> secretProtector,
     IRepository repository = null,
     IImportedSecretPreflight importedSecrets = null) : IDeploymentPipelinePhase
 {
@@ -34,6 +36,7 @@ public sealed class PrepareDeploymentPhase(
         await EnsureImportedSecretsPresentAsync(ctx, ct).ConfigureAwait(false);
 
         ConvertSnapshotToSteps(ctx);
+        UnprotectSecretProperties(ctx);
         InjectPackageAcquisitionSteps(ctx);
         DetectServerOnlyDeployment(ctx);
 
@@ -209,6 +212,12 @@ public sealed class PrepareDeploymentPhase(
     private static void ConvertSnapshotToSteps(DeploymentTaskContext ctx)
     {
         ctx.Steps = ProcessSnapshotStepConverter.Convert(ctx.ProcessSnapshot);
+    }
+
+    // The snapshot holds secret step properties as stored (encrypted); the steps this deployment runs are the one place they are decrypted.
+    private void UnprotectSecretProperties(DeploymentTaskContext ctx)
+    {
+        SecretActionProperties.Unprotect(ctx.Steps.SelectMany(s => s.Actions ?? []).SelectMany(a => a.Properties ?? []), secretProtector);
     }
 
     private static void InjectPackageAcquisitionSteps(DeploymentTaskContext ctx)

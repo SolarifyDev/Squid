@@ -1,3 +1,4 @@
+using Squid.Api.Routing;
 using Squid.Message.Commands.Deployments.ExternalFeed;
 using Squid.Message.Requests.Deployments.ExternalFeed;
 
@@ -5,6 +6,7 @@ namespace Squid.Api.Controllers;
 
 [ApiController]
 [Route("api/external-feeds")]
+[CanonicalRoutes("2026-12-02")]
 public class ExternalFeedController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -15,6 +17,7 @@ public class ExternalFeedController : ControllerBase
     }
 
     [HttpPost("create")]
+    [CanonicalRoute("POST", "", CreatedAt = nameof(GetExternalFeedAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateExternalFeedResponse))]
     public async Task<IActionResult> CreateExternalFeedAsync([FromBody] CreateExternalFeedCommand command)
     {
@@ -24,6 +27,7 @@ public class ExternalFeedController : ControllerBase
     }
 
     [HttpPost("update")]
+    [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateExternalFeedResponse))]
     public async Task<IActionResult> UpdateExternalFeedAsync([FromBody] UpdateExternalFeedCommand command)
     {
@@ -33,6 +37,7 @@ public class ExternalFeedController : ControllerBase
     }
 
     [HttpPost("delete")]
+    [CanonicalRoute("DELETE", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteExternalFeedsResponse))]
     public async Task<IActionResult> DeleteExternalFeedsAsync([FromBody] DeleteExternalFeedsCommand command)
     {
@@ -42,6 +47,7 @@ public class ExternalFeedController : ControllerBase
     }
 
     [HttpGet("list")]
+    [SucceededBy(nameof(ListExternalFeedsAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetExternalFeedsResponse))]
     public async Task<IActionResult> GetExternalFeedsAsync([FromQuery] GetExternalFeedsRequest request)
     {
@@ -50,7 +56,26 @@ public class ExternalFeedController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ExternalFeedListResponse))]
+    public async Task<IActionResult> ListExternalFeedsAsync([FromQuery] ExternalFeedListRequest request)
+    {
+        var response = await _mediator.RequestAsync<ExternalFeedListRequest, ExternalFeedListResponse>(request).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "{id:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetExternalFeedResponse))]
+    public async Task<IActionResult> GetExternalFeedAsync([FromQuery] GetExternalFeedRequest request)
+    {
+        var response = await _mediator.RequestAsync<GetExternalFeedRequest, GetExternalFeedResponse>(request).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpPost("test")]
+    [CanonicalRoute("POST", "{id:int}/connection-tests")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestExternalFeedResponse))]
     public async Task<IActionResult> TestExternalFeedAsync([FromBody] TestExternalFeedCommand command)
     {
@@ -60,6 +85,7 @@ public class ExternalFeedController : ControllerBase
     }
 
     [HttpGet("search-packages")]
+    [CanonicalRoute("GET", "{feedId:int}/packages")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SearchFeedPackagesResponse))]
     public async Task<IActionResult> SearchFeedPackagesAsync([FromQuery] SearchFeedPackagesRequest request)
     {
@@ -69,6 +95,7 @@ public class ExternalFeedController : ControllerBase
     }
 
     [HttpGet("package-versions")]
+    [CanonicalRoute("GET", "{feedId:int}/packages/{packageId}/versions")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SearchFeedPackageVersionsResponse))]
     public async Task<IActionResult> SearchFeedPackageVersionsAsync([FromQuery] SearchFeedPackageVersionsRequest request)
     {
@@ -78,6 +105,7 @@ public class ExternalFeedController : ControllerBase
     }
 
     [HttpPost("package-notes")]
+    [CanonicalRoute("GET", "package-notes")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetPackageNotesResponse))]
     public async Task<IActionResult> GetPackageNotesAsync([FromBody] GetPackageNotesRequest request)
     {

@@ -6,9 +6,12 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Teams;
 
 [RequiresPermission(Permission.TeamEdit)]
-[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
+[MessageSummary("Add a user to a team.")]
+[ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class AddTeamMemberCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Team)]
     public int TeamId { get; set; }
     public int UserId { get; set; }
 

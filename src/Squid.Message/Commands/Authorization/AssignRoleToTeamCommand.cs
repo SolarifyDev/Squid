@@ -7,9 +7,12 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Authorization;
 
 [RequiresPermission(Permission.TeamEdit)]
-[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
+[MessageSummary("Assign a user role to a team, optionally limited to projects and environments.")]
+[ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class AssignRoleToTeamCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Team)]
     public int TeamId { get; set; }
     public int UserRoleId { get; set; }
 

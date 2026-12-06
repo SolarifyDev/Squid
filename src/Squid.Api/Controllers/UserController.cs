@@ -1,10 +1,16 @@
+using System.Net;
+using System.Security.Claims;
+using Squid.Api.Routing;
 using Squid.Message.Commands.Account;
 using Squid.Message.Requests.Account;
+using Squid.Message.Requests.Authorization;
+using Squid.Message.Response;
 
 namespace Squid.Api.Controllers;
 
 [ApiController]
 [Route("api/users")]
+[CanonicalRoutes("2026-11-29")]
 public class UserController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -15,6 +21,7 @@ public class UserController : ControllerBase
     }
 
     [HttpGet("list")]
+    [SucceededBy(nameof(ListUsersAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetUsersResponse))]
     public async Task<IActionResult> GetAllAsync()
     {
@@ -24,6 +31,7 @@ public class UserController : ControllerBase
     }
 
     [HttpPost("create")]
+    [CanonicalRoute("POST", "")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateUserResponse))]
     public async Task<IActionResult> CreateAsync([FromBody] CreateUserCommand command)
     {
@@ -31,4 +39,69 @@ public class UserController : ControllerBase
 
         return Ok(response);
     }
+
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListUsersResponse))]
+    public async Task<IActionResult> ListUsersAsync([FromQuery] ListUsersRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListUsersRequest, ListUsersResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    // The caller's own account, read with the user id of the signed-in principal exactly as auth/me reads it.
+    [CanonicalRoute("GET", "me")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetCurrentUserResponse))]
+    public async Task<IActionResult> GetMeAsync(CancellationToken cancellationToken)
+    {
+        if (CallerId() is not { } userId) return Unauthorized(new SquidResponse { Code = HttpStatusCode.Unauthorized, Msg = "Invalid token" });
+
+        var response = await _mediator.RequestAsync<GetCurrentUserRequest, GetCurrentUserResponse>(new GetCurrentUserRequest { UserId = userId }, cancellationToken).ConfigureAwait(false);
+
+        if (response.Data == null) return Unauthorized(new SquidResponse { Code = HttpStatusCode.Unauthorized, Msg = "User not found" });
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "me/permissions")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMyPermissionsResponse))]
+    public async Task<IActionResult> GetMyPermissionsAsync(CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetMyPermissionsRequest, GetMyPermissionsResponse>(new GetMyPermissionsRequest(), cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    // The caller's own password: whatever user id the body names is replaced by the signed-in principal's.
+    [CanonicalRoute("POST", "me/password")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ChangePasswordResponse))]
+    public Task<IActionResult> ChangeMyPasswordAsync([FromBody] ChangePasswordCommand command, CancellationToken cancellationToken)
+    {
+        if (CallerId() is not { } userId) return Task.FromResult<IActionResult>(Unauthorized(new SquidResponse { Code = HttpStatusCode.Unauthorized, Msg = "Invalid token" }));
+
+        command.UserId = userId;
+
+        return ChangeUserPasswordAsync(command, cancellationToken);
+    }
+
+    // Another user's password needs UserEdit; the caller's own needs the current password. Both rules live in the command's handler.
+    [CanonicalRoute("POST", "{userId:int}/password")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ChangePasswordResponse))]
+    public async Task<IActionResult> ChangeUserPasswordAsync([FromBody] ChangePasswordCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<ChangePasswordCommand, ChangePasswordResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("PUT", "{userId:int}/status")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateUserStatusResponse))]
+    public async Task<IActionResult> UpdateUserStatusAsync([FromBody] UpdateUserStatusCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<UpdateUserStatusCommand, UpdateUserStatusResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    private int? CallerId() => int.TryParse(User.Claims.FirstOrDefault(x => x.Type == ClaimTypes.NameIdentifier)?.Value, out var userId) ? userId : null;
 }

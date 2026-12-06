@@ -22,23 +22,33 @@ public class CreateReleaseCommandValidatorTests
         result.IsValid.ShouldBeTrue();
     }
 
+    // The server works out a missing version (the next after the channel's latest release) and a missing channel (the project's default).
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public void Empty_Version_Fails(string version)
+    [InlineData(null, 1)]
+    [InlineData("", 1)]
+    [InlineData("   ", 1)]
+    [InlineData("1.0.0", 0)]
+    [InlineData(null, 0)]
+    public void Missing_Version_Or_Channel_Passes(string version, int channelId)
     {
-        var command = new CreateReleaseCommand
-        {
-            Version = version,
-            ProjectId = 1,
-            ChannelId = 1
-        };
+        var command = new CreateReleaseCommand { Version = version, ProjectId = 1, ChannelId = channelId };
 
-        var result = _validator.Validate(command);
+        _validator.Validate(command).IsValid.ShouldBeTrue();
+    }
 
-        result.IsValid.ShouldBeFalse();
-        result.Errors.ShouldContain(e => e.PropertyName == "Version");
+    // A historical import names the version Octopus gave it; it is never worked out.
+    [Fact]
+    public void AHistoricalImport_StillRequiresAVersion()
+    {
+        _validator.Validate(new CreateReleaseCommand { ProjectId = 1, ChannelId = 1, IsHistoricalImport = true }).Errors.ShouldContain(e => e.PropertyName == "Version");
+    }
+
+    [Fact]
+    public void TooLong_Version_Fails()
+    {
+        var command = new CreateReleaseCommand { Version = new string('1', 350), ProjectId = 1 };
+
+        _validator.Validate(command).Errors.ShouldContain(e => e.PropertyName == "Version");
     }
 
     [Theory]
@@ -60,7 +70,6 @@ public class CreateReleaseCommandValidatorTests
     }
 
     [Theory]
-    [InlineData(0)]
     [InlineData(-1)]
     public void Invalid_ChannelId_Fails(int channelId)
     {

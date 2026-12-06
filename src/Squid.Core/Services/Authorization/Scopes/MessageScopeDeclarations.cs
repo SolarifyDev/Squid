@@ -11,7 +11,8 @@ public sealed record ResourceScopeDeclaration(ResourceKind Kind, string Path, Fu
 
 /// <summary>
 /// Finds every <see cref="ResourceScopeAttribute"/> a message type declares, on its own properties and on the properties of the Squid.Message
-/// models it holds (directly or in collections), to a bounded depth. Computed once per message type.
+/// models it holds (directly or in collections), to a bounded depth. Computed once per message type. <see cref="ReferencesFor"/> finds the
+/// <see cref="ReferencesResourceAttribute"/> declarations the same way.
 /// </summary>
 public static class MessageScopeDeclarations
 {
@@ -19,10 +20,14 @@ public static class MessageScopeDeclarations
 
     private static readonly Assembly MessageAssembly = typeof(ResourceScopeAttribute).Assembly;
     private static readonly ConcurrentDictionary<Type, IReadOnlyList<ResourceScopeDeclaration>> Cache = new();
+    private static readonly ConcurrentDictionary<Type, IReadOnlyList<ResourceScopeDeclaration>> ReferenceCache = new();
 
-    private sealed record Step(Type MessageType, Type Type, Func<object, IEnumerable<object>> Reach, string Path, int Depth);
+    private sealed record Step(Type MessageType, Type Type, Func<object, IEnumerable<object>> Reach, string Path, int Depth, Func<PropertyInfo, ResourceKind?> Declared);
 
-    public static IReadOnlyList<ResourceScopeDeclaration> For(Type messageType) => Cache.GetOrAdd(messageType, Discover);
+    public static IReadOnlyList<ResourceScopeDeclaration> For(Type messageType) => Cache.GetOrAdd(messageType, type => Discover(type, property => property.GetCustomAttribute<ResourceScopeAttribute>()?.Kind));
+
+    /// <summary>The resources a message reaches without naming them for authorization (<see cref="ReferencesResourceAttribute"/>), found like <see cref="For"/>.</summary>
+    public static IReadOnlyList<ResourceScopeDeclaration> ReferencesFor(Type messageType) => ReferenceCache.GetOrAdd(messageType, type => Discover(type, property => property.GetCustomAttribute<ReferencesResourceAttribute>()?.Kind));
 
     public static IEnumerable<int> ReadIds(ResourceScopeDeclaration declaration, object message) => declaration.ReadIds(message).Where(id => id > 0).Distinct();
 
@@ -42,11 +47,11 @@ public static class MessageScopeDeclarations
 
     public static IEnumerable<PropertyInfo> ScannableProperties(Type type) => type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.GetIndexParameters().Length == 0);
 
-    private static IReadOnlyList<ResourceScopeDeclaration> Discover(Type messageType)
+    private static IReadOnlyList<ResourceScopeDeclaration> Discover(Type messageType, Func<PropertyInfo, ResourceKind?> declared)
     {
         var found = new List<ResourceScopeDeclaration>();
 
-        Walk(new Step(messageType, messageType, message => [message], string.Empty, 0), found);
+        Walk(new Step(messageType, messageType, message => [message], string.Empty, 0, declared), found);
 
         return found;
     }
@@ -55,9 +60,9 @@ public static class MessageScopeDeclarations
     {
         foreach (var property in ScannableProperties(step.Type))
         {
-            var attribute = property.GetCustomAttribute<ResourceScopeAttribute>();
+            var kind = step.Declared(property);
 
-            if (attribute != null) found.Add(Declare(step, property, attribute.Kind));
+            if (kind != null) found.Add(Declare(step, property, kind.Value));
             else Descend(step, property, found);
         }
     }
@@ -71,7 +76,7 @@ public static class MessageScopeDeclarations
 
         if (!IsMessageModel(modelType)) return;
 
-        Walk(new Step(step.MessageType, modelType, ReachChildren(step.Reach, property, elementType != null), $"{step.Path}{property.Name}{(elementType != null ? "[]" : string.Empty)}.", step.Depth + 1), found);
+        Walk(new Step(step.MessageType, modelType, ReachChildren(step.Reach, property, elementType != null), $"{step.Path}{property.Name}{(elementType != null ? "[]" : string.Empty)}.", step.Depth + 1, step.Declared), found);
     }
 
     private static Func<object, IEnumerable<object>> ReachChildren(Func<object, IEnumerable<object>> reach, PropertyInfo property, bool isCollection)

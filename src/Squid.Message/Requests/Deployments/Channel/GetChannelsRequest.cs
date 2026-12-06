@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Channel;
 
 [RequiresPermission(Permission.ChannelView)]
+[MessageSummary("List the channels of the current space.")]
 public class GetChannelsRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -143,14 +143,7 @@ public sealed class FakeMachineRegistrationServer : IAsyncDisposable
     {
         _cts.Cancel();
 
-        try
-        {
-            _listener.Stop();
-        }
-        catch
-        {
-            // ignore
-        }
+        CloseListener();
 
         try
         {
@@ -162,7 +155,6 @@ public sealed class FakeMachineRegistrationServer : IAsyncDisposable
         }
         finally
         {
-            CloseListener();
             _cts.Dispose();
         }
     }

@@ -28,7 +28,7 @@ namespace Squid.Message.Requests.Machines;
 /// <para><b>Version resolution:</b>
 /// <list type="bullet">
 ///   <item><c>Version = "latest"</c> or null → resolves via
-///         <see cref="Squid.Core.Services.Machines.Upgrade.ITentacleVersionRegistry"/>:
+///         <c>ITentacleVersionRegistry</c>:
 ///         GitHub Releases for Windows, Docker Hub tag for Linux.
 ///         Both are typically released on the same git tag, so the resolved
 ///         version is identical across OSes — but each is queried independently
@@ -50,6 +50,7 @@ namespace Squid.Message.Requests.Machines;
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("List the Tentacle download links.")]
 public class GetTentacleDownloadsRequest : IRequest
 {
     /// <summary>

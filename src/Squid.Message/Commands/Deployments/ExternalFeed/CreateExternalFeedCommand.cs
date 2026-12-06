@@ -8,6 +8,8 @@ namespace Squid.Message.Commands.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedEdit)]
 [SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("Create a package feed in the current space.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class CreateExternalFeedCommand : ICommand, ISpaceScoped
 {
     public string FeedType { get; set; }
@@ -18,7 +20,7 @@ public class CreateExternalFeedCommand : ICommand, ISpaceScoped
 
     public string Username { get; set; }
     
-    public string Password { get; set; }
+    [SecretField] public string Password { get; set; }
 
     public string Name { get; set; }
 

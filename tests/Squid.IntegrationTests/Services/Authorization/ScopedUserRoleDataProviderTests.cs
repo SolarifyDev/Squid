@@ -4,7 +4,7 @@ using Squid.Core.Services.Teams;
 
 namespace Squid.IntegrationTests.Services.Authorization;
 
-public class ScopedUserRoleDataProviderTests : TestBase
+public class ScopedUserRoleDataProviderTests : IntegrationTestBase<ScopedUserRoleDataProviderTests>
 {
     public ScopedUserRoleDataProviderTests()
         : base("ScopedUserRoleDataProvider", "squid_it_scoped_user_role_data_provider")

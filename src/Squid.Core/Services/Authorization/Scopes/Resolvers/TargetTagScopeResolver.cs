@@ -1,0 +1,17 @@
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Message.Enums;
+
+namespace Squid.Core.Services.Authorization.Scopes.Resolvers;
+
+public sealed class TargetTagScopeResolver(IRepository repository) : SpaceOnlyResourceScopeResolver
+{
+    public override ResourceKind Kind => ResourceKind.TargetTag;
+
+    protected override async Task<List<SpaceOwner>> ReadSpacesAsync(List<int> ids, CancellationToken ct)
+    {
+        var rows = await repository.QueryNoTracking<TargetTag>(t => ids.Contains(t.Id)).Select(t => new { t.Id, t.SpaceId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
+
+        return rows.Select(r => new SpaceOwner(r.Id, r.SpaceId)).ToList();
+    }
+}

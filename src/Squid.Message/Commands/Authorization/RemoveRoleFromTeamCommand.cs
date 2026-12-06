@@ -6,10 +6,14 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Authorization;
 
 [RequiresPermission(Permission.TeamEdit)]
-[SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
+[MessageSummary("Remove a user role from a team.")]
+[ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class RemoveRoleFromTeamCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Team)]
     public int TeamId { get; set; }
+    [ResourceScope(ResourceKind.ScopedUserRole)]
     public int ScopedUserRoleId { get; set; }
 
     // P0-D.2: injected by SpaceIdInjectionSpecification from the X-Space-Id header.

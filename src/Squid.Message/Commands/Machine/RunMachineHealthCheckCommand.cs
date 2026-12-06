@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Run a health check on a machine.")]
+[ChangeRisk(ChangeRisk.High)]
 public class RunMachineHealthCheckCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

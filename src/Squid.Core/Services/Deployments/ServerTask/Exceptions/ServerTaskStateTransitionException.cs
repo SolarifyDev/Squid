@@ -1,6 +1,8 @@
+using Squid.Core.Services.Common.Exceptions;
+
 namespace Squid.Core.Services.Deployments.ServerTask.Exceptions;
 
-public class ServerTaskStateTransitionException : InvalidOperationException
+public class ServerTaskStateTransitionException : InvalidOperationException, IResourceConflictException
 {
     public string FromState { get; }
 

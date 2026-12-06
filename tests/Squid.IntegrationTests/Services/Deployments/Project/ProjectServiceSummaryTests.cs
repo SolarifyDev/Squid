@@ -5,7 +5,7 @@ using Squid.Message.Requests.Deployments.Project;
 
 namespace Squid.IntegrationTests.Services.Deployments.Project;
 
-public class ProjectServiceSummaryTests : TestBase
+public class ProjectServiceSummaryTests : IntegrationTestBase<ProjectServiceSummaryTests>
 {
     public ProjectServiceSummaryTests()
         : base("ProjectServiceSummary", "squid_it_project_summary")

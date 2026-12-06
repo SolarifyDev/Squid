@@ -1,7 +1,11 @@
 using Correlate.AspNetCore;
 using Correlate.DependencyInjection;
+using Squid.Api.AiAgents;
 using Squid.Api.Filters;
+using Squid.Api.Mcp;
+using Squid.Api.PackageUploads;
 using Squid.Api.Controllers;
+using Squid.Api.OpenApi;
 using Squid.Api.Routing;
 using Squid.Core.Constants;
 using Squid.Core.Services.OctopusImport.Octopus;
@@ -33,6 +37,7 @@ public class Startup
         services.AddCorsPolicy(Configuration);
         services.AddCustomAuthentication(Configuration);
         services.AddSquidHangfire(Configuration);
+        services.AddSquidMcp();
         services.AddMvc(options =>
         {
             options.Filters.Add<GlobalExceptionFilter>();
@@ -44,7 +49,7 @@ public class Startup
     {
         if (env.IsDevelopment())
         {
-            app.UseSwagger();
+            app.UseSwagger(c => c.PreSerializeFilters.Add((document, _) => DevelopmentSwaggerUi.KeepBearerPrompt(document)));
             app.UseSwaggerUI(c => { c.SwaggerEndpoint("/swagger/v1/swagger.json", "Squid.Api.xml"); });
         }
 
@@ -52,12 +57,16 @@ public class Startup
         app.UseCorrelate();
         app.UseBundledSpaFiles(env);
         app.UseRouting();
+        app.UseAiAgentEntry();
         app.UseCors();
         app.UseAuthentication();
         app.UseAuthorization();
         app.UseEndpoints(endpoints =>
         {
             endpoints.MapControllers();
+            endpoints.MapOpenApiDocuments();
+            endpoints.MapSquidMcp();
+            endpoints.MapSquidPackageUploads();
             endpoints.MapBundledSpaFallback(env);
         });
         app.UseSquidHangfire(Configuration);

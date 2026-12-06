@@ -10,7 +10,7 @@ using Squid.Message.Models.Deployments.Project;
 
 namespace Squid.IntegrationTests.Services.Deployments.Project;
 
-public class ProjectServiceCreateTests : TestBase
+public class ProjectServiceCreateTests : IntegrationTestBase<ProjectServiceCreateTests>
 {
     public ProjectServiceCreateTests()
         : base("ProjectServiceCreate", "squid_it_project_create")

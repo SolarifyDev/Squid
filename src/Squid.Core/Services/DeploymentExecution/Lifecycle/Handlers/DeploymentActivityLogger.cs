@@ -18,6 +18,12 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
     private readonly ConcurrentDictionary<(int StepDisplayOrder, string MachineName, int ActionSortOrder), long?> _actionNodes = new();
     private SensitiveValueMasker _masker;
 
+    // Numbering and enqueueing happen under one gate, so the writer's queue (and so its commits) is in number order: a reader that follows the log by
+    // sequence number never sees N+1 committed before N. The first numbered line seeds the counter from the task's highest number, so a resumed run
+    // (a new context) continues after the lines of the run before it.
+    private readonly SemaphoreSlim _sequenceGate = new(1, 1);
+    private bool _sequenceSeeded;
+
     public DeploymentActivityLogger(IDeploymentLogWriter logWriter)
     {
         _logWriter = logWriter;
@@ -83,6 +89,25 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
             _stepNodes.TryAdd(stepNode.SortOrder, stepNode.Id);
     }
 
+    // Before the outcome's state write, every buffered line is committed, after a provisional line that says only what is being recorded: the run may
+    // still record nothing (it lost its lease, the task is already finished, the write fails) or another outcome (a racing cancel). The definitive line
+    // follows the write that recorded it, then the task node; a reader that sees the task finished waits for that node (ServerTaskProgressWaiter).
+    protected override async Task OnDeploymentCompletingAsync(DeploymentLifecycleEvent announcement, CancellationToken ct)
+    {
+        await LogInfoAsync($"Recording the deployment outcome: {OutcomeNameOf(announcement)}", SystemSource, ct).ConfigureAwait(false);
+        await FlushLogWriterAsync(ct).ConfigureAwait(false);
+    }
+
+    private static string OutcomeNameOf(DeploymentLifecycleEvent announcement) => announcement switch
+    {
+        DeploymentSucceededEvent => "Success",
+        DeploymentFailedEvent => "Failed",
+        DeploymentCancelledEvent => "Cancelled",
+        DeploymentPausedEvent => "Paused",
+        DeploymentTimedOutEvent => "Timed out",
+        _ => announcement.GetType().Name
+    };
+
     protected override async Task OnDeploymentSucceededAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
         await LogInfoAsync("Deployment completed successfully", SystemSource, ct).ConfigureAwait(false);
@@ -90,11 +115,12 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         await UpdateActivityNodeStatusAsync(_taskNodeId, DeploymentActivityLogNodeStatus.Success, ct).ConfigureAwait(false);
     }
 
+    // The line and its flush come before the node: a finished task's node leaving Running is the sign its definitive line is stored.
     protected override async Task OnDeploymentFailedAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
-        await UpdateActivityNodeStatusAsync(_taskNodeId, DeploymentActivityLogNodeStatus.Failed, ct).ConfigureAwait(false);
         await LogErrorAsync(ctx.Exception?.Message ?? ctx.Error ?? "Unknown error", SystemSource, ct).ConfigureAwait(false);
         await FlushLogWriterAsync(ct).ConfigureAwait(false);
+        await UpdateActivityNodeStatusAsync(_taskNodeId, DeploymentActivityLogNodeStatus.Failed, ct).ConfigureAwait(false);
     }
 
     // === Server-Only ===
@@ -441,16 +467,10 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         await UpdateActivityNodeStatusAsync(_taskNodeId, DeploymentActivityLogNodeStatus.Failed, ct).ConfigureAwait(false);
     }
 
-    protected override async Task OnDeploymentPausedAsync(DeploymentEventContext ctx, CancellationToken ct)
-    {
-        // A pause with no interruption behind it must say what actually happened; otherwise the
-        // operator is told to resolve an interruption that will never appear.
-        var message = string.IsNullOrWhiteSpace(ctx.PauseReason)
-            ? "Deployment paused — waiting for interruption to be resolved"
-            : $"Deployment paused — {ctx.PauseReason}";
+    protected override Task OnDeploymentPausedAsync(DeploymentEventContext ctx, CancellationToken ct) => LogInfoAsync(PauseMessageOf(ctx), SystemSource, ct);
 
-        await LogInfoAsync(message, SystemSource, ct).ConfigureAwait(false);
-    }
+    // A pause with no interruption behind it must say what actually happened; otherwise the operator is told to resolve an interruption that will never appear.
+    private static string PauseMessageOf(DeploymentEventContext ctx) => string.IsNullOrWhiteSpace(ctx.PauseReason) ? "Deployment paused — waiting for interruption to be resolved" : $"Deployment paused — {ctx.PauseReason}";
 
     // === Node Lookup ===
 
@@ -560,9 +580,9 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
     {
         try
         {
-            var seq = Ctx.NextLogSequence();
             var maskedMessage = MaskSensitiveValues(message);
-            await _logWriter.AddLogAsync(Ctx.ServerTaskId, seq, category, maskedMessage, source, activityNodeId, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+
+            await EnqueueNumberedAsync(next => _logWriter.AddLogAsync(Ctx.ServerTaskId, next(), category, maskedMessage, source, activityNodeId, DateTimeOffset.UtcNow, ct)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -582,11 +602,10 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
                 MessageText = MaskSensitiveValues(line.Text),
                 Source = source,
                 OccurredAt = DateTimeOffset.UtcNow,
-                SequenceNumber = Ctx.NextLogSequence(),
                 ActivityNodeId = activityNodeId
             }).ToList();
 
-            await _logWriter.AddLogsAsync(Ctx.ServerTaskId, entries, ct).ConfigureAwait(false);
+            await EnqueueNumberedAsync(next => _logWriter.AddLogsAsync(Ctx.ServerTaskId, Numbered(entries, next), ct)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -612,16 +631,47 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
                 MessageText = MaskSensitiveValues(line),
                 Source = source,
                 OccurredAt = DateTimeOffset.UtcNow,
-                SequenceNumber = Ctx.NextLogSequence(),
                 ActivityNodeId = activityNodeId
             }).ToList();
 
-            await _logWriter.AddLogsAsync(Ctx.ServerTaskId, entries, ct).ConfigureAwait(false);
+            await EnqueueNumberedAsync(next => _logWriter.AddLogsAsync(Ctx.ServerTaskId, Numbered(entries, next), ct)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             Log.Warning(ex, "[Deploy] Failed to persist script output for task {TaskId}", Ctx.ServerTaskId);
         }
+    }
+
+    // The gate is taken without the caller's token (a cancelled run still logs how it ended) and held only to number and enqueue.
+    private async Task EnqueueNumberedAsync(Func<Func<long>, Task> enqueue)
+    {
+        await _sequenceGate.WaitAsync().ConfigureAwait(false);
+
+        try
+        {
+            await SeedSequenceOnceAsync().ConfigureAwait(false);
+            await enqueue(Ctx.NextLogSequence).ConfigureAwait(false);
+        }
+        finally
+        {
+            _sequenceGate.Release();
+        }
+    }
+
+    private async Task SeedSequenceOnceAsync()
+    {
+        if (_sequenceSeeded) return;
+
+        Ctx.SeedLogSequence(await _logWriter.GetLastLogSequenceAsync(Ctx.ServerTaskId, CancellationToken.None).ConfigureAwait(false));
+
+        _sequenceSeeded = true;
+    }
+
+    private static List<ServerTaskLogWriteEntry> Numbered(List<ServerTaskLogWriteEntry> entries, Func<long> next)
+    {
+        foreach (var entry in entries) entry.SequenceNumber = next();
+
+        return entries;
     }
 
     private async Task UpdateActivityNodeStatusAsync(long? nodeId, DeploymentActivityLogNodeStatus status, CancellationToken ct)

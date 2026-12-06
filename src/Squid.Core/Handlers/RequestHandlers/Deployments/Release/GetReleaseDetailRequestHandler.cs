@@ -1,4 +1,5 @@
 using Squid.Core.Services.Deployments.Release;
+using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Ephemeral;
 using Squid.Message.Models.Deployments.Release;
 using Squid.Message.Requests.Deployments.Release;
@@ -13,7 +14,7 @@ public class GetReleaseDetailRequestHandler(IReleaseDataProvider releaseDataProv
         var release = await releaseDataProvider.GetReleaseByIdAsync(context.Message.ReleaseId, cancellationToken).ConfigureAwait(false);
 
         if (release == null)
-            throw new InvalidOperationException($"Release {context.Message.ReleaseId} not found");
+            throw new ReleaseNotFoundException(context.Message.ReleaseId);
 
         var packages = await selectedPackageDataProvider.GetByReleaseIdAsync(release.Id, cancellationToken).ConfigureAwait(false);
         var noLongerStored = (await builtInPackages.ListNoLongerStoredAsync(release.Id, cancellationToken).ConfigureAwait(false)).Select(p => p.SelectionId).ToHashSet();

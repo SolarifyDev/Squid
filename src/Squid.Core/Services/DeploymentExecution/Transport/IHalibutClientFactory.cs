@@ -30,7 +30,16 @@ public interface IScriptServiceV2ClientFactory : IScopedDependency
     IAsyncScriptServiceV2 CreateScriptServiceV2Client(ServiceEndPoint endpoint);
 }
 
-public class HalibutClientFactory : IHalibutClientFactory, IScriptServiceV2ClientFactory
+/// <summary>
+/// Opens the server-certificate client (a separate interface for the same reason as <see cref="IScriptServiceV2ClientFactory"/>).
+/// Only called for an agent that advertised the service; an agent without it answers the call with a plain transport exception.
+/// </summary>
+public interface IServerCertificateClientFactory : IScopedDependency
+{
+    IAsyncServerCertificateService CreateServerCertificateClient(ServiceEndPoint endpoint);
+}
+
+public class HalibutClientFactory : IHalibutClientFactory, IScriptServiceV2ClientFactory, IServerCertificateClientFactory
 {
     private readonly HalibutRuntime _halibutRuntime;
 
@@ -39,6 +48,9 @@ public class HalibutClientFactory : IHalibutClientFactory, IScriptServiceV2Clien
 
     public IAsyncScriptService CreateClient(ServiceEndPoint endpoint)
         => _halibutRuntime.CreateAsyncClient<IScriptService, IAsyncScriptService>(endpoint);
+
+    public IAsyncServerCertificateService CreateServerCertificateClient(ServiceEndPoint endpoint)
+        => _halibutRuntime.CreateAsyncClient<IServerCertificateService, IAsyncServerCertificateService>(endpoint);
 
     public IAsyncScriptServiceV2 CreateScriptServiceV2Client(ServiceEndPoint endpoint)
         => _halibutRuntime.CreateAsyncClient<IScriptServiceV2, IAsyncScriptServiceV2>(endpoint);

@@ -32,7 +32,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// connect → fetch → extract → preview → validate → confirm exactly as the UI does, then re-run it (or an export
 /// file) against the same history to prove the source map makes every re-import idempotent.
 /// </summary>
-public partial class OctopusImportFromServerIntegrationTests : TestBase, IAsyncLifetime
+public partial class OctopusImportFromServerIntegrationTests : IntegrationTestBase<OctopusImportFromServerIntegrationTests>, IAsyncLifetime
 {
     private const int SpaceId = 1;
     private const string ApiKey = "API-STUBKEY0000000000000001";

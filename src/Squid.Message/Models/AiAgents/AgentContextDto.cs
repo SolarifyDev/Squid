@@ -1,0 +1,85 @@
+using Squid.Message.Enums.Account;
+using Squid.Message.Enums.AiAgents;
+
+namespace Squid.Message.Models.AiAgents;
+
+/// <summary>
+/// What an AI agent needs to know before it acts: which contract it talks to (<see cref="AgentContractVersion"/>, the server version and public
+/// URL, so one instance can be told from another), who it is calling as, the spaces it can work in with each one's agent policy, and the space
+/// its <c>X-Space-Id</c> header names when the caller is a member of it.
+/// </summary>
+public class AgentContextDto
+{
+    /// <summary>
+    /// The version of the agent contract (context, operation search and description, the MCP tools) this server speaks. Raised when the contract
+    /// grows by something a skill relies on, so a skill checks it is at least the version that added what it uses (<see cref="ContractChanges"/>).
+    /// </summary>
+    public const int CurrentContractVersion = 3;
+
+    /// <summary>
+    /// What each contract version added, by version: the MCP tools (by name) and the features agents rely on. A version is never edited once a
+    /// server shipped it; a new tool goes into a new version.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<int, IReadOnlyList<string>> ContractChanges = new Dictionary<int, IReadOnlyList<string>>
+    {
+        [1] =
+        [
+            "squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan",
+            "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log",
+            "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy"
+        ],
+        [2] =
+        [
+            "squid_prepare_package_upload", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_recommend_recipes", "squid_plan_publish",
+            "secret slots: {\"$secret\": …} in plan arguments, secretsNeeded and previewAgainWith",
+            "commonProperties on a described step type",
+            "path (a camelCase JSON pointer) on fieldErrors, blockers and warnings over MCP",
+            "pageUrl on squid_prepare_package_upload: the upload page a person opens when the agent has no shell"
+        ],
+        [3] =
+        [
+            "releases from a projectId alone on squid_plan_create_release: the default channel, the next version and each package step's version are worked out and previewed (rich and details); selectedPackages only pins versions",
+            "defaultChannelId on a project read; version filter on the release list"
+        ]
+    };
+
+    public int AgentContractVersion { get; set; }
+
+    public string ServerVersion { get; set; }
+
+    /// <summary>The server's public URL as configured; empty when none is.</summary>
+    public string ServerUrl { get; set; }
+
+    public AgentCallerDto Caller { get; set; }
+
+    /// <summary>The space the request's <c>X-Space-Id</c> header names, when it is one of <see cref="Spaces"/>; null otherwise.</summary>
+    public int? DefaultSpaceId { get; set; }
+
+    public List<AgentSpaceDto> Spaces { get; set; } = new();
+}
+
+/// <summary>Who the call is made as: the user, the API key that authenticated it (none for a session), and how the server classifies the call.</summary>
+public class AgentCallerDto
+{
+    public int? UserId { get; set; }
+
+    public string UserName { get; set; }
+
+    public int? ApiKeyId { get; set; }
+
+    public ApiKeyKind? ApiKeyKind { get; set; }
+
+    public CallerOrigin Origin { get; set; }
+}
+
+/// <summary>A space the caller is a member of, and what AI agents may do in it now.</summary>
+public class AgentSpaceDto
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; }
+
+    public string Slug { get; set; }
+
+    public SpaceAgentPolicyDto Policy { get; set; }
+}

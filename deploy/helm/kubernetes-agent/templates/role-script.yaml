@@ -1,9 +1,5 @@
 {{- if .Values.scriptPod.rbac.useNamespacedRoles }}
-{{- $namespaces := .Values.scriptPod.rbac.targetNamespaces }}
-{{- if not $namespaces }}
-{{- $namespaces = list .Release.Namespace }}
-{{- end }}
-{{- range $ns := $namespaces }}
+{{- range $ns := include "kubernetes-agent.script-role-namespaces" . | fromJsonArray }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -13,6 +9,25 @@ metadata:
   labels:
     {{- include "kubernetes-agent.labels" $ | nindent 4 }}
 rules:
-  {{- toYaml $.Values.scriptPod.rbac.clusterRole.rules | nindent 2 }}
+  {{- include "kubernetes-agent.script-role-rules" $ | nindent 2 }}
 {{- end }}
+---
+# Script pods always run in the release namespace, and their nfs-watchdog sidecar deletes its own pod there
+# (and records an Event) when the NFS mount goes stale. Without this the self-kill fails with Forbidden
+# whenever targetNamespaces does not include the release namespace. Deliberately minimal: it does not widen
+# the script ServiceAccount beyond what the watchdog needs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kubernetes-agent.fullname" . }}-script-watchdog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubernetes-agent.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["delete"]
+- apiGroups: ["", "events.k8s.io"]
+  resources: ["events"]
+  verbs: ["create"]
 {{- end }}

@@ -14,5 +14,6 @@ namespace Squid.Api.Controllers;
 public class SetupStatusController : ControllerBase
 {
     [HttpGet("status")]
-    public IActionResult GetStatus() => Ok(new SetupStatus { Required = false });
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SetupStatus))]
+    public IActionResult GetStatus() => Ok(new SetupStatus { Required = false, Capabilities = ServerCapabilities.Advertised });
 }

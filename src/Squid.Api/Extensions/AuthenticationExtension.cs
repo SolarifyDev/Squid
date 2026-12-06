@@ -1,8 +1,10 @@
 using System.Text;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.IdentityModel.Tokens;
 using Squid.Api.Authentication.ApiKey;
+using Squid.Api.Authentication.UploadTicket;
 using Squid.Core.Settings.Authentication;
 using Squid.Message.Constants;
 
@@ -29,9 +31,11 @@ public static class AuthenticationExtension
                     IssuerSigningKey = new SymmetricSecurityKey(
                         Encoding.UTF8.GetBytes(jwtKey.PadRight(256 / 8, '\0')))
                 };
+                options.Events = new JwtBearerEvents { OnMessageReceived = BearerApiKey.LeaveApiKeysToTheApiKeyScheme };
             })
             .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(
-                AuthenticationSchemeConstants.ApiKeyAuthenticationScheme, _ => { });
+                AuthenticationSchemeConstants.ApiKeyAuthenticationScheme, _ => { })
+            .AddScheme<AuthenticationSchemeOptions, PackageUploadTicketAuthenticationHandler>(AuthenticationSchemeConstants.PackageUploadTicketScheme, _ => { });
 
         services.AddAuthorization(options =>
         {

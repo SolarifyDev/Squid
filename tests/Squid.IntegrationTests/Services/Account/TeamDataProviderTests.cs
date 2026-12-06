@@ -4,7 +4,7 @@ using Squid.Core.Services.Teams;
 
 namespace Squid.IntegrationTests.Services.Account;
 
-public class TeamDataProviderTests : TestBase
+public class TeamDataProviderTests : IntegrationTestBase<TeamDataProviderTests>
 {
     public TeamDataProviderTests()
         : base("TeamDataProvider", "squid_it_team_data_provider")

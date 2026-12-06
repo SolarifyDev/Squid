@@ -1,6 +1,7 @@
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.DeploymentExecution.Variables;
+using Squid.Core.Services.Security;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
@@ -11,6 +12,16 @@ namespace Squid.Core.Services.DeploymentExecution.OpenClaw;
 
 public class OpenClawEndpointVariableContributor : IEndpointVariableContributor
 {
+    private readonly IAtRestSecretProtector _protector;
+
+    // Optional: DI supplies the real protector so the at-rest inline tokens are decrypted before they become
+    // variables. Without one (tests) the value passes through; Unprotect is read-both, so a legacy plaintext
+    // is identical either way.
+    public OpenClawEndpointVariableContributor(IAtRestSecretProtector protector = null)
+    {
+        _protector = protector;
+    }
+
     public EndpointResourceReferences ParseResourceReferences(string endpointJson)
     {
         var endpoint = EndpointVariableFactory.TryDeserialize<OpenClawEndpointDto>(endpointJson);
@@ -28,6 +39,8 @@ public class OpenClawEndpointVariableContributor : IEndpointVariableContributor
         var endpoint = EndpointVariableFactory.TryDeserialize<OpenClawEndpointDto>(context.EndpointJson);
 
         if (endpoint == null) return new List<VariableDto>();
+
+        if (_protector != null) EndpointSecretFields.Unprotect(endpoint, _protector);
 
         var accountData = context.GetAccountData();
         var (gatewayToken, hooksToken) = ResolveTokens(endpoint, accountData);

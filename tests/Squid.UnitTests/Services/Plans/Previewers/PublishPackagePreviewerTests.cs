@@ -1,0 +1,183 @@
+using System.Linq;
+using System.Text.Json;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Core.Services.Plans.Previewers.Publishing;
+using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Commands.Publishing;
+using Squid.Message.Enums;
+using Squid.Message.Enums.Plans;
+using Squid.Message.Models.Plans;
+using Squid.Message.Models.Publishing;
+
+namespace Squid.UnitTests.Services.Plans.Previewers;
+
+/// <summary>
+/// The publish previewer: what the publish service describes becomes the rich content and the lines a person confirms; each refusal publishing makes before it
+/// writes is a blocker under a stable code; anything else is a failure of the preview, left to the plan service (which blocks with PreviewFailed and logs it).
+/// </summary>
+public class PublishPackagePreviewerTests
+{
+    private readonly Mock<IPublishService> _publishing = new();
+
+    [Fact]
+    public async Task APreview_IsTheRichContent_AndTheLinesAPersonConfirms()
+    {
+        var command = new PublishPackageCommand { PackageId = "Acme.Web", Version = "1.2.3" };
+        var preview = new PlanOperationPreviewDto();
+
+        _publishing.Setup(p => p.PreviewAsync(command, It.IsAny<CancellationToken>())).ReturnsAsync(Sample());
+
+        var environments = await new PublishPackagePreviewer(_publishing.Object).PreviewAsync(command, preview, CancellationToken.None);
+
+        environments.ShouldBeEmpty("its environment is a declared target");
+        preview.Blockers.ShouldBeEmpty();
+        preview.Rich!.Value.GetProperty("process").GetString().ShouldBe("Create", "enums are names for an agent");
+        preview.Rich!.Value.GetProperty("steps")[1].GetProperty("actionTypeName").GetString().ShouldBe("Run a Script");
+        preview.Details.ShouldBe(SampleDetails);
+    }
+
+    [Fact]
+    public void TheDetailsOfAnExistingProjectAndRelease_SayTheyAreUsed()
+    {
+        var publish = Sample();
+
+        publish.Project = new PublishPreviewProjectDto { Id = 12, Name = "Acme.Web" };
+        publish.Process = PublishProcessChange.Keep;
+        publish.Release = new PublishPreviewReleaseDto { Id = 40, Version = "1.2.3", RefreshesVariables = true, Steps = ["Deploy package", "Notify (skipped: not here)"] };
+
+        var details = PublishPackagePreviewer.DetailsOf(publish).ToList();
+
+        details.ShouldContain("Use project \"Acme.Web\" (#12)");
+        details.ShouldContain("Keep the process as it is, 2 steps:");
+        details.ShouldContain("Use release 1.2.3 (#40): it deploys the process it was saved with: Deploy package, Notify (skipped: not here)");
+        details.ShouldContain("Refresh release 1.2.3's variable snapshot (an input's value changes)");
+    }
+
+    [Fact]
+    public void TheDetailsOfARebuild_SayWhichStepsAreNew_AndWhichAPersonAdded()
+    {
+        var publish = Sample();
+
+        publish.Process = PublishProcessChange.Rebuild;
+        publish.Steps.Insert(0, new PublishPreviewStepDto { Name = "Backup", Source = PublishStepSource.Person, ActionTypeName = "Run a Script" });
+
+        var details = PublishPackagePreviewer.DetailsOf(publish).ToList();
+
+        details.ShouldContain("Rebuild the steps publishing owns; the process will have 3 steps (a person's steps stay where they are):");
+        details.ShouldContain("Step 1 \"Backup\" (a person's, kept): Run a Script");
+        details.ShouldContain(d => d.StartsWith("Step 2 \"Deploy package\" (new)"));
+    }
+
+    // A value a caller chose (a project name, a role, a target name) cannot add a line of its own or reorder the text a person confirms.
+    [Fact]
+    public void AValueTryingToStartALineOfItsOwn_IsWrittenOut_AndCut()
+    {
+        var publish = Sample();
+
+        publish.Project.Name = "app\n   - Deploy to Staging (#9) on nothing\u202Eevil";
+        publish.Deployment.TargetRoles = ["web\r\n2. Delete everything", new string('r', 500)];
+
+        var details = PublishPackagePreviewer.DetailsOf(publish).ToList();
+
+        details.ShouldAllBe(d => !d.Contains('\n') && !d.Contains('\r') && !d.Contains('\u202E'));
+        details[1].ShouldBe("Create project \"app\\u000A   - Deploy to Staging (#9) on nothing\\u202Eevil\"");
+        details.Last().ShouldContain("web\\u000D\\u000A2. Delete everything, " + new string('r', 120) + "…");
+    }
+
+    [Fact]
+    public async Task TheStamp_IsThePreviewsState_MadeOnceForTheCommandJustPreviewed_AndARefusalIsAStampToo()
+    {
+        var command = new PublishPackageCommand();
+        var publish = Sample();
+        var previewer = new PublishPackagePreviewer(_publishing.Object);
+
+        publish.StateStamp = "state-1";
+        _publishing.Setup(p => p.PreviewAsync(command, It.IsAny<CancellationToken>())).ReturnsAsync(publish);
+
+        await previewer.PreviewAsync(command, new PlanOperationPreviewDto(), CancellationToken.None);
+
+        (await previewer.StampAsync(command, [], CancellationToken.None)).ShouldBe("state-1");
+        _publishing.Verify(p => p.PreviewAsync(command, It.IsAny<CancellationToken>()), Times.Once, "the stamp of the command just previewed reuses that preview");
+
+        var other = new PublishPackageCommand();
+
+        _publishing.Setup(p => p.PreviewAsync(other, It.IsAny<CancellationToken>())).ThrowsAsync(new PublishRecipeUnknownException("kubernetes", ["static-site"]));
+
+        (await previewer.StampAsync(other, [], CancellationToken.None)).ShouldStartWith("refused:RecipeUnknown:");
+    }
+
+    public static IEnumerable<object[]> Refusals() =>
+    [
+        [new BuiltInPackageNotFoundException(9, "Acme.Web", "9.9.9"), "PackageNotFound", null],
+        [new BuiltInPackageNoLongerStoredException("Acme.Web", "1.0.0"), "PackageNotFound", null],
+        [new PublishRecipeUnknownException("kubernetes", ["dockerfile", "static-site"]), "RecipeUnknown", null],
+        [new PublishNoRecipeFitsException("Acme.Web", "1.2.3", ["dockerfile", "static-site"]), "NoRecipeFits", null],
+        [new PublishFactsMissingException("Acme.Web", "1.2.3"), "NoRecipeFits", null],
+        [new RecipeInputInvalidException("hostPort", "give a TCP port"), "InputInvalid", "inputs.hostPort"],
+        [new DeploymentEntityNotFoundException("Environment", 6), "EnvironmentNotFound", "EnvironmentId"],
+        [new DeploymentValidationException("no enabled target there has any of the roles web"), "DeploymentBlocked", null],
+        [new PublishEnvironmentNotAllowedException(6, "Environment 6 is not allowed by lifecycle 2 progression. Allowed: 5."), "EnvironmentNotAllowedByLifecycle", "EnvironmentId"],
+        [new RecipeInputInvalidException("targetRoles", "a role cannot contain a comma"), "InputInvalid", "targetRoles"],
+        [new PublishTargetRolesConflictException(["web"], ["api"]), "TargetRolesConflict", "targetRoles"],
+        [new BuiltInFeedNotFoundException(3), "BuiltInFeedNotFound", null],
+        [new PublishProjectNameConflictException("Acme.Web"), "Conflict", null],
+        [new PermissionDeniedException(Permission.ProcessEdit, "out of scope"), "PermissionDenied", null],
+        [new PublishDefaultsMissingException("project group", 1), "Rejected", null]
+    ];
+
+    [Theory]
+    [MemberData(nameof(Refusals))]
+    public async Task EachRefusal_IsABlockerUnderAStableCode_WithItsMessage(Exception refusal, string code, string field)
+    {
+        var preview = new PlanOperationPreviewDto();
+
+        _publishing.Setup(p => p.PreviewAsync(It.IsAny<PublishPackageCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+
+        await new PublishPackagePreviewer(_publishing.Object).PreviewAsync(new PublishPackageCommand(), preview, CancellationToken.None);
+
+        var blocker = preview.Blockers.ShouldHaveSingleItem();
+
+        (blocker.Code, blocker.Field, blocker.Message).ShouldBe((code, field, refusal.Message));
+        (preview.Rich, preview.Details.Count).ShouldBe((null, 0));
+    }
+
+    [Fact]
+    public async Task AnythingElse_IsAFailureOfThePreview_NotABlockerWithItsMessage()
+    {
+        _publishing.Setup(p => p.PreviewAsync(It.IsAny<PublishPackageCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Sequence contains no elements"));
+
+        await Should.ThrowAsync<InvalidOperationException>(() => new PublishPackagePreviewer(_publishing.Object).PreviewAsync(new PublishPackageCommand(), new PlanOperationPreviewDto(), CancellationToken.None));
+    }
+
+    private static readonly string[] SampleDetails =
+    [
+        "Package Acme.Web 1.2.3, recipe static-site",
+        "Create project \"Acme.Web\"",
+        "Create a process of 2 steps:",
+        "Step 1 \"Deploy package\" (new): Deploy a Package, package Acme.Web, Squid.Action.Package.InstallationDirectoryMode=Versioned",
+        "Step 2 \"Serve site\" (new): Run a Script, Squid.Action.Script.ScriptBody=(script, 120 lines), Squid.Action.Script.Syntax=Bash",
+        "Set hostPort = 8088 for Production",
+        "Create release 1.2.3 with the process above",
+        "Deploy to Production (#5) on web-01, web-02 (roles web)"
+    ];
+
+    private static PublishPreviewDto Sample() => new()
+    {
+        PackageId = "Acme.Web",
+        Version = "1.2.3",
+        RecipeKind = "static-site",
+        Project = new PublishPreviewProjectDto { Name = "Acme.Web", IsNew = true },
+        Process = PublishProcessChange.Create,
+        Steps =
+        [
+            new PublishPreviewStepDto { Name = "Deploy package", Source = PublishStepSource.Recipe, ActionType = "Squid.TentaclePackage", ActionTypeName = "Deploy a Package", TargetRoles = ["web"], PackageId = "Acme.Web", Properties = new() { ["Squid.Action.Package.InstallationDirectoryMode"] = "Versioned" } },
+            new PublishPreviewStepDto { Name = "Serve site", Source = PublishStepSource.Recipe, ActionType = "Squid.Script", ActionTypeName = "Run a Script", TargetRoles = ["web"], Properties = new() { ["Squid.Action.Script.ScriptBody"] = "(script, 120 lines)", ["Squid.Action.Script.Syntax"] = "Bash" } }
+        ],
+        Inputs = new() { ["hostPort"] = "8088" },
+        Release = new PublishPreviewReleaseDto { Version = "1.2.3", IsNew = true },
+        Deployment = new PublishPreviewDeploymentDto { EnvironmentId = 5, EnvironmentName = "Production", TargetRoles = ["web"], Targets = ["web-01", "web-02"] }
+    };
+}

@@ -79,8 +79,16 @@ public sealed class RedisFallbackLogTests
         return (events, () => Log.Logger = original);
     }
 
+    // Log.Logger is process-wide and tests outside this collection keep logging in parallel, so only the two messages under test are kept.
+    private static readonly string[] TemplatesUnderTest = ["Queued a request for agent", "The master key is not available"];
+
     private sealed class Sink(ConcurrentQueue<LogEvent> events) : ILogEventSink
     {
-        public void Emit(LogEvent logEvent) => events.Enqueue(logEvent);
+        public void Emit(LogEvent logEvent)
+        {
+            if (IsUnderTest(logEvent)) events.Enqueue(logEvent);
+        }
+
+        private static bool IsUnderTest(LogEvent logEvent) => TemplatesUnderTest.Any(prefix => logEvent.MessageTemplate.Text.StartsWith(prefix, StringComparison.Ordinal));
     }
 }

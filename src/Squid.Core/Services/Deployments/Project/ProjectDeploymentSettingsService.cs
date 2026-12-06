@@ -1,4 +1,5 @@
 using Squid.Core.DependencyInjection;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Message.Models.Deployments.Project;
 
 namespace Squid.Core.Services.Deployments.Project;
@@ -40,7 +41,7 @@ public sealed class ProjectDeploymentSettingsService(IProjectDataProvider projec
         var project = await projectDataProvider.GetProjectByIdAsync(projectId, cancellationToken).ConfigureAwait(false);
 
         if (project == null)
-            throw new InvalidOperationException($"Project {projectId} not found");
+            throw new DeploymentEntityNotFoundException("Project", projectId);
 
         return project;
     }

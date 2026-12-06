@@ -7,6 +7,9 @@ namespace Squid.Core.Services.DeploymentExecution.Ssh;
 
 public static class SshFileTransfer
 {
+    /// <summary>Octal digits as SSH.NET takes them (700 is rwx------): only the script, which carries the substituted sensitive values, is the deploying account's alone.</summary>
+    public const short ExecutablePrivateFile = 700;
+
     public static void UploadBytes(SftpClient client, byte[] data, string remotePath)
     {
         SshRetryHelper.ExecuteWithRetry(() =>
@@ -55,7 +58,7 @@ public static class SshFileTransfer
     {
         try
         {
-            var result = SshRemoteShellExecutor.Execute(ssh, $"sha256sum \"{remotePath}\" | awk '{{ print $1 }}'", TimeSpan.FromSeconds(10));
+            var result = SshRemoteShellExecutor.Execute(ssh, BuildSha256Command(remotePath), TimeSpan.FromSeconds(10));
 
             if (result.ExitCode != 0) return string.Empty;
 
@@ -67,6 +70,8 @@ public static class SshFileTransfer
             return string.Empty;
         }
     }
+
+    internal static string BuildSha256Command(string remotePath) => $"sha256sum -- {SshShell.Quote(remotePath)} | awk '{{ print $1 }}'";
 
     internal static string ComputeLocalSha256(byte[] data)
     {
@@ -86,6 +91,19 @@ public static class SshFileTransfer
                 client.CreateDirectory(path);
                 Log.Debug("[SSH] Created remote directory: {Path}", path);
             }
+        }
+    }
+
+    /// <summary>Best effort by design: a server that refuses SETSTAT must not fail a deployment that worked before, but the unrestricted file is logged loudly.</summary>
+    public static void SetPermissions(SftpClient client, string remotePath, short mode)
+    {
+        try
+        {
+            client.ChangePermissions(remotePath, mode);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "[SSH] Could not restrict {RemotePath} to mode {Mode}; it keeps the server's default permissions", remotePath, mode);
         }
     }
 

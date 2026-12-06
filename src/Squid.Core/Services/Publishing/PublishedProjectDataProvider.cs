@@ -38,6 +38,9 @@ public interface IPublishedProjectDataProvider : IScopedDependency
     /// under the set's row locks, and moving the set's version when it changes, so a Variables page save that read the set before is refused instead of deleting the variable.
     /// </summary>
     Task<bool> UpsertEnvironmentVariableAsync(int variableSetId, string name, int environmentId, string value, CancellationToken ct);
+
+    /// <summary>The value of the project variable <see cref="UpsertEnvironmentVariableAsync"/> keeps for the environment; null when there is none.</summary>
+    Task<string> FindEnvironmentVariableValueAsync(int variableSetId, string name, int environmentId, CancellationToken ct);
 }
 
 public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOfWork unitOfWork, IVariableDataProvider variables) : IPublishedProjectDataProvider
@@ -115,6 +118,15 @@ public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOf
     public async Task<bool> UpsertEnvironmentVariableAsync(int variableSetId, string name, int environmentId, string value, CancellationToken ct)
     {
         return await variables.ExecuteWithVariableSetLockedAsync(variableSetId, token => UpsertLockedAsync(variableSetId, name, environmentId, value, token), ct).ConfigureAwait(false);
+    }
+
+    public async Task<string> FindEnvironmentVariableValueAsync(int variableSetId, string name, int environmentId, CancellationToken ct)
+    {
+        var scopeValue = environmentId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return await (from variable in repository.QueryNoTracking<Variable>(v => v.VariableSetId == variableSetId && v.Name == name)
+                      join scope in repository.QueryNoTracking<VariableScope>(s => s.ScopeType == VariableScopeType.Environment && s.ScopeValue == scopeValue) on variable.Id equals scope.VariableId
+                      select variable.Value).FirstOrDefaultAsync(ct).ConfigureAwait(false);
     }
 
     private async Task<bool> UpsertLockedAsync(int variableSetId, string name, int environmentId, string value, CancellationToken ct)

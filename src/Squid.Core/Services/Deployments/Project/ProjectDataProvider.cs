@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Project;
 
@@ -14,6 +15,8 @@ public interface IProjectDataProvider : IScopedDependency
     Task DeleteProjectsAsync(List<Persistence.Entities.Deployments.Project> projects, bool forceSave = true, CancellationToken cancellationToken = default);
 
     Task<(int Count, List<Persistence.Entities.Deployments.Project> Projects)> GetProjectPagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, string keyword = null, CancellationToken cancellationToken = default);
+
+    Task<PagedResult<Persistence.Entities.Deployments.Project>> GetProjectPageAsync(int spaceId, string keyword, int skip, int take, CancellationToken cancellationToken = default);
 
     Task<List<Persistence.Entities.Deployments.Project>> GetProjectsAsync(List<int> ids, CancellationToken cancellationToken = default);
 
@@ -61,6 +64,29 @@ public class ProjectDataProvider : IProjectDataProvider
 
     public async Task<(int Count, List<Persistence.Entities.Deployments.Project> Projects)> GetProjectPagingAsync(int? spaceId = null, int? pageIndex = null, int? pageSize = null, string keyword = null, CancellationToken cancellationToken = default)
     {
+        var query = await BuildListQueryAsync(spaceId, keyword, cancellationToken).ConfigureAwait(false);
+
+        var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+
+        if (pageIndex.HasValue && pageSize.HasValue)
+            query = query.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value);
+
+        return (count, await query.ToListAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    public async Task<PagedResult<Persistence.Entities.Deployments.Project>> GetProjectPageAsync(int spaceId, string keyword, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        var query = await BuildListQueryAsync(spaceId, keyword, cancellationToken).ConfigureAwait(false);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var items = await query.OrderBy(p => p.Name).ThenBy(p => p.Id).Skip(skip).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<Persistence.Entities.Deployments.Project> { Items = items, TotalCount = totalCount };
+    }
+
+    // The space, keyword and role-scope filters every project list shares; each list adds only its own ordering and paging.
+    private async Task<IQueryable<Persistence.Entities.Deployments.Project>> BuildListQueryAsync(int? spaceId, string keyword, CancellationToken cancellationToken)
+    {
         var query = _repository.Query<Persistence.Entities.Deployments.Project>();
 
         if (spaceId.HasValue)
@@ -69,14 +95,7 @@ public class ProjectDataProvider : IProjectDataProvider
         if (!string.IsNullOrWhiteSpace(keyword))
             query = query.Where(p => p.Name.Contains(keyword) || p.Slug.Contains(keyword));
 
-        query = await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
-
-        var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
-
-        if (pageIndex.HasValue && pageSize.HasValue)
-            query = query.Skip((pageIndex.Value - 1) * pageSize.Value).Take(pageSize.Value);
-
-        return (count, await query.ToListAsync(cancellationToken).ConfigureAwait(false));
+        return await _scopeFilter.RestrictAsync(query, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<Persistence.Entities.Deployments.Project>> GetProjectsAsync(List<int> ids, CancellationToken cancellationToken = default)

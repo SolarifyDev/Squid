@@ -18,11 +18,14 @@ public partial class ScriptPodService
     private const UnixFileMode ExecutableFileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
         | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute;
 
+    /// <summary>The ticket's workspace directory. The id becomes a path segment, so it is validated here: nothing resolves a workspace without passing it.</summary>
+    private string WorkspaceFor(string ticketId) => Path.Combine(_tentacleSettings.WorkspacePath, TicketIdValidator.EnsureValid(ticketId));
+
     private string PrepareWorkspace(string ticketId, StartScriptCommand command)
     {
         DiskSpaceChecker.EnsureDiskHasEnoughFreeSpace(_tentacleSettings.WorkspacePath);
 
-        var workDir = Path.Combine(_tentacleSettings.WorkspacePath, ticketId);
+        var workDir = WorkspaceFor(ticketId);
         ResilientFileSystem.CreateDirectory(workDir);
         ResilientFileSystem.SetUnixFileMode(workDir, DirectoryMode);
 
@@ -72,12 +75,6 @@ public partial class ScriptPodService
 
                 ResilientFileSystem.Move(tempPath, filePath, overwrite: true);
                 ResilientFileSystem.SetUnixFileMode(filePath, FileMode);
-
-                if (file.EncryptionPassword != null)
-                {
-                    ResilientFileSystem.WriteAllText(filePath + ".key", file.EncryptionPassword);
-                    ResilientFileSystem.SetUnixFileMode(filePath + ".key", FileMode);
-                }
             }
             catch
             {

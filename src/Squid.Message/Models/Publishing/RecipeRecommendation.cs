@@ -15,6 +15,12 @@ public class RecipeCandidate
     public int Score { get; set; }
 
     public IReadOnlyList<string> Reasons { get; set; } = Array.Empty<string>();
+
+    /// <summary>The values publishing with this recipe asks for (each a key of the publish request's <c>inputs</c>). Empty when the recipe cannot render a plan for the package: see <see cref="Problem"/>.</summary>
+    public List<PlanInput> Inputs { get; set; } = new();
+
+    /// <summary>Why the recipe cannot render a plan for this package (squid.yaml asks for something it cannot do); null when it can.</summary>
+    public string Problem { get; set; }
 }
 
 /// <summary>

@@ -10,6 +10,8 @@ public class ReleaseMapping : Profile
     {
         CreateMap<Release, ReleaseDto>().ReverseMap();
 
+        CreateMap<Release, ReleaseListItemDto>().ForMember(dest => dest.IsCurrentlyDeployed, opt => opt.Ignore());
+
         CreateMap<CreateReleaseCommand, Release>()
             .ForMember(dest => dest.Id, opt => opt.Ignore())
             .ForMember(dest => dest.ProjectVariableSetSnapshotId, opt => opt.Ignore())

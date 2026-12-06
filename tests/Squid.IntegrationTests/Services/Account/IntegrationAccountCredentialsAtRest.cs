@@ -21,7 +21,7 @@ namespace Squid.IntegrationTests.Services.Account;
 ///   <item>an update re-encrypts.</item>
 /// </list>
 /// </summary>
-public class IntegrationAccountCredentialsAtRest : TestBase
+public class IntegrationAccountCredentialsAtRest : IntegrationTestBase<IntegrationAccountCredentialsAtRest>
 {
     private const string Secret = "top-secret-token-9c3f-VALUE";
 

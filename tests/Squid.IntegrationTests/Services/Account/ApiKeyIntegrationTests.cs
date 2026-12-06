@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Threading;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +14,7 @@ using Squid.Core.Settings.ApiKeys;
 using Squid.Message.Commands.Account;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
+using Squid.Message.Models.Account;
 
 namespace Squid.IntegrationTests.Services.Account;
 
@@ -22,7 +22,7 @@ namespace Squid.IntegrationTests.Services.Account;
 /// API keys against real Postgres: the hash-at-rest migration (including what replicas on the previous release still read and write),
 /// lookup by hash, expiry, last-used throttling, and bootstrap keys. Redis is replaced by an in-memory <see cref="ICacheManager"/> that records evictions.
 /// </summary>
-public class ApiKeyIntegrationTests : TestBase
+public class ApiKeyIntegrationTests : IntegrationTestBase<ApiKeyIntegrationTests>
 {
     private const string MigrationScript = "20261129_add_user_account_api_key_hash_and_expiry.sql";
     private const string DeriveTrigger = "tr_user_account_api_key_derive_hash";
@@ -208,7 +208,22 @@ public class ApiKeyIntegrationTests : TestBase
 
         await Run<IAccountService>(s => s.DeleteApiKeyAsync(created.Id, userId));
 
-        Cache.Removed.ShouldBe(new[] { ApiKeyCacheKeys.ForRawKey(created.ApiKey) });
+        var hash = ApiKeyMaterial.Hash(created.ApiKey);
+
+        Cache.Removed.ShouldBe(new[] { ApiKeyCacheKeys.For(hash), ApiKeyCacheKeys.PreviousHashFor(hash) }, ignoreOrder: true, customMessage: "both releases' hash entries go; nothing keyed by the raw value");
+    }
+
+    [Fact]
+    public async Task ARevokedKey_IsAlsoEvictedFromThePreviousReleasesHashEntry()
+    {
+        var userId = await InsertUserAsync("hana");
+        var created = await Run<IAccountService, CreateApiKeyResponseData>(s => s.CreateApiKeyAsync(userId, "ci"));
+        var previousReleaseEntry = ApiKeyCacheKeys.PreviousHashFor(ApiKeyMaterial.Hash(created.ApiKey));
+
+        await Cache.GetOrAddAsync(previousReleaseEntry, _ => Task.FromResult(new ApiKeyIdentityDto { KeyId = created.Id, User = new UserAccountDto { Id = userId } }), new RedisCachingSetting());
+        await Run<IAccountService>(s => s.DeleteApiKeyAsync(created.Id, userId));
+
+        Cache.Contains(previousReleaseEntry).ShouldBeFalse("a replica on the previous release reads this entry; it must stop authenticating the revoked key at once, not after the TTL");
     }
 
     [Fact]
@@ -307,52 +322,5 @@ public class ApiKeyIntegrationTests : TestBase
         if (!command.CommandText.Contains($"@{name}")) return;
 
         command.Parameters.Add(new NpgsqlParameter(name, value ?? DBNull.Value));
-    }
-
-    private sealed class RecordingCacheManager : ICacheManager
-    {
-        private readonly ConcurrentDictionary<string, object> _entries = new();
-
-        public ConcurrentBag<string> Removed { get; private set; } = new();
-
-        public void Reset()
-        {
-            _entries.Clear();
-            Removed = new ConcurrentBag<string>();
-        }
-
-        public bool Contains(string key) => _entries.ContainsKey(key);
-
-        public Task<T> GetAsync<T>(string key, ICachingSetting setting, CancellationToken cancellationToken) where T : class => Task.FromResult(_entries.TryGetValue(key, out var value) ? (T)value : null);
-
-        public Task<T> UsingCacheAsync<T>(string key, ICachingSetting setting, Func<string, Task<T>> whenNotFound, CancellationToken cancellationToken = default) where T : class => GetOrAddAsync(key, whenNotFound, setting, cancellationToken);
-
-        public async Task<T> GetOrAddAsync<T>(string key, Func<string, Task<T>> whenNotFound, ICachingSetting setting, CancellationToken cancellationToken = default) where T : class
-        {
-            if (_entries.TryGetValue(key, out var cached)) return (T)cached;
-
-            var result = await whenNotFound(key);
-
-            if (result != null) _entries[key] = result;
-
-            return result;
-        }
-
-        public Task<T> GetOrAddAsync<T>(string key, Func<Task<T>> whenNotFound, ICachingSetting setting, CancellationToken cancellationToken = default) where T : class => GetOrAddAsync(key, _ => whenNotFound(), setting, cancellationToken);
-
-        public Task SetAsync(string key, object data, ICachingSetting setting, CancellationToken cancellationToken = default)
-        {
-            if (data != null) _entries[key] = data;
-
-            return Task.CompletedTask;
-        }
-
-        public Task RemoveAsync(string key, ICachingSetting setting, CancellationToken cancellationToken = default)
-        {
-            _entries.TryRemove(key, out _);
-            Removed.Add(key);
-
-            return Task.CompletedTask;
-        }
     }
 }

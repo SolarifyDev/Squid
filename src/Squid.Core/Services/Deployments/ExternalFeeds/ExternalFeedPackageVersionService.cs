@@ -7,6 +7,13 @@ namespace Squid.Core.Services.Deployments.ExternalFeeds;
 public interface IExternalFeedPackageVersionService : IScopedDependency
 {
     Task<SearchFeedPackageVersionsResponseData> ListVersionsAsync(int feedId, string packageId, int take, bool includePreRelease, string filter, CancellationToken ct);
+
+    /// <summary>
+    /// Every version the feed holds for <paramref name="packageId"/>, highest first, and why the listing did not complete when it did not (a
+    /// missing feed, an unsupported feed type, an HTTP error, a page that failed after others were read): for a caller that must not choose from
+    /// a partial list. Network exceptions propagate.
+    /// </summary>
+    Task<FeedVersionListing> ReadAllVersionsAsync(int feedId, string packageId, CancellationToken ct);
 }
 
 public class ExternalFeedPackageVersionService(
@@ -37,5 +44,20 @@ public class ExternalFeedPackageVersionService(
         versions = PackageVersionFilter.Apply(versions, includePreRelease, filter, take);
 
         return new SearchFeedPackageVersionsResponseData { Versions = versions };
+    }
+
+    public async Task<FeedVersionListing> ReadAllVersionsAsync(int feedId, string packageId, CancellationToken ct)
+    {
+        var feed = await dataProvider.GetFeedByIdAsync(feedId, ct).ConfigureAwait(false);
+
+        if (feed == null) return FeedVersionListing.Failed([], $"feed {feedId} does not exist");
+
+        var strategy = strategies.FirstOrDefault(s => s.CanHandle(feed.FeedType));
+
+        if (strategy == null) return FeedVersionListing.Failed([], $"Squid cannot list the versions of a {feed.FeedType} feed");
+
+        var listing = await strategy.ReadVersionsAsync(feed, packageId, ct).ConfigureAwait(false);
+
+        return listing with { Versions = PackageVersionFilter.SortByVersionDescending(listing.Versions) };
     }
 }

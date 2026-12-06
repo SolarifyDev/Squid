@@ -12,5 +12,14 @@ public interface IResourceScopeResolver : IScopedDependency
 {
     ResourceKind Kind { get; }
 
+    /// <summary>
+    /// True when a resource of this kind that belongs to no space is a system resource, shared by every space (a system team), which only a
+    /// caller holding the permission at system level may change; false when no space only means the resource is not bound to one.
+    /// </summary>
+    bool IsSystemWhenSpaceless { get; }
+
     Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct);
+
+    /// <summary>Every resource found, each with its own space and placements, read in the same single query; missing ids are left out.</summary>
+    Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct);
 }

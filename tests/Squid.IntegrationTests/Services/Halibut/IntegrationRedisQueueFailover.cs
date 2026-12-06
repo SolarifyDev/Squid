@@ -23,7 +23,8 @@ namespace Squid.IntegrationTests.Services.HalibutRedisQueue;
 /// stream store. A real <see cref="HalibutRuntime"/> is built the way the module builds it (contract registry, sealing wrapper, failover factory, real Redis
 /// backend). Proves what a fake cannot: what Redis really holds for an in-flight request, and how the breaker really behaves when the network to Redis is cut and restored.
 /// </summary>
-public class IntegrationRedisQueueFailover : TestBase
+[Collection(Squid.IntegrationTests.Helpers.SharedRedisCollection.Name)]
+public class IntegrationRedisQueueFailover : IntegrationTestBase<IntegrationRedisQueueFailover>
 {
     private const string RedisAddress = "127.0.0.1:6379";
     private const string PasswordMarker = "REDIS-AT-REST-PASSWORD-MARKER-31c9";

@@ -6,9 +6,11 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedEdit)]
-[SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("Update a package feed.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateExternalFeedCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.ExternalFeed)]
     public int Id { get; set; }
 
     public string FeedType { get; set; }
@@ -19,7 +21,7 @@ public class UpdateExternalFeedCommand : ICommand, ISpaceScoped
 
     public string Username { get; set; }
     
-    public string PasswordNewValue { get; set; }
+    [SecretField] public string PasswordNewValue { get; set; }
 
     public string Name { get; set; }
 

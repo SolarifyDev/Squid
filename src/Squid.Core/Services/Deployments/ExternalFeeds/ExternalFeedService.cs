@@ -6,6 +6,7 @@ using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.ExternalFeed;
 using Squid.Message.Models.Deployments.ExternalFeed;
 using Squid.Message.Requests.Deployments.ExternalFeed;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.ExternalFeeds;
 
@@ -18,6 +19,11 @@ public interface IExternalFeedService : IScopedDependency
     Task<ExternalFeedDeletedEvent> DeleteExternalFeedsAsync(DeleteExternalFeedsCommand command, CancellationToken cancellationToken);
 
     Task<GetExternalFeedsResponse> GetExternalFeedsAsync(GetExternalFeedsRequest request, CancellationToken cancellationToken);
+
+    Task<ExternalFeedListResponse> ListExternalFeedsAsync(ExternalFeedListRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Throws <see cref="ExternalFeedNotFoundException"/> when the feed does not exist or is in another space.</summary>
+    Task<GetExternalFeedResponse> GetExternalFeedAsync(GetExternalFeedRequest request, CancellationToken cancellationToken);
 
     /// <summary>Username and whether a password is stored, per feed; passwords are never read.</summary>
     Task<IReadOnlyList<ExternalFeedCredentialSlot>> GetCredentialSlotsAsync(IReadOnlyCollection<int> feedIds, CancellationToken cancellationToken);
@@ -51,12 +57,7 @@ public class ExternalFeedService(IMapper mapper, IExternalFeedDataProvider exter
     {
         var feeds = await externalFeedDataProvider.GetExternalFeedsByIdsAsync(new List<int> { command.Id }, cancellationToken).ConfigureAwait(false);
 
-        var entity = feeds.FirstOrDefault();
-
-        if (entity == null)
-        {
-            throw new Exception("ExternalFeed not found");
-        }
+        var entity = feeds.FirstOrDefault() ?? throw new ExternalFeedNotFoundException(command.Id);
 
         EnsureBuiltInTypeUnchanged(entity, command.FeedType);
 
@@ -111,6 +112,23 @@ public class ExternalFeedService(IMapper mapper, IExternalFeedDataProvider exter
                 ExternalFeeds = mapper.Map<List<ExternalFeedDto>>(data)
             }
         };
+    }
+
+    public async Task<ExternalFeedListResponse> ListExternalFeedsAsync(ExternalFeedListRequest request, CancellationToken cancellationToken)
+    {
+        var page = await externalFeedDataProvider.GetExternalFeedPageAsync(request.SpaceId!.Value, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+
+        return new ExternalFeedListResponse { Data = new PagedResult<ExternalFeedDto> { Items = mapper.Map<List<ExternalFeedDto>>(page.Items), TotalCount = page.TotalCount } };
+    }
+
+    public async Task<GetExternalFeedResponse> GetExternalFeedAsync(GetExternalFeedRequest request, CancellationToken cancellationToken)
+    {
+        var feed = await externalFeedDataProvider.GetFeedByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
+
+        if (feed == null || feed.SpaceId != request.SpaceId)
+            throw new ExternalFeedNotFoundException(request.Id);
+
+        return new GetExternalFeedResponse { Data = mapper.Map<ExternalFeedDto>(feed) };
     }
 
     public async Task<IReadOnlyList<ExternalFeedCredentialSlot>> GetCredentialSlotsAsync(IReadOnlyCollection<int> feedIds, CancellationToken cancellationToken)

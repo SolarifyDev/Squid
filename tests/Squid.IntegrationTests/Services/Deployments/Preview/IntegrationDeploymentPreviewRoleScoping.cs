@@ -25,7 +25,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Preview;
 /// <para>Real Postgres + real EF + the real <see cref="IDeploymentService"/> seam through the
 /// real planner/snapshot stack — no mocks on the path under test.</para>
 /// </summary>
-public class IntegrationDeploymentPreviewRoleScoping : TestBase
+public class IntegrationDeploymentPreviewRoleScoping : IntegrationTestBase<IntegrationDeploymentPreviewRoleScoping>
 {
     public IntegrationDeploymentPreviewRoleScoping()
         : base("DeploymentPreviewRoleScoping", "squid_it_preview_role_scoping")

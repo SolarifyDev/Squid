@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Process;
 
 [RequiresPermission(Permission.ProcessView)]
+[MessageSummary("List the deployment processes of the current space.")]
 public class GetDeploymentProcessesRequest : IPaginatedRequest, ISpaceScoped
 {
     public int PageIndex { get; set; } = 1;
