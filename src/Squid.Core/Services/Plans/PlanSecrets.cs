@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Variables;
+using Squid.Core.Services.ResourceTypes;
 using Squid.Core.Services.Messaging;
 using Squid.Core.Services.Security;
 using Squid.Message.Attributes;
@@ -65,18 +66,24 @@ public static partial class PlanSecrets
 
     /// <summary>
     /// Whether the body site of <paramref name="operation"/> is a secret field of <paramref name="messageType"/>: the property it names, or one it
-    /// is inside, is a <c>[SecretField]</c>, or a <c>[SecretWhen]</c> whose flag is set on its object.
+    /// is inside, is a <c>[SecretField]</c>, or a <c>[SecretWhen]</c> whose flag is set on its object. Inside a <c>[ShapedByResourceType]</c>
+    /// object (an account's credentials) only a field the resource type catalog marks secret for the message's type is (<see cref="ResourceTypeSecrets"/>).
     /// </summary>
     public static bool IsSecretField(PlanOperationDto operation, PlanSecretSite site, Type messageType)
     {
         JsonNode node = BodyOf(operation);
         var type = messageType;
+        var segments = MessageField(site).Split('/').Skip(1).Select(Unescape).ToList();
 
-        foreach (var segment in MessageField(site).Split('/').Skip(1).Select(Unescape))
+        for (var i = 0; i < segments.Count; i++)
         {
+            var segment = segments[i];
+
             if (node is JsonObject obj)
             {
                 var property = SecretJson.PropertyOf(type, segment);
+
+                if (ResourceTypeSubject.IsShaped(property) && i + 1 < segments.Count) return ResourceTypeSecrets.IsSecretMember(type, obj, property, segments[i + 1]);
 
                 if (SecretJson.IsHidden(property, obj)) return true;
 
@@ -113,7 +120,8 @@ public static partial class PlanSecrets
 
     /// <summary>
     /// The pointers of every secret field of the body that holds a value written out (not a marker, an empty text or the mask a read answers):
-    /// a typed secret field, or any text inside an untyped secret field (an account's credentials, a package store's secrets map).
+    /// a typed secret field, a field the resource type catalog marks secret inside a shaped object (an account's credentials, every text while its
+    /// type is unknown), or any text inside an untyped secret field (a package store's secrets map).
     /// </summary>
     public static IReadOnlyList<string> LiteralSecretFields(PlanOperationDto operation, Type messageType)
     {
@@ -258,17 +266,51 @@ public static partial class PlanSecrets
         foreach (var (name, value) in obj) CollectLiteral(obj, name, value, type, $"{pointer}/{Escape(name)}", inBlob, found);
     }
 
-    // Inside an untyped secret field (an account's credentials, a store's secrets map) every text is taken as secret: nothing says which is not.
+    // Inside an untyped secret field (a store's secrets map) every text is taken as secret: nothing says which is not. An object the resource
+    // type catalog shapes (an account's credentials) is secret field by field, as the catalog says for the message's type.
     private static void CollectLiteral(JsonObject owner, string name, JsonNode value, Type type, string pointer, bool inBlob, List<string> found)
     {
         var property = inBlob ? null : SecretJson.PropertyOf(type, name);
+
+        if (ResourceTypeSubject.IsShaped(property) && value is JsonObject shaped)
+        {
+            CollectShaped(owner, type, property, shaped, pointer, found);
+            return;
+        }
+
         var secret = inBlob || SecretJson.IsHidden(property, owner);
 
-        if (secret && IsWrittenOut(value, property)) found.Add(pointer);
-        else CollectLiterals(value, property?.PropertyType, pointer, secret, found);
+        if (!secret) CollectLiterals(value, property?.PropertyType, pointer, false, found);
+        else if (IsSecretContainer(property, value)) CollectLiterals(value, null, pointer, true, found);
+        else if (IsWrittenOut(value, property)) found.Add(pointer);
     }
 
-    private static bool IsWrittenOut(JsonNode value, PropertyInfo property) => value is JsonValue literal && literal.TryGetValue<string>(out var text) && !string.IsNullOrEmpty(text) && !ReadMasks.Contains(text) && !IsStepPropertyWithoutSecret(property, text);
+    // A secret field that is itself a map of secrets (a store's secrets): each of its members is a secret value of its own.
+    private static bool IsSecretContainer(PropertyInfo property, JsonNode value) => property != null && property.PropertyType != typeof(string) && value is JsonObject obj && !IsSecret(obj);
+
+    private static void CollectShaped(JsonObject owner, Type ownerType, PropertyInfo property, JsonObject shaped, string pointer, List<string> found)
+    {
+        foreach (var (member, value) in shaped)
+        {
+            if (value is JsonObject marker && IsSecret(marker)) continue;
+
+            var secret = ResourceTypeSecrets.IsSecretMember(ownerType, owner, property, member);
+            var at = $"{pointer}/{Escape(member)}";
+
+            if (!secret) CollectLiterals(value, null, at, false, found);
+            else if (IsWrittenOut(value, null)) found.Add(at);
+        }
+    }
+
+    // In a secret field only a marker, nothing (null, empty), a read's mask or a step property's lone reference is no secret: any other text,
+    // and any number, flag, object or list (whatever its shape, it was written out), is.
+    private static bool IsWrittenOut(JsonNode value, PropertyInfo property) => value switch
+    {
+        null => false,
+        JsonObject marker when IsSecret(marker) => false,
+        JsonValue literal when literal.TryGetValue<string>(out var text) => !string.IsNullOrEmpty(text) && !ReadMasks.Contains(text) && !IsStepPropertyWithoutSecret(property, text),
+        _ => true
+    };
 
     // A secret step property may hold a #{Variable} reference (what its help asks for) or what a read answered (a masked map), neither a secret.
     private static bool IsStepPropertyWithoutSecret(PropertyInfo property, string text) => property?.IsDefined(typeof(SecretWhenKeyAttribute), true) == true && SecretActionProperties.HoldsNoSecret(text);

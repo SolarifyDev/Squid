@@ -347,7 +347,8 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         [typeof(DeleteVariableSetCommand)] = world => new DeleteVariableSetCommand { Id = world.VariableSet },
         [typeof(UpdateDeploymentStepCommand)] = world => new UpdateDeploymentStepCommand { Id = world.Step, ProcessId = world.Process, Step = new CreateOrUpdateDeploymentStepModel { Name = "guard", Actions = [new CreateOrUpdateDeploymentActionModel { Name = "guard", ActionType = SpecialVariables.ActionTypes.Script, Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.ScriptBody, PropertyValue = "echo" }] }] } },
         [typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand)] = world => new Squid.Message.Commands.Deployments.Release.CreateReleaseCommand { ProjectId = world.Project, Version = "9.9.9-guard" },
-        [typeof(Squid.Message.Commands.Publishing.PublishPackageCommand)] = world => new Squid.Message.Commands.Publishing.PublishPackageCommand { PackageId = "guard", Version = "1.0.0", EnvironmentId = world.Environment, TargetRoles = ["web"], Inputs = new() { ["hostPort"] = "8080" } }
+        [typeof(Squid.Message.Commands.Publishing.PublishPackageCommand)] = world => new Squid.Message.Commands.Publishing.PublishPackageCommand { PackageId = "guard", Version = "1.0.0", EnvironmentId = world.Environment, TargetRoles = ["web"], Inputs = new() { ["hostPort"] = "8080" } },
+        [typeof(Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand)] = _ => new Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand { Id = 1, FeedType = "BuiltIn", Name = "guard" }
     };
 
     private static string MethodOf(Type commandType) => commandType.Name.StartsWith("Create") ? "POST" : commandType.Name.StartsWith("Delete") ? "DELETE" : "PUT";
