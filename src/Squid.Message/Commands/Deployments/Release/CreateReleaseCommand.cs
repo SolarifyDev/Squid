@@ -48,8 +48,13 @@ public class CreateReleaseCommand : ICommand, ISpaceScoped
 /// <summary>The variable-set and deployment-process snapshots a historical release is created against.</summary>
 public sealed record HistoricalReleaseSnapshots(int VariableSetSnapshotId, int DeploymentProcessSnapshotId);
 
-public class CreateReleaseResponse : SquidResponse<ReleaseDto>
+public class CreateReleaseResponse : SquidResponse<ReleaseDto>, IHasWarnings
 {
+    /// <summary>Package steps the release stores no version for, because none was found; null when none (and always on the legacy route), and then left out of the JSON.</summary>
+    [JsonPropertyName("warnings")]
+    [JsonPropertyOrder(1)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SquidWarning> Warnings { get; set; }
 }
 
 public class CreateReleaseSelectedPackageDto

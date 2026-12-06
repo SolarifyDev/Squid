@@ -2,6 +2,8 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Channels;
+using Squid.Core.Services.Deployments.ExternalFeeds;
+using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.DeploymentCompletions;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.LifeCycle;
@@ -31,9 +33,15 @@ public class ReleaseDuplicateVersionTests
     private readonly Mock<ILifeCycleDataProvider> _lifeCycleDataProvider = new();
     private readonly Mock<IEnvironmentDataProvider> _environmentDataProvider = new();
     private readonly Mock<IRepository> _repository = new();
+    private readonly Mock<IDeploymentPackageReferenceService> _packageReferences = new();
+    private readonly Mock<IExternalFeedPackageVersionService> _feedVersions = new();
+    private readonly Mock<Squid.Core.Services.AiAgents.ICallerOriginAccessor> _origin = new();
+    private readonly Mock<Squid.Core.Services.AiAgents.IAgentCallContext> _callContext = new();
 
     private ReleaseService CreateSut()
     {
+        _packageReferences.Setup(x => x.GetPackageReferencesAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<PackageReferenceDto>());
+
         _mapper.Setup(x => x.Map<ReleaseEntity>(It.IsAny<CreateReleaseCommand>()))
             .Returns(new ReleaseEntity());
 
@@ -43,8 +51,6 @@ public class ReleaseDuplicateVersionTests
             _releaseSelectedPackageDataProvider.Object,
             _deploymentCompletionDataProvider.Object,
             _deploymentSnapshotService.Object,
-            _projectDataProvider.Object,
-            _channelDataProvider.Object,
             _channelVersionRuleDataProvider.Object,
             _channelVersionRuleValidator.Object,
             _lifecycleResolver.Object,
@@ -52,7 +58,10 @@ public class ReleaseDuplicateVersionTests
             _lifeCycleDataProvider.Object,
             _environmentDataProvider.Object,
             _repository.Object,
-            new Mock<IResourceScopeFilter>().Object);
+            new Mock<IResourceScopeFilter>().Object,
+            new ReleaseDraftResolver(_projectDataProvider.Object, _channelDataProvider.Object, _releaseDataProvider.Object, _packageReferences.Object, _feedVersions.Object, _channelVersionRuleDataProvider.Object, _channelVersionRuleValidator.Object),
+            _origin.Object,
+            _callContext.Object);
     }
 
     [Fact]
@@ -136,5 +145,13 @@ public class ReleaseDuplicateVersionTests
 
         _channelDataProvider.Setup(x => x.GetChannelByIdAsync(command.ChannelId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Channel { Id = command.ChannelId, ProjectId = command.ProjectId, SpaceId = 1 });
+    }
+
+    // A duplicate answers 409 on the canonical route (the legacy route keeps its own mapping), like every other conflict.
+    [Fact]
+    public void ADuplicateVersion_IsAConflict()
+    {
+        new ReleaseDuplicateVersionException(1, 2, "1.0.0").ShouldBeAssignableTo<Squid.Core.Services.Common.Exceptions.IResourceConflictException>();
+        ReleaseService.ReleaseVersionUniqueIndex.ShouldBe("ix_release_project_channel_version");
     }
 }

@@ -18,9 +18,11 @@ public class GitHubPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     public bool CanHandle(string feedType) =>
         !string.IsNullOrWhiteSpace(feedType) && feedType.Contains("GitHub", StringComparison.OrdinalIgnoreCase);
 
-    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct)
+    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) => (await ReadVersionsAsync(feed, packageId, ct).ConfigureAwait(false)).Versions;
+
+    public async Task<FeedVersionListing> ReadVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(packageId)) return [];
+        if (string.IsNullOrWhiteSpace(packageId)) return FeedVersionListing.Of([]);
 
         var firstPageUrl = new Uri($"https://api.github.com/repos/{packageId}/releases?per_page={MaxReleasesPerPage}");
         var headers = BuildHeaders(feed);
@@ -34,7 +36,7 @@ public class GitHubPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     /// sanity cap. GitHub returns releases newest-first; pagination preserves
     /// that order so a fresh release at position 1 surfaces even on huge repos.
     /// </summary>
-    private static async Task<List<string>> PaginateReleasesAsync(HttpClient client, Uri firstPageUrl, CancellationToken ct)
+    private static async Task<FeedVersionListing> PaginateReleasesAsync(HttpClient client, Uri firstPageUrl, CancellationToken ct)
     {
         var cap = PackageVersionEnumerationCap.Resolve();
         var accumulated = new List<string>();
@@ -44,21 +46,21 @@ public class GitHubPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
         {
             using var response = await client.GetAsync(currentUri.ToString(), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
-            if (!response.IsSuccessStatusCode) return accumulated;
+            if (!response.IsSuccessStatusCode) return FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response));
 
             var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
             AppendReleases(accumulated, ParseReleases(json), cap);
 
-            if (accumulated.Count >= cap) return accumulated;
+            if (accumulated.Count >= cap) return FeedVersionListing.Of(accumulated);
 
             if (!LinkHeaderParser.TryGetNextUri(response, currentUri, out var nextUri))
-                return accumulated;
+                return FeedVersionListing.Of(accumulated);
 
             currentUri = nextUri;
         }
 
-        return accumulated;
+        return FeedVersionListing.Of(accumulated);
     }
 
     private static void AppendReleases(List<string> accumulated, List<string> page, int cap)

@@ -29,9 +29,10 @@ public abstract class OperationPreviewer<TCommand> : IOperationPreviewer where T
 /// <summary>
 /// A previewer whose command depends on state no <c>[ResourceScope]</c> names (publishing finds its project by a marker, reuses a release, picks targets): it
 /// stamps what it found, the plan's state fingerprint includes the stamp, and the apply stamps it again, so a change to any of it after the preview (and
-/// after a person confirmed it) makes the apply refuse as drifted. A stamp never leaves the server.
+/// after a person confirmed it) makes the apply refuse as drifted. A stamp never leaves the server. <paramref name="references"/> are the fields an earlier
+/// operation of the plan fills: they hold placeholders at the preview and when the apply stamps, so a stamper treats them as not known yet.
 /// </summary>
 public interface IOperationStateStamper
 {
-    Task<string> StampAsync(object message, CancellationToken ct);
+    Task<string> StampAsync(object message, IReadOnlyList<PlanReferenceSite> references, CancellationToken ct);
 }

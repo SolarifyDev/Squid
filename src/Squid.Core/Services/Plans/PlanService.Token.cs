@@ -21,13 +21,15 @@ public partial class PlanService
     }
 
     // What an operation's own checks found, stamped by its previewer when it stamps state; the stamp of one that cannot be stamped now never matches.
-    private async Task<string> StampOperationAsync(object message, CancellationToken ct)
+    private async Task<string> StampOperationAsync(BoundOperation bound, CancellationToken ct)
     {
+        var message = bound.Message;
+
         if (PreviewerOf(message.GetType()) is not IOperationStateStamper stamper) return null;
 
         try
         {
-            return await stamper.StampAsync(message, ct).ConfigureAwait(false);
+            return await stamper.StampAsync(message, bound.References, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

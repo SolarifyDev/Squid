@@ -46,7 +46,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
     }
 
     // A refusal is part of the state too: a plan previewed while it held cannot be applied once it is gone, and the other way round.
-    public async Task<string> StampAsync(object message, CancellationToken ct)
+    public async Task<string> StampAsync(object message, IReadOnlyList<PlanReferenceSite> references, CancellationToken ct)
     {
         try
         {

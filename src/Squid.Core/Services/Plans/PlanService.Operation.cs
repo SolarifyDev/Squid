@@ -256,7 +256,7 @@ public partial class PlanService
     {
         if (!op.Halted || op.Preview.Blockers.Count > 0) return;
 
-        op.Stamp = await StampOperationAsync(op.Bound.Message, ct).ConfigureAwait(false);
+        op.Stamp = await StampOperationAsync(op.Bound, ct).ConfigureAwait(false);
     }
 
     // ── Protected environments ──────────────────────────────────────────────

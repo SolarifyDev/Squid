@@ -34,7 +34,7 @@ public class ChannelVersionRuleValidator : IChannelVersionRuleValidator
         return violations;
     }
 
-    private static List<ChannelVersionRule> FindApplicableRules(IReadOnlyList<ChannelVersionRule> rules, string actionName)
+    internal static List<ChannelVersionRule> FindApplicableRules(IReadOnlyList<ChannelVersionRule> rules, string actionName)
     {
         var result = new List<ChannelVersionRule>();
 
