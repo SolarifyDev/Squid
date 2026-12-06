@@ -43,6 +43,9 @@ public interface IDeploymentStepService : IScopedDependency
 
 public class DeploymentStepService : IDeploymentStepService
 {
+    // The field the warnings and refusals of a step's actions are named under: the same path the step commands' validation failures use.
+    internal const string ActionsField = "Step.Actions";
+
     private readonly IMapper _mapper;
     private readonly IDeploymentStepDataProvider _stepDataProvider;
     private readonly IDeploymentStepPropertyDataProvider _stepPropertyDataProvider;
@@ -53,6 +56,7 @@ public class DeploymentStepService : IDeploymentStepService
     private readonly IActionChannelDataProvider _actionChannelDataProvider;
     private readonly IActionMachineRoleDataProvider _actionMachineRoleDataProvider;
     private readonly IDeploymentStepSpaceReferences _spaceReferences;
+    private readonly IDeploymentActionSpecCheck _actionSpecCheck;
 
     public DeploymentStepService(
         IMapper mapper,
@@ -64,7 +68,8 @@ public class DeploymentStepService : IDeploymentStepService
         IActionExcludedEnvironmentDataProvider actionExcludedEnvironmentDataProvider,
         IActionChannelDataProvider actionChannelDataProvider,
         IActionMachineRoleDataProvider actionMachineRoleDataProvider,
-        IDeploymentStepSpaceReferences spaceReferences)
+        IDeploymentStepSpaceReferences spaceReferences,
+        IDeploymentActionSpecCheck actionSpecCheck)
     {
         _mapper = mapper;
         _stepDataProvider = stepDataProvider;
@@ -76,6 +81,7 @@ public class DeploymentStepService : IDeploymentStepService
         _actionChannelDataProvider = actionChannelDataProvider;
         _actionMachineRoleDataProvider = actionMachineRoleDataProvider;
         _spaceReferences = spaceReferences;
+        _actionSpecCheck = actionSpecCheck;
     }
 
     public async Task<DeploymentStepCreatedEvent> CreateDeploymentStepAsync(CreateDeploymentStepCommand command, CancellationToken cancellationToken)
@@ -100,6 +106,8 @@ public class DeploymentStepService : IDeploymentStepService
     {
         await _spaceReferences.EnsureInStepSpaceAsync(stepId, [action], cancellationToken).ConfigureAwait(false);
 
+        _actionSpecCheck.PrepareForSave([action], "Actions", agentCall: false);
+
         await _actionDataProvider.OpenActionOrderGapAsync(stepId, actionOrder, cancellationToken).ConfigureAwait(false);
 
         return await CreateActionAsync(stepId, action, actionOrder, cancellationToken).ConfigureAwait(false);
@@ -107,6 +115,8 @@ public class DeploymentStepService : IDeploymentStepService
 
     private async Task<DeploymentStepCreatedEvent> AddDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
     {
+        var warnings = _actionSpecCheck.PrepareForSave(command.Step.Actions, ActionsField, _actionSpecCheck.IsAgentCall(command));
+
         var step = _mapper.Map<DeploymentStep>(command.Step);
         
         step.ProcessId = command.ProcessId;
@@ -130,7 +140,7 @@ public class DeploymentStepService : IDeploymentStepService
 
         var stepWithRelatedData = await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false);
 
-        return new DeploymentStepCreatedEvent { Data = stepWithRelatedData };
+        return new DeploymentStepCreatedEvent { Data = stepWithRelatedData, Warnings = warnings };
     }
 
     public async Task<DeploymentStepUpdatedEvent> UpdateDeploymentStepAsync(UpdateDeploymentStepCommand command, CancellationToken cancellationToken)
@@ -140,6 +150,12 @@ public class DeploymentStepService : IDeploymentStepService
         if (step == null || !BelongsToProcess(step.ProcessId, command.ProcessId)) throw new DeploymentEntityNotFoundException("DeploymentStep", command.Id);
 
         await _spaceReferences.EnsureInStepSpaceAsync(step.Id, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
+
+        var agentCall = _actionSpecCheck.IsAgentCall(command);
+
+        await EnsureAgentUpdateAcceptedAsync(agentCall, step.Id, command.Step.Actions, cancellationToken).ConfigureAwait(false);
+
+        var warnings = _actionSpecCheck.PrepareForSave(command.Step.Actions, ActionsField, agentCall);
 
         _mapper.Map(command.Step, step);
 
@@ -160,7 +176,18 @@ public class DeploymentStepService : IDeploymentStepService
 
         var stepWithRelatedData = await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false);
 
-        return new DeploymentStepUpdatedEvent { Data = stepWithRelatedData };
+        return new DeploymentStepUpdatedEvent { Data = stepWithRelatedData, Warnings = warnings };
+    }
+
+    // An AI agent's replacement must match the specs except where the stored step already did not (UpdateDeploymentStepPreviewer runs the same check).
+    private async Task EnsureAgentUpdateAcceptedAsync(bool agentCall, int stepId, List<CreateOrUpdateDeploymentActionModel> actions, CancellationToken cancellationToken)
+    {
+        if (!agentCall) return;
+
+        var errors = await _actionSpecCheck.AgentErrorsAsync(stepId, actions, ActionsField, cancellationToken).ConfigureAwait(false);
+
+        if (errors.Count > 0)
+            throw new FluentValidation.ValidationException(errors.Select(e => new FluentValidation.Results.ValidationFailure(e.Field, e.Message)));
     }
 
     public async Task<DeploymentStepDeletedEvent> DeleteDeploymentStepsAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken)

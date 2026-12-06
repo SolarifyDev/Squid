@@ -27,6 +27,12 @@ public interface IAgentCallContext : IScopedDependency
     /// <summary>Records that <paramref name="message"/> is in flight and answers whether it is submitted. Entering the same instance again gives the same answer.</summary>
     bool Enter(object message);
 
+    /// <summary>
+    /// Whether <paramref name="message"/> is submitted, without recording anything: the answer it entered with while it is in flight, else the one
+    /// <see cref="Enter"/> would give now. A message a handler sends in turn is not submitted; it belongs to the call around it.
+    /// </summary>
+    bool IsSubmitted(object message);
+
     /// <summary>Records that <paramref name="message"/> is no longer in flight, and clears its <see cref="Submit"/> declaration. Exiting a message that is not in flight does nothing else.</summary>
     void Exit(object message);
 

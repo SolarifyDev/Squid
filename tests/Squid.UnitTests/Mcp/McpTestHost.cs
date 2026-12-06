@@ -217,6 +217,8 @@ public sealed class RecordingCallContext : IAgentCallContext
 
     public bool Enter(object message) => true;
 
+    public bool IsSubmitted(object message) => true;
+
     public void Exit(object message) => Declared.Remove(message);
 
     public void MarkReplayed(object message)

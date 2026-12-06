@@ -25,7 +25,7 @@ public sealed class KubernetesKustomizeActionTypeDescriptor : IActionTypeDescrip
             ForceConflicts,
             Syntax
         ],
-        new Dictionary<string, string> { [KubernetesKustomizeProperties.OverlayPath] = "https://github.com/kubernetes-sigs/kustomize//examples/helloWorld?ref=v5.4.3" });
+        new Dictionary<string, string> { [KubernetesKustomizeProperties.OverlayPath] = "https://github.com/kubernetes-sigs/kustomize//examples/helloWorld?ref=v5.4.3" }) with { Aliases = [SpecialVariables.ActionTypeAliases.KubernetesKustomize] };
 
     public ActionTypeSpec Spec => Definition;
 }

@@ -65,6 +65,18 @@ public static class SpecialVariables
         };
     }
 
+    /// <summary>
+    /// Other names of action types that some clients (the UI's templates) saved. A step saved under one of them is stored under the canonical
+    /// type it names; an AI agent must send the canonical type.
+    /// </summary>
+    public static class ActionTypeAliases
+    {
+        public const string ManualIntervention = "Squid.ManualIntervention";
+        public const string IIS = "Squid.IIS";
+        public const string WindowsService = "Squid.WindowsService";
+        public const string KubernetesKustomize = "Squid.Kubernetes.Kustomize";
+    }
+
     public static class StepTypes
     {
         public const string Manual = "Manual";

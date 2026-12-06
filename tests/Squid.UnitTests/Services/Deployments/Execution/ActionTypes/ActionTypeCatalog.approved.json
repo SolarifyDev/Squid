@@ -27,6 +27,9 @@
   },
   {
     "type": "Squid.DeployToIISWebSite",
+    "aliases": [
+      "Squid.IIS"
+    ],
     "displayName": "Deploy to IIS",
     "summary": "Create or update an IIS web site, web application or virtual directory on a Windows Tentacle.",
     "category": "Windows",
@@ -430,6 +433,9 @@
   },
   {
     "type": "Squid.DeployWindowsService",
+    "aliases": [
+      "Squid.WindowsService"
+    ],
     "displayName": "Deploy a Windows Service",
     "summary": "Install or reconfigure a Windows service from a package on a Windows Tentacle, then start or stop it.",
     "category": "Windows",
@@ -1591,6 +1597,9 @@
   },
   {
     "type": "Squid.KubernetesKustomize",
+    "aliases": [
+      "Squid.Kubernetes.Kustomize"
+    ],
     "displayName": "Deploy with Kustomize",
     "summary": "Build a kustomize overlay on the target and apply the result with kubectl.",
     "category": "Kubernetes",
@@ -1667,6 +1676,9 @@
   },
   {
     "type": "Squid.Manual",
+    "aliases": [
+      "Squid.ManualIntervention"
+    ],
     "displayName": "Manual Intervention Required",
     "summary": "Pause the deployment until a person proceeds or aborts it.",
     "category": "Approval",

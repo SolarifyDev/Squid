@@ -43,6 +43,27 @@ public class HttpAgentCallContextTests
     }
 
     [Fact]
+    public void IsSubmitted_AnswersWhatEnterWouldOrDid_WithoutRecordingAnything()
+    {
+        var context = new HttpAgentCallContext();
+        var outer = new object();
+        var nested = new object();
+        var declared = new object();
+
+        context.IsSubmitted(outer).ShouldBeTrue("nothing is in flight, so it would be submitted");
+        context.IsSubmitted(outer).ShouldBeTrue("asking records nothing");
+        context.Enter(outer).ShouldBeTrue();
+
+        context.IsSubmitted(nested).ShouldBeFalse("a message sent while another is in flight is the server's");
+        context.Submit(declared);
+        context.IsSubmitted(declared).ShouldBeTrue("a plan driver's declared operation is submitted");
+        context.IsSubmitted(outer).ShouldBeTrue("an in-flight message keeps the answer it entered with");
+
+        context.Enter(nested).ShouldBeFalse();
+        context.IsSubmitted(nested).ShouldBeFalse();
+    }
+
+    [Fact]
     public void ADeclarationThatNeverEntered_IsClearedByExit()
     {
         var context = new HttpAgentCallContext();

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.Message.Models.Deployments.ActionTypes;
@@ -9,6 +10,10 @@ namespace Squid.Message.Models.Deployments.ActionTypes;
 public record ActionTypeSpec
 {
     public string Type { get; init; }
+
+    /// <summary>Other names clients saved this type under; a step saved under one is stored as <see cref="Type"/>. Null when there are none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string> Aliases { get; init; }
 
     public string DisplayName { get; init; }
 

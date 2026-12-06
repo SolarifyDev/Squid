@@ -22,6 +22,7 @@ using Squid.Core.Settings.Authentication;
 using Squid.IntegrationTests.Helpers;
 using Squid.IntegrationTests.Services.Account;
 using Squid.Message.Commands.Deployments.Deployment;
+using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Interruption;
 using Squid.Message.Commands.Deployments.Variable;
@@ -30,6 +31,7 @@ using Squid.Message.Enums.Account;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
+using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Deployments.Environment;
@@ -58,7 +60,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 
     private const string Secret = "plan-preview-secret-value";
 
-    private sealed record World(int Environment, int Doomed, int Release, int Interruption, int VariableSet, int Project, int Foreign, int Scoped);
+    private sealed record World(int Environment, int Doomed, int Release, int Interruption, int VariableSet, int Project, int Foreign, int Scoped, int Process, int Step);
 
     public enum Credential { Session, UserKey, AiAgentKey }
 
@@ -323,12 +325,27 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         }
     }
 
+    // A step replacement also touches the environments its stored actions are scoped to: it removes that scoping.
+    [Fact]
+    public async Task AStepReplacement_ReportsTheProtectedEnvironmentItsStoredActionIsScopedTo()
+    {
+        var world = await SeedAsync();
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id = {world.Doomed}");
+        await ExecuteSqlAsync($"INSERT INTO action_environments (action_id, environment_id) SELECT id, {world.Doomed} FROM deployment_action WHERE step_id = {world.Step}");
+
+        var command = BaseCommands[typeof(UpdateDeploymentStepCommand)](world);
+        var plan = await PreviewAsync(Allowed, new FixtureBinder(new() { ["step"] = () => new BoundOperation(command, "PUT", null, [], []) }), null, "step");
+
+        plan.Operations.Single().RiskReasons.Select(r => r.EnvironmentId).ShouldContain(world.Doomed);
+    }
+
     private static readonly Dictionary<Type, Func<World, object>> BaseCommands = new()
     {
         [typeof(CreateDeploymentCommand)] = world => new CreateDeploymentCommand { ReleaseId = world.Release, EnvironmentId = world.Environment },
         [typeof(CreateVariableSetCommand)] = world => new CreateVariableSetCommand { Name = "guard", OwnerId = world.Project, OwnerType = VariableSetOwnerType.Project },
         [typeof(UpdateVariableSetCommand)] = world => new UpdateVariableSetCommand { Id = world.VariableSet, Name = "guard", OwnerId = world.Project, OwnerType = VariableSetOwnerType.Project },
-        [typeof(DeleteVariableSetCommand)] = world => new DeleteVariableSetCommand { Id = world.VariableSet }
+        [typeof(DeleteVariableSetCommand)] = world => new DeleteVariableSetCommand { Id = world.VariableSet },
+        [typeof(UpdateDeploymentStepCommand)] = world => new UpdateDeploymentStepCommand { Id = world.Step, ProcessId = world.Process, Step = new CreateOrUpdateDeploymentStepModel { Name = "guard", Actions = [new CreateOrUpdateDeploymentActionModel { Name = "guard", ActionType = SpecialVariables.ActionTypes.Script, Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.ScriptBody, PropertyValue = "echo" }] }] } }
     };
 
     private static string MethodOf(Type commandType) => commandType.Name.StartsWith("Create") ? "POST" : commandType.Name.StartsWith("Delete") ? "DELETE" : "PUT";
@@ -344,17 +361,19 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 
             if (MessageScopeDeclarations.ScannableProperties(model).Any(p => p.PropertyType == typeof(VariableScopeType))) yield return ($"{at}[Environment]", (target, id) => property.SetValue(target, Holding(property, EnvironmentScope(model, id))));
             else if (MessageScopeDeclarations.IsMessageModel(model) && model != type)
-                foreach (var (slot, seed) in EnvironmentSlots(model, at)) yield return (slot, (target, id) => property.SetValue(target, Holding(property, Seeded(model, seed, id))));
+                foreach (var (slot, seed) in EnvironmentSlots(model, at)) yield return (slot, (target, id) => property.SetValue(target, Holding(property, Seeded(model, seed, id, Existing(property, target)))));
         }
     }
 
-    private static bool NamesAnEnvironment(PropertyInfo property) => property.GetCustomAttributes<ResourceScopeAttribute>().Any(a => a.Kind == ResourceKind.Environment) || property.Name.Contains("EnvironmentId", StringComparison.Ordinal);
+    // A list of environment ids (a step action's Environments and ExcludedEnvironments) is a reference too.
+    private static bool NamesAnEnvironment(PropertyInfo property) => property.GetCustomAttributes<ResourceScopeAttribute>().Any(a => a.Kind == ResourceKind.Environment) || property.Name.Contains("EnvironmentId", StringComparison.Ordinal) || (property.PropertyType == typeof(List<int>) && property.Name.EndsWith("Environments", StringComparison.Ordinal));
 
     private static void SetId(PropertyInfo property, object target, int id) => property.SetValue(target, property.PropertyType == typeof(int) || property.PropertyType == typeof(int?) ? id : new List<int> { id });
 
-    private static object Seeded(Type model, Action<object, int> seed, int id)
+    // Seeds the base command's own model (or the first element of its list) when it has one, so the rest of it stays valid.
+    private static object Seeded(Type model, Action<object, int> seed, int id, object existing)
     {
-        var instance = Activator.CreateInstance(model)!;
+        var instance = existing ?? Activator.CreateInstance(model)!;
         seed(instance, id);
 
         return instance;
@@ -369,6 +388,13 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 
         return scope;
     }
+
+    private static object Existing(PropertyInfo property, object target) => property.GetValue(target) switch
+    {
+        System.Collections.IList { Count: > 0 } list => list[0],
+        System.Collections.IList => null,
+        var value => value
+    };
 
     private static object Holding(PropertyInfo property, object element)
     {
@@ -483,7 +509,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
             var doomed = await builder.CreateEnvironmentAsync($"Doomed {suffix}");
             var foreign = await builder.CreateEnvironmentAsync($"Foreign {suffix}");
             var scoped = await builder.CreateEnvironmentAsync($"Scoped {suffix}");
-            var process = await DeployableProcessAsync(builder);
+            var (process, step) = await DeployableProcessAsync(builder);
             var project = await builder.CreateProjectAsync(0, process.Id, group.Id, lifecycle.Id, $"Project {suffix}");
             var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == project.Id);
             var release = await builder.CreateReleaseAsync(project.Id, channel.Id, "1.0.0");
@@ -507,7 +533,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
             db.Set<VariableScope>().Add(new VariableScope { VariableId = stored.Id, ScopeType = VariableScopeType.Environment, ScopeValue = scoped.Id.ToString() });
             await db.SaveChangesAsync();
 
-            world = new World(environment.Id, doomed.Id, release.Id, interruption.Id, variableSet.Id, project.Id, foreign.Id, scoped.Id);
+            world = new World(environment.Id, doomed.Id, release.Id, interruption.Id, variableSet.Id, project.Id, foreign.Id, scoped.Id, process.Id, step.Id);
         });
 
         await GrantAsync();
@@ -516,7 +542,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
     }
 
     // One script step run on the server: deployable to an environment with no machines.
-    private static async Task<DeploymentProcess> DeployableProcessAsync(TestDataBuilder builder)
+    private static async Task<(DeploymentProcess Process, DeploymentStep Step)> DeployableProcessAsync(TestDataBuilder builder)
     {
         var process = await builder.CreateDeploymentProcessAsync();
         var step = await builder.CreateDeploymentStepAsync(process.Id, 1, "Say hello");
@@ -525,7 +551,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         await builder.CreateStepPropertiesAsync(step.Id, (SpecialVariables.Step.RunOnServer, "true"));
         await builder.CreateActionPropertiesAsync(action.Id, (SpecialVariables.Action.ScriptBody, "echo hello"));
 
-        return process;
+        return (process, step);
     }
 
     private async Task GrantAsync()
