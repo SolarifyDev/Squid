@@ -6,11 +6,11 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.ActionTypes;
 
 /// <summary>
-/// The action types a deployment step can run, one line each, narrowed by <see cref="Category"/> and <see cref="TargetKind"/> when set. Reserved
-/// types (no handler) are left out. Any signed-in caller, in no particular space.
+/// One page of the action types a deployment step can run, one line each, in the registry's order, narrowed by <see cref="Category"/> and
+/// <see cref="TargetKind"/> when set. Reserved types (no handler) are left out. Any signed-in caller, in no particular space.
 /// </summary>
 [MessageSummary("List the step types a deployment step can run.")]
-public class ListActionTypesRequest : IRequest
+public class ListActionTypesRequest : PagedRequest, IRequest
 {
     public ActionTypeCategory? Category { get; set; }
 
@@ -18,6 +18,6 @@ public class ListActionTypesRequest : IRequest
     public ActionTargetKind? TargetKind { get; set; }
 }
 
-public class ListActionTypesResponse : SquidResponse<List<ActionTypeSummaryDto>>
+public class ListActionTypesResponse : SquidResponse<PagedResult<ActionTypeSummaryDto>>
 {
 }

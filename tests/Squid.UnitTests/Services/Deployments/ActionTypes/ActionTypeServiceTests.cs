@@ -5,6 +5,8 @@ using Squid.Core.Services.Deployments.ActionTypes;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ActionTypes;
+using Squid.Message.Requests;
+using Squid.Message.Requests.Deployments.ActionTypes;
 using Squid.UnitTests.Services.Deployments.Execution.ActionTypes;
 
 namespace Squid.UnitTests.Services.Deployments.ActionTypes;
@@ -19,10 +21,12 @@ public class ActionTypeServiceTests
 
     private static IReadOnlyList<ActionTypeSpec> Supported => ActionTypeCatalog.Specs.Where(s => s.Status == ActionTypeStatus.Supported).ToList();
 
+    private List<ActionTypeSummaryDto> Listed(ActionTypeCategory? category, ActionTargetKind? targetKind) => _service.List(new ListActionTypesRequest { Category = category, TargetKind = targetKind, Take = PagedRequest.MaxTake }).Items;
+
     [Fact]
     public void TheList_IsEverySupportedType_InTheRegistrysOrder_AndNoReservedOne()
     {
-        var listed = _service.List(null, null).Select(s => s.Type).ToList();
+        var listed = Listed(null, null).Select(s => s.Type).ToList();
 
         listed.ShouldBe(Supported.Select(s => s.Type));
         listed.ShouldNotContain(SpecialVariables.ActionTypes.HttpRequest);
@@ -35,7 +39,7 @@ public class ActionTypeServiceTests
     public void ALine_IsTheSpecWithoutItsPropertiesAndExample()
     {
         var spec = ActionTypeCatalog.Spec(SpecialVariables.ActionTypes.Script);
-        var line = _service.List(null, null).Single(s => s.Type == spec.Type);
+        var line = Listed(null, null).Single(s => s.Type == spec.Type);
 
         line.ShouldBe(new ActionTypeSummaryDto { Type = spec.Type, DisplayName = spec.DisplayName, Summary = spec.Summary, Category = spec.Category, Scope = spec.Scope, TargetKinds = spec.TargetKinds, RunsOn = spec.RunsOn, Package = spec.Package });
     }
@@ -47,7 +51,7 @@ public class ActionTypeServiceTests
     [InlineData(ActionTypeCategory.Other)]
     public void ACategory_NarrowsTheList_ToItsSupportedTypes(ActionTypeCategory category)
     {
-        _service.List(category, null).Select(s => s.Type).ShouldBe(Supported.Where(s => s.Category == category).Select(s => s.Type));
+        Listed(category, null).Select(s => s.Type).ShouldBe(Supported.Where(s => s.Category == category).Select(s => s.Type));
     }
 
     [Theory]
@@ -56,7 +60,7 @@ public class ActionTypeServiceTests
     [InlineData(ActionTargetKind.Server)]
     public void ATargetKind_NarrowsTheList_ToTheTypesItsTransportRuns(ActionTargetKind kind)
     {
-        var listed = _service.List(null, kind);
+        var listed = Listed(null, kind);
 
         listed.ShouldNotBeEmpty();
         listed.Select(s => s.Type).ShouldBe(Supported.Where(s => s.TargetKinds.Contains(kind)).Select(s => s.Type));
@@ -65,10 +69,32 @@ public class ActionTypeServiceTests
     [Fact]
     public void BothFilters_Apply_Together()
     {
-        var listed = _service.List(ActionTypeCategory.Kubernetes, ActionTargetKind.Ssh);
+        var listed = Listed(ActionTypeCategory.Kubernetes, ActionTargetKind.Ssh);
 
         listed.ShouldBeEmpty("no Kubernetes step runs over SSH");
-        _service.List(ActionTypeCategory.Script, ActionTargetKind.Ssh).Select(s => s.Type).ShouldBe([SpecialVariables.ActionTypes.Script]);
+        Listed(ActionTypeCategory.Script, ActionTargetKind.Ssh).Select(s => s.Type).ShouldBe([SpecialVariables.ActionTypes.Script]);
+    }
+
+    // The list is paged like every canonical list (PagedRequest): TotalCount counts every match, Items is the requested window, in the same order.
+    [Theory]
+    [InlineData(0, 5)]
+    [InlineData(5, 5)]
+    [InlineData(0, PagedRequest.MaxTake)]
+    public void ThePage_IsAWindowOfTheList_AndTotalCountCountsEveryMatch(int skip, int take)
+    {
+        var page = _service.List(new ListActionTypesRequest { Skip = skip, Take = take });
+
+        page.TotalCount.ShouldBe(Supported.Count);
+        page.Items.Select(s => s.Type).ShouldBe(Supported.Skip(skip).Take(take).Select(s => s.Type));
+    }
+
+    [Fact]
+    public void APagePastTheEnd_IsEmpty_ButStillCountsTheMatches()
+    {
+        var page = _service.List(new ListActionTypesRequest { Category = ActionTypeCategory.Script, Skip = 1000 });
+
+        page.Items.ShouldBeEmpty();
+        page.TotalCount.ShouldBe(Supported.Count(s => s.Category == ActionTypeCategory.Script));
     }
 
     [Theory]
