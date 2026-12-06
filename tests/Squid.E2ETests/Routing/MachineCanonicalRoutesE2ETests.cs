@@ -260,6 +260,45 @@ public class MachineCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Ma
         (await scoped.SendAsync("GET", $"/api/v2/machines/{hidden}")).Status.ShouldBe(HttpStatusCode.Forbidden, "a machine outside the role's scope is refused by the scope check");
     }
 
+    // A stored endpoint secret only ever goes to the address it was entered for: an edit or a draft connection test that moves the address while
+    // keeping the secret (masked, or left out) answers 400 naming the field, and the stored target is unchanged.
+    [Fact]
+    public async Task Update_MovingAnOpenClawGatewayWhileKeepingItsToken_Is400_AndTheTargetIsUnchanged()
+    {
+        var id = await SeedEndpointAsync("""{"CommunicationStyle":"OpenClaw","BaseUrl":"https://oc.internal","InlineGatewayToken":"gw-secret"}""");
+
+        var response = await _owner.SendAsync("PUT", $"/api/v2/machines/{id}", new { baseUrl = "https://attacker.example", inlineGatewayToken = "********" });
+
+        response.Status.ShouldBe(HttpStatusCode.BadRequest, response.Raw);
+        response.Raw.ShouldContain("BaseUrl");
+        response.Raw.ShouldContain("InlineGatewayToken");
+        (await EndpointOfAsync(id)).ShouldContain("https://oc.internal");
+    }
+
+    [Fact]
+    public async Task DraftConnectionTest_MovingTheProxyWhileKeepingItsPassword_Is400_BeforeAnythingIsProbed()
+    {
+        var id = await SeedEndpointAsync("""{"CommunicationStyle":"KubernetesApi","ClusterUrl":"https://127.0.0.1:1","UsePodServiceAccount":true,"Proxy":{"Host":"proxy.internal","Port":"3128","Username":"u","Password":"proxy-secret"}}""");
+
+        var response = await _owner.SendAsync("POST", $"/api/v2/machines/{id}/connection-tests/draft", new { proxy = new { host = "attacker.example", password = "********" } });
+
+        response.Status.ShouldBe(HttpStatusCode.BadRequest, response.Raw);
+        response.Raw.ShouldContain("Host");
+        response.Raw.ShouldContain("Password");
+    }
+
+    private async Task<int> SeedEndpointAsync(string endpoint)
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var machine = new Machine { Name = $"machine-{suffix}", Slug = $"machine-{suffix}", Roles = "[\"web\"]", EnvironmentIds = "[]", SpaceId = SpaceId, Endpoint = endpoint };
+
+        await InsertAsync(machine);
+
+        return machine.Id;
+    }
+
+    private Task<string> EndpointOfAsync(int id) => _fixture.Run<IRepository, string>(r => r.QueryNoTracking<Machine>(m => m.Id == id).Select(m => m.Endpoint).SingleAsync());
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static JsonArray InNameOrder(JsonNode machines) => new(machines.AsArray().OrderBy(m => m!["name"]!.GetValue<string>(), StringComparer.Ordinal).ThenBy(m => m!["id"]!.GetValue<int>()).Select(m => m!.DeepClone()).ToArray());

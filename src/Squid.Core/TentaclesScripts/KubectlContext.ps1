@@ -37,6 +37,14 @@ try {
         exit 1
     }
 
+    # A file that will hold a secret is created empty and made owner-only before the secret is written, like everything KubectlContext.sh
+    # writes under its umask 077: otherwise it lands in the shared temp directory readable by every local user (0644 under the default umask).
+    function Write-OwnerOnlyFile([string]$Path, [string]$Content) {
+        [System.IO.File]::WriteAllText($Path, "")
+        if (-not $IsWindows) { & chmod 600 $Path }
+        [System.IO.File]::WriteAllText($Path, $Content)
+    }
+
     function Require-Input([string]$Value, [string]$Message) {
         if ([string]::IsNullOrEmpty($Value)) { Fail-Connect $Message }
     }
@@ -89,7 +97,7 @@ try {
         # A temporary key is valid only with its session token, which an AWS account does not store (AwsKeyVerdicts).
         if ($accessKey -clike "ASIA*") { $AWS_KEY_SUFFIX = $accessKey.Substring($accessKey.Length - 4); Fail-Connect "the Access Key ID of $AUTH_IDENTITY is a temporary key (ASIA, ****$AWS_KEY_SUFFIX), which AWS accepts only with the session token issued with it, and Squid stores no session token. Use a long-term access key (AKIA) of an IAM user, or an AWS role or OIDC account for temporary credentials." }
         $script:credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-aws-$([Guid]::NewGuid().ToString('N'))")
-        [System.IO.File]::WriteAllText($script:credFile, (B64D "{{SecretKey}}"))
+        Write-OwnerOnlyFile $script:credFile (B64D "{{SecretKey}}")
         $secretKey = [System.IO.File]::ReadAllText($script:credFile).Trim()
         Require-Input $secretKey "the Secret Access Key of $AUTH_IDENTITY is empty. Edit the AWS account and enter the secret access key."
         $suffix = if ($accessKey.Length -ge 4) { $accessKey.Substring($accessKey.Length - 4) } else { "" }
@@ -340,7 +348,7 @@ try {
     switch ($ACCOUNT_TYPE) {
         "Token" {
             $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-token-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($credFile, (B64D "{{Token}}"))
+            Write-OwnerOnlyFile $credFile (B64D "{{Token}}")
             $token = [System.IO.File]::ReadAllText($credFile).Trim()
             Require-Input $token "the token of $AUTH_IDENTITY is empty. Edit the account and paste a valid bearer (service account) token."
             $tokenArg = Add-KubeconfigSecret "--token=" $token
@@ -350,7 +358,7 @@ try {
         }
         "UsernamePassword" {
             $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-pass-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($credFile, (B64D "{{Password}}"))
+            Write-OwnerOnlyFile $credFile (B64D "{{Password}}")
             $authUsername = B64D "{{Username}}"
             $authPassword = [System.IO.File]::ReadAllText($credFile).Trim()
             Require-Input $authUsername "the username of $AUTH_IDENTITY is empty. Edit the account and enter the username."
@@ -368,7 +376,7 @@ try {
             $clientCertPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "client-cert-$([Guid]::NewGuid().ToString('N')).pem")
             $clientKeyPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "client-key-$([Guid]::NewGuid().ToString('N')).pem")
             [System.IO.File]::WriteAllText($clientCertPath, $clientCert)
-            [System.IO.File]::WriteAllText($clientKeyPath, $clientKey)
+            Write-OwnerOnlyFile $clientKeyPath $clientKey
             & $kubectlExe config set-credentials $userName --client-certificate="$clientCertPath" --client-key="$clientKeyPath"
             if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
         }
@@ -396,7 +404,7 @@ try {
                 Fail-Connect "the web identity token of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and provide the OIDC token."
             }
             $awsWebIdentityFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "aws-token-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($awsWebIdentityFile, $awsWebIdentityToken)
+            Write-OwnerOnlyFile $awsWebIdentityFile $awsWebIdentityToken
             $env:AWS_WEB_IDENTITY_TOKEN_FILE = $awsWebIdentityFile
             $env:AWS_ROLE_ARN = $awsRoleArn
             Set-AwsExecCredentials @("--exec-arg=--role-arn", "--exec-arg=$awsRoleArn")
@@ -413,7 +421,7 @@ try {
                 [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
                 $env:AZURE_CONFIG_DIR = $azureConfigDir
                 $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-azure-$([Guid]::NewGuid().ToString('N'))")
-                [System.IO.File]::WriteAllText($credFile, (B64D "{{AzureKey}}"))
+                Write-OwnerOnlyFile $credFile (B64D "{{AzureKey}}")
                 $azureKey = [System.IO.File]::ReadAllText($credFile).Trim()
                 if ([string]::IsNullOrEmpty($azureKey)) {
                     Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
@@ -466,7 +474,7 @@ try {
                     Fail-Connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
                 }
                 $gkeKeyFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcp-key-$([Guid]::NewGuid().ToString('N')).json")
-                [System.IO.File]::WriteAllText($gkeKeyFile, $gcpJsonKey)
+                Write-OwnerOnlyFile $gkeKeyFile $gcpJsonKey
                 # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
                 $gcloudConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcloud-$([Guid]::NewGuid().ToString('N'))")
                 [System.IO.Directory]::CreateDirectory($gcloudConfigDir) | Out-Null

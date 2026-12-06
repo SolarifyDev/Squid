@@ -64,7 +64,7 @@ public class IntegrationEndpointSecretEcho : IntegrationTestBase<IntegrationEndp
     public async Task OpenClaw_TheEditFlow_KeepsOnEchoAndOnOmit_ReplacesOnNewValue()
     {
         var id = await SeedAsync(new OpenClawEndpointDto { CommunicationStyle = "OpenClaw", BaseUrl = "https://oc.example", InlineGatewayToken = "gw-orig", InlineHooksToken = "hk-orig" });
-        await UpdateAsync(new UpdateMachineCommand { MachineId = id, BaseUrl = "https://oc2.example" });
+        await UpdateAsync(new UpdateMachineCommand { MachineId = id, BaseUrl = "https://oc.example/v2" });
         var protectedBefore = JsonSerializer.Deserialize<OpenClawEndpointDto>(await RawEndpointAsync(id));
         var api = JsonSerializer.Deserialize<OpenClawEndpointDto>(await ApiEndpointAsync(id));
 
@@ -72,7 +72,7 @@ public class IntegrationEndpointSecretEcho : IntegrationTestBase<IntegrationEndp
         api.InlineHooksToken.ShouldBe(Masked);
 
         await UpdateAsync(new UpdateMachineCommand { MachineId = id, InlineGatewayToken = api.InlineGatewayToken, InlineHooksToken = api.InlineHooksToken });
-        await UpdateAsync(new UpdateMachineCommand { MachineId = id, BaseUrl = "https://oc3.example" });
+        await UpdateAsync(new UpdateMachineCommand { MachineId = id, BaseUrl = "https://oc.example/v3" });
 
         var kept = JsonSerializer.Deserialize<OpenClawEndpointDto>(await RawEndpointAsync(id));
         kept.InlineGatewayToken.ShouldBe(protectedBefore.InlineGatewayToken);

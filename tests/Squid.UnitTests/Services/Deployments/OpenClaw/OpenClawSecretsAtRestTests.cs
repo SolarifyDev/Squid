@@ -108,10 +108,10 @@ public sealed class OpenClawSecretsAtRestTests
         var env = new MachineServiceHarness(RealProtector());
         var machine = env.SeedMachine(JsonSerializer.Serialize(Endpoint("legacy-gw", "legacy-hk")));
 
-        await env.Service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = machine.Id, BaseUrl = "https://new.example" }, CancellationToken.None);
+        await env.Service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = machine.Id, BaseUrl = "https://oc.example/v2" }, CancellationToken.None);
 
         var stored = JsonSerializer.Deserialize<OpenClawEndpointDto>(machine.Endpoint);
-        stored.BaseUrl.ShouldBe("https://new.example");
+        stored.BaseUrl.ShouldBe("https://oc.example/v2");
         stored.InlineGatewayToken.ShouldStartWith(Envelope);
         (await env.Protector.UnprotectAsync(stored.InlineGatewayToken, EndpointSecretFields.KdfScope)).ShouldBe("legacy-gw");
         (await env.Protector.UnprotectAsync(stored.InlineHooksToken, EndpointSecretFields.KdfScope)).ShouldBe("legacy-hk");
@@ -125,7 +125,7 @@ public sealed class OpenClawSecretsAtRestTests
         EndpointSecretFields.Protect(endpoint, env.Protector);
         var machine = env.SeedMachine(JsonSerializer.Serialize(endpoint));
 
-        await env.Service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = machine.Id, BaseUrl = "https://new.example" }, CancellationToken.None);
+        await env.Service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = machine.Id, BaseUrl = "https://oc.example/v2" }, CancellationToken.None);
 
         var stored = JsonSerializer.Deserialize<OpenClawEndpointDto>(machine.Endpoint);
         stored.InlineGatewayToken.ShouldBe(endpoint.InlineGatewayToken);
@@ -217,7 +217,7 @@ public sealed class OpenClawSecretsAtRestTests
         var legacyMachine = env.SeedMachine(JsonSerializer.Serialize(Endpoint("legacy-gw", "legacy-hk")));
 
         var single = await env.Service.GetMachineAsync(new Squid.Message.Requests.Machines.GetMachineRequest { Id = legacyMachine.Id, SpaceId = 1 }, CancellationToken.None);
-        var updated = await env.Service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = protectedMachine.Id, BaseUrl = "https://x.example" }, CancellationToken.None);
+        var updated = await env.Service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = protectedMachine.Id, BaseUrl = "https://oc.example/v2" }, CancellationToken.None);
 
         foreach (var endpointJson in new[] { single.Data.Endpoint, updated.Data.Endpoint })
         {
@@ -311,7 +311,7 @@ public sealed class OpenClawSecretsAtRestTests
         IReadOnlyList<Squid.Message.Models.Events.DocumentFieldChange> recorded = null;
         annotator.Setup(a => a.Annotate(It.IsAny<object>(), It.IsAny<IReadOnlyList<Squid.Message.Models.Events.DocumentFieldChange>>())).Callback<object, IReadOnlyList<Squid.Message.Models.Events.DocumentFieldChange>>((_, c) => recorded = c);
 
-        await env.Service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = machine.Id, BaseUrl = "https://new.example" }, CancellationToken.None);
+        await env.Service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = machine.Id, BaseUrl = "https://oc.example/v2" }, CancellationToken.None);
 
         recorded.Select(c => c.Field).ShouldBe(new[] { "Endpoint.BaseUrl" });
     }

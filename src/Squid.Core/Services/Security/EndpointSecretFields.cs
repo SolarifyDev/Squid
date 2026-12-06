@@ -60,6 +60,46 @@ public static class EndpointSecretFields
         }
     }
 
+    /// <summary>
+    /// After a merge: a secret that kept its stored value (echoed back masked, or left out) while a property it is bound to (<see cref="SecretFieldAttribute.BoundTo"/>)
+    /// changed would be sent, decrypted, to an address it was not entered for. Throws <see cref="Exceptions.EndpointSecretOriginChangedException"/> instead.
+    /// </summary>
+    public static void EnsureKeptSecretsStayAtTheirOrigin(object merged, object stored)
+    {
+        if (merged == null || stored == null) return;
+
+        foreach (var property in merged.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanRead && p.GetIndexParameters().Length == 0))
+        {
+            if (IsSecret(property)) EnsureStaysAtItsOrigin(property, merged, stored);
+            else if (IsNested(property.PropertyType)) EnsureKeptSecretsStayAtTheirOrigin(property.GetValue(merged), property.GetValue(stored));
+        }
+    }
+
+    private static void EnsureStaysAtItsOrigin(PropertyInfo secret, object merged, object stored)
+    {
+        var storedSecret = (string)secret.GetValue(stored);
+
+        if (string.IsNullOrEmpty(storedSecret) || !string.Equals((string)secret.GetValue(merged), storedSecret, StringComparison.Ordinal)) return;
+
+        var changed = secret.GetCustomAttribute<SecretFieldAttribute>().BoundTo.Where(name => !SameOrigin(merged.GetType().GetProperty(name)?.GetValue(merged), stored.GetType().GetProperty(name)?.GetValue(stored))).ToList();
+
+        if (changed.Count > 0)
+            throw new Exceptions.EndpointSecretOriginChangedException(secret.Name, changed);
+    }
+
+    private static bool SameOrigin(object merged, object stored)
+    {
+        if (merged is not string mergedText || stored is not string storedText) return Equals(merged, stored);
+
+        if (TryWebUri(mergedText, out var mergedUri) && TryWebUri(storedText, out var storedUri))
+            return string.Equals(mergedUri.GetLeftPart(UriPartial.Authority), storedUri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+
+        return string.Equals(mergedText.Trim(), storedText.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Only http(s) URLs compare by origin: "host:8080" also parses as an absolute URI (scheme "host") and must compare as text.
+    private static bool TryWebUri(string text, out Uri uri) => Uri.TryCreate(text.Trim(), UriKind.Absolute, out uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
     private static void RestoreSecret(PropertyInfo property, object merged, object storedValue)
     {
         if ((string)property.GetValue(merged) == MaskedValue) property.SetValue(merged, storedValue);

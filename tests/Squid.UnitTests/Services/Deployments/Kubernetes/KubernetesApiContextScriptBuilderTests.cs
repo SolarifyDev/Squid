@@ -1359,7 +1359,7 @@ public class KubernetesApiContextScriptBuilderTests
         else
         {
             result.ShouldContain("cred-token-");
-            result.ShouldContain("WriteAllText($credFile");
+            result.ShouldContain("Write-OwnerOnlyFile $credFile (B64D");
             result.ShouldContain("ReadAllText($credFile)");
         }
     }
@@ -1379,7 +1379,7 @@ public class KubernetesApiContextScriptBuilderTests
         else
         {
             result.ShouldContain("cred-pass-");
-            result.ShouldContain("WriteAllText($credFile");
+            result.ShouldContain("Write-OwnerOnlyFile $credFile (B64D");
             result.ShouldContain("ReadAllText($credFile)");
         }
     }
@@ -1399,7 +1399,7 @@ public class KubernetesApiContextScriptBuilderTests
         else
         {
             result.ShouldContain("cred-aws-");
-            result.ShouldContain("WriteAllText($credFile");
+            result.ShouldContain("Write-OwnerOnlyFile $script:credFile");
             result.ShouldContain("ReadAllText($credFile)");
         }
     }
