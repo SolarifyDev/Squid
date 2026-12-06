@@ -100,7 +100,7 @@ public partial class TestBase
         ShouldRunDbUpDatabases[_databaseName] = true;
     }
 
-    private void ClearDatabaseRecords()
+    protected void ClearDatabaseRecords()
     {
         using var scope = CurrentScope.BeginLifetimeScope();
         var context = scope.Resolve<SquidDbContext>();

@@ -11,12 +11,19 @@ namespace Squid.IntegrationTests.Base;
 /// left alone). Each class additionally takes part in <see cref="IntegrationClassLifetime{TClass}"/>: at most
 /// <see cref="TestConnectionBudget.MaxConcurrentClasses"/> classes run at once, and when a class has run its last test its container is disposed
 /// (a container runs the production background loops and owns a Postgres pool, so one nobody disposes keeps a session alive for the whole run).
+/// <para>
+/// Every test starts from the same empty database. <see cref="TestBase"/> truncates after each test, but the first test of a class used to see what the
+/// migrations and the startup seeders wrote (the internal user 8888, built-in roles, ...): a test that inserts such a row itself failed with a duplicate key
+/// whenever xUnit happened to run it first. So the database is also cleared once when the class's container is built, before its first test.
+/// </para>
 /// </summary>
 public abstract class IntegrationTestBase<TClass> : TestBase, IClassFixture<IntegrationClassLifetime<TClass>>
 {
     protected IntegrationTestBase(string testTopic, string databaseName, Action<ContainerBuilder> extraRegistration = null) : base(testTopic, databaseName, extraRegistration)
     {
-        IntegrationContainers.Register(testTopic, typeof(TClass), ((ISharingLifetimeScope)CurrentScope).RootLifetimeScope);
+        var builtForThisClass = IntegrationContainers.Register(testTopic, typeof(TClass), ((ISharingLifetimeScope)CurrentScope).RootLifetimeScope);
+
+        if (builtForThisClass) ClearDatabaseRecords();
     }
 }
 
@@ -48,14 +55,20 @@ public static class IntegrationContainers
     /// <summary>xUnit's maxParallelThreads does not bound async tests (their continuations leave its context), so without this every class is live at once.</summary>
     public static Task EnterClassAsync() => ClassGate.WaitAsync();
 
-    public static void Register(string topic, Type testClass, ILifetimeScope root)
+    /// <summary>Records the class under its topic; true when <paramref name="root"/> is a container this topic has not had before (it was just built).</summary>
+    public static bool Register(string topic, Type testClass, ILifetimeScope root)
     {
         lock (Sync)
         {
             if (!ClassesByTopic.TryGetValue(topic, out var classes)) ClassesByTopic[topic] = classes = new HashSet<Type>();
 
             classes.Add(testClass);
+
+            var isNew = !RootsByTopic.TryGetValue(topic, out var known) || !ReferenceEquals(known, root);
+
             RootsByTopic[topic] = root;
+
+            return isNew;
         }
     }
 

@@ -90,7 +90,8 @@ public class KubernetesApiContextWrappedOnceTests
     }
 
     // ClientCertificate: kubeconfig + client cert + client key (paths seen by the kubectl shim).
-    // Token: kubeconfig (seen by the shim) + the cred-token file holding the secret (found by /tmp diff).
+    // Token: kubeconfig (seen by the shim) + the cred-token file holding the secret: a new /tmp/cred-* file counts as this deploy's only when it holds
+    // this run's unique token, because the script writes every cred file to the shared /tmp and another process's in-flight file must not be blamed here.
     [Theory]
     [InlineData(AccountType.ClientCertificate, 3)]
     [InlineData(AccountType.Token, 1)]
@@ -100,7 +101,7 @@ public class KubernetesApiContextWrappedOnceTests
 
         using var shims = new ShimDirectory();
 
-        var result = await RunRealDeployAsync(shims, CredentialEndpoint(accountType)).ConfigureAwait(false);
+        var result = await RunRealDeployAsync(shims, CredentialEndpoint(accountType, shims.Secret)).ConfigureAwait(false);
 
         result.Success.ShouldBeTrue($"deploy script failed: {string.Join('\n', result.LogLines)}");
         shims.RecordedTempPaths().Count.ShouldBeGreaterThanOrEqualTo(minimumPathsSeenByKubectl, "the kubectl shim must have seen the context's temp paths — otherwise this test proves nothing");
@@ -195,13 +196,13 @@ public class KubernetesApiContextWrappedOnceTests
         return endpoint;
     }
 
-    private static EndpointContext CredentialEndpoint(AccountType accountType)
+    private static EndpointContext CredentialEndpoint(AccountType accountType, string secret)
     {
         var endpoint = NewEndpoint(KubernetesApiEndpointProviderType.None, null);
 
         object credentials = accountType == AccountType.ClientCertificate
             ? new ClientCertificateCredentials { ClientCertificateData = "client-cert", ClientCertificateKeyData = "client-key" }
-            : new TokenCredentials { Token = "token-secret" };
+            : new TokenCredentials { Token = secret };
 
         endpoint.SetAccountData(accountType, DeploymentAccountCredentialsConverter.Serialize(credentials));
 
@@ -274,6 +275,9 @@ public class KubernetesApiContextWrappedOnceTests
 
         private readonly HashSet<string> _credentialFilesBefore = CredentialFilesInTmp();
 
+        /// <summary>This run's token: the content that identifies a cred-* file as written by this deploy and not by another process using /tmp.</summary>
+        public string Secret { get; } = $"token-secret-{Guid.NewGuid():N}";
+
         public ShimDirectory()
         {
             Directory.CreateDirectory(Path);
@@ -295,8 +299,15 @@ public class KubernetesApiContextWrappedOnceTests
                 .ToList();
         }
 
-        // Recorded paths plus every cred-* secret file that appeared in /tmp since this shim was created.
-        public List<string> CreatedTempPaths() => RecordedTempPaths().Concat(CredentialFilesInTmp().Except(_credentialFilesBefore)).Distinct().ToList();
+        // Recorded paths plus every cred-* secret file that appeared in /tmp since this shim was created and holds this run's secret.
+        public List<string> CreatedTempPaths() => RecordedTempPaths().Concat(CredentialFilesInTmp().Except(_credentialFilesBefore).Where(HoldsThisRunsSecret)).Distinct().ToList();
+
+        // Gone or unreadable (another process's file, or one deleted meanwhile) is not this run's.
+        private bool HoldsThisRunsSecret(string path)
+        {
+            try { return File.ReadAllText(path).Contains(Secret, StringComparison.Ordinal); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
 
         private static HashSet<string> CredentialFilesInTmp() => Directory.GetFiles("/tmp", "cred-*").ToHashSet();
 
