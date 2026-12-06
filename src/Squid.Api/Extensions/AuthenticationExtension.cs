@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.IdentityModel.Tokens;
 using Squid.Api.Authentication.ApiKey;
+using Squid.Api.Authentication.EnrollmentTicket;
 using Squid.Api.Authentication.UploadTicket;
 using Squid.Core.Settings.Authentication;
 using Squid.Message.Constants;
@@ -35,7 +36,8 @@ public static class AuthenticationExtension
             })
             .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(
                 AuthenticationSchemeConstants.ApiKeyAuthenticationScheme, _ => { })
-            .AddScheme<AuthenticationSchemeOptions, PackageUploadTicketAuthenticationHandler>(AuthenticationSchemeConstants.PackageUploadTicketScheme, _ => { });
+            .AddScheme<AuthenticationSchemeOptions, PackageUploadTicketAuthenticationHandler>(AuthenticationSchemeConstants.PackageUploadTicketScheme, _ => { })
+            .AddScheme<AuthenticationSchemeOptions, TargetEnrollmentTicketAuthenticationHandler>(AuthenticationSchemeConstants.TargetEnrollmentTicketScheme, _ => { });
 
         services.AddAuthorization(options =>
         {

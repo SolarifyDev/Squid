@@ -32,6 +32,10 @@ public enum EventCategory : short
     EnvironmentProtectionChanged = 24,
     AgentPlanApplied = 25,
     SpaceAgentPolicyChanged = 26,
+    TargetEnrollmentTicketIssued = 27,
+    TargetEnrolled = 28,
+    TargetReEnrolled = 29,
+    TargetEnrollmentTicketRevoked = 30,
 
     // ── Imported history ─────────────────────────────────────────────────────
     // An Octopus event with no matching Squid category; its original Octopus

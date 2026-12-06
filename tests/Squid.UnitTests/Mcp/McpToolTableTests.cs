@@ -46,7 +46,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_publish"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_enroll_target", "squid_plan_publish"]);
     }
 
     [Fact]
@@ -107,6 +107,7 @@ public class McpToolTableTests
     [InlineData(McpTools.PlanCreateRelease, typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand), Squid.Message.Enums.ChangeRisk.Medium)]
     [InlineData(McpTools.PlanDeploy, typeof(Squid.Message.Commands.Deployments.Deployment.CreateDeploymentCommand), Squid.Message.Enums.ChangeRisk.High)]
     [InlineData(McpTools.PlanPublish, typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), Squid.Message.Enums.ChangeRisk.High)]
+    [InlineData(McpTools.PlanEnrollTarget, typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), Squid.Message.Enums.ChangeRisk.High)]
     public void ACuratedPlanTool_PreviewsItsCommand_AsAPlan(string name, Type command, Squid.Message.Enums.ChangeRisk risk)
     {
         var tool = _host.Catalog.Find(name);
@@ -212,7 +213,7 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void ThereAre22Tools() => McpTools.All.Count.ShouldBe(22);
+    public void ThereAre23Tools() => McpTools.All.Count.ShouldBe(23);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()

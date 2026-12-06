@@ -149,6 +149,13 @@ public class SquidErrorResponsesTests
         { typeof(PackageUploadDigestMismatchException), HttpStatusCode.BadRequest },
         { typeof(PackageUploadDeclarationMissingException), HttpStatusCode.BadRequest },
         { typeof(PackageUploadSignInRequiredException), HttpStatusCode.Unauthorized },
+        { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketInvalidException), HttpStatusCode.Forbidden },
+        { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketExpiredException), HttpStatusCode.Gone },
+        { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketUsedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentOutsideTicketException), HttpStatusCode.Forbidden },
+        { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentServerUrlMissingException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketRevokedException), HttpStatusCode.Forbidden },
+        { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketNotFoundException), HttpStatusCode.NotFound },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotNotFoundException), HttpStatusCode.NotFound },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotClosedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotLimitReachedException), HttpStatusCode.Conflict },
@@ -252,6 +259,12 @@ public class SquidErrorResponsesTests
     [InlineData(typeof(PackageUploadDigestMismatchException), "UploadDigestMismatch")]
     [InlineData(typeof(PackageUploadDeclarationMissingException), "UploadDeclarationMissing")]
     [InlineData(typeof(PackageUploadSignInRequiredException), "UploadSignInRequired")]
+    [InlineData(typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketInvalidException), "EnrollmentTicketInvalid")]
+    [InlineData(typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketExpiredException), "EnrollmentTicketExpired")]
+    [InlineData(typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketUsedException), "EnrollmentTicketUsed")]
+    [InlineData(typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentOutsideTicketException), "EnrollmentOutsideTicket")]
+    [InlineData(typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentServerUrlMissingException), "EnrollmentServerUrlMissing")]
+    [InlineData(typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketRevokedException), "EnrollmentTicketRevoked")]
     [InlineData(typeof(InvalidOperationException), null)]
     public void From_CarriesTheErrorKind(Type exceptionType, string expected)
     {

@@ -118,6 +118,7 @@ public class MessageScopeGuardTests
         "RegisterKubernetesAgentCommand",
         "RegisterTentacleListeningCommand",
         "RegisterTentaclePollingCommand",
+        "RevokeTargetEnrollmentTicketCommand",
         "RotateBootstrapApiKeyCommand",
         "SelectOctopusImportProjectsCommand",
         "SendOpenClawChatCommand",

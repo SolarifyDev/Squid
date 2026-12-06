@@ -36,6 +36,10 @@ public static class EventCategoryRegistry
         [EventCategory.EnvironmentProtectionChanged] = new("Environment protection changed", "Protection of {Document} was changed"),
         [EventCategory.AgentPlanApplied] = new("Plan applied", "A previewed plan was applied"),
         [EventCategory.SpaceAgentPolicyChanged] = new("AI agent policy changed", "What AI agents may do in the space was changed"),
+        [EventCategory.TargetEnrollmentTicketIssued] = new("Enrollment ticket issued", "A one-time ticket to enroll a new target was issued"),
+        [EventCategory.TargetEnrolled] = new("Target enrolled", "A new target was enrolled with a one-time ticket"),
+        [EventCategory.TargetReEnrolled] = new("Target re-enrolled", "A target registered again with its enrollment ticket and a new certificate"),
+        [EventCategory.TargetEnrollmentTicketRevoked] = new("Enrollment ticket revoked", "An enrollment ticket was revoked: its target can no longer register with it"),
 
         [EventCategory.ImportedOctopusEvent] = new("Imported Octopus event", "Octopus event imported for {Release} to {Environment}")
     };

@@ -28,12 +28,13 @@ public class AgentContractVersionTests
     }
 
     [Fact]
-    public void Version1_AndVersion2_ArePinned()
+    public void Version1_Version2_AndVersion3_ArePinned()
     {
         AgentContextDto.ContractChanges[1].ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy"]);
         AgentContextDto.ContractChanges[2].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_prepare_package_upload", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_recommend_recipes", "squid_plan_publish"]);
         AgentContextDto.ContractChanges[2].Count(e => !e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(4, "secret slots, commonProperties, field paths and the upload page");
         AgentContextDto.ContractChanges[3].Count(e => e.StartsWith("releases from a projectId alone", StringComparison.Ordinal)).ShouldBe(1, "server-resolved releases");
+        AgentContextDto.ContractChanges[3].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_plan_enroll_target", "squid_describe_resource_type", "squid_wait_upload"]);
     }
 
     [Fact]
