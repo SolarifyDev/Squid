@@ -26,6 +26,7 @@ using Squid.Message.Requests.Plans;
 using Squid.Message.Models.AiAgents;
 using Squid.Message.Requests.AiAgents;
 using Squid.Message.Requests.Deployments.ActionTypes;
+using Squid.Message.Requests.ResourceTypes;
 using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -108,6 +109,7 @@ public sealed class McpTestHost
         (typeof(WaitServerTaskProgressRequest), typeof(WaitServerTaskProgressResponse)),
         (typeof(ListActionTypesRequest), typeof(ListActionTypesResponse)),
         (typeof(GetActionTypeRequest), typeof(GetActionTypeResponse)),
+        (typeof(GetResourceTypesRequest), typeof(GetResourceTypesResponse)),
         (typeof(UpdateEnvironmentCommand), typeof(UpdateEnvironmentResponse)),
         (typeof(CreatePlanRequest), typeof(CreatePlanResponse)),
         (typeof(ApplyPlanCommand), typeof(ApplyPlanResponse)),
@@ -132,6 +134,7 @@ public sealed class McpTestHost
         Canonical("GET", "api/v2/server-tasks/{taskId}/progress", typeof(WaitServerTaskProgressRequest), "ServerTask_WaitTaskProgress"),
         Canonical("GET", "api/v2/action-types", typeof(ListActionTypesRequest), "ActionType_ListActionTypes"),
         Canonical("GET", "api/v2/action-types/{type}", typeof(GetActionTypeRequest), "ActionType_GetActionType"),
+        Canonical("GET", "api/v2/resource-types/{kind}", typeof(GetResourceTypesRequest), "ResourceType_GetResourceTypes"),
         Canonical("PUT", "api/v2/environments/{id}", typeof(UpdateEnvironmentCommand), "Environment_UpdateEnvironment"),
         Canonical("POST", "api/v2/plans", typeof(CreatePlanRequest), "Plan_CreatePlan"),
         Canonical("POST", "api/v2/plans/apply", typeof(ApplyPlanCommand), "Plan_ApplyPlan"),

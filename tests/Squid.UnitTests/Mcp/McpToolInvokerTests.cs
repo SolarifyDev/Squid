@@ -399,6 +399,7 @@ public class McpToolInvokerTests
         McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
         McpTools.GetTask or McpTools.GetTaskLog or McpTools.WaitTask => new { taskId = 1 },
         McpTools.DescribeStepType => new { type = "Squid.Script" },
+        McpTools.DescribeResourceType => new { kind = "accounts" },
         McpTools.PreviewPlan => new { operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },
         McpTools.ApplyPlan => new { token = "sqp1.token", operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },
         McpTools.PlanCreateProject => new { project = new { name = "web", slug = "web", lifecycleId = 3, projectGroupId = 4 } },

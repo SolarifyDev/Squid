@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Attributes;
+using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.ExternalFeed;
 using Squid.Message.Response;
@@ -6,6 +8,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedEdit)]
+[SeeAlso(ResourceTypeHints.DescribeFeeds)]
 [MessageSummary("Update a package feed.")]
 [ChangeRisk(ChangeRisk.Medium)]
 public class UpdateExternalFeedCommand : ICommand, ISpaceScoped
@@ -13,9 +16,9 @@ public class UpdateExternalFeedCommand : ICommand, ISpaceScoped
     [ResourceScope(ResourceKind.ExternalFeed)]
     public int Id { get; set; }
 
-    public string FeedType { get; set; }
+    [ResourceTypeDiscriminator(ResourceTypeKinds.Feeds, Edit = true)] public string FeedType { get; set; }
 
-    public Dictionary<string, string> Properties { get; set; }
+    [ShapedByResourceType] public Dictionary<string, string> Properties { get; set; }
 
     public string FeedUri { get; set; }
 
@@ -33,8 +36,13 @@ public class UpdateExternalFeedCommand : ICommand, ISpaceScoped
     int? ISpaceScoped.SpaceId => SpaceId;
 }
 
-public class UpdateExternalFeedResponse : SquidResponse<UpdateExternalFeedResponseData>
+public class UpdateExternalFeedResponse : SquidResponse<UpdateExternalFeedResponseData>, IHasWarnings
 {
+    /// <summary>What the request does not match in its type's catalog entry (an unknown type or field, a missing required one). Null when nothing; an AI agent's request is refused instead.</summary>
+    [JsonPropertyName("warnings")]
+    [JsonPropertyOrder(1)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SquidWarning> Warnings { get; set; }
 }
 
 public class UpdateExternalFeedResponseData

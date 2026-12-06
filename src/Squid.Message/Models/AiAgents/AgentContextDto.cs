@@ -39,7 +39,9 @@ public class AgentContextDto
         [3] =
         [
             "releases from a projectId alone on squid_plan_create_release: the default channel, the next version and each package step's version are worked out and previewed (rich and details); selectedPackages only pins versions",
-            "defaultChannelId on a project read; version filter on the release list"
+            "defaultChannelId on a project read; version filter on the release list",
+            "squid_describe_resource_type",
+            "account credentials secret per field: plain fields (user names, ids) take values, only secret fields take {\"$secret\": …}"
         ]
     };
 

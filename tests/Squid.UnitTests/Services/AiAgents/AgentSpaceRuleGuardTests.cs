@@ -39,6 +39,7 @@ public class AgentSpaceRuleGuardTests
         "GetMyPermissionsRequest",
         "GetPackageStoreRequest",
         "GetPermissionsRequest",
+        "GetResourceTypesRequest",
         "GetSecretSlotRequest",
         "GetServerCertificateRotationRequest",
         "GetServerConfigurationRequest",
