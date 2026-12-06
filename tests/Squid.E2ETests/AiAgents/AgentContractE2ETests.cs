@@ -74,7 +74,7 @@ public class AgentContractE2ETests : IClassFixture<ApiHostE2EFixture<AgentContra
         var context = await SendAsync(null, _ownersAgentKey, Context);
 
         context.Status.ShouldBe(HttpStatusCode.OK, context.Raw);
-        context.Data!["agentContractVersion"]!.GetValue<int>().ShouldBe(2);
+        context.Data!["agentContractVersion"]!.GetValue<int>().ShouldBe(3);
         context.Data["serverVersion"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
         context.Data["caller"]!["apiKeyKind"]!.GetValue<int>().ShouldBe((int)ApiKeyKind.AiAgent);
         context.Data["caller"]!["origin"]!.GetValue<int>().ShouldBe(1);

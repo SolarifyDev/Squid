@@ -115,7 +115,7 @@ public partial class ProjectService : IProjectService
 
         return new ProjectCreatedEvent
         {
-            Data = _mapper.Map<ProjectDto>(project)
+            Data = await ToDtoAsync(project, cancellationToken).ConfigureAwait(false)
         };
     }
 
@@ -136,7 +136,7 @@ public partial class ProjectService : IProjectService
 
         return new ProjectUpdatedEvent
         {
-            Data = _mapper.Map<ProjectDto>(project)
+            Data = await ToDtoAsync(project, cancellationToken).ConfigureAwait(false)
         };
     }
 
@@ -165,7 +165,7 @@ public partial class ProjectService : IProjectService
             Data = new GetProjectsResponseData
             {
                 Count = count,
-                Projects = _mapper.Map<List<ProjectDto>>(data)
+                Projects = await ToDtosAsync(data, cancellationToken).ConfigureAwait(false)
             }
         };
     }
@@ -174,7 +174,7 @@ public partial class ProjectService : IProjectService
     {
         var page = await _projectDataProvider.GetProjectPageAsync(request.SpaceId!.Value, request.Keyword, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
 
-        return new ListProjectsResponse { Data = new PagedResult<ProjectDto> { Items = _mapper.Map<List<ProjectDto>>(page.Items), TotalCount = page.TotalCount } };
+        return new ListProjectsResponse { Data = new PagedResult<ProjectDto> { Items = await ToDtosAsync(page.Items, cancellationToken).ConfigureAwait(false), TotalCount = page.TotalCount } };
     }
 
     public async Task<GetProjectResponse> GetProjectByIdAsync(int id, CancellationToken cancellationToken)
@@ -188,8 +188,21 @@ public partial class ProjectService : IProjectService
 
         return new GetProjectResponse
         {
-            Data = _mapper.Map<ProjectDto>(project)
+            Data = await ToDtoAsync(project, cancellationToken).ConfigureAwait(false)
         };
+    }
+
+    private async Task<ProjectDto> ToDtoAsync(Persistence.Entities.Deployments.Project project, CancellationToken cancellationToken) => (await ToDtosAsync([project], cancellationToken).ConfigureAwait(false))[0];
+
+    // Every project read carries its default channel, so a release can be planned from a project alone (or from a project a plan just created).
+    private async Task<List<ProjectDto>> ToDtosAsync(IReadOnlyCollection<Persistence.Entities.Deployments.Project> projects, CancellationToken cancellationToken)
+    {
+        var dtos = _mapper.Map<List<ProjectDto>>(projects);
+        var defaults = await _channelDataProvider.GetDefaultChannelIdsByProjectIdsAsync(dtos.Select(p => p.Id).ToList(), cancellationToken).ConfigureAwait(false);
+
+        foreach (var dto in dtos) dto.DefaultChannelId = defaults.TryGetValue(dto.Id, out var channelId) ? channelId : null;
+
+        return dtos;
     }
 
     // A project may reference only the project group, lifecycle and library variable sets of its own space; what the stored project already references keeps saving.

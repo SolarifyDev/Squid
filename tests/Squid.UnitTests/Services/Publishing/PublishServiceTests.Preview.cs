@@ -1,3 +1,4 @@
+using Squid.Core.Services.Deployments.Release;
 using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -261,7 +262,7 @@ public partial class PublishServiceTests
         _applier.Verify(a => a.ApplyAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>()), Times.Never);
         _data.Verify(d => d.RunInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
         _data.Verify(d => d.LockPackageAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        _releases.Verify(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        _releases.Verify(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<ReleaseDraftOptions>(), It.IsAny<CancellationToken>()), Times.Never);
         _releases.Verify(r => r.UpdateReleaseVariableAsync(It.IsAny<UpdateReleaseVariableCommand>(), It.IsAny<CancellationToken>()), Times.Never);
         _deployments.Verify(d => d.CreateDeploymentAsync(It.IsAny<CreateDeploymentCommand>(), It.IsAny<CancellationToken>()), Times.Never);
     }

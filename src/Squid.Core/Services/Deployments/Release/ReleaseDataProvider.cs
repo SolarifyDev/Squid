@@ -77,6 +77,8 @@ public class ReleaseDataProvider : IReleaseDataProvider
 
         query = query.Where(x => x.SpaceId == request.SpaceId);
 
+        if (!string.IsNullOrWhiteSpace(request.Version)) query = query.Where(x => x.Version == request.Version.Trim());
+
         var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
         var items = await query.OrderByDescending(x => x.CreatedDate).ThenByDescending(x => x.Id).Skip(request.Skip).Take(request.Take).ToListAsync(cancellationToken).ConfigureAwait(false);
 

@@ -90,6 +90,21 @@ public static class PlanIssueCodes
     public const string TargetRolesConflict = "TargetRolesConflict";
 
     public const string BuiltInFeedNotFound = "BuiltInFeedNotFound";
+
+    /// <summary>A release without a version, where none can be worked out from the channel's latest release.</summary>
+    public const string ReleaseVersionRequired = "ReleaseVersionRequired";
+
+    /// <summary>The channel already has a release of this version.</summary>
+    public const string ReleaseVersionExists = "ReleaseVersionExists";
+
+    /// <summary>A package step of a release with no version selected, whose feed holds none the channel's version rules allow.</summary>
+    public const string PackageVersionNotFound = "PackageVersionNotFound";
+
+    /// <summary>A package step of a release with no version selected, whose feed could not be read.</summary>
+    public const string FeedUnreachable = "FeedUnreachable";
+
+    /// <summary>A package version of a release that the channel's version rules refuse.</summary>
+    public const string ChannelRuleViolation = "ChannelRuleViolation";
 }
 
 /// <summary>

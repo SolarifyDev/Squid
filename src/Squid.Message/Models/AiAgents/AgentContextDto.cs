@@ -14,7 +14,7 @@ public class AgentContextDto
     /// The version of the agent contract (context, operation search and description, the MCP tools) this server speaks. Raised when the contract
     /// grows by something a skill relies on, so a skill checks it is at least the version that added what it uses (<see cref="ContractChanges"/>).
     /// </summary>
-    public const int CurrentContractVersion = 2;
+    public const int CurrentContractVersion = 3;
 
     /// <summary>
     /// What each contract version added, by version: the MCP tools (by name) and the features agents rely on. A version is never edited once a
@@ -35,6 +35,11 @@ public class AgentContextDto
             "commonProperties on a described step type",
             "path (a camelCase JSON pointer) on fieldErrors, blockers and warnings over MCP",
             "pageUrl on squid_prepare_package_upload: the upload page a person opens when the agent has no shell"
+        ],
+        [3] =
+        [
+            "releases from a projectId alone on squid_plan_create_release: the default channel, the next version and each package step's version are worked out and previewed (rich and details); selectedPackages only pins versions",
+            "defaultChannelId on a project read; version filter on the release list"
         ]
     };
 

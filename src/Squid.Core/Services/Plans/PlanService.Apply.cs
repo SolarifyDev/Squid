@@ -138,7 +138,7 @@ public partial class PlanService
     private async Task StampOperationsAsync(CancellationToken ct)
     {
         for (var index = 0; index < _ctx.Previewed.Count; index++)
-            if (await StampOperationAsync(_ctx.Previewed[index].Message, ct).ConfigureAwait(false) is { } stamp) _ctx.OperationStamps[index] = stamp;
+            if (await StampOperationAsync(_ctx.Previewed[index], ct).ConfigureAwait(false) is { } stamp) _ctx.OperationStamps[index] = stamp;
     }
 
     private async Task EnsureStateToRunUnchangedAsync(CancellationToken ct)

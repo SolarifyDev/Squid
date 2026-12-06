@@ -99,14 +99,14 @@ public class PublishPackagePreviewerTests
 
         await previewer.PreviewAsync(command, new PlanOperationPreviewDto(), CancellationToken.None);
 
-        (await previewer.StampAsync(command, CancellationToken.None)).ShouldBe("state-1");
+        (await previewer.StampAsync(command, [], CancellationToken.None)).ShouldBe("state-1");
         _publishing.Verify(p => p.PreviewAsync(command, It.IsAny<CancellationToken>()), Times.Once, "the stamp of the command just previewed reuses that preview");
 
         var other = new PublishPackageCommand();
 
         _publishing.Setup(p => p.PreviewAsync(other, It.IsAny<CancellationToken>())).ThrowsAsync(new PublishRecipeUnknownException("kubernetes", ["static-site"]));
 
-        (await previewer.StampAsync(other, CancellationToken.None)).ShouldStartWith("refused:RecipeUnknown:");
+        (await previewer.StampAsync(other, [], CancellationToken.None)).ShouldStartWith("refused:RecipeUnknown:");
     }
 
     public static IEnumerable<object[]> Refusals() =>

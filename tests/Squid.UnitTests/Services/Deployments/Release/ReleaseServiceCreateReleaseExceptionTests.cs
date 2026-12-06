@@ -4,6 +4,8 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Channels;
+using Squid.Core.Services.Deployments.ExternalFeeds;
+using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.DeploymentCompletions;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.LifeCycle;
@@ -32,9 +34,15 @@ public class ReleaseServiceCreateReleaseExceptionTests
     private readonly Mock<ILifeCycleDataProvider> _lifeCycleDataProvider = new();
     private readonly Mock<IEnvironmentDataProvider> _environmentDataProvider = new();
     private readonly Mock<IRepository> _repository = new();
+    private readonly Mock<IDeploymentPackageReferenceService> _packageReferences = new();
+    private readonly Mock<IExternalFeedPackageVersionService> _feedVersions = new();
+    private readonly Mock<Squid.Core.Services.AiAgents.ICallerOriginAccessor> _origin = new();
+    private readonly Mock<Squid.Core.Services.AiAgents.IAgentCallContext> _callContext = new();
 
     private ReleaseService CreateSut()
     {
+        _packageReferences.Setup(x => x.GetPackageReferencesAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<PackageReferenceDto>());
+
         _mapper.Setup(x => x.Map<ReleaseEntity>(It.IsAny<CreateReleaseCommand>()))
             .Returns(new ReleaseEntity());
 
@@ -44,8 +52,6 @@ public class ReleaseServiceCreateReleaseExceptionTests
             _releaseSelectedPackageDataProvider.Object,
             _deploymentCompletionDataProvider.Object,
             _deploymentSnapshotService.Object,
-            _projectDataProvider.Object,
-            _channelDataProvider.Object,
             _channelVersionRuleDataProvider.Object,
             _channelVersionRuleValidator.Object,
             _lifecycleResolver.Object,
@@ -53,7 +59,10 @@ public class ReleaseServiceCreateReleaseExceptionTests
             _lifeCycleDataProvider.Object,
             _environmentDataProvider.Object,
             _repository.Object,
-            new Mock<IResourceScopeFilter>().Object);
+            new Mock<IResourceScopeFilter>().Object,
+            new ReleaseDraftResolver(_projectDataProvider.Object, _channelDataProvider.Object, _releaseDataProvider.Object, _packageReferences.Object, _feedVersions.Object, _channelVersionRuleDataProvider.Object, _channelVersionRuleValidator.Object),
+            _origin.Object,
+            _callContext.Object);
     }
 
     [Fact]
@@ -319,6 +328,36 @@ public class ReleaseServiceCreateReleaseExceptionTests
                 It.IsAny<System.Linq.Expressions.Expression<Func<Microsoft.EntityFrameworkCore.Query.SetPropertyCalls<ReleaseEntity>, Microsoft.EntityFrameworkCore.Query.SetPropertyCalls<ReleaseEntity>>>>(),
                 It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    // A package step whose feed holds nothing: an AI agent's own request is refused (its preview said so); anyone else's release is stored as it always
+    // was, with no selection for that step, and answered with a warning.
+    [Theory]
+    [InlineData(true, true, true)]     // an AI agent's own call → refused
+    [InlineData(true, false, false)]   // an AI agent's key, but a message a handler sends in turn → stored with a warning
+    [InlineData(false, true, false)]   // a person, a script, the UI → stored with a warning
+    public async Task APackageWithNoVersion_RefusesOnlyAnAgentsOwnCall(bool aiAgent, bool submitted, bool refused)
+    {
+        var sut = CreateSut();
+        var command = ValidCommand();
+        _origin.SetupGet(x => x.IsAiAgent).Returns(aiAgent);
+        _callContext.Setup(x => x.IsSubmitted(command)).Returns(submitted);
+        _packageReferences.Setup(x => x.GetPackageReferencesAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync([new PackageReferenceDto { ActionName = "Deploy web", PackageReferenceName = "web", PackageId = "web", FeedId = 7 }]);
+        _feedVersions.Setup(x => x.ReadAllVersionsAsync(7, "web", It.IsAny<CancellationToken>())).ReturnsAsync(Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion.FeedVersionListing.Of([]));
+        SetupValidProjectAndChannel(new Project { Id = command.ProjectId, SpaceId = 1 });
+        SetupSuccessfulCreatePipeline();
+
+        var exception = await Record.ExceptionAsync(async () =>
+        {
+            var created = await sut.CreateReleaseAsync(command, CancellationToken.None);
+
+            created.Warnings.ShouldHaveSingleItem().ShouldSatisfyAllConditions(w => w.Key.ShouldBe("Deploy web"), w => w.Field.ShouldBe("SelectedPackages"), w => w.Message.ShouldContain("holds no version"));
+        });
+
+        if (refused) exception.ShouldBeOfType<ReleasePackageVersionsUnresolvedException>();
+        else exception.ShouldBeNull();
+
+        _releaseSelectedPackageDataProvider.Verify(x => x.InsertAllAsync(It.IsAny<IEnumerable<ReleaseSelectedPackage>>(), It.IsAny<CancellationToken>()), Times.Never, "no selection is stored for a step without a version");
     }
 
     private void SetupValidProjectAndChannel(Project project)

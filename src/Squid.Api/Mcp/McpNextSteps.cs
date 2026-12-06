@@ -210,6 +210,13 @@ public static class McpNextSteps
         [PlanIssueCodes.InputInvalid] = "Fix the named input as the recipe's inputs describe it (squid_recommend_recipes), or ask the user, then preview again.",
         [PlanIssueCodes.TargetRolesConflict] = "The app's process already targets other roles: use one of those, or ask the user; do not change the process unasked.",
 
+        // Releases
+        [PlanIssueCodes.ReleaseVersionRequired] = "The channel has no release to count on from: ask the user for the version (for a first release, suggest 1.0.0), then preview again with version.",
+        [PlanIssueCodes.ReleaseVersionExists] = "The channel already has a release of this version: use that release (read the project's releases with squid_call_read, filtered by version), or ask the user for a new version.",
+        [PlanIssueCodes.PackageVersionNotFound] = "Squid read the step's feed but found no version it may choose (none, only tags that are not versions, or none the channel's rules allow; the message says which): ask the user which version to use and pass it in selectedPackages, or, for the built-in feed, upload one with squid_prepare_package_upload; do not change the channel's rules unasked.",
+        [PlanIssueCodes.FeedUnreachable] = "Squid could not read the step's feed (the message names the HTTP error or why): its address or credentials are wrong, or it is down. Tell the user, and do not retry until they fixed it; if they name a version, pass it in selectedPackages.",
+        [PlanIssueCodes.ChannelRuleViolation] = "A package version breaks the channel's version rules: pick an allowed version in selectedPackages, or ask the user; do not change the rules unasked.",
+
         // Package uploads
         [PackageUploadTicketExpiredException.ErrorKind] = ResendUpload,
         [PackageUploadTicketUsedException.ErrorKind] = ResendUpload,

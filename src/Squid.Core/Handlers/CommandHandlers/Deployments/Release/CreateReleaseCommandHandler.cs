@@ -20,7 +20,8 @@ public class CreateReleaseCommandHandler : ICommandHandler<CreateReleaseCommand,
 
         return new CreateReleaseResponse
         {
-            Data = @event.Release
+            Data = @event.Release,
+            Warnings = @event.Warnings
         };
     }
 }

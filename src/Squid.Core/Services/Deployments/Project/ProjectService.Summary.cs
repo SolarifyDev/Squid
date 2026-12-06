@@ -17,7 +17,8 @@ public partial class ProjectService
         var lifecycleEnvMap = await ResolveLifecycleEnvironmentIdsAsync(request.SpaceId, projects, cancellationToken).ConfigureAwait(false);
         var environments = await LoadEnvironmentsAsync(request, lifecycleEnvMap, cancellationToken).ConfigureAwait(false);
         var items = await LoadDashboardItemsAsync(projects, cancellationToken).ConfigureAwait(false);
-        var summaries = BuildGroupSummaries(groups, projects, lifecycleEnvMap);
+        var projectDtos = await ToDtosAsync(projects, cancellationToken).ConfigureAwait(false);
+        var summaries = BuildGroupSummaries(groups, projectDtos, lifecycleEnvMap);
 
         return new GetProjectSummariesResponse
         {
@@ -225,7 +226,7 @@ public partial class ProjectService
         };
     }
 
-    private List<ProjectGroupSummaryDto> BuildGroupSummaries(List<Persistence.Entities.Deployments.ProjectGroup> groups, List<Persistence.Entities.Deployments.Project> projects, Dictionary<int, HashSet<int>> lifecycleEnvMap)
+    private static List<ProjectGroupSummaryDto> BuildGroupSummaries(List<Persistence.Entities.Deployments.ProjectGroup> groups, List<ProjectDto> projects, Dictionary<int, HashSet<int>> lifecycleEnvMap)
     {
         var projectsByGroup = projects
             .GroupBy(p => p.ProjectGroupId)
@@ -246,7 +247,7 @@ public partial class ProjectService
                 Name = g.Name,
                 Description = g.Description,
                 Slug = g.Slug,
-                Projects = _mapper.Map<List<ProjectDto>>(groupProjects ?? []),
+                Projects = groupProjects ?? [],
                 EnvironmentIds = envIds
             };
         }).ToList();
