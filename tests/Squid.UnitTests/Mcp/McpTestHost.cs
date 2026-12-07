@@ -117,6 +117,7 @@ public sealed class McpTestHost
         (typeof(CreateReleaseCommand), typeof(CreateReleaseResponse)),
         (typeof(CreateDeploymentCommand), typeof(CreateDeploymentResponse)),
         (typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand), typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketResponse)),
+        (typeof(Squid.Message.Requests.BuiltInPackages.WaitPackageUploadRequest), typeof(Squid.Message.Requests.BuiltInPackages.WaitPackageUploadResponse)),
         (typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsRequest), typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsResponse)),
         (typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageResponse))
     ];
@@ -142,6 +143,7 @@ public sealed class McpTestHost
         Canonical("POST", "api/v2/releases", typeof(CreateReleaseCommand), "Release_CreateRelease"),
         Canonical("POST", "api/v2/deployments", typeof(CreateDeploymentCommand), "Deployment_CreateDeployment"),
         Canonical("POST", "api/v2/packages/{packageId}/upload-tickets", typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand), "BuiltInPackage_CreatePackageUploadTicket"),
+        Canonical("GET", "api/v2/package-upload-tickets/{ticketId}/progress", typeof(Squid.Message.Requests.BuiltInPackages.WaitPackageUploadRequest), "PackageUploadTicket_WaitPackageUpload"),
         Canonical("GET", "api/v2/packages/{packageId}/versions/{version}/recipe-recommendations", typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsRequest), "BuiltInPackage_GetRecipeRecommendations"),
         Canonical("POST", "api/v2/packages/{packageId}/versions/{version}/publications", typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), "BuiltInPackage_PublishPackage")
     ];

@@ -112,6 +112,8 @@ public static class SquidErrorResponses
         PackageUploadTicketUsedException => HttpStatusCode.Conflict,
         PackageUploadSizeMismatchException => HttpStatusCode.BadRequest,
         PackageUploadDigestMismatchException => HttpStatusCode.BadRequest,
+        PackageUploadDeclarationMissingException => HttpStatusCode.BadRequest,
+        PackageUploadSignInRequiredException => HttpStatusCode.Unauthorized,
         PackageTooLargeException => HttpStatusCode.RequestEntityTooLarge,
         EmptyPackageUploadException => HttpStatusCode.BadRequest,
         UnsupportedPackageFormatException => HttpStatusCode.BadRequest,
@@ -226,6 +228,8 @@ public static class SquidErrorResponses
         PackageUploadTicketUsedException => PackageUploadTicketUsedException.ErrorKind,
         PackageUploadSizeMismatchException => PackageUploadSizeMismatchException.ErrorKind,
         PackageUploadDigestMismatchException => PackageUploadDigestMismatchException.ErrorKind,
+        PackageUploadDeclarationMissingException => PackageUploadDeclarationMissingException.ErrorKind,
+        PackageUploadSignInRequiredException => PackageUploadSignInRequiredException.ErrorKind,
         _ => null
     };
 

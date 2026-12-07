@@ -16,7 +16,8 @@ public class AgentSpaceRuleGuardTests
 {
     // Users, roles, permissions, API keys, package stores, server settings, the spaces themselves as a list, the server's own jobs, and the
     // contract an AI agent reads before it picks a space (its context, the operation catalog and the step-type catalog), and secret slots (bound
-    // to their owner and to the space they were asked for in when they were asked; read or filled by their owner only).
+    // to their owner and to the space they were asked for in when they were asked; read or filled by their owner only), and package upload
+    // tickets' status (bound to the space when issued; read only by the person they were issued to).
     private static readonly string[] ServerLevel =
     [
         "ChangePasswordCommand",
@@ -38,6 +39,7 @@ public class AgentSpaceRuleGuardTests
         "GetMyApiKeysRequest",
         "GetMyPermissionsRequest",
         "GetPackageStoreRequest",
+        "GetPackageUploadTicketRequest",
         "GetPermissionsRequest",
         "GetResourceTypesRequest",
         "GetSecretSlotRequest",
@@ -72,7 +74,8 @@ public class AgentSpaceRuleGuardTests
         "TestPackageStoreCommand",
         "TestPackageStoreSettingsCommand",
         "UpdatePackageStoreCommand",
-        "UpdateUserStatusCommand"
+        "UpdateUserStatusCommand",
+        "WaitPackageUploadRequest"
     ];
 
     [Fact]

@@ -35,4 +35,12 @@ public class AgentContractVersionTests
         AgentContextDto.ContractChanges[2].Count(e => !e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(4, "secret slots, commonProperties, field paths and the upload page");
         AgentContextDto.ContractChanges[3].Count(e => e.StartsWith("releases from a projectId alone", StringComparison.Ordinal)).ShouldBe(1, "server-resolved releases");
     }
+
+    [Fact]
+    public void Version3_AddsTheShellLessUpload()
+    {
+        AgentContextDto.ContractChanges[3].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldContain("squid_wait_upload");
+        AgentContextDto.ContractChanges[3].ShouldContain(e => e.Contains("mode \"page\"", StringComparison.Ordinal));
+        AgentContextDto.ContractChanges[3].ShouldContain(e => e.Contains("ticketId", StringComparison.Ordinal));
+    }
 }

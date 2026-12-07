@@ -46,7 +46,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_recommend_recipes", "squid_plan_publish"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_publish"]);
     }
 
     [Fact]
@@ -129,6 +129,7 @@ public class McpToolTableTests
     [InlineData(McpTools.PlanDeploy, true, false, true, false)]
     [InlineData(McpTools.ApplyPlan, false, true, true, true)]
     [InlineData(McpTools.PreparePackageUpload, false, false, true, false)]
+    [InlineData(McpTools.WaitUpload, true, false, true, false)]
     [InlineData(McpTools.RecommendRecipes, true, false, true, false)]
     [InlineData(McpTools.PlanPublish, true, false, true, false)]
     public void EachToolGroup_HasItsAnnotations(string name, bool readOnly, bool destructive, bool idempotent, bool openWorld)
@@ -190,8 +191,28 @@ public class McpToolTableTests
             _host.Catalog.Find(name).ProtocolTool.Description.ShouldContain("squid_prepare_package_upload and its curl, squid_recommend_recipes, squid_plan_publish");
     }
 
+    // A shell-less agent asks for a page ticket (mode, no size or SHA-256), then waits on its public id: the arguments each tool takes say so.
     [Fact]
-    public void ThereAre21Tools() => McpTools.All.Count.ShouldBe(21);
+    public void TheShellLessUploadTools_TakeTheModeAndTheTicketId()
+    {
+        var prepare = Schema(McpTools.PreparePackageUpload);
+        var wait = Schema(McpTools.WaitUpload);
+        var tool = _host.Catalog.Find(McpTools.WaitUpload);
+
+        prepare["properties"]!.AsObject().Select(p => p.Key).ShouldContain("mode");
+        (prepare["required"]?.AsArray().Select(r => r!.GetValue<string>()) ?? []).ShouldNotContain("sizeBytes");
+        (prepare["required"]?.AsArray().Select(r => r!.GetValue<string>()) ?? []).ShouldNotContain("sha256");
+        wait["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldContain("ticketId");
+        tool.Operation.HttpMethod.ShouldBe("GET");
+        tool.Operation.Template.ShouldBe("api/v2/package-upload-tickets/{ticketId}/progress");
+        _host.Catalog.Find(McpTools.PreparePackageUpload).ProtocolTool.Description.ShouldContain("mode \"page\"");
+        _host.Catalog.Find(McpTools.PreparePackageUpload).ProtocolTool.Description.ShouldContain(McpTools.WaitUpload);
+        _host.Catalog.Find(McpTools.PreparePackageUpload).ProtocolTool.Description.ShouldContain("sign in as themselves");
+        _host.Catalog.Find(McpTools.PreparePackageUpload).ProtocolTool.Description.ShouldContain("A service account's key (no person signs in as it) must pass sizeBytes and sha256");
+    }
+
+    [Fact]
+    public void ThereAre22Tools() => McpTools.All.Count.ShouldBe(22);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()
