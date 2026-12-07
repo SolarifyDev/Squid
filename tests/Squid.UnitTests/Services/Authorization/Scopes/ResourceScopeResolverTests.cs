@@ -95,7 +95,8 @@ public class ResourceScopeResolverTests
         { ResourceKind.VariableSet, [91, 92, 93], [new(1, 10), new(EnvironmentId: 200)] },
         { ResourceKind.Machine, [101, 102], [new(EnvironmentId: 100), new(EnvironmentId: 200)] },
         { ResourceKind.Interruption, [111, 999], [new(2, 20, 200)] },
-        { ResourceKind.RunbookRun, [211, 212, 999], [new(2, 20, 200)] }
+        // A historical run keeps its stored placement without inheriting a project group from another space.
+        { ResourceKind.RunbookRun, [211, 212, 999], [new(2, 20, 200), new(ProjectId: 2, EnvironmentId: 100)] }
     };
 
     [Theory]

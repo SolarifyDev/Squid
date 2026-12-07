@@ -10,8 +10,7 @@ using Squid.Message.Models.Authorization;
 namespace Squid.IntegrationTests.Services.Deployments.Variable;
 
 /// <summary>
-/// The variable set list queries against real Postgres: the legacy paging query's SQL, captured from the unmodified data provider on main
-/// and pinned here with and without a role-scope frame, so a canonical list built beside it can never change what the legacy list sends.
+/// Pins the legacy paging SQL against real Postgres with and without a role-scope frame, including the exclusion of Runbook-owned sets.
 /// </summary>
 public class VariableSetDataProviderListTests : TestBase
 {
@@ -26,11 +25,11 @@ public class VariableSetDataProviderListTests : TestBase
             """
             SELECT count(*)::int
             FROM variable_set AS v
-            WHERE v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2
+            WHERE v.owner_type <> 4 AND v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2
             ---
             SELECT v.id, v.created_by, v.created_date, v.description, v.last_modified_by, v.last_modified_date, v.name, v.owner_id, v.owner_type, v.related_document_ids, v.space_id, v.version
             FROM variable_set AS v
-            WHERE v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2
+            WHERE v.owner_type <> 4 AND v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2
             LIMIT @__p_3 OFFSET @__p_3
             """
         },
@@ -45,7 +44,7 @@ public class VariableSetDataProviderListTests : TestBase
             ---
             SELECT count(*)::int
             FROM variable_set AS v
-            WHERE v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (v.owner_type <> 1 OR CASE
+            WHERE v.owner_type <> 4 AND v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (v.owner_type <> 1 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
             END <= 0 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
@@ -53,7 +52,7 @@ public class VariableSetDataProviderListTests : TestBase
             ---
             SELECT v.id, v.created_by, v.created_date, v.description, v.last_modified_by, v.last_modified_date, v.name, v.owner_id, v.owner_type, v.related_document_ids, v.space_id, v.version
             FROM variable_set AS v
-            WHERE v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (v.owner_type <> 1 OR CASE
+            WHERE v.owner_type <> 4 AND v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (v.owner_type <> 1 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
             END <= 0 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
@@ -65,7 +64,7 @@ public class VariableSetDataProviderListTests : TestBase
 
     [Theory]
     [MemberData(nameof(LegacySql))]
-    public async Task LegacyPagingQuery_SendsExactlyTheSqlMainSent(bool scoped, string expected)
+    public async Task LegacyPagingQuery_PreservesTheSqlContract(bool scoped, string expected)
     {
         var capture = new SqlCapture();
         var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
