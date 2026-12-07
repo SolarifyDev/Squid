@@ -89,6 +89,9 @@ public static class PlanIssueCodes
 
     public const string TargetRolesConflict = "TargetRolesConflict";
 
+    /// <summary>The chosen publish recipe runs on no kind of target the publish would deploy to.</summary>
+    public const string RecipeTargetMismatch = "RecipeTargetMismatch";
+
     public const string BuiltInFeedNotFound = "BuiltInFeedNotFound";
 
     /// <summary>A release without a version, where none can be worked out from the channel's latest release.</summary>

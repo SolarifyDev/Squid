@@ -39,6 +39,7 @@ public sealed partial class PublishService
         _ctx.Previewed = await applier.PreviewAsync(BuildApplication(), ct).ConfigureAwait(false);
         await FindReleaseAsync(ct).ConfigureAwait(false);
         await FindEnvironmentAsync(ct).ConfigureAwait(false);
+        await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await FindTargetsAsync(ct).ConfigureAwait(false);
         await PreviewExistingReleaseDeploymentAsync(ct).ConfigureAwait(false);
         await EnsureNewReleaseAllowedAsync(ct).ConfigureAwait(false);

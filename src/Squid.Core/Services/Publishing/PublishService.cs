@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
@@ -9,6 +10,7 @@ using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Publishing;
 
@@ -50,6 +52,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await publishedProjects.LockPackageAsync(_ctx.Command.SpaceId.GetValueOrDefault(), _ctx.Command.PackageId, ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
         SelectRecipe();
+        await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
         await ApplyPlanAsync(ct).ConfigureAwait(false);
@@ -89,6 +92,22 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
         _ctx.Recipe = registry.Find(best.Kind);
     }
+
+    // A recipe whose steps run on none of the target kinds the publish deploys to could only fail when it runs: refused before anything is written, naming a
+    // recipe that fits the package and runs there. With no enabled target of the roles, the later checks say so as they always did.
+    private async Task EnsureRecipeRunsOnTargetsAsync(CancellationToken ct)
+    {
+        var machines = await readers.Machines.GetMachinesByFilterAsync([_ctx.Command.EnvironmentId], _ctx.TargetRoles.ToHashSet(StringComparer.OrdinalIgnoreCase), ct).ConfigureAwait(false);
+        var found = machines.Where(m => m.SpaceId == _ctx.Package.SpaceId).Select(m => TargetKinds.Of(m.Endpoint)).OfType<ActionTargetKind>().Distinct().Order().ToList();
+
+        if (found.Count == 0 || RunsOn(_ctx.Recipe, found)) return;
+
+        var alternative = registry.Select(_ctx.Facts).Candidates.Select(c => registry.Find(c.Kind)).FirstOrDefault(r => RunsOn(r, found));
+
+        throw new PublishRecipeTargetMismatchException(_ctx.Recipe.Kind, _ctx.Recipe.Declaration.TargetKinds, found, _ctx.Command.EnvironmentId, alternative?.Kind);
+    }
+
+    private static bool RunsOn(IDeployRecipe recipe, IReadOnlyCollection<ActionTargetKind> kinds) => recipe.Declaration.TargetKinds.Any(kinds.Contains);
 
     private async Task RenderPlanAsync(CancellationToken ct)
     {

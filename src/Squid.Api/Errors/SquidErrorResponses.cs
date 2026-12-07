@@ -146,6 +146,7 @@ public static class SquidErrorResponses
         PublishDefaultsMissingException => HttpStatusCode.BadRequest,
         PublishProjectNameConflictException => HttpStatusCode.Conflict,
         PublishTargetRolesConflictException => HttpStatusCode.Conflict,
+        PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
         PackageBlobNotFoundException => HttpStatusCode.NotFound,
