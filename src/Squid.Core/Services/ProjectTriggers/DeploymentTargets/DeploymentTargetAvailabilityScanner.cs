@@ -6,9 +6,14 @@ using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 
-public sealed class DeploymentTargetAvailabilityScanner(ILifetimeScope scope) : IScopedDependency
+public interface IDeploymentTargetAvailabilityScanner : IScopedDependency
 {
-    internal async Task ScanAsync(int limit, CancellationToken ct = default)
+    Task ScanAsync(int limit, CancellationToken ct = default);
+}
+
+public sealed class DeploymentTargetAvailabilityScanner(ILifetimeScope scope) : IDeploymentTargetAvailabilityScanner
+{
+    public async Task ScanAsync(int limit, CancellationToken ct = default)
     {
         for (var i = 0; i < limit; i++)
         {

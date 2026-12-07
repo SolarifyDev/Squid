@@ -5,6 +5,7 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Commands.ProjectTriggers;
 
+[RequiresPermission(Permission.ProjectEdit)]
 [MessageSummary("Delete a project deployment trigger.")]
 [ChangeRisk(ChangeRisk.High)]
 public sealed class DeleteProjectTriggerCommand : ProjectTriggerRevisionCommand

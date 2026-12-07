@@ -1,3 +1,4 @@
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -9,7 +10,9 @@ public sealed record ProjectTriggerDefinition(
 /// <summary>Configuration references that determine which project and environment permissions are required.</summary>
 public sealed record TriggerResourceScope(
     int? ChannelId = null, int? SourceEnvironmentId = null, int? DestinationEnvironmentId = null,
-    IReadOnlyList<int> DestinationEnvironmentIds = null, bool AllDestinationEnvironments = false)
+    IReadOnlyList<int> DestinationEnvironmentIds = null, bool AllDestinationEnvironments = false,
+    bool RequiresReleaseView = false, bool RequiresDestinationHistoryRead = false,
+    bool RequiresUntenantedProject = false)
 {
     internal IReadOnlyList<int> Destinations => DestinationEnvironmentIds
         ?? (DestinationEnvironmentId is int id ? [id] : []);
@@ -35,6 +38,13 @@ public sealed record TriggerOccurrence(
 /// <summary>Summary is shown to project viewers. Return a short operational outcome without credentials or raw exception text.</summary>
 public sealed record TriggerEvaluation(
     string NextCursor, IReadOnlyList<TriggerOccurrence> Occurrences, string Summary, DateTimeOffset? NextDueAt = null);
+
+public sealed record TriggerPreExecutionResult(string Reason = null, bool Defer = false, bool PlanUpdated = false)
+{
+    public static TriggerPreExecutionResult Skip(string reason) => new(reason, Defer: false);
+    public static TriggerPreExecutionResult Wait(string reason) => new(reason, Defer: true);
+    public static TriggerPreExecutionResult Continue(bool planUpdated = false) => new(PlanUpdated: planUpdated);
+}
 
 /// <summary>Persisted action input. Store immutable identifiers and credential references only.</summary>
 public sealed class TriggerActionPlan
@@ -64,6 +74,16 @@ public interface IProjectTriggerHandler : IScopedDependency
 
     Task<TriggerEvaluation> EvaluateAsync(
         ProjectTriggerDefinition definition, TriggerObservation observation, string cursor, CancellationToken ct);
+
+    ProjectTriggerState CreateInitialState(ProjectTrigger trigger) => null;
+
+    DateTimeOffset? ResolveInitialWindowStart(ProjectTrigger trigger, ProjectTriggerState state) => null;
+
+    void EnrichHistoryItem(ProjectTriggerRunDto model, string evidenceJson, string actionPlanJson) { }
+
+    Task<TriggerPreExecutionResult> PrepareExecutionAsync(
+        ProjectTriggerDefinition definition, ProjectTriggerRun run, TriggerActionPlan plan, CancellationToken ct)
+        => Task.FromResult<TriggerPreExecutionResult>(null);
 }
 
 public interface IProjectTriggerRegistry : IScopedDependency
@@ -71,6 +91,8 @@ public interface IProjectTriggerRegistry : IScopedDependency
     IReadOnlyList<ProjectTriggerCapability> Capabilities { get; }
 
     IProjectTriggerHandler Resolve(string triggerType, string actionType);
+
+    bool TryResolve(string triggerType, string actionType, out IProjectTriggerHandler handler);
 }
 
 public interface ITriggerBusinessActions : IScopedDependency

@@ -5,6 +5,7 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Commands.ProjectTriggers;
 
+[RequiresPermission(Permission.ProjectEdit)]
 [MessageSummary("Create a deployment trigger for a project.")]
 [ChangeRisk(ChangeRisk.High)]
 public sealed class CreateProjectTriggerCommand : ProjectTriggerWriteCommand

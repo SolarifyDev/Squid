@@ -8,6 +8,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.ProjectTriggers;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;

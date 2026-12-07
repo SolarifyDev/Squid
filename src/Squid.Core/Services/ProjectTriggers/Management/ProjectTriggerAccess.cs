@@ -3,7 +3,7 @@ using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
-using Squid.Core.Services.ProjectTriggers.Scheduled;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -60,7 +60,7 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
         if (resources == null)
             throw new ValidationException("The trigger action requires a resource scope.");
 
-        if (definition.TriggerType == ProjectTriggerTypes.DeploymentTarget && !string.IsNullOrWhiteSpace(project.Json))
+        if (resources.RequiresUntenantedProject && !string.IsNullOrWhiteSpace(project.Json))
         {
             using var metadata = JsonDocument.Parse(project.Json);
 
@@ -75,7 +75,7 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
 
         if (resources.AllDestinationEnvironments)
         {
-            if (definition.TriggerType != ProjectTriggerTypes.DeploymentTarget || definition.ActionType != ProjectTriggerActions.AutoDeploy)
+            if (definition.ActionType != ProjectTriggerActions.AutoDeploy)
                 throw new ValidationException("This trigger action requires explicit environments.");
 
             // Check the project-level grants here. The observer checks each matched environment
@@ -96,13 +96,10 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
         if (resources.SourceEnvironmentId is int source)
             await EnsureHistoryReadAsync(userId, project, source, ct).ConfigureAwait(false);
 
-        if (definition.TriggerType == ProjectTriggerTypes.Scheduled && definition.ActionType == ProjectTriggerActions.DeployLatestReleaseToEnvironment)
+        if (resources.RequiresReleaseView)
             await EnsurePermissionAsync(userId, project, Permission.ReleaseView, null, ct).ConfigureAwait(false);
 
-        var compareDestination = definition.TriggerType == ProjectTriggerTypes.Scheduled
-            && definition.ActionType is ProjectTriggerActions.DeployLatestRelease or ProjectTriggerActions.DeployLatestReleaseToEnvironment
-            && ScheduledDeploymentTriggerHandler.ReadConfiguration(definition.ConfigurationJson).ShouldRedeploy != true;
-        if (definition.ActionType == ProjectTriggerActions.AutoDeploy || compareDestination)
+        if (definition.ActionType == ProjectTriggerActions.AutoDeploy || resources.RequiresDestinationHistoryRead)
         {
             foreach (var baseline in resources.Destinations.Where(id => id != resources.SourceEnvironmentId))
                 await EnsureHistoryReadAsync(userId, project, baseline, ct).ConfigureAwait(false);
@@ -173,21 +170,5 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
             ProjectGroupId = project.ProjectGroupId,
             EnvironmentId = environmentId
         }, ct);
-    }
-}
-
-public sealed class ProjectTriggerNotFoundException : InvalidOperationException
-{
-    public ProjectTriggerNotFoundException()
-        : base("The requested project trigger or project was not found.")
-    {
-    }
-}
-
-public sealed class ProjectTriggerRevisionConflictException : InvalidOperationException
-{
-    public ProjectTriggerRevisionConflictException()
-        : base("The trigger has changed. Refresh it and retry the operation.")
-    {
     }
 }

@@ -6,7 +6,7 @@ using Squid.Core.Services.DeploymentExecution.Planning;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Validation;
 using Squid.Core.Services.ProjectTriggers.Actions;
-using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
+using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Variable;
@@ -66,7 +66,8 @@ public partial class DeploymentService
 
         if (baseline != null)
             selectedMachines = selectedMachines.Where(machine => machine.SpaceId == release.SpaceId
-                && DeploymentTargetTriggerHandler.IsAvailable(machine)).ToList();
+                && !machine.IsDisabled
+                && machine.HealthStatus is MachineHealthStatus.Healthy or MachineHealthStatus.HasWarnings).ToList();
 
         // Apply the SAME transient-target eligibility the deployment pipeline applies
         // (phase 4 -> TransientDeploymentTargetEvaluator), so preview's available targets are

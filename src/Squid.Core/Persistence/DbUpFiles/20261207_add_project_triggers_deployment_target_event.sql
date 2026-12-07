@@ -15,7 +15,7 @@ CREATE INDEX IF NOT EXISTS ix_project_trigger_active_deployment_target
     ON project_trigger (space_id)
     WHERE trigger_type = 'DeploymentTarget' AND action_type = 'AutoDeploy' AND NOT is_disabled AND NOT is_deleted;
 
-CREATE FUNCTION record_deployment_target_availability() RETURNS trigger
+CREATE OR REPLACE FUNCTION record_deployment_target_availability() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
     previous_health text;
@@ -77,6 +77,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+DROP TRIGGER IF EXISTS machine_deployment_target_availability ON machine;
 
 CREATE TRIGGER machine_deployment_target_availability
     AFTER INSERT OR UPDATE OF is_disabled, health_status, roles, environment_ids, endpoint ON machine

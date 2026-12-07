@@ -15,9 +15,15 @@ internal static class ProjectTriggerRunPolicy
         return Math.Min(requested, MaxBatchSize);
     }
 
-    internal static TriggerResourceScope ActualScope(TriggerActionPlan plan)
+    internal static TriggerResourceScope ActualScope(TriggerActionPlan plan, TriggerResourceScope allowed = null)
     {
-        return new(plan.ChannelId, plan.SourceEnvironmentId, plan.EnvironmentId);
+        return new(
+            plan.ChannelId,
+            plan.SourceEnvironmentId,
+            plan.EnvironmentId,
+            RequiresReleaseView: allowed?.RequiresReleaseView == true,
+            RequiresDestinationHistoryRead: allowed?.RequiresDestinationHistoryRead == true,
+            RequiresUntenantedProject: allowed?.RequiresUntenantedProject == true);
     }
 
     // A handler may select an existing release from any permitted project channel when its configuration leaves the channel open.

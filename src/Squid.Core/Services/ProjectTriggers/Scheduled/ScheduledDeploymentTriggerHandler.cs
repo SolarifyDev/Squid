@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.Message.Models.ProjectTriggers;
@@ -53,7 +54,74 @@ public sealed class ScheduledDeploymentTriggerHandler(
                 throw new ArgumentException("Invalid parameters for this scheduled deployment action.");
         }
 
-        return new TriggerResourceScope(config.ChannelId, config.SourceEnvironmentId, config.DestinationEnvironmentId);
+        return new TriggerResourceScope(
+            config.ChannelId,
+            config.SourceEnvironmentId,
+            config.DestinationEnvironmentId,
+            RequiresReleaseView: definition.ActionType == ProjectTriggerActions.DeployLatestReleaseToEnvironment,
+            RequiresDestinationHistoryRead: definition.ActionType is ProjectTriggerActions.DeployLatestRelease or ProjectTriggerActions.DeployLatestReleaseToEnvironment
+                && config.ShouldRedeploy != true);
+    }
+
+    public ProjectTriggerState CreateInitialState(ProjectTrigger trigger)
+    {
+        if (trigger.IsDisabled) return null;
+
+        // A rename before the first scan must not move the new schedule's start.
+        var start = trigger.LastModifiedDate;
+        var config = ReadConfiguration(trigger.ConfigurationJson);
+
+        return new ProjectTriggerState
+        {
+            TriggerId = trigger.Id,
+            SourceKey = ScheduleSourceKey,
+            Cursor = start.ToString("O", CultureInfo.InvariantCulture),
+            NextDueAt = new ScheduledDeploymentClock(config).Next(start)
+        };
+    }
+
+    public DateTimeOffset? ResolveInitialWindowStart(ProjectTrigger trigger, ProjectTriggerState state)
+    {
+        if (state?.Cursor != null) return null;
+
+        return trigger.ExecutionRevision == 1 ? trigger.CreatedDate : trigger.LastModifiedDate;
+    }
+
+    public void EnrichHistoryItem(ProjectTriggerRunDto model, string evidenceJson, string actionPlanJson)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(evidenceJson))
+            {
+                using var evidence = JsonDocument.Parse(evidenceJson);
+                if (evidence.RootElement.ValueKind == JsonValueKind.Object && evidence.RootElement.TryGetProperty("scheduledAt", out var at)
+                    && at.ValueKind == JsonValueKind.String && at.TryGetDateTimeOffset(out var scheduledAt))
+                    model.ScheduledAt = scheduledAt;
+            }
+
+            if (string.IsNullOrWhiteSpace(actionPlanJson)) return;
+            var plan = JsonSerializer.Deserialize<TriggerActionPlan>(actionPlanJson);
+            if (plan == null) return;
+
+            model.EnvironmentId = plan.EnvironmentId;
+            model.BaselineDeploymentId = plan.BaselineDeploymentId;
+        }
+        catch (JsonException)
+        {
+            // The rest of the history row remains available if its old payload cannot be parsed.
+        }
+    }
+
+    public async Task<TriggerPreExecutionResult> PrepareExecutionAsync(
+        ProjectTriggerDefinition definition, ProjectTriggerRun run, TriggerActionPlan plan, CancellationToken ct)
+    {
+        if (definition.ActionType is not (ProjectTriggerActions.DeployLatestRelease or ProjectTriggerActions.DeployLatestReleaseToEnvironment))
+            return null;
+
+        var config = ReadConfiguration(definition.ConfigurationJson);
+        var reason = await DestinationSkipReasonAsync(definition, config, plan, ct).ConfigureAwait(false);
+
+        return reason != null ? TriggerPreExecutionResult.Skip(reason) : null;
     }
 
     internal static ScheduledDeploymentTriggerConfiguration ReadConfiguration(string json)

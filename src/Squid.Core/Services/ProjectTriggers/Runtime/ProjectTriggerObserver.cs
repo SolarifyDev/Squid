@@ -135,11 +135,9 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
         if (observation?.SourceKey != key)
             throw new InvalidOperationException("The polling source returned an observation for a different source key.");
 
-        if (definition.TriggerType == ProjectTriggerTypes.Scheduled && snapshot.State?.Cursor == null)
-            observation = observation with
-            {
-                WindowStart = snapshot.Trigger.ExecutionRevision == 1 ? snapshot.Trigger.CreatedDate : snapshot.Trigger.LastModifiedDate
-            };
+        var windowStart = handler.ResolveInitialWindowStart(snapshot.Trigger, snapshot.State);
+        if (windowStart.HasValue)
+            observation = observation with { WindowStart = windowStart.Value };
 
         var evaluation = await handler.EvaluateAsync(definition, observation, snapshot.State?.Cursor, ct).ConfigureAwait(false);
 

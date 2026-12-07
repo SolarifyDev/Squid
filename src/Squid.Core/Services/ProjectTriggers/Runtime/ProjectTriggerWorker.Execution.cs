@@ -6,8 +6,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Planning.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Actions;
-using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
-using Squid.Core.Services.ProjectTriggers.Scheduled;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -85,14 +84,14 @@ public sealed partial class ProjectTriggerWorker
             var plan = JsonSerializer.Deserialize<TriggerActionPlan>(run.ActionPlanJson);
 
             if (plan == null || !ProjectTriggerRunPolicy.MatchesScope(plan, allowed))
-                return new PreparedAction(definition, null,
+                return new PreparedAction(definition, null, null, null,
                     new("The saved action plan does not match the trigger's resource scope.", false));
 
-            return new PreparedAction(definition, plan, null);
+            return new PreparedAction(definition, handler, allowed, plan, null);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            return new PreparedAction(definition, null, Failure(ex));
+            return new PreparedAction(definition, null, null, null, Failure(ex));
         }
     }
 
@@ -108,55 +107,34 @@ public sealed partial class ProjectTriggerWorker
 
         try
         {
-            var resources = ProjectTriggerRunPolicy.ActualScope(prepared.Plan);
+            var resources = ProjectTriggerRunPolicy.ActualScope(prepared.Plan, prepared.Allowed);
 
             await scope.Resolve<IProjectTriggerAccess>()
                 .EnsureActionAsync(run.ExecutionUserId, prepared.Definition, resources, ct).ConfigureAwait(false);
 
-            if (run.TriggerType == ProjectTriggerTypes.Scheduled
-                && run.ActionType is ProjectTriggerActions.DeployLatestRelease or ProjectTriggerActions.DeployLatestReleaseToEnvironment)
+            var preExecution = await prepared.Handler
+                .PrepareExecutionAsync(prepared.Definition, run, prepared.Plan, ct).ConfigureAwait(false);
+
+            if (preExecution?.Reason != null)
             {
-                var config = ScheduledDeploymentTriggerHandler.ReadConfiguration(prepared.Definition.ConfigurationJson);
-                var reason = await scope.Resolve<ScheduledDeploymentTriggerHandler>()
-                    .DestinationSkipReasonAsync(prepared.Definition, config, prepared.Plan, ct).ConfigureAwait(false);
-                if (reason != null)
+                var now = _time.GetUtcNow();
+                run.Reason = preExecution.Reason;
+
+                if (preExecution.Defer)
+                    run.NextAttemptAt = now.AddMinutes(1);
+                else
                 {
                     run.Status = ProjectTriggerRunStatuses.Skipped;
-                    run.Reason = reason;
-                    run.CompletedAt = _time.GetUtcNow();
-                    return;
+                    run.CompletedAt = now;
                 }
-            }
 
-            var isTargetAutoDeploy = run.TriggerType == ProjectTriggerTypes.DeploymentTarget
-                && run.ActionType == ProjectTriggerActions.AutoDeploy;
-
-            if (isTargetAutoDeploy)
-            {
-                var deferral = await scope.Resolve<DeploymentTargetAutoDeploy>()
-                    .PrepareAsync(prepared.Definition, run, prepared.Plan, ct).ConfigureAwait(false);
-
-                if (deferral != null)
-                {
-                    var now = _time.GetUtcNow();
-                    run.Reason = deferral.Reason;
-
-                    if (deferral.Wait)
-                        run.NextAttemptAt = now.AddMinutes(1);
-                    else
-                    {
-                        run.Status = ProjectTriggerRunStatuses.Skipped;
-                        run.CompletedAt = now;
-                    }
-
-                    return;
-                }
+                return;
             }
 
             var result = await scope.Resolve<ITriggerBusinessActions>()
                 .ExecuteAsync(prepared.Definition, run.ActionType, prepared.Plan, ct).ConfigureAwait(false);
 
-            if (isTargetAutoDeploy)
+            if (preExecution?.PlanUpdated == true)
                 run.ActionPlanJson = JsonSerializer.Serialize(prepared.Plan);
 
             await dataProvider.SaveBusinessActionAsync(ct).ConfigureAwait(false);
@@ -208,6 +186,11 @@ public sealed partial class ProjectTriggerWorker
         };
     }
 
-    private sealed record PreparedAction(ProjectTriggerDefinition Definition, TriggerActionPlan Plan, ActionFailure Failure);
+    private sealed record PreparedAction(
+        ProjectTriggerDefinition Definition,
+        IProjectTriggerHandler Handler,
+        TriggerResourceScope Allowed,
+        TriggerActionPlan Plan,
+        ActionFailure Failure);
     private sealed record ActionFailure(string Reason, bool Retryable);
 }

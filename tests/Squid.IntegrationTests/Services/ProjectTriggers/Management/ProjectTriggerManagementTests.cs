@@ -7,11 +7,13 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.ProjectTriggers;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.ProjectTriggers;
+using Squid.Message.Response;
 
 namespace Squid.IntegrationTests.Services.ProjectTriggers.Management;
 
@@ -36,7 +38,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         var created = await CreateAsync();
 
         var dto = (await Run<IMediator, GetProjectTriggerResponse>(m => m.RequestAsync<GetProjectTriggerRequest, GetProjectTriggerResponse>(
-            new GetProjectTriggerRequest { ProjectId = _project, TriggerId = created.Id }), RegisterCaller)).Data;
+            new GetProjectTriggerRequest { SpaceId = _space, ProjectId = _project, TriggerId = created.Id }), RegisterCaller)).Data;
         dto.Configuration.Value.GetProperty("sourceId").GetInt32().ShouldBe(456);
         dto.SpaceId.ShouldBe(_space);
         dto.ExecutionUserId.ShouldBe(_actor);
@@ -44,7 +46,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         dto.IsAvailable.ShouldBeTrue();
 
         var types = (await Run<IMediator, GetProjectTriggerTypesResponse>(m => m.RequestAsync<GetProjectTriggerTypesRequest, GetProjectTriggerTypesResponse>(
-            new GetProjectTriggerTypesRequest { ProjectId = _project }), RegisterCaller)).Data;
+            new GetProjectTriggerTypesRequest { SpaceId = _space, ProjectId = _project }), RegisterCaller)).Data;
         types.Items.ShouldBe([Capability]);
         types.TotalCount.ShouldBe(1);
     }
@@ -96,6 +98,8 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         await AddHistoryAsync(created.Id);
         _registry.SetupGet(r => r.Capabilities).Returns([]);
         _registry.Setup(r => r.Resolve(TriggerType, ActionType)).Returns((IProjectTriggerHandler)null);
+        IProjectTriggerHandler missing = null;
+        _registry.Setup(r => r.TryResolve(TriggerType, ActionType, out missing)).Returns(false);
 
         var detail = await DetailAsync(created.Id);
         detail.IsAvailable.ShouldBeFalse();
@@ -119,7 +123,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         await Should.ThrowAsync<ValidationException>(() => Management(s => s.UpdateAsync(replacement, default)));
         var deleted = await Management(s => s.DeleteAsync(new() { ProjectId = _project, TriggerId = created.Id, ExpectedRevision = 1 }, default));
         deleted.IsDeleted.ShouldBeTrue();
-        (await HistoryAsync(created.Id)).Count.ShouldBe(1);
+        (await HistoryAsync(created.Id)).TotalCount.ShouldBe(1);
     }
 
     [Theory]
@@ -181,7 +185,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         changed.ExecutionUserId.ShouldBe(_actor);
         (await ExecutionRevisionAsync(created.Id)).ShouldBe(3);
         (await DetailAsync(created.Id)).LastCheckedAt.ShouldBeNull();
-        (await HistoryAsync(created.Id)).Count.ShouldBe(1);
+        (await HistoryAsync(created.Id)).TotalCount.ShouldBe(1);
 
         await AddStateAsync(created.Id);
         await Management(s => s.DisableAsync(new() { ProjectId = _project, TriggerId = created.Id, ExpectedRevision = 3 }, default));
@@ -191,7 +195,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         enabled.IsDisabled.ShouldBeFalse();
         (await ExecutionRevisionAsync(created.Id)).ShouldBe(5);
         (await DetailAsync(created.Id)).LastCheckedAt.ShouldBeNull();
-        (await HistoryAsync(created.Id)).Count.ShouldBe(1);
+        (await HistoryAsync(created.Id)).TotalCount.ShouldBe(1);
     }
 
     [Fact]
@@ -207,7 +211,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
             { ProjectId = _project, TriggerId = created.Id, ExpectedRevision = 1 }, default)));
         var deleted = await Management(s => s.DeleteAsync(new() { ProjectId = _project, TriggerId = created.Id, ExpectedRevision = 2 }, default));
         deleted.IsDeleted.ShouldBeTrue();
-        (await Management(s => s.ListAsync(new() { ProjectId = _project }, default))).Count.ShouldBe(0);
+        (await Management(s => s.ListAsync(new() { ProjectId = _project }, default))).TotalCount.ShouldBe(0);
         await Should.ThrowAsync<ProjectTriggerNotFoundException>(() => DetailAsync(created.Id));
         var run = (await HistoryAsync(created.Id)).Items.Single();
         run.TriggerId.ShouldBe(created.Id);
@@ -259,37 +263,36 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
             await db.SaveChangesAsync();
         });
 
-        var page = await Management(s => s.ListAsync(new() { ProjectId = _project, PageSize = 1 }, default));
-        page.Count.ShouldBe(2);
+        var page = await Management(s => s.ListAsync(new() { ProjectId = _project, Skip = 0, Take = 1 }, default));
+        page.TotalCount.ShouldBe(2);
         var summary = page.Items.Single();
         summary.Id.ShouldBe(first.Id);
         summary.LastCheckedAt.ShouldBe(now.AddMinutes(1));
         summary.LastOutcome.ShouldBe("Latest check.");
         summary.NextDueAt.ShouldBe(now.AddHours(1));
-        var nextPage = await Management(s => s.ListAsync(new() { ProjectId = _project, PageSize = 1, PageIndex = 2 }, default));
+        var nextPage = await Management(s => s.ListAsync(new() { ProjectId = _project, Skip = 1, Take = 1 }, default));
         nextPage.Items.Single().Id.ShouldBe(second.Id);
 
         var runs = await HistoryAsync(first.Id);
-        runs.Count.ShouldBe(3);
+        runs.TotalCount.ShouldBe(3);
         var ids = runs.Items.Select(r => r.Id).ToList();
         ids.ShouldBe(ids.OrderByDescending(id => id).ToList());
-        var middle = await Management(s => s.HistoryAsync(new() { ProjectId = _project, TriggerId = first.Id, PageIndex = 2, PageSize = 1 }, default));
+        var middle = await Management(s => s.HistoryAsync(new() { ProjectId = _project, TriggerId = first.Id, Skip = 1, Take = 1 }, default));
         middle.Items.Single().Id.ShouldBe(ids[1]);
     }
 
     [Theory]
-    [InlineData(0, 10)]
-    [InlineData(1, 0)]
-    [InlineData(1, 101)]
-    [InlineData(int.MaxValue, 100)]
-    public async Task ReadPagesRejectInvalidOrOverflowingRanges(int index, int size)
+    [InlineData(-1, 10)]
+    [InlineData(0, 0)]
+    [InlineData(0, 501)]
+    public async Task ReadPagesRejectInvalidRanges(int skip, int take)
     {
         await SeedAsync();
         var trigger = await CreateAsync();
         await Should.ThrowAsync<ValidationException>(() => Management(s => s.ListAsync(new()
-            { ProjectId = _project, PageIndex = index, PageSize = size }, default)));
+            { ProjectId = _project, Skip = skip, Take = take }, default)));
         await Should.ThrowAsync<ValidationException>(() => Management(s => s.HistoryAsync(new()
-            { ProjectId = _project, TriggerId = trigger.Id, PageIndex = index, PageSize = size }, default)));
+            { ProjectId = _project, TriggerId = trigger.Id, Skip = skip, Take = take }, default)));
     }
 
     private Task<T> Management<T>(Func<IProjectTriggerManagementService, Task<T>> test) =>
@@ -301,13 +304,13 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
     private Task<ProjectTriggerDto> DetailAsync(int triggerId) => Management(s => s.DetailAsync(new()
         { ProjectId = _project, TriggerId = triggerId }, default));
 
-    private Task<ProjectTriggerPage<ProjectTriggerRunDto>> HistoryAsync(int triggerId) => Management(s => s.HistoryAsync(new()
+    private Task<PagedResult<ProjectTriggerRunDto>> HistoryAsync(int triggerId) => Management(s => s.HistoryAsync(new()
         { ProjectId = _project, TriggerId = triggerId }, default));
 
     private async Task<ProjectTriggerChangeDto> CreateAsync(bool isDisabled = false) =>
         (await Run<IMediator, CreateProjectTriggerResponse>(m => m.SendAsync<CreateProjectTriggerCommand, CreateProjectTriggerResponse>(new()
         {
-            ProjectId = _project, Name = "Monitor", TriggerType = TriggerType, ActionType = ActionType,
+            SpaceId = _space, ProjectId = _project, Name = "Monitor", TriggerType = TriggerType, ActionType = ActionType,
             Configuration = JsonSerializer.Deserialize<JsonElement>(Payload), IsDisabled = isDisabled
         }), RegisterCaller)).Data;
 
@@ -329,6 +332,8 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
             .ReturnsAsync(new TriggerResourceScope(null, null, null));
         _registry.SetupGet(r => r.Capabilities).Returns([Capability]);
         _registry.Setup(r => r.Resolve(TriggerType, ActionType)).Returns(_handler.Object);
+        var resolved = _handler.Object;
+        _registry.Setup(r => r.TryResolve(TriggerType, ActionType, out resolved)).Returns(true);
         await Run<SquidDbContext>(async db =>
         {
             var space = new Space { Name = "Triggers", Slug = "triggers" };

@@ -16,7 +16,7 @@ public class DeploymentTargetTriggerHandlerTests
     [InlineData(DeploymentTargetTriggerConfiguration.MachineFoundUnavailable)]
     public async Task AdditionalCategoriesRequireExplicitSelection(string category)
     {
-        var handler = new DeploymentTargetTriggerHandler(Mock.Of<IProjectTriggerAccess>(), Mock.Of<ICurrentUser>());
+        var handler = new DeploymentTargetTriggerHandler(Mock.Of<IProjectTriggerAccess>(), Mock.Of<ICurrentUser>(), Mock.Of<IDeploymentTargetAutoDeploy>());
         var observation = Observation(category);
 
         var defaults = await handler.EvaluateAsync(Definition(), observation, null, default);
@@ -33,7 +33,7 @@ public class DeploymentTargetTriggerHandlerTests
     [Fact]
     public async Task OneChangeWithMultipleMatchingCategoriesCreatesOneOccurrence()
     {
-        var handler = new DeploymentTargetTriggerHandler(Mock.Of<IProjectTriggerAccess>(), Mock.Of<ICurrentUser>());
+        var handler = new DeploymentTargetTriggerHandler(Mock.Of<IProjectTriggerAccess>(), Mock.Of<ICurrentUser>(), Mock.Of<IDeploymentTargetAutoDeploy>());
         var observation = Observation(DeploymentTargetTriggerConfiguration.MachineCreated, DeploymentTargetTriggerConfiguration.MachineFoundHealthy);
 
         var defaults = await handler.EvaluateAsync(Definition(), observation, null, default);

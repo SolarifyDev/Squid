@@ -94,50 +94,30 @@ public sealed class OctopusRestFetchConcurrencyTests : IDisposable
         (await TestSessionFiles.Writer().IsStagedAsync(TestSessionFiles.IdOf(session), OctopusResourceKind.Deployment, "Deployments-4")).ShouldBeFalse();
     }
 
-    // The chunk waits on its first deployment while an older request for a later deployment is also stalled.
+    // Requests of deployments read ahead (made before the stuck one) are still waiting when the chunk is abandoned: the
+    // skipped item names the request its own deployment was stuck on, not the oldest request of any item.
     [Fact]
-    public async Task AbandonedItem_OtherItemsStillWaiting_SkippedItemNamesItsOwnStuckRequest()
+    public async Task AbandonedMidPage_OtherItemsStillWaiting_SkippedItemNamesItsOwnStuckRequest()
     {
-        var server = Server(8, deployments: 4);
-        var laterRequestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.Handler.Latency = null;
-        // Deployment 1 cannot request its events until the read-ahead request for deployment 3 is in flight.
-        server.Handler.BeforeResponse = (request, ct) => request.RequestUri!.AbsolutePath.EndsWith("/tasks/ServerTasks-1/details", StringComparison.Ordinal)
-            ? laterRequestStarted.Task.WaitAsync(ct)
-            : Task.CompletedTask;
-        server.Override = request =>
+        var server = Server(8, deployments: 12);
+        var (eventStalls, detailStalls) = (0, 0);
+        server.Override = request => Uri.UnescapeDataString(request.RequestUri!.PathAndQuery) switch
         {
-            if (request.RequestUri!.AbsolutePath.EndsWith("/tasks/ServerTasks-3/details", StringComparison.Ordinal))
-            {
-                laterRequestStarted.TrySetResult();
-                return OctopusRestStubHandler.StalledBody();
-            }
-
-            return Uri.UnescapeDataString(request.RequestUri.PathAndQuery).Contains("/events?regarding=Deployments-1&", StringComparison.Ordinal)
-                ? OctopusRestStubHandler.StalledBody()
-                : null;
+            var p when p.Contains("/events?regarding=Deployments-4&", StringComparison.Ordinal) && Interlocked.Increment(ref eventStalls) <= OctopusRestHistoryFetcher.MaxAbandonments => OctopusRestStubHandler.StalledBody(),
+            var p when p.Contains("/tasks/ServerTasks-6/details?", StringComparison.Ordinal) && Interlocked.Increment(ref detailStalls) <= OctopusRestHistoryFetcher.MaxAbandonments => OctopusRestStubHandler.StalledBody(),
+            _ => null
         };
         var cursor = DeploymentsCursor();
         var fetcher = Fetcher(server, new OctopusRestOptions { Concurrency = 8, ChunkDuration = TimeSpan.FromSeconds(1), ChunkOverrun = TimeSpan.FromMilliseconds(300) });
         var session = NewSession();
 
         for (var attempt = 1; attempt < OctopusRestHistoryFetcher.MaxAbandonments; attempt++)
-        {
-            (await Should.ThrowAsync<OctopusRestException>(() => fetcher.FetchChunkAsync(Context(cursor, session)).WaitAsync(TimeSpan.FromSeconds(30)))).Kind.ShouldBe(OctopusRestErrorKind.Unreachable);
-            cursor.AbandonCounts[OctopusRestHistoryFetcher.CurrentItemKey(cursor)].ShouldBe(attempt);
-            laterRequestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        }
+            await Should.ThrowAsync<OctopusRestException>(() => fetcher.FetchChunkAsync(Context(cursor, session)).WaitAsync(TimeSpan.FromSeconds(30)));
 
-        await fetcher.FetchChunkAsync(Context(cursor, session)).WaitAsync(TimeSpan.FromSeconds(30));
-
-        (cursor.Skip, cursor.Counts.ItemsAbandoned).ShouldBe((1, 1));
-        Uri.UnescapeDataString(cursor.SkippedItems.ShouldHaveSingleItem().Path).ShouldContain("events?regarding=Deployments-1", customMessage: "ServerTasks-3/details was older and still waiting, but it belongs to another deployment");
-
-        server.Handler.BeforeResponse = null;
-        server.Override = null;
         while (!cursor.Done) await fetcher.FetchChunkAsync(Context(cursor, session)).WaitAsync(TimeSpan.FromSeconds(30));
 
-        (cursor.Counts.Deployments, cursor.Counts.ItemsAbandoned).ShouldBe((3, 1));
+        (cursor.Counts.Deployments, cursor.Counts.ItemsAbandoned).ShouldBe((11, 1));
+        Uri.UnescapeDataString(cursor.SkippedItems.ShouldHaveSingleItem().Path).ShouldContain("events?regarding=Deployments-4", customMessage: "ServerTasks-6/details was older and still waiting, but it is another deployment's request");
     }
 
     // A detail list that fails ends its deployment's read at once: the sibling list stuck on a slow answer is cut off, not

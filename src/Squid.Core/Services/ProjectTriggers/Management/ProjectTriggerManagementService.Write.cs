@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
@@ -177,7 +178,13 @@ public sealed partial class ProjectTriggerManagementService
 
         if (resetState) trigger.ExecutionRevision = trigger.Revision;
 
-        await _projectTriggerDataProvider.SaveRevisionAsync(trigger, resetState, ct).ConfigureAwait(false);
+        Func<ProjectTrigger, ProjectTriggerState> createInitialState = resetState
+            ? saved => _registry.TryResolve(saved.TriggerType, saved.ActionType, out var handler)
+                ? handler.CreateInitialState(saved)
+                : null
+            : null;
+
+        await _projectTriggerDataProvider.SaveRevisionAsync(trigger, resetState, createInitialState, ct).ConfigureAwait(false);
 
         return Change(trigger);
     }

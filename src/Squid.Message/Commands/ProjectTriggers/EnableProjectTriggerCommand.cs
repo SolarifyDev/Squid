@@ -5,6 +5,7 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Commands.ProjectTriggers;
 
+[RequiresPermission(Permission.ProjectEdit)]
 [MessageSummary("Enable a project deployment trigger.")]
 [ChangeRisk(ChangeRisk.High)]
 public sealed class EnableProjectTriggerCommand : ProjectTriggerRevisionCommand

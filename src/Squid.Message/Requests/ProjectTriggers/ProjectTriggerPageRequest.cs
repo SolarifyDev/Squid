@@ -1,10 +1,13 @@
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Message.Requests.ProjectTriggers;
 
-public abstract class ProjectTriggerPageRequest : ProjectTriggerProjectScope, IPaginatedRequest
+public abstract class ProjectTriggerPageRequest : PagedRequest, IRequest, IProjectTriggerProjectScope
 {
-    public int PageIndex { get; set; } = 1;
+    [ResourceScope(ResourceKind.Project)]
+    public int ProjectId { get; set; }
 
-    public int PageSize { get; set; } = 20;
+    public int? SpaceId { get; set; }
 }

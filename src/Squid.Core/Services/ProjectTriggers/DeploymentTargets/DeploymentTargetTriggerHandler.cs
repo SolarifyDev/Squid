@@ -11,7 +11,10 @@ using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 
-public sealed class DeploymentTargetTriggerHandler(IProjectTriggerAccess access, ICurrentUser currentUser) : IProjectTriggerHandler
+public sealed class DeploymentTargetTriggerHandler(
+    IProjectTriggerAccess access,
+    ICurrentUser currentUser,
+    IDeploymentTargetAutoDeploy autoDeploy) : IProjectTriggerHandler
 {
     public string TriggerType => ProjectTriggerTypes.DeploymentTarget;
     public IReadOnlyList<string> ActionTypes { get; } = [ProjectTriggerActions.AutoDeploy];
@@ -20,8 +23,43 @@ public sealed class DeploymentTargetTriggerHandler(IProjectTriggerAccess access,
     {
         var configuration = ReadConfiguration(definition.ConfigurationJson);
 
-        return Task.FromResult(new TriggerResourceScope(DestinationEnvironmentIds: configuration.EnvironmentIds,
-            AllDestinationEnvironments: configuration.EnvironmentIds.Length == 0));
+        return Task.FromResult(new TriggerResourceScope(
+            DestinationEnvironmentIds: configuration.EnvironmentIds,
+            AllDestinationEnvironments: configuration.EnvironmentIds.Length == 0,
+            RequiresDestinationHistoryRead: true,
+            RequiresUntenantedProject: true));
+    }
+
+    public void EnrichHistoryItem(ProjectTriggerRunDto model, string evidenceJson, string actionPlanJson)
+    {
+        if (string.IsNullOrWhiteSpace(actionPlanJson)) return;
+
+        try
+        {
+            var plan = JsonSerializer.Deserialize<TriggerActionPlan>(actionPlanJson);
+            if (plan?.SpecificMachineIds is not [> 0]) return;
+
+            model.MachineId = plan.SpecificMachineIds[0];
+            model.EnvironmentId = plan.EnvironmentId;
+            model.BaselineDeploymentId = plan.BaselineDeploymentId;
+        }
+        catch (JsonException)
+        {
+            // Keep the rest of the history row readable if its old plan cannot be parsed.
+        }
+    }
+
+    public async Task<TriggerPreExecutionResult> PrepareExecutionAsync(
+        ProjectTriggerDefinition definition, ProjectTriggerRun run, TriggerActionPlan plan, CancellationToken ct)
+    {
+        var deferral = await autoDeploy.PrepareAsync(definition, run, plan, ct).ConfigureAwait(false);
+
+        if (deferral != null)
+            return deferral.Wait
+                ? TriggerPreExecutionResult.Wait(deferral.Reason)
+                : TriggerPreExecutionResult.Skip(deferral.Reason);
+
+        return TriggerPreExecutionResult.Continue(planUpdated: true);
     }
 
     public async Task<TriggerEvaluation> EvaluateAsync(
@@ -50,7 +88,10 @@ public sealed class DeploymentTargetTriggerHandler(IProjectTriggerAccess access,
                 try
                 {
                     await access.EnsureActionAsync(currentUser.Id.GetValueOrDefault(), definition,
-                        new TriggerResourceScope(DestinationEnvironmentId: environmentId), ct).ConfigureAwait(false);
+                        new TriggerResourceScope(
+                            DestinationEnvironmentId: environmentId,
+                            RequiresDestinationHistoryRead: true,
+                            RequiresUntenantedProject: true), ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is PermissionDeniedException or ValidationException)
                 {

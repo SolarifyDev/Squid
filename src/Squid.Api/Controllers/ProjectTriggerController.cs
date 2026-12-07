@@ -18,7 +18,7 @@ public class ProjectTriggerController : ControllerBase
         _mediator = mediator;
     }
 
-    [CanonicalRoute("POST", "")]
+    [CanonicalRoute("POST", "", CreatedAt = nameof(GetProjectTriggerAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateProjectTriggerResponse))]
     public async Task<IActionResult> CreateProjectTriggerAsync([FromBody] CreateProjectTriggerCommand command, CancellationToken cancellationToken)
     {
@@ -27,7 +27,7 @@ public class ProjectTriggerController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("PUT", "{triggerId:int}")]
+    [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateProjectTriggerResponse))]
     public async Task<IActionResult> UpdateProjectTriggerAsync([FromBody] UpdateProjectTriggerCommand command, CancellationToken cancellationToken)
     {
@@ -36,7 +36,7 @@ public class ProjectTriggerController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("POST", "{triggerId:int}/enable")]
+    [CanonicalRoute("POST", "{id:int}/enable")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(EnableProjectTriggerResponse))]
     public async Task<IActionResult> EnableProjectTriggerAsync([FromBody] EnableProjectTriggerCommand command, CancellationToken cancellationToken)
     {
@@ -45,7 +45,7 @@ public class ProjectTriggerController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("POST", "{triggerId:int}/disable")]
+    [CanonicalRoute("POST", "{id:int}/disable")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DisableProjectTriggerResponse))]
     public async Task<IActionResult> DisableProjectTriggerAsync([FromBody] DisableProjectTriggerCommand command, CancellationToken cancellationToken)
     {
@@ -54,7 +54,7 @@ public class ProjectTriggerController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("DELETE", "{triggerId:int}")]
+    [CanonicalRoute("DELETE", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteProjectTriggerResponse))]
     public async Task<IActionResult> DeleteProjectTriggerAsync([FromQuery] DeleteProjectTriggerCommand command, CancellationToken cancellationToken)
     {
@@ -72,7 +72,7 @@ public class ProjectTriggerController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("GET", "{triggerId:int}")]
+    [CanonicalRoute("GET", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectTriggerResponse))]
     public async Task<IActionResult> GetProjectTriggerAsync([FromQuery] GetProjectTriggerRequest request, CancellationToken cancellationToken)
     {
@@ -81,7 +81,7 @@ public class ProjectTriggerController : ControllerBase
         return Ok(response);
     }
 
-    [CanonicalRoute("GET", "{triggerId:int}/history")]
+    [CanonicalRoute("GET", "{id:int}/history")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectTriggerHistoryResponse))]
     public async Task<IActionResult> GetProjectTriggerHistoryAsync([FromQuery] GetProjectTriggerHistoryRequest request, CancellationToken cancellationToken)
     {

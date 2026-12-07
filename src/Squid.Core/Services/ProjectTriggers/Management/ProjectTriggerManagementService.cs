@@ -5,19 +5,21 @@ using Squid.Core.Services.Identity;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
+using Squid.Message.Requests;
 using Squid.Message.Requests.ProjectTriggers;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.ProjectTriggers.Management;
 
 public interface IProjectTriggerManagementService : IScopedDependency
 {
-    Task<ProjectTriggerPage<ProjectTriggerSummaryDto>> ListAsync(GetProjectTriggersRequest request, CancellationToken ct);
+    Task<PagedResult<ProjectTriggerSummaryDto>> ListAsync(GetProjectTriggersRequest request, CancellationToken ct);
 
     Task<ProjectTriggerDto> DetailAsync(GetProjectTriggerRequest request, CancellationToken ct);
 
-    Task<IReadOnlyList<ProjectTriggerCapability>> TypesAsync(GetProjectTriggerTypesRequest request, CancellationToken ct);
+    Task<PagedResult<ProjectTriggerCapability>> TypesAsync(GetProjectTriggerTypesRequest request, CancellationToken ct);
 
-    Task<ProjectTriggerPage<ProjectTriggerRunDto>> HistoryAsync(GetProjectTriggerHistoryRequest request, CancellationToken ct);
+    Task<PagedResult<ProjectTriggerRunDto>> HistoryAsync(GetProjectTriggerHistoryRequest request, CancellationToken ct);
 
     Task<ProjectTriggerChangeDto> CreateAsync(CreateProjectTriggerCommand command, CancellationToken ct);
 
@@ -51,12 +53,12 @@ public sealed partial class ProjectTriggerManagementService : IProjectTriggerMan
 
     private int UserId => _currentUser.IsInternal ? 0 : _currentUser.Id.GetValueOrDefault();
 
-    public async Task<ProjectTriggerPage<ProjectTriggerSummaryDto>> ListAsync(
+    public async Task<PagedResult<ProjectTriggerSummaryDto>> ListAsync(
         GetProjectTriggersRequest request, CancellationToken ct)
     {
         var project = await ProjectAsync(request, Permission.ProjectView, ct).ConfigureAwait(false);
-        var page = await _projectTriggerDataProvider.ListAsync(project, PageOffset(request), request.PageSize, ct)
-            .ConfigureAwait(false);
+        var (skip, take) = PageBounds(request);
+        var page = await _projectTriggerDataProvider.ListAsync(project, skip, take, ct).ConfigureAwait(false);
 
         foreach (var item in page.Items)
             item.IsAvailable = IsAvailable(item.TriggerType, item.ActionType);
@@ -82,21 +84,34 @@ public sealed partial class ProjectTriggerManagementService : IProjectTriggerMan
         return model;
     }
 
-    public async Task<IReadOnlyList<ProjectTriggerCapability>> TypesAsync(
+    public async Task<PagedResult<ProjectTriggerCapability>> TypesAsync(
         GetProjectTriggerTypesRequest request, CancellationToken ct)
     {
         await ProjectAsync(request, Permission.ProjectView, ct).ConfigureAwait(false);
+        var (skip, take) = PageBounds(request);
+        var capabilities = _registry.Capabilities;
 
-        return _registry.Capabilities;
+        return new PagedResult<ProjectTriggerCapability>
+        {
+            TotalCount = capabilities.Count,
+            Items = capabilities.Skip(skip).Take(take).ToList()
+        };
     }
 
-    public async Task<ProjectTriggerPage<ProjectTriggerRunDto>> HistoryAsync(
+    public async Task<PagedResult<ProjectTriggerRunDto>> HistoryAsync(
         GetProjectTriggerHistoryRequest request, CancellationToken ct)
     {
         var project = await ProjectAsync(request, Permission.ProjectView, ct).ConfigureAwait(false);
+        var (skip, take) = PageBounds(request);
 
         return await _projectTriggerDataProvider.HistoryAsync(
-            project, request.TriggerId, PageOffset(request), request.PageSize, ct).ConfigureAwait(false);
+            project, request.TriggerId, skip, take, EnrichHistoryItem, ct).ConfigureAwait(false);
+    }
+
+    private void EnrichHistoryItem(ProjectTriggerRunDto model, string evidenceJson, string actionPlanJson)
+    {
+        if (_registry.TryResolve(model.TriggerType, model.ActionType, out var handler))
+            handler.EnrichHistoryItem(model, evidenceJson, actionPlanJson);
     }
 
     private async Task ReadConfigurationAsync(
@@ -114,21 +129,16 @@ public sealed partial class ProjectTriggerManagementService : IProjectTriggerMan
         }
     }
 
-    private static int PageOffset(ProjectTriggerPageRequest request)
+    private static (int Skip, int Take) PageBounds(PagedRequest request)
     {
-        if (request.PageIndex < 1 || request.PageSize is < 1 or > 100)
-            throw new ValidationException("PageIndex must be positive and PageSize must be between 1 and 100.");
+        if (request.Skip < 0 || request.Take is < 1 or > PagedRequest.MaxTake)
+            throw new ValidationException($"Skip must be non-negative and Take must be between 1 and {PagedRequest.MaxTake}.");
 
-        var skip = (long)(request.PageIndex - 1) * request.PageSize;
-
-        if (skip > int.MaxValue)
-            throw new ValidationException("The requested page offset is too large.");
-
-        return (int)skip;
+        return (request.Skip, request.Take);
     }
 
     private Task<Project> ProjectAsync(
-        ProjectTriggerProjectScope request, Permission permission, CancellationToken ct)
+        IProjectTriggerProjectScope request, Permission permission, CancellationToken ct)
     {
         return _access.EnsureProjectAsync(UserId, request.ProjectId, request.SpaceId, permission, ct);
     }

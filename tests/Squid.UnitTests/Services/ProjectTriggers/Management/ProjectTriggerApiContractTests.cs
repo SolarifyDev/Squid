@@ -19,7 +19,7 @@ using Squid.Api.Filters;
 using Squid.Api.Routing;
 using Squid.Core.Middlewares.Logging;
 using Squid.Core.Middlewares.SpaceScope;
-using Squid.Core.Services.ProjectTriggers.Management;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.ProjectTriggers;
@@ -49,15 +49,19 @@ public class ProjectTriggerApiContractTests
         routes.ShouldBe(
         [
             "GET /",
-            "GET /{triggerId:int}",
-            "GET /{triggerId:int}/history",
+            "GET /{id:int}",
+            "GET /{id:int}/history",
             "GET /types",
             "POST /",
-            "PUT /{triggerId:int}",
-            "POST /{triggerId:int}/enable",
-            "POST /{triggerId:int}/disable",
-            "DELETE /{triggerId:int}"
+            "PUT /{id:int}",
+            "POST /{id:int}/enable",
+            "POST /{id:int}/disable",
+            "DELETE /{id:int}"
         ], ignoreOrder: true);
+
+        controller.GetMethod(nameof(ProjectTriggerController.CreateProjectTriggerAsync))!
+            .GetCustomAttribute<CanonicalRouteAttribute>()!.CreatedAt
+            .ShouldBe(nameof(ProjectTriggerController.GetProjectTriggerAsync));
     }
 
     [Theory]
@@ -84,7 +88,7 @@ public class ProjectTriggerApiContractTests
     [InlineData(typeof(ProjectTriggerController), "missing", HttpStatusCode.NotFound)]
     [InlineData(typeof(ProjectTriggerController), "stale revision", HttpStatusCode.Conflict)]
     [InlineData(typeof(ProjectTriggerController), "space membership", HttpStatusCode.Forbidden)]
-    [InlineData(typeof(ChannelController), "space membership", HttpStatusCode.InternalServerError)]
+    [InlineData(typeof(ChannelController), "space membership", HttpStatusCode.Forbidden)]
     public void CanonicalErrorsReturnTheExpectedHttpStatusAndResponseCode(Type controller, string problem, HttpStatusCode expected)
     {
         var http = new DefaultHttpContext();

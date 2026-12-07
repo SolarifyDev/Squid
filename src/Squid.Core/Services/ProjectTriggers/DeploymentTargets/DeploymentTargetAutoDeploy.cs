@@ -11,12 +11,20 @@ using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 
+public sealed record AutoDeployDeferral(string Reason, bool Wait = false);
+
+public interface IDeploymentTargetAutoDeploy : IScopedDependency
+{
+    Task<AutoDeployDeferral> PrepareAsync(
+        ProjectTriggerDefinition definition, ProjectTriggerRun run, TriggerActionPlan plan, CancellationToken ct);
+}
+
 public sealed class DeploymentTargetAutoDeploy(
     IRepository repository,
     ITriggerDeploymentHistory history,
-    IDeploymentSnapshotService snapshots) : IScopedDependency
+    IDeploymentSnapshotService snapshots) : IDeploymentTargetAutoDeploy
 {
-    internal async Task<AutoDeployDeferral> PrepareAsync(
+    public async Task<AutoDeployDeferral> PrepareAsync(
         ProjectTriggerDefinition definition, ProjectTriggerRun run, TriggerActionPlan plan, CancellationToken ct)
     {
         var configuration = DeploymentTargetTriggerHandler.ReadConfiguration(definition.ConfigurationJson);
@@ -155,6 +163,4 @@ public sealed class DeploymentTargetAutoDeploy(
             return null;
         }
     }
-
-    internal sealed record AutoDeployDeferral(string Reason, bool Wait = false);
 }

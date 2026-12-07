@@ -19,10 +19,15 @@ public sealed class ProjectTriggerRegistry : IProjectTriggerRegistry
 
     public IProjectTriggerHandler Resolve(string triggerType, string actionType)
     {
-        if (_handlers.TryGetValue(new ProjectTriggerCapability(triggerType, actionType), out var handler))
+        if (TryResolve(triggerType, actionType, out var handler))
             return handler;
 
         throw new ArgumentException("This trigger type and action are not available.");
+    }
+
+    public bool TryResolve(string triggerType, string actionType, out IProjectTriggerHandler handler)
+    {
+        return _handlers.TryGetValue(new ProjectTriggerCapability(triggerType, actionType), out handler);
     }
 
     private void RegisterHandler(IProjectTriggerHandler handler)

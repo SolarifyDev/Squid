@@ -86,7 +86,7 @@ public sealed class PlanDeploymentPhase(IDeploymentPlanner planner) : IDeploymen
 
     private static bool ShouldSkip(DeploymentTaskContext ctx)
     {
-        if (ctx.TargetAutoDeployConfiguration != null) return false;
+        if (ctx.TargetAutoDeployScope != null) return false;
         if (ctx.IsServerOnlyDeployment) return true;
         if (ctx.Steps == null || ctx.Steps.Count == 0) return true;
 
@@ -107,7 +107,7 @@ public sealed class PlanDeploymentPhase(IDeploymentPlanner planner) : IDeploymen
         // shadow plan filters skipped actions identically — otherwise ExecuteStepsPhase would run an
         // action the preview reported as skipped.
         SkipActionIds = ctx.Deployment?.DeploymentRequestPayload?.SkipActionIds?.ToHashSet() ?? new HashSet<int>(),
-        IsTargetAutoDeploy = ctx.TargetAutoDeployConfiguration != null,
+        IsTargetAutoDeploy = ctx.TargetAutoDeployScope != null,
         DeploymentId = ctx.Deployment?.Id ?? 0,
         ServerTaskId = ctx.ServerTaskId
     };

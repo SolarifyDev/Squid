@@ -309,7 +309,7 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
     {
         var command = new CreateProjectTriggerCommand
         {
-            ProjectId = input.ProjectId, Name = name,
+            SpaceId = 1, ProjectId = input.ProjectId, Name = name,
             TriggerType = targetConfiguration != null ? ProjectTriggerTypes.DeploymentTarget : ProjectTriggerTypes.Scheduled,
             ActionType = targetConfiguration != null ? ProjectTriggerActions.AutoDeploy : ProjectTriggerActions.DeployNewRelease,
             Configuration = targetConfiguration != null
@@ -332,7 +332,7 @@ public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFi
     {
         var history = await fixture.Run<IMediator, GetProjectTriggerHistoryResponse>(m =>
             m.RequestAsync<GetProjectTriggerHistoryRequest, GetProjectTriggerHistoryResponse>(
-                new GetProjectTriggerHistoryRequest { ProjectId = input.ProjectId, TriggerId = id }),
+                new GetProjectTriggerHistoryRequest { SpaceId = 1, ProjectId = input.ProjectId, TriggerId = id }),
             b => b.RegisterInstance<ICurrentUser>(new Actor(input.UserId)));
 
         history.Data.TotalCount.ShouldBe(1);

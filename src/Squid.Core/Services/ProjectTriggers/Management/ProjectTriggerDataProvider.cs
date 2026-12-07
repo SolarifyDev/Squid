@@ -1,10 +1,9 @@
-using System.Globalization;
-using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
-using Squid.Core.Services.ProjectTriggers.Scheduled;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Message.Models.ProjectTriggers;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.ProjectTriggers.Management;
 
@@ -14,16 +13,18 @@ public interface IProjectTriggerDataProvider : IScopedDependency
 
     Task<ProjectTrigger> GetForEditAsync(Project project, int triggerId, CancellationToken ct);
 
-    Task SaveRevisionAsync(ProjectTrigger trigger, bool resetState, CancellationToken ct);
+    Task SaveRevisionAsync(
+        ProjectTrigger trigger, bool resetState, Func<ProjectTrigger, ProjectTriggerState> createInitialState, CancellationToken ct);
 
-    Task<ProjectTriggerPage<ProjectTriggerSummaryDto>> ListAsync(
+    Task<PagedResult<ProjectTriggerSummaryDto>> ListAsync(
         Project project, int skip, int take, CancellationToken ct);
 
     Task<(ProjectTriggerDto Model, string ConfigurationJson)> DetailAsync(
         Project project, int triggerId, CancellationToken ct);
 
-    Task<ProjectTriggerPage<ProjectTriggerRunDto>> HistoryAsync(
-        Project project, int triggerId, int skip, int take, CancellationToken ct);
+    Task<PagedResult<ProjectTriggerRunDto>> HistoryAsync(
+        Project project, int triggerId, int skip, int take,
+        Action<ProjectTriggerRunDto, string, string> enrichItem, CancellationToken ct);
 
     Task<bool> IsExecutionUserActiveAsync(int userId, CancellationToken ct);
 
@@ -58,7 +59,8 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
             .ConfigureAwait(false) ?? throw new ProjectTriggerNotFoundException();
     }
 
-    public async Task SaveRevisionAsync(ProjectTrigger trigger, bool resetState, CancellationToken ct)
+    public async Task SaveRevisionAsync(
+        ProjectTrigger trigger, bool resetState, Func<ProjectTrigger, ProjectTriggerState> createInitialState, CancellationToken ct)
     {
         // Take the concurrency-checked row lock before removing cursors. Runs keep their occurrence keys.
         try
@@ -73,20 +75,14 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
             {
                 await _repository.ExecuteDeleteAsync<ProjectTriggerState>(s => s.TriggerId == trigger.Id, ct)
                     .ConfigureAwait(false);
-                if (trigger.TriggerType == ProjectTriggerTypes.Scheduled && !trigger.IsDisabled)
+
+                var initialState = createInitialState?.Invoke(trigger);
+                if (initialState != null)
                 {
-                    // A rename before the first scan must not move the new schedule's start.
-                    var start = trigger.LastModifiedDate;
-                    var config = ScheduledDeploymentTriggerHandler.ReadConfiguration(trigger.ConfigurationJson);
-                    await _repository.InsertAsync(new ProjectTriggerState
-                    {
-                        TriggerId = trigger.Id,
-                        SourceKey = ScheduledDeploymentTriggerHandler.ScheduleSourceKey,
-                        Cursor = start.ToString("O", CultureInfo.InvariantCulture),
-                        NextDueAt = new ScheduledDeploymentClock(config).Next(start)
-                    }, ct).ConfigureAwait(false);
+                    await _repository.InsertAsync(initialState, ct).ConfigureAwait(false);
                     await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
                 }
+
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
             }
         }
@@ -104,7 +100,7 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         }
     }
 
-    public async Task<ProjectTriggerPage<ProjectTriggerSummaryDto>> ListAsync(
+    public async Task<PagedResult<ProjectTriggerSummaryDto>> ListAsync(
         Project project, int skip, int take, CancellationToken ct)
     {
         var triggers = VisibleTriggers(project);
@@ -112,8 +108,11 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         var page = triggers.OrderBy(t => t.Id).Skip(skip).Take(take);
         var rows = await ReadRows(page, includeConfiguration: false).ToListAsync(ct).ConfigureAwait(false);
 
-        return new ProjectTriggerPage<ProjectTriggerSummaryDto>(
-            count, rows.OrderBy(r => r.Model.Id).Select(r => (ProjectTriggerSummaryDto)r.Model).ToList());
+        return new PagedResult<ProjectTriggerSummaryDto>
+        {
+            TotalCount = count,
+            Items = rows.OrderBy(r => r.Model.Id).Select(r => (ProjectTriggerSummaryDto)r.Model).ToList()
+        };
     }
 
     public async Task<(ProjectTriggerDto Model, string ConfigurationJson)> DetailAsync(
@@ -126,8 +125,9 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         return (row.Model, row.ConfigurationJson);
     }
 
-    public async Task<ProjectTriggerPage<ProjectTriggerRunDto>> HistoryAsync(
-        Project project, int triggerId, int skip, int take, CancellationToken ct)
+    public async Task<PagedResult<ProjectTriggerRunDto>> HistoryAsync(
+        Project project, int triggerId, int skip, int take,
+        Action<ProjectTriggerRunDto, string, string> enrichItem, CancellationToken ct)
     {
         // A tombstoned definition still owns its runs. Its original project and space gate every history read.
         if (!await _repository.AnyAsync<ProjectTrigger>(t =>
@@ -156,44 +156,21 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
                     DeploymentId = r.DeploymentId,
                     TaskId = r.TaskId
                 },
-                ScheduledEvidence = r.TriggerType == ProjectTriggerTypes.Scheduled ? r.EvidenceJson : null,
-                PlanJson = r.TriggerType == ProjectTriggerTypes.Scheduled
-                    || (r.TriggerType == ProjectTriggerTypes.DeploymentTarget && r.ActionType == ProjectTriggerActions.AutoDeploy)
-                    ? r.ActionPlanJson : null
+                r.EvidenceJson,
+                r.ActionPlanJson
             }).ToListAsync(ct).ConfigureAwait(false);
 
-        foreach (var entry in entries)
+        if (enrichItem != null)
         {
-            try
-            {
-                if (entry.ScheduledEvidence != null)
-                {
-                    using var evidence = JsonDocument.Parse(entry.ScheduledEvidence);
-                    if (evidence.RootElement.ValueKind == JsonValueKind.Object && evidence.RootElement.TryGetProperty("scheduledAt", out var at)
-                        && at.ValueKind == JsonValueKind.String && at.TryGetDateTimeOffset(out var scheduledAt))
-                        entry.Model.ScheduledAt = scheduledAt;
-                }
-
-                if (string.IsNullOrWhiteSpace(entry.PlanJson)) continue;
-                var plan = JsonSerializer.Deserialize<TriggerActionPlan>(entry.PlanJson);
-                if (plan == null) continue;
-
-                if (entry.Model.TriggerType == ProjectTriggerTypes.DeploymentTarget)
-                {
-                    if (plan.SpecificMachineIds is not [> 0]) continue;
-                    entry.Model.MachineId = plan.SpecificMachineIds[0];
-                }
-
-                entry.Model.EnvironmentId = plan.EnvironmentId;
-                entry.Model.BaselineDeploymentId = plan.BaselineDeploymentId;
-            }
-            catch (JsonException)
-            {
-                // The rest of the history row remains available if its old plan cannot be read.
-            }
+            foreach (var entry in entries)
+                enrichItem(entry.Model, entry.EvidenceJson, entry.ActionPlanJson);
         }
 
-        return new ProjectTriggerPage<ProjectTriggerRunDto>(count, entries.Select(entry => entry.Model).ToList());
+        return new PagedResult<ProjectTriggerRunDto>
+        {
+            TotalCount = count,
+            Items = entries.Select(entry => entry.Model).ToList()
+        };
     }
 
     public async Task<bool> IsExecutionUserActiveAsync(int userId, CancellationToken ct)
