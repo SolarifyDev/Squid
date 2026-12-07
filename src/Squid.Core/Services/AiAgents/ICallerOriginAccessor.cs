@@ -51,8 +51,8 @@ public sealed class HttpCallerOriginAccessor : ICallerOriginAccessor
 
     public static bool IsInteractive(HttpContext context) => context?.User is { } principal && IsSession(principal.Identity as ClaimsIdentity) && !principal.Identities.Any(IsApiKey) && Resolve(context) == CallerOrigin.None;
 
-    // A one-time upload ticket authenticates its caller for one upload, never as a session.
-    private static bool IsSession(ClaimsIdentity identity) => identity is { IsAuthenticated: true } && !IsApiKey(identity) && identity.AuthenticationType != AuthenticationSchemeConstants.PackageUploadTicketScheme;
+    // A one-time ticket (a package upload's, a target enrollment's) authenticates its caller for that one use, never as a session.
+    private static bool IsSession(ClaimsIdentity identity) => identity is { IsAuthenticated: true } && !IsApiKey(identity) && identity.AuthenticationType is not (AuthenticationSchemeConstants.PackageUploadTicketScheme or AuthenticationSchemeConstants.TargetEnrollmentTicketScheme);
 
     private static bool IsApiKey(ClaimsIdentity identity) => identity.AuthenticationType == AuthenticationSchemeConstants.ApiKeyAuthenticationScheme;
 

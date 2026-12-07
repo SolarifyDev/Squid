@@ -79,7 +79,7 @@ public class TentacleInstallScript
     public string InstallationMethod { get; set; }
     public string ScriptType { get; set; }
 
-    /// <summary>The script, with the shared Tentacle bootstrap API key in it: answered to the caller, never stored (an idempotent replay leaves it out).</summary>
+    /// <summary>The script, with the credential it registers with in it (the shared Tentacle bootstrap API key, or a target enrollment ticket): answered to the caller, never stored (an idempotent replay leaves it out).</summary>
     [SecretField]
     public string Content { get; set; }
 

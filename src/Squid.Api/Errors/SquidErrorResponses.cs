@@ -110,6 +110,13 @@ public static class SquidErrorResponses
         PackageUploadTicketInvalidException => HttpStatusCode.Forbidden,
         PackageUploadTicketExpiredException => HttpStatusCode.Gone,
         PackageUploadTicketUsedException => HttpStatusCode.Conflict,
+        TargetEnrollmentTicketInvalidException => HttpStatusCode.Forbidden,
+        TargetEnrollmentTicketExpiredException => HttpStatusCode.Gone,
+        TargetEnrollmentTicketUsedException => HttpStatusCode.Conflict,
+        TargetEnrollmentOutsideTicketException => HttpStatusCode.Forbidden,
+        TargetEnrollmentServerUrlMissingException => HttpStatusCode.BadRequest,
+        TargetEnrollmentTicketRevokedException => HttpStatusCode.Forbidden,
+        TargetEnrollmentTicketNotFoundException => HttpStatusCode.NotFound,
         PackageUploadSizeMismatchException => HttpStatusCode.BadRequest,
         PackageUploadDigestMismatchException => HttpStatusCode.BadRequest,
         PackageUploadDeclarationMissingException => HttpStatusCode.BadRequest,
@@ -178,7 +185,7 @@ public static class SquidErrorResponses
 
     private static string MessageFor(Exception exception) => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message;
 
-    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception);
 
     // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
     private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();
@@ -230,6 +237,17 @@ public static class SquidErrorResponses
         PackageUploadDigestMismatchException => PackageUploadDigestMismatchException.ErrorKind,
         PackageUploadDeclarationMissingException => PackageUploadDeclarationMissingException.ErrorKind,
         PackageUploadSignInRequiredException => PackageUploadSignInRequiredException.ErrorKind,
+        _ => null
+    };
+
+    private static string EnrollmentTicketErrorKind(Exception exception) => exception switch
+    {
+        TargetEnrollmentTicketInvalidException => TargetEnrollmentTicketInvalidException.ErrorKind,
+        TargetEnrollmentTicketExpiredException => TargetEnrollmentTicketExpiredException.ErrorKind,
+        TargetEnrollmentTicketUsedException => TargetEnrollmentTicketUsedException.ErrorKind,
+        TargetEnrollmentOutsideTicketException => TargetEnrollmentOutsideTicketException.ErrorKind,
+        TargetEnrollmentServerUrlMissingException => TargetEnrollmentServerUrlMissingException.ErrorKind,
+        TargetEnrollmentTicketRevokedException => TargetEnrollmentTicketRevokedException.ErrorKind,
         _ => null
     };
 

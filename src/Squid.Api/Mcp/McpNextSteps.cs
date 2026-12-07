@@ -3,6 +3,7 @@ using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
+using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Plans.Exceptions;
@@ -10,6 +11,7 @@ using Squid.Core.Services.Plans;
 using Squid.Core.Services.Secrets.Exceptions;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Enums.BuiltInPackages;
+using Squid.Message.Commands.Machine;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.BuiltInPackages;
@@ -42,6 +44,7 @@ public static class McpNextSteps
     /// <summary>What to do after an apply: follow what it started, or, when an operation failed or the call was interrupted, resume it with a new key.</summary>
     public static string ForApplied(ApplyPlanResultDto applied) => applied.Status switch
     {
+        PlanApplyStatus.Applied when applied.Operations.Select(o => o.Data).OfType<TargetEnrollmentTicketDto>().FirstOrDefault() is { } ticket => ForEnrollmentTicket(ticket),
         PlanApplyStatus.Applied => "Applied. Follow a deployment it started with squid_wait_task (taskId in that operation's data), and tell the user what it is doing.",
         PlanApplyStatus.Interrupted => "The apply was interrupted; what ran stays applied. To resume, call squid_apply_plan again with the same arguments and a new idempotencyKey.",
         _ => "An operation failed (see its errors) and the ones after it did not run; what ran before it stays applied. Calling again with the same arguments answers this same result: fix the cause, then call squid_apply_plan with the same arguments and a new idempotencyKey to resume, or preview the plan again."
@@ -56,6 +59,12 @@ public static class McpNextSteps
         PackageUploadTicketStatusDto upload => ForUpload(upload),
         _ => null
     };
+
+    /// <summary>
+    /// Install the target: from the agent's shell when it can reach the host or cluster, otherwise by the person. The commands carry a one-time
+    /// ticket (as secret as a password). Then confirm the target with the list tool. A stored replay of the apply holds no commands: plan a new ticket.
+    /// </summary>
+    public static string ForEnrollmentTicket(TargetEnrollmentTicketDto ticket) => ticket.InstallCommands is { Count: > 0 } ? $"Run the recommended install command for the target's system (or the one the user picks) before {ticket.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC: from your shell if you can reach that host or cluster, otherwise give it to the user to run there. It carries a one-time ticket: treat it as a password, never write it to files or chat logs beyond handing it over. Then call {McpTools.ListTargets} until the target is listed and healthy." : $"This answer holds no install commands (a stored replay never keeps them): plan a new ticket with {McpTools.PlanEnrollTarget}.";
 
     /// <summary>
     /// Upload the file: from the agent's shell with the curl, or, without a shell, by the person on the upload page. Then recommend recipes. A
@@ -158,6 +167,8 @@ public static class McpNextSteps
 
     private const string ResendUpload = "Call squid_prepare_package_upload again (with a new idempotencyKey when the URL was used) and run the new curl at once (or, without a shell, send the person to its new pageUrl).";
 
+    private const string NewEnrollmentTicket = "The enrollment ticket cannot enroll this target (expired, already used, or no longer valid): plan a new one with squid_plan_enroll_target, apply it once the user confirms, and run its new install command.";
+
     private const string MeasureAgain = "The file sent is not the one the ticket names: measure the exact file again (wc -c, sha256sum), ask for a new URL with its size and sha256, and upload that file.";
 
     private const string PutANewSlot = "Put {\"$secret\":\"new\",\"label\":\"<what it is>\"} back where the slot was and preview again; the user enters the secret on its new page.";
@@ -249,6 +260,14 @@ public static class McpNextSteps
         [PackageUploadDigestMismatchException.ErrorKind] = MeasureAgain,
         [PackageUploadSignInRequiredException.ErrorKind] = "This upload link names no file, so only the person who asked for it, signed in to Squid, can upload with it: tell the user to open its pageUrl, sign in as themselves and choose the file.",
         [PackageUploadDeclarationMissingException.ErrorKind] = "This upload link names no file (page mode): send the file on its pageUrl, or, from a shell, ask for a new URL with the file's sizeBytes and sha256 and run its curl.",
+
+        // Target enrollment tickets (an installer meets the first five; the agent that planned the ticket, the last)
+        [TargetEnrollmentTicketExpiredException.ErrorKind] = NewEnrollmentTicket,
+        [TargetEnrollmentTicketUsedException.ErrorKind] = NewEnrollmentTicket,
+        [TargetEnrollmentTicketInvalidException.ErrorKind] = NewEnrollmentTicket,
+        [TargetEnrollmentTicketRevokedException.ErrorKind] = "A person revoked this enrollment ticket: do not work around it; tell the user, and plan a new ticket only if they ask.",
+        [TargetEnrollmentOutsideTicketException.ErrorKind] = "The registration asked for something the ticket does not cover (the message names it): run the install command exactly as Squid gave it, or plan a new ticket with what the target needs.",
+        [TargetEnrollmentServerUrlMissingException.ErrorKind] = "Squid does not know the address targets reach it at: ask the user for it and pass serverUrl (and serverCommsUrl for a polling target), then preview again.",
 
         // Octopus imports (NotFound and Rejected share the plan rows above)
         [nameof(OctopusRestErrorKind.Unreachable)] = ResumeOctopusImport,
