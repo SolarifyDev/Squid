@@ -292,7 +292,7 @@ public class McpToolInvokerTests
     // A wait (or a task read) says how to go on: call again with the next cursor while it runs, report how it ended once it finished.
     [Theory]
     [InlineData(false, false, false, "squid_wait_task again with afterSequenceNumber 12")]
-    [InlineData(false, false, true, "answer it in Squid")]
+    [InlineData(false, false, true, "squid_list_interruptions (taskId 42)")]
     [InlineData(true, false, false, "The task finished: Success")]
     [InlineData(true, true, false, "More lines follow")]
     public async Task AWaitResult_SaysWhatToDoNext(bool completed, bool moreLines, bool pendingInterruptions, string nextStep)
@@ -305,6 +305,23 @@ public class McpToolInvokerTests
         Structured(result)["nextStep"]!.GetValue<string>().ShouldContain(nextStep);
         Structured(result)["data"]!["state"]!.GetValue<string>().ShouldBe(completed ? "Success" : "Executing");
         Text(result).ShouldContain("Next step:");
+    }
+
+    // The interruptions of a task are a person's to answer: the agent tells the user what they ask and follows the task, never answers them.
+    [Theory]
+    [InlineData(0, null, "Nothing waits for a person now")]
+    [InlineData(1, null, "Only a person answers these, in Squid")]
+    [InlineData(1, "Ops", "a member of its responsible teams")]
+    public async Task AnInterruptionsRead_SaysOnlyAPersonAnswers(int count, string team, string nextStep)
+    {
+        var items = Enumerable.Range(1, count).Select(i => new Squid.Message.Models.Deployments.Interruption.InterruptionDto { Id = i, Instructions = "check", Options = ["Proceed", "Abort"], ResponsibleTeams = team == null ? [] : [new Squid.Message.Models.Deployments.Interruption.InterruptionTeamDto { Id = 3, Name = team }] }).ToList();
+
+        _host.Mediator.Answer = _ => new Squid.Message.Response.PagedResult<Squid.Message.Models.Deployments.Interruption.InterruptionDto> { Items = items, TotalCount = count };
+
+        var result = await _host.CallAsync(McpTools.ListInterruptions, new { taskId = 42, spaceId = 1 });
+
+        result.IsError.ShouldBe(false, Text(result));
+        Structured(result)["nextStep"]!.GetValue<string>().ShouldContain(nextStep);
     }
 
     // A paused task (no interruption) waits for a person to resume it: the agent tells the user and waits less often, not in a tight loop.
@@ -397,7 +414,7 @@ public class McpToolInvokerTests
     {
         McpTools.DescribeOperation => new { operationId = "Environment_ListEnvironments" },
         McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
-        McpTools.GetTask or McpTools.GetTaskLog or McpTools.WaitTask => new { taskId = 1 },
+        McpTools.GetTask or McpTools.GetTaskLog or McpTools.WaitTask or McpTools.ListInterruptions => new { taskId = 1 },
         McpTools.DescribeStepType => new { type = "Squid.Script" },
         McpTools.DescribeResourceType => new { kind = "accounts" },
         McpTools.PreviewPlan => new { operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },

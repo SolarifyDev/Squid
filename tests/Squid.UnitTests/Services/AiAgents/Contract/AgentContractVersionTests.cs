@@ -34,7 +34,10 @@ public class AgentContractVersionTests
         AgentContextDto.ContractChanges[2].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_prepare_package_upload", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_recommend_recipes", "squid_plan_publish"]);
         AgentContextDto.ContractChanges[2].Count(e => !e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(4, "secret slots, commonProperties, field paths and the upload page");
         AgentContextDto.ContractChanges[3].Count(e => e.StartsWith("releases from a projectId alone", StringComparison.Ordinal)).ShouldBe(1, "server-resolved releases");
-        AgentContextDto.ContractChanges[3].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_plan_enroll_target", "squid_describe_resource_type", "squid_wait_upload"]);
+        AgentContextDto.ContractChanges[3].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_plan_enroll_target", "squid_describe_resource_type", "squid_wait_upload", "squid_list_interruptions"]);
+        AgentContextDto.ContractChanges[3].ShouldContain(e => e.StartsWith("steps on squid_wait_task", StringComparison.Ordinal));
+        AgentContextDto.ContractChanges[3].ShouldContain(e => e.StartsWith("promptedVariables on a deployment preview", StringComparison.Ordinal));
+        AgentContextDto.ContractChanges[3].ShouldContain(e => e.StartsWith("instructions, options and responsibleTeams", StringComparison.Ordinal));
     }
 
     [Fact]

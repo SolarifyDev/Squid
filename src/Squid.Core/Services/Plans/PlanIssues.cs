@@ -64,6 +64,9 @@ public static class PlanIssueCodes
 
     public const string PreviewFailed = "PreviewFailed";
 
+    /// <summary>A prompted variable the deployment would fail without (required, no value given, no default); the preview's <c>promptedVariables</c> lists them.</summary>
+    public const string PromptedVariableMissing = "PromptedVariableMissing";
+
     /// <summary>A secret the operation needs that no person entered yet; the plan's <c>secretsNeeded</c> says where to enter it.</summary>
     public const string SecretNeeded = "SecretNeeded";
 

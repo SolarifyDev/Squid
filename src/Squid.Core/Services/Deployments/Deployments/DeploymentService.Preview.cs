@@ -3,6 +3,7 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Planning;
 using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.Deployments.Validation;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Process;
@@ -12,9 +13,21 @@ namespace Squid.Core.Services.Deployments.Deployments;
 
 public partial class DeploymentService
 {
+    // The preview a person's client asks for (the canonical one binds the query string): it never takes sensitive values or the server's own flag,
+    // so no secret is ever put in a URL for it; a sensitive prompt reads as not provided there.
     public async Task<DeploymentPreviewResult> PreviewDeploymentAsync(DeploymentRequestPayload deploymentRequestPayload, CancellationToken cancellationToken = default)
     {
-        return await PreviewInternalAsync(deploymentRequestPayload, DeploymentValidationStage.Precheck, cancellationToken).ConfigureAwait(false);
+        return await PreviewInternalAsync(WithoutServerOnlyValues(deploymentRequestPayload), DeploymentValidationStage.Precheck, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static DeploymentRequestPayload WithoutServerOnlyValues(DeploymentRequestPayload payload)
+    {
+        if (payload == null) return null;
+
+        payload.SensitiveFormValues = null;
+        payload.EnforcePrompts = false;
+
+        return payload;
     }
 
     private async Task<DeploymentPreviewResult> PreviewInternalAsync(DeploymentRequestPayload deploymentRequestPayload, DeploymentValidationStage stage, CancellationToken cancellationToken)
@@ -83,7 +96,30 @@ public partial class DeploymentService
 
         await PopulateStepsAndBlockersFromPlanAsync(result, release, context, eligibility.Kept, blockingReasons, cancellationToken).ConfigureAwait(false);
 
+        result.PromptedVariables = await DescribePromptedVariablesAsync(release, environment, normalizedPayload, cancellationToken).ConfigureAwait(false);
+
         return FinalizePreview(result, blockingReasons);
+    }
+
+    // The release's variables are the ones the run resolves (its snapshot), scoped to the deployment and checked by the same rule the run uses.
+    private async Task<List<DeploymentPromptedVariableResult>> DescribePromptedVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, DeploymentRequestPayload payload, CancellationToken cancellationToken)
+    {
+        if (release.ProjectVariableSetSnapshotId <= 0) return null;
+
+        try
+        {
+            var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, cancellationToken).ConfigureAwait(false);
+            var channel = await _prompts.Channels.GetChannelByIdAsync(release.ChannelId, cancellationToken).ConfigureAwait(false);
+            var scope = new VariableScopeContext { EnvironmentId = environment.Id, EnvironmentName = environment.Name, ChannelId = release.ChannelId, ChannelName = channel?.Name };
+
+            return PromptedFormValues.Describe(PromptedFormValues.ApplyingTo(snapshot?.Data?.Variables, scope), PromptedFormValues.Effective(payload.FormValues, payload.SensitiveFormValues));
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not read the prompted variables of release {ReleaseId} for its deployment preview", release.Id);
+
+            return null;
+        }
     }
 
     // ---------- planner adapter ------------------------------------------
@@ -331,6 +367,7 @@ public partial class DeploymentService
             QueueTime = queueTime,
             QueueTimeExpiry = queueTimeExpiry,
             FormValues = payload.FormValues ?? new Dictionary<string, string>(),
+            SensitiveFormValues = payload.SensitiveFormValues,
             SpecificMachineIds = NormalizePositiveIds(payload.SpecificMachineIds).OrderBy(id => id).ToList(),
             ExcludedMachineIds = NormalizePositiveIds(payload.ExcludedMachineIds).OrderBy(id => id).ToList(),
             SkipActionIds = NormalizePositiveIds(payload.SkipActionIds).OrderBy(id => id).ToList()

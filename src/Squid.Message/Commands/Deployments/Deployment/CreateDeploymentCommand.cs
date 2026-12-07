@@ -34,6 +34,13 @@ public class CreateDeploymentCommand : ICommand, ISpaceScoped
 
     public Dictionary<string, string> FormValues { get; set; } = new();
 
+    /// <summary>
+    /// The values of sensitive prompted variables, by variable name: stored encrypted, never echoed back or logged. In a plan each value is a
+    /// <c>{"$secret": …}</c> a person enters on Squid's own page. A name given here and in <see cref="FormValues"/> takes this value.
+    /// </summary>
+    [SecretField]
+    public Dictionary<string, string> SensitiveFormValues { get; set; }
+
     public List<string> SpecificMachineIds { get; set; } = new();
 
     public List<string> ExcludedMachineIds { get; set; } = new();

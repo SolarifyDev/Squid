@@ -6,6 +6,7 @@ using Squid.Core.Services.Deployments.Interruptions.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Teams;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Interruption;
 using Squid.Message.Requests.Deployments.Interruption;
@@ -50,7 +51,7 @@ public interface IDeploymentInterruptionService : IScopedDependency
     Task CancelPendingInterruptionsAsync(int serverTaskId, CancellationToken ct = default);
 }
 
-public class DeploymentInterruptionService(IRepository repository, IUnitOfWork unitOfWork, IServerTaskService serverTaskService, IInterruptionAuthorizationService authService, ICurrentUser currentUser, IScopedDbGate dbGate = null) : IDeploymentInterruptionService
+public class DeploymentInterruptionService(IRepository repository, IUnitOfWork unitOfWork, IServerTaskService serverTaskService, IInterruptionAuthorizationService authService, ICurrentUser currentUser, ITeamDataProvider teams, IScopedDbGate dbGate = null) : IDeploymentInterruptionService
 {
     // Parallel steps and targets look up and raise interruptions on the run's one scoped DbContext, so those two calls go through the gate.
     private readonly IScopedDbGate _dbGate = dbGate ?? new ScopedDbGate();
@@ -198,8 +199,26 @@ public class DeploymentInterruptionService(IRepository repository, IUnitOfWork u
         var page = await query.OrderBy(i => i.Id).Skip(request.Skip).Take(request.Take).ToListAsync(ct).ConfigureAwait(false);
 
         var access = await authService.GetAccessForEachAsync(page, currentUser.Id, ct).ConfigureAwait(false);
+        var teamNames = await TeamNamesOfAsync(page, ct).ConfigureAwait(false);
 
-        return new PagedResult<InterruptionDto> { Items = page.Select((interruption, i) => InterruptionDtoMapper.ToDto(interruption, access[i])).ToList(), TotalCount = totalCount };
+        return new PagedResult<InterruptionDto> { Items = page.Select((interruption, i) => WithResponsibleTeams(InterruptionDtoMapper.ToDto(interruption, access[i]), interruption, teamNames)).ToList(), TotalCount = totalCount };
+    }
+
+    // Who may answer: the responsible teams by name, read once for the page.
+    private async Task<IReadOnlyDictionary<int, string>> TeamNamesOfAsync(IReadOnlyCollection<DeploymentInterruption> page, CancellationToken ct)
+    {
+        var ids = page.SelectMany(i => TeamIdParser.ParseCsv(i.ResponsibleTeamIds)).Distinct().ToList();
+
+        if (ids.Count == 0) return new Dictionary<int, string>();
+
+        return (await teams.GetByIdsAsync(ids, ct).ConfigureAwait(false)).ToDictionary(t => t.Id, t => t.Name);
+    }
+
+    private static InterruptionDto WithResponsibleTeams(InterruptionDto dto, DeploymentInterruption interruption, IReadOnlyDictionary<int, string> teamNames)
+    {
+        dto.ResponsibleTeams = InterruptionDtoMapper.ResponsibleTeamsOf(interruption, teamNames);
+
+        return dto;
     }
 
     // What every pending-interruption read shares; a list adds only its own space, ordering and paging.
