@@ -79,7 +79,7 @@ public class DeploymentCompletionDataProvider(IRepository repository, IUnitOfWor
                         on completion.DeploymentId equals deployment.Id
                     join release in repository.QueryNoTracking<ReleaseEntity>()
                         on deployment.ReleaseId equals release.Id
-                    where deployment.ProjectId == projectId && deployment.EnvironmentId == environmentId
+                    where deployment.ProjectId == projectId && deployment.EnvironmentId == environmentId && deployment.MachineId == 0
                     orderby completion.CompletedTime descending
                     select new RollbackReleaseHistoryEntry(release.Id, release.Version, deployment.Id, completion.CompletedTime);
 

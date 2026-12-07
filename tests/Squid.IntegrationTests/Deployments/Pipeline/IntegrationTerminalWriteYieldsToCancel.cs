@@ -220,6 +220,8 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
 
         public Task<StartExecutingResult> StartExecutingAsync(int taskId, string leaseOwner, CancellationToken ct = default) => inner.StartExecutingAsync(taskId, leaseOwner, ct);
 
+        public Task PauseForRedeliveryAsync(int taskId, string leaseOwner, CancellationToken ct) => inner.PauseForRedeliveryAsync(taskId, leaseOwner, ct);
+
         public Task TransitionStateAsync(int taskId, string expectedCurrentState, string newState, CancellationToken ct = default) => inner.TransitionStateAsync(taskId, expectedCurrentState, newState, ct);
 
         public Task TransitionStateAsync(int taskId, string expectedCurrentState, string newState, string leaseOwner, CancellationToken ct = default) => inner.TransitionStateAsync(taskId, expectedCurrentState, newState, leaseOwner, ct);

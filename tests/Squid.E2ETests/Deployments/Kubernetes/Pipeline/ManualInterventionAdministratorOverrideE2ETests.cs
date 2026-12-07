@@ -67,7 +67,7 @@ public class ManualInterventionAdministratorOverrideE2ETests : IClassFixture<Dep
         (await GetInterruptionAsync(interruption.Id)).Resolution.ShouldBeNull("the rejected submission must not resolve the interruption");
 
         await SubmitAsAsync(users.SpaceOwner, interruption.Id, "Proceed");
-        await RunPipelineAsync(serverTaskId, cts.Token);
+        await RunPipelineAsync(serverTaskId, cts.Token, resume: true);
 
         var resolved = await GetInterruptionAsync(interruption.Id);
         resolved.Resolution.ShouldBe("Proceed");
@@ -92,7 +92,7 @@ public class ManualInterventionAdministratorOverrideE2ETests : IClassFixture<Dep
         var interruption = await WaitForPendingInterruptionAsync(serverTaskId, cts.Token);
 
         await SubmitAsAsync(users.SystemAdmin, interruption.Id, "Abort");
-        await RunPipelineAsync(serverTaskId, cts.Token);
+        await RunPipelineAsync(serverTaskId, cts.Token, resume: true);
 
         (await GetInterruptionAsync(interruption.Id)).AdministratorOverrideUserId.ShouldBe(users.SystemAdmin);
         await AssertTaskStateAsync(serverTaskId, TaskState.Failed);
@@ -101,11 +101,11 @@ public class ManualInterventionAdministratorOverrideE2ETests : IClassFixture<Dep
 
     // ── Pipeline / mediator drivers ────────────────────────────────────────────────────────────
 
-    private async Task RunPipelineAsync(int serverTaskId, CancellationToken ct)
+    private async Task RunPipelineAsync(int serverTaskId, CancellationToken ct, bool resume = false)
     {
         try
         {
-            await _fixture.Run<IDeploymentTaskExecutor>(async executor => await executor.ProcessAsync(serverTaskId, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            await _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(serverTaskId, ct, resume)).ConfigureAwait(false);
         }
         catch (Squid.Core.Services.DeploymentExecution.Exceptions.DeploymentAbortedException)
         {

@@ -29,6 +29,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Packages.Versioning.Exceptions;
 using Squid.Core.Services.Plans.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Services.TargetTags.Exceptions;
@@ -69,6 +70,8 @@ public class SquidErrorResponsesTests
         { typeof(OctopusImportSessionExpiredException), HttpStatusCode.Conflict },
         { typeof(ImportedServerTaskReadOnlyException), HttpStatusCode.Conflict },
         { typeof(VariableSetVersionConflictException), HttpStatusCode.Conflict },
+        { typeof(ProjectTriggerNotFoundException), HttpStatusCode.NotFound },
+        { typeof(ProjectTriggerRevisionConflictException), HttpStatusCode.Conflict },
         { typeof(OctopusRestException), HttpStatusCode.BadRequest },
         { typeof(OctopusImportSessionNotServerSourceException), HttpStatusCode.BadRequest },
         { typeof(OctopusImportHistoryServerMismatchException), HttpStatusCode.BadRequest },
