@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Moq;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Deployments.ExternalFeeds;
+using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.Identity;
 using Squid.Message.Requests.Deployments.ExternalFeed;
 using Squid.Core.Persistence.Db;
@@ -69,11 +70,11 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
             b.RegisterInstance(versions.Object);
         });
         var db = scope.Resolve<SquidDbContext>();
-        versions.Setup(x => x.ListVersionsAsync(feedId, "web", It.IsAny<int>(), true, null, It.IsAny<CancellationToken>()))
+        versions.Setup(x => x.ReadAllVersionsAsync(feedId, "web", It.IsAny<CancellationToken>()))
             .ReturnsAsync(() =>
             {
                 db.Database.CurrentTransaction.ShouldBeNull();
-                return new SearchFeedPackageVersionsResponseData { Versions = ["2.3.4", "2.2.0"] };
+                return FeedVersionListing.Of(["2.3.4", "2.2.0"]);
             });
         var definition = seed.Definition(ProjectTriggerActions.CreateRelease);
         var plan = new TriggerActionPlan { ChannelId = seed.ChannelId, Version = "published-23" };
@@ -90,7 +91,7 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
         var selected = await db.Set<ReleaseSelectedPackage>().AsNoTracking().SingleAsync();
         (selected.ReleaseId, selected.ActionName, selected.PackageReferenceName, selected.FeedId, selected.Version)
             .ShouldBe((release.Id, "Deploy", "web", feedId, "2.3.4"));
-        versions.Verify(x => x.ListVersionsAsync(feedId, "web", It.IsAny<int>(), true, null, It.IsAny<CancellationToken>()), Times.Once);
+        versions.Verify(x => x.ReadAllVersionsAsync(feedId, "web", It.IsAny<CancellationToken>()), Times.Once);
         versions.VerifyNoOtherCalls();
     }
 

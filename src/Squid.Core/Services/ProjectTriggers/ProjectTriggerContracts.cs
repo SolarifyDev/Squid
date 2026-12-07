@@ -58,6 +58,7 @@ public sealed class TriggerActionPlan
     public string Version { get; set; }
     public string PackageReferenceFingerprint { get; set; }
     public List<CreateReleaseSelectedPackageDto> SelectedPackages { get; set; } = new();
+    public List<CreateReleaseSelectedPackageDto> ExternalFeedChanges { get; set; } = new();
     public List<int> SpecificMachineIds { get; set; } = new();
     public List<int> SkipActionIds { get; set; } = new();
     public bool UseGuidedFailure { get; set; }

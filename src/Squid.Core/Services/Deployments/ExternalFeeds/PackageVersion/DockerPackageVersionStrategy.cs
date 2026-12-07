@@ -21,6 +21,9 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     /// </summary>
     internal const int MaxTagsPerPage = 100;
 
+    private const string DockerEnumerationLimit =
+        "Docker tag enumeration limit exceeded; cannot determine the latest version.";
+
     public bool CanHandle(string feedType) => DockerRegistryAuthHelper.IsContainerRegistryFeed(new ExternalFeed { FeedType = feedType });
 
     public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) => (await ReadVersionsAsync(feed, packageId, ct).ConfigureAwait(false)).Versions;
@@ -76,9 +79,29 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
 
             var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
-            AppendTags(accumulated, ParseRegistryTags(json), cap);
+            List<string> page;
+            try
+            {
+                page = ParseRegistryTagsStrict(json);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+            {
+                return FeedVersionListing.Failed(accumulated, "Docker registry returned an invalid response.");
+            }
 
-            if (accumulated.Count >= cap) return FeedVersionListing.Of(accumulated);
+            if (accumulated.Count + page.Count > cap)
+                return FeedVersionListing.Failed(accumulated, DockerEnumerationLimit);
+
+            AppendTags(accumulated, page, cap);
+
+            if (accumulated.Count >= cap)
+            {
+                // Reaching the cap with another page left is a partial listing: the latest version may be on it.
+                if (LinkHeaderParser.TryGetNextUri(response, currentUri, out _))
+                    return FeedVersionListing.Failed(accumulated, DockerEnumerationLimit);
+
+                return FeedVersionListing.Of(accumulated);
+            }
 
             if (!LinkHeaderParser.TryGetNextUri(response, currentUri, out var nextUri))
                 return FeedVersionListing.Of(accumulated);
@@ -188,5 +211,38 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
         {
             return [];
         }
+    }
+
+    /// <summary>
+    /// Strict counterpart used by the trigger path: an answer that cannot be read is reported as a failed listing instead of an empty
+    /// one, so a trigger never mistakes a broken registry answer for "no newer version".
+    /// </summary>
+    private static List<string> ParseRegistryTagsStrict(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("Docker registry returned an invalid response.");
+
+        if (!root.TryGetProperty("tags", out var tags))
+            throw new InvalidOperationException("Docker registry returned an invalid response.");
+
+        if (tags.ValueKind == JsonValueKind.Null) return [];
+
+        if (tags.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException("Docker registry returned an invalid response.");
+
+        var result = new List<string>();
+
+        foreach (var item in tags.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+                throw new InvalidOperationException("Docker registry returned an invalid response.");
+
+            result.Add(item.GetString());
+        }
+
+        return result;
     }
 }

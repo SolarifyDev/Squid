@@ -37,6 +37,9 @@ public interface ITriggerActionDataProvider : IScopedDependency
 
     Task<List<string>> GetReleaseVersionsAsync(int spaceId, int projectId, int channelId, CancellationToken ct);
 
+    Task<int?> FindPackageReleaseAsync(int spaceId, int projectId, int channelId,
+        int feedId, string actionName, string referenceName, string version, CancellationToken ct);
+
     IAsyncEnumerable<SuccessfulTriggerDeployment> ReadSuccessfulDeploymentsAsync(
         int spaceId, int projectId, int environmentId, int? channelId, int? deploymentId);
 }
@@ -164,6 +167,22 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
     {
         await _repository.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock({ReleaseVersionLockNamespace}, {channelId})", ct).ConfigureAwait(false);
+    }
+
+    public async Task<int?> FindPackageReleaseAsync(int spaceId, int projectId, int channelId,
+        int feedId, string actionName, string referenceName, string version, CancellationToken ct)
+    {
+        var action = actionName.ToUpperInvariant();
+        var reference = referenceName.ToUpperInvariant();
+        var query = from release in _repository.QueryNoTracking<Release>(
+                        r => r.SpaceId == spaceId && r.ProjectId == projectId && r.ChannelId == channelId)
+                    join package in _repository.QueryNoTracking<ReleaseSelectedPackage>(
+                        p => p.FeedId == feedId && p.Version == version
+                            && p.ActionName.ToUpper() == action && p.PackageReferenceName.ToUpper() == reference)
+                        on release.Id equals package.ReleaseId
+                    orderby release.Id descending
+                    select (int?)release.Id;
+        return await query.FirstOrDefaultAsync(ct).ConfigureAwait(false);
     }
 
     public async Task<List<string>> GetReleaseVersionsAsync(

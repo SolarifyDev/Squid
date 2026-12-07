@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -106,13 +107,69 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         var triggers = VisibleTriggers(project);
         var count = await triggers.CountAsync(ct).ConfigureAwait(false);
         var page = triggers.OrderBy(t => t.Id).Skip(skip).Take(take);
-        var rows = await ReadRows(page, includeConfiguration: false).ToListAsync(ct).ConfigureAwait(false);
+        var rows = await ReadRows(page, includeConfiguration: true).ToListAsync(ct).ConfigureAwait(false);
+
+        await ApplyChannelSummaryAsync(project, rows, ct).ConfigureAwait(false);
 
         return new PagedResult<ProjectTriggerSummaryDto>
         {
             TotalCount = count,
             Items = rows.OrderBy(r => r.Model.Id).Select(r => (ProjectTriggerSummaryDto)r.Model).ToList()
         };
+    }
+
+    private async Task ApplyChannelSummaryAsync(Project project, List<ReadRow> rows, CancellationToken ct)
+    {
+        var channelIds = new Dictionary<ReadRow, int>();
+
+        foreach (var row in rows)
+        {
+            if (row.Model.TriggerType != ProjectTriggerTypes.ExternalFeed
+                || row.Model.ActionType != ProjectTriggerActions.CreateRelease
+                || ReadChannelId(row.ConfigurationJson) is not int channelId)
+                continue;
+
+            row.Model.ChannelId = channelId;
+            channelIds[row] = channelId;
+        }
+
+        if (channelIds.Count == 0) return;
+
+        var ids = channelIds.Values.Distinct().ToList();
+        var names = await _repository.QueryNoTracking<Channel>()
+            .Where(c => c.SpaceId == project.SpaceId && c.ProjectId == project.Id && ids.Contains(c.Id))
+            .Select(c => new { c.Id, c.Name })
+            .ToDictionaryAsync(c => c.Id, c => c.Name, ct).ConfigureAwait(false);
+
+        foreach (var (row, id) in channelIds)
+        {
+            if (names.TryGetValue(id, out var name)) row.Model.ChannelName = name;
+        }
+    }
+
+    private static int? ReadChannelId(string configurationJson)
+    {
+        if (string.IsNullOrWhiteSpace(configurationJson)) return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(configurationJson);
+
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (string.Equals(property.Name, "channelId", StringComparison.OrdinalIgnoreCase)
+                    && property.Value.TryGetInt32(out var channelId) && channelId > 0)
+                    return channelId;
+            }
+        }
+        catch (JsonException)
+        {
+            // An unreadable configuration is surfaced through isAvailable/configuration on the detail endpoint.
+        }
+
+        return null;
     }
 
     public async Task<(ProjectTriggerDto Model, string ConfigurationJson)> DetailAsync(
