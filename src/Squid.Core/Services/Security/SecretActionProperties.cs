@@ -70,7 +70,7 @@ public static partial class SecretActionProperties
 
         var own = stored.FirstOrDefault(p => SameKey(p.PropertyName, property.PropertyName));
 
-        if (property.PropertyValue == MaskedValue && !TryRestore(property, own ?? OnlySameNamed(unclaimed, property.PropertyName), unclaimed)) return false;
+        if (SecretMasks.IsMask(property.PropertyValue) && !TryRestore(property, own ?? OnlySameNamed(unclaimed, property.PropertyName), unclaimed)) return false;
 
         if (HoldsNoValue(property.PropertyValue) || LooksEncrypted(property.PropertyValue)) return true;
 
@@ -192,7 +192,7 @@ public static partial class SecretActionProperties
         return TryParseMap(value, out _, out var entries) && entries.All(e => IsNoValue(e.Value));
     }
 
-    private static bool IsNoValue(string value) => string.IsNullOrEmpty(value) || value == MaskedValue || LoneReference().IsMatch(value);
+    private static bool IsNoValue(string value) => string.IsNullOrEmpty(value) || SecretMasks.IsMask(value) || LoneReference().IsMatch(value);
 
     [GeneratedRegex(@"^\s*#\{[^{}]+\}\s*$")]
     private static partial Regex LoneReference();

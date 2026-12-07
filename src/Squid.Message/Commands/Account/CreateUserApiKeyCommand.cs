@@ -36,8 +36,18 @@ public class CreateUserApiKeyResponse : SquidResponse<CreateUserApiKeyResponseDa
 {
 }
 
-/// <summary>The created key as every canonical key list shows it, plus the raw key: the only time it is ever returned.</summary>
+/// <summary>
+/// The created key as every canonical key list shows it, plus the raw key: the only time it is ever returned. An AI agent never gets the raw key:
+/// it gets <see cref="RevealUrl"/>, the page where the person who owns the agent's key views it once.
+/// </summary>
 public class CreateUserApiKeyResponseData : ApiKeySummaryDto
 {
-    [SecretField] public string ApiKey { get; set; }
+    [SecretField, RevealedToPerson(nameof(RevealUrl), Label = "API key")] public string ApiKey { get; set; }
+
+    /// <summary>
+    /// Only when an AI agent created the key: the page where its person views the raw key once (15 minutes by default). Hand it to them. Left
+    /// out otherwise, so everyone else's answer keeps its shape.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string RevealUrl { get; set; }
 }

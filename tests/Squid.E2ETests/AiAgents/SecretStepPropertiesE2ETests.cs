@@ -113,6 +113,26 @@ public class SecretStepPropertiesE2ETests : IClassFixture<ApiHostE2EFixture<Secr
     // ── An AI agent's plan ──────────────────────────────────────────────────
 
     [Fact]
+    public async Task AgentRoundTrip_AStepItReadAndSendsBackThroughAPlan_KeepsThePassword_AndItNeverSeesIt()
+    {
+        var password = $"pool-{Guid.NewGuid():N}";
+        var created = await SendAsync(Credential.Jwt, HttpMethod.Post, Steps, new { step = IisStep(password) });
+        var id = created.Data!["id"]!.GetValue<int>();
+        var read = Record(await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Get, $"{Steps}/{id}"));
+
+        read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
+        Value(read.Data, Pool).ShouldBe(Mask);
+
+        var operations = new[] { new { @ref = "iis", operationId = "DeploymentStep_UpdateDeploymentStep", routeValues = new { processId = _project.ProcessId, id }, body = new JsonObject { ["step"] = read.Data!.DeepClone() } } };
+        var ready = await PlanAsync(operations);
+        var applied = Record(await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, "/api/v2/plans/apply", new { operations, token = ready.Data!["token"]?.GetValue<string>() }));
+
+        applied.Data!["status"]!.GetValue<int>().ShouldBe(1, applied.Raw + ready.Raw);
+        (await PlainAsync(id, Pool)).ShouldBe(password, "the mask the agent sent back keeps the stored password");
+        _answers.ShouldAllBe(a => !a.Contains(password));
+    }
+
+    [Fact]
     public async Task AgentPlan_PutsTheIisPoolPasswordInThroughASlotThePersonFills_AndNothingEverShowsIt()
     {
         var password = $"agent-pool-{Guid.NewGuid():N}";

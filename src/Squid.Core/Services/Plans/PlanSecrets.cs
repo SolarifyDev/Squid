@@ -308,14 +308,13 @@ public static partial class PlanSecrets
     {
         null => false,
         JsonObject marker when IsSecret(marker) => false,
-        JsonValue literal when literal.TryGetValue<string>(out var text) => !string.IsNullOrEmpty(text) && !ReadMasks.Contains(text) && !IsStepPropertyWithoutSecret(property, text),
+        JsonValue literal when literal.TryGetValue<string>(out var text) => !string.IsNullOrEmpty(text) && !SecretMasks.IsMask(text) && !IsStepPropertyWithoutSecret(property, text),
         _ => true
     };
 
     // A secret step property may hold a #{Variable} reference (what its help asks for) or what a read answered (a masked map), neither a secret.
     private static bool IsStepPropertyWithoutSecret(PropertyInfo property, string text) => property?.IsDefined(typeof(SecretWhenKeyAttribute), true) == true && SecretActionProperties.HoldsNoSecret(text);
 
-    private static readonly string[] ReadMasks = [MaskedSensitiveValues.Mask, EndpointSecretFields.MaskedValue];
 
     // ── Walking ─────────────────────────────────────────────────────────────
 

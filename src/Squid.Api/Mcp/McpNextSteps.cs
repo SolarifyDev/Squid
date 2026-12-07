@@ -263,6 +263,9 @@ public static class McpNextSteps
         [PlanIssueCodes.SecretNotAllowed] = "Put {\"$secret\": …} only where a password, key or token goes (squid_describe_operation marks secret fields); put other values in as they are, then call again.",
         [PlanIssueCodes.SecretSlotUnavailable] = PutANewSlot,
         [SecretSlotClosedException.ErrorKind] = PutANewSlot,
+        [PlanIssueCodes.RevealNeedsAPerson] = "This call makes a value only a person may see (a new API key), and your key belongs to an account that cannot sign in to view it. Ask the user to do it in Squid themselves, or to give you a key of their own.",
+        [PlanIssueCodes.SecretReference] = "A reference may not copy a secret (a new API key, a password) from an earlier operation's result. Leave that value out, or put {\"$secret\":\"new\",\"label\":\"<what it is>\"} there so the user enters it, then preview again.",
+        [SecretRevealClosedException.ErrorKind] = "The value was already shown to the user once, or its time ran out; it is never shown again. If they still need it, plan the change that made it again (a new API key).",
         [SecretSlotLimitReachedException.ErrorKind] = TooManySecretsWaiting,
         [SecretInPlainArgumentException.ErrorKind] = UseASecretSlot,
 

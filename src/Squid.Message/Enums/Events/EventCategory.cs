@@ -36,6 +36,9 @@ public enum EventCategory : short
     TargetEnrolled = 28,
     TargetReEnrolled = 29,
     TargetEnrollmentTicketRevoked = 30,
+    // A value an AI agent's call produced (a new API key) was kept for its person to view once, and when they viewed it.
+    SecretKeptForPerson = 31,
+    SecretRevealedToPerson = 32,
 
     // ── Imported history ─────────────────────────────────────────────────────
     // An Octopus event with no matching Squid category; its original Octopus

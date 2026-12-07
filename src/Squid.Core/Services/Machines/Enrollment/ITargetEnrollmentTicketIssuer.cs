@@ -97,9 +97,12 @@ public sealed class TargetEnrollmentTicketIssuer(TargetEnrollmentTicketCodec cod
         ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAt),
         ServerThumbprint = addresses.ServerThumbprint,
         Ticket = ticket,
-        InstallCommands = scripts,
+        InstallCommands = scripts.Select(AsEnrollmentCommand).ToList(),
         Warning = addresses.ServerUrl().StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? PlainHttpWarning : null
     };
+
+    // The installers build the legacy script shape; an enrollment command is its own type, delivered to an AI agent where a bootstrap script is masked.
+    private static EnrollmentInstallCommand AsEnrollmentCommand(TentacleInstallScript script) => new() { Id = script.Id, Label = script.Label, OperatingSystem = script.OperatingSystem, InstallationMethod = script.InstallationMethod, ScriptType = script.ScriptType, Content = script.Content, IsRecommended = script.IsRecommended };
 }
 
 /// <summary>The audit references every enrollment event carries: the ticket by id (never itself), what it binds, and who issued it through what.</summary>

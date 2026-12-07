@@ -78,7 +78,7 @@ public class McpNextStepsTests
     [Fact]
     public void AnAppliedEnrollmentTicket_SaysToRunItsCommand_ThenListTargets()
     {
-        var ticket = new Squid.Message.Commands.Machine.TargetEnrollmentTicketDto { ExpiresAt = DateTimeOffset.UtcNow, InstallCommands = [new Squid.Message.Commands.Machine.TentacleInstallScript { Content = "helm ..." }] };
+        var ticket = new Squid.Message.Commands.Machine.TargetEnrollmentTicketDto { ExpiresAt = DateTimeOffset.UtcNow, InstallCommands = [new Squid.Message.Commands.Machine.EnrollmentInstallCommand { Content = "helm ..." }] };
         var applied = new ApplyPlanResultDto { Status = Squid.Message.Enums.Plans.PlanApplyStatus.Applied, Operations = [new PlanOperationResultDto { Data = ticket }] };
 
         McpNextSteps.ForApplied(applied).ShouldContain(McpTools.ListTargets);

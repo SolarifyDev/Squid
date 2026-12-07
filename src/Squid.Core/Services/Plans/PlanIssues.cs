@@ -25,6 +25,9 @@ public static class PlanIssueCodes
 
     public const string AiAgentSpaceUnresolved = AiAgentSpaceUnresolvedException.ErrorKind;
 
+    /// <summary>The operation makes a value only a person may see (a new API key), and the AI agent's key belongs to an account that cannot sign in to view it.</summary>
+    public const string RevealNeedsAPerson = Secrets.Exceptions.RevealNeedsAPersonException.ErrorKind;
+
     public const string ValidationFailed = "ValidationFailed";
 
     public const string ReferencesOutsideSpace = "ReferencesOutsideSpace";
@@ -75,6 +78,9 @@ public static class PlanIssueCodes
 
     /// <summary>An AI agent wrote a secret value itself where only a <c>{"$secret": …}</c> may go; the value has passed through the model.</summary>
     public const string SecretInPlainArgument = "SecretInPlainArgument";
+
+    /// <summary>A reference points at a secret of an earlier operation's result (a new API key): a plan never copies one into another operation.</summary>
+    public const string SecretReference = "SecretReference";
 
     /// <summary>The body names one property twice, its spellings differing only by case: which one binds is not what a check reads.</summary>
     public const string AmbiguousProperty = "AmbiguousProperty";
@@ -140,6 +146,7 @@ public static class PlanIssues
         AiAgentAccessDisabledException => PlanIssueCodes.AiAgentAccessDisabled,
         AiAgentWritesDisabledException => PlanIssueCodes.AiAgentWritesDisabled,
         AiAgentSpaceUnresolvedException => PlanIssueCodes.AiAgentSpaceUnresolved,
+        Secrets.Exceptions.RevealNeedsAPersonException => PlanIssueCodes.RevealNeedsAPerson,
         ReferencesOutsideSpaceException => PlanIssueCodes.ReferencesOutsideSpace,
         ResourceNotFoundException => PlanIssueCodes.NotFound,
         IResourceConflictException => PlanIssueCodes.Conflict,

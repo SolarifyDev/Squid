@@ -21,12 +21,13 @@ public partial class PlanService
 {
     // ── One operation ───────────────────────────────────────────────────────
 
-    private async Task PreviewOperationAsync(OperationContext op, IReadOnlyCollection<string> earlierRefs, CancellationToken ct)
+    private async Task PreviewOperationAsync(OperationContext op, IReadOnlyDictionary<string, Type> earlierRefs, CancellationToken ct)
     {
         try
         {
             EnsureUnambiguous(op);
             EnsureReferencesPointBack(op, earlierRefs);
+            EnsureNoSecretReferences(op, earlierRefs);
             FindSecrets(op);
             Bind(op);
             EnsurePlannable(op);
@@ -53,9 +54,18 @@ public partial class PlanService
         op.Preview.Outcome = OutcomeOf(op.Preview);
     }
 
-    private static void EnsureReferencesPointBack(OperationContext op, IReadOnlyCollection<string> earlierRefs)
+    private static void EnsureReferencesPointBack(OperationContext op, IReadOnlyDictionary<string, Type> earlierRefs)
     {
-        var issues = PlanReferences.Validate(op.Operation, earlierRefs);
+        var issues = PlanReferences.Validate(op.Operation, earlierRefs.Keys.ToHashSet(StringComparer.Ordinal));
+
+        if (issues.Count > 0)
+            throw new PlanOperationRejectedException(issues);
+    }
+
+    // A reference into a secret of an earlier result is refused now when the result's type says so; one the values decide is refused at apply.
+    private static void EnsureNoSecretReferences(OperationContext op, IReadOnlyDictionary<string, Type> earlierRefs)
+    {
+        var issues = PlanReferences.SecretReferences(op.Operation, earlierRefs);
 
         if (issues.Count > 0)
             throw new PlanOperationRejectedException(issues);

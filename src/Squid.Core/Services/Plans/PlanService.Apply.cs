@@ -19,6 +19,9 @@ public partial class PlanService
 {
     private static readonly JsonSerializerOptions ResultOptions = new(JsonSerializerDefaults.Web);
 
+    // What is kept of a result for later references: its secrets left out (SecretJson.WithholdForReferences).
+    private static readonly JsonSerializerOptions WithheldResultOptions = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver { Modifiers = { Security.SecretJson.WithholdForReferences } } };
+
     /// <summary>The <c>Idempotency-Key</c> operation <paramref name="index"/> of plan <paramref name="planId"/> is sent with: its own, never the key of the apply call around it, and the same on every apply of the plan, so a resumed plan replays what already ran.</summary>
     public static string OperationIdempotencyKey(string planId, int index) => $"plan:{planId}:{index}";
 
@@ -295,7 +298,7 @@ public partial class PlanService
     // The secrets go in last, into this operation's own copy, so nothing kept for the plan (results, the event) ever holds one.
     private async Task<BoundOperation> BindResolvedAsync(int index, CancellationToken ct)
     {
-        var resolved = PlanReferences.Resolve(_ctx.Operations[index], _ctx.Previewed[index].Message.GetType(), _ctx.Results);
+        var resolved = PlanReferences.Resolve(_ctx.Operations[index], _ctx.Previewed[index].Message.GetType(), _ctx.Results, _ctx.WithheldPaths);
         var (withSecrets, values) = await WithSecretValuesAsync(resolved, index, ct).ConfigureAwait(false);
 
         _ctx.SecretValues = values;
@@ -339,9 +342,18 @@ public partial class PlanService
     {
         var reference = _ctx.Operations[index].Ref;
 
-        if (!string.IsNullOrEmpty(reference)) _ctx.Results[reference] = data == null ? null : JsonSerializer.SerializeToNode(data, data.GetType(), ResultOptions);
+        if (!string.IsNullOrEmpty(reference)) KeepForReferences(reference, data);
 
         return Result(index, PlanOperationStatus.Applied, data);
+    }
+
+    // A later operation refers into the result with its secrets left out; where they were is kept, so a reference to one is refused by name.
+    private void KeepForReferences(string reference, object data)
+    {
+        var kept = data == null ? null : JsonSerializer.SerializeToNode(data, data.GetType(), WithheldResultOptions);
+
+        _ctx.Results[reference] = kept;
+        _ctx.WithheldPaths[reference] = data == null ? [] : PlanReferences.WithheldPaths(JsonSerializer.SerializeToNode(data, data.GetType(), ResultOptions), kept);
     }
 
     // What an operation that threw left tracked but unsaved must not ride along with the next save of this scope (the next operation's, or the event's).
