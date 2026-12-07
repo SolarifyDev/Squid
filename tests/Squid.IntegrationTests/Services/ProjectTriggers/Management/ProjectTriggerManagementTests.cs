@@ -15,7 +15,7 @@ using Squid.Message.Requests.ProjectTriggers;
 
 namespace Squid.IntegrationTests.Services.ProjectTriggers.Management;
 
-public class ProjectTriggerManagementTests() : TestBase("ProjectTriggerManagement", "squid_it_trigger_management")
+public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTriggerManagementTests>("ProjectTriggerManagement", "squid_it_trigger_management")
 {
     private const string TriggerType = ProjectTriggerTypes.ExternalFeed;
     private const string ActionType = ProjectTriggerActions.CreateRelease;

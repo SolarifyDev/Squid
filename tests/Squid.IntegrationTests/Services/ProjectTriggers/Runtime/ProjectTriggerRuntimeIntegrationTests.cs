@@ -13,7 +13,7 @@ using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.IntegrationTests.Services.ProjectTriggers.Runtime;
 
-public partial class ProjectTriggerRuntimeIntegrationTests : TestBase
+public partial class ProjectTriggerRuntimeIntegrationTests : IntegrationTestBase<ProjectTriggerRuntimeIntegrationTests>
 {
     private const int Owner = 71;
     private const string Config = """{"schemaVersion":1}""";

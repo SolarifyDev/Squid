@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Routing;
@@ -80,16 +81,18 @@ public class ProjectTriggerApiContractTests
     }
 
     [Theory]
-    [InlineData("missing", HttpStatusCode.NotFound)]
-    [InlineData("stale revision", HttpStatusCode.Conflict)]
-    [InlineData("space membership", HttpStatusCode.Forbidden)]
-    public void CanonicalTriggerErrorsReturnTheExpectedHttpStatusAndResponseCode(string problem, HttpStatusCode expected)
+    [InlineData(typeof(ProjectTriggerController), "missing", HttpStatusCode.NotFound)]
+    [InlineData(typeof(ProjectTriggerController), "stale revision", HttpStatusCode.Conflict)]
+    [InlineData(typeof(ProjectTriggerController), "space membership", HttpStatusCode.Forbidden)]
+    [InlineData(typeof(ChannelController), "space membership", HttpStatusCode.InternalServerError)]
+    public void CanonicalErrorsReturnTheExpectedHttpStatusAndResponseCode(Type controller, string problem, HttpStatusCode expected)
     {
         var http = new DefaultHttpContext();
-        var metadata = new EndpointMetadataCollection(new CanonicalRouteMetadata(nameof(ProjectTriggerController)));
-        http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, metadata, nameof(ProjectTriggerController)));
+        var metadata = new EndpointMetadataCollection(new CanonicalRouteMetadata(controller.Name));
+        http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, metadata, controller.Name));
 
-        var actionContext = new ActionContext(http, new RouteData(), new ActionDescriptor());
+        var action = new ControllerActionDescriptor { ControllerTypeInfo = controller.GetTypeInfo() };
+        var actionContext = new ActionContext(http, new RouteData(), action);
         var context = new ExceptionContext(actionContext, [])
         {
             Exception = problem switch

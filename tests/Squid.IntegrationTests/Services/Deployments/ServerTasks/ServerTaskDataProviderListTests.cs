@@ -32,7 +32,7 @@ public class ServerTaskDataProviderListTests : IntegrationTestBase<ServerTaskDat
             FROM server_task AS s
             WHERE s.project_id = @__projectId_0 AND s.state = @__state_1
             ---
-            SELECT s.id, s.batch_id, s.business_process_state, s.completed_time, s.concurrency_tag, s.created_by, s.created_date, s.data_version, s.description, s.duration_seconds, s.environment_id, s.error_message, s.has_pending_interruptions, s.has_warnings_or_errors, s.json, s.job_id, s.last_modified_by, s.last_modified_date, s.lease_owner, s.lease_renewed_at, s.name, s.parent_server_task_id, s.priority_time, s.project_id, s.queue_time, s.server_node_id, s.server_task_type, s.space_id, s.start_time, s.state, s.state_order, s.weight
+            SELECT s.id, s.batch_id, s.business_process_state, s.completed_time, s.concurrency_tag, s.created_by, s.created_date, s.data_version, s.description, s.duration_seconds, s.environment_id, s.error_message, s.has_pending_interruptions, s.has_warnings_or_errors, s.is_trigger_task, s.json, s.job_id, s.last_modified_by, s.last_modified_date, s.lease_owner, s.lease_renewed_at, s.name, s.parent_server_task_id, s.priority_time, s.project_id, s.queue_time, s.resume_on_redelivery, s.server_node_id, s.server_task_type, s.space_id, s.start_time, s.state, s.state_order, s.weight
             FROM server_task AS s
             WHERE s.project_id = @__projectId_0 AND s.state = @__state_1
             ORDER BY s.queue_time DESC
@@ -52,7 +52,7 @@ public class ServerTaskDataProviderListTests : IntegrationTestBase<ServerTaskDat
             FROM server_task AS s
             WHERE s.project_id = @__projectId_0 AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = 101)
             ---
-            SELECT s.id, s.batch_id, s.business_process_state, s.completed_time, s.concurrency_tag, s.created_by, s.created_date, s.data_version, s.description, s.duration_seconds, s.environment_id, s.error_message, s.has_pending_interruptions, s.has_warnings_or_errors, s.json, s.job_id, s.last_modified_by, s.last_modified_date, s.lease_owner, s.lease_renewed_at, s.name, s.parent_server_task_id, s.priority_time, s.project_id, s.queue_time, s.server_node_id, s.server_task_type, s.space_id, s.start_time, s.state, s.state_order, s.weight
+            SELECT s.id, s.batch_id, s.business_process_state, s.completed_time, s.concurrency_tag, s.created_by, s.created_date, s.data_version, s.description, s.duration_seconds, s.environment_id, s.error_message, s.has_pending_interruptions, s.has_warnings_or_errors, s.is_trigger_task, s.json, s.job_id, s.last_modified_by, s.last_modified_date, s.lease_owner, s.lease_renewed_at, s.name, s.parent_server_task_id, s.priority_time, s.project_id, s.queue_time, s.resume_on_redelivery, s.server_node_id, s.server_task_type, s.space_id, s.start_time, s.state, s.state_order, s.weight
             FROM server_task AS s
             WHERE s.project_id = @__projectId_0 AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = 101)
             ORDER BY s.queue_time DESC

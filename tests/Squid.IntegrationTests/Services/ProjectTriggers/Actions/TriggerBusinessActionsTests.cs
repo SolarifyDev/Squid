@@ -21,7 +21,7 @@ using EnvironmentEntity = Squid.Core.Persistence.Entities.Deployments.Environmen
 
 namespace Squid.IntegrationTests.Services.ProjectTriggers.Actions;
 
-public class TriggerBusinessActionsTests() : TestBase("trigger-actions", "squid_test_trigger_actions")
+public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusinessActionsTests>("trigger-actions", "squid_test_trigger_actions")
 {
     [Fact]
     public async Task SameChannelConcurrentAutomaticReleases_GetDistinctVersionsAndRealSnapshots()
