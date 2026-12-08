@@ -6,7 +6,7 @@ using Squid.Message.Models.Authorization;
 
 namespace Squid.IntegrationTests.Services.Authorization;
 
-public class AuthorizationServiceIntegrationTests : TestBase
+public class AuthorizationServiceIntegrationTests : IntegrationTestBase<AuthorizationServiceIntegrationTests>
 {
     public AuthorizationServiceIntegrationTests()
         : base("AuthorizationService", "squid_it_authorization_service")

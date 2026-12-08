@@ -12,7 +12,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Variable;
 /// <summary>
 /// Pins the legacy paging SQL against real Postgres with and without a role-scope frame, including the exclusion of Runbook-owned sets.
 /// </summary>
-public class VariableSetDataProviderListTests : TestBase
+public class VariableSetDataProviderListTests : IntegrationTestBase<VariableSetDataProviderListTests>
 {
     public VariableSetDataProviderListTests() : base("VariableSetDataProviderList", "squid_it_variable_set_list")
     {

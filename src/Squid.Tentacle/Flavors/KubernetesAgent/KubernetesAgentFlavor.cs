@@ -104,6 +104,7 @@ public sealed class KubernetesAgentFlavor : ITentacleFlavor
             var recoveryService = new ScriptRecoveryService();
             recoveryService.RecoverScripts(tentacleSettings.WorkspacePath, scriptPodService, podMgr, scriptPodService.IsolationMutex);
             recoveryService.RecoverPendingScripts(podOps, kubernetesSettings, scriptPodService);
+            scriptPodService.SweepOrphanedKeySecrets();
 
             backend = scriptPodService;
             backgroundTasks.Add(new ResilientBackgroundTask(new KubernetesPodMonitorBackgroundTask(podMonitorWithPdb)));

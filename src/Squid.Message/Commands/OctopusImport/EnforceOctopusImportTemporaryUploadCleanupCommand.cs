@@ -1,4 +1,6 @@
 using Squid.Message.Response;
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
 
 namespace Squid.Message.Commands.OctopusImport;
 
@@ -6,6 +8,8 @@ namespace Squid.Message.Commands.OctopusImport;
 /// System-triggered sweep for Octopus import temporary uploads. Not exposed via
 /// a controller; runs cross-space under the internal service identity.
 /// </summary>
+[MessageSummary("Delete expired temporary Octopus import uploads.")]
+[ChangeRisk(ChangeRisk.High)]
 public class EnforceOctopusImportTemporaryUploadCleanupCommand : ICommand
 {
 }

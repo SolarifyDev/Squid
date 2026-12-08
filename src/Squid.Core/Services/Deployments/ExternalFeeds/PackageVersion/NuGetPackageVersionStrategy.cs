@@ -44,17 +44,19 @@ public class NuGetPackageVersionStrategy(ISquidHttpClientFactory httpClientFacto
     public bool CanHandle(string feedType) =>
         !string.IsNullOrWhiteSpace(feedType) && feedType.Contains("NuGet", StringComparison.OrdinalIgnoreCase);
 
-    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct)
+    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) => (await ReadVersionsAsync(feed, packageId, ct).ConfigureAwait(false)).Versions;
+
+    public async Task<FeedVersionListing> ReadVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(packageId)) return [];
-        if (string.IsNullOrWhiteSpace(feed.FeedUri)) return [];
+        if (string.IsNullOrWhiteSpace(packageId)) return FeedVersionListing.Of([]);
+        if (string.IsNullOrWhiteSpace(feed.FeedUri)) return FeedVersionListing.Failed([], "the feed has no address");
 
         var headers = BuildAuthHeaders(feed);
         var enumerationCap = PackageVersionEnumerationCap.Resolve();
 
         var v3 = await TryListVersionsV3Async(feed.FeedUri, packageId, headers, enumerationCap, ct).ConfigureAwait(false);
 
-        if (v3 != null) return v3;
+        if (v3 != null) return FeedVersionListing.Of(v3);
 
         return await ListVersionsV2Async(feed.FeedUri, packageId, headers, enumerationCap, ct).ConfigureAwait(false);
     }
@@ -159,7 +161,7 @@ public class NuGetPackageVersionStrategy(ISquidHttpClientFactory httpClientFacto
 
     // ── V2 path (with inline OData <link rel="next"> pagination) ─────────────
 
-    private async Task<List<string>> ListVersionsV2Async(string feedUri, string packageId, Dictionary<string, string> headers, int enumerationCap, CancellationToken ct)
+    private async Task<FeedVersionListing> ListVersionsV2Async(string feedUri, string packageId, Dictionary<string, string> headers, int enumerationCap, CancellationToken ct)
     {
         try
         {
@@ -174,7 +176,7 @@ public class NuGetPackageVersionStrategy(ISquidHttpClientFactory httpClientFacto
 
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
-                if (!response.IsSuccessStatusCode) break;
+                if (!response.IsSuccessStatusCode) return FeedVersionListing.Failed(versions, FeedVersionListing.HttpFailure(response));
 
                 var xml = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 var (pageVersions, nextLink) = ParseV2VersionsResponse(xml);
@@ -190,11 +192,11 @@ public class NuGetPackageVersionStrategy(ISquidHttpClientFactory httpClientFacto
                 url = nextLink;
             }
 
-            return versions;
+            return FeedVersionListing.Of(versions);
         }
-        catch
+        catch (Exception ex)
         {
-            return [];
+            return FeedVersionListing.Failed([], ex.Message);
         }
     }
 

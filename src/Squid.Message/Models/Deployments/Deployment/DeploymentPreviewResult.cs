@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Squid.Message.Models.Deployments.Deployment;
 
 public class DeploymentPreviewResult
@@ -24,9 +26,38 @@ public class DeploymentPreviewResult
 
     public List<DeploymentPreviewStepResult> Steps { get; set; } = [];
 
+    /// <summary>
+    /// The release's prompted variables, one per name, each with whether this request gives it a value and whether the deployment would fail
+    /// without one. Absent when the release prompts for none. Informational: a missing one does not change <see cref="CanDeploy"/> (the run
+    /// refuses it when it starts, as it always did); a plan of the deployment blocks on it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DeploymentPromptedVariableResult> PromptedVariables { get; set; }
+
     public string Message => CanDeploy
         ? "Deployment preview passed."
         : string.Join("; ", BlockingReasons);
+}
+
+/// <summary>A variable the deployment asks a person for when it is created (its prompt), by name.</summary>
+public class DeploymentPromptedVariableResult
+{
+    public string Name { get; set; }
+
+    public string Label { get; set; }
+
+    public string Description { get; set; }
+
+    public bool IsRequired { get; set; }
+
+    /// <summary>A sensitive variable: its value goes in <c>sensitiveFormValues</c> (in a plan, as <c>{"$secret": …}</c>), never in <c>formValues</c>.</summary>
+    public bool IsSensitive { get; set; }
+
+    /// <summary>The request gives it a non-empty value.</summary>
+    public bool IsProvided { get; set; }
+
+    /// <summary>Required, not provided and without a default: the run would fail before its first step.</summary>
+    public bool IsMissing { get; set; }
 }
 
 public class DeploymentPreviewTargetResult

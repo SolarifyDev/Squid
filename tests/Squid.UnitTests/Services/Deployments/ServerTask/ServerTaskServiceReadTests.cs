@@ -24,7 +24,7 @@ public class ServerTaskServiceReadTests
     public ServerTaskServiceReadTests()
     {
         _sut = new ServerTaskService(_dataProvider.Object, _activityLogs.Object, _logs.Object,
-            Mock.Of<IServerTaskLeaseDataProvider>(), new ServerTaskSetting(),
+            Mock.Of<IServerTaskLeaseDataProvider>(), new ServerTaskStepReader(_logs.Object), new ServerTaskSetting(),
             Mock.Of<IRunbookTaskAccessGuard>());
     }
 

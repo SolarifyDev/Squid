@@ -13,7 +13,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// sends, captured from the unmodified code on main and pinned here, so the canonical pages built beside them can never change what a
 /// legacy list sends. None of these resources is narrowed by role scope, so there is no scoped variant to pin.
 /// </summary>
-public class IdentityLegacyListSqlTests : TestBase
+public class IdentityLegacyListSqlTests : IntegrationTestBase<IdentityLegacyListSqlTests>
 {
     public IdentityLegacyListSqlTests() : base("IdentityLegacyListSql", "squid_it_identity_legacy_list_sql")
     {

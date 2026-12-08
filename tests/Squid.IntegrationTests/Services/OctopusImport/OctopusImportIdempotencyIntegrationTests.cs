@@ -24,7 +24,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// Re-importing Octopus history through the real planning pipeline and confirmation orchestrator against a real
 /// database: the persistent source map makes every re-import insert only what is missing and update only what changed.
 /// </summary>
-public partial class OctopusImportIdempotencyIntegrationTests : TestBase, IAsyncLifetime
+public partial class OctopusImportIdempotencyIntegrationTests : IntegrationTestBase<OctopusImportIdempotencyIntegrationTests>, IAsyncLifetime
 {
     private const int SpaceId = 1;
     private const string InstallationId = "6c9b6a52-1d7e-4f4b-9a54-6f0a2b9e3c11";

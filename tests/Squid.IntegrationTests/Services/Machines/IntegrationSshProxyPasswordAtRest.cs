@@ -20,7 +20,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// contributor (the read seam is not a silent no-op). A legacy plaintext endpoint reads back verbatim
 /// (read-both / non-breaking).
 /// </summary>
-public class IntegrationSshProxyPasswordAtRest : TestBase
+public class IntegrationSshProxyPasswordAtRest : IntegrationTestBase<IntegrationSshProxyPasswordAtRest>
 {
     public IntegrationSshProxyPasswordAtRest()
         : base("SshProxyPasswordAtRest", "squid_it_ssh_proxy_atrest")

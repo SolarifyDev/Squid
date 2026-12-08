@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Release;
@@ -29,7 +30,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// planning pipeline + confirmation orchestrator into a REAL isolated Postgres database, and — for the
 /// deploy test — executed through the REAL deployment executor and local process transport.
 /// </summary>
-public class OctopusImportFullFidelityIntegrationTests : TestBase
+public class OctopusImportFullFidelityIntegrationTests : IntegrationTestBase<OctopusImportFullFidelityIntegrationTests>
 {
     private const int SpaceId = 7;
     private const string ExportPassword = "sjfood-test-export";
@@ -185,6 +186,15 @@ public class OctopusImportFullFidelityIntegrationTests : TestBase
 
         try
         {
+            // The deployment is created by the internal user, whose name Octopus.Deployment.CreatedBy.Username reads. Production always has that row (the
+            // startup seeders write it); seed it here the same way instead of relying on what the migrations left before the database was cleared.
+            await Run<ILifetimeScope>(scope =>
+            {
+                new DataSeederRunner(scope).Start();
+
+                return Task.CompletedTask;
+            });
+
             await Run<ILifetimeScope>(async scope =>
             {
                 var db = scope.Resolve<SquidDbContext>();
@@ -209,7 +219,7 @@ public class OctopusImportFullFidelityIntegrationTests : TestBase
             });
 
             File.Exists(markerPath).ShouldBeTrue("the imported step-template script must run through the real local process transport");
-            File.ReadAllText(markerPath).ShouldBe("Deployable.Api|2026.11.1|internal_user|https://qyapi.example/send?key=k1&release=2026.11.1|imap-p@ss'word");
+            File.ReadAllText(markerPath).ShouldBe($"Deployable.Api|2026.11.1|{CurrentUsers.InternalUser.Name}|https://qyapi.example/send?key=k1&release=2026.11.1|imap-p@ss'word");
         }
         finally
         {

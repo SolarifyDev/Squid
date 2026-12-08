@@ -5,9 +5,11 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
 using Squid.Core.Services.Account.ApiKeys;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.AiAgents;
 using Squid.Message.Commands.Account;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
+using Squid.Message.Enums.AiAgents;
 
 namespace Squid.UnitTests.Services.Account.ApiKeys;
 
@@ -19,6 +21,7 @@ public class ApiKeyManagementServiceTests
     private readonly List<UserAccount> _users = [new() { Id = AliceId, DisplayName = "Alice" }, new() { Id = BobId, DisplayName = "Bob" }, new() { Id = CurrentUsers.InternalUser.Id, IsSystem = true }];
     private readonly List<UserAccountApiKey> _keys = [];
     private readonly Mock<IAccountService> _accountService = new();
+    private readonly Mock<ICallerOriginAccessor> _callerOrigin = new();
     private readonly ApiKeyManagementService _sut;
 
     public ApiKeyManagementServiceTests()
@@ -28,7 +31,53 @@ public class ApiKeyManagementServiceTests
         repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccount, bool>>>())).Returns((Expression<Func<UserAccount, bool>> p) => (p == null ? _users.AsQueryable() : _users.AsQueryable().Where(p)).BuildMock());
         repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>())).Returns((Expression<Func<UserAccountApiKey, bool>> p) => _keys.AsQueryable().Where(p).BuildMock());
 
-        _sut = new ApiKeyManagementService(repository.Object, _accountService.Object);
+        _callerOrigin.Setup(o => o.IsAiAgent).Returns(() => _callerOrigin.Object.Current != CallerOrigin.None);
+
+        _sut = new ApiKeyManagementService(repository.Object, _accountService.Object, _callerOrigin.Object);
+    }
+
+    [Theory]
+    [InlineData(CallerOrigin.None, null, ApiKeyKind.User)]
+    [InlineData(CallerOrigin.None, ApiKeyKind.User, ApiKeyKind.User)]
+    [InlineData(CallerOrigin.None, ApiKeyKind.AiAgent, ApiKeyKind.AiAgent)]
+    [InlineData(CallerOrigin.AiAgentKey, null, ApiKeyKind.AiAgent)]
+    [InlineData(CallerOrigin.AiAgentKey, ApiKeyKind.User, ApiKeyKind.AiAgent)]
+    [InlineData(CallerOrigin.AiAgentKey, ApiKeyKind.AiAgent, ApiKeyKind.AiAgent)]
+    [InlineData(CallerOrigin.Mcp, ApiKeyKind.User, ApiKeyKind.AiAgent)]
+    [InlineData(CallerOrigin.Assistant, null, ApiKeyKind.AiAgent)]
+    public async Task Create_KindIsTheRequestedOne_ButAnAiAgentCanOnlyMintAiAgentKeys(CallerOrigin origin, ApiKeyKind? requested, ApiKeyKind expected)
+    {
+        _callerOrigin.Setup(o => o.Current).Returns(origin);
+        SetupCreatedKey(AliceId, expected);
+
+        var created = await _sut.CreateForUserAsync(AliceId, AliceId, new CreateUserApiKeyCommand { Purpose = "ci", Kind = requested });
+
+        created.Kind.ShouldBe(expected);
+        _accountService.Verify(a => a.CreateApiKeyAsync(AliceId, It.IsAny<CreateApiKeyCommand>(), expected, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(CallerOrigin.None, ApiKeyKind.User)]
+    [InlineData(CallerOrigin.AiAgentKey, ApiKeyKind.AiAgent)]
+    [InlineData(CallerOrigin.Mcp, ApiKeyKind.AiAgent)]
+    [InlineData(CallerOrigin.Assistant, ApiKeyKind.AiAgent)]
+    public async Task CreateForCaller_TheLegacyCreate_AlsoCannotLaunderAnAiAgentIntoAnOrdinaryKey(CallerOrigin origin, ApiKeyKind expected)
+    {
+        _callerOrigin.Setup(o => o.Current).Returns(origin);
+        _accountService.Setup(a => a.CreateApiKeyAsync(AliceId, It.IsAny<CreateApiKeyCommand>(), It.IsAny<ApiKeyKind>(), It.IsAny<CancellationToken>())).ReturnsAsync(new CreateApiKeyResponseData { Id = 7, ApiKey = "raw-value", Description = "ci" });
+
+        await _sut.CreateForCallerAsync(AliceId, new CreateApiKeyCommand { Description = "ci" });
+
+        _accountService.Verify(a => a.CreateApiKeyAsync(AliceId, It.IsAny<CreateApiKeyCommand>(), expected, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private void SetupCreatedKey(int ownerId, ApiKeyKind kind)
+    {
+        _accountService.Setup(a => a.CreateApiKeyAsync(ownerId, It.IsAny<CreateApiKeyCommand>(), kind, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        {
+            _keys.Add(new UserAccountApiKey { Id = 7, UserAccountId = ownerId, ApiKey = "sha256\nabc", KeyHint = "API-ABCD", Description = "ci", Kind = kind });
+            return new CreateApiKeyResponseData { Id = 7, ApiKey = "raw-value", Description = "ci" };
+        });
     }
 
     [Theory]
@@ -69,7 +118,7 @@ public class ApiKeyManagementServiceTests
     {
         await Should.ThrowAsync<ApiKeyForSystemUserException>(() => _sut.CreateForUserAsync(CurrentUsers.InternalUser.Id, CurrentUsers.InternalUser.Id, new CreateUserApiKeyCommand { Purpose = "Tentacle install bootstrap (system-shared, rotate via admin endpoint)" }));
 
-        _accountService.Verify(a => a.CreateApiKeyAsync(It.IsAny<int>(), It.IsAny<CreateApiKeyCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        _accountService.Verify(a => a.CreateApiKeyAsync(It.IsAny<int>(), It.IsAny<CreateApiKeyCommand>(), It.IsAny<ApiKeyKind>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -86,7 +135,7 @@ public class ApiKeyManagementServiceTests
     public async Task Create_ReturnsTheStoredKeyAsListed_PlusTheRawKey()
     {
         var expiresAt = DateTimeOffset.UtcNow.AddDays(3);
-        _accountService.Setup(a => a.CreateApiKeyAsync(AliceId, It.Is<CreateApiKeyCommand>(c => c.Description == "ci" && c.ExpiresInDays == 3), It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        _accountService.Setup(a => a.CreateApiKeyAsync(AliceId, It.Is<CreateApiKeyCommand>(c => c.Description == "ci" && c.ExpiresInDays == 3), ApiKeyKind.User, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
         {
             _keys.Add(new UserAccountApiKey { Id = 7, UserAccountId = AliceId, ApiKey = "sha256\nabc", KeyHint = "API-ABCD", Description = "ci", ExpiresAt = expiresAt });
             return new CreateApiKeyResponseData { Id = 7, ApiKey = "raw-value", Description = "ci" };
@@ -108,13 +157,13 @@ public class ApiKeyManagementServiceTests
     [InlineData(CurrentUsers.InternalUser.Id, false)] // a system user: what a bootstrap-key holder authenticates as
     public async Task CreateForCaller_TheLegacySelfServiceCreate_RefusesOnlySystemUsers(int callerId, bool expectedCreated)
     {
-        _accountService.Setup(a => a.CreateApiKeyAsync(callerId, It.IsAny<CreateApiKeyCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(new CreateApiKeyResponseData { Id = 7, ApiKey = "raw-value", Description = "ci" });
+        _accountService.Setup(a => a.CreateApiKeyAsync(callerId, It.IsAny<CreateApiKeyCommand>(), ApiKeyKind.User, It.IsAny<CancellationToken>())).ReturnsAsync(new CreateApiKeyResponseData { Id = 7, ApiKey = "raw-value", Description = "ci" });
 
         var outcome = await Record.ExceptionAsync(() => _sut.CreateForCallerAsync(callerId, new CreateApiKeyCommand { Description = "ci" }));
 
         if (expectedCreated) outcome.ShouldBeNull();
         else outcome.ShouldBeOfType<ApiKeyForSystemUserException>();
-        _accountService.Verify(a => a.CreateApiKeyAsync(callerId, It.IsAny<CreateApiKeyCommand>(), It.IsAny<CancellationToken>()), expectedCreated ? Times.Once() : Times.Never());
+        _accountService.Verify(a => a.CreateApiKeyAsync(callerId, It.IsAny<CreateApiKeyCommand>(), ApiKeyKind.User, It.IsAny<CancellationToken>()), expectedCreated ? Times.Once() : Times.Never());
     }
 
     [Fact]

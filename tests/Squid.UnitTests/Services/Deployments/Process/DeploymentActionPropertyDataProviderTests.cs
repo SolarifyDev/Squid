@@ -2,6 +2,7 @@ using System.Linq;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Process.Action;
+using Squid.Core.Services.Security;
 
 namespace Squid.UnitTests.Services.Deployments.Process;
 
@@ -23,7 +24,7 @@ public class DeploymentActionPropertyDataProviderTests
             .Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(1);
 
-        var provider = new DeploymentActionPropertyDataProvider(repository.Object, unitOfWork.Object);
+        var provider = new DeploymentActionPropertyDataProvider(repository.Object, unitOfWork.Object, new Lazy<IAtRestSecretProtector>(Mock.Of<IAtRestSecretProtector>));
 
         await provider.AddDeploymentActionPropertiesAsync(
             [

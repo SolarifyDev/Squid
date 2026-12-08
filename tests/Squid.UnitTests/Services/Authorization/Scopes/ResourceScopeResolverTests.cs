@@ -29,6 +29,7 @@ public class ResourceScopeResolverTests
         Seed(new Channel { Id = 41, ProjectId = 1 });
         Seed(new DeploymentProcess { Id = 51, ProjectId = 1 });
         Seed(new DeploymentStep { Id = 61, ProcessId = 51 });
+        Seed(new DeploymentAction { Id = 66, StepId = 61 });
         Seed(new Deployment { Id = 71, ProjectId = 1, EnvironmentId = 100 }, new Deployment { Id = 72, ProjectId = 2, EnvironmentId = 200 });
         Seed(new ServerTask { Id = 81, ProjectId = 1, EnvironmentId = 100 }, new ServerTask { Id = 82, ProjectId = 0, EnvironmentId = 0 });
         Seed(new VariableSet { Id = 91, OwnerType = VariableSetOwnerType.Project, OwnerId = 1 }, new VariableSet { Id = 92, OwnerType = VariableSetOwnerType.LibraryVariableSet, OwnerId = 5 }, new VariableSet { Id = 93, OwnerType = VariableSetOwnerType.Environment, OwnerId = 200 });
@@ -38,6 +39,7 @@ public class ResourceScopeResolverTests
         Seed(new DeploymentAccount { Id = 131, SpaceId = 2 });
         Seed(new Certificate { Id = 141, SpaceId = 2 });
         Seed(new ExternalFeed { Id = 151, SpaceId = 2 });
+        Seed(new MachinePolicy { Id = 161, SpaceId = 2 }, new MachinePolicy { Id = 162, SpaceId = 1, IsDefault = true }, new MachinePolicy { Id = 163, SpaceId = 0 });
         Seed(new TargetTag { Id = 171, SpaceId = 2 });
         Seed(new Team { Id = 181, SpaceId = 2 }, new Team { Id = 182, SpaceId = 0 }, new Team { Id = 183, SpaceId = 0 }, new Team { Id = 184, SpaceId = 0 }, new Team { Id = 185, SpaceId = 0 });
         Seed(new ScopedUserRole { Id = 191, TeamId = 182, SpaceId = 2 }, new ScopedUserRole { Id = 192, TeamId = 181, SpaceId = null }, new ScopedUserRole { Id = 193, TeamId = 182, SpaceId = null }, new ScopedUserRole { Id = 194, TeamId = 183, SpaceId = 2 }, new ScopedUserRole { Id = 195, TeamId = 184, SpaceId = null });
@@ -57,6 +59,9 @@ public class ResourceScopeResolverTests
         { ResourceKind.DeploymentAccount, 131, 2, true },
         { ResourceKind.Certificate, 141, 2, true },
         { ResourceKind.ExternalFeed, 151, 2, true },
+        { ResourceKind.MachinePolicy, 161, 2, true },
+        { ResourceKind.MachinePolicy, 162, 1, true },
+        { ResourceKind.MachinePolicy, 163, null, false },
         { ResourceKind.TargetTag, 171, 2, true },
         { ResourceKind.Team, 181, 2, true },
         { ResourceKind.Team, 182, null, false },
@@ -90,6 +95,7 @@ public class ResourceScopeResolverTests
         { ResourceKind.Channel, [41], [new(1, 10)] },
         { ResourceKind.DeploymentProcess, [51], [new(1, 10)] },
         { ResourceKind.DeploymentStep, [61, 999], [new(1, 10)] },
+        { ResourceKind.DeploymentAction, [66, 999], [new(1, 10)] },
         { ResourceKind.Deployment, [71, 72], [new(1, 10, 100), new(2, 20, 200)] },
         { ResourceKind.ServerTask, [81, 82], [new(1, 10, 100)] },
         { ResourceKind.VariableSet, [91, 92, 93], [new(1, 10), new(EnvironmentId: 200)] },

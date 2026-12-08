@@ -19,7 +19,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// Real Postgres + real EF + real at-rest protector. Every test inserts its own rows: the base class truncates every table (the seeded default
 /// row included) after each test. The migration's own seed is covered in <see cref="PackageStoreMigrationIntegrationTests"/> on a fresh database.
 /// </summary>
-public class PackageStoreIntegrationTests : TestBase
+public class PackageStoreIntegrationTests : IntegrationTestBase<PackageStoreIntegrationTests>
 {
     private const string Token = "pkg-token-9a7c-PLAINTEXT-VALUE";
     private const string SecretKind = "SecretProbe";

@@ -175,9 +175,8 @@ public sealed class LinuxStubSquidServer : IDisposable
     public void Dispose()
     {
         try { _cts.Cancel(); } catch { /* best-effort */ }
-        try { _listener.Stop(); } catch { /* best-effort */ }
-        try { _acceptLoop.Wait(2_000); } catch { /* best-effort */ }
         try { _listener.Close(); } catch { /* best-effort */ }
+        try { _acceptLoop.Wait(2_000); } catch { /* best-effort */ }
         try { _cts.Dispose(); } catch { /* best-effort */ }
     }
 }

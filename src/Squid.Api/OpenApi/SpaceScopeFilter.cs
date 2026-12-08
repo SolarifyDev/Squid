@@ -1,7 +1,6 @@
 using Microsoft.OpenApi.Any;
 using Microsoft.OpenApi.Models;
 using Squid.Message.Contracts;
-using Squid.Message.Enums;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace Squid.Api.OpenApi;
@@ -15,7 +14,7 @@ public sealed class SpaceScopeFilter(OperationMessages messages) : IOperationFil
 {
     public const string Extension = "x-squid-space";
 
-    public const string HeaderName = "X-Space-Id";
+    public const string HeaderName = Squid.Core.Middlewares.SpaceScope.SpaceScopeHeaders.SpaceId;
 
     public const string HeaderDescription = "The id of the space the operation works in.";
 
@@ -23,8 +22,8 @@ public sealed class SpaceScopeFilter(OperationMessages messages) : IOperationFil
     {
         if (messages.Resolve(context.ApiDescription) is not { } message) return;
 
-        var scoped = typeof(ISpaceScoped).IsAssignableFrom(message.Type);
-        var required = scoped && message.RequiredPermissions.Any(p => p.GetScope() == PermissionScope.SpaceOnly);
+        var scoped = message.IsSpaceScoped;
+        var required = message.RequiresSpace;
 
         operation.Extensions[Extension] = Describe(scoped, required);
 

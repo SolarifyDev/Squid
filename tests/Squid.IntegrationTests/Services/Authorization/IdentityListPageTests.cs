@@ -21,7 +21,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// exactly what its legacy list holds (same filters), in id order, with the full count, and an addressed team that does not exist is not
 /// found. None of these resources is narrowed by role scope; the team list is the one narrowed by space.
 /// </summary>
-public class IdentityListPageTests : TestBase
+public class IdentityListPageTests : IntegrationTestBase<IdentityListPageTests>
 {
     public IdentityListPageTests() : base("IdentityListPage", "squid_it_identity_list_page", AccountServiceFakes.Register)
     {

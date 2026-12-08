@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Process.Step;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Models.Deployments.Process;
 
@@ -281,6 +282,9 @@ public class DeploymentStepServiceActionAssociationTests
             actionExEnvProvider.Object,
             actionChannelProvider.Object,
             actionMachineRoleProvider.Object,
+            Mock.Of<IDeploymentStepSpaceReferences>(),
+            Mock.Of<IDeploymentActionSpecCheck>(),
+            new Lazy<IAtRestSecretProtector>(Mock.Of<IAtRestSecretProtector>),
             processContextGuard.Object,
             Mock.Of<Squid.Core.Services.Common.IGenericDataProvider>());
         var mocks = new MockProviders(stepProvider, stepPropertyProvider, actionProvider, actionPropertyProvider, actionEnvProvider, actionExEnvProvider, actionChannelProvider, actionMachineRoleProvider);

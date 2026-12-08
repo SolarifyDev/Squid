@@ -31,9 +31,9 @@ public static class SshPackageTransfer
         if (lower.EndsWith(".tar.gz") || lower.EndsWith(".tgz") || lower.EndsWith(".tar"))
         {
             var flags = lower.EndsWith(".tar") ? "-xf" : "-xzf";
-            return string.Format("cd \"{0}\" && tar {1} \"{2}\"", extractDir, flags, remoteArchivePath);
+            return $"cd -- {SshShell.Quote(extractDir)} && tar {flags} {SshShell.Quote(remoteArchivePath)}";
         }
 
-        return string.Format("cd \"{0}\" && unzip -q -o \"{1}\"", extractDir, remoteArchivePath);
+        return $"cd -- {SshShell.Quote(extractDir)} && unzip -q -o {SshShell.Quote(remoteArchivePath)}";
     }
 }

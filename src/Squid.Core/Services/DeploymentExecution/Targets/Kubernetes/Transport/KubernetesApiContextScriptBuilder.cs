@@ -4,6 +4,7 @@ using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Variables;
+using Squid.Core.Services.Security;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
 using Squid.Message.Models.Deployments.Machine;
@@ -23,6 +24,11 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
     private readonly string _credentialPlugin;
     private readonly string _azureCloudName;
     private readonly bool _gcloudConnectionConfigured;
+    private readonly IAtRestSecretProtector _protector;
+
+    // DI supplies the protector so the at-rest proxy password is decrypted before it is baked into the script. Unprotect is
+    // read-both: a legacy plaintext row passes through, and without a protector (tests) every value does.
+    public KubernetesApiContextScriptBuilder(IAtRestSecretProtector protector) : this(KubernetesApiCredentialPlugin.FindBundled(), KubernetesApiCredentialPlugin.AzureCloudName(Environment.GetEnvironmentVariable), KubernetesApiCredentialPlugin.GcloudConnectionConfigured(Environment.GetEnvironmentVariable), protector) { }
 
     public KubernetesApiContextScriptBuilder() : this(KubernetesApiCredentialPlugin.FindBundled(), KubernetesApiCredentialPlugin.AzureCloudName(Environment.GetEnvironmentVariable), KubernetesApiCredentialPlugin.GcloudConnectionConfigured(Environment.GetEnvironmentVariable)) { }
 
@@ -33,8 +39,9 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
     internal KubernetesApiContextScriptBuilder(string credentialPlugin, string azureCloudName) : this(credentialPlugin, azureCloudName, gcloudConnectionConfigured: false) { }
 
     /// <param name="gcloudConnectionConfigured">The server's environment tunes gcloud's connection, so GKE targets keep gcloud.</param>
-    internal KubernetesApiContextScriptBuilder(string credentialPlugin, string azureCloudName, bool gcloudConnectionConfigured)
+    internal KubernetesApiContextScriptBuilder(string credentialPlugin, string azureCloudName, bool gcloudConnectionConfigured, IAtRestSecretProtector protector = null)
     {
+        _protector = protector;
         _credentialPlugin = credentialPlugin;
         _azureCloudName = azureCloudName;
         _gcloudConnectionConfigured = gcloudConnectionConfigured;
@@ -59,9 +66,11 @@ public class KubernetesApiContextScriptBuilder : IKubernetesApiContextScriptBuil
         return PopulateTemplate(template, context, customKubectlPath, new PluginChoice(_credentialPlugin, _azureCloudName, _gcloudConnectionConfigured));
     }
 
-    private static string PopulateTemplate(string template, ScriptContext context, string customKubectlPath, PluginChoice plugin)
+    private string PopulateTemplate(string template, ScriptContext context, string customKubectlPath, PluginChoice plugin)
     {
         var endpoint = EndpointVariableFactory.TryDeserialize<KubernetesApiEndpointDto>(context?.Endpoint?.EndpointJson);
+
+        if (_protector != null) EndpointSecretFields.Unprotect(endpoint, _protector);
 
         var providerConfig = endpoint != null
             ? KubernetesApiEndpointProviderConfigConverter.Deserialize(endpoint.ProviderType, endpoint.ProviderConfig)

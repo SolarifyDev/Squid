@@ -7,6 +7,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Runbook;
 
 [RequiresPermission(Permission.RunbookView)]
+[MessageSummary("List the runs of a Runbook.")]
 public class GetRunbookRunsRequest : IPaginatedRequest, ISpaceScoped
 {
     [ResourceScopeExempt("The handler verifies Runbook ownership in the requested project and space.")]
@@ -35,6 +36,7 @@ public interface IRunbookRunReadRequest : ISpaceScoped
 }
 
 [RequiresPermission(Permission.RunbookView)]
+[MessageSummary("Get the status of a Runbook run.")]
 public class GetRunbookRunRequest : IRequest, IRunbookRunReadRequest
 {
     [ResourceScope(ResourceKind.RunbookRun)]
@@ -46,6 +48,7 @@ public class GetRunbookRunRequest : IRequest, IRunbookRunReadRequest
 public class GetRunbookRunResponse : SquidResponse<RunbookRunStatusDto>;
 
 [RequiresPermission(Permission.RunbookView)]
+[MessageSummary("Get a page of logs for a Runbook run.")]
 public class GetRunbookRunLogsRequest : IRequest, IRunbookRunReadRequest
 {
     [ResourceScope(ResourceKind.RunbookRun)]

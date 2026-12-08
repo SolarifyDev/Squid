@@ -27,6 +27,7 @@ namespace Squid.Message.Requests.Machines;
 /// </para>
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
+[MessageSummary("Get the log of a machine's latest agent upgrade.")]
 public class GetUpgradeLogRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -7,7 +7,7 @@ using Squid.Message.Requests.Events;
 namespace Squid.IntegrationTests.Services.Events;
 
 [Collection("EventsAudit")]
-public class EventServiceTests : TestBase
+public class EventServiceTests : IntegrationTestBase<EventServiceTests>
 {
     public EventServiceTests()
         : base("Events", "squid_it_events")

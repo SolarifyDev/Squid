@@ -20,7 +20,7 @@ using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 
 namespace Squid.UnitTests.Services.Publishing;
 
-public class DeploymentPlanApplierTests
+public partial class DeploymentPlanApplierTests
 {
     private const int SpaceId = 3;
     private const int ProcessId = 50;

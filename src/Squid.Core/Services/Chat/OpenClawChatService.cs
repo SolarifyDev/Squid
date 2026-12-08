@@ -6,6 +6,7 @@ using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.Http;
 using Squid.Core.Services.Http.Clients;
 using Squid.Core.Services.Machines;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Chat;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
@@ -25,12 +26,15 @@ public class OpenClawChatService : IOpenClawChatService
     private readonly IMachineDataProvider _machineDataProvider;
     private readonly IDeploymentAccountDataProvider _accountDataProvider;
     private readonly OpenClawClient _client;
+    private readonly IAtRestSecretProtector _protector;
 
-    public OpenClawChatService(IMachineDataProvider machineDataProvider, IDeploymentAccountDataProvider accountDataProvider, ISquidHttpClientFactory httpClientFactory)
+    // Protector optional: DI supplies the real one so the at-rest inline gateway token is decrypted before it is sent.
+    public OpenClawChatService(IMachineDataProvider machineDataProvider, IDeploymentAccountDataProvider accountDataProvider, ISquidHttpClientFactory httpClientFactory, IAtRestSecretProtector protector = null)
     {
         _machineDataProvider = machineDataProvider;
         _accountDataProvider = accountDataProvider;
         _client = new OpenClawClient(httpClientFactory);
+        _protector = protector;
     }
 
     // === Non-streaming ===
@@ -151,6 +155,8 @@ public class OpenClawChatService : IOpenClawChatService
 
         if (endpoint == null || string.IsNullOrEmpty(endpoint.BaseUrl))
             throw new InvalidOperationException($"Machine {machine.Name} has invalid OpenClaw endpoint");
+
+        if (_protector != null) EndpointSecretFields.Unprotect(endpoint, _protector);
 
         var gatewayToken = await ResolveGatewayTokenAsync(endpoint, ct).ConfigureAwait(false);
 

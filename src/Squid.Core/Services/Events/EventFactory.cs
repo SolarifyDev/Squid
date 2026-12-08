@@ -31,6 +31,7 @@ public static class EventFactory
         EstablishedWith = provenance.EstablishedWith,
         ApiKeyId = provenance.ApiKeyId,
         UserAgent = provenance.UserAgent,
+        Origin = provenance.Origin,
         Occurred = DateTimeOffset.UtcNow
     };
 

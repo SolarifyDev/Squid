@@ -182,6 +182,10 @@ spec:
         - name: Kubernetes__NfsWatchdogImage
           value: "{{ .Values.watchdog.image.repository }}:{{ .Values.watchdog.image.tag | default .Chart.AppVersion }}"
         {{- end }}
+        {{- with .Values.tentacle.securityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         resources:
           {{- toYaml .Values.tentacle.resources | nindent 10 }}
         volumeMounts:
@@ -207,6 +211,10 @@ spec:
         {{- if .Values.watchdog.timeoutSeconds }}
         - name: WATCHDOG_TIMEOUT_SECONDS
           value: "{{ .Values.watchdog.timeoutSeconds }}"
+        {{- end }}
+        {{- with .Values.watchdog.securityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
         {{- end }}
         resources:
           {{- toYaml .Values.watchdog.resources | nindent 10 }}

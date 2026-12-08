@@ -6,10 +6,11 @@ using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Constants;
 using Squid.Message.Events.Deployments.Step;
 using Squid.Message.Models.Deployments.Process;
+using Squid.Message.Response;
 
 namespace Squid.IntegrationTests.Services.Deployments.Process.Step;
 
-public class DeploymentStepServiceTests : TestBase
+public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServiceTests>
 {
     public DeploymentStepServiceTests()
         : base("DeploymentStepService", "squid_it_deployment_step_service")
@@ -642,6 +643,85 @@ public class DeploymentStepServiceTests : TestBase
             steps[2].StepOrder.ShouldBe(3);
         }).ConfigureAwait(false);
     }
+
+    // ── Spec warnings (a caller that is not an AI agent: no HTTP request, as for the import and publishing) ──
+
+    [Fact]
+    public async Task CreateStep_AliasTypeAndSpecIssues_SavesTheCanonicalType_KeepsEveryProperty_AndAnswersWarnings()
+    {
+        var processId = await SeedProcessAsync();
+        var action = SpecAction(SpecialVariables.ActionTypeAliases.ManualIntervention, (SpecialVariables.Action.ManualInstructions, "Check"), ("Squid.Action.Manual.BlockDeployments", "True"));
+
+        var created = await Run<IDeploymentStepService, DeploymentStepCreatedEvent>(service => service.CreateDeploymentStepAsync(new CreateDeploymentStepCommand { ProcessId = processId, Step = SpecStep("aliased", action) }, CancellationToken.None)).ConfigureAwait(false);
+
+        created.Data.Actions.ShouldHaveSingleItem().ActionType.ShouldBe(SpecialVariables.ActionTypes.Manual);
+        var warning = created.Warnings.ShouldHaveSingleItem();
+
+        (warning.Field, warning.Key).ShouldBe(("Step.Actions[0].Properties[1].PropertyName", "Squid.Action.Manual.BlockDeployments"));
+        warning.Message.ShouldStartWith("Squid.Manual does not read 'Squid.Action.Manual.BlockDeployments'.");
+
+        var persisted = await PersistedActionAsync(created.Data.Id).ConfigureAwait(false);
+
+        persisted.Type.ShouldBe(SpecialVariables.ActionTypes.Manual);
+        persisted.Properties.ShouldBe([(SpecialVariables.Action.ManualInstructions, "Check"), ("Squid.Action.Manual.BlockDeployments", "True")], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task UpdateStep_AliasTypeAndABadValue_SavesTheCanonicalTypeAndTheValue_AndAnswersWarnings()
+    {
+        var processId = await SeedProcessAsync();
+        var step = await CreateStepAsync(processId, "to-update", actions: [SpecAction(SpecialVariables.ActionTypes.Script, (SpecialVariables.Action.ScriptBody, "echo"))]).ConfigureAwait(false);
+        var update = SpecAction(SpecialVariables.ActionTypeAliases.KubernetesKustomize, ("Squid.Action.Kubernetes.ServerSideApply.Enabled", "enabled"));
+
+        var updated = await Run<IDeploymentStepService, DeploymentStepUpdatedEvent>(service => service.UpdateDeploymentStepAsync(new UpdateDeploymentStepCommand { Id = step.Id, Step = SpecStep("to-update", update) }, CancellationToken.None)).ConfigureAwait(false);
+
+        updated.Warnings.ShouldHaveSingleItem().Field.ShouldBe("Step.Actions[0].Properties[0].PropertyValue");
+
+        var persisted = await PersistedActionAsync(step.Id).ConfigureAwait(false);
+
+        persisted.Type.ShouldBe(SpecialVariables.ActionTypes.KubernetesKustomize);
+        persisted.Properties.ShouldBe([("Squid.Action.Kubernetes.ServerSideApply.Enabled", "enabled")]);
+    }
+
+    [Fact]
+    public async Task InsertAction_AliasType_IsSavedAsTheCanonicalType()
+    {
+        var processId = await SeedProcessAsync();
+        var step = await CreateStepAsync(processId, "insert-into").ConfigureAwait(false);
+
+        await Run<IDeploymentStepService, int>(service => service.InsertActionAsync(step.Id, SpecAction(SpecialVariables.ActionTypeAliases.IIS), 1, CancellationToken.None)).ConfigureAwait(false);
+
+        (await PersistedActionAsync(step.Id).ConfigureAwait(false)).Type.ShouldBe(SpecialVariables.ActionTypes.DeployToIISWebSite);
+    }
+
+    [Fact]
+    public async Task CreateStep_MatchingItsSpec_HasNoWarnings()
+    {
+        var processId = await SeedProcessAsync();
+
+        var created = await Run<IDeploymentStepService, DeploymentStepCreatedEvent>(service => service.CreateDeploymentStepAsync(new CreateDeploymentStepCommand { ProcessId = processId, Step = SpecStep("clean", SpecAction(SpecialVariables.ActionTypes.Script, (SpecialVariables.Action.ScriptBody, "echo"))) }, CancellationToken.None)).ConfigureAwait(false);
+
+        created.Warnings.ShouldBeNull();
+    }
+
+    private async Task<(string Type, List<(string, string)> Properties)> PersistedActionAsync(int stepId)
+    {
+        var result = default((string, List<(string, string)>));
+
+        await Run<IDeploymentActionDataProvider, IDeploymentActionPropertyDataProvider>(async (actions, properties) =>
+        {
+            var action = (await actions.GetDeploymentActionsByStepIdAsync(stepId, CancellationToken.None).ConfigureAwait(false)).Single();
+            var values = await properties.GetDeploymentActionPropertiesByActionIdAsync(action.Id, CancellationToken.None).ConfigureAwait(false);
+
+            result = (action.ActionType, values.Select(v => (v.PropertyName, v.PropertyValue)).ToList());
+        }).ConfigureAwait(false);
+
+        return result;
+    }
+
+    private static CreateOrUpdateDeploymentStepModel SpecStep(string name, CreateOrUpdateDeploymentActionModel action) => new() { Name = name, StepType = "Action", Condition = "Success", StartTrigger = "", PackageRequirement = "", Actions = [action] };
+
+    private static CreateOrUpdateDeploymentActionModel SpecAction(string actionType, params (string Key, string Value)[] properties) => new() { Name = "action", ActionType = actionType, Properties = properties.Select(p => new ActionPropertyModel { PropertyName = p.Key, PropertyValue = p.Value }).ToList() };
 
     private async Task<int> SeedProcessAsync()
     {

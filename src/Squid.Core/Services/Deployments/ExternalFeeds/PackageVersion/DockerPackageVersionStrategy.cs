@@ -23,11 +23,13 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
 
     public bool CanHandle(string feedType) => DockerRegistryAuthHelper.IsContainerRegistryFeed(new ExternalFeed { FeedType = feedType });
 
-    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(packageId)) return [];
+    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) => (await ReadVersionsAsync(feed, packageId, ct).ConfigureAwait(false)).Versions;
 
-        if (!ExternalFeedProbeUri.TryNormalize(feed.FeedUri, out var baseUri)) return [];
+    public async Task<FeedVersionListing> ReadVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(packageId)) return FeedVersionListing.Of([]);
+
+        if (!ExternalFeedProbeUri.TryNormalize(feed.FeedUri, out var baseUri)) return FeedVersionListing.Failed([], $"the feed address '{feed.FeedUri}' is not a valid URL");
 
         var v2Base = ResolveRegistryV2Base(baseUri);
         var repo = IsDockerHub(baseUri) && !packageId.Contains('/') ? $"library/{packageId}" : packageId;
@@ -42,7 +44,7 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     /// servers) and retry the same URL; the bearer is then reused for every
     /// subsequent page. Stops at <see cref="PackageVersionEnumerationCap"/>.
     /// </summary>
-    private async Task<List<string>> ListRegistryTagsAsync(ExternalFeed feed, Uri v2Base, string repo, CancellationToken ct)
+    private async Task<FeedVersionListing> ListRegistryTagsAsync(ExternalFeed feed, Uri v2Base, string repo, CancellationToken ct)
     {
         var firstPageUrl = new Uri($"{v2Base.ToString().TrimEnd('/')}/{repo}/tags/list?n={MaxTagsPerPage}");
         var cap = PackageVersionEnumerationCap.Resolve();
@@ -65,26 +67,26 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
                 // than silently looping while a token expires.
                 bearerToken = await TryUpgradeToBearerAsync(feed, response, repo, ct).ConfigureAwait(false);
 
-                if (bearerToken == null) return accumulated;
+                if (bearerToken == null) return FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response));
 
                 continue;
             }
 
-            if (!response.IsSuccessStatusCode) return accumulated;
+            if (!response.IsSuccessStatusCode) return FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response));
 
             var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
             AppendTags(accumulated, ParseRegistryTags(json), cap);
 
-            if (accumulated.Count >= cap) return accumulated;
+            if (accumulated.Count >= cap) return FeedVersionListing.Of(accumulated);
 
             if (!LinkHeaderParser.TryGetNextUri(response, currentUri, out var nextUri))
-                return accumulated;
+                return FeedVersionListing.Of(accumulated);
 
             currentUri = nextUri;
         }
 
-        return accumulated;
+        return FeedVersionListing.Of(accumulated);
     }
 
     private static void AppendTags(List<string> accumulated, List<string> page, int cap)

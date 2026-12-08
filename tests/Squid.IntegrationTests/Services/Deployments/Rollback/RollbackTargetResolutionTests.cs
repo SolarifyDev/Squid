@@ -12,7 +12,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Rollback;
 /// DeploymentCompletion) and asserts the resolver picks the prior distinct
 /// release, scoped to the environment and ignoring failed deployments.
 /// </summary>
-public class RollbackTargetResolutionTests : TestBase
+public class RollbackTargetResolutionTests : IntegrationTestBase<RollbackTargetResolutionTests>
 {
     public RollbackTargetResolutionTests() : base("DeploymentRollback", "squid_it_deployment_rollback")
     {

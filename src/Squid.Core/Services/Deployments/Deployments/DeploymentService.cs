@@ -4,6 +4,7 @@ using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Planning;
 using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.Project;
@@ -13,7 +14,9 @@ using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Deployments.Validation;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Machines;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Events.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Deployment;
@@ -39,6 +42,7 @@ public partial class DeploymentService : IDeploymentService
     private readonly IDeploymentPlanner _deploymentPlanner;
     private readonly ITransportRegistry _transportRegistry;
     private readonly ISquidBackgroundJobClient _backgroundJobClient;
+    private readonly DeploymentPromptSources _prompts;
 
     public DeploymentService(
         IMapper mapper,
@@ -57,7 +61,8 @@ public partial class DeploymentService : IDeploymentService
         IActionHandlerRegistry actionHandlerRegistry,
         IDeploymentPlanner deploymentPlanner,
         ITransportRegistry transportRegistry,
-        ISquidBackgroundJobClient backgroundJobClient)
+        ISquidBackgroundJobClient backgroundJobClient,
+        DeploymentPromptSources prompts)
     {
         _mapper = mapper;
         _currentUser = currentUser;
@@ -76,18 +81,15 @@ public partial class DeploymentService : IDeploymentService
         _deploymentPlanner = deploymentPlanner;
         _transportRegistry = transportRegistry;
         _backgroundJobClient = backgroundJobClient;
+        _prompts = prompts;
     }
 
     public async Task<DeploymentCreatedEvent> CreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default)
     {
         Log.Information("Creating deployment for release {ReleaseId} to environment {EnvironmentId}", command.ReleaseId, command.EnvironmentId);
 
-        var specificMachineIds = NormalizeMachineIds(command.SpecificMachineIds);
-        var excludedMachineIds = NormalizeMachineIds(command.ExcludedMachineIds);
-        var skipActionIds = NormalizePositiveIds(command.SkipActionIds);
-        var queueTime = NormalizeUtc(command.QueueTime);
-        var queueTimeExpiry = NormalizeUtc(command.QueueTimeExpiry);
-        var deploymentRequestPayload = BuildDeploymentRequestPayload(command, queueTime, queueTimeExpiry, specificMachineIds, excludedMachineIds, skipActionIds);
+        var deploymentRequestPayload = BuildDeploymentRequestPayload(command);
+        var queueTime = deploymentRequestPayload.QueueTime;
 
         var preview = await PreviewInternalAsync(deploymentRequestPayload, DeploymentValidationStage.Create, cancellationToken).ConfigureAwait(false);
 
@@ -147,7 +149,7 @@ public partial class DeploymentService : IDeploymentService
             CreatedDate = DateTimeOffset.UtcNow,
             ProcessSnapshotId = release.ProjectDeploymentProcessSnapshotId,
             VariableSetSnapshotId = release.ProjectVariableSetSnapshotId,
-            Json = JsonSerializer.Serialize(deploymentRequestPayload)
+            Json = JsonSerializer.Serialize(AsStored(deploymentRequestPayload, command))
         };
 
         await _deploymentDataProvider.AddDeploymentAsync(deployment, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -171,6 +173,22 @@ public partial class DeploymentService : IDeploymentService
             Deployment = _mapper.Map<DeploymentDto>(deployment)
         };
     }
+
+    // What is stored: the sensitive prompted values encrypted, so the deployment's JSON (which every deployment read answers) never shows them; and,
+    // for a deployment an AI agent itself submitted, that its run refuses a missing required prompt. A deployment another operation creates in turn
+    // (a rollback, a publish) and every other caller's keep the run's old behaviour: a warning.
+    private DeploymentRequestPayload AsStored(DeploymentRequestPayload payload, CreateDeploymentCommand command)
+    {
+        payload.SensitiveFormValues = PromptedFormValues.Protected(payload.SensitiveFormValues, _prompts.SecretProtector);
+        payload.EnforcePrompts = _prompts.Origin.IsAiAgent && _prompts.CallContext.IsSubmitted(command);
+
+        return payload;
+    }
+
+    // The checks CreateDeploymentAsync makes before it writes anything, on the very payload it would store; nothing is created.
+    public Task<DeploymentPreviewResult> PreviewCreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default) => PreviewInternalAsync(BuildDeploymentRequestPayload(command), DeploymentValidationStage.Create, cancellationToken);
+
+    private static DeploymentRequestPayload BuildDeploymentRequestPayload(CreateDeploymentCommand command) => BuildDeploymentRequestPayload(command, NormalizeUtc(command.QueueTime), NormalizeUtc(command.QueueTimeExpiry), NormalizeMachineIds(command.SpecificMachineIds), NormalizeMachineIds(command.ExcludedMachineIds), NormalizePositiveIds(command.SkipActionIds));
 
     private static HashSet<int> NormalizeMachineIds(IEnumerable<string> machineIds)
     {
@@ -225,9 +243,23 @@ public partial class DeploymentService : IDeploymentService
             QueueTime = queueTime,
             QueueTimeExpiry = queueTimeExpiry,
             FormValues = command.FormValues ?? new Dictionary<string, string>(),
+            SensitiveFormValues = command.SensitiveFormValues is { Count: > 0 } sensitive ? new Dictionary<string, string>(sensitive) : null,
             SpecificMachineIds = specificMachineIds.OrderBy(id => id).ToList(),
             ExcludedMachineIds = excludedMachineIds.OrderBy(id => id).ToList(),
             SkipActionIds = skipActionIds.OrderBy(id => id).ToList()
         };
     }
+}
+
+/// <summary>What a deployment's prompted values need besides the deployment's own data: the at-rest protector for its sensitive values, who submitted
+/// it (an AI agent's own call is the one whose run refuses a missing prompt), and the channel a prompt's scope is matched against.</summary>
+public sealed class DeploymentPromptSources(IAtRestSecretProtector secretProtector, ICallerOriginAccessor origin, IAgentCallContext callContext, IChannelDataProvider channels) : IScopedDependency
+{
+    public IAtRestSecretProtector SecretProtector { get; } = secretProtector;
+
+    public ICallerOriginAccessor Origin { get; } = origin;
+
+    public IAgentCallContext CallContext { get; } = callContext;
+
+    public IChannelDataProvider Channels { get; } = channels;
 }

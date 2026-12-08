@@ -40,7 +40,7 @@ public class KubectlContextAwsCliPathGoldenTests
     {
         var text = $"exit={run.ExitCode}\n" + string.Join("\n", run.Calls) + "\n--stdout--\n" + run.Stdout + "--stderr--\n" + run.Stderr;
 
-        return Regex.Replace(text.Replace("/private" + run.WorkDirectory, "<work>").Replace(run.WorkDirectory, "<work>"), @"(kubectl-config|ca-cert|aws-token|cred-aws|cred-token|kube-cred|script)-[A-Za-z0-9]+", "$1-X");
+        return Regex.Replace(text.Replace("/private" + run.WorkDirectory, "<work>").Replace(run.WorkDirectory, "<work>"), @"(kubectl-config|ca-cert|aws-token|aws-assume|cred-aws|cred-token|kube-cred|script)-[A-Za-z0-9]+", "$1-X");
     }
 
     private static string Golden(string mode, Template template)

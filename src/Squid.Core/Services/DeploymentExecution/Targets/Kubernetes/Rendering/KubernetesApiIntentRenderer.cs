@@ -3,6 +3,7 @@ using Squid.Core.Services.DeploymentExecution.Intents;
 using Squid.Core.Services.DeploymentExecution.Kubernetes;
 using Squid.Core.Services.DeploymentExecution.Rendering;
 using Squid.Core.Services.DeploymentExecution.Rendering.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Runtime;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.Files;
 using Squid.Core.Services.DeploymentExecution.Transport;
@@ -80,7 +81,7 @@ public sealed class KubernetesApiIntentRenderer : IIntentRenderer
         if (!ScriptSyntaxHelper.IsShellSyntax(intent.Syntax))
             return intent.ScriptBody;
 
-        return WrapWithKubectlContext(intent.ScriptBody, intent.Syntax, context, KubernetesTargetNamespaceResolver.Resolve(context));
+        return WrapWithKubectlContext(RuntimeHelperPreamble.For(intent), intent.Syntax, context, KubernetesTargetNamespaceResolver.Resolve(context));
     }
 
     private ScriptExecutionRequest RenderKubernetesApply(KubernetesApplyIntent intent, IntentRenderContext context)

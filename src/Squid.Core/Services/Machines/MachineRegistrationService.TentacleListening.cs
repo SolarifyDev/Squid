@@ -24,8 +24,7 @@ public partial class MachineRegistrationService
         {
             existing.Endpoint = BuildTentacleListeningEndpointJson(command);
 
-            if (serializedRoles != null) existing.Roles = serializedRoles;
-            existing.EnvironmentIds = ReRegisteredEnvironmentIds(existing, command.Environments, resolvedEnvironmentIds);
+            ReRegisterPlacement(existing, serializedRoles, command.Environments, resolvedEnvironmentIds);
 
             await _dataProvider.UpdateMachineAsync(existing, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -38,6 +37,7 @@ public partial class MachineRegistrationService
             machine = BuildTentacleListeningMachine(command, BuildTentacleListeningEndpointJson(command), serializedRoles, resolvedEnvironmentIds);
 
             await EnsureUniqueNameAsync(machine.Name, command.SpaceId, cancellationToken).ConfigureAwait(false);
+            await EnsureReferencesNotInOtherSpaceAsync(machine, cancellationToken).ConfigureAwait(false);
             await AssignDefaultPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
             await _dataProvider.AddMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 

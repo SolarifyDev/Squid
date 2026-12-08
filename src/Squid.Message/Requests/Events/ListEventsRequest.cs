@@ -6,6 +6,7 @@ namespace Squid.Message.Requests.Events;
 
 /// <summary>One page of the request space's audit events, newest first, with the filters of the event feed, narrowed to the caller's scope.</summary>
 [RequiresPermission(Permission.ProjectView)]
+[MessageSummary("List the audit events of the current space.")]
 public class ListEventsRequest : PagedRequest, IRequest, ISpaceScoped, IEventFilter
 {
     public int? SpaceId { get; set; }

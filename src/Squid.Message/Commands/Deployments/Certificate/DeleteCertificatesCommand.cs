@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Certificate;
 
 [RequiresPermission(Permission.AccountDelete)]
+[MessageSummary("Delete certificates from the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteCertificatesCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

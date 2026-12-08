@@ -13,7 +13,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Accounts;
 /// pinned here, so a canonical list built beside it can never change what the legacy list sends; and the canonical page: one space, name
 /// then id, the space's total, credentials decrypted for the summary exactly as the legacy list loads them.
 /// </summary>
-public class DeploymentAccountDataProviderListTests : TestBase
+public class DeploymentAccountDataProviderListTests : IntegrationTestBase<DeploymentAccountDataProviderListTests>
 {
     private const string LegacySql =
         """

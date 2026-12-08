@@ -270,19 +270,19 @@ public sealed class AptUpgradeMethodTests
     }
 
     [Fact]
-    public void Render_UsesPackageInstallHelper_OnlyWhenItIsExecutable()
+    public void Render_ChoosesTheInstallPath_ByAskingSudo_NeverByTheExistenceOfAHelperFile()
     {
-        // 1.9.9+ installs ship the helper (wildcard-free sudoers rule, works on
-        // sudo-rs). Installs without it must never be sent there: an absent
-        // helper would turn every apt upgrade into a tarball fallback.
+        // The helper layout installs through the upgrade-priv package-install verb; 1.9.9+ installs through the standalone helper
+        // (wildcard-free sudoers rule, works on sudo-rs). Which one applies is what sudo GRANTS: a helper file that is on disk but not
+        // granted (a failed layout refresh, an older install) must never be called, or the working apt path is lost.
         var snippet = Method.RenderDetectAndInstall("1.4.0");
 
-        snippet.ShouldContain($"if [ -x \"{LinuxPackageInstallHelper.FilePath}\" ]; then",
-            customMessage: "the helper call must be guarded by an executable check");
-        snippet.ShouldContain($"sudo -n \"{LinuxPackageInstallHelper.FilePath}\" apt \"1.4.0\"",
-            customMessage: "the helper is called non-interactively with exactly (apt, target version)");
-        snippet.IndexOf($"[ -x \"{LinuxPackageInstallHelper.FilePath}\" ]", StringComparison.Ordinal)
-            .ShouldBeLessThan(snippet.IndexOf("sudo -n", StringComparison.Ordinal), "guard must precede the helper call");
+        snippet.ShouldContain($"sudo -n \"{LinuxUpgradePrivHelper.FilePath}\" ping", customMessage: "the upgrade-priv grant is asked of sudo itself");
+        snippet.ShouldContain($"sudo -n -l \"{LinuxPackageInstallHelper.FilePath}\"", customMessage: "the standalone helper grant is asked of sudo itself");
+        snippet.ShouldNotContain($"if [ -x \"{LinuxPackageInstallHelper.FilePath}\" ]; then", customMessage: "file existence alone must not choose the helper");
+        snippet.ShouldContain($"sudo -n \"{LinuxUpgradePrivHelper.FilePath}\" package-install apt \"1.4.0\"", customMessage: "the verb is called non-interactively with exactly (apt, target version)");
+        snippet.ShouldContain($"sudo -n \"{LinuxPackageInstallHelper.FilePath}\" apt \"1.4.0\"", customMessage: "the standalone helper is called non-interactively with exactly (apt, target version)");
+        snippet.IndexOf("PKG_INSTALL_VIA=", StringComparison.Ordinal).ShouldBeLessThan(snippet.IndexOf("package-install apt", StringComparison.Ordinal), "the grant is decided before any install call");
     }
 
     [Fact]

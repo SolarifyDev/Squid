@@ -427,7 +427,6 @@ exit 0
         public void Dispose()
         {
             _cts.Cancel();
-            try { _listener.Stop(); } catch { }
             try { _listener.Close(); } catch { }
             _cts.Dispose();
         }

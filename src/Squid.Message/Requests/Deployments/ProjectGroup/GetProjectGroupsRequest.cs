@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Deployments.ProjectGroup;
 
 [RequiresPermission(Permission.ProjectView)]
 [SpaceLevelResource("list; results are narrowed to the caller's scope by the list query")]
+[MessageSummary("List the project groups of the current space.")]
 public class GetProjectGroupsRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

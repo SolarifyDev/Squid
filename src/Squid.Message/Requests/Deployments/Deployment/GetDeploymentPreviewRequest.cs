@@ -9,6 +9,7 @@ namespace Squid.Message.Requests.Deployments.Deployment;
 /// canonical GET takes them as plain query parameters (<c>releaseId</c>, <c>environmentId</c>, repeated <c>specificMachineIds</c>, ...).
 /// </summary>
 [RequiresPermission(Permission.DeploymentView)]
+[MessageSummary("Preview what deploying a release to an environment would do.")]
 public class GetDeploymentPreviewRequest : DeploymentRequestPayload, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

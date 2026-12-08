@@ -11,7 +11,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Checkpoints;
 /// read back for a resume, defaults to V1 for a row written before versions existed, and survives a
 /// neighbouring slot's clear.
 /// </summary>
-public class InFlightScriptStoreProtocolTests : TestBase
+public class InFlightScriptStoreProtocolTests : IntegrationTestBase<InFlightScriptStoreProtocolTests>
 {
     public InFlightScriptStoreProtocolTests() : base("InFlightScriptStoreProtocol", "squid_it_inflight_protocol")
     {

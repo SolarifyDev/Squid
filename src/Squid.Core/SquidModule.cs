@@ -1,6 +1,7 @@
 using Squid.Core.Caching;
 using Squid.Core.Halibut;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
@@ -39,6 +40,7 @@ public class SquidModule : Module
         // See P1-D.6 follow-up note.
         RegisterCurrentUser(builder);
         RegisterRequestProvenance(builder);
+        RegisterPlannableOperations(builder);
 
         RegisterDataSeeders(builder);
     }
@@ -86,6 +88,14 @@ public class SquidModule : Module
     private void RegisterRequestProvenance(ContainerBuilder builder)
     {
         builder.Register<IRequestProvenanceAccessor>(c => new HttpRequestProvenanceAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
+        builder.Register<ICallerOriginAccessor>(c => new HttpCallerOriginAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
+    }
+
+    // The API registers the real catalog (its route table) before this module runs; a host without routes (jobs, test containers) falls back to
+    // what each command declares. AI-agent calls only ever come in through the API, so the fallback never decides one in production.
+    private static void RegisterPlannableOperations(ContainerBuilder builder)
+    {
+        builder.RegisterType<Squid.Core.Services.Plans.DeclaredPlannableOperations>().As<Squid.Core.Services.Plans.IPlannableOperations>().SingleInstance().PreserveExistingDefaults();
     }
 
     private void RegisterLogging(ContainerBuilder builder)
@@ -183,6 +193,16 @@ public class SquidModule : Module
         // doesn't erase the operator's view of how the most recent upgrade
         // concluded (and so the dedup gate doesn't re-persist on-disk snapshots).
         builder.RegisterType<Squid.Core.Services.Machines.Upgrade.UpgradeTraceHydrator>()
+            .As<IStartable>()
+            .SingleInstance();
+
+        // Names the environment variables a server-local script does not inherit (see ScriptEnvironmentPolicy).
+        builder.RegisterType<Squid.Core.Services.DeploymentExecution.Infrastructure.ScriptEnvironmentStartupLog>()
+            .As<IStartable>()
+            .SingleInstance();
+
+        // Decides (and logs) whether server-local scripts start as the unprivileged squid-runner account.
+        builder.RegisterType<Squid.Core.Services.DeploymentExecution.Infrastructure.ScriptRunnerIsolationStartup>()
             .As<IStartable>()
             .SingleInstance();
 

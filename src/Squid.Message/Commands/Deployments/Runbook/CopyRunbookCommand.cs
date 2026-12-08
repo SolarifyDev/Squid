@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Runbook;
 
 [RequiresPermission(Permission.RunbookEdit)]
+[MessageSummary("Copy a Runbook to a project.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class CopyRunbookCommand : ICommand, ISpaceScoped
 {
     public int SourceRunbookId { get; set; }

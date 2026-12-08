@@ -1,0 +1,11 @@
+{{- if not (include "kubernetes-agent.tentacle-cluster-wide" .) }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kubernetes-agent.fullname" . }}-tentacle
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubernetes-agent.labels" . | nindent 4 }}
+rules:
+{{ include "kubernetes-agent.tentacle-namespaced-rules" . }}
+{{- end }}

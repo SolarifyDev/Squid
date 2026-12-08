@@ -355,6 +355,9 @@ public class VariableEncryptionService : IVariableEncryptionService
                 SortOrder = variable.SortOrder,
                 LastModifiedDate = variable.LastModifiedDate,
                 LastModifiedBy = variable.LastModifiedBy,
+                PromptLabel = variable.PromptLabel,
+                PromptDescription = variable.PromptDescription,
+                PromptRequired = variable.PromptRequired,
                 Value = variable.IsSensitive 
                     ? EncryptAsync(variable.Value, variableSetId)
                     : variable.Value
@@ -385,6 +388,9 @@ public class VariableEncryptionService : IVariableEncryptionService
                 SortOrder = variable.SortOrder,
                 LastModifiedDate = variable.LastModifiedDate,
                 LastModifiedBy = variable.LastModifiedBy,
+                PromptLabel = variable.PromptLabel,
+                PromptDescription = variable.PromptDescription,
+                PromptRequired = variable.PromptRequired,
                 Value = variable.IsSensitive 
                     ? await DecryptAsync(variable.Value, variableSetId)
                     : variable.Value

@@ -28,7 +28,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// reads have gone through the real variable resolver (project + environment-scoped library variables),
 /// the real creator-variable lookup and Squid's real two-pass substitution.
 /// </summary>
-public class OctopusImportScriptCompatibilityIntegrationTests : TestBase
+public class OctopusImportScriptCompatibilityIntegrationTests : IntegrationTestBase<OctopusImportScriptCompatibilityIntegrationTests>
 {
     private const int SpaceId = 9;
     private const string ExportPassword = "fake-script-compat-export";

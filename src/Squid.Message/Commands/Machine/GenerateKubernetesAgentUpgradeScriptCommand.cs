@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Generate an upgrade script for a Kubernetes agent target.")]
+[ChangeRisk(ChangeRisk.High)]
 public class GenerateKubernetesAgentUpgradeScriptCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -5,6 +5,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedView)]
+[MessageSummary("Search the packages in a feed.")]
 public class SearchFeedPackagesRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

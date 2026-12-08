@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Teams;
 
 /// <summary>One page of a team's members, in user id order; a team that does not exist is not found.</summary>
 [RequiresPermission(Permission.TeamView)]
+[MessageSummary("List the members of a team.")]
 public class ListTeamMembersRequest : PagedRequest, IRequest
 {
     [FromRouteValue("id")]

@@ -8,7 +8,7 @@ using Squid.Message.Constants;
 
 namespace Squid.IntegrationTests.Services.Authorization;
 
-public class BuiltInRoleSeederIntegrationTests : TestBase
+public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRoleSeederIntegrationTests>
 {
     public BuiltInRoleSeederIntegrationTests()
         : base("BuiltInRoleSeeder", "squid_it_builtin_role_seeder")

@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Machines.Exceptions;
+using Squid.Core.Services.Spaces;
 using Squid.Core.Settings.SelfCert;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Models.Authorization;
@@ -33,9 +34,11 @@ public partial class MachineRegistrationService : IMachineRegistrationService
     private readonly IEnvironmentDataProvider _environmentDataProvider;
     private readonly IPollingTrustDistributor _trustDistributor;
     private readonly SelfCertSetting _selfCertSetting;
+    private readonly ISpaceReferenceValidator _spaceReferences;
     private readonly Security.IAtRestSecretProtector _protector;
     private readonly Validation.IKubernetesApiTargetValidator _targetValidator;
     private readonly IResourceScopeGuard _scopeGuard;
+    private readonly Enrollment.ITargetEnrollmentGate _enrollment;
 
     // Protector optional: DI supplies the real one so an SSH proxy password is encrypted at rest before
     // the endpoint JSON is persisted. Without one (tests), it is stored as-is (pre-feature behaviour).
@@ -45,16 +48,20 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         IEnvironmentDataProvider environmentDataProvider,
         IPollingTrustDistributor trustDistributor,
         SelfCertSetting selfCertSetting,
+        ISpaceReferenceValidator spaceReferences,
         Security.IAtRestSecretProtector protector = null,
         Validation.IKubernetesApiTargetValidator targetValidator = null,
-        IResourceScopeGuard scopeGuard = null)
+        IResourceScopeGuard scopeGuard = null,
+        Enrollment.ITargetEnrollmentGate enrollment = null)
     {
         _scopeGuard = scopeGuard;
+        _enrollment = enrollment;
         _dataProvider = dataProvider;
         _policyDataProvider = policyDataProvider;
         _environmentDataProvider = environmentDataProvider;
         _trustDistributor = trustDistributor;
         _selfCertSetting = selfCertSetting;
+        _spaceReferences = spaceReferences;
         _protector = protector;
         _targetValidator = targetValidator;
     }
@@ -82,9 +89,19 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         };
     }
 
-    // Re-registering updates the agent's existing machine, so the caller must be acting in that machine's space.
+    // Registration is called by scripts in the field: an id that matches nothing is stored as it always was, one of another space is refused.
+    private async Task EnsureReferencesNotInOtherSpaceAsync(Machine machine, CancellationToken ct)
+    {
+        foreach (var (kind, ids) in MachineReferences.Of(machine))
+            await _spaceReferences.EnsureNoneInOtherSpaceAsync(machine.SpaceId, kind, ids, [], ct).ConfigureAwait(false);
+    }
+
+    // Re-registering updates the agent's existing machine, so the caller must be acting in that machine's space. A registration presenting an
+    // enrollment ticket creates a new machine, or updates only the one its ticket enrolled.
     private void EnsureExistingMachineInCallersSpace(Machine existing)
     {
+        _enrollment?.EnsureRegistersOwnMachine(existing);
+
         if (existing == null) return;
 
         _scopeGuard?.Ensure(existing.SpaceId, []);
@@ -110,6 +127,16 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         return JsonSerializer.Serialize(environments.Select(e => e.Id).ToList());
     }
 
+    // An agent registering again updates its roles and environments as it names them, unless it presents the enrollment ticket that enrolled it:
+    // then they stay as they are (the ticket bound them once; renamed or deleted environments must not move the target).
+    private void ReRegisterPlacement(Machine existing, string serializedRoles, string environmentNames, string resolvedEnvironmentIds)
+    {
+        if (_enrollment?.KeepsPlacement == true) return;
+
+        existing.Roles = serializedRoles ?? existing.Roles;
+        existing.EnvironmentIds = ReRegisteredEnvironmentIds(existing, environmentNames, resolvedEnvironmentIds);
+    }
+
     // Agents register again on every start. When a named environment is not found (renamed, deleted, or in another space than the one the agent
     // names), keep what the machine has rather than silently leaving it in fewer environments, where deployments stop finding it.
     private static string ReRegisteredEnvironmentIds(Machine existing, string environmentNames, string resolvedEnvironmentIds)
@@ -133,11 +160,12 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         return JsonSerializer.Serialize(roles);
     }
 
+    // A machine naming no policy gets the default policy of its own space.
     private async Task AssignDefaultPolicyAsync(Machine machine, CancellationToken cancellationToken)
     {
         if (machine.MachinePolicyId != null) return;
 
-        var defaultPolicy = await _policyDataProvider.GetDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var defaultPolicy = await _policyDataProvider.GetDefaultAsync(machine.SpaceId, cancellationToken).ConfigureAwait(false);
 
         if (defaultPolicy == null) return;
 

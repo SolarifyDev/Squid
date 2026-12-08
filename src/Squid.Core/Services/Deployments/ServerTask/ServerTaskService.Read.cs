@@ -15,6 +15,22 @@ public partial class ServerTaskService
         return MapTask(task);
     }
 
+    public async Task<ServerTaskSummaryDto> GetTaskWithStepsAsync(int taskId, CancellationToken ct = default)
+    {
+        var task = await _serverTaskDataProvider.GetServerTaskByIdAsync(taskId, ct).ConfigureAwait(false);
+
+        if (task == null) return null;
+
+        await _runbookTaskAccessGuard.EnsureCanViewAsync(task, ct).ConfigureAwait(false);
+
+        var dto = MapTask(task);
+        var steps = await _stepReader.ReadAsync(taskId, await _activityLogDataProvider.GetTreeByTaskIdAsync(taskId, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+        dto.Steps = steps.Count == 0 ? null : steps;
+
+        return dto;
+    }
+
     public async Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default)
     {
         _ = verbose;

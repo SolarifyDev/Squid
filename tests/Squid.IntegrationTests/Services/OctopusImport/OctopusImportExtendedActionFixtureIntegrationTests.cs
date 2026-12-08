@@ -17,7 +17,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// https://github.com/OctopusDeploy/Library/commit/59524130b4285338a3d3f9351bf5c54cf57e6c99
 /// and the Calamari variable names used by the Helm action.
 /// </summary>
-public class OctopusImportExtendedActionFixtureIntegrationTests : TestBase
+public class OctopusImportExtendedActionFixtureIntegrationTests : IntegrationTestBase<OctopusImportExtendedActionFixtureIntegrationTests>
 {
     private const int SpaceId = 7;
 

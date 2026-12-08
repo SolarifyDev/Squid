@@ -1,7 +1,10 @@
 using Squid.Core.Services.Deployments.Environments.Exceptions;
+using Squid.Core.Services.Events;
 using Squid.Message.Commands.Deployments.Environment;
+using Squid.Message.Enums.Events;
 using Squid.Message.Events.Deployments.Environment;
 using Squid.Message.Models.Deployments.Environment;
+using Squid.Message.Models.Events;
 using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Response;
 using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
@@ -21,9 +24,12 @@ public interface IEnvironmentService : IScopedDependency
     Task<ListEnvironmentsResponse> ListEnvironmentsAsync(ListEnvironmentsRequest request, CancellationToken cancellationToken);
 
     Task<GetEnvironmentResponse> GetEnvironmentAsync(GetEnvironmentRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Marks the environment of the request space protected or unprotected; a change is recorded as an EnvironmentProtectionChanged event, a repeat of the current value changes and records nothing.</summary>
+    Task<EnvironmentDto> UpdateEnvironmentProtectionAsync(UpdateEnvironmentProtectionCommand command, CancellationToken cancellationToken);
 }
 
-public class EnvironmentService(IMapper mapper, IEnvironmentDataProvider environmentDataProvider)
+public class EnvironmentService(IMapper mapper, IEnvironmentDataProvider environmentDataProvider, IEventService eventService)
     : IEnvironmentService
 {
     public async Task<EnvironmentCreatedEvent> CreateEnvironmentAsync(CreateEnvironmentCommand command, CancellationToken cancellationToken)
@@ -102,4 +108,37 @@ public class EnvironmentService(IMapper mapper, IEnvironmentDataProvider environ
 
         return new GetEnvironmentResponse { Data = mapper.Map<EnvironmentDto>(environment) };
     }
+
+    public async Task<EnvironmentDto> UpdateEnvironmentProtectionAsync(UpdateEnvironmentProtectionCommand command, CancellationToken cancellationToken)
+    {
+        var environment = await environmentDataProvider.GetEnvironmentByIdInSpaceAsync(command.Id, command.SpaceId, cancellationToken).ConfigureAwait(false) ?? throw new EnvironmentNotFoundException(command.Id);
+
+        if (environment.IsProtected == command.IsProtected) return mapper.Map<EnvironmentDto>(environment);
+
+        await eventService.RecordAsync(BuildProtectionChangedEvent(environment, command.IsProtected), cancellationToken).ConfigureAwait(false);
+
+        environment.IsProtected = command.IsProtected;
+
+        await environmentDataProvider.UpdateEnvironmentAsync(environment, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return mapper.Map<EnvironmentDto>(environment);
+    }
+
+    // A protection change is a governance decision with its own category, so the history can single it out; the save itself is also recorded as DocumentModified by the generic document audit.
+    private static RecordEventRequest BuildProtectionChangedEvent(DeploymentEnvironment environment, bool isProtected) => new()
+    {
+        Category = EventCategory.EnvironmentProtectionChanged,
+        SpaceId = environment.SpaceId,
+        EnvironmentId = environment.Id,
+        DocumentId = environment.Id,
+        References = new DocumentEventReferences
+        {
+            DocumentType = "Environment",
+            Name = environment.Name,
+            DocumentId = environment.Id,
+            Changes = [new DocumentFieldChange { Field = nameof(DeploymentEnvironment.IsProtected), OldValue = Format(environment.IsProtected), NewValue = Format(isProtected) }]
+        }
+    };
+
+    private static string Format(bool value) => value ? "true" : "false";
 }

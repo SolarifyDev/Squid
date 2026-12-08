@@ -6,6 +6,7 @@ namespace Squid.Message.Requests.Machines;
 
 [RequiresPermission(Permission.MachineView)]
 [SpaceLevelResource("reads the latest published agent version, which belongs to no machine")]
+[MessageSummary("Get the latest published Kubernetes agent version.")]
 public class GetLatestKubernetesAgentVersionRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

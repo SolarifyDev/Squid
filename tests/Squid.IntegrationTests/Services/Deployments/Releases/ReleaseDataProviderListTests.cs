@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Releases;
 /// pinned here with and without a role-scope frame, so a canonical list built beside it can never change what the legacy list sends; and the
 /// canonical page built beside it: paging, count, newest-first ordering with an id tie-breaker, the channel and space filters and role scope.
 /// </summary>
-public class ReleaseDataProviderListTests : TestBase
+public class ReleaseDataProviderListTests : IntegrationTestBase<ReleaseDataProviderListTests>
 {
     public ReleaseDataProviderListTests() : base("ReleaseDataProviderList", "squid_it_release_list")
     {

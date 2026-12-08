@@ -6,6 +6,7 @@ using Squid.Message.Models.Deployments.Variable;
 namespace Squid.Message.Requests.Deployments.Variable;
 
 [RequiresPermission(Permission.VariableView)]
+[MessageSummary("Get a variable set.")]
 public class GetVariableSetRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

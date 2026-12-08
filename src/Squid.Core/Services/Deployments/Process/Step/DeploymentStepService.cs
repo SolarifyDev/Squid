@@ -2,6 +2,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Action;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Events.Deployments.Step;
 using Squid.Message.Models.Deployments.Process;
@@ -32,6 +33,11 @@ public interface IDeploymentStepService : IScopedDependency
     /// <summary>The same reorder as <see cref="ReorderDeploymentStepsAsync"/>, for the canonical step order of a process.</summary>
     Task<DeploymentStepsReorderedEvent> UpdateDeploymentStepOrderAsync(UpdateDeploymentStepOrderCommand command, CancellationToken cancellationToken);
 
+    Task<GetDeploymentStepResponse> GetDeploymentStepByIdAsync(int id, CancellationToken cancellationToken);
+
+    /// <summary>The step, when it belongs to <paramref name="processId"/> (any project deployment process when null).</summary>
+    Task<GetDeploymentStepResponse> GetDeploymentStepAsync(int id, int? processId, CancellationToken cancellationToken);
+
     Task<GetDeploymentStepResponse> GetDeploymentStepAsync(GetDeploymentStepRequest request, CancellationToken cancellationToken);
 
     Task<GetDeploymentStepsResponse> GetDeploymentStepsAsync(GetDeploymentStepsRequest request, CancellationToken cancellationToken);
@@ -41,6 +47,9 @@ public interface IDeploymentStepService : IScopedDependency
 
 public class DeploymentStepService : IDeploymentStepService
 {
+    // The field the warnings and refusals of a step's actions are named under: the same path the step commands' validation failures use.
+    internal const string ActionsField = "Step.Actions";
+
     private readonly IMapper _mapper;
     private readonly IDeploymentStepDataProvider _stepDataProvider;
     private readonly IDeploymentStepPropertyDataProvider _stepPropertyDataProvider;
@@ -50,6 +59,9 @@ public class DeploymentStepService : IDeploymentStepService
     private readonly IActionExcludedEnvironmentDataProvider _actionExcludedEnvironmentDataProvider;
     private readonly IActionChannelDataProvider _actionChannelDataProvider;
     private readonly IActionMachineRoleDataProvider _actionMachineRoleDataProvider;
+    private readonly IDeploymentStepSpaceReferences _spaceReferences;
+    private readonly IDeploymentActionSpecCheck _actionSpecCheck;
+    private readonly Lazy<IAtRestSecretProtector> _protector;
     private readonly IProcessContextGuard _processContextGuard;
     private readonly IGenericDataProvider _transactions;
 
@@ -63,6 +75,9 @@ public class DeploymentStepService : IDeploymentStepService
         IActionExcludedEnvironmentDataProvider actionExcludedEnvironmentDataProvider,
         IActionChannelDataProvider actionChannelDataProvider,
         IActionMachineRoleDataProvider actionMachineRoleDataProvider,
+        IDeploymentStepSpaceReferences spaceReferences,
+        IDeploymentActionSpecCheck actionSpecCheck,
+        Lazy<IAtRestSecretProtector> protector,
         IProcessContextGuard processContextGuard,
         IGenericDataProvider transactions)
     {
@@ -75,6 +90,9 @@ public class DeploymentStepService : IDeploymentStepService
         _actionExcludedEnvironmentDataProvider = actionExcludedEnvironmentDataProvider;
         _actionChannelDataProvider = actionChannelDataProvider;
         _actionMachineRoleDataProvider = actionMachineRoleDataProvider;
+        _spaceReferences = spaceReferences;
+        _actionSpecCheck = actionSpecCheck;
+        _protector = protector;
         _processContextGuard = processContextGuard;
         _transactions = transactions;
     }
@@ -91,6 +109,8 @@ public class DeploymentStepService : IDeploymentStepService
             command.SpaceId,
             cancellationToken).ConfigureAwait(false);
 
+        await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
+
         var stepOrder = await ResolveNextStepOrderAsync(command.ProcessId, cancellationToken).ConfigureAwait(false);
 
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
@@ -104,6 +124,9 @@ public class DeploymentStepService : IDeploymentStepService
         // The importer and deployment-plan applier have already authorized the parent operation.
         await _processContextGuard.ResolveProjectDeploymentAsync(command.ProcessId, command.ProjectId, runbookId: command.RunbookId,
             cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
+
         await _stepDataProvider.OpenStepOrderGapAsync(command.ProcessId, stepOrder, cancellationToken).ConfigureAwait(false);
 
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
@@ -119,6 +142,10 @@ public class DeploymentStepService : IDeploymentStepService
 
         await _processContextGuard.ResolveProjectDeploymentAsync(step.ProcessId, cancellationToken: cancellationToken).ConfigureAwait(false);
 
+        await _spaceReferences.EnsureInStepSpaceAsync(stepId, [action], cancellationToken).ConfigureAwait(false);
+
+        _actionSpecCheck.PrepareForSave([action], "Actions", agentCall: false);
+
         await _actionDataProvider.OpenActionOrderGapAsync(stepId, actionOrder, cancellationToken).ConfigureAwait(false);
 
         return await CreateActionAsync(stepId, action, actionOrder, cancellationToken).ConfigureAwait(false);
@@ -126,6 +153,8 @@ public class DeploymentStepService : IDeploymentStepService
 
     private async Task<DeploymentStepCreatedEvent> AddDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
     {
+        var warnings = _actionSpecCheck.PrepareForSave(command.Step.Actions, ActionsField, _actionSpecCheck.IsAgentCall(command));
+
         var step = _mapper.Map<DeploymentStep>(command.Step);
         
         step.ProcessId = command.ProcessId;
@@ -149,7 +178,7 @@ public class DeploymentStepService : IDeploymentStepService
 
         var stepWithRelatedData = await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false);
 
-        return new DeploymentStepCreatedEvent { Data = stepWithRelatedData };
+        return new DeploymentStepCreatedEvent { Data = stepWithRelatedData, Warnings = warnings };
     }
 
     public Task<DeploymentStepUpdatedEvent> UpdateDeploymentStepAsync(UpdateDeploymentStepCommand command, CancellationToken cancellationToken) =>
@@ -174,6 +203,14 @@ public class DeploymentStepService : IDeploymentStepService
             command.RunbookId.HasValue,
             cancellationToken).ConfigureAwait(false);
 
+        await _spaceReferences.EnsureInStepSpaceAsync(step.Id, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
+
+        var agentCall = _actionSpecCheck.IsAgentCall(command);
+
+        await EnsureAgentUpdateAcceptedAsync(agentCall, step.Id, command.Step.Actions, cancellationToken).ConfigureAwait(false);
+
+        var warnings = _actionSpecCheck.PrepareForSave(command.Step.Actions, ActionsField, agentCall);
+
         _mapper.Map(command.Step, step);
 
         await _stepDataProvider.UpdateDeploymentStepAsync(step, true, cancellationToken).ConfigureAwait(false);
@@ -193,7 +230,18 @@ public class DeploymentStepService : IDeploymentStepService
 
         var stepWithRelatedData = await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false);
 
-        return new DeploymentStepUpdatedEvent { Data = stepWithRelatedData };
+        return new DeploymentStepUpdatedEvent { Data = stepWithRelatedData, Warnings = warnings };
+    }
+
+    // An AI agent's replacement must match the specs except where the stored step already did not (UpdateDeploymentStepPreviewer runs the same check).
+    private async Task EnsureAgentUpdateAcceptedAsync(bool agentCall, int stepId, List<CreateOrUpdateDeploymentActionModel> actions, CancellationToken cancellationToken)
+    {
+        if (!agentCall) return;
+
+        var errors = await _actionSpecCheck.AgentErrorsAsync(stepId, actions, ActionsField, cancellationToken).ConfigureAwait(false);
+
+        if (errors.Count > 0)
+            throw new FluentValidation.ValidationException(errors.Select(e => new FluentValidation.Results.ValidationFailure(e.Field, e.Message)));
     }
 
     public Task<DeploymentStepDeletedEvent> DeleteDeploymentStepsAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken) =>
@@ -361,6 +409,12 @@ public class DeploymentStepService : IDeploymentStepService
             Data = new GetDeploymentStepsResponseData { Count = count, Steps = steps }
         };
     }
+
+    public Task<GetDeploymentStepResponse> GetDeploymentStepByIdAsync(int id, CancellationToken cancellationToken) =>
+        GetDeploymentStepAsync(id, null, cancellationToken);
+
+    public Task<GetDeploymentStepResponse> GetDeploymentStepAsync(int id, int? processId, CancellationToken cancellationToken) =>
+        GetDeploymentStepAsync(new GetDeploymentStepRequest { Id = id, ProcessId = processId }, cancellationToken);
 
     public async Task<GetDeploymentStepResponse> GetDeploymentStepAsync(
         GetDeploymentStepRequest request,
@@ -532,6 +586,7 @@ public class DeploymentStepService : IDeploymentStepService
 
         var properties = await _actionPropertyDataProvider.GetDeploymentActionPropertiesByActionIdAsync(action.Id, cancellationToken).ConfigureAwait(false);
         actionDto.Properties = _mapper.Map<List<DeploymentActionPropertyDto>>(properties);
+        SecretActionProperties.Mask(actionDto.Properties, _protector);
 
         var environments = await _actionEnvironmentDataProvider.GetActionEnvironmentsByActionIdAsync(action.Id, cancellationToken).ConfigureAwait(false);
         actionDto.Environments = environments.Select(e => e.EnvironmentId).ToList();

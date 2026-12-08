@@ -27,7 +27,9 @@ public sealed class ApplyYamlCliCommandHandler : ICommandHandler
 
         parsed.TryGetValue("--variables", out var variablesPath);
         parsed.TryGetValue("--sensitive", out var sensitivePath);
-        parsed.TryGetValue("--password", out var password);
+        parsed.TryGetValue("--password", out var argvPassword);
+
+        var password = RunScriptCliCommandHandler.ResolvePassword(argvPassword, Environment.GetEnvironmentVariable(RunScriptCliCommandHandler.SensitivePasswordEnvVar));
         parsed.TryGetValue("--namespace", out var @namespace);
 
         variablesPath ??= Path.Combine(Path.GetDirectoryName(yamlFile) ?? ".", "variables.json");

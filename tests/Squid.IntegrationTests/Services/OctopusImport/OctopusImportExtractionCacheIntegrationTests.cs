@@ -8,7 +8,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// lifetime scope, and the source one scope parsed (a REST history bundle can hold gigabytes) is what the next scope plans from.
 /// </summary>
 [Trait("Category", "OctopusImport")]
-public sealed class OctopusImportExtractionCacheIntegrationTests : TestBase
+public sealed class OctopusImportExtractionCacheIntegrationTests : IntegrationTestBase<OctopusImportExtractionCacheIntegrationTests>
 {
     private readonly string _path = Path.Combine(Path.GetTempPath(), $"squid-it-extraction-cache-{Guid.NewGuid():N}.json");
 

@@ -12,7 +12,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Certificates;
 /// and pinned here, so a canonical list built beside it can never change what the legacy list sends; and the canonical page: one space,
 /// name then id, the space's total, archived certificates included as on the legacy list.
 /// </summary>
-public class CertificateDataProviderListTests : TestBase
+public class CertificateDataProviderListTests : IntegrationTestBase<CertificateDataProviderListTests>
 {
     private const string LegacySql =
         """

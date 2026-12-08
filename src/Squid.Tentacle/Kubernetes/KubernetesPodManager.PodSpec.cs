@@ -6,7 +6,7 @@ namespace Squid.Tentacle.Kubernetes;
 
 public partial class KubernetesPodManager
 {
-    private V1Pod BuildPodSpec(string podName, string ticketId, string ns, Dictionary<string, string>? additionalLabels = null)
+    private V1Pod BuildPodSpec(string podName, string ticketId, string ns, Dictionary<string, string>? additionalLabels = null, string? keySecretName = null)
     {
         // P0-C.1 (refactored under Phase-3 three-mode hardening pattern): validate
         // ScriptPodImage against the digest-pin requirement. Default mode is Warn —
@@ -78,7 +78,7 @@ public partial class KubernetesPodManager
                             : new[] { "run-script", $"--script=/squid/work/{ticketId}/script.sh", $"--variables=/squid/work/{ticketId}/variables.json" },
                         WorkingDir = $"/squid/work/{ticketId}",
                         VolumeMounts = mainVolumeMounts,
-                        Env = MergeEnvVars(BuildStandardEnvVars(ticketId), BuildProxyEnvVars()),
+                        Env = MergeEnvVars(BuildStandardEnvVars(ticketId), BuildKeyEnvVars(keySecretName), BuildProxyEnvVars()),
                         SecurityContext = BuildContainerSecurityContext(),
                         Resources = new V1ResourceRequirements
                         {
@@ -464,6 +464,22 @@ public partial class KubernetesPodManager
             new() { Name = "SQUID_TICKET_ID", Value = ticketId },
             new() { Name = "SQUID_NAMESPACE", Value = _settings.TentacleNamespace },
             new() { Name = "SQUID_WORKSPACE", Value = $"/squid/work/{ticketId}" }
+        };
+    }
+
+    // The decryption password reaches the pod from its per-job Secret, never from a file on the shared workspace. Optional: a Secret that could
+    // not be written (or is already gone) must not keep the pod from starting.
+    public static List<V1EnvVar>? BuildKeyEnvVars(string? keySecretName)
+    {
+        if (string.IsNullOrEmpty(keySecretName)) return null;
+
+        return new List<V1EnvVar>
+        {
+            new()
+            {
+                Name = ScriptExecution.LocalScriptService.CalamariSensitivePasswordEnvVar,
+                ValueFrom = new V1EnvVarSource { SecretKeyRef = new V1SecretKeySelector { Name = keySecretName, Key = ScriptKeySecrets.PasswordKey, Optional = true } }
+            }
         };
     }
 

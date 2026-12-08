@@ -12,7 +12,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Process;
 /// <summary>
 /// Pins the legacy paging SQL after excluding Runbook drafts, and verifies canonical paging and role scope against Postgres.
 /// </summary>
-public class DeploymentProcessDataProviderListTests : TestBase
+public class DeploymentProcessDataProviderListTests : IntegrationTestBase<DeploymentProcessDataProviderListTests>
 {
     public DeploymentProcessDataProviderListTests() : base("DeploymentProcessDataProviderList", "squid_it_process_list")
     {

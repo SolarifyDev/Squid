@@ -206,7 +206,7 @@ public class MachineDataProvider(IUnitOfWork unitOfWork, IRepository repository)
     {
         return await repository
             .Query<Machine>()
-            .Where(m => PostgresFunctions.JsonValue(m.Endpoint, "SubscriptionId") != null)
+            .Where(m => !m.IsDisabled && PostgresFunctions.JsonValue(m.Endpoint, "SubscriptionId") != null)
             .Select(m => PostgresFunctions.JsonValue(m.Endpoint, "Thumbprint"))
             .Where(t => t != null)
             .Distinct()

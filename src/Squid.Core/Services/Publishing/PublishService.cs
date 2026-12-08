@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
@@ -9,6 +10,7 @@ using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Publishing;
 
@@ -21,9 +23,15 @@ public interface IPublishService : IScopedDependency
     /// this version and starts the deployment. Publishing the same package again reuses the project; a version published twice (or promoted to another environment) reuses its release, which keeps the process it was made with.
     /// </summary>
     Task<PublishPackageResponseData> PublishAsync(PublishPackageCommand command, CancellationToken ct);
+
+    /// <summary>
+    /// What <see cref="PublishAsync"/> would do for the same command, found by the same checks without writing anything: the recipe, the project it uses or creates and
+    /// what happens to its process, the steps, the inputs, the release and the deployment. Throws what publishing would throw for the same reasons.
+    /// </summary>
+    Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -44,6 +52,7 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
         await publishedProjects.LockPackageAsync(_ctx.Command.SpaceId.GetValueOrDefault(), _ctx.Command.PackageId, ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
         SelectRecipe();
+        await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
         await ApplyPlanAsync(ct).ConfigureAwait(false);
@@ -84,6 +93,22 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
         _ctx.Recipe = registry.Find(best.Kind);
     }
 
+    // A recipe whose steps run on none of the target kinds the publish deploys to could only fail when it runs: refused before anything is written, naming a
+    // recipe that fits the package and runs there. With no enabled target of the roles, the later checks say so as they always did.
+    private async Task EnsureRecipeRunsOnTargetsAsync(CancellationToken ct)
+    {
+        var machines = await readers.Machines.GetMachinesByFilterAsync([_ctx.Command.EnvironmentId], _ctx.TargetRoles.ToHashSet(StringComparer.OrdinalIgnoreCase), ct).ConfigureAwait(false);
+        var found = machines.Where(m => m.SpaceId == _ctx.Package.SpaceId).Select(m => TargetKinds.Of(m.Endpoint)).OfType<ActionTargetKind>().Distinct().Order().ToList();
+
+        if (found.Count == 0 || RunsOn(_ctx.Recipe, found)) return;
+
+        var alternative = registry.Select(_ctx.Facts).Candidates.Select(c => registry.Find(c.Kind)).FirstOrDefault(r => RunsOn(r, found));
+
+        throw new PublishRecipeTargetMismatchException(_ctx.Recipe.Kind, _ctx.Recipe.Declaration.TargetKinds, found, _ctx.Command.EnvironmentId, alternative?.Kind);
+    }
+
+    private static bool RunsOn(IDeployRecipe recipe, IReadOnlyCollection<ActionTargetKind> kinds) => recipe.Declaration.TargetKinds.Any(kinds.Contains);
+
     private async Task RenderPlanAsync(CancellationToken ct)
     {
         var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles };
@@ -93,7 +118,12 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
 
     private async Task ApplyPlanAsync(CancellationToken ct)
     {
-        var application = new PlanApplication
+        _ctx.Applied = await applier.ApplyAsync(BuildApplication(), ct).ConfigureAwait(false);
+    }
+
+    private PlanApplication BuildApplication()
+    {
+        return new PlanApplication
         {
             SpaceId = _ctx.Package.SpaceId,
             FeedId = _ctx.FeedId,
@@ -107,8 +137,6 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
             Plan = _ctx.Plan,
             InputValues = _ctx.InputValues
         };
-
-        _ctx.Applied = await applier.ApplyAsync(application, ct).ConfigureAwait(false);
     }
 
     private async Task EnsureReleaseAsync(CancellationToken ct)
@@ -145,7 +173,8 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
             SelectedPackages = _ctx.Applied.PackageActionNames.Select(SelectedPackage).ToList()
         };
 
-        var created = await releases.CreateReleaseAsync(command, ct).ConfigureAwait(false);
+        // Publishing works out only the steps it owns (all selected above); a step a person added is left as it always was, never refused.
+        var created = await releases.CreateReleaseAsync(command, new ReleaseDraftOptions { OnlyActions = _ctx.Applied.PackageActionNames }, ct).ConfigureAwait(false);
 
         return created.Release.Id;
     }
@@ -208,10 +237,16 @@ public sealed class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDat
         public DeploymentPlan Plan { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
         public AppliedPlan Applied { get; set; }
+        public PlanApplicationPreview Previewed { get; set; }
 
         // Release and deployment
         public int ReleaseId { get; set; }
         public int DeploymentId { get; set; }
         public int TaskId { get; set; }
+        public Persistence.Entities.Deployments.Release ExistingRelease { get; set; }
+        public DeploymentPreviewResult ReleasePreview { get; set; }
+        public string EnvironmentName { get; set; }
+        public List<Persistence.Entities.Deployments.Machine> Targets { get; set; }
+        public List<PublishPreviewStepDto> Steps { get; set; }
     }
 }

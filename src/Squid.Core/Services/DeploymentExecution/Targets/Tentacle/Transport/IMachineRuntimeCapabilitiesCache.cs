@@ -65,6 +65,12 @@ public sealed class MachineRuntimeCapabilities
     public string InstalledRoles { get; init; } = string.Empty;
 
     /// <summary>
+    /// Comma-separated thumbprints of every server certificate the agent reports trusting (server-certificate rotation).
+    /// Empty for an agent that predates the report. Compare with <see cref="TrustedServerThumbprints"/>.
+    /// </summary>
+    public string ServerTrust { get; init; } = string.Empty;
+
+    /// <summary>
     /// P0-E.3: service-interface strings reported by the agent in
     /// <c>CapabilitiesResponse.SupportedServices</c> (e.g. <c>"IScriptService/v1"</c>).
     /// Populated on every health check. Used by <see cref="SupportsScriptServiceV2"/>
@@ -77,6 +83,12 @@ public sealed class MachineRuntimeCapabilities
     /// list; <see cref="IScriptDispatcherSelector"/> dispatches over V2 only when this is
     /// true. Cold cache → returns <c>false</c>, so dispatch safely falls back to V1.
     /// </summary>
+    public IReadOnlyList<string> TrustedServerThumbprints => ServerTrust.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>True when the agent hosts the server-certificate service, i.e. it can be told which certificates to trust. An agent without it keeps the certificate it already trusts.</summary>
+    public bool SupportsServerCertificateService =>
+        SupportedServices.Any(s => string.Equals(s, ServerCertificateCapabilities.V1, StringComparison.OrdinalIgnoreCase));
+
     public bool SupportsScriptServiceV2 =>
         SupportedServices.Any(s => string.Equals(s, ScriptServiceCapabilities.V2, StringComparison.OrdinalIgnoreCase));
 
@@ -157,6 +169,7 @@ public sealed class InMemoryMachineRuntimeCapabilitiesCache : IMachineRuntimeCap
             AgentVersion = agentVersion ?? string.Empty,
             SupportedServices = supportedServices ?? Array.Empty<string>(),
             InstalledRoles = Read(metadata, "installedRoles"),
+            ServerTrust = Read(metadata, ServerCertificateCapabilities.TrustMetadataKey),
             ObservedAt = observedAt ?? DateTimeOffset.UtcNow
         };
         _cache[machineId] = caps;

@@ -50,6 +50,7 @@ namespace Squid.Message.Requests.Machines;
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("List the Tentacle download links.")]
 public class GetTentacleDownloadsRequest : IRequest
 {
     /// <summary>

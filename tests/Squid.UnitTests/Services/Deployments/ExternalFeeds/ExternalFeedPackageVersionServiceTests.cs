@@ -33,6 +33,31 @@ public class ExternalFeedPackageVersionServiceTests
         _helmStrategy.Verify(x => x.ListVersionsAsync(It.IsAny<ExternalFeed>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // A release must not choose from a list that is not whole: a missing feed, a type Squid cannot list, a failed page each say so.
+    [Fact]
+    public async Task ReadAllVersionsAsync_SortsHighestFirst_AndPassesOnWhyAListingStopped()
+    {
+        var feed = new ExternalFeed { Id = 1, FeedType = "Docker", FeedUri = "https://registry.example.com" };
+        _dataProvider.Setup(x => x.GetFeedByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(feed);
+        _dockerStrategy.Setup(x => x.ReadVersionsAsync(feed, "nginx", It.IsAny<CancellationToken>())).ReturnsAsync(FeedVersionListing.Failed(["1.2.0", "latest", "1.10.0"], "HTTP 500 Internal Server Error"));
+
+        var listing = await CreateSut().ReadAllVersionsAsync(1, "nginx", CancellationToken.None);
+
+        listing.Versions.ShouldBe(["1.10.0", "1.2.0", "latest"]);
+        listing.Failure.ShouldBe("HTTP 500 Internal Server Error");
+    }
+
+    [Theory]
+    [InlineData(99, "feed 99 does not exist")]
+    [InlineData(2, "Squid cannot list the versions of a Unknown feed")]
+    public async Task ReadAllVersionsAsync_AFeedItCannotRead_IsAFailure(int feedId, string failure)
+    {
+        _dataProvider.Setup(x => x.GetFeedByIdAsync(99, It.IsAny<CancellationToken>())).ReturnsAsync((ExternalFeed)null);
+        _dataProvider.Setup(x => x.GetFeedByIdAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(new ExternalFeed { Id = 2, FeedType = "Unknown" });
+
+        (await CreateSut().ReadAllVersionsAsync(feedId, "nginx", CancellationToken.None)).Failure.ShouldBe(failure);
+    }
+
     [Fact]
     public async Task ListVersionsAsync_ShouldReturnEmpty_WhenFeedNotFound()
     {

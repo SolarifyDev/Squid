@@ -246,7 +246,7 @@ public sealed class ScriptTombstoneStore
     /// </summary>
     public bool TryWrite(ScriptTombstone tombstone)
     {
-        if (!TicketIdWhitelist.IsMatch(tombstone.TicketId)) return false;
+        if (!TicketIdValidator.IsValid(tombstone.TicketId)) return false;
 
         try
         {
@@ -266,7 +266,7 @@ public sealed class ScriptTombstoneStore
 
     public ScriptTombstone? TryRead(string ticketId)
     {
-        if (!TicketIdWhitelist.IsMatch(ticketId)) return null;
+        if (!TicketIdValidator.IsValid(ticketId)) return null;
 
         var path = PathFor(ticketId);
 

@@ -1,3 +1,5 @@
+using Squid.Message.Enums;
+using Squid.Message.Attributes;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.Message.Models.Deployments.LifeCycle;
@@ -12,8 +14,10 @@ public class LifecyclePhaseDto
 
     public int SortOrder { get; set; }
 
+    [ReferencesResource(ResourceKind.Environment)]
     public List<int> AutomaticDeploymentTargetIds { get; set; } = new();
 
+    [ReferencesResource(ResourceKind.Environment)]
     public List<int> OptionalDeploymentTargetIds { get; set; } = new();
 
     public int MinimumEnvironmentsBeforePromotion { get; set; }

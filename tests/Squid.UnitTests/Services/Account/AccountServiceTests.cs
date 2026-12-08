@@ -296,7 +296,7 @@ public class AccountServiceTests
     }
 
     [Fact]
-    public async Task DeleteApiKey_HashedUserKey_EvictsOnlyTheHashKey()
+    public async Task DeleteApiKey_HashedUserKey_EvictsOnlyTheHashKeys()
     {
         var raw = ApiKeyMaterial.Generate();
         var hash = ApiKeyMaterial.Hash(raw);
@@ -306,7 +306,8 @@ public class AccountServiceTests
         await _sut.DeleteApiKeyAsync(apiKeyId: 6, currentUserId: 1);
 
         _cacheManager.Verify(c => c.RemoveAsync(ApiKeyCacheKeys.For(hash), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
-        _cacheManager.Verify(c => c.RemoveAsync(It.IsAny<string>(), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
+        _cacheManager.Verify(c => c.RemoveAsync(ApiKeyCacheKeys.PreviousHashFor(hash), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Once);
+        _cacheManager.Verify(c => c.RemoveAsync(It.IsAny<string>(), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
     [Fact]

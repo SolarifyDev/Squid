@@ -21,7 +21,7 @@ namespace Squid.IntegrationTests.Services.Security;
 /// (<c>VariableEncryptionServiceMasterKeyTests</c>) proves the same default at the ctor tier; this pins
 /// it end-to-end through the real <c>SquidModule</c> container.</para>
 /// </summary>
-public class IntegrationMasterKeyStrictDefault : TestBase
+public class IntegrationMasterKeyStrictDefault : IntegrationTestBase<IntegrationMasterKeyStrictDefault>
 {
     public IntegrationMasterKeyStrictDefault()
         : base("MasterKeyStrictDefault", "squid_it_masterkey_strict")

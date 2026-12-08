@@ -1,0 +1,124 @@
+using System.Text.Json.Serialization;
+
+namespace Squid.Message.Models.Publishing;
+
+/// <summary>
+/// What publishing a package version would do, found without writing anything: the package and recipe, the project it uses or creates, what happens to its
+/// deployment process and the steps that process holds, the inputs kept for the environment, the release it uses or creates, and the deployment it starts.
+/// </summary>
+public class PublishPreviewDto
+{
+    public string PackageId { get; set; }
+
+    public string Version { get; set; }
+
+    public string RecipeKind { get; set; }
+
+    public PublishPreviewProjectDto Project { get; set; }
+
+    public PublishProcessChange Process { get; set; }
+
+    public List<PublishPreviewStepDto> Steps { get; set; } = new();
+
+    /// <summary>The validated value of every input the recipe asked for, by input name, kept for the environment published to.</summary>
+    public Dictionary<string, string> Inputs { get; set; } = new();
+
+    public PublishPreviewReleaseDto Release { get; set; }
+
+    public PublishPreviewDeploymentDto Deployment { get; set; }
+
+    /// <summary>
+    /// A digest of everything the preview found (the project and its last change, the process, the release and its last change, the targets): a plan of the
+    /// publish is bound to it, so a change to any of them between the preview and the apply makes the apply refuse as drifted. Never sent to a client.
+    /// </summary>
+    [JsonIgnore]
+    public string StateStamp { get; set; }
+}
+
+public class PublishPreviewProjectDto
+{
+    /// <summary>Null when the project is created.</summary>
+    public int? Id { get; set; }
+
+    public string Name { get; set; }
+
+    public bool IsNew { get; set; }
+}
+
+/// <summary>
+/// One step of the project's process once publishing is done, in order, one per action: where it comes from, its action type (and that type's display name),
+/// roles, the package it deploys and its properties (a script shown by its size, a secret or an undeclared key only as set).
+/// </summary>
+public class PublishPreviewStepDto
+{
+    public string Name { get; set; }
+
+    public PublishStepSource Source { get; set; }
+
+    public string ActionType { get; set; }
+
+    public string ActionTypeName { get; set; }
+
+    public List<string> TargetRoles { get; set; } = new();
+
+    /// <summary>The package the step deploys; null for a step that deploys none.</summary>
+    public string PackageId { get; set; }
+
+    public Dictionary<string, string> Properties { get; set; } = new();
+}
+
+public class PublishPreviewReleaseDto
+{
+    /// <summary>Null when the release is created.</summary>
+    public int? Id { get; set; }
+
+    public string Version { get; set; }
+
+    public bool IsNew { get; set; }
+
+    /// <summary>The existing release's variable snapshot is taken again, because an input's value for the environment changes.</summary>
+    public bool RefreshesVariables { get; set; }
+
+    /// <summary>For an existing release: the steps of the process it was saved with, as its deployment would run them (a skipped one says why). Empty for a new release, which takes the process above.</summary>
+    public List<string> Steps { get; set; } = new();
+}
+
+/// <summary>The deployment publishing starts: the environment, the roles its steps run on and the enabled targets there that hold one of them.</summary>
+public class PublishPreviewDeploymentDto
+{
+    public int EnvironmentId { get; set; }
+
+    public string EnvironmentName { get; set; }
+
+    public List<string> TargetRoles { get; set; } = new();
+
+    public List<string> Targets { get; set; } = new();
+}
+
+/// <summary>What publishing does to the project's deployment process.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum PublishProcessChange
+{
+    /// <summary>The project is created, with the recipe's steps.</summary>
+    Create = 1,
+
+    /// <summary>The steps publishing owns are rebuilt because the recipe's plan changed; steps a person added are kept.</summary>
+    Rebuild = 2,
+
+    /// <summary>The process is left as it is: the plan is unchanged, or this version has a release, which deploys with the process it was made with.</summary>
+    Keep = 3
+}
+
+/// <summary>Where a step of the process after publishing comes from.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum PublishStepSource
+{
+    /// <summary>Created now from the recipe's plan.</summary>
+    Recipe = 1,
+
+    /// <summary>A step publishing created before, left as it is.</summary>
+    Publishing = 2,
+
+    /// <summary>A step a person added to the process, kept where it is.</summary>
+    Person = 3
+}

@@ -27,6 +27,19 @@ public enum EventCategory : short
     DeploymentCanceled = 18,
     DeploymentTimedOut = 19,
 
+    // ── AI agent governance ──────────────────────────────────────────────────
+    // 20-23 are kept for the approval events of planned AI agent changes.
+    EnvironmentProtectionChanged = 24,
+    AgentPlanApplied = 25,
+    SpaceAgentPolicyChanged = 26,
+    TargetEnrollmentTicketIssued = 27,
+    TargetEnrolled = 28,
+    TargetReEnrolled = 29,
+    TargetEnrollmentTicketRevoked = 30,
+    // A value an AI agent's call produced (a new API key) was kept for its person to view once, and when they viewed it.
+    SecretKeptForPerson = 31,
+    SecretRevealedToPerson = 32,
+
     // ── Imported history ─────────────────────────────────────────────────────
     // An Octopus event with no matching Squid category; its original Octopus
     // category and message are kept in references_json.Octopus.

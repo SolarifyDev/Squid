@@ -20,5 +20,10 @@ public interface IDeploymentLogWriter : ISingletonDependency
 
     Task AddLogsAsync(int taskId, IReadOnlyCollection<ServerTaskLogWriteEntry> entries, CancellationToken ct = default);
 
+    Task FlushAsync(CancellationToken ct = default);
+
+    /// <summary>The highest log sequence number the task has, after flushing pending entries; 0 when it has none.</summary>
+    Task<long> GetLastLogSequenceAsync(int taskId, CancellationToken ct = default);
+
     Task<List<ActivityLog>> GetTreeByTaskIdAsync(int serverTaskId, CancellationToken ct = default);
 }

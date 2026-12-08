@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Runbook;
 
 [RequiresPermission(Permission.RunbookView)]
+[MessageSummary("Get a Runbook in a project.")]
 public class GetRunbookRequest : IRequest, ISpaceScoped
 {
     [ResourceScopeExempt("The Runbook must belong to the scoped project and space; the handler verifies ownership.")]

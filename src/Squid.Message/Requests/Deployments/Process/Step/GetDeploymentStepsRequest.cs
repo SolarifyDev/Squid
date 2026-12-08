@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Process.Step;
 
 [RequiresPermission(Permission.ProcessView, InRunbookContext = Permission.RunbookView)]
+[MessageSummary("List the steps of a deployment process.")]
 public class GetDeploymentStepsRequest : IPaginatedRequest, IRunbookProcessScoped
 {
     public int? SpaceId { get; set; }

@@ -22,7 +22,7 @@ namespace Squid.IntegrationTests.Services.Account;
 /// and never carries a secret — neither in the event row nor in the snapshot side table.
 /// </summary>
 [Collection("EventsAudit")]
-public class IntegrationAccountEditKeepsSecrets : TestBase
+public class IntegrationAccountEditKeepsSecrets : IntegrationTestBase<IntegrationAccountEditKeepsSecrets>
 {
     private const int SpaceId = 870;
     private const string StoredSecret = "stored-password-7f3a-SECRET";

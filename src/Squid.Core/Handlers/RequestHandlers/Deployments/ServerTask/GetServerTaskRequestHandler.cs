@@ -16,7 +16,7 @@ public class GetServerTaskRequestHandler : IRequestHandler<GetServerTaskRequest,
     {
         return new GetServerTaskResponse
         {
-            Data = await _serverTaskService.GetTaskAsync(context.Message.TaskId, cancellationToken).ConfigureAwait(false)
+            Data = await _serverTaskService.GetTaskWithStepsAsync(context.Message.TaskId, cancellationToken).ConfigureAwait(false)
         };
     }
 }

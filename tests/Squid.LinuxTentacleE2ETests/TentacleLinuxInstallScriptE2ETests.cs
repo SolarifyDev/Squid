@@ -281,6 +281,10 @@ public sealed class TentacleLinuxInstallScriptE2ETests
                           $"If 2: `Unknown option:` from arg parsing. " +
                           $"output tail (last 2k chars):\n{(output.Length > 2000 ? "..." + output.Substring(output.Length - 2000) : output)}");
 
+        // The mirror serves the real sha256 of the staged tarball, so the installer's checksum verification ran and matched.
+        output.ShouldContain("SHA256 verified",
+            customMessage: $"the happy path installs a tarball whose published .sha256 matches; the installer must say so. output tail:\n{(output.Length > 2000 ? "..." + output.Substring(output.Length - 2000) : output)}");
+
         // Operator-visible "Installation Complete" banner — pins the
         // .sh's success message contract.
         output.ShouldContain("Installation Complete",
@@ -329,6 +333,56 @@ public sealed class TentacleLinuxInstallScriptE2ETests
 
         Directory.Exists("/var/lib/squid-tentacle").ShouldBeTrue(
             customMessage: "/var/lib/squid-tentacle MUST exist after install (STATE_DIR — upgrade flow's last-upgrade.json + lock + events go here).");
+
+        ctx.MarkClean();
+    }
+
+    // ========================================================================
+    // Tarball checksum policy (same as the in-UI tarball upgrade / root helper):
+    // a published valid .sha256 MUST match; a missing one warns and proceeds.
+    // Tier: 🟢 H — real install-tentacle.sh, real bash/curl/sha256sum/tar, real mirror.
+    // ========================================================================
+
+    [Fact]
+    public void A1h_PublishedChecksumMismatch_ExitsSevenAndInstallsNothing()
+    {
+        if (!LinuxInstallScriptContext.IsAvailable) return;
+
+        using var ctx = new LinuxInstallScriptContext();
+
+        const string version = "1.6.0-badsum";
+        ctx.Mirror.StagePreBuiltArchive(ctx.BuildInstallTarGz(version));
+        ctx.Mirror.StageSha256Override(new string('a', 64) + "  squid-tentacle.tar.gz");
+
+        var (exitCode, output) = ctx.RunInstallScript(version);
+
+        exitCode.ShouldBe(7, customMessage: $"a published checksum that does not match MUST abort with exit 7. output tail:\n{(output.Length > 2000 ? "..." + output.Substring(output.Length - 2000) : output)}");
+        output.ShouldContain("SHA256 mismatch");
+        output.ShouldNotContain("Installation Complete");
+
+        Directory.Exists(ctx.InstallDir).ShouldBeFalse(
+            customMessage: $"{ctx.InstallDir} MUST NOT exist: a tarball that fails verification must never be extracted or installed.");
+
+        ctx.MarkClean();
+    }
+
+    [Fact]
+    public void A1h_NoPublishedChecksum_WarnsAndStillInstalls()
+    {
+        if (!LinuxInstallScriptContext.IsAvailable) return;
+
+        using var ctx = new LinuxInstallScriptContext();
+
+        const string version = "1.6.0-nosum";
+        ctx.Mirror.StagePreBuiltArchive(ctx.BuildInstallTarGz(version));
+        ctx.Mirror.SuppressSha256Companion();
+
+        var (exitCode, output) = ctx.RunInstallScript(version);
+
+        exitCode.ShouldBe(0, customMessage: $"a release that publishes no checksum must keep installing exactly as before. output tail:\n{(output.Length > 2000 ? "..." + output.Substring(output.Length - 2000) : output)}");
+        output.ShouldContain("accepting the download unverified");
+        output.ShouldContain("Installation Complete");
+        File.Exists(Path.Combine(ctx.InstallDir, "current", "Squid.Tentacle")).ShouldBeTrue();
 
         ctx.MarkClean();
     }
@@ -620,9 +674,32 @@ public sealed class TentacleLinuxInstallScriptE2ETests
         // Fixture default is CREATE_USER=no (smaller pollution surface
         // for most install tests); this test exercises the real
         // production path that depends on the system user existing.
+        // The helper-only sudoers layout is written only for a server that advertises the capability: stand one up
+        // (the real production capability name; an older server would get the legacy layout, see
+        // InstallTentaclePrivilegeLayoutSelectionTests).
+        using var capableServer = new System.Net.HttpListener();
+        var serverPort = new Random().Next(20000, 40000);
+        capableServer.Prefixes.Add($"http://127.0.0.1:{serverPort}/");
+        capableServer.Start();
+        _ = Task.Run(async () =>
+        {
+            while (capableServer.IsListening)
+            {
+                try
+                {
+                    var c = await capableServer.GetContextAsync();
+                    var body = System.Text.Encoding.UTF8.GetBytes("{\"required\":false,\"capabilities\":[\"privilege-helper-upgrade\"]}");
+                    await c.Response.OutputStream.WriteAsync(body);
+                    c.Response.Close();
+                }
+                catch { return; }
+            }
+        });
+
         var (exitCode, output) = ctx.RunInstallScript(version, extraEnv: new Dictionary<string, string>
         {
-            ["CREATE_USER"] = "yes"
+            ["CREATE_USER"] = "yes",
+            ["SQUID_SERVER_URL"] = $"http://127.0.0.1:{serverPort}"
         });
 
         exitCode.ShouldBe(0,
@@ -764,29 +841,39 @@ public sealed class TentacleLinuxInstallScriptE2ETests
                           $"If absent: heredoc didn't expand SERVICE_USER, OR template regressed. " +
                           $"Content (first 500 chars):\n{sudoersContent.Substring(0, Math.Min(500, sudoersContent.Length))}");
 
-        sudoersContent.ShouldContain("/usr/bin/systemd-run --scope",
-            customMessage: "sudoers file MUST contain the scope-detach rule (the SINGLE hard privilege the upgrade flow needs). " +
-                          "If absent: upgrade-linux-tentacle.sh's `sudo systemd-run --scope` will prompt for password.");
+        // The grant must NOT contain generic escalations: every deployment script runs as this user, so
+        // `sudo systemd-run ... *`, wildcard apt/dpkg/dnf/mv/chown rules are a root shell for any script.
+        var ruleLines = sudoersContent.Split('\n').Where(l => !l.TrimStart().StartsWith('#') && l.Contains("NOPASSWD:")).ToList();
 
-        // ── Package-install helper (1.9.9) ─────────────────────────────────
-        // The runner's default sudo is sudo-rs (ubuntu-latest = 26.04), which
-        // rejects argument wildcards: before 1.9.9 visudo rejected the WHOLE
-        // file here and this test was red. The helper + CORE block must now
-        // install, and sudo itself must grant both privileges the server uses.
-        const string helperPath = "/usr/libexec/squid-tentacle/package-install";
+        ruleLines.Any(l => l.Contains("systemd-run")).ShouldBeFalse("sudoers must not grant systemd-run (runs any command as root)");
+        ruleLines.Any(l => l.Contains('*')).ShouldBeFalse("sudoers must contain no wildcard rule (a glob also matches an extra argument such as a local .deb)");
 
-        sudoersContent.ShouldContain($"squid-tentacle ALL=(root) NOPASSWD: {helperPath}\n",
-            customMessage: "sudoers MUST grant the package-install helper as a bare path (no arguments, no '*').");
+        // ── Helper layout: package installation only through upgrade-priv ───────────────
+        // The runner's default sudo is sudo-rs (ubuntu-latest = 26.04), which rejects argument wildcards, so the
+        // grant is a bare path. In the helper layout the ONLY package-installation path is the upgrade-priv helper's
+        // package-install verb: a standalone package-install helper is neither installed nor granted, because an
+        // older Squid server that only knows it would install the new package and then fail to restart the host.
+        const string standaloneHelperPath = "/usr/libexec/squid-tentacle/package-install";
 
-        LinuxInstallScriptContext.SudoFileOwnership(helperPath).ShouldBe("root:root:755",
-            customMessage: "the helper MUST be root-owned 0755 — a helper the service user can rewrite is a root shell.");
+        sudoersContent.ShouldNotContain(standaloneHelperPath,
+            customMessage: "the helper layout must NOT grant the standalone package-install helper (see the comment above).");
+        LinuxInstallScriptContext.SudoFileExists(standaloneHelperPath).ShouldBeFalse(
+            customMessage: "the helper layout must not install the standalone package-install helper.");
         LinuxInstallScriptContext.SudoFileOwnership("/usr/libexec/squid-tentacle").ShouldBe("root:root:755",
-            customMessage: "the helper's directory MUST be root-owned so the service user cannot swap the helper out.");
+            customMessage: "the helpers' directory MUST be root-owned so the service user cannot swap a helper out.");
 
-        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", helperPath, "apt", "1.6.0").ShouldBe(0,
-            customMessage: "host sudo MUST let the service user run the helper — check `sudo -u squid-tentacle sudo -n -l " + helperPath + " apt 1.6.0` manually.");
-        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", "/usr/bin/systemd-run", "--scope", "--collect", "--quiet", "/bin/true").ShouldBe(0,
-            customMessage: "host sudo MUST let the service user enter the upgrade scope — check `sudo -u squid-tentacle sudo -n -l /usr/bin/systemd-run --scope --collect --quiet /bin/true` manually.");
+        const string privHelperPath = "/usr/libexec/squid-tentacle/upgrade-priv";
+
+        sudoersContent.ShouldContain($"squid-tentacle ALL=(root) NOPASSWD: {privHelperPath}\n",
+            customMessage: "sudoers MUST grant the upgrade-priv helper as a bare path (no arguments, no '*').");
+        LinuxInstallScriptContext.SudoFileOwnership(privHelperPath).ShouldBe("root:root:755",
+            customMessage: "the upgrade-priv helper MUST be root-owned 0755.");
+        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", privHelperPath, "ping").ShouldBe(0,
+            customMessage: "host sudo MUST let the service user run the upgrade-priv helper — check `sudo -u squid-tentacle sudo -n -l " + privHelperPath + " ping` manually.");
+        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", privHelperPath, "package-install", "apt", "1.6.0").ShouldBe(0,
+            customMessage: "host sudo MUST let the service user run the package-install verb — check `sudo -u squid-tentacle sudo -n -l " + privHelperPath + " package-install apt 1.6.0` manually.");
+        LinuxInstallScriptContext.SudoListAsUser("squid-tentacle", "/usr/bin/systemd-run", "--scope", "--collect", "--quiet", "/bin/true").ShouldNotBe(0,
+            customMessage: "host sudo MUST NOT let the service user run systemd-run: that is a root shell for every deployment script.");
 
         output.ShouldNotContain("Warning: sudo does not grant",
             customMessage: "the installer's post-install sudo self-check flagged a rule that parses but never matches on this host.");

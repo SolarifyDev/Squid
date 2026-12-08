@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Squid.Core.Services.Messaging;
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
@@ -14,6 +15,16 @@ public sealed record OperationMessage(Type Type, bool Derived)
     public const string HandlerSource = "handler";
 
     public string Source => Derived ? HandlerSource : BoundSource;
+
+    public string Summary => MessageMetadata.SummaryOf(Type);
+
+    public ChangeRisk? Risk => MessageMetadata.RiskOf(Type);
+
+    /// <summary>Whether the message works inside a space (<see cref="ISpaceScoped"/>).</summary>
+    public bool IsSpaceScoped => typeof(ISpaceScoped).IsAssignableFrom(Type);
+
+    /// <summary>Whether it only works inside a space: it is space-scoped and a permission it needs applies only inside a space.</summary>
+    public bool RequiresSpace => IsSpaceScoped && RequiredPermissions.Any(p => p.GetScope() == PermissionScope.SpaceOnly);
 
     public IReadOnlyList<Permission> RequiredPermissions => Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Select(a => a.Permission).Distinct().ToList();
 

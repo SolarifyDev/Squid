@@ -7,6 +7,9 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Authorization;
 
 [RequiresPermission(Permission.TeamEdit)]
+[MessageSummary("Change the projects and environments a team's role assignment covers.")]
+[ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
 public class UpdateRoleScopeCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Team)]

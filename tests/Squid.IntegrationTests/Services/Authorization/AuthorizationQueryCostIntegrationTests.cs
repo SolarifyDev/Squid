@@ -26,7 +26,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// list visibility (tagged resource-scope-visibility). Before scopes were enforced, a message with one [RequiresPermission] cost exactly
 /// 3 authorization commands (the caller's teams, their roles, the role's permissions) and nothing else; that is the baseline asserted.
 /// </summary>
-public class AuthorizationQueryCostIntegrationTests : TestBase
+public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<AuthorizationQueryCostIntegrationTests>
 {
     public enum Caller { SystemAdministrator, Unrestricted, WithoutPermission, ProjectScoped, EnvironmentScoped, SpaceUnrestricted }
 

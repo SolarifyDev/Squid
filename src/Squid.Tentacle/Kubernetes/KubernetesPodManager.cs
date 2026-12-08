@@ -37,10 +37,19 @@ public partial class KubernetesPodManager
 
     internal static string GetScriptPodName(string ticketId) => $"squid-script-{ticketId[..12]}";
 
-    public string CreatePod(string ticketId, string? targetNamespace = null, Dictionary<string, string>? additionalLabels = null)
-        => CreatePod(ticketId, targetNamespace, additionalLabels, ledger: null);
+    public string CreatePod(string ticketId, string? targetNamespace = null, Dictionary<string, string>? additionalLabels = null, string? keySecretName = null)
+        => CreatePod(ticketId, targetNamespace, additionalLabels, ledger: null, keySecretName: keySecretName, onPodAvailable: null);
 
     internal string CreatePod(string ticketId, string? targetNamespace, Dictionary<string, string>? additionalLabels, ScriptTombstoneStore? ledger)
+        => CreatePod(ticketId, targetNamespace, additionalLabels, ledger, keySecretName: null, onPodAvailable: null);
+
+    internal string CreatePod(
+        string ticketId,
+        string? targetNamespace,
+        Dictionary<string, string>? additionalLabels,
+        ScriptTombstoneStore? ledger,
+        string? keySecretName,
+        Action<V1Pod>? onPodAvailable)
     {
         var semaphore = _createLocks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
 
@@ -57,14 +66,16 @@ public partial class KubernetesPodManager
             if (existingPod != null)
             {
                 if (ledger != null)
-                {
                     ledger.RecordLaunchIntent(ticketId);
-                    if (ReadPodForStop(existingPod, ns) is { } existing) ObservePod(ticketId, existing, ledger);
-                }
+
+                var existing = ledger != null || onPodAvailable != null ? ReadPodForStop(existingPod, ns) : null;
+                if (existing != null && ledger != null) ObservePod(ticketId, existing, ledger);
+                if (existing != null) onPodAvailable?.Invoke(existing);
+
                 return existingPod;
             }
 
-            var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels);
+            var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels, keySecretName);
             string? activationName = null;
             if (ledger != null)
             {
@@ -84,7 +95,12 @@ public partial class KubernetesPodManager
                     ledger.RecordPodActivationIntent(ticketId);
                     throw new IOException("The Kubernetes API did not confirm the required script Pod activation volume.");
                 }
+            }
 
+            if (created != null) onPodAvailable?.Invoke(created);
+
+            if (ledger != null)
+            {
                 // Publish activation intent first. Cancellation publishes its
                 // veto before reading the intent. At least one party sees the
                 // other's marker, including across restarts on the same PVC.
@@ -113,6 +129,20 @@ public partial class KubernetesPodManager
         });
         pod.Spec.Containers.Single(container => container.Name == "script").VolumeMounts.Add(
             new V1VolumeMount { Name = ActivationVolume, MountPath = "/var/run/squid-script-activation", ReadOnlyProperty = true });
+    }
+
+    /// <summary>The pod's UID, which an owner reference needs; null when the pod cannot be read.</summary>
+    public string? TryGetPodUid(string podName, string? targetNamespace = null)
+    {
+        try
+        {
+            return _ops.ReadPodStatus(podName, ResolveNamespace(targetNamespace))?.Metadata?.Uid;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to read the UID of pod {PodName}", podName);
+            return null;
+        }
     }
 
     public string? FindPodByTicket(string ticketId, string? targetNamespace = null)

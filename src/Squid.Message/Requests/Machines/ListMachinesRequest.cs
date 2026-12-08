@@ -8,6 +8,7 @@ namespace Squid.Message.Requests.Machines;
 /// <summary>One page of the request space's machines, narrowed to the caller's scope.</summary>
 [RequiresPermission(Permission.MachineView)]
 [SpaceLevelResource("list; results are narrowed to the caller's scope by the list query")]
+[MessageSummary("List the machines of the current space.")]
 public class ListMachinesRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

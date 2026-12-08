@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Runbook;
 
 [RequiresPermission(Permission.RunbookEdit)]
+[MessageSummary("Delete a Runbook from a project.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteRunbookCommand : ICommand, ISpaceScoped
 {
     [ResourceScopeExempt("The Runbook must belong to the scoped project and space; the handler verifies ownership.")]

@@ -13,7 +13,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Channels;
 /// The channel list queries against real Postgres: the legacy paging query's SQL, captured from the unmodified data provider on main
 /// and pinned here with and without a role-scope frame, so a canonical list built beside it can never change what the legacy list sends.
 /// </summary>
-public class ChannelDataProviderListTests : TestBase
+public class ChannelDataProviderListTests : IntegrationTestBase<ChannelDataProviderListTests>
 {
     public ChannelDataProviderListTests() : base("ChannelDataProviderList", "squid_it_channel_list")
     {

@@ -1,0 +1,19 @@
+using Squid.Message.Enums.Deployments;
+
+namespace Squid.Message.Models.Publishing;
+
+/// <summary>
+/// What a recipe produces and needs, as data: the catalog action types of the steps it renders, the kinds of target those steps run on, and the inputs the person
+/// publishing gives. Guard tests render every recipe and hold its plans to this, so what is declared is what is produced.
+/// </summary>
+public class RecipeDeclaration
+{
+    /// <summary>The action types of every step the recipe renders, each one the step catalog lists.</summary>
+    public IReadOnlyList<string> ActionTypes { get; init; } = [];
+
+    /// <summary>The kinds of target the rendered steps work on: a subset of what every produced action type accepts, narrower when the steps need more (a Docker host).</summary>
+    public IReadOnlyList<ActionTargetKind> TargetKinds { get; init; } = [];
+
+    /// <summary>The inputs every plan the recipe renders asks for.</summary>
+    public IReadOnlyList<PlanInput> Inputs { get; init; } = [];
+}

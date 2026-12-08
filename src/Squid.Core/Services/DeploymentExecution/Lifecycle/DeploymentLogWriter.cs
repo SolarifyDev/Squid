@@ -100,6 +100,17 @@ public sealed class DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptio
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 
+    public Task FlushAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    public async Task<long> GetLastLogSequenceAsync(int taskId, CancellationToken ct = default)
+    {
+        await FlushAsync(ct).ConfigureAwait(false);
+
+        await using var db = CreateContext();
+
+        return await db.Set<ServerTaskLog>().Where(l => l.ServerTaskId == taskId).MaxAsync(l => (long?)l.SequenceNumber, ct).ConfigureAwait(false) ?? 0;
+    }
+
     public async Task<List<ActivityLog>> GetTreeByTaskIdAsync(int serverTaskId, CancellationToken ct = default)
     {
         await using var db = CreateContext();

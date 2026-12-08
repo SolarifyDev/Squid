@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Deployments.ProjectGroup;
 
 /// <summary>One project group of the request space; a group of another space, or none, is not found.</summary>
 [RequiresPermission(Permission.ProjectView)]
+[MessageSummary("Get a project group of the current space.")]
 public class GetProjectGroupRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

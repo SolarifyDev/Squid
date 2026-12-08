@@ -121,14 +121,17 @@ public sealed class YumUpgradeMethodTests
     }
 
     [Fact]
-    public void Render_UsesPackageInstallHelper_OnlyWhenItIsExecutable()
+    public void Render_ChoosesTheInstallPath_ByAskingSudo_NeverByTheExistenceOfAHelperFile()
     {
         var snippet = Method.RenderDetectAndInstall("1.4.0");
 
-        snippet.ShouldContain($"if [ -x \"{LinuxPackageInstallHelper.FilePath}\" ]; then",
-            customMessage: "the helper call must be guarded by an executable check so pre-1.9.9 installs keep the legacy command");
+        snippet.ShouldContain($"sudo -n \"{LinuxUpgradePrivHelper.FilePath}\" ping", customMessage: "the upgrade-priv grant is asked of sudo itself");
+        snippet.ShouldContain($"sudo -n -l \"{LinuxPackageInstallHelper.FilePath}\"", customMessage: "the standalone helper grant is asked of sudo itself, so pre-1.9.9 installs keep the legacy command");
+        snippet.ShouldNotContain($"if [ -x \"{LinuxPackageInstallHelper.FilePath}\" ]; then", customMessage: "file existence alone must not choose the helper");
+        snippet.ShouldContain($"sudo -n \"{LinuxUpgradePrivHelper.FilePath}\" package-install \"$YUM_BIN\" \"1.4.0-{YumUpgradeMethod.PackagingRelease}\"",
+            customMessage: "the verb gets the full VERSION-RELEASE so PackagingRelease stays the server's single source of truth");
         snippet.ShouldContain($"sudo -n \"{LinuxPackageInstallHelper.FilePath}\" \"$YUM_BIN\" \"1.4.0-{YumUpgradeMethod.PackagingRelease}\"",
-            customMessage: "the helper gets the full VERSION-RELEASE so PackagingRelease stays the server's single source of truth");
+            customMessage: "the standalone helper gets the full VERSION-RELEASE too");
     }
 
     [Fact]

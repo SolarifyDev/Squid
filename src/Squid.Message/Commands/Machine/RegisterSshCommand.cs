@@ -7,9 +7,11 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Machine;
 
 [RequiresPermission(Permission.MachineCreate)]
+[MessageSummary("Register an SSH target.")]
+[ChangeRisk(ChangeRisk.High)]
 public class RegisterSshCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
 {
-    [ResourceScopeExempt("machine policies have been listed to, and assigned from, every space; narrowing them needs a data migration decision")]
+    [ResourceScopeExempt("the registration service refuses a policy of another space than the machine's; with none named the machine gets its space's default policy")]
     public int? MachinePolicyId { get; set; }
     public string MachineName { get; set; }
     public int SpaceId { get; set; }
@@ -29,7 +31,7 @@ public class RegisterSshCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
     public string ProxyHost { get; set; }
     public int ProxyPort { get; set; }
     public string ProxyUsername { get; set; }
-    public string ProxyPassword { get; set; }
+    [SecretField] public string ProxyPassword { get; set; }
 
     // Resources — must contain one AuthenticationAccount reference (SshKeyPair or UsernamePassword)
     public List<EndpointResourceReference> ResourceReferences { get; set; }

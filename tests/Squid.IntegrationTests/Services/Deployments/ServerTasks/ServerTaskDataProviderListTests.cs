@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.Deployments.ServerTasks;
 /// The project task list queries against real Postgres: the legacy SQL from main plus the Runbook exclusion, pinned with and without role
 /// scopes, and canonical paging, count, ordering with an id tie-breaker, project and state filters, and role scopes.
 /// </summary>
-public class ServerTaskDataProviderListTests : TestBase
+public class ServerTaskDataProviderListTests : IntegrationTestBase<ServerTaskDataProviderListTests>
 {
     public ServerTaskDataProviderListTests() : base("ServerTaskDataProviderList", "squid_it_server_task_list")
     {

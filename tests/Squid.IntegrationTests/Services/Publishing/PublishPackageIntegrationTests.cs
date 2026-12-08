@@ -28,7 +28,7 @@ namespace Squid.IntegrationTests.Services.Publishing;
 /// Integration tier: the real Postgres schema and the real services end to end (push, inspection, recipe choice, project, process, release, deployment), through
 /// the real container. Only the background job client is the test double, so the deployment is created and queued but not run (the pipeline test runs it).
 /// </summary>
-public partial class PublishPackageIntegrationTests : TestBase, IDisposable
+public partial class PublishPackageIntegrationTests : IntegrationTestBase<PublishPackageIntegrationTests>, IDisposable
 {
     private const string PackageId = "Acme.Web";
     private const string Role = "web";

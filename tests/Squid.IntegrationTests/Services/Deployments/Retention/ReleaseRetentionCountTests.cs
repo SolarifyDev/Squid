@@ -25,7 +25,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Retention;
 /// KeepForever (the lifecycle default) and a non-positive keep count both prune nothing, so the
 /// feature is opt-in / non-breaking. Each test seeds its own isolated project graph.
 /// </summary>
-public class ReleaseRetentionCountTests : TestBase
+public class ReleaseRetentionCountTests : IntegrationTestBase<ReleaseRetentionCountTests>
 {
     public ReleaseRetentionCountTests() : base("ReleaseRetentionCount", "squid_it_release_retention_count")
     {

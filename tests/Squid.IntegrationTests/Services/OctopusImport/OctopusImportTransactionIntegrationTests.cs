@@ -13,7 +13,7 @@ using SquidEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment
 
 namespace Squid.IntegrationTests.Services.OctopusImport;
 
-public class OctopusImportTransactionIntegrationTests : TestBase
+public class OctopusImportTransactionIntegrationTests : IntegrationTestBase<OctopusImportTransactionIntegrationTests>
 {
     public OctopusImportTransactionIntegrationTests()
         : base("OctopusImportTransaction", "squid_it_octopus_import_transaction")

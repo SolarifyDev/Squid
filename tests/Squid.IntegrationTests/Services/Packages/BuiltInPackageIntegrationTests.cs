@@ -33,7 +33,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// FileSystem package store in a temp folder, the real version assigner and counter, and the real container wiring. All the tests share one class so the
 /// temp-file leak check cannot be disturbed by another test pushing at the same time.
 /// </summary>
-public class BuiltInPackageIntegrationTests : TestBase, IDisposable
+public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackageIntegrationTests>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-it-builtin-{Guid.NewGuid():N}");
 
@@ -143,7 +143,7 @@ public class BuiltInPackageIntegrationTests : TestBase, IDisposable
 
     private string[] BlobFiles() => Directory.Exists(_root) ? Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Where(f => !f.Contains(".squid-tmp")).ToArray() : [];
 
-    private static string[] StagedUploads() => Directory.GetFiles(Path.GetTempPath(), "squid-builtin-push-*");
+    private static string[] StagedUploads() => Directory.GetFiles(Squid.Core.Services.Common.ServerPrivateDirectory.Resolve("squid-builtin-push"), "*.upload");
 
     // === feed provisioning ===
 

@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Deployments.Certificate;
 
 [RequiresPermission(Permission.AccountView)]
 [SpaceLevelResource("accounts and certificates are space-level infrastructure")]
+[MessageSummary("List the certificates of the current space.")]
 public class GetCertificatesRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

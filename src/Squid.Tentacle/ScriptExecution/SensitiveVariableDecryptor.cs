@@ -66,7 +66,13 @@ internal static class SensitiveVariableDecryptor
     private const int V2KeyLengthBytes = 32;
     private const int V2PasswordIterations = 600_000;
 
-    internal static HashSet<string> ExtractSensitiveValues(string workDir)
+    internal static HashSet<string> ExtractSensitiveValues(string workDir) => ExtractSensitiveValues(workDir, null);
+
+    /// <summary>
+    /// <paramref name="password"/> is the decryption password from the script's key Secret (or the launch command). When null the legacy
+    /// <c>sensitiveVariables.json.key</c> file is read instead, for a script a previous agent launched that is still running.
+    /// </summary>
+    internal static HashSet<string> ExtractSensitiveValues(string workDir, string? password)
     {
         var result = new HashSet<string>(StringComparer.Ordinal);
 
@@ -75,10 +81,11 @@ internal static class SensitiveVariableDecryptor
             var sensitiveFile = Path.Combine(workDir, "sensitiveVariables.json");
             var keyFile = sensitiveFile + ".key";
 
-            if (!File.Exists(sensitiveFile) || !File.Exists(keyFile))
+            password ??= File.Exists(keyFile) ? File.ReadAllText(keyFile).Trim() : null;
+
+            if (!File.Exists(sensitiveFile) || string.IsNullOrEmpty(password))
                 return result;
 
-            var password = File.ReadAllText(keyFile).Trim();
             var cipherData = File.ReadAllBytes(sensitiveFile);
             var mode = EnforcementModeReader.Read(LegacyAcceptEnforcementEnvVar);
             var json = Decrypt(cipherData, password, mode);

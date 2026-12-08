@@ -1,4 +1,8 @@
-﻿using Squid.Api.OpenApi;
+﻿using Squid.Api.AiAgents;
+using Squid.Api.OpenApi;
+using Squid.Api.Plans;
+using Squid.Core.Services.AiAgents.Contract;
+using Squid.Core.Services.Plans;
 
 namespace Squid.Api.Extensions;
 
@@ -9,6 +13,10 @@ public static class SwaggerExtensions
         services.AddSingleton<OpenApiDocumentCache>();
         services.AddSingleton(_ => MediatorMessageCatalog.FromHandlers(typeof(SquidModule).Assembly));
         services.AddSingleton<OperationMessages>();
+        services.AddSingleton<CanonicalOperations>();
+        services.AddScoped<IOperationBinder, OperationBinder>();
+        services.AddSingleton<IPlannableOperations, PlannableOperations>();
+        services.AddSingleton<IOperationCatalog, OperationCatalog>();
         services.AddSwaggerGen(c =>
         {
             foreach (var name in OpenApiDocuments.Names) c.SwaggerDoc(name, OpenApiDocuments.Info(name));
@@ -21,14 +29,18 @@ public static class SwaggerExtensions
             c.OperationFilter<OperationIdFilter>();
             c.OperationFilter<RouteRoleFilter>();
             c.OperationFilter<SecurityRequirementFilter>();
+            c.OperationFilter<EmptyMessageParameterFilter>();
             c.OperationFilter<MessageFilter>();
             c.OperationFilter<PermissionsFilter>();
             c.OperationFilter<SpaceScopeFilter>();
+            c.OperationFilter<IdempotencyKeyFilter>();
             c.OperationFilter<PagingOperationFilter>();
             c.OperationFilter<ErrorResponsesFilter>();
+            c.OperationFilter<AiAgentFilter>();
             c.OperationFilter<CreatedResponseFilter>();
             c.SchemaFilter<PagingSchemaFilter>();
             c.SchemaFilter<EnumNamesSchemaFilter>();
+            c.SchemaFilter<SecretFieldSchemaFilter>();
         });
     }
 }

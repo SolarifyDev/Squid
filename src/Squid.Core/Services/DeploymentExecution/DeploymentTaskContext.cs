@@ -128,6 +128,15 @@ public class DeploymentTaskContext
     // Logging
     private long _logSequence;
     public long NextLogSequence() => Interlocked.Increment(ref _logSequence);
+
+    /// <summary>Continues numbering after <paramref name="last"/>, the highest number the task already has (a resumed run starts a new context).</summary>
+    public void SeedLogSequence(long last)
+    {
+        long current;
+
+        do current = Interlocked.Read(ref _logSequence);
+        while (last > current && Interlocked.CompareExchange(ref _logSequence, last, current) != current);
+    }
 }
 
 public class DeploymentTargetContext

@@ -10,7 +10,7 @@ namespace Squid.IntegrationTests.Services.Deployments.LifeCycle;
 /// The lifecycle list queries against real Postgres: the legacy paging query's SQL, captured from the unmodified data provider on main and
 /// pinned here, so a canonical list built beside it can never change what the legacy list sends. Lifecycles are space-level: no role scope.
 /// </summary>
-public class LifeCycleDataProviderListTests : TestBase
+public class LifeCycleDataProviderListTests : IntegrationTestBase<LifeCycleDataProviderListTests>
 {
     public LifeCycleDataProviderListTests() : base("LifeCycleDataProviderList", "squid_it_lifecycle_list")
     {

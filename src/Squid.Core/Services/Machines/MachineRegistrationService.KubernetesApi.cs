@@ -16,9 +16,12 @@ public partial class MachineRegistrationService
 
         await ValidateKubernetesApiEndpointAsync(endpoint, command.SpaceId, command.EnvironmentIds, cancellationToken).ConfigureAwait(false);
 
+        if (_protector != null) Security.EndpointSecretFields.Protect(endpoint, _protector);
+
         var machine = BuildKubernetesApiMachine(command, JsonSerializer.Serialize(endpoint));
 
         await EnsureUniqueNameAsync(machine.Name, command.SpaceId, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesNotInOtherSpaceAsync(machine, cancellationToken).ConfigureAwait(false);
         await AssignDefaultPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
         await _dataProvider.AddMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -28,7 +31,17 @@ public partial class MachineRegistrationService
         };
     }
 
-    internal static KubernetesApiEndpointDto BuildKubernetesApiEndpoint(IKubernetesApiConnectionSettings command) => new()
+    // A new endpoint has nothing stored: a masked secret echoed back by a client is no secret at all.
+    internal static KubernetesApiEndpointDto BuildKubernetesApiEndpoint(IKubernetesApiConnectionSettings command)
+    {
+        var endpoint = NewKubernetesApiEndpoint(command);
+
+        Security.EndpointSecretFields.RestoreMasked(endpoint, null);
+
+        return endpoint;
+    }
+
+    private static KubernetesApiEndpointDto NewKubernetesApiEndpoint(IKubernetesApiConnectionSettings command) => new()
     {
         ClusterUrl = command.ClusterUrl,
         Namespace = command.Namespace,

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Squid.Core.DependencyInjection;
+using Squid.Core.Services.Common;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Http;
 
@@ -44,15 +45,14 @@ public class PackageAcquisitionService(IPackageContentFetcher packageContentFetc
         // package id/version (common in parallel E2E fixtures that each mint deploymentId=1)
         // cannot overwrite each other and trip SHA-256 verification on the agent.
         var hash = Convert.ToHexString(SHA256.HashData(fetchResult.RawBytes)).ToLowerInvariant();
-        var storageDir = Path.Combine(
-            PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deploymentId),
-            hash);
-        Directory.CreateDirectory(storageDir);
+        var storageDir = EnsureStorageDirectory(deploymentId, hash);
 
         var extension = fetchResult.FileExtension ?? ResolveArchiveExtension(feedType, packageId, feed.FeedUri);
         var safePackageId = PackageInstallationPath.EncodeExternalIdentitySegment(packageId, "Package");
         var safeVersion = PackageInstallationPath.EncodeExternalIdentitySegment(version, "Version");
         var localPath = Path.Combine(storageDir, $"{safePackageId}.{safeVersion}{extension}");
+        ServerPrivateDirectory.EnsureNotLink(localPath);
+
         await File.WriteAllBytesAsync(localPath, fetchResult.RawBytes, ct).ConfigureAwait(false);
 
         Log.Information("[Deploy] Package acquired: {PackageId} v{Version} -> {LocalPath} ({SizeBytes} bytes, hash {Hash})", packageId, version, localPath, fetchResult.RawBytes.Length, hash);
@@ -66,12 +66,12 @@ public class PackageAcquisitionService(IPackageContentFetcher packageContentFetc
     {
         await using var opened = await source.OpenAsync(feed, packageId, version, ct).ConfigureAwait(false);
 
-        var storageDir = Path.Combine(PackageAcquisitionServiceExtensions.BuildPackageStoragePath(deploymentId), opened.Sha256);
+        var storageDir = EnsureStorageDirectory(deploymentId, opened.Sha256);
         var safePackageId = PackageInstallationPath.EncodeExternalIdentitySegment(packageId, "Package");
         var safeVersion = PackageInstallationPath.EncodeExternalIdentitySegment(version, "Version");
         var localPath = Path.Combine(storageDir, $"{safePackageId}.{safeVersion}{opened.FileExtension}");
 
-        Directory.CreateDirectory(storageDir);
+        ServerPrivateDirectory.EnsureNotLink(localPath);
 
         await CopyOrDeleteAsync(opened.Content, localPath, ct).ConfigureAwait(false);
 
@@ -79,6 +79,10 @@ public class PackageAcquisitionService(IPackageContentFetcher packageContentFetc
 
         return new PackageAcquisitionResult(localPath, packageId, version, opened.SizeBytes, opened.Sha256);
     }
+
+    // Each level is made (or validated) by this server and owner-only: a script running on the server cannot have created <deploymentId> or <hash> first, nor swapped one for a link.
+    private static string EnsureStorageDirectory(int deploymentId, string hash)
+        => ServerPrivateDirectory.EnsureTree(PackageAcquisitionServiceExtensions.BuildPackageStorageRoot(), deploymentId.ToString(), hash);
 
     private static async Task CopyOrDeleteAsync(Stream content, string localPath, CancellationToken ct)
     {

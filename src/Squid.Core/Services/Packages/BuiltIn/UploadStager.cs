@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Squid.Core.Services.Common;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 
 namespace Squid.Core.Services.Packages.BuiltIn;
@@ -11,12 +12,15 @@ internal static class UploadStager
 {
     private const int BufferSize = 81920;
 
+    /// <summary>The server-private temp folder pushed files are staged in: a script running on the server must not be able to read what was pushed.</summary>
+    public const string StagingFolderName = "squid-builtin-push";
+
     public static async Task<StagedUpload> StageAsync(Stream content, long maxBytes, long? declaredSizeBytes, CancellationToken ct)
     {
         if (declaredSizeBytes > maxBytes)
             throw new PackageTooLargeException(maxBytes);
 
-        var path = Path.Combine(Path.GetTempPath(), $"squid-builtin-push-{Guid.NewGuid():N}.upload");
+        var path = Path.Combine(ServerPrivateDirectory.Resolve(StagingFolderName), $"{Guid.NewGuid():N}.upload");
 
         try
         {

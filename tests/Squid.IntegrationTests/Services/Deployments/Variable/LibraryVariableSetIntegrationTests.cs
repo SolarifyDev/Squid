@@ -8,7 +8,7 @@ using Squid.Message.Enums;
 namespace Squid.IntegrationTests.Services.Deployments.Variable;
 
 [Collection("LibraryVariableSet Tests")]
-public class LibraryVariableSetIntegrationTests : TestBase
+public class LibraryVariableSetIntegrationTests : IntegrationTestBase<LibraryVariableSetIntegrationTests>
 {
     public LibraryVariableSetIntegrationTests()
         : base("_library_variable_set_", "squid_test_library_vs")

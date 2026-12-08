@@ -23,6 +23,15 @@ public class PackageReferenceDto
     public int FeedId { get; set; }
     public string FeedName { get; set; }
     public string LastReleaseVersion { get; set; }
+
+    /// <summary>The step whose action deploys the package.</summary>
+    public string StepName { get; set; }
+
+    /// <summary>The version the action names for this package itself (<c>Squid.Action.Package.PackageVersion</c>), which the release form starts from; null when it names none.</summary>
+    public string DefaultVersion { get; set; }
+
+    /// <summary>The step is disabled, so it does not deploy.</summary>
+    public bool StepIsDisabled { get; set; }
 }
 
 public class DeploymentPackageReferenceService : IDeploymentPackageReferenceService
@@ -151,6 +160,7 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
         }
 
         DetectActionLevelPackageReferences(actions, propertiesDict, feedIds, references);
+        DescribeOwningActions(references, actions, steps, propertiesDict);
 
         await EnrichFeedNamesAsync(references, feedIds, ct).ConfigureAwait(false);
         await EnrichLastReleaseVersionsAsync(references, projectId, ct).ConfigureAwait(false);
@@ -204,6 +214,36 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
                 FeedId = actionFeedId
             });
         }
+    }
+
+    // The step of each reference and the version its action names for that package, matched as the release form matches it: by the action's
+    // package id against the reference's name or package id.
+    private static void DescribeOwningActions(List<PackageReferenceDto> references, List<DeploymentAction> actions, List<DeploymentStep> steps, Dictionary<int, List<DeploymentActionProperty>> propertiesDict)
+    {
+        var stepsById = steps.ToDictionary(s => s.Id);
+
+        foreach (var reference in references)
+        {
+            var action = actions.FirstOrDefault(a => a.Name == reference.ActionName);
+
+            if (action == null) continue;
+
+            reference.StepName = stepsById.GetValueOrDefault(action.StepId)?.Name;
+            reference.StepIsDisabled = stepsById.GetValueOrDefault(action.StepId)?.IsDisabled ?? false;
+            reference.DefaultVersion = DefaultVersionOf(reference, propertiesDict.GetValueOrDefault(action.Id) ?? new());
+        }
+    }
+
+    private static string DefaultVersionOf(PackageReferenceDto reference, List<DeploymentActionProperty> props)
+    {
+        var version = props.FirstOrDefault(x => x.PropertyName == SpecialVariables.Action.PackageVersion)?.PropertyValue?.Trim();
+        var packageId = props.FirstOrDefault(x => x.PropertyName == SpecialVariables.Action.PackageId)?.PropertyValue?.Trim();
+
+        if (string.IsNullOrEmpty(version) || string.IsNullOrEmpty(packageId)) return null;
+
+        var matches = string.Equals(packageId, reference.PackageReferenceName, StringComparison.OrdinalIgnoreCase) || string.Equals(packageId, reference.PackageId, StringComparison.OrdinalIgnoreCase);
+
+        return matches ? version : null;
     }
 
     private async Task EnrichLastReleaseVersionsAsync(List<PackageReferenceDto> references, int projectId, CancellationToken ct)

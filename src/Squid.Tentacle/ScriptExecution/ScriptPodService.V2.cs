@@ -245,7 +245,7 @@ public partial class ScriptPodService : IScriptServiceV2
     {
         status = null;
 
-        var store = _stateStoreFactory.Create(Path.Combine(_tentacleSettings.WorkspacePath, ticket.TaskId));
+        var store = _stateStoreFactory.Create(WorkspaceFor(ticket.TaskId));
 
         if (!store.Exists()) return false;
 
@@ -316,7 +316,7 @@ public partial class ScriptPodService : IScriptServiceV2
         if (!TryBuildPersistedStatusV2(ticket, out var persisted))
             return Tombstones.TryRead(ticket.TaskId) != null ? ScriptV2Mapping.AlreadyReleased(ticket) : ScriptV2Mapping.NotKnown(ticket);
 
-        var workDir = Path.Combine(_tentacleSettings.WorkspacePath, ticket.TaskId);
+        var workDir = WorkspaceFor(ticket.TaskId);
 
         // Without a durable tombstone the persisted state is the only record of the result: keep it (a repeated Complete retries).
         if (Tombstones.TryWrite(ScriptV2Mapping.ToTombstone(persisted!, DateTimeOffset.UtcNow)))
