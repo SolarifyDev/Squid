@@ -98,7 +98,7 @@ public class MaskedSensitiveValuesTests
         dataProvider.Setup(p => p.GetStoredSensitiveVariablesForReplacementAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync([new Variable { Id = 7, VariableSetId = SetId, Name = "Db.Password", Type = VariableType.Password, IsSensitive = true, Value = "" }]);
         scopes.Setup(p => p.GetVariableScopesByVariableIdsAsync(It.Is<List<int>>(ids => ids.SequenceEqual(new[] { 7 })), It.IsAny<CancellationToken>())).ReturnsAsync([new VariableScope { VariableId = 7, ScopeType = VariableScopeType.Environment, ScopeValue = "3" }]);
         var saved = new List<Variable>();
-        dataProvider.Setup(p => p.AddVariablesAsync(SetId, It.IsAny<List<Variable>>(), It.IsAny<CancellationToken>())).Callback<int, List<Variable>, CancellationToken>((_, variables, _) => saved.AddRange(variables));
+        dataProvider.Setup(p => p.AddVariablesWithPreservedCiphertextsAsync(SetId, It.IsAny<List<Variable>>(), It.IsAny<IReadOnlySet<int>>(), It.IsAny<CancellationToken>())).Callback<int, List<Variable>, IReadOnlySet<int>, CancellationToken>((_, variables, _, _) => saved.AddRange(variables));
 
         await service.UpdateVariableSetAsync(Command(Secret("Db.Password", MaskedSensitiveValues.Mask, "3"), new VariableModel { Name = "Plain", Type = VariableType.String, Value = "edited" }), CancellationToken.None);
 
@@ -122,6 +122,19 @@ public class MaskedSensitiveValuesTests
 
         dataProvider.Verify(p => p.GetVariablesByVariableSetIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         dataProvider.Verify(p => p.AddVariablesWithPreservedCiphertextsAsync(SetId, It.Is<List<Variable>>(variables => variables.Count == 1 && variables[0].Value == ciphertext), It.Is<IReadOnlySet<int>>(indexes => indexes.Count == 1 && indexes.Contains(0)), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdateVariableSet_ForwardsRestoredV1CiphertextWhenEncryptionCollaboratorIsAbsent()
+    {
+        const string legacyCiphertext = "SQUID_ENCRYPTED:legacy-value";
+        var (service, dataProvider, _) = Service();
+        dataProvider.Setup(p => p.GetStoredSensitiveVariablesForReplacementAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync([new Variable { Id = 7, VariableSetId = SetId, Name = "Db.Password", Type = VariableType.Password, IsSensitive = true, Value = legacyCiphertext }]);
+        dataProvider.Setup(p => p.AddVariablesWithPreservedCiphertextsAsync(SetId, It.IsAny<List<Variable>>(), It.IsAny<IReadOnlySet<int>>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+
+        await service.UpdateVariableSetAsync(Command(Secret("Db.Password", MaskedSensitiveValues.Mask, "3")), CancellationToken.None);
+
+        dataProvider.Verify(p => p.AddVariablesWithPreservedCiphertextsAsync(SetId, It.Is<List<Variable>>(variables => variables.Count == 1 && variables[0].Value == legacyCiphertext), It.Is<IReadOnlySet<int>>(indexes => indexes.Count == 1 && indexes.Contains(0)), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

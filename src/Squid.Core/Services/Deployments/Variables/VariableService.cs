@@ -265,9 +265,7 @@ public class VariableService : IVariableService
 
         var stored = await StoredSensitiveValuesAsync(variableSetId, cancellationToken).ConfigureAwait(false);
 
-        var restored = MaskedSensitiveValues.Restore(incoming, stored);
-
-        return restored.Where(i => _secrets.Encryption?.IsValidEncryptedValue(incoming[i].Value) == true).ToHashSet();
+        return MaskedSensitiveValues.Restore(incoming, stored);
     }
 
     private async Task<List<(VariableIdentity Identity, string Value)>> StoredSensitiveValuesAsync(int variableSetId, CancellationToken cancellationToken)
