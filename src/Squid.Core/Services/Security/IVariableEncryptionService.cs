@@ -15,11 +15,19 @@ public interface IVariableEncryptionService : IScopedDependency
 
     Task<List<Variable>> EncryptSensitiveVariablesAsync(
         List<Variable> variables, 
-        int variableSetId);
+        int variableSetId,
+        CancellationToken cancellationToken = default);
+
+    Task<List<Variable>> EncryptSensitiveVariablesAsync(
+        List<Variable> variables,
+        int variableSetId,
+        IReadOnlySet<int> preservedCiphertextIndexes,
+        CancellationToken cancellationToken = default);
 
     Task<List<Variable>> DecryptSensitiveVariablesAsync(
         List<Variable> variables, 
-        int variableSetId);
+        int variableSetId,
+        CancellationToken cancellationToken = default);
 
     bool IsValidEncryptedValue(string encryptedText);
 }

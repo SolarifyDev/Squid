@@ -21,15 +21,27 @@ public static class MaskedSensitiveValues
     /// Gives each masked secret the stored value of the same variable: same identity first, else the only unclaimed stored secret
     /// with that name (its scope was edited). Anything else — none, or several to choose from — is saved empty.
     /// </summary>
-    public static void Restore(IReadOnlyList<VariableModel> incoming, IReadOnlyList<(VariableIdentity Identity, string Value)> stored)
+    public static IReadOnlySet<int> Restore(IReadOnlyList<VariableModel> incoming, IReadOnlyList<(VariableIdentity Identity, string Value)> stored)
     {
         var unclaimed = (stored ?? []).ToList();
-        var masked = (incoming ?? []).Where(IsMasked).ToList();
+        var masked = (incoming ?? []).Select((variable, index) => (Variable: variable, Index: index)).Where(x => IsMasked(x.Variable)).ToList();
+        var restored = new HashSet<int>();
 
-        var unmatched = masked.Where(v => !TryClaim(unclaimed, v, unclaimed.Where(s => IdentityOf(v).Matches(s.Identity)).Take(1))).ToList();
+        var unmatched = masked.Where(x =>
+        {
+            if (!TryClaim(unclaimed, x.Variable, unclaimed.Where(s => IdentityOf(x.Variable).Matches(s.Identity)).Take(1))) return true;
 
-        foreach (var variable in unmatched)
-            if (!TryClaim(unclaimed, variable, SingleByName(unclaimed, variable.Name))) variable.Value = string.Empty;
+            restored.Add(x.Index);
+            return false;
+        }).ToList();
+
+        foreach (var (variable, index) in unmatched)
+        {
+            if (TryClaim(unclaimed, variable, SingleByName(unclaimed, variable.Name))) restored.Add(index);
+            else variable.Value = string.Empty;
+        }
+
+        return restored;
     }
 
     private static IEnumerable<(VariableIdentity Identity, string Value)> SingleByName(List<(VariableIdentity Identity, string Value)> unclaimed, string name)

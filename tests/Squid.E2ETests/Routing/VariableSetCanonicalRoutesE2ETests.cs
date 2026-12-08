@@ -1,13 +1,17 @@
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Security;
+using Squid.Core.Settings.Security;
 using Squid.E2ETests.Infrastructure;
 using Squid.Message.Enums;
 using Xunit;
@@ -87,12 +91,53 @@ public class VariableSetCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtur
     public async Task Replace_WithTheMaskPostedBack_KeepsTheStoredSecret(Credential credential)
     {
         var id = await CreateAsync("kept");
+        var ciphertext = await StoredCiphertextAsync(id);
 
         var replaced = await _owner.SendAsync(_fixture.Client, credential, HttpMethod.Put, $"{Base}/{id}", Set("kept", 1, Mask));
 
         replaced.Status.ShouldBe(HttpStatusCode.OK, replaced.Raw);
         replaced.Raw.ShouldNotContain(Secret);
         (await StoredSecretAsync(id)).ShouldBe(Secret);
+        (await StoredCiphertextAsync(id)).ShouldBe(ciphertext, "a masked value already encrypted at rest should not be decrypted and re-encrypted on every save");
+    }
+
+    [Fact]
+    public async Task Replace_WithTheMaskPostedBack_MigratesStoredV1CiphertextToV2()
+    {
+        var id = await CreateAsync("migrate-v1");
+        var masterKey = Convert.FromBase64String(_fixture.Services.GetRequiredService<SecuritySetting>().MasterKey);
+        var legacyCiphertext = ConstructV1Envelope(Secret, id, masterKey);
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var secret = await repository.Query<Variable>().SingleAsync(v => v.VariableSetId == id && v.Name == "Secret");
+            secret.Value = legacyCiphertext;
+            await repository.UpdateAsync(secret);
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        var replaced = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, $"{Base}/{id}", Set("migrate-v1", 1, Mask));
+
+        replaced.Status.ShouldBe(HttpStatusCode.OK, replaced.Raw);
+        (await StoredCiphertextAsync(id)).ShouldStartWith("SQUID_ENCRYPTED_V2:");
+        (await StoredSecretAsync(id)).ShouldBe(Secret);
+    }
+
+    [Fact]
+    public async Task Read_MasksStoredSensitiveValueWithoutDecryptingIt()
+    {
+        var id = await CreateAsync("bad-ciphertext");
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var secret = await repository.Query<Variable>().SingleAsync(v => v.VariableSetId == id && v.Name == "Secret");
+            secret.Value = "SQUID_ENCRYPTED_V2:invalid";
+            await repository.UpdateAsync(secret);
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        var read = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{id}");
+
+        read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
+        read.Data!["variableSet"]!["variables"]!.AsArray().Single(v => v!["name"]!.GetValue<string>() == "Secret")!["value"]!.GetValue<string>().ShouldBe(Mask);
     }
 
     [Theory]
@@ -262,8 +307,32 @@ public class VariableSetCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtur
 
     private async Task<string> StoredSecretAsync(int setId)
     {
-        var stored = await _fixture.Run<IRepository, string>(repository => repository.QueryNoTracking<Squid.Core.Persistence.Entities.Deployments.Variable>(v => v.VariableSetId == setId && v.Name == "Secret").Select(v => v.Value).SingleAsync());
+        var stored = await StoredCiphertextAsync(setId);
 
         return await _fixture.Run<IVariableEncryptionService, string>(encryption => encryption.DecryptAsync(stored, setId));
+    }
+
+    private Task<string> StoredCiphertextAsync(int setId)
+        => _fixture.Run<IRepository, string>(repository => repository.QueryNoTracking<Variable>(v => v.VariableSetId == setId && v.Name == "Secret").Select(v => v.Value).SingleAsync());
+
+    private static string ConstructV1Envelope(string plaintext, int variableSetId, byte[] masterKey)
+    {
+        var salt = BitConverter.GetBytes(variableSetId);
+        Array.Resize(ref salt, 16);
+        using var pbkdf2 = new Rfc2898DeriveBytes(masterKey, salt, 10000, HashAlgorithmName.SHA256);
+        var key = pbkdf2.GetBytes(32);
+        var nonce = RandomNumberGenerator.GetBytes(12);
+        var plainBytes = Encoding.UTF8.GetBytes(plaintext);
+        var ciphertext = new byte[plainBytes.Length];
+        var tag = new byte[16];
+        using var aes = new AesGcm(key, 16);
+        aes.Encrypt(nonce, plainBytes, ciphertext, tag);
+
+        var envelope = new byte[nonce.Length + tag.Length + ciphertext.Length];
+        Buffer.BlockCopy(nonce, 0, envelope, 0, nonce.Length);
+        Buffer.BlockCopy(tag, 0, envelope, nonce.Length, tag.Length);
+        Buffer.BlockCopy(ciphertext, 0, envelope, nonce.Length + tag.Length, ciphertext.Length);
+
+        return $"SQUID_ENCRYPTED:{Convert.ToBase64String(envelope)}";
     }
 }

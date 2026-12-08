@@ -80,7 +80,7 @@ public class VariableService : IVariableService
         return _mapper.Map<VariableSetDto>(variableSet);
     }
 
-    // Locked: the masked secrets keep what is stored, so nothing another writer has not committed yet may be read, deleted and re-inserted.
+    // Locked: masked secrets reuse their stored ciphertext, so nothing another writer has not committed may be deleted and re-inserted.
     public Task<VariableSetDto> UpdateVariableSetAsync(UpdateVariableSetCommand command, CancellationToken cancellationToken)
         => _variableDataProvider.ExecuteWithVariableSetLockedAsync(command.Id, ct => ReplaceVariableSetAsync(command, ct), cancellationToken);
 
@@ -92,17 +92,17 @@ public class VariableService : IVariableService
 
         await _scopeSpaceReferences.EnsureInSpaceAsync(variableSet.SpaceId, command.Variables, variableSet.Id, cancellationToken).ConfigureAwait(false);
 
+        var preservedCiphertextIndexes = await KeepStoredValuesOfMaskedSecretsAsync(variableSet.Id, command.Variables, cancellationToken).ConfigureAwait(false);
+
         variableSet.Name = command.Name;
         variableSet.Description = command.Description;
         variableSet.OwnerId = command.OwnerId;
         variableSet.OwnerType = command.OwnerType;
         variableSet.Version++;
 
-        await KeepStoredValuesOfMaskedSecretsAsync(variableSet.Id, command.Variables, cancellationToken).ConfigureAwait(false);
-
         await _variableDataProvider.DeleteVariablesByVariableSetIdAsync(variableSet.Id, cancellationToken).ConfigureAwait(false);
 
-        await AddVariablesToSetAsync(variableSet.Id, command.Variables, cancellationToken).ConfigureAwait(false);
+        await AddVariablesToSetAsync(variableSet.Id, command.Variables, cancellationToken, preservedCiphertextIndexes).ConfigureAwait(false);
 
         await _variableDataProvider.UpdateVariableSetAsync(variableSet, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -143,7 +143,7 @@ public class VariableService : IVariableService
         if (variableSet == null) return null;
 
         var variableSetDto = _mapper.Map<VariableSetDto>(variableSet);
-        var variables = await _variableDataProvider.GetVariablesByVariableSetIdAsync(id, cancellationToken).ConfigureAwait(false);
+        var variables = await _variableDataProvider.GetVariablesForMaskingAsync(id, cancellationToken).ConfigureAwait(false);
 
         variableSetDto.Variables = _mapper.Map<List<VariableDto>>(variables);
 
@@ -258,20 +258,21 @@ public class VariableService : IVariableService
         return added.Select(v => v.Id).ToList();
     }
 
-    // The page posts each secret back as the mask it read: keep what is stored (read before the delete) instead of saving the mask.
-    private async Task KeepStoredValuesOfMaskedSecretsAsync(int variableSetId, List<VariableModel> incoming, CancellationToken cancellationToken)
+    // The page posts each secret back as its mask: restore the stored value before delete, and reuse its ciphertext when possible.
+    private async Task<IReadOnlySet<int>> KeepStoredValuesOfMaskedSecretsAsync(int variableSetId, List<VariableModel> incoming, CancellationToken cancellationToken)
     {
-        if (!MaskedSensitiveValues.AnyMasked(incoming)) return;
+        if (!MaskedSensitiveValues.AnyMasked(incoming)) return new HashSet<int>();
 
         var stored = await StoredSensitiveValuesAsync(variableSetId, cancellationToken).ConfigureAwait(false);
 
-        MaskedSensitiveValues.Restore(incoming, stored);
+        var restored = MaskedSensitiveValues.Restore(incoming, stored);
+
+        return restored.Where(i => _secrets.Encryption?.IsValidEncryptedValue(incoming[i].Value) == true).ToHashSet();
     }
 
     private async Task<List<(VariableIdentity Identity, string Value)>> StoredSensitiveValuesAsync(int variableSetId, CancellationToken cancellationToken)
     {
-        var variables = await _variableDataProvider.GetVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
-        var secrets = variables.Where(v => v.IsSensitive).ToList();
+        var secrets = await _variableDataProvider.GetStoredSensitiveVariablesForReplacementAsync(variableSetId, cancellationToken).ConfigureAwait(false);
 
         var scopes = await _variableScopeDataProvider.GetVariableScopesByVariableIdsAsync(secrets.Select(v => v.Id).ToList(), cancellationToken).ConfigureAwait(false);
         var scopesByVariable = scopes.ToLookup(s => s.VariableId);
@@ -292,7 +293,7 @@ public class VariableService : IVariableService
         await _variableDataProvider.UpdateVariableSetAsync(variableSet, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<List<Variable>> AddVariablesToSetAsync(int variableSetId, IEnumerable<VariableModel> variableDtos, CancellationToken cancellationToken)
+    private async Task<List<Variable>> AddVariablesToSetAsync(int variableSetId, IEnumerable<VariableModel> variableDtos, CancellationToken cancellationToken, IReadOnlySet<int> preservedCiphertextIndexes = null)
     {
         if (variableDtos?.Any() != true) return [];
 
@@ -305,7 +306,10 @@ public class VariableService : IVariableService
             return variable;
         }).ToList();
 
-        await _variableDataProvider.AddVariablesAsync(variableSetId, variables, cancellationToken).ConfigureAwait(false);
+        if (preservedCiphertextIndexes?.Count > 0)
+            await _variableDataProvider.AddVariablesWithPreservedCiphertextsAsync(variableSetId, variables, preservedCiphertextIndexes, cancellationToken).ConfigureAwait(false);
+        else
+            await _variableDataProvider.AddVariablesAsync(variableSetId, variables, cancellationToken).ConfigureAwait(false);
 
         var allScopes = new List<VariableScope>();
 

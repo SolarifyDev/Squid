@@ -336,14 +336,21 @@ public class VariableEncryptionService : IVariableEncryptionService
         return (nonce, tag, ciphertext);
     }
 
-    public async Task<List<Variable>> EncryptSensitiveVariablesAsync(
-        List<Variable> variables, 
-        int variableSetId)
+    public Task<List<Variable>> EncryptSensitiveVariablesAsync(List<Variable> variables, int variableSetId, CancellationToken cancellationToken = default)
+        => EncryptSensitiveVariablesAsync(variables, variableSetId, null, cancellationToken);
+
+    public Task<List<Variable>> EncryptSensitiveVariablesAsync(
+        List<Variable> variables,
+        int variableSetId,
+        IReadOnlySet<int> preservedCiphertextIndexes,
+        CancellationToken cancellationToken = default)
     {
-        var result = new List<Variable>();
+        var result = new List<Variable>(variables.Count);
         
-        foreach (var variable in variables)
+        for (var i = 0; i < variables.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            var variable = variables[i];
             var encryptedVariable = new Variable
             {
                 Id = variable.Id,
@@ -358,25 +365,43 @@ public class VariableEncryptionService : IVariableEncryptionService
                 PromptLabel = variable.PromptLabel,
                 PromptDescription = variable.PromptDescription,
                 PromptRequired = variable.PromptRequired,
-                Value = variable.IsSensitive 
-                    ? EncryptAsync(variable.Value, variableSetId)
+                Value = variable.IsSensitive
+                    ? EncryptSensitiveValue(variable.Value, variableSetId, preservedCiphertextIndexes?.Contains(i) == true)
                     : variable.Value
             };
             
             result.Add(encryptedVariable);
         }
         
-        return result;
+        return Task.FromResult(result);
     }
 
-    public async Task<List<Variable>> DecryptSensitiveVariablesAsync(
-        List<Variable> variables, 
-        int variableSetId)
+    // A preserve index is only a hint from the caller: validate the envelope here, where a plaintext value cannot bypass encryption.
+    // V1 is authenticated by decryption, then immediately written with the current V2 format.
+    private string EncryptSensitiveValue(string value, int variableSetId, bool preserveCiphertext)
     {
-        var result = new List<Variable>();
+        if (!preserveCiphertext || string.IsNullOrEmpty(value))
+            return EncryptAsync(value, variableSetId);
+
+        if (value.StartsWith(EncryptionPrefixV2, StringComparison.Ordinal))
+        {
+            _ = Decrypt(value, variableSetId);
+            return value;
+        }
+
+        if (value.StartsWith(_encryptionPrefix, StringComparison.Ordinal))
+            return EncryptAsync(Decrypt(value, variableSetId), variableSetId);
+
+        return EncryptAsync(value, variableSetId);
+    }
+
+    public Task<List<Variable>> DecryptSensitiveVariablesAsync(List<Variable> variables, int variableSetId, CancellationToken cancellationToken = default)
+    {
+        var result = new List<Variable>(variables.Count);
         
         foreach (var variable in variables)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var decryptedVariable = new Variable
             {
                 Id = variable.Id,
@@ -391,15 +416,15 @@ public class VariableEncryptionService : IVariableEncryptionService
                 PromptLabel = variable.PromptLabel,
                 PromptDescription = variable.PromptDescription,
                 PromptRequired = variable.PromptRequired,
-                Value = variable.IsSensitive 
-                    ? await DecryptAsync(variable.Value, variableSetId)
+                Value = variable.IsSensitive
+                    ? Decrypt(variable.Value, variableSetId)
                     : variable.Value
             };
             
             result.Add(decryptedVariable);
         }
         
-        return result;
+        return Task.FromResult(result);
     }
 
     public bool IsValidEncryptedValue(string encryptedText)

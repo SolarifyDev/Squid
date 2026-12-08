@@ -105,6 +105,49 @@ public sealed class VariableEncryptionServiceB10Tests
     }
 
     [Fact]
+    public async Task EncryptSensitiveVariables_MigratesV1_PreservesV2_AndEncryptsPlaintextByIndex()
+    {
+        var service = MakeService();
+        var existingV2 = service.EncryptAsync("keep this V2 secret", 42);
+        var existingV1 = ConstructV1Envelope("migrate this V1 secret", 42, GetTestMasterKey());
+        var variables = new List<Squid.Core.Persistence.Entities.Deployments.Variable>
+        {
+            new() { Name = "Visible", IsSensitive = false, Value = "not secret" },
+            new() { Name = "Legacy", IsSensitive = true, Value = existingV1 },
+            new() { Name = "Existing", IsSensitive = true, Value = existingV2 },
+            new() { Name = "MarkedPlaintext", IsSensitive = true, Value = "marked plaintext" },
+            new() { Name = "Changed", IsSensitive = true, Value = "new secret" }
+        };
+
+        var encrypted = await service.EncryptSensitiveVariablesAsync(variables, 42, new HashSet<int> { 1, 2, 3 });
+
+        encrypted[0].Value.ShouldBe("not secret");
+        encrypted[1].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        encrypted[2].Value.ShouldBe(existingV2);
+        encrypted[3].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        encrypted[4].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        (await service.DecryptAsync(encrypted[1].Value, 42)).ShouldBe("migrate this V1 secret");
+        (await service.DecryptAsync(encrypted[2].Value, 42)).ShouldBe("keep this V2 secret");
+        (await service.DecryptAsync(encrypted[3].Value, 42)).ShouldBe("marked plaintext");
+        (await service.DecryptAsync(encrypted[4].Value, 42)).ShouldBe("new secret");
+    }
+
+    [Theory]
+    [InlineData("SQUID_ENCRYPTED:invalid-v1")]
+    [InlineData("SQUID_ENCRYPTED_V2:invalid-v2")]
+    public async Task EncryptSensitiveVariables_RejectsDamagedSupportedCiphertext(string damagedCiphertext)
+    {
+        var service = MakeService();
+        var variables = new List<Squid.Core.Persistence.Entities.Deployments.Variable>
+        {
+            new() { Name = "Damaged", IsSensitive = true, Value = damagedCiphertext }
+        };
+
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await service.EncryptSensitiveVariablesAsync(variables, 42, new HashSet<int> { 0 }));
+    }
+
+    [Fact]
     public async Task DecryptV1Ciphertext_PostPhase8Service_StillReadable()
     {
         // Backward compat: a ciphertext written by a server

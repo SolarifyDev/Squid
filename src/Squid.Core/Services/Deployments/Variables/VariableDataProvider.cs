@@ -12,9 +12,18 @@ public interface IVariableDataProvider : IScopedDependency
 {
     Task AddVariablesAsync(int variableSetId, List<Variable> variables, CancellationToken cancellationToken = default);
 
+    /// <summary>Inserts variables while retaining the already-encrypted values of masked secrets at the specified indexes.</summary>
+    Task AddVariablesWithPreservedCiphertextsAsync(int variableSetId, List<Variable> variables, IReadOnlySet<int> preservedCiphertextIndexes, CancellationToken cancellationToken = default);
+
     Task DeleteVariablesByVariableSetIdAsync(int variableSetId, CancellationToken cancellationToken = default);
 
     Task<List<Variable>> GetVariablesByVariableSetIdAsync(int variableSetId, CancellationToken cancellationToken = default);
+
+    /// <summary>Stored values for a Variables-page response. The caller masks sensitive values without decrypting them.</summary>
+    Task<List<Variable>> GetVariablesForMaskingAsync(int variableSetId, CancellationToken cancellationToken = default);
+
+    /// <summary>Stored sensitive values for restoring posted masks during a replacement.</summary>
+    Task<List<Variable>> GetStoredSensitiveVariablesForReplacementAsync(int variableSetId, CancellationToken cancellationToken = default);
 
     Task<List<Variable>> GetVariablesByVariableSetIdsAsync(List<int> variableSetIds, CancellationToken cancellationToken = default);
 
@@ -66,11 +75,19 @@ public class VariableDataProvider : IVariableDataProvider
         _variableScopeDataProvider = variableScopeDataProvider;
     }
 
-    public async Task AddVariablesAsync(int variableSetId, List<Variable> variables, CancellationToken cancellationToken = default)
+    public Task AddVariablesAsync(int variableSetId, List<Variable> variables, CancellationToken cancellationToken = default)
+        => AddVariablesCoreAsync(variableSetId, variables, null, cancellationToken);
+
+    public Task AddVariablesWithPreservedCiphertextsAsync(int variableSetId, List<Variable> variables, IReadOnlySet<int> preservedCiphertextIndexes, CancellationToken cancellationToken = default)
+        => AddVariablesCoreAsync(variableSetId, variables, preservedCiphertextIndexes, cancellationToken);
+
+    private async Task AddVariablesCoreAsync(int variableSetId, List<Variable> variables, IReadOnlySet<int> preservedCiphertextIndexes, CancellationToken cancellationToken)
     {
         if (variables.Count == 0) return;
 
-        var encryptedVariables = await _encryptionService.EncryptSensitiveVariablesAsync(variables, variableSetId).ConfigureAwait(false);
+        var encryptedVariables = preservedCiphertextIndexes?.Count > 0
+            ? await _encryptionService.EncryptSensitiveVariablesAsync(variables, variableSetId, preservedCiphertextIndexes, cancellationToken).ConfigureAwait(false)
+            : await _encryptionService.EncryptSensitiveVariablesAsync(variables, variableSetId, cancellationToken).ConfigureAwait(false);
 
         foreach (var variable in encryptedVariables)
         {
@@ -104,14 +121,25 @@ public class VariableDataProvider : IVariableDataProvider
 
     public async Task<List<Variable>> GetVariablesByVariableSetIdAsync(int variableSetId, CancellationToken cancellationToken = default)
     {
-        var variables = await _repository.Query<Variable>()
-            .Where(v => v.VariableSetId == variableSetId)
-            .OrderBy(v => v.SortOrder)
-            .ThenBy(v => v.Name)
+        var variables = await StoredVariablesQuery(variableSetId)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
-        return await _encryptionService.DecryptSensitiveVariablesAsync(variables, variableSetId).ConfigureAwait(false);
+        return await _encryptionService.DecryptSensitiveVariablesAsync(variables, variableSetId, cancellationToken).ConfigureAwait(false);
     }
+
+    public Task<List<Variable>> GetVariablesForMaskingAsync(int variableSetId, CancellationToken cancellationToken = default)
+        => StoredVariablesQuery(variableSetId).ToListAsync(cancellationToken);
+
+    public Task<List<Variable>> GetStoredSensitiveVariablesForReplacementAsync(int variableSetId, CancellationToken cancellationToken = default)
+        => _repository.QueryNoTracking<Variable>(v => v.VariableSetId == variableSetId && v.IsSensitive)
+            .OrderBy(v => v.SortOrder)
+            .ThenBy(v => v.Name)
+            .ToListAsync(cancellationToken);
+
+    private IQueryable<Variable> StoredVariablesQuery(int variableSetId)
+        => _repository.QueryNoTracking<Variable>(v => v.VariableSetId == variableSetId)
+            .OrderBy(v => v.SortOrder)
+            .ThenBy(v => v.Name);
 
     public async Task<List<Variable>> GetVariablesByVariableSetIdsAsync(List<int> variableSetIds, CancellationToken cancellationToken = default)
     {
@@ -126,7 +154,7 @@ public class VariableDataProvider : IVariableDataProvider
         foreach (var variableSetId in variableSetIds)
         {
             result.AddRange(await _encryptionService.DecryptSensitiveVariablesAsync(
-                variables.Where(x => x.VariableSetId == variableSetId).ToList(), variableSetId).ConfigureAwait(false));
+                variables.Where(x => x.VariableSetId == variableSetId).ToList(), variableSetId, cancellationToken).ConfigureAwait(false));
         }
 
         return result;

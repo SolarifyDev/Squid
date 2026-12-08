@@ -29,9 +29,9 @@ public class VariableSetController : ControllerBase
     [HttpPost("update")]
     [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateVariableSetResponse))]
-    public async Task<IActionResult> UpdateVariableSetAsync([FromBody] UpdateVariableSetCommand command)
+    public async Task<IActionResult> UpdateVariableSetAsync([FromBody] UpdateVariableSetCommand command, CancellationToken cancellationToken)
     {
-        var response = await _mediator.SendAsync<UpdateVariableSetCommand, UpdateVariableSetResponse>(command).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<UpdateVariableSetCommand, UpdateVariableSetResponse>(command, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }
