@@ -459,7 +459,7 @@ public class RunbookAggregateDataProvider(
             var aggregate = await GetOwnedAggregateAsync(runbookId, projectId, spaceId, ct)
                 .ConfigureAwait(false);
 
-            await history.DeleteAllHistoryAsync(runbookId, ct).ConfigureAwait(false);
+            await history.DeleteAllHistoryAsync(aggregate.Runbook, ct).ConfigureAwait(false);
 
             var variables = await repository.Query<Variable>()
                 .Where(v => v.VariableSetId == aggregate.Runbook.VariableSetId)

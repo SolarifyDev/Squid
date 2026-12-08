@@ -860,8 +860,12 @@ public class RunbookApiIntegrationTests : TestBase
         }
     }
 
-    [Fact]
-    public async Task RunHistory_UsesRunbookOwnershipAndFiltersBeforePaging()
+    [Theory]
+    [InlineData(TaskState.Pending)]
+    [InlineData(TaskState.Executing)]
+    [InlineData(TaskState.Cancelling)]
+    [InlineData(TaskState.Paused)]
+    public async Task RunHistory_IncludesActiveRunsAndFiltersByOwnershipBeforePaging(string state)
     {
         var fixture = await SeedProjectAsync();
         var original = await SeedRunAsync(fixture.Project, TaskState.Success);
@@ -877,7 +881,7 @@ public class RunbookApiIntegrationTests : TestBase
         {
             var builder = new TestDataBuilder(repository, unitOfWork);
             var environment = await builder.CreateEnvironmentAsync("Restricted history environment");
-            var task = await builder.CreateServerTaskAsync(TaskState.Failed);
+            var task = await builder.CreateServerTaskAsync(state);
             task.ServerTaskType = RunbookTaskTypes.Runbook;
             task.ProjectId = original.ProjectId;
             task.SpaceId = original.SpaceId;
@@ -917,6 +921,7 @@ public class RunbookApiIntegrationTests : TestBase
         var first = (await Read(RunnerUserId, Page(original.RunbookId, 1))).Data;
         first.Count.ShouldBe(2);
         first.Runs.Single().Id.ShouldBe(newer.Id);
+        first.Runs.Single().State.ShouldBe(state);
         (await Read(RunnerUserId, Page(original.RunbookId, 2))).Data.Runs.Single().Id.ShouldBe(original.Id);
         (await Read(RunnerUserId, Page(otherRunbook.Id, 1))).Data.Count.ShouldBe(0);
     }

@@ -489,12 +489,6 @@ public class RunbookServiceIntegrationTests : TestBase
                 });
                 detail.PublishedSnapshotId.ShouldBe(second.Id);
                 detail.PublishedSnapshot.Version.ShouldBe(2);
-                await Should.ThrowAsync<RunbookConflictException>(() => service.DeleteRunbookAsync(new DeleteRunbookCommand
-                {
-                    Id = runbookId,
-                    ProjectId = project.Id,
-                    SpaceId = project.SpaceId
-                }));
             });
 
             db.ChangeTracker.Clear();
@@ -526,6 +520,59 @@ public class RunbookServiceIntegrationTests : TestBase
             var persisted = await db.Set<Runbook>().SingleAsync(r => r.Id == runbook.Id);
             persisted.PublishedSnapshotId.ShouldBeNull();
             (await db.Set<RunbookSnapshot>().AnyAsync(s => s.RunbookId == runbook.Id)).ShouldBeFalse();
+        });
+    }
+
+    [Fact]
+    public async Task Publish_ConcurrentRequestsCommitOneVersionAndReturnConflict()
+    {
+        await Run<SquidDbContext>(async db =>
+        {
+            var project = await SeedProjectAsync(db);
+            var runbook = await Run<IRunbookService, RunbookDto>(service =>
+                service.CreateRunbookAsync(CreateCommand(project, "Concurrent publication")));
+            var step = await SeedStepAsync(db, runbook.ProcessId, 1, "Publish script");
+            var action = await SeedActionAsync(db, step.Id, 1, "Run script");
+            await AddInlineBashScriptAsync(db, action.Id, "echo concurrent");
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var observer = new PausePublicationAfterSnapshotSaveObserver();
+            var first = Run<IRunbookService, RunbookPublishedSnapshotDto>(service =>
+                service.PublishRunbookAsync(PublishCommand(runbook.Id, project), timeout.Token),
+                builder => builder.RegisterInstance(observer).As<IRunbookPublicationWriteObserver>());
+            var secondBackend = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var second = Run<IRunbookService, SquidDbContext>(async (service, secondDb) =>
+            {
+                await observer.SnapshotSaved.Task.WaitAsync(timeout.Token);
+                await secondDb.Database.OpenConnectionAsync(timeout.Token);
+                secondBackend.SetResult(((NpgsqlConnection)secondDb.Database.GetDbConnection()).ProcessID);
+                var conflict = await Should.ThrowAsync<RunbookConflictException>(() =>
+                    service.PublishRunbookAsync(PublishCommand(runbook.Id, project), timeout.Token));
+                conflict.Code.ShouldBe("runbook.publish_conflict");
+            });
+
+            try
+            {
+                var pid = await secondBackend.Task.WaitAsync(timeout.Token);
+                // Release the first publisher only after the second has reached the competing write.
+                while (!await db.Database.SqlQuery<bool>($"""SELECT cardinality(pg_blocking_pids({pid})) > 0 AS "Value" """)
+                           .SingleAsync(timeout.Token))
+                {
+                    await Task.Delay(25, timeout.Token);
+                }
+            }
+            finally
+            {
+                observer.Continue.TrySetResult();
+                await Task.WhenAll(first, second);
+            }
+
+            var published = await first;
+            published.Version.ShouldBe(1);
+            var snapshots = await db.Set<RunbookSnapshot>().Where(s => s.RunbookId == runbook.Id).ToListAsync();
+            snapshots.Single().Id.ShouldBe(published.Id);
+            var persisted = await db.Set<Runbook>().AsNoTracking().SingleAsync(r => r.Id == runbook.Id);
+            persisted.PublishedSnapshotId.ShouldBe(published.Id);
         });
     }
 
@@ -881,4 +928,17 @@ internal sealed class FailPublicationAfterSnapshotSaveObserver : IRunbookPublica
     public Task AfterSnapshotSavedBeforePointerUpdateAsync(
         int runbookId, int snapshotId, CancellationToken cancellationToken = default) =>
         throw new InvalidOperationException("Injected failure after snapshot insertion.");
+}
+
+internal sealed class PausePublicationAfterSnapshotSaveObserver : IRunbookPublicationWriteObserver
+{
+    public TaskCompletionSource SnapshotSaved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Continue { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task AfterSnapshotSavedBeforePointerUpdateAsync(
+        int runbookId, int snapshotId, CancellationToken cancellationToken = default)
+    {
+        SnapshotSaved.SetResult();
+        return Continue.Task.WaitAsync(cancellationToken);
+    }
 }

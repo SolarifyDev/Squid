@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Requests.Deployments.Runbook;
@@ -138,9 +139,7 @@ public sealed class RunbookRunDataProvider(
             run.RunbookId == runbook.Id && run.ProjectId == runbook.ProjectId && run.SpaceId == runbook.SpaceId
             && run.Task.ServerTaskType == RunbookTaskTypes.Runbook
             && run.Task.ProjectId == run.ProjectId && run.Task.SpaceId == run.SpaceId
-            && run.Task.EnvironmentId == run.EnvironmentId
-            && run.Task.State != TaskState.Pending && run.Task.State != TaskState.Executing
-            && run.Task.State != TaskState.Cancelling && run.Task.State != TaskState.Paused);
+            && run.Task.EnvironmentId == run.EnvironmentId);
 
     public async Task<bool> FailExecutionAsync(int serverTaskId, string owner, string message, CancellationToken cancellationToken = default) =>
         await MarkFailedAsync(task => task.Id == serverTaskId && task.ServerTaskType == RunbookTaskTypes.Runbook

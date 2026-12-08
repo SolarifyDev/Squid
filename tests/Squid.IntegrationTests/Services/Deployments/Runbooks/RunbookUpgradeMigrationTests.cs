@@ -51,6 +51,9 @@ public class RunbookUpgradeMigrationTests
             (await ReadAsync(connection, "SELECT deployment_id FROM deployment_execution_checkpoint WHERE server_task_id = 102")).ShouldBe(30);
             (await ReadAsync(connection, "SELECT last_completed_batch_index FROM deployment_execution_checkpoint WHERE server_task_id = 102")).ShouldBe(3);
             (await ReadAsync(connection, "SELECT snapshot_id FROM runbook_run WHERE server_task_id = 101")).ShouldBe(22);
+            (await ReadAsync(connection, "SELECT published_snapshot_id FROM runbook WHERE id = 21")).ShouldBe(22);
+            (await ReadAsync(connection, "SELECT run_retention_policy FROM runbook WHERE id = 21")).ShouldBe(DBNull.Value);
+            (await ReadAsync(connection, "SELECT default_runbook_run_retention_policy FROM space WHERE id = 1")).ShouldBe(DBNull.Value);
             (await ReadAsync(connection, "SELECT idempotency_key FROM runbook_run WHERE server_task_id = 101")).ShouldBe(DBNull.Value);
             (await ReadAsync(connection, "SELECT cardinality(allowed_environment_ids) FROM runbook WHERE id = 21")).ShouldBe(0);
             (await ReadAsync(connection, CheckpointNullability)).ShouldBe("YES");
@@ -88,6 +91,8 @@ public class RunbookUpgradeMigrationTests
         """;
 
     private const string SeedPreviousSchema = """
+        INSERT INTO space (id, name, slug, is_default, "json", task_queue_stopped, last_modified_date)
+        VALUES (1, 'Existing space', 'existing-space', true, '{}', false, now());
         INSERT INTO deployment_process (id, space_id, project_id, process_kind, owner_id)
         VALUES (11, 1, 10, 0, NULL), (12, 1, 10, 1, 21);
         INSERT INTO variable_set (id, space_id, owner_type, owner_id)

@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using TaskState = Squid.Core.Services.Deployments.ServerTask.TaskState;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
@@ -7,7 +8,7 @@ namespace Squid.Core.Services.Deployments.Runbooks;
 
 public sealed class RunbookHistoryDataProvider(SquidDbContext dbContext, IRepository repository) : IScopedDependency
 {
-    private static readonly string[] NonTerminalStates = [TaskState.Pending, TaskState.Executing, TaskState.Cancelling, TaskState.Paused];
+    private static readonly string[] TerminalStates = [TaskState.Success, TaskState.Failed, TaskState.Cancelled, TaskState.TimedOut];
 
     public async Task<bool> LockRunbookAsync(int id, CancellationToken ct)
     {
@@ -15,8 +16,6 @@ public sealed class RunbookHistoryDataProvider(SquidDbContext dbContext, IReposi
     }
 
     public Task<bool> LockRunbookForRunAsync(int id, CancellationToken ct) => LockRunbookAsync(id, ct, exclusive: false);
-
-    public Task<bool> LockRunbookForPublishAsync(int id, CancellationToken ct) => LockRunbookAsync(id, ct, exclusive: false);
 
     private async Task<bool> LockRunbookAsync(int id, CancellationToken ct, bool exclusive)
     {
@@ -33,49 +32,37 @@ public sealed class RunbookHistoryDataProvider(SquidDbContext dbContext, IReposi
         return rows.SingleOrDefault();
     }
 
-    public Task<List<int>> GetExpiredTaskIdsAsync(int runbookId, int keepCount, DateTimeOffset cutoff, CancellationToken ct)
+    public Task<List<int>> GetExpiredTaskIdsAsync(Runbook runbook, int keepCount, DateTimeOffset cutoff, CancellationToken ct)
     {
         var expiredIds = dbContext.Database.SqlQuery<int>($"""
             SELECT id AS "Value"
             FROM (
-                SELECT run.id, run.server_task_id, run.created_date,
+                SELECT run.id, run.created_date,
                     row_number() OVER (PARTITION BY run.environment_id ORDER BY run.created_date DESC, run.id DESC) AS position
                 FROM runbook_run AS run
-                INNER JOIN server_task AS task ON task.id = run.server_task_id
-                WHERE run.runbook_id = {runbookId} AND task.server_task_type = 'Runbook'
-                  AND task.project_id = run.project_id AND task.space_id = run.space_id
-                  AND task.environment_id = run.environment_id
-                  AND task.state IN ('Success', 'Failed', 'Cancelled', 'TimedOut')
-                  AND NOT EXISTS (
-                      SELECT 1 FROM deployment_execution_checkpoint checkpoint
-                      WHERE checkpoint.server_task_id = run.server_task_id
-                  )
+                WHERE run.runbook_id = {runbook.Id} AND run.project_id = {runbook.ProjectId} AND run.space_id = {runbook.SpaceId}
             ) AS history
             WHERE position > {keepCount} AND created_date < {cutoff}
             """);
 
-        return DeletableRuns(runbookId).Where(run => expiredIds.Contains(run.Id))
+        return DeletableRuns(runbook).Where(run => expiredIds.Contains(run.Id))
             .Select(run => run.ServerTaskId).ToListAsync(ct);
     }
 
-    public async Task DeleteAllHistoryAsync(int runbookId, CancellationToken ct)
+    public async Task DeleteAllHistoryAsync(Runbook runbook, CancellationToken ct)
     {
-        var deletable = DeletableRuns(runbookId);
-        var runs = repository.QueryNoTracking<RunbookRun>(run => run.RunbookId == runbookId);
-        var hasActiveRuns = await runs.AnyAsync(run => NonTerminalStates.Contains(run.Task.State), ct).ConfigureAwait(false);
-        var runTaskIds = runs.Select(run => run.ServerTaskId);
-        var hasCheckpoint = await repository.QueryNoTracking<DeploymentExecutionCheckpoint>()
-            .AnyAsync(checkpoint => runTaskIds.Contains(checkpoint.ServerTaskId), ct).ConfigureAwait(false);
-        if (hasActiveRuns || hasCheckpoint)
-            throw new Exceptions.RunbookConflictException("runbook.active_history",
-                "This Runbook has unfinished runs or execution checkpoints that still need to be resolved.");
+        var taskIds = await DeletableRuns(runbook).Select(run => run.ServerTaskId).ToListAsync(ct).ConfigureAwait(false);
+        var hasProtectedRuns = await repository.QueryNoTracking<RunbookRun>(run => run.RunbookId == runbook.Id)
+            .AnyAsync(run => !taskIds.Contains(run.ServerTaskId), ct).ConfigureAwait(false);
+        if (hasProtectedRuns)
+            throw new RunbookConflictException("runbook.active_history",
+                "Every run must have a recognized terminal state, matching task ownership, and no execution checkpoint before deletion.");
 
-        var taskIds = await deletable.Select(run => run.ServerTaskId).ToListAsync(ct).ConfigureAwait(false);
-        await DeleteRunsAsync(runbookId, taskIds, ct).ConfigureAwait(false);
+        await DeleteRunsAsync(runbook.Id, taskIds, ct).ConfigureAwait(false);
 
-        await repository.ExecuteUpdateAsync<Runbook>(r => r.Id == runbookId && r.PublishedSnapshotId != null,
+        await repository.ExecuteUpdateAsync<Runbook>(r => r.Id == runbook.Id && r.PublishedSnapshotId != null,
             update => update.SetProperty(r => r.PublishedSnapshotId, (int?)null), ct).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<RunbookSnapshot>(snapshot => snapshot.RunbookId == runbookId, ct).ConfigureAwait(false);
+        await repository.ExecuteDeleteAsync<RunbookSnapshot>(snapshot => snapshot.RunbookId == runbook.Id, ct).ConfigureAwait(false);
     }
 
     // The caller holds the Runbook row lock and transaction for selection and deletion.
@@ -84,19 +71,20 @@ public sealed class RunbookHistoryDataProvider(SquidDbContext dbContext, IReposi
         if (taskIds.Count == 0) return;
 
         await repository.ExecuteDeleteAsync<ServerTaskLog>(log => taskIds.Contains(log.ServerTaskId), ct).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<ActivityLog>(log => taskIds.Contains(log.ServerTaskId), ct).ConfigureAwait(false);
+        await repository.ExecuteDeleteAsync<Squid.Core.Persistence.Entities.Deployments.ActivityLog>(log => taskIds.Contains(log.ServerTaskId), ct).ConfigureAwait(false);
         await repository.ExecuteDeleteAsync<DeploymentInterruption>(item => taskIds.Contains(item.ServerTaskId), ct).ConfigureAwait(false);
         await repository.ExecuteDeleteAsync<RunbookRun>(run => run.RunbookId == runbookId && taskIds.Contains(run.ServerTaskId), ct).ConfigureAwait(false);
         await repository.ExecuteDeleteAsync<ServerTaskEntity>(task => taskIds.Contains(task.Id), ct).ConfigureAwait(false);
     }
 
-    private IQueryable<RunbookRun> DeletableRuns(int runbookId)
+    private IQueryable<RunbookRun> DeletableRuns(Runbook runbook)
     {
         var checkpoints = repository.QueryNoTracking<DeploymentExecutionCheckpoint>();
         return repository.QueryNoTracking<RunbookRun>(run =>
-            run.RunbookId == runbookId && run.Task.ServerTaskType == RunbookTaskTypes.Runbook
+            run.RunbookId == runbook.Id && run.ProjectId == runbook.ProjectId && run.SpaceId == runbook.SpaceId
+            && run.Task.ServerTaskType == RunbookTaskTypes.Runbook
             && run.Task.ProjectId == run.ProjectId && run.Task.SpaceId == run.SpaceId
-            && run.Task.EnvironmentId == run.EnvironmentId && !NonTerminalStates.Contains(run.Task.State)
+            && run.Task.EnvironmentId == run.EnvironmentId && TerminalStates.Contains(run.Task.State)
             && !checkpoints.Any(checkpoint => checkpoint.ServerTaskId == run.ServerTaskId));
     }
 }

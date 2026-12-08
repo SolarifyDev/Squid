@@ -38,8 +38,7 @@ public sealed class RunbookPublicationDataProvider(
     IRepository repository,
     IUnitOfWork unitOfWork,
     IDeploymentSnapshotService snapshotService,
-    IRunbookPublicationWriteObserver writeObserver,
-    RunbookHistoryDataProvider history) : IRunbookPublicationDataProvider
+    IRunbookPublicationWriteObserver writeObserver) : IRunbookPublicationDataProvider
 {
     public async Task<RunbookPublishedSnapshotDto> PublishAsync(
         int id, int projectId, int spaceId, int publishedBy, CancellationToken ct)
@@ -51,8 +50,6 @@ public sealed class RunbookPublicationDataProvider(
 
         try
         {
-            if (!await history.LockRunbookForPublishAsync(id, ct).ConfigureAwait(false))
-                throw new RunbookEntityNotFoundException("Runbook", id);
             var runbook = await repository.Query<Runbook>(
                     r => r.Id == id && r.ProjectId == projectId && r.SpaceId == spaceId)
                 .SingleOrDefaultAsync(ct).ConfigureAwait(false)
