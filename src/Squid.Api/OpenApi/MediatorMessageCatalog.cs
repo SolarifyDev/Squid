@@ -12,10 +12,14 @@ public sealed class MediatorMessageCatalog
     private static readonly Type[] HandlerDefinitions = [typeof(IRequestHandler<,>), typeof(ICommandHandler<,>)];
 
     private readonly ILookup<Type, Type> _messagesByResponse;
+    private readonly ILookup<Type, Type> _responsesByMessage;
 
     public MediatorMessageCatalog(IEnumerable<(Type Message, Type Response)> handled)
     {
-        _messagesByResponse = handled.Distinct().ToLookup(h => h.Response, h => h.Message);
+        var pairs = handled.Distinct().ToList();
+
+        _messagesByResponse = pairs.ToLookup(h => h.Response, h => h.Message);
+        _responsesByMessage = pairs.ToLookup(h => h.Message, h => h.Response);
     }
 
     public static MediatorMessageCatalog FromHandlers(Assembly assembly) => new(assembly.GetTypes().Where(t => t.IsClass && !t.IsAbstract).SelectMany(HandledPairs));
@@ -28,6 +32,14 @@ public sealed class MediatorMessageCatalog
         var messages = _messagesByResponse[response].ToList();
 
         return messages.Count == 1 ? messages[0] : null;
+    }
+
+    /// <summary>The response type the one handler of <paramref name="message"/> answers; null when no handler, or more than one, answers it with a response.</summary>
+    public Type ResponseOf(Type message)
+    {
+        var responses = _responsesByMessage[message].ToList();
+
+        return responses.Count == 1 ? responses[0] : null;
     }
 
     private static IEnumerable<(Type Message, Type Response)> HandledPairs(Type handler) => handler.GetInterfaces().Where(IsHandlerWithResponse).Select(i => (i.GetGenericArguments()[0], i.GetGenericArguments()[1]));

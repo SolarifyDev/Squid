@@ -6,8 +6,12 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Squid.Core.Middlewares.Logging;
+using Squid.Message.Attributes;
 using Squid.Message.Commands.Account;
 using Squid.Message.Commands.Deployments.Certificate;
+using Squid.Message.Commands.Machine;
+using Squid.Message.Commands.Plans;
+using Squid.Message.Models.Plans;
 using Squid.Message.Commands.OctopusImport;
 
 namespace Squid.UnitTests.Middlewares;
@@ -64,6 +68,28 @@ public class LoggerSpecificationTests
         rendered.ShouldNotContain(password);
     }
 
+    // Task log reads are polled; the lines are already stored, so the response is logged as counts and cursors.
+    [Fact]
+    public async Task AfterExecute_TaskLogReads_LogACountAndTheCursor_NotTheLines()
+    {
+        const string line = "a-line-that-is-already-in-the-task-log";
+        var (sink, context, sut) = CreateHarness(new Squid.Message.Requests.Deployments.ServerTask.WaitServerTaskProgressRequest { TaskId = 1 });
+        context.SetupGet(c => c.Result).Returns(new Squid.Message.Requests.Deployments.ServerTask.WaitServerTaskProgressResponse { Data = new Squid.Message.Models.Deployments.ServerTask.ServerTaskProgressUpdateDto { State = "Executing", NextSequenceNumber = 9, NewLines = [new() { SequenceNumber = 9, MessageText = line }] } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain(line);
+        rendered.ShouldContain("Lines: 1");
+        rendered.ShouldContain("NextSequenceNumber: 9");
+
+        context.SetupGet(c => c.Result).Returns(new Squid.Message.Requests.Deployments.ServerTask.GetServerTaskLogsResponse { Data = new Squid.Message.Models.Deployments.ServerTask.ServerTaskLogPageDto { Items = [new() { SequenceNumber = 3, MessageText = line }], NextAfterSequenceNumber = 3 } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        sink.Events.Last().RenderMessage().ShouldNotContain(line);
+    }
+
     [Fact]
     public async Task AfterExecute_WhenResponseContainsApiKey_RedactsApiKey()
     {
@@ -106,6 +132,123 @@ public class LoggerSpecificationTests
         rendered.ShouldNotContain("API-INURL");
         rendered.ShouldNotContain("/octo");
         rendered.ShouldContain("octopus.example.com:8443");
+    }
+
+    private const string BootstrapKey = "bootstrap-key-in-script-value";
+
+    public static IEnumerable<object[]> InstallScriptResponses()
+    {
+        yield return [new GenerateTentacleInstallScriptCommand { MachineName = "web-1" }, new GenerateTentacleInstallScriptResponse { Data = new GenerateTentacleInstallScriptData { ServerThumbprint = "THUMB-SHOWN", Scripts = [new TentacleInstallScript { Label = "Linux (bash)", Content = $"install --apiKey=\"{BootstrapKey}\"" }] } }, new[] { "THUMB-SHOWN", "Linux (bash)" }];
+        yield return [new GenerateKubernetesAgentInstallScriptCommand { AgentName = "k8s-1" }, new GenerateKubernetesAgentInstallScriptResponse { Data = new GenerateKubernetesAgentInstallScriptData { SubscriptionId = "subscription-shown", NfsCsiDriverRequired = true, AgentInstallScript = $"helm upgrade --set bootstrap.apiKey=\"{BootstrapKey}\"" } }, new[] { "subscription-shown" }];
+    }
+
+    [Theory]
+    [MemberData(nameof(InstallScriptResponses))]
+    public async Task AfterExecute_WhenAnInstallScriptCarriesTheBootstrapKey_LeavesTheScriptOut_AndLogsTheRest(IMessage command, object response, string[] shown)
+    {
+        var (sink, context, sut) = CreateHarness(command);
+        context.SetupGet(c => c.Result).Returns(response);
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain(BootstrapKey);
+        foreach (var value in shown) rendered.ShouldContain(value);
+    }
+
+    [Fact]
+    public async Task AfterExecute_WhenAPlanAppliedAnInstallScriptOperation_LeavesTheNestedScriptOut()
+    {
+        var data = new GenerateTentacleInstallScriptData { ServerThumbprint = "THUMB-SHOWN", Scripts = [new TentacleInstallScript { Label = "Linux (bash)", Content = $"install --apiKey=\"{BootstrapKey}\"" }] };
+        var (sink, context, sut) = CreateHarness(new ApplyPlanCommand());
+        context.SetupGet(c => c.Result).Returns(new ApplyPlanResponse { Data = new ApplyPlanResultDto { PlanId = "plan-shown", Operations = [new PlanOperationResultDto { Ref = "script", Data = data }] } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain(BootstrapKey);
+        rendered.ShouldContain("plan-shown");
+        rendered.ShouldContain("THUMB-SHOWN");
+    }
+
+    [Fact]
+    public async Task AfterExecute_WhenAnUploadTicketIsIssued_LogsItsExpiry_NeverTheUrlOrTheCurl()
+    {
+        const string ticket = "squ1.ticket-in-url.signature";
+        var expiresAt = new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero);
+        var (sink, context, sut) = CreateHarness(new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand());
+        context.SetupGet(c => c.Result).Returns(new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketResponse { Data = new Squid.Message.Commands.BuiltInPackages.PackageUploadTicketDto { UploadUrl = $"https://squid/api/v2/package-uploads/{ticket}", PageUrl = $"https://squid/uploads/{ticket}", Method = "POST", Curl = $"curl '{ticket}'", ExpiresAt = expiresAt } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain(ticket);
+        rendered.ShouldContain("2026");
+        rendered.ShouldContain("POST");
+    }
+
+    [Fact]
+    public async Task AfterExecute_LeavesTheResponseTheCallerGetsUntouched()
+    {
+        var script = new TentacleInstallScript { Label = "Linux (bash)", Content = $"install --apiKey=\"{BootstrapKey}\"" };
+        var (_, context, sut) = CreateHarness(new GenerateTentacleInstallScriptCommand());
+        context.SetupGet(c => c.Result).Returns(new GenerateTentacleInstallScriptResponse { Data = new GenerateTentacleInstallScriptData { Scripts = [script] } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        script.Content.ShouldBe($"install --apiKey=\"{BootstrapKey}\"");
+    }
+
+    [Fact]
+    public async Task BeforeExecute_LeavesOutSecretFields_NestedAndInCollections_AndSecretWhenFieldsWhoseFlagIsSet()
+    {
+        var (sink, context, sut) = CreateHarness(new MarkedCommand
+        {
+            Name = "top-shown",
+            Hidden = "top-hidden",
+            Child = new MarkedPart { Label = "nested-shown", Hidden = "nested-hidden" },
+            Parts = [new MarkedPart { Label = "listed-shown", Hidden = "listed-hidden" }],
+            Notes = [new FlaggedNote { Flag = true, Note = "flagged-note" }, new FlaggedNote { Flag = false, Note = "plain-note" }]
+        });
+
+        await sut.BeforeExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain("top-hidden");
+        rendered.ShouldNotContain("nested-hidden");
+        rendered.ShouldNotContain("listed-hidden");
+        rendered.ShouldNotContain("flagged-note");
+        rendered.ShouldContain("top-shown");
+        rendered.ShouldContain("nested-shown");
+        rendered.ShouldContain("listed-shown");
+        rendered.ShouldContain("plain-note");
+    }
+
+    private sealed class MarkedCommand : ICommand
+    {
+        public string Name { get; set; }
+
+        [SecretField] public string Hidden { get; set; }
+
+        public MarkedPart Child { get; set; }
+
+        public List<MarkedPart> Parts { get; set; }
+
+        public List<FlaggedNote> Notes { get; set; }
+    }
+
+    private sealed class MarkedPart
+    {
+        public string Label { get; set; }
+
+        [SecretField] public string Hidden { get; set; }
+    }
+
+    private sealed class FlaggedNote
+    {
+        public bool Flag { get; set; }
+
+        [SecretWhen(nameof(Flag))] public string Note { get; set; }
     }
 
     private static (CollectingSink Sink, Mock<IContext<IMessage>> Context, LoggerSpecification<IContext<IMessage>> Sut)

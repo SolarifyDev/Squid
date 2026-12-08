@@ -1,7 +1,7 @@
 ### static Context
 exit=1
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=AKIAEXAMPLE1234 --exec-env=AWS_SECRET_ACCESS_KEY=static-secret --exec-env=AWS_SESSION_TOKEN=
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 kubectl get --raw /api
@@ -27,7 +27,7 @@ DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServices
 ### static Setup
 exit=0
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=AKIAEXAMPLE1234 --exec-env=AWS_SECRET_ACCESS_KEY=static-secret --exec-env=AWS_SESSION_TOKEN=
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 --stdout--
@@ -44,9 +44,10 @@ SQUID_KUBECONFIG=<work>/kubectl-config-X
 ### static+ep Context
 exit=1
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --cli-input-json file:///tmp/aws-assume-X
+aws-input {"ExternalId": "ext-endpoint"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 kubectl get --raw /api
@@ -73,9 +74,10 @@ DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServices
 ### static+ep Setup
 exit=0
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --cli-input-json file://<work>/aws-assume-X
+aws-input {"ExternalId": "ext-endpoint"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 --stdout--
@@ -93,9 +95,10 @@ SQUID_KUBECONFIG=<work>/kubectl-config-X
 ### role Context
 exit=1
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id ext-account
+aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --cli-input-json file:///tmp/aws-assume-X
+aws-input {"ExternalId": "ext-account"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 kubectl get --raw /api
@@ -121,9 +124,10 @@ DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServices
 ### role Setup
 exit=0
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id ext-account
+aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --cli-input-json file://<work>/aws-assume-X
+aws-input {"ExternalId": "ext-account"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 --stdout--
@@ -140,11 +144,13 @@ SQUID_KUBECONFIG=<work>/kubectl-config-X
 ### role+ep Context
 exit=1
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id ext-account
+aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --cli-input-json file:///tmp/aws-assume-X
+aws-input {"ExternalId": "ext-account"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --cli-input-json file:///tmp/aws-assume-X
+aws-input {"ExternalId": "ext-endpoint"}
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 kubectl get --raw /api
@@ -171,11 +177,13 @@ DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServices
 ### role+ep Setup
 exit=0
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --external-id ext-account
+aws sts assume-role --role-arn arn:aws:iam::111122223333:role/deployer --role-session-name squid-deploy --duration-seconds 1800 --cli-input-json file://<work>/aws-assume-X
+aws-input {"ExternalId": "ext-account"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --cli-input-json file://<work>/aws-assume-X
+aws-input {"ExternalId": "ext-endpoint"}
 aws-env AWS_SESSION_TOKEN=assumed-session AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 --stdout--
@@ -234,9 +242,10 @@ SQUID_KUBECONFIG=<work>/kubectl-config-X
 ### oidc+ep Context
 exit=1
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --cli-input-json file:///tmp/aws-assume-X
+aws-input {"ExternalId": "ext-endpoint"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-arg=--role-arn --exec-arg=arn:aws:iam::1:role/oidc --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session --exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/aws-token-X --exec-env=AWS_ROLE_ARN=arn:aws:iam::1:role/oidc
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-arg=--role-arn --exec-arg=arn:aws:iam::1:role/oidc --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__ --exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/aws-token-X --exec-env=AWS_ROLE_ARN=arn:aws:iam::1:role/oidc
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 kubectl get --raw /api
@@ -262,9 +271,10 @@ DIAGNOSIS: AWS accepts the credentials of account 'ops' (id 5, AmazonWebServices
 ### oidc+ep Setup
 exit=0
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --cli-input-json file://<work>/aws-assume-X
+aws-input {"ExternalId": "ext-endpoint"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-arg=--role-arn --exec-arg=arn:aws:iam::1:role/oidc --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session --exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=<work>/aws-token-X --exec-env=AWS_ROLE_ARN=arn:aws:iam::1:role/oidc
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-arg=--role-arn --exec-arg=arn:aws:iam::1:role/oidc --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__ --exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=<work>/aws-token-X --exec-env=AWS_ROLE_ARN=arn:aws:iam::1:role/oidc
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 --stdout--
@@ -322,9 +332,10 @@ SQUID_KUBECONFIG=<work>/kubectl-config-X
 ### instance+ep Context
 exit=1
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --cli-input-json file:///tmp/aws-assume-X
+aws-input {"ExternalId": "ext-endpoint"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 kubectl get --raw /api
@@ -350,9 +361,10 @@ DIAGNOSIS: AWS accepts the credentials of the IAM role of the instance Squid run
 ### instance+ep Setup
 exit=0
 kubectl config set-cluster squid-cluster --server=https://k8s.example.com:6443
-aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --external-id ext-endpoint
+aws sts assume-role --role-arn arn:aws:iam::444455556666:role/eks-admin --role-session-name squid-deploy --duration-seconds 900 --cli-input-json file://<work>/aws-assume-X
+aws-input {"ExternalId": "ext-endpoint"}
 aws-env AWS_SESSION_TOKEN=<unset> AWS_PROFILE=<unset> AWS_DEFAULT_PROFILE=<unset>
-kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=ASIAASSUMED --exec-env=AWS_SECRET_ACCESS_KEY=assumed-secret --exec-env=AWS_SESSION_TOKEN=assumed-session
+kubectl config set-credentials squid-user --exec-api-version=client.authentication.k8s.io/v1beta1 --exec-command=aws --exec-arg=eks --exec-arg=get-token --exec-arg=--cluster-name --exec-arg=prod --exec-arg=--region --exec-arg=us-east-1 --exec-env=AWS_ACCESS_KEY_ID=__SQUID_SECRET_1__ --exec-env=AWS_SECRET_ACCESS_KEY=__SQUID_SECRET_2__ --exec-env=AWS_SESSION_TOKEN=__SQUID_SECRET_3__
 kubectl config set-context squid-context --cluster=squid-cluster --user=squid-user --namespace=default
 kubectl config use-context squid-context
 --stdout--

@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Runbook;
 
 [RequiresPermission(Permission.RunbookRun)]
+[MessageSummary("Cancel a Runbook run.")]
+[ChangeRisk(ChangeRisk.High)]
 public sealed class CancelRunbookRunCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.RunbookRun)]

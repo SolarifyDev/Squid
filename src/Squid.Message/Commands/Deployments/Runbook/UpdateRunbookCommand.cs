@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Runbook;
 
 [RequiresPermission(Permission.RunbookEdit)]
+[MessageSummary("Update a Runbook's settings.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateRunbookCommand : ICommand, ISpaceScoped
 {
     [ResourceScopeExempt("The Runbook must belong to the scoped project and space; the handler verifies ownership.")]

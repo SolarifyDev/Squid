@@ -29,6 +29,7 @@ GCLOUD_CONFIG_DIR=""
 # Temp credential files are cleaned up after kubectl config calls below.
 # Kubeconfig file is cleaned up when the work directory is deleted.
 AWS_EXEC_CONFIGURED=""
+AWS_ASSUME_INPUT_FILE=""
 
 # >>> shared kubectl context (KubectlContext.sh and KubectlContextSetup.sh keep this block byte-identical)
 TARGET_NAME="$(b64d '{{TargetName}}')"
@@ -227,8 +228,15 @@ assume_aws_role() {
     fi
     ASSUME_CMD=(aws sts assume-role --role-arn "$role_arn" --role-session-name "squid-deploy")
     if [ -n "$duration" ]; then ASSUME_CMD+=(--duration-seconds "$duration"); fi
-    if [ -n "$external_id" ]; then ASSUME_CMD+=(--external-id "$external_id"); fi
-    ASSUMED="$("${ASSUME_CMD[@]}")" || { echo "ERROR: $failure" >&2; exit 1; }
+    # The external id is a secret: the AWS CLI reads it from a 0600 file (--cli-input-json), not from its arguments.
+    if [ -n "$external_id" ]; then
+        AWS_ASSUME_INPUT_FILE="$(mktemp "$SCRATCH_DIR/aws-assume-XXXXXX")"
+        yaml_double_quote "$external_id"
+        printf '{"ExternalId": %s}\n' "$YAML_QUOTED" > "$AWS_ASSUME_INPUT_FILE"
+        ASSUME_CMD+=(--cli-input-json "file://$AWS_ASSUME_INPUT_FILE")
+    fi
+    ASSUMED="$("${ASSUME_CMD[@]}")" || { rm -f "$AWS_ASSUME_INPUT_FILE"; echo "ERROR: $failure" >&2; exit 1; }
+    rm -f "$AWS_ASSUME_INPUT_FILE"
     export AWS_ACCESS_KEY_ID="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")"
     export AWS_SECRET_ACCESS_KEY="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")"
     export AWS_SESSION_TOKEN="$(echo "$ASSUMED" | python3 -c "import sys,json; print(json.load(sys.stdin)['Credentials']['SessionToken'])")"
@@ -257,6 +265,58 @@ write_kube_credential_file() {
     done
 }
 
+# Secrets never ride on a command line: `ps` and /proc/<pid>/cmdline show every argument of a running process to every
+# other process on the host. kubectl is given a placeholder where a secret belongs and writes the kubeconfig exactly as
+# before; the secret is then written over the placeholder in the 0600 kubeconfig with shell builtins only (no external
+# process sees it). The result is the same kubeconfig, the secret as a double-quoted YAML scalar.
+KUBECONFIG_SECRET_VALUES=()
+
+# Sets YAML_QUOTED to $1 as a double-quoted YAML (and JSON) scalar.
+yaml_double_quote() {
+    local v="$1" i c patsub=0
+    # Bash 5.2 reads an unquoted & (and a backslash before it) in a replacement as "the matched text": switch that off here.
+    if shopt -q patsub_replacement 2>/dev/null; then patsub=1; shopt -u patsub_replacement; fi
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    v="${v//$'\n'/\\n}"
+    v="${v//$'\r'/\\r}"
+    v="${v//$'\t'/\\t}"
+    case "$v" in
+        *[[:cntrl:]]*)
+            for i in {1..31} 127; do
+                printf -v c "\\x$(printf '%02x' "$i")"
+                v="${v//"$c"/\\u$(printf '%04X' "$i")}"
+            done
+            ;;
+    esac
+    YAML_QUOTED="\"$v\""
+    if [ "$patsub" = 1 ]; then shopt -s patsub_replacement; fi
+}
+
+# Sets SECRET_ARG to the argument for kubectl: $1 is its fixed part (--token=), $2 the secret, which is kept for
+# apply_kubeconfig_secrets and replaced by a placeholder. An empty secret is not a secret: it stays as it was.
+defer_kubeconfig_secret() {
+    if [ -z "$2" ]; then SECRET_ARG="$1"; return 0; fi
+    KUBECONFIG_SECRET_VALUES+=("$2")
+    SECRET_ARG="$1__SQUID_SECRET_${#KUBECONFIG_SECRET_VALUES[@]}__"
+}
+
+apply_kubeconfig_secrets() {
+    local i placeholder content before
+    for ((i = 1; i <= ${#KUBECONFIG_SECRET_VALUES[@]}; i++)); do
+        placeholder="__SQUID_SECRET_${i}__"
+        content="$(<"$KUBECONFIG_PATH")"
+        case "$content" in
+            *"$placeholder"*) ;;
+            *) echo "ERROR: kubectl did not write the credentials into the kubeconfig" >&2; exit 1 ;;
+        esac
+        before="${content%%"$placeholder"*}"
+        yaml_double_quote "${KUBECONFIG_SECRET_VALUES[$((i - 1))]}"
+        printf '%s\n' "$before$YAML_QUOTED${content#*"$placeholder"}" > "$KUBECONFIG_PATH"
+    done
+    KUBECONFIG_SECRET_VALUES=()
+}
+
 # The kubeconfig carries what the token plugin needs (--exec-env), so kubectl authenticates the same way
 # whether it runs inside this script or in a separate (non-shell) user-script process that never sees this
 # script's environment. Extra arguments are for `aws eks get-token`.
@@ -272,7 +332,9 @@ set_aws_exec_credentials() {
         echo "  EKS token:   signed by Squid ($KUBE_CREDENTIAL_PLUGIN kube-credential)"
     else
         if [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
-            AWS_EXEC_ENV+=("--exec-env=AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" "--exec-env=AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}" "--exec-env=AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}")
+            defer_kubeconfig_secret "--exec-env=AWS_ACCESS_KEY_ID=" "$AWS_ACCESS_KEY_ID"; AWS_EXEC_ENV+=("$SECRET_ARG")
+            defer_kubeconfig_secret "--exec-env=AWS_SECRET_ACCESS_KEY=" "${AWS_SECRET_ACCESS_KEY:-}"; AWS_EXEC_ENV+=("$SECRET_ARG")
+            defer_kubeconfig_secret "--exec-env=AWS_SESSION_TOKEN=" "${AWS_SESSION_TOKEN:-}"; AWS_EXEC_ENV+=("$SECRET_ARG")
         fi
         if [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then
             AWS_EXEC_ENV+=("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$AWS_WEB_IDENTITY_TOKEN_FILE" "--exec-env=AWS_ROLE_ARN=${AWS_ROLE_ARN:-}")
@@ -284,6 +346,7 @@ set_aws_exec_credentials() {
         "${AWS_EXEC_COMMAND[@]}" \
         ${AWS_EXEC_ENV[@]+"${AWS_EXEC_ENV[@]}"} \
         || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+    apply_kubeconfig_secrets
     AWS_EXEC_CONFIGURED="true"
 }
 
@@ -294,8 +357,10 @@ case "$ACCOUNT_TYPE" in
         b64d '{{Token}}' > "$CRED_FILE"
         TOKEN="$(cat "$CRED_FILE")"
         require_input "$TOKEN" "the token of $AUTH_IDENTITY is empty. Edit the account and paste a valid bearer (service account) token."
-        "$KUBECTL_EXE" config set-credentials "$USER_NAME" --token="$TOKEN" \
+        defer_kubeconfig_secret --token= "$TOKEN"
+        "$KUBECTL_EXE" config set-credentials "$USER_NAME" "$SECRET_ARG" \
             || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+        apply_kubeconfig_secrets
         ;;
     "UsernamePassword")
         CRED_FILE="$(mktemp "$SCRATCH_DIR/cred-pass-XXXXXX")"
@@ -304,8 +369,10 @@ case "$ACCOUNT_TYPE" in
         AUTH_PASSWORD="$(cat "$CRED_FILE")"
         require_input "$AUTH_USERNAME" "the username of $AUTH_IDENTITY is empty. Edit the account and enter the username."
         require_input "$AUTH_PASSWORD" "the password of $AUTH_IDENTITY is empty. Edit the account and enter the password."
-        "$KUBECTL_EXE" config set-credentials "$USER_NAME" --username="$AUTH_USERNAME" --password="$AUTH_PASSWORD" \
+        defer_kubeconfig_secret --password= "$AUTH_PASSWORD"
+        "$KUBECTL_EXE" config set-credentials "$USER_NAME" --username="$AUTH_USERNAME" "$SECRET_ARG" \
             || { echo "ERROR: kubectl config set-credentials failed" >&2; exit 1; }
+        apply_kubeconfig_secrets
         ;;
     "ClientCertificate")
         CLIENT_CERT="$(b64d '{{ClientCertificateData}}')"
@@ -362,6 +429,10 @@ case "$ACCOUNT_TYPE" in
             if [ ! -s "$CRED_FILE" ]; then
                 fail_connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
             fi
+            # Known exposure: `az login` accepts the client secret / federated token only as an argument (-p, --federated-token);
+            # it has no environment, file or stdin form (Microsoft Learn: "Sign in with Azure CLI using a service principal").
+            # While it runs, the secret is in its command line. A server that ships squid-calamari never gets here: it signs
+            # in natively (get_aks_credentials_natively) with the secret in a 0600 file.
             az login --service-principal \
                 -u "$AZURE_CLIENT_ID" -p "$(cat "$CRED_FILE")" --tenant "$AZURE_TENANT_ID" \
                 || { echo "ERROR: az login failed" >&2; exit 1; }
@@ -376,6 +447,10 @@ case "$ACCOUNT_TYPE" in
             export AZURE_CONFIG_DIR
             AZURE_OIDC_TOKEN="$(b64d '{{AzureOidcToken}}')"
             require_input "$AZURE_OIDC_TOKEN" "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
+            # Known exposure: `az login` accepts the client secret / federated token only as an argument (-p, --federated-token);
+            # it has no environment, file or stdin form (Microsoft Learn: "Sign in with Azure CLI using a service principal").
+            # While it runs, the secret is in its command line. A server that ships squid-calamari never gets here: it signs
+            # in natively (get_aks_credentials_natively) with the secret in a 0600 file.
             az login --service-principal --federated-token "$AZURE_OIDC_TOKEN" \
                 -u "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
                 || { echo "ERROR: az login (OIDC) failed" >&2; exit 1; }
@@ -417,6 +492,11 @@ case "$ACCOUNT_TYPE" in
         ;;
     "PodServiceAccount")
         POD_SA_DIR="$(b64d '{{PodServiceAccountDirectory}}')"
+        if { [ -d "$POD_SA_DIR" ] && [ ! -x "$POD_SA_DIR" ]; } || { [ -e "$POD_SA_DIR/token" ] && [ ! -r "$POD_SA_DIR/token" ]; }; then
+            POD_SA_WHO="$(id -un 2>/dev/null || echo unknown) (uid $(id -u), gid $(id -g))"
+            POD_SA_SEEN="$(ls -ldL "$POD_SA_DIR" "$POD_SA_DIR/token" 2>&1 | tr '\n' ';' || true)"
+            fail_connect "the target uses the Pod Service Account, but this script runs as $POD_SA_WHO and cannot read $POD_SA_DIR/token [$POD_SA_SEEN]. The Squid server pod's securityContext (runAsUser or fsGroup) mounts the token readable only by that user or group. Remove runAsUser and fsGroup from the Squid server pod, set ScriptEnvironment:RunAsRunnerUser=false on the server, or select an account on the target instead."
+        fi
         if [ ! -f "$POD_SA_DIR/token" ]; then
             fail_connect "the target uses the Pod Service Account, but $POD_SA_DIR/token does not exist, so Squid is not running in a Kubernetes pod with a mounted service account. Run Squid inside the cluster, or select an account on the target instead."
         fi

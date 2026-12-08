@@ -32,10 +32,12 @@ namespace Squid.Core.Services.Machines.Upgrade.Methods;
 public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
 {
     /// <summary>
-    /// Directory where the pre-upgrade rollback snapshot .deb is stored.
-    /// Owned by the service user; pre-created by install-tentacle.sh as
-    /// part of the state dir provisioning. Mirror constant on the Phase B
-    /// failure-rollback path — both must reference the same string.
+    /// LEGACY snapshot directory: owned by the service user, written by a curl that runs as that
+    /// user. Only hosts that still have the pre-fix sudoers use it (and only until their first
+    /// upgrade under this server moves them to the least-privilege layout, which deletes it): a
+    /// root <c>dpkg -i</c> over a file the service user can replace is a root shell. Hosts with
+    /// <see cref="LinuxUpgradePrivHelper.FilePath"/> take the snapshot as root into
+    /// <see cref="LinuxUpgradePrivHelper.RollbackSnapshotDir"/> instead.
     /// </summary>
     public const string RollbackSnapshotDir = "/var/lib/squid-tentacle/rollback";
 
@@ -75,8 +77,9 @@ public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
         //   -o APT::Get::List-Cleanup=0          (don't prune other lists)
         //   -o Acquire::http::Timeout=60         (fail fast on wedged networks)
         //   -o Acquire::Retries=1                (single retry, not default 3)
-        // 1.9.9+ hosts run these through LinuxPackageInstallHelper (same flags,
-        // baked into the helper); older hosts keep the exact legacy invocation
+        // Hosts on the least-privilege layout run these through the upgrade-priv
+        // package-install verb, 1.9.9+ hosts through LinuxPackageInstallHelper (same
+        // flags, baked into each); older hosts keep the exact legacy invocation
         // below, which their argument-wildcard sudoers rules match.
         return $$"""
                  if [ "$INSTALL_OK" != "1" ]; then
@@ -153,6 +156,8 @@ public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
                        OLD_VERSION_APT="<none>"
                      fi
 
+                     {{LinuxPackageInstallDispatch.RenderSelect()}}
+
                      # ── C1 (1.6.0): pre-upgrade snapshot for auto-rollback ─────────
                      # Download the CURRENT version's .deb from GitHub Releases so
                      # Phase B can `dpkg -i --force-downgrade` it on health-check
@@ -170,7 +175,19 @@ public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
                      # snapshot URL or file path — mirrors safe_version() in the
                      # main script's Phase B rollback path.
                      SQUID_UPGRADE_ROLLBACK_SNAPSHOT=""
-                     if [ "$OLD_VERSION_APT" != "<none>" ] \
+                     if [ -n "$PRIV_PING" ]; then
+                       # Least-privilege host: ROOT takes the snapshot from the signed Squid repo into a
+                       # root-owned dir and records its sha256; the rollback applies only that verified
+                       # file. (The version above is already sanitized; the helper validates it again.)
+                       if [ "$OLD_VERSION_APT" != "<none>" ]; then
+                         if SNAPSHOT_OUT=$(sudo -n "{{LinuxUpgradePrivHelper.FilePath}}" snapshot-apt "$OLD_VERSION_APT" 2>&1); then
+                           SQUID_UPGRADE_ROLLBACK_SNAPSHOT=$(printf '%s\n' "$SNAPSHOT_OUT" | sed -n 's/^snapshot=//p' | tail -n 1)
+                           echo "[upgrade-method:apt] Rollback snapshot saved to $SQUID_UPGRADE_ROLLBACK_SNAPSHOT (root-owned, checksummed)"
+                         else
+                           echo "[upgrade-method:apt] WARNING: snapshot unavailable — auto-rollback unavailable for this upgrade (will fall back to manual instruction on failure)"
+                         fi
+                       fi
+                     elif [ "$OLD_VERSION_APT" != "<none>" ] \
                           && printf '%s' "$OLD_VERSION_APT" | grep -qE '^[a-zA-Z0-9._~+-]+$'; then
                        ARCH_DEB=$(dpkg --print-architecture 2>/dev/null || echo amd64)
                        GH_BASE_URL="${SQUID_GITHUB_RELEASE_BASE_URL:-https://github.com/SolarifyDev/Squid/releases/download}"
@@ -201,11 +218,21 @@ public sealed class AptUpgradeMethod : ILinuxUpgradeMethod
                      # alone is enough to suppress interactive prompts for our squid-tentacle
                      # package (it has no debconf questions); DEBIAN_FRONTEND=noninteractive
                      # was belt-and-suspenders we can safely drop.
-                     # 1.9.9+ installs ship a root-owned helper granted by a wildcard-free
-                     # sudoers rule (sudo-rs rejects argument wildcards). Older installs
-                     # only have the legacy argument-wildcard rules, so their exact
-                     # commands below stay unchanged.
-                     if [ -x "{{LinuxPackageInstallHelper.FilePath}}" ]; then
+                     # How the install is granted was decided above by asking sudo (PKG_INSTALL_VIA):
+                     #   priv   - the upgrade-priv helper layout: its package-install verb.
+                     #   helper - 1.9.9+ installs: the standalone root-owned helper granted by a
+                     #            wildcard-free sudoers rule (sudo-rs rejects argument wildcards).
+                     #   (none) - older installs only have the legacy argument-wildcard rules, so
+                     #            their exact commands below stay unchanged.
+                     if [ "$PKG_INSTALL_VIA" = "priv" ]; then
+                       if sudo -n "{{LinuxUpgradePrivHelper.FilePath}}" package-install apt "{{targetVersion}}"; then
+                         INSTALL_OK=1
+                         INSTALL_METHOD=apt
+                         echo "[upgrade-method:apt] Installed squid-tentacle={{targetVersion}} via apt (upgrade-priv package-install)"
+                       else
+                         echo "[upgrade-method:apt] upgrade-priv package-install failed (exit $?); falling through to next method"
+                       fi
+                     elif [ "$PKG_INSTALL_VIA" = "helper" ]; then
                        if sudo -n "{{LinuxPackageInstallHelper.FilePath}}" apt "{{targetVersion}}"; then
                          INSTALL_OK=1
                          INSTALL_METHOD=apt

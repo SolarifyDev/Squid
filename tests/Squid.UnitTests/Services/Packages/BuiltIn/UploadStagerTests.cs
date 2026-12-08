@@ -97,7 +97,7 @@ public class UploadStagerTests
         TempFiles().Except(before).ShouldBeEmpty();
     }
 
-    private static string[] TempFiles() => Directory.GetFiles(Path.GetTempPath(), "squid-builtin-push-*");
+    private static string[] TempFiles() => Directory.GetFiles(Squid.Core.Services.Common.ServerPrivateDirectory.Resolve("squid-builtin-push"), "*.upload");
 
     /// <summary>Yields zeros in small reads, so a limit has to be enforced across reads and not on a single buffer.</summary>
     private sealed class SlowStream(long length) : Stream

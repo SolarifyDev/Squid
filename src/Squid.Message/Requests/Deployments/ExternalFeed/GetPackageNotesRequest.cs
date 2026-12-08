@@ -5,6 +5,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedView)]
+[MessageSummary("Get the release notes of package versions.")]
 public class GetPackageNotesRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

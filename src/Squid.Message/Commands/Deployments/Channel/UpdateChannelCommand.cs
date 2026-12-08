@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Channel;
 
 [RequiresPermission(Permission.ChannelEdit)]
+[MessageSummary("Update a channel.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateChannelCommand : ICommand, ISpaceScoped
 {
     /// <summary>

@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Process;
 
 [RequiresPermission(Permission.ProcessEdit)]
+[MessageSummary("Create a deployment process.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class CreateDeploymentProcessCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Project)]

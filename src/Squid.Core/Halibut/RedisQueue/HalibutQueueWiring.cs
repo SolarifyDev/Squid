@@ -27,7 +27,7 @@ public static class HalibutQueueWiring
     /// and a pod that dequeues a request over Redis may never have created that client (the request was made on another pod), so it could not read the request.
     /// Every pod registers them all at startup.
     /// </summary>
-    public static readonly Type[] ContractTypes = [typeof(IScriptService), typeof(ICapabilitiesService), typeof(IFileTransferService), typeof(IScriptServiceV1), typeof(ICapabilitiesServiceV1), typeof(IScriptServiceV2)];
+    public static readonly Type[] ContractTypes = [typeof(IScriptService), typeof(ICapabilitiesService), typeof(IFileTransferService), typeof(IScriptServiceV1), typeof(ICapabilitiesServiceV1), typeof(IScriptServiceV2), typeof(IServerCertificateService)];
 
     public static ITypeRegistry BuildContractRegistry()
     {

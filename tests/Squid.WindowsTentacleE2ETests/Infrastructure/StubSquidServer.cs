@@ -451,7 +451,7 @@ public sealed class StubSquidServer : IAsyncDisposable
         _disposed = true;
 
         try { _httpLoopCts.Cancel(); } catch { /* best-effort */ }
-        try { _httpListener.Stop(); _httpListener.Close(); } catch { /* best-effort */ }
+        try { _httpListener.Close(); } catch { /* best-effort */ }
         try { if (_httpLoopTask != null) await _httpLoopTask.ConfigureAwait(false); } catch { /* loop drains on cancel */ }
         try { await _runtime.DisposeAsync().ConfigureAwait(false); } catch { /* best-effort */ }
         try { _serverCert.Dispose(); } catch { /* best-effort */ }

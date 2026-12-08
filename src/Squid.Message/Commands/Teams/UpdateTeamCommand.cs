@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Teams;
 
 [RequiresPermission(Permission.TeamEdit)]
+[MessageSummary("Update a team.")]
+[ChangeRisk(ChangeRisk.High)]
 public class UpdateTeamCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Team)]

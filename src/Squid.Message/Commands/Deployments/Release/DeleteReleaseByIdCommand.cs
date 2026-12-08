@@ -6,6 +6,8 @@ namespace Squid.Message.Commands.Deployments.Release;
 
 /// <summary>Deletes one release; a missing release is not found.</summary>
 [RequiresPermission(Permission.ReleaseDelete)]
+[MessageSummary("Delete a release.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteReleaseByIdCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

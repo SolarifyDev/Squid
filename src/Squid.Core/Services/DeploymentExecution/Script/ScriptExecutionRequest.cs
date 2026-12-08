@@ -4,6 +4,7 @@ using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Message.Hardening;
 
 namespace Squid.Core.Services.DeploymentExecution.Script;
 
@@ -37,6 +38,12 @@ public class ScriptExecutionRequest
     public List<PackageAcquisitionResult> PackageReferences { get; set; } = new();
     public string StepName { get; set; }
     public string ActionName { get; set; }
+
+    /// <summary>
+    /// Sensitive-variable envelope the receiving side is known to read, set by the execution strategy that knows the
+    /// receiver (<see cref="SensitiveVariableFormatPolicy"/>). null = receiver unknown: the enforcement mode alone decides (V1 unless Strict).
+    /// </summary>
+    public SensitiveVariableFormat? SensitiveFormat { get; set; }
 
     // Stable, process-unique ids of the step/action that produced this dispatch.
     // Used to key the in-flight reattach slot (StepName/ActionName are display

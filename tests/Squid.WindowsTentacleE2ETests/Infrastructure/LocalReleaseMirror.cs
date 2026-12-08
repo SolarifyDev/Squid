@@ -267,7 +267,7 @@ public sealed class LocalReleaseMirror : IDisposable
         _disposed = true;
 
         try { _loopCts.Cancel(); } catch { }
-        try { _listener.Stop(); _listener.Close(); } catch { }
+        try { _listener.Close(); } catch { }
         try { _loopTask.Wait(2_000); } catch { }
     }
 

@@ -53,8 +53,13 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     [
         "AccountController",
         "ChatController",
-        "ServerConfigurationController",
         "SetupStatusController",
+    ];
+
+    // Reads whose input is a JSON document (a batch of operations) that a query string cannot carry: they are posted. One entry per line, keep sorted.
+    private static readonly string[] PostedReads =
+    [
+        "CreatePlanRequest",
     ];
 
     private static readonly HashSet<string> RpcSegments = new(StringComparer.OrdinalIgnoreCase) { "create", "update", "delete", "list", "detail", "save", "set", "get", "add", "remove" };
@@ -208,7 +213,7 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     {
         var message = ActionOf(endpoint).Parameters.Select(p => p.ParameterType).FirstOrDefault(t => typeof(IMessage).IsAssignableFrom(t));
 
-        if (message != null && typeof(IRequest).IsAssignableFrom(message)) return HttpMethods.Get;
+        if (message != null && typeof(IRequest).IsAssignableFrom(message)) return PostedReads.Contains(message.Name) ? HttpMethods.Post : HttpMethods.Get;
 
         var intent = message?.Name ?? ActionOf(endpoint).MethodInfo.Name;
 

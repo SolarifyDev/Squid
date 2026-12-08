@@ -23,7 +23,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Retention;
 /// data. Multiple aged deployments are all pruned; an aged deployment with no task is pruned
 /// without error. Each test seeds its own isolated project graph.
 /// </summary>
-public class RetentionTaskCleanupTests : TestBase
+public class RetentionTaskCleanupTests : IntegrationTestBase<RetentionTaskCleanupTests>
 {
     public RetentionTaskCleanupTests() : base("RetentionTaskCleanup", "squid_it_retention_task_cleanup")
     {

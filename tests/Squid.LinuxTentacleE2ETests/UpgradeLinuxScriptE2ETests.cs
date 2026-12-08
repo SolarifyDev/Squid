@@ -60,16 +60,25 @@ public sealed class UpgradeLinuxScriptE2ETests
         // under a dedicated user, Windows uses SYSTEM identity).
         var expected = new[]
         {
+            // The server's tarball mirror ("" = default), persisted by the root-run refresh for the root-owned download.
+            "DOWNLOAD_BASE_URL_OVERRIDE",
             "DOWNLOAD_URL",
             "EXPECTED_SHA256",
             "HEALTHCHECK_RETRIES",
             "HEALTHCHECK_URL",
             "INSTALL_DIR",
             "INSTALL_METHODS",
+            // Least-privilege layout: helper paths + the embedded upgrade-priv helper/sudoers bodies the first
+            // upgrade of a legacy host writes (see LinuxUpgradePrivHelper). The standalone package-install helper
+            // is no longer written (PACKAGE_INSTALL_BODY is gone); its path stays so the refresh can remove it.
+            "PACKAGE_INSTALL_HELPER",
             "SERVICE_NAME",
             "SERVICE_USER",
             "STATE_DIR",
-            "TARGET_VERSION"
+            "SUDOERS_BODY",
+            "TARGET_VERSION",
+            "UPGRADE_PRIV_BODY",
+            "UPGRADE_PRIV_HELPER"
         };
 
         foundPlaceholders.ShouldBe(expected, ignoreOrder: false,

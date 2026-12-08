@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Message.Commands.Account;
 using Squid.Message.Enums.Account;
@@ -34,11 +35,13 @@ public class ApiKeyManagementService : IApiKeyManagementService
 {
     private readonly IRepository _repository;
     private readonly IAccountService _accountService;
+    private readonly ICallerOriginAccessor _callerOrigin;
 
-    public ApiKeyManagementService(IRepository repository, IAccountService accountService)
+    public ApiKeyManagementService(IRepository repository, IAccountService accountService, ICallerOriginAccessor callerOrigin)
     {
         _repository = repository;
         _accountService = accountService;
+        _callerOrigin = callerOrigin;
     }
 
     public async Task<PagedResult<ApiKeySummaryDto>> ListForUserAsync(int userId, PagedRequest page, CancellationToken ct = default)
@@ -54,7 +57,7 @@ public class ApiKeyManagementService : IApiKeyManagementService
 
         EnsureMayHoldKeyFrom(owner, callerId);
 
-        var created = await _accountService.CreateApiKeyAsync(owner.Id, ToCreateApiKeyCommand(command), ct).ConfigureAwait(false);
+        var created = await _accountService.CreateApiKeyAsync(owner.Id, ToCreateApiKeyCommand(command), KindFor(command.Kind), ct).ConfigureAwait(false);
         var summary = await Summaries(_repository.QueryNoTracking<UserAccountApiKey>(k => k.Id == created.Id), DateTimeOffset.UtcNow).SingleAsync(ct).ConfigureAwait(false);
 
         return ToCreated(summary, created.ApiKey);
@@ -66,7 +69,7 @@ public class ApiKeyManagementService : IApiKeyManagementService
 
         EnsureMayHoldKeyFrom(owner, callerId);
 
-        return await _accountService.CreateApiKeyAsync(owner.Id, command, ct).ConfigureAwait(false);
+        return await _accountService.CreateApiKeyAsync(owner.Id, command, KindFor(null), ct).ConfigureAwait(false);
     }
 
     public async Task RevokeForUserAsync(int userId, int apiKeyId, CancellationToken ct = default)
@@ -117,6 +120,9 @@ public class ApiKeyManagementService : IApiKeyManagementService
         if (key.Kind == ApiKeyKind.Bootstrap)
             throw new BootstrapApiKeyNotRevocableException(key.Id);
     }
+
+    /// <summary>An AI agent can only ever mint AI-agent keys: otherwise it could create itself an ordinary key and stop being recognised as an agent.</summary>
+    private ApiKeyKind KindFor(ApiKeyKind? requested) => _callerOrigin.IsAiAgent ? ApiKeyKind.AiAgent : requested ?? ApiKeyKind.User;
 
     private static CreateApiKeyCommand ToCreateApiKeyCommand(CreateUserApiKeyCommand command) => new() { Description = command.Purpose, ExpiresAt = command.ExpiresAt, ExpiresInDays = command.ExpiresInDays };
 

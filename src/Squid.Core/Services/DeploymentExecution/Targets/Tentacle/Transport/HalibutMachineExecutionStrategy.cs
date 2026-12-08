@@ -49,6 +49,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     private readonly IScriptDispatcherSelector _dispatcherSelector;
     private readonly IMachineCapabilitiesRefresher _capabilitiesRefresher;
     private readonly TimeProvider _time;
+    private readonly ISensitiveVariableFormatResolver _formatResolver;
     private readonly TimeSpan _defaultScriptTimeout;
 
     public HalibutMachineExecutionStrategy(
@@ -62,8 +63,10 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         RpcRetryHandler rpcRetry = null,
         IScriptDispatcherSelector dispatcherSelector = null,
         IMachineCapabilitiesRefresher capabilitiesRefresher = null,
-        TimeProvider time = null)
+        TimeProvider time = null,
+        ISensitiveVariableFormatResolver formatResolver = null)
     {
+        _formatResolver = formatResolver ?? new SensitiveVariableFormatResolver(capabilitiesCache);
         _payloadBuilder = payloadBuilder;
         _observer = observer;
         _breakerRegistry = breakerRegistry;
@@ -158,6 +161,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         PackagedPayloadExecutionPlan plan, ServiceEndPoint endpoint, CancellationToken ct)
     {
         var request = plan.Request;
+        request.SensitiveFormat = _formatResolver.ForMachine(request.Machine.Id);
+
         var payload = _payloadBuilder.Build(request, request.Syntax);
 
         var scriptBody = payload.FillTemplate(
@@ -181,8 +186,10 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         DirectScriptExecutionPlan plan, ServiceEndPoint endpoint, CancellationToken ct)
     {
         var request = plan.Request;
+        request.SensitiveFormat = _formatResolver.ForMachine(request.Machine.Id);
+
         var (variableBytes, sensitiveBytes, password) =
-            ScriptExecutionHelper.CreateVariableFileContents(request.Variables);
+            ScriptExecutionHelper.CreateVariableFileContents(request.Variables, request.SensitiveFormat);
 
         var scriptFiles = BuildDirectScriptFiles(request.DeploymentFiles, request.PackageReferences, variableBytes, sensitiveBytes, password);
         var dispatch = BuildDispatch(request, endpoint, request.ScriptBody, scriptFiles, ct);

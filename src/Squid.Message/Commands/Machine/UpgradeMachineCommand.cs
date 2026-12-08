@@ -19,6 +19,8 @@ namespace Squid.Message.Commands.Machine;
 /// </para>
 /// </summary>
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Upgrade the agent installed on a machine.")]
+[ChangeRisk(ChangeRisk.High)]
 public class UpgradeMachineCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Machine)]

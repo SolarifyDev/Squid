@@ -9,6 +9,7 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.OctopusImport.Secrets;
+using Squid.Core.Services.Security;
 using Squid.Message.Constants;
 
 namespace Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
@@ -19,6 +20,7 @@ public sealed class PrepareDeploymentPhase(
     IDeploymentTargetFinder targetFinder,
     IDeploymentDataProvider deploymentDataProvider,
     IActionHandlerRegistry actionHandlerRegistry,
+    Lazy<IAtRestSecretProtector> secretProtector,
     IRepository repository = null,
     IImportedSecretPreflight importedSecrets = null) : IDeploymentPipelinePhase
 {
@@ -33,6 +35,7 @@ public sealed class PrepareDeploymentPhase(
         await EnsureImportedSecretsPresentAsync(ctx, ct).ConfigureAwait(false);
 
         ConvertSnapshotToSteps(ctx);
+        UnprotectSecretProperties(ctx);
         InjectPackageAcquisitionSteps(ctx);
         DetectServerOnlyDeployment(ctx);
 
@@ -114,20 +117,31 @@ public sealed class PrepareDeploymentPhase(
         return await repository.QueryNoTracking<UserAccount>(u => u.Id == userId).Select(u => new UserAccount { Id = u.Id, UserName = u.UserName, DisplayName = u.DisplayName }).FirstOrDefaultAsync(ct).ConfigureAwait(false);
     }
 
-    private static void ValidatePromptedVariables(DeploymentTaskContext ctx)
+    // A deployment an AI agent created refuses a missing required prompt; any other keeps the run's behaviour from before prompts reached it: a warning.
+    private void ValidatePromptedVariables(DeploymentTaskContext ctx)
     {
-        var formValues = ctx.Deployment?.DeploymentRequestPayload?.FormValues;
-        var errors = PromptedVariableMerger.ValidateRequiredPrompts(ctx.Variables, formValues);
+        var errors = PromptedVariableMerger.ValidateRequiredPrompts(PromptedFormValues.ApplyingTo(ctx.Variables, DeploymentScope(ctx)), PromptedValuesOf(ctx));
 
-        if (errors.Count > 0)
+        if (errors.Count == 0) return;
+
+        if (ctx.Deployment?.DeploymentRequestPayload?.EnforcePrompts == true)
             throw new DeploymentValidationException(string.Join("; ", errors));
+
+        Log.Warning("[Deploy] Deployment {DeploymentId} runs without a value for required prompted variable(s): {MissingPrompts}", ctx.Deployment?.Id, string.Join("; ", errors));
     }
 
-    private static void MergePromptedVariables(DeploymentTaskContext ctx)
+    private void MergePromptedVariables(DeploymentTaskContext ctx)
     {
-        var formValues = ctx.Deployment?.DeploymentRequestPayload?.FormValues;
+        PromptedVariableMerger.MergePromptedValues(ctx.Variables, PromptedValuesOf(ctx));
+        PromptedFormValues.MarkSensitive(ctx.Variables, ctx.Deployment?.DeploymentRequestPayload?.SensitiveFormValues);
+    }
 
-        PromptedVariableMerger.MergePromptedValues(ctx.Variables, formValues);
+    // The sensitive values are stored encrypted; a deployment without any reads exactly its FormValues, as before.
+    private Dictionary<string, string> PromptedValuesOf(DeploymentTaskContext ctx)
+    {
+        var payload = ctx.Deployment?.DeploymentRequestPayload;
+
+        return payload?.SensitiveFormValues is { Count: > 0 } ? PromptedFormValues.Unprotected(payload, secretProtector.Value) : payload?.FormValues;
     }
 
     // D16: a sensitive value the Octopus API withheld and nothing has supplied since fails the deployment before any step runs,
@@ -197,6 +211,12 @@ public sealed class PrepareDeploymentPhase(
     private static void ConvertSnapshotToSteps(DeploymentTaskContext ctx)
     {
         ctx.Steps = ProcessSnapshotStepConverter.Convert(ctx.ProcessSnapshot);
+    }
+
+    // The snapshot holds secret step properties as stored (encrypted); the steps this deployment runs are the one place they are decrypted.
+    private void UnprotectSecretProperties(DeploymentTaskContext ctx)
+    {
+        SecretActionProperties.Unprotect(ctx.Steps.SelectMany(s => s.Actions ?? []).SelectMany(a => a.Properties ?? []), secretProtector);
     }
 
     private static void InjectPackageAcquisitionSteps(DeploymentTaskContext ctx)

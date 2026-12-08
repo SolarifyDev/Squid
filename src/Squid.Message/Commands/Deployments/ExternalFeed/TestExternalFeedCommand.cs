@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.ExternalFeed;
 
 [RequiresPermission(Permission.FeedView)]
+[MessageSummary("Test that a package feed can be reached.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class TestExternalFeedCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

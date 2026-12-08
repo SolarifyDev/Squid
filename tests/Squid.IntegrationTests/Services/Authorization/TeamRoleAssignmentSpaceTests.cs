@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// team's in any space or at system level, and a scope names only projects, environments and project groups of the assignment's space. A
 /// refusal writes nothing; a system administrator may still assign anything; an assignment already breaking the rule keeps loading.
 /// </summary>
-public class TeamRoleAssignmentSpaceTests : TestBase
+public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignmentSpaceTests>
 {
     private const int CallerId = 42;
     private const int AdministratorId = 77;

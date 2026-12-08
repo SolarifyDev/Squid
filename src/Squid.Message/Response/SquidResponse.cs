@@ -47,6 +47,21 @@ public class SquidResponse : IResponse
 
 public sealed record SquidFieldError(string Field, string Message);
 
+/// <summary>
+/// Something the server accepted but would refuse from an AI agent (an unknown property key, a value its reader does not recognise): the
+/// field it is about, the property key when there is one, and what is wrong.
+/// </summary>
+public sealed record SquidWarning(string Field, string Key, string Message);
+
+/// <summary>
+/// A response that reports <see cref="SquidWarning"/>s next to its data. Null when there are none, and then left out of the JSON; a legacy
+/// route never carries them, so its answers stay exactly what they were.
+/// </summary>
+public interface IHasWarnings
+{
+    IReadOnlyList<SquidWarning> Warnings { get; set; }
+}
+
 public class SquidResponse<T> : SquidResponse
 {
     public T Data { get; set; }

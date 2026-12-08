@@ -78,8 +78,10 @@ public class OutputVariableCrossStepE2ETests
         _fixture = fixture;
     }
 
-    [Fact]
-    public async Task Step1EmitsOutputVar_Step2ConsumesItInKubectl_OnRealCluster()
+    [Theory]
+    [InlineData(false)]   // the raw ##squid[setVariable ...] service message, echoed by the script
+    [InlineData(true)]    // the set_squidvariable helper the renderer injects in front of every Run Script step
+    public async Task Step1EmitsOutputVar_Step2ConsumesItInKubectl_OnRealCluster(bool throughTheHelper)
     {
         _fixture.LogSink.Clear();
 
@@ -93,7 +95,9 @@ public class OutputVariableCrossStepE2ETests
         // Step 1 script — emits the output variable via the service-message format.
         // Single quotes around the printf'd value because bash inside the kubelet-
         // launched script is fully quoting-aware.
-        var emitScript = $"echo \"##squid[setVariable name='{OutputVarName}' value='{uniqueValue}']\"";
+        var emitScript = throughTheHelper
+            ? $"set_squidvariable {OutputVarName} '{uniqueValue}'"
+            : $"echo \"##squid[setVariable name='{OutputVarName}' value='{uniqueValue}']\"";
 
         // Step 2 script — references the output variable via the qualified key:
         //   Squid.Action[<StepName>].Output.<VarName>

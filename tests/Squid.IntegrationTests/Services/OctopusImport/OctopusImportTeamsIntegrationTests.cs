@@ -27,7 +27,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// the "reused team grants approval to its members" warning + stale detection, and the fail-closed
 /// "unmapped responsible team writes nothing" guarantee.
 /// </summary>
-public class OctopusImportTeamsIntegrationTests : TestBase
+public class OctopusImportTeamsIntegrationTests : IntegrationTestBase<OctopusImportTeamsIntegrationTests>
 {
     private const int SpaceId = 7;
     private const int OtherSpaceId = 8;

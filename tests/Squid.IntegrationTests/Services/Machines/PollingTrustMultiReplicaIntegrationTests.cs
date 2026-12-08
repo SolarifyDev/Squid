@@ -14,7 +14,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// about changes by reading the database. Fidelity: high for the DB query and the registration/delete services, the Halibut runtime is
 /// real but no network connection is made (the E2E tier covers the connection).
 /// </summary>
-public class PollingTrustMultiReplicaIntegrationTests : TestBase
+public class PollingTrustMultiReplicaIntegrationTests : IntegrationTestBase<PollingTrustMultiReplicaIntegrationTests>
 {
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(15);
 

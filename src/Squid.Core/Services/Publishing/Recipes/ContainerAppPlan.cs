@@ -5,6 +5,7 @@ using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Inspectors;
 using Squid.Core.Utils;
 using Squid.Message.Constants;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing.Recipes;
@@ -21,6 +22,14 @@ public static class ContainerAppPlan
     private const int HashLength = 6;
     private const string FallbackSlug = "app";
     private const string InstallationDirectoryMode = "Versioned";
+
+    /// <summary>What both container recipes produce: a package extracted and a bash script run by it, on a host with Docker (an SSH or Tentacle target), asking for the port to publish on.</summary>
+    public static RecipeDeclaration Declaration { get; } = new()
+    {
+        ActionTypes = [SpecialVariables.ActionTypes.TentaclePackage, SpecialVariables.ActionTypes.Script],
+        TargetKinds = [ActionTargetKind.Ssh, ActionTargetKind.TentacleListening, ActionTargetKind.TentaclePolling],
+        Inputs = [HostPortInput()]
+    };
 
     /// <summary>The name of the output variable the deploy-package step publishes: the folder the package was extracted into.</summary>
     public static string InstallDirVariable { get; } = SpecialVariables.Output.Variable(DeployPackageStepName, SpecialVariables.Action.InstallationDirectoryPath);
@@ -84,6 +93,18 @@ public static class ContainerAppPlan
         return string.Join('/', parts);
     }
 
+    /// <summary>The port the app listens on: <c>run.port</c> in <c>squid.yaml</c>, else the Dockerfile's first <c>EXPOSE</c>; null when neither says.</summary>
+    public static int? DeclaredPort(PackageFacts facts)
+    {
+        var declared = facts.Get(PackageFactKeys.SquidRunPort);
+
+        if (!string.IsNullOrWhiteSpace(declared)) return ParsePort(PackageFactKeys.SquidRunPort, declared.Trim());
+
+        var exposed = facts.Get(PackageFactKeys.DockerfileExposePort);
+
+        return string.IsNullOrWhiteSpace(exposed) ? null : ParsePort(PackageFactKeys.DockerfileExposePort, exposed.Trim());
+    }
+
     public static int ParsePort(string input, string value)
     {
         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port is >= 1 and <= 65535) return port;
@@ -95,7 +116,7 @@ public static class ContainerAppPlan
     {
         return new DeploymentPlan
         {
-            Inputs = [new PlanInput { Name = PlanInputNames.HostPort, Description = "The port on the target the app is published on in this environment.", Type = PlanInputType.TcpPort }],
+            Inputs = [HostPortInput()],
             Steps =
             [
                 Step(context, DeployPackageStepName, DeployPackageAction(context)),
@@ -103,6 +124,8 @@ public static class ContainerAppPlan
             ]
         };
     }
+
+    private static PlanInput HostPortInput() => new() { Name = PlanInputNames.HostPort, Description = "The port on the target the app is published on in this environment.", Type = PlanInputType.TcpPort };
 
     private static PlanStep Step(RecipeRenderContext context, string name, PlanAction action)
     {

@@ -471,6 +471,7 @@ public sealed class LinuxTentacleUpgradeStrategy : IMachineUpgradeStrategy, IUpg
         return _scriptTemplate.Value
             .Replace("{{TARGET_VERSION}}", targetVersion, StringComparison.Ordinal)
             .Replace("{{DOWNLOAD_URL}}", downloadUrlTemplate, StringComparison.Ordinal)
+            .Replace("{{DOWNLOAD_BASE_URL_OVERRIDE}}", ResolveDownloadBaseUrlOverride(), StringComparison.Ordinal)
             .Replace("{{EXPECTED_SHA256}}", string.Empty, StringComparison.Ordinal)
             .Replace("{{INSTALL_DIR}}", DefaultInstallDir, StringComparison.Ordinal)
             .Replace("{{SERVICE_NAME}}", DefaultServiceName, StringComparison.Ordinal)
@@ -478,7 +479,11 @@ public sealed class LinuxTentacleUpgradeStrategy : IMachineUpgradeStrategy, IUpg
             .Replace("{{HEALTHCHECK_URL}}", ResolveHealthcheckUrl(), StringComparison.Ordinal)
             .Replace("{{STATE_DIR}}", ResolveStateDir(), StringComparison.Ordinal)
             .Replace("{{HEALTHCHECK_RETRIES}}", ResolveHealthcheckRetries().ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("{{INSTALL_METHODS}}", installMethodsBlock, StringComparison.Ordinal);
+            .Replace("{{PACKAGE_INSTALL_HELPER}}", LinuxPackageInstallHelper.FilePath, StringComparison.Ordinal)
+            .Replace("{{UPGRADE_PRIV_HELPER}}", LinuxUpgradePrivHelper.FilePath, StringComparison.Ordinal)
+            .Replace("{{INSTALL_METHODS}}", installMethodsBlock, StringComparison.Ordinal)
+            .Replace("{{UPGRADE_PRIV_BODY}}", LinuxUpgradePrivHelper.ForHeredoc(LinuxUpgradePrivHelper.UpgradePrivBody), StringComparison.Ordinal)
+            .Replace("{{SUDOERS_BODY}}", LinuxUpgradePrivHelper.ForHeredoc(LinuxUpgradePrivHelper.SudoersBody), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -537,6 +542,14 @@ public sealed class LinuxTentacleUpgradeStrategy : IMachineUpgradeStrategy, IUpg
         if (string.IsNullOrWhiteSpace(raw)) return DefaultStateDir;
 
         return raw.Trim().TrimEnd('/');
+    }
+
+    /// <summary>The operator's mirror when it differs from the default, else empty: what the root-run refresh persists for the root-owned tarball download.</summary>
+    internal static string ResolveDownloadBaseUrlOverride()
+    {
+        var baseUrl = ResolveDownloadBaseUrl();
+
+        return string.Equals(baseUrl, DefaultDownloadBaseUrl, StringComparison.Ordinal) ? string.Empty : baseUrl;
     }
 
     internal static string ResolveDownloadBaseUrl()

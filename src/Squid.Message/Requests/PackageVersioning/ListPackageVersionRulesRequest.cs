@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.PackageVersioning;
 
 [RequiresPermission(Permission.FeedView)]
+[MessageSummary("List the package version rules of a feed.")]
 public class ListPackageVersionRulesRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -33,6 +33,9 @@ public interface IServerTaskService : IScopedDependency
 
     Task<ServerTaskSummaryDto> GetTaskAsync(int taskId, CancellationToken ct = default);
 
+    /// <summary>The task as <see cref="GetTaskAsync"/> answers it, with its steps once one started (the single-task read).</summary>
+    Task<ServerTaskSummaryDto> GetTaskWithStepsAsync(int taskId, CancellationToken ct = default);
+
     Task<ServerTaskDetailsDto> GetTaskDetailsAsync(int taskId, bool? verbose = null, int? tail = null, CancellationToken ct = default);
 
     Task<ServerTaskLogPageDto> GetTaskLogsAsync(int taskId, long? afterSequenceNumber = null, int? take = null, CancellationToken ct = default);
@@ -75,6 +78,7 @@ public partial class ServerTaskService : IServerTaskService
     private readonly IActivityLogDataProvider _activityLogDataProvider;
     private readonly IServerTaskLogDataProvider _serverTaskLogDataProvider;
     private readonly IServerTaskLeaseDataProvider _serverTaskLeaseDataProvider;
+    private readonly IServerTaskStepReader _stepReader;
     private readonly TimeSpan _leaseStale;
     private readonly IRunbookTaskAccessGuard _runbookTaskAccessGuard;
 
@@ -83,9 +87,11 @@ public partial class ServerTaskService : IServerTaskService
         IActivityLogDataProvider activityLogDataProvider,
         IServerTaskLogDataProvider serverTaskLogDataProvider,
         IServerTaskLeaseDataProvider serverTaskLeaseDataProvider,
+        IServerTaskStepReader stepReader,
         ServerTaskSetting serverTaskSetting,
         IRunbookTaskAccessGuard runbookTaskAccessGuard)
     {
+        _stepReader = stepReader;
         _leaseStale = ServerTaskLeaseOptions.From(serverTaskSetting).Stale;
         _serverTaskLeaseDataProvider = serverTaskLeaseDataProvider;
         _serverTaskDataProvider = serverTaskDataProvider;

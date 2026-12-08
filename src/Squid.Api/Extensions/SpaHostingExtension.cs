@@ -1,3 +1,5 @@
+using Squid.Message.Constants;
+
 namespace Squid.Api.Extensions;
 
 /// <summary>
@@ -10,10 +12,15 @@ namespace Squid.Api.Extensions;
 /// <para>The fallback is anonymous on purpose: the API's global FallbackPolicy requires an
 /// authenticated user, and a browser navigation (deep link, refresh) carries no bearer token —
 /// without this every client route but <c>/</c> answers 401. Only <c>index.html</c> is served.</para>
+///
+/// <para>The package upload page (<c>/uploads/{ticket}</c>) has its own fallback: a ticket holds dots, and the general one skips a last segment
+/// with a dot as a file name.</para>
 /// </summary>
 public static class SpaHostingExtension
 {
     public const string FallbackPattern = "{*path:nonfile:regex(^(?!(api|auth|system|hangfire|swagger)(/|$)).*$)}";
+
+    public static readonly string UploadPagePattern = $"{PackageUploadPages.Prefix.TrimStart('/')}{{ticket}}";
 
     public static bool HasBundledSpa(this IWebHostEnvironment env) => env.WebRootFileProvider.GetFileInfo("index.html").Exists;
 
@@ -29,5 +36,6 @@ public static class SpaHostingExtension
         if (!env.HasBundledSpa()) return;
 
         endpoints.MapFallbackToFile(FallbackPattern, "index.html").AllowAnonymous();
+        endpoints.MapFallbackToFile(UploadPagePattern, "index.html").AllowAnonymous();
     }
 }

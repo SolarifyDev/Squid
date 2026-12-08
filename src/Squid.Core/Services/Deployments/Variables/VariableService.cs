@@ -54,20 +54,25 @@ public class VariableService : IVariableService
     private readonly ILibraryVariableSetDataProvider _libraryVariableSetDataProvider;
 
     private readonly VariableSecretCollaborators _secrets;
+    private readonly IVariableScopeSpaceReferences _scopeSpaceReferences;
 
-    public VariableService(IMapper mapper, IVariableDataProvider variableDataProvider, IVariableScopeDataProvider variableScopeDataProvider, ILibraryVariableSetDataProvider libraryVariableSetDataProvider, VariableSecretCollaborators secrets)
+    public VariableService(IMapper mapper, IVariableDataProvider variableDataProvider, IVariableScopeDataProvider variableScopeDataProvider, ILibraryVariableSetDataProvider libraryVariableSetDataProvider, VariableSecretCollaborators secrets, IVariableScopeSpaceReferences scopeSpaceReferences)
     {
         _mapper = mapper;
         _variableDataProvider = variableDataProvider;
         _variableScopeDataProvider = variableScopeDataProvider;
         _libraryVariableSetDataProvider = libraryVariableSetDataProvider;
         _secrets = secrets;
+        _scopeSpaceReferences = scopeSpaceReferences;
     }
 
     public async Task<VariableSetDto> CreateVariableSetAsync(CreateVariableSetCommand command, CancellationToken cancellationToken)
     {
         EnsureSupportedOwner(command.OwnerType);
         var variableSet = _mapper.Map<VariableSet>(command);
+
+        await _scopeSpaceReferences.EnsureInSpaceAsync(variableSet.SpaceId, command.Variables, 0, cancellationToken).ConfigureAwait(false);
+
         await _variableDataProvider.AddVariableSetAsync(variableSet, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         await CreateLibraryVariableSetIfApplicableAsync(variableSet, command, cancellationToken).ConfigureAwait(false);
@@ -87,6 +92,8 @@ public class VariableService : IVariableService
         EnsureSupportedOwner(command.OwnerType);
 
         EnsureVersionUnchanged(variableSet, command.Version);
+
+        await _scopeSpaceReferences.EnsureInSpaceAsync(variableSet.SpaceId, command.Variables, variableSet.Id, cancellationToken).ConfigureAwait(false);
 
         variableSet.Name = command.Name;
         variableSet.Description = command.Description;
@@ -110,7 +117,7 @@ public class VariableService : IVariableService
     }
 
     // Read under the set's lock: a save based on an older version would delete and re-insert over another writer's variables.
-    private static void EnsureVersionUnchanged(VariableSet variableSet, int? expectedVersion)
+    internal static void EnsureVersionUnchanged(VariableSet variableSet, int? expectedVersion)
     {
         if (expectedVersion is { } expected && expected != variableSet.Version)
             throw new VariableSetVersionConflictException(variableSet.Id, expected, variableSet.Version);
@@ -238,6 +245,10 @@ public class VariableService : IVariableService
 
     private async Task<IReadOnlyList<int>> AppendVariablesAsync(int variableSetId, IReadOnlyList<VariableModel> variables, CancellationToken cancellationToken)
     {
+        var variableSet = await GetAndValidateVariableSet(variableSetId, cancellationToken).ConfigureAwait(false);
+
+        await _scopeSpaceReferences.EnsureInSpaceAsync(variableSet.SpaceId, variables, variableSet.Id, cancellationToken).ConfigureAwait(false);
+
         var existing = await _variableDataProvider.GetVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
         var nextSortOrder = existing.Count == 0 ? 0 : existing.Max(v => v.SortOrder) + 1;
 

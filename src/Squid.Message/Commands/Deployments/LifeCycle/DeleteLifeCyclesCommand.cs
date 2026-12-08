@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.LifeCycle;
 
 [RequiresPermission(Permission.LifecycleDelete)]
+[MessageSummary("Delete lifecycles from the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteLifeCyclesCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

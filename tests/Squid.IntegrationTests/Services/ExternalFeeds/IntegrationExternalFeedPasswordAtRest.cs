@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.ExternalFeeds;
 /// followed by an unrelated SaveChanges in the SAME scope must NOT flush plaintext back (reads are
 /// AsNoTracking).
 /// </summary>
-public class IntegrationExternalFeedPasswordAtRest : TestBase
+public class IntegrationExternalFeedPasswordAtRest : IntegrationTestBase<IntegrationExternalFeedPasswordAtRest>
 {
     private const string Secret = "feed-secret-pat-4f1c-VALUE";
 

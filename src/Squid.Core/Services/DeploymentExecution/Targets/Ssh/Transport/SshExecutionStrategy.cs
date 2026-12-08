@@ -41,7 +41,9 @@ public class SshExecutionStrategy : IExecutionStrategy
             using var executionLock = await _executionMutex.AcquireAsync(connectionInfo.Host, connectionInfo.Port, SshExecutionMutex.DefaultTimeout, ct).ConfigureAwait(false);
             using var scope = _connectionFactory.CreateScope(connectionInfo);
 
-            return await ExecuteWithScopeAsync(scope, request, ct).ConfigureAwait(false);
+            var result = await ExecuteWithScopeAsync(scope, request, ct).ConfigureAwait(false);
+
+            return WithHostKeyNotice(result, scope);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -71,6 +73,17 @@ public class SshExecutionStrategy : IExecutionStrategy
                 StderrLines = new List<string> { ex.Message }
             };
         }
+    }
+
+    // A target with no operator-set fingerprint learns its host key; a first sighting or a later change is said in the deployment log, not only the server log.
+    internal static ScriptExecutionResult WithHostKeyNotice(ScriptExecutionResult result, ISshConnectionScope scope)
+    {
+        if (string.IsNullOrEmpty(scope.HostKeyNotice)) return result;
+
+        result.LogLines ??= new List<string>();
+        result.LogLines.Insert(0, $"[SSH] {scope.HostKeyNotice}");
+
+        return result;
     }
 
     /// <summary>
@@ -165,15 +178,22 @@ public class SshExecutionStrategy : IExecutionStrategy
             // against a non-digit character class is POSIX-ERE-portable
             // (GNU pkill / procps-ng / busybox all accept it) — no need for
             // \b which has spotty cross-Unix support.
-            var pattern = $"{workDir}([^0-9]|$)";
-            var killCmd = $"pkill -TERM -f \"{pattern}\" 2>/dev/null; sleep 5; pkill -KILL -f \"{pattern}\" 2>/dev/null; true";
-            SshRemoteShellExecutor.Execute(ssh, killCmd, TimeSpan.FromSeconds(15));
+            SshRemoteShellExecutor.Execute(ssh, BuildKillCommand(workDir), TimeSpan.FromSeconds(15));
         }
         catch (Exception ex)
         {
             Log.Warning(ex, "[SSH] Best-effort kill of remote processes for {WorkDir} failed", workDir);
         }
     }
+
+    internal static string BuildKillCommand(string workDir)
+    {
+        var pattern = SshShell.Quote($"{workDir}([^0-9]|$)");
+
+        return $"pkill -TERM -f {pattern} 2>/dev/null; sleep 5; pkill -KILL -f {pattern} 2>/dev/null; true";
+    }
+
+    internal static string BuildRemoveWorkDirectoryCommand(string workDir) => $"rm -rf -- {SshShell.Quote(workDir)}";
 
     private async Task PrepareRemoteWorkDirectoryAsync(ISshConnectionScope scope, string workDir, string baseDir, ScriptExecutionRequest request, CancellationToken ct)
     {
@@ -262,11 +282,7 @@ public class SshExecutionStrategy : IExecutionStrategy
         var scriptBytes = Encoding.UTF8.GetBytes(scriptContent);
 
         SshFileTransfer.UploadBytesVerified(sftp, ssh, scriptBytes, scriptPath);
-
-        var chmodResult = SshRemoteShellExecutor.Execute(ssh, $"chmod +x \"{scriptPath}\"", TimeSpan.FromSeconds(10));
-
-        if (chmodResult.ExitCode != 0)
-            Log.Warning("[SSH] chmod +x failed for {Path}: {Error}", scriptPath, chmodResult.Error);
+        SshFileTransfer.SetPermissions(sftp, scriptPath, SshFileTransfer.ExecutablePrivateFile);
 
         var command = BuildExecutionCommand(scriptName, workDir, request);
         var scriptTimeout = request.Timeout ?? DefaultTimeout;
@@ -296,7 +312,7 @@ public class SshExecutionStrategy : IExecutionStrategy
         try
         {
             var ssh = scope.GetSshClient();
-            SshRemoteShellExecutor.Execute(ssh, $"rm -rf \"{workDir}\"", TimeSpan.FromSeconds(15));
+            SshRemoteShellExecutor.Execute(ssh, BuildRemoveWorkDirectoryCommand(workDir), TimeSpan.FromSeconds(15));
 
             CleanupOldWorkDirectories(scope, baseDir);
         }
@@ -317,13 +333,19 @@ public class SshExecutionStrategy : IExecutionStrategy
             var workParent = $"{baseDir}/Work";
 
             // List directories sorted oldest-first, skip the most recent N, delete the rest
-            var cleanupCommand = $"cd \"{workParent}\" 2>/dev/null && ls -1dt */ 2>/dev/null | tail -n +{RetentionKeepCount + 1} | xargs -I {{}} rm -rf \"{{}}\"";
+            var cleanupCommand = BuildOldWorkDirectoriesCleanupCommand(workParent);
             SshRemoteShellExecutor.Execute(ssh, cleanupCommand, CleanupTimeout);
         }
         catch (Exception ex)
         {
             Log.Debug(ex, "[SSH] Best-effort cleanup of old work directories failed");
         }
+    }
+
+    // Names are read line by line and handed to rm as one argument each: no xargs, which would re-read quotes and backslashes in a name.
+    internal static string BuildOldWorkDirectoriesCleanupCommand(string workParent)
+    {
+        return $"cd -- {SshShell.Quote(workParent)} 2>/dev/null && ls -1dt */ 2>/dev/null | tail -n +{RetentionKeepCount + 1} | while IFS= read -r old; do rm -rf -- \"$old\"; done";
     }
 
     private static SshConnectionInfo BuildConnectionInfo(ScriptExecutionRequest request)
@@ -344,7 +366,7 @@ public class SshExecutionStrategy : IExecutionStrategy
         var proxyUsername = ResolveVariable(request.Variables, SpecialVariables.Ssh.ProxyUsername);
         var proxyPassword = ResolveVariable(request.Variables, SpecialVariables.Ssh.ProxyPassword);
 
-        return new SshConnectionInfo(host, port, username, privateKey, passphrase, password, fingerprint, TimeSpan.FromSeconds(30), proxyType, proxyHost, proxyPort, proxyUsername, proxyPassword);
+        return new SshConnectionInfo(host, port, username, privateKey, passphrase, password, fingerprint, TimeSpan.FromSeconds(30), proxyType, proxyHost, proxyPort, proxyUsername, proxyPassword, request.Machine?.Id ?? 0);
     }
 
     private static string ResolveVariable(List<VariableDto> variables, string name)
@@ -381,16 +403,18 @@ public class SshExecutionStrategy : IExecutionStrategy
         };
     }
 
+    internal static string BuildExecutionCommandLine(string workDir, string runner) => $"cd -- {SshShell.Quote(workDir)} && {runner}";
+
     private static string BuildExecutionCommand(string scriptName, string workDir, ScriptExecutionRequest request)
     {
         var runner = request.Syntax switch
         {
-            Message.Models.Deployments.Execution.ScriptSyntax.PowerShell => $"pwsh -NoProfile -NonInteractive -File \"./{scriptName}\"",
-            Message.Models.Deployments.Execution.ScriptSyntax.Python => $"python3 \"./{scriptName}\"",
-            _ => $"bash \"./{scriptName}\""
+            Message.Models.Deployments.Execution.ScriptSyntax.PowerShell => $"pwsh -NoProfile -NonInteractive -File {SshShell.Quote("./" + scriptName)}",
+            Message.Models.Deployments.Execution.ScriptSyntax.Python => $"python3 {SshShell.Quote("./" + scriptName)}",
+            _ => $"bash {SshShell.Quote("./" + scriptName)}"
         };
 
-        return $"cd \"{workDir}\" && {runner}";
+        return BuildExecutionCommandLine(workDir, runner);
     }
 
     private static List<string> SplitLines(string text)

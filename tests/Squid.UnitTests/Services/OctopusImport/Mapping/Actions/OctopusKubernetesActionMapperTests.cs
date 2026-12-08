@@ -83,6 +83,57 @@ public class OctopusKubernetesActionMapperTests
         container.GetProperty("Resources").GetProperty("requests").GetProperty("cpu").GetString().ShouldBe("#{CpuRequest}");
     }
 
+    // A container as Octopus's own editor stores it (from a public Octopus Config-as-Code export): its init flag is InitContainer, and it
+    // carries IsNew, AcquisitionLocation and Properties, which only Octopus's editor reads.
+    internal const string OctopusEditorContainers = """[{"IsNew":true,"InitContainer":"True","Ports":[{"key":"web","value":"10000","option":"TCP"}],"EnvironmentVariables":[{"key":"MIGRATE_AT_START","value":"True"}],"SecretEnvironmentVariables":[],"SecretEnvFromSource":[],"ConfigMapEnvironmentVariables":[],"ConfigMapEnvFromSource":[],"FieldRefEnvironmentVariables":[],"VolumeMounts":[],"AcquisitionLocation":"NotAcquired","Name":"web","PackageId":"octopussamples/web","FeedId":"Feeds-3415","Properties":{},"Command":[],"Args":[],"Resources":{"requests":{"memory":"","cpu":"","ephemeralStorage":""},"limits":{"memory":"","cpu":"","ephemeralStorage":"","nvidiaGpu":"","amdGpu":""}},"LivenessProbe":{"failureThreshold":"","initialDelaySeconds":"","periodSeconds":"","successThreshold":"","timeoutSeconds":"","type":null,"exec":{"command":[]},"httpGet":{"host":"","path":"","port":"","scheme":"","httpHeaders":[]},"tcpSocket":{"host":"","port":""}},"ReadinessProbe":{"failureThreshold":"","initialDelaySeconds":"","periodSeconds":"","successThreshold":"","timeoutSeconds":"","type":null,"exec":{"command":[]},"httpGet":{"host":"","path":"","port":"","scheme":"","httpHeaders":[]},"tcpSocket":{"host":"","port":""}},"StartupProbe":{"failureThreshold":"","initialDelaySeconds":"","periodSeconds":"","successThreshold":"","timeoutSeconds":"","type":null,"exec":{"command":[]},"httpGet":{"host":"","path":"","port":"","scheme":"","httpHeaders":[]},"tcpSocket":{"host":"","port":""}},"Lifecycle":{},"SecurityContext":{"allowPrivilegeEscalation":"","privileged":"","readOnlyRootFilesystem":"","runAsGroup":"","runAsNonRoot":"true","runAsUser":"","capabilities":{"add":[],"drop":["ALL"]},"seLinuxOptions":{"level":"","role":"","type":"","user":""}}}]""";
+
+    [Theory]
+    [InlineData("\"True\"", "True")]
+    [InlineData("\"False\"", "False")]
+    [InlineData("true", "True")]
+    [InlineData("\"false\"", "False")]
+    public void ContainersMapper_MapsOctopusInitContainer_ToIsInitContainer(string octopusValue, string squidValue)
+    {
+        var container = MappedContainer($$"""[{"Name":"init","Image":"busybox","InitContainer":{{octopusValue}}}]""");
+
+        container.GetProperty("IsInitContainer").GetString().ShouldBe(squidValue);
+        container.TryGetProperty("InitContainer", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void ContainersMapper_KeepsAnIsInitContainerAlreadySet()
+    {
+        MappedContainer("""[{"Name":"init","Image":"busybox","InitContainer":"True","IsInitContainer":"False"}]""").GetProperty("IsInitContainer").GetString().ShouldBe("False");
+    }
+
+    [Fact]
+    public void ContainersMapper_DropsOctopusEditorKeys_AndTheResult_MatchesTheSchema_AndDeploysAsAnInitContainer()
+    {
+        var mapped = MappedContainers(OctopusEditorContainers);
+        using var document = JsonDocument.Parse(mapped);
+        var container = document.RootElement.EnumerateArray().Single();
+
+        container.TryGetProperty("IsNew", out _).ShouldBeFalse();
+        container.TryGetProperty("Properties", out _).ShouldBeFalse();
+        container.TryGetProperty("AcquisitionLocation", out _).ShouldBeFalse();
+        Squid.Core.Services.DeploymentExecution.Handlers.PropertySchemaChecker.CheckJson(Squid.Core.Services.DeploymentExecution.Kubernetes.KubernetesPropertySchemas.Containers, document.RootElement).ShouldBeEmpty();
+        Squid.Core.Services.DeploymentExecution.Kubernetes.KubernetesPropertyParser.ParseContainers(new Dictionary<string, string> { ["Squid.Action.KubernetesContainers.Containers"] = mapped }).ShouldHaveSingleItem().IsInitContainer.ShouldBeTrue();
+    }
+
+    private static JsonElement MappedContainer(string containers)
+    {
+        using var document = JsonDocument.Parse(MappedContainers(containers));
+
+        return document.RootElement.EnumerateArray().Single().Clone();
+    }
+
+    private static string MappedContainers(string containers)
+    {
+        var action = new OctopusDeploymentActionDto { Id = "Actions-1", Name = "Deploy", ActionType = "Octopus.KubernetesDeployContainers", Properties = { ["Octopus.Action.KubernetesContainers.Containers"] = containers } };
+
+        return Property(new OctopusKubernetesDeployContainersActionMapper().Map(action, new OctopusImportActionMappingContext(new OctopusImportIdMap(), 42)).Action, "Squid.Action.KubernetesContainers.Containers");
+    }
+
     [Fact]
     public void ContainersMapper_WhenConfigMapValuesLookSensitive_AddsWarningWithoutChangingImportValue()
     {

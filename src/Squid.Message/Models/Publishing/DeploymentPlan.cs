@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Squid.Message.Models.Publishing;
 
 /// <summary>
@@ -48,17 +50,34 @@ public class PlanInput
     public string Description { get; set; }
 
     public PlanInputType Type { get; set; }
+
+    /// <summary>The value is a secret: a preview or a confirmation only says it is set.</summary>
+    public bool Secret { get; set; }
+
+    /// <summary>The value may be left empty; the description says what empty means. Left out of an answer when false, so plans and answers made before it existed are unchanged.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Optional { get; set; }
 }
 
 public enum PlanInputType
 {
-    TcpPort = 1
+    TcpPort = 1,
+
+    /// <summary>A container image reference (<c>registry/name:tag</c> or <c>@sha256:</c> digest) the target's container runtime pulls.</summary>
+    ContainerImage = 2,
+
+    /// <summary>A Kubernetes namespace name: a DNS-1123 label of at most 63 lowercase letters, digits and dashes.</summary>
+    KubernetesNamespace = 3
 }
 
 /// <summary>The names recipes declare their inputs under.</summary>
 public static class PlanInputNames
 {
     public const string HostPort = "hostPort";
+
+    public const string Image = "image";
+
+    public const string Namespace = "namespace";
 }
 
 /// <summary>The project variable an input is stored in.</summary>

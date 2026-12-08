@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.Deployments.Process.Step;
 
 /// <summary>Replaces the order of a deployment process's steps; <see cref="StepOrders"/> names every step of the process exactly once.</summary>
 [RequiresPermission(Permission.ProcessEdit, InRunbookContext = Permission.RunbookEdit)]
+[MessageSummary("Set the order of every step in a deployment process.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateDeploymentStepOrderCommand : ICommand, IRunbookProcessScoped
 {
     public int? SpaceId { get; set; }

@@ -6,7 +6,7 @@ using Squid.Message.Enums;
 
 namespace Squid.IntegrationTests.Services.Audit;
 
-public class AuditColumnPersistenceTests : TestBase
+public class AuditColumnPersistenceTests : IntegrationTestBase<AuditColumnPersistenceTests>
 {
     public AuditColumnPersistenceTests()
         : base("AuditColumn", "squid_it_audit_column")

@@ -37,6 +37,7 @@ public class ServerTaskController : ControllerBase
 
     [HttpGet("{taskId:int}")]
     [CanonicalRoute("GET", "{taskId:int}", NotFoundWhenNull = true)]
+    [BindsAsMessage]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskResponse))]
     public async Task<IActionResult> GetTaskAsync(int taskId)
     {
@@ -66,6 +67,7 @@ public class ServerTaskController : ControllerBase
 
     [HttpGet("{taskId:int}/logs")]
     [CanonicalRoute("GET", "{taskId:int}/logs")]
+    [BindsAsMessage]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerTaskLogsResponse))]
     public async Task<IActionResult> GetTaskLogsAsync(int taskId, [FromQuery] long? afterSequenceNumber = null, [FromQuery] int? take = null)
     {
@@ -77,6 +79,16 @@ public class ServerTaskController : ControllerBase
         };
 
         var response = await _mediator.RequestAsync<GetServerTaskLogsRequest, GetServerTaskLogsResponse>(request).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    // A bounded long poll (at most 25 seconds): answers once the task has new log lines or changed state; the request's abort ends the wait.
+    [CanonicalRoute("GET", "{taskId:int}/progress", NotFoundWhenNull = true)]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(WaitServerTaskProgressResponse))]
+    public async Task<IActionResult> WaitTaskProgressAsync([FromQuery] WaitServerTaskProgressRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<WaitServerTaskProgressRequest, WaitServerTaskProgressResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }

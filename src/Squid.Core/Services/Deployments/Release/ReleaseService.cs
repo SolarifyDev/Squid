@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Channels;
@@ -22,6 +23,11 @@ namespace Squid.Core.Services.Deployments.Release;
 public interface IReleaseService : IScopedDependency
 {
     Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, CancellationToken cancellationToken = default);
+
+    /// <summary>As <see cref="CreateReleaseAsync(CreateReleaseCommand, CancellationToken)"/>, with how the request is worked out (publishing works out only the steps it owns).</summary>
+    Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, ReleaseDraftOptions options, CancellationToken cancellationToken = default);
+
+    Task<ReleasePreviewDto> PreviewCreateReleaseAsync(CreateReleaseCommand command, ReleaseDraftOptions options, CancellationToken cancellationToken = default);
     
     Task<ReleaseUpdatedEvent> UpdateReleaseAsync(UpdateReleaseCommand command, CancellationToken cancellationToken = default);
     
@@ -45,8 +51,6 @@ public partial class ReleaseService : IReleaseService
     private readonly IReleaseSelectedPackageDataProvider _releaseSelectedPackageDataProvider;
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IDeploymentSnapshotService _deploymentSnapshotService;
-    private readonly IProjectDataProvider _projectDataProvider;
-    private readonly IChannelDataProvider _channelDataProvider;
     private readonly IChannelVersionRuleDataProvider _channelVersionRuleDataProvider;
     private readonly IChannelVersionRuleValidator _channelVersionRuleValidator;
     private readonly ILifecycleResolver _lifecycleResolver;
@@ -55,6 +59,9 @@ public partial class ReleaseService : IReleaseService
     private readonly IEnvironmentDataProvider _environmentDataProvider;
     private readonly IRepository _repository;
     private readonly IResourceScopeFilter _scopeFilter;
+    private readonly IReleaseDraftResolver _releaseDraftResolver;
+    private readonly ICallerOriginAccessor _origin;
+    private readonly IAgentCallContext _callContext;
 
     public ReleaseService(
         IMapper mapper,
@@ -62,8 +69,6 @@ public partial class ReleaseService : IReleaseService
         IReleaseSelectedPackageDataProvider releaseSelectedPackageDataProvider,
         IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
         IDeploymentSnapshotService deploymentSnapshotService,
-        IProjectDataProvider projectDataProvider,
-        IChannelDataProvider channelDataProvider,
         IChannelVersionRuleDataProvider channelVersionRuleDataProvider,
         IChannelVersionRuleValidator channelVersionRuleValidator,
         ILifecycleResolver lifecycleResolver,
@@ -71,16 +76,20 @@ public partial class ReleaseService : IReleaseService
         ILifeCycleDataProvider lifeCycleDataProvider,
         IEnvironmentDataProvider environmentDataProvider,
         IRepository repository,
-        IResourceScopeFilter scopeFilter)
+        IResourceScopeFilter scopeFilter,
+        IReleaseDraftResolver releaseDraftResolver,
+        ICallerOriginAccessor origin,
+        IAgentCallContext callContext)
     {
+        _origin = origin;
+        _callContext = callContext;
         _scopeFilter = scopeFilter;
+        _releaseDraftResolver = releaseDraftResolver;
         _mapper = mapper;
         _releaseDataProvider = releaseDataProvider;
         _releaseSelectedPackageDataProvider = releaseSelectedPackageDataProvider;
         _deploymentCompletionDataProvider = deploymentCompletionDataProvider;
         _deploymentSnapshotService = deploymentSnapshotService;
-        _projectDataProvider = projectDataProvider;
-        _channelDataProvider = channelDataProvider;
         _channelVersionRuleDataProvider = channelVersionRuleDataProvider;
         _channelVersionRuleValidator = channelVersionRuleValidator;
         _lifecycleResolver = lifecycleResolver;
@@ -90,37 +99,30 @@ public partial class ReleaseService : IReleaseService
         _repository = repository;
     }
 
-    public async Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, CancellationToken cancellationToken = default)
+    public Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, CancellationToken cancellationToken = default) => CreateReleaseAsync(command, ReleaseDraftOptions.Default, cancellationToken);
+
+    public async Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, ReleaseDraftOptions options, CancellationToken cancellationToken = default)
     {
+        var draft = await _releaseDraftResolver.ResolveAsync(command, options, cancellationToken).ConfigureAwait(false);
+
+        EnsureVersionWorkedOut(draft.Preview);
+        EnsurePackagesWorkedOutForAgent(draft.Preview, IsAgentCall(command));
+
+        var warnings = WarnUnresolvedPackages(draft.Preview);
+
+        command = ReleaseDraftResolver.Complete(command, draft.Preview);
+
         var release = _mapper.Map<Persistence.Entities.Deployments.Release>(command);
-
-        var project = await _projectDataProvider.GetProjectByIdAsync(command.ProjectId, cancellationToken).ConfigureAwait(false);
-        if (project == null)
-            throw new ReleaseProjectNotFoundException(command.ProjectId);
-
-        var channel = await _channelDataProvider.GetChannelByIdAsync(command.ChannelId, cancellationToken).ConfigureAwait(false);
-        if (channel == null)
-            throw new ReleaseChannelNotFoundException(command.ChannelId);
-
-        if (channel.ProjectId != project.Id)
-            throw new ReleaseChannelProjectMismatchException(command.ChannelId, project.Id, channel.ProjectId);
-
-        if (channel.SpaceId != project.SpaceId)
-            throw new ReleaseSpaceMismatchException(project.Id, channel.Id, project.SpaceId, channel.SpaceId);
+        var project = draft.Project;
 
         await EnsureChannelRulesAsync(command, project, cancellationToken).ConfigureAwait(false);
-
-        var existingRelease = await _releaseDataProvider
-            .GetReleaseByVersionAsync(command.ProjectId, command.ChannelId, command.Version, cancellationToken).ConfigureAwait(false);
-
-        if (existingRelease != null)
-            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version);
+        await EnsureVersionIsNewAsync(command, cancellationToken).ConfigureAwait(false);
 
         release.SpaceId = project.SpaceId;
         
         var deploymentProcessSnapshot = await AttachSnapshotsAsync(release, command, cancellationToken).ConfigureAwait(false);
 
-        await _releaseDataProvider.CreateReleaseAsync(release, forceSave: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await InsertReleaseAsync(release, command, cancellationToken).ConfigureAwait(false);
 
         if (command.HistoricalCreatedDate is { } historicalCreatedDate)
         {
@@ -139,8 +141,33 @@ public partial class ReleaseService : IReleaseService
 
         return new ReleaseCreatedEvent
         {
-            Release = _mapper.Map<ReleaseDto>(release)
+            Release = _mapper.Map<ReleaseDto>(release),
+            Warnings = warnings
         };
+    }
+
+    // Two requests racing for one version both pass the check before the insert; the unique index refuses the second, as the check would have.
+    private async Task InsertReleaseAsync(ReleaseEntity release, CreateReleaseCommand command, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _releaseDataProvider.CreateReleaseAsync(release, forceSave: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505", ConstraintName: ReleaseVersionUniqueIndex })
+        {
+            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version);
+        }
+    }
+
+    /// <summary>The unique index over a release's project, channel and version (001_initial_schema.sql).</summary>
+    public const string ReleaseVersionUniqueIndex = "ix_release_project_channel_version";
+
+    private async Task EnsureVersionIsNewAsync(CreateReleaseCommand command, CancellationToken cancellationToken)
+    {
+        var existingRelease = await _releaseDataProvider.GetReleaseByVersionAsync(command.ProjectId, command.ChannelId, command.Version, cancellationToken).ConfigureAwait(false);
+
+        if (existingRelease != null)
+            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version);
     }
 
     // Returns the process snapshot it took, or null when a historical import reused the snapshots of its earlier release.

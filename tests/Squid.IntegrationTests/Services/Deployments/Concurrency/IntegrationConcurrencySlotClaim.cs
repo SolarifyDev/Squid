@@ -18,7 +18,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Concurrency;
 /// terminal state. The final test fires two claims concurrently from independent scopes and
 /// asserts exactly one wins — the genuine multi-pod race.
 /// </summary>
-public class IntegrationConcurrencySlotClaim : TestBase
+public class IntegrationConcurrencySlotClaim : IntegrationTestBase<IntegrationConcurrencySlotClaim>
 {
     public IntegrationConcurrencySlotClaim()
         : base("ConcurrencySlotClaim", "squid_it_concurrency_slot_claim")

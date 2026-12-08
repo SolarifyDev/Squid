@@ -58,6 +58,34 @@ jobs:
       - name: Run image E2E
         run: deploy/docker/squid/e2e-test.sh squid:local
 
+      # The production server image (target `api`: dotnet as PID 1, as it runs in Kubernetes) as real pods: the kubelet
+      # mounts the service-account token with the mode and group each pod's securityContext implies, and the server's own
+      # isolation decision must agree with what squid-runner can read. The layers are shared with the build above.
+      - name: Build production server image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.Api
+          target: api
+          load: true
+          tags: squid-api:local
+
+      - name: Create Kind cluster
+        uses: helm/kind-action@v1.10.0
+        with:
+          version: v0.24.0
+          kubectl_version: v1.31.0
+          cluster_name: squid-pod-token
+          wait: 120s
+
+      - name: Pod service-account token E2E (real kubelet)
+        run: |
+          kind load docker-image squid-api:local --name squid-pod-token
+          bash deploy/docker/squid/kind-pod-token-e2e.sh squid-api:local
+
+      - name: Full KubernetesApi deployment as squid-runner (production image, real cluster)
+        run: bash deploy/docker/squid/kind-runner-deploy-e2e.sh squid-api:local
+
       - name: Smoke-test install-squid.sh (wizard link)
         run: |
           out="$(deploy/scripts/install-squid.sh --image squid:local --name squid-install-smoke --volume squid-install-smoke --port 18080 --polling-port 20943)"

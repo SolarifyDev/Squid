@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Runbook;
 
 [RequiresPermission(Permission.RunbookView)]
+[MessageSummary("List the Runbooks in a project.")]
 public class GetRunbooksRequest : IPaginatedRequest, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Project)]

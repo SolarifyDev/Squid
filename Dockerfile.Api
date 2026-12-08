@@ -45,8 +45,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf
     /tmp/aws/install --install-dir /opt/aws-cli --bin-dir /opt/aws-cli/bin && \
     rm -rf /tmp/awscliv2.zip /tmp/aws
 
-# Install dotnet-script global tool (for C# scripting)
-RUN dotnet tool install -g dotnet-script
+# Install the dotnet-script tool (for C# scripting) outside /root: scripts that run on the server execute as the unprivileged squid-runner user, which cannot enter /root.
+RUN dotnet tool install --tool-path /opt/dotnet-tools dotnet-script
 
 # Download PowerShell matching target architecture. Pinned for the same reason as helm (raise it here or with --build-arg PWSH_VERSION=...).
 ARG PWSH_VERSION=7.7.0
@@ -68,8 +68,14 @@ COPY --from=build /usr/local/bin/helm /usr/local/bin/helm
 COPY --from=build /opt/aws-cli /opt/aws-cli
 COPY --from=build /opt/powershell /opt/powershell
 COPY --from=build /usr/share/dotnet/sdk /usr/share/dotnet/sdk
-COPY --from=build /root/.dotnet/tools /root/.dotnet/tools
-ENV PATH="/root/.dotnet/tools:/opt/powershell:/opt/aws-cli/bin:${PATH}"
+COPY --from=build /opt/dotnet-tools /opt/dotnet-tools
+ENV PATH="/opt/dotnet-tools:/opt/powershell:/opt/aws-cli/bin:${PATH}"
+
+# Scripts that run on the server (KubernetesApi targets, run-on-server steps) start as this user instead of root, so they cannot read the server's
+# environment (/proc/<pid>/environ) or its secret files. The server itself still runs as before. If the user is missing or cannot run the tools on PATH,
+# the server logs a warning and runs scripts as it always did. A fixed id keeps it clear of the postgres account created further down.
+RUN groupadd --system --gid 990 squid-runner \
+    && useradd --system --uid 990 --gid 990 --create-home --home-dir /home/squid-runner --shell /usr/sbin/nologin squid-runner
 
 EXPOSE 8080
 EXPOSE 443

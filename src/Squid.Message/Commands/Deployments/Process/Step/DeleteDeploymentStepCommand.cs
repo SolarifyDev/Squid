@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Process.Step;
 
 [RequiresPermission(Permission.ProcessEdit, InRunbookContext = Permission.RunbookEdit)]
+[MessageSummary("Delete a step from a deployment process.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteDeploymentStepCommand : ICommand, IRunbookProcessScoped
 {
     public int? SpaceId { get; set; }

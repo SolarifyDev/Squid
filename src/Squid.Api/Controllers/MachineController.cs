@@ -1,3 +1,4 @@
+using Squid.Api.Authentication.EnrollmentTicket;
 using Squid.Api.Routing;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Requests.Machines;
@@ -19,6 +20,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpPost("register/kubernetes-agent")]
+    [AcceptsEnrollmentTicket]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
     public async Task<IActionResult> RegisterKubernetesAgentAsync([FromBody] RegisterKubernetesAgentCommand command, CancellationToken ct)
     {
@@ -55,6 +57,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpPost("register/tentacle-polling")]
+    [AcceptsEnrollmentTicket]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
     public async Task<IActionResult> RegisterTentaclePollingAsync([FromBody] RegisterTentaclePollingCommand command, CancellationToken ct)
     {
@@ -64,6 +67,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpPost("register/tentacle-listening")]
+    [AcceptsEnrollmentTicket]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
     public async Task<IActionResult> RegisterTentacleListeningAsync([FromBody] RegisterTentacleListeningCommand command, CancellationToken ct)
     {
@@ -99,6 +103,58 @@ public class MachineController : ControllerBase
         return Ok(response);
     }
     
+    // ── Connecting targets ───────────────────────────────────────────────────
+    // Canonical-only twins of the registration routes above: those stay legacy routes with no successor, since agents and install scripts in
+    // the field call them, so they never answer with deprecation headers. These send the same message the same way. The install scripts get
+    // no canonical route: they hand out the shared bootstrap key, which an AI agent must never be able to plan its way to. An agent gets an
+    // enrollment ticket instead: install commands carrying a one-time ticket that only the registration of that one target accepts (the
+    // registrations a ticket can authorize carry [AcceptsEnrollmentTicket], legacy and canonical alike, since the installers call the legacy ones).
+
+    [CanonicalRoute("POST", "enrollment-tickets")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateTargetEnrollmentTicketResponse))]
+    public async Task<IActionResult> CreateTargetEnrollmentTicketAsync([FromBody] CreateTargetEnrollmentTicketCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<CreateTargetEnrollmentTicketCommand, CreateTargetEnrollmentTicketResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "enrollment-tickets/{ticketId}/revocations")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RevokeTargetEnrollmentTicketResponse))]
+    public async Task<IActionResult> RevokeTargetEnrollmentTicketAsync([FromBody] RevokeTargetEnrollmentTicketCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<RevokeTargetEnrollmentTicketCommand, RevokeTargetEnrollmentTicketResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "registrations/kubernetes-agent")]
+    [AcceptsEnrollmentTicket]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateKubernetesAgentRegistrationAsync([FromBody] RegisterKubernetesAgentCommand command, CancellationToken ct) => RegisterKubernetesAgentAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/kubernetes-api")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateKubernetesApiRegistrationAsync([FromBody] RegisterKubernetesApiCommand command, CancellationToken ct) => RegisterKubernetesApiAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/openclaw")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateOpenClawRegistrationAsync([FromBody] RegisterOpenClawCommand command, CancellationToken ct) => RegisterOpenClawAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/ssh")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateSshRegistrationAsync([FromBody] RegisterSshCommand command, CancellationToken ct) => RegisterSshAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/tentacle-polling")]
+    [AcceptsEnrollmentTicket]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateTentaclePollingRegistrationAsync([FromBody] RegisterTentaclePollingCommand command, CancellationToken ct) => RegisterTentaclePollingAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/tentacle-listening")]
+    [AcceptsEnrollmentTicket]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateTentacleListeningRegistrationAsync([FromBody] RegisterTentacleListeningCommand command, CancellationToken ct) => RegisterTentacleListeningAsync(command, ct);
+
     [HttpPost("update")]
     [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateMachineResponse))]

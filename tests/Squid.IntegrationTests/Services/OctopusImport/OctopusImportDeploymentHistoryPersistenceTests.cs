@@ -24,7 +24,7 @@ using SquidMessageLifecycle = Squid.Core.Persistence.Entities.Deployments.Lifecy
 
 namespace Squid.IntegrationTests.Services.OctopusImport;
 
-public class OctopusImportDeploymentHistoryPersistenceTests : TestBase
+public class OctopusImportDeploymentHistoryPersistenceTests : IntegrationTestBase<OctopusImportDeploymentHistoryPersistenceTests>
 {
     private const int SpaceId = 7;
     private const string RealArchiveEnvironmentVariable = "SQUID_OCTOPUS_REAL_IMPORT_ARCHIVE";

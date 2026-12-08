@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.Events;
 /// is always committed regardless of the audit write.
 /// </summary>
 [Collection("EventsAudit")]
-public class DocumentAuditInterceptorTests : TestBase
+public class DocumentAuditInterceptorTests : IntegrationTestBase<DocumentAuditInterceptorTests>
 {
     public DocumentAuditInterceptorTests()
         : base("Events", "squid_it_doc_audit")

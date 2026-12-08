@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// space (SpaceId 0: no header, no body value) binds every environment of those names, as it always has; one that names a space binds only
 /// that space's. Re-registering updates the same machine.
 /// </summary>
-public class AgentRegistrationSpaceIntegrationTests : TestBase
+public class AgentRegistrationSpaceIntegrationTests : IntegrationTestBase<AgentRegistrationSpaceIntegrationTests>
 {
     public enum Agent { Polling, Listening, KubernetesAgent }
 

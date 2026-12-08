@@ -1,4 +1,5 @@
 using Halibut;
+using Squid.Core.Halibut;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
@@ -42,9 +43,11 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
 
     private readonly IHalibutClientFactory _halibutClientFactory;
     private readonly IMachineCapabilitiesRecorder _capabilitiesRecorder;
+    private readonly IServerCertificateAnnouncer _certificateAnnouncer;
 
-    public KubernetesAgentHealthCheckStrategy(IHalibutClientFactory halibutClientFactory, IMachineCapabilitiesRecorder capabilitiesRecorder = null)
+    public KubernetesAgentHealthCheckStrategy(IHalibutClientFactory halibutClientFactory, IMachineCapabilitiesRecorder capabilitiesRecorder = null, IServerCertificateAnnouncer certificateAnnouncer = null)
     {
+        _certificateAnnouncer = certificateAnnouncer;
         _halibutClientFactory = halibutClientFactory;
         _capabilitiesRecorder = capabilitiesRecorder;
     }
@@ -70,6 +73,10 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
             // Recorded before the RBAC verdict — the agent's protocol versions hold whether or not its RBAC is healthy.
             if (_capabilitiesRecorder != null && machine != null)
                 await _capabilitiesRecorder.RecordAsync(machine.Id, response, ct).ConfigureAwait(false);
+
+            // While a server-certificate rotation is configured, tell an agent that can be told which certificates to trust; a no-op otherwise.
+            if (_certificateAnnouncer != null && machine != null)
+                await _certificateAnnouncer.AnnounceIfNeededAsync(machine.Id, endpoint, response, ct).ConfigureAwait(false);
 
             // P0-Phase10.1: RBAC dry-run inspection. Agent populates these
             // metadata keys via `kubectl auth can-i create <resource>` at

@@ -41,6 +41,8 @@ internal sealed class StubRecipe(string kind, int score, params string[] reasons
 {
     public string Kind { get; } = kind;
 
+    public RecipeDeclaration Declaration { get; } = new() { TargetKinds = Enum.GetValues<Squid.Message.Enums.Deployments.ActionTargetKind>() };
+
     public RecipeMatch Match(PackageFacts facts) => new() { Score = score, Reasons = reasons };
 
     public Task<DeploymentPlan> RenderAsync(RecipeRenderContext context, CancellationToken ct) => Task.FromResult(new DeploymentPlan());

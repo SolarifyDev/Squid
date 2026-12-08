@@ -3,7 +3,7 @@ using Squid.Core.Services.Authorization;
 
 namespace Squid.IntegrationTests.Services.Authorization;
 
-public class UserRoleDataProviderTests : TestBase
+public class UserRoleDataProviderTests : IntegrationTestBase<UserRoleDataProviderTests>
 {
     public UserRoleDataProviderTests()
         : base("UserRoleDataProvider", "squid_it_user_role_data_provider")

@@ -10,11 +10,13 @@ public class HelmPackageVersionStrategy(ISquidHttpClientFactory httpClientFactor
     public bool CanHandle(string feedType) =>
         !string.IsNullOrWhiteSpace(feedType) && feedType.Contains("Helm", StringComparison.OrdinalIgnoreCase);
 
-    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(packageId)) return [];
+    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) => (await ReadVersionsAsync(feed, packageId, ct).ConfigureAwait(false)).Versions;
 
-        if (!ExternalFeedProbeUri.TryNormalize(feed.FeedUri, out var baseUri)) return [];
+    public async Task<FeedVersionListing> ReadVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(packageId)) return FeedVersionListing.Of([]);
+
+        if (!ExternalFeedProbeUri.TryNormalize(feed.FeedUri, out var baseUri)) return FeedVersionListing.Failed([], $"the feed address '{feed.FeedUri}' is not a valid URL");
 
         var indexUri = ExternalFeedProbeUri.AppendPath(baseUri, "index.yaml");
         var headers = BuildAuthHeaders(feed);
@@ -22,11 +24,11 @@ public class HelmPackageVersionStrategy(ISquidHttpClientFactory httpClientFactor
 
         using var response = await client.GetAsync(indexUri.ToString(), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
-        if (!response.IsSuccessStatusCode) return [];
+        if (!response.IsSuccessStatusCode) return FeedVersionListing.Failed([], FeedVersionListing.HttpFailure(response));
 
         var yaml = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
-        return ParseChartVersions(yaml, packageId, PackageVersionEnumerationCap.Resolve());
+        return FeedVersionListing.Of(ParseChartVersions(yaml, packageId, PackageVersionEnumerationCap.Resolve()));
     }
 
     private static Dictionary<string, string> BuildAuthHeaders(ExternalFeed feed)

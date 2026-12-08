@@ -11,7 +11,7 @@ namespace Squid.IntegrationTests.Services.ExternalFeeds;
 /// here, and the canonical page built beside it from the same space filter — ordered by id, counted over the whole space, other spaces left out.
 /// Feeds are space-level: no role scope narrows them, so there is no scoped variant to pin.
 /// </summary>
-public class ExternalFeedDataProviderListTests : TestBase
+public class ExternalFeedDataProviderListTests : IntegrationTestBase<ExternalFeedDataProviderListTests>
 {
     private const string LegacySql = """
         SELECT count(*)::int

@@ -4,7 +4,7 @@ using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
 namespace Squid.IntegrationTests.Deployments.Certificates;
 
 /// <summary>A certificate may only be scoped to environments of its own space, so every test starts with environments 1, 2 and 3 in space 1.</summary>
-public class CertificateFixtureBase : TestBase, IAsyncLifetime
+public class CertificateFixtureBase : IntegrationTestBase<CertificateFixtureBase>, IAsyncLifetime
 {
     protected const int SeededEnvironmentCount = 3;
 

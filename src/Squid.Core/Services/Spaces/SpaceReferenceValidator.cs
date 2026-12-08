@@ -14,19 +14,25 @@ public interface ISpaceReferenceValidator : IScopedDependency
 {
     /// <summary>Throws <see cref="ReferencesOutsideSpaceException"/> listing every newly added id of <paramref name="kind"/> that is not a resource of <paramref name="spaceId"/>.</summary>
     Task EnsureInSpaceAsync(int spaceId, ResourceKind kind, IEnumerable<int> ids, IEnumerable<int> storedIds, CancellationToken ct);
+
+    /// <summary>
+    /// As <see cref="EnsureInSpaceAsync"/>, but refuses only newly added ids that exist in another space: an id that matches nothing is
+    /// accepted. For writes made by agents and scripts in the field, which have always stored such ids and must keep doing so.
+    /// </summary>
+    Task EnsureNoneInOtherSpaceAsync(int spaceId, ResourceKind kind, IEnumerable<int> ids, IEnumerable<int> storedIds, CancellationToken ct);
 }
 
 public sealed class SpaceReferenceValidator(IResourceScopeResolverRegistry resolvers) : ISpaceReferenceValidator
 {
-    public async Task EnsureInSpaceAsync(int spaceId, ResourceKind kind, IEnumerable<int> ids, IEnumerable<int> storedIds, CancellationToken ct)
+    public Task EnsureInSpaceAsync(int spaceId, ResourceKind kind, IEnumerable<int> ids, IEnumerable<int> storedIds, CancellationToken ct) => EnsureAddedInSpaceAsync(spaceId, kind, AddedIds(ids, storedIds), false, ct);
+
+    public Task EnsureNoneInOtherSpaceAsync(int spaceId, ResourceKind kind, IEnumerable<int> ids, IEnumerable<int> storedIds, CancellationToken ct) => EnsureAddedInSpaceAsync(spaceId, kind, AddedIds(ids, storedIds), true, ct);
+
+    private async Task EnsureAddedInSpaceAsync(int spaceId, ResourceKind kind, List<int> added, bool acceptMissing, CancellationToken ct)
     {
-        if (spaceId <= 0) return;
+        if (spaceId <= 0 || added.Count == 0) return;
 
-        var added = AddedIds(ids, storedIds);
-
-        if (added.Count == 0) return;
-
-        var outside = await OutsideSpaceAsync(spaceId, kind, added, ct).ConfigureAwait(false);
+        var outside = await OutsideSpaceAsync(spaceId, kind, added, acceptMissing, ct).ConfigureAwait(false);
 
         if (outside.Count > 0)
             throw new ReferencesOutsideSpaceException(spaceId, kind, outside);
@@ -34,11 +40,13 @@ public sealed class SpaceReferenceValidator(IResourceScopeResolverRegistry resol
 
     private static List<int> AddedIds(IEnumerable<int> ids, IEnumerable<int> storedIds) => (ids ?? []).Distinct().Except(storedIds ?? []).ToList();
 
-    private async Task<List<int>> OutsideSpaceAsync(int spaceId, ResourceKind kind, List<int> ids, CancellationToken ct)
+    private async Task<List<int>> OutsideSpaceAsync(int spaceId, ResourceKind kind, List<int> ids, bool acceptMissing, CancellationToken ct)
     {
         var located = await resolvers.Get(kind).LocateAsync(ids, ct).ConfigureAwait(false);
 
         var accepted = located.Where(resource => resource.SpaceId == null || resource.SpaceId == spaceId).Select(resource => resource.Id).ToHashSet();
+
+        if (acceptMissing) accepted.UnionWith(ids.Except(located.Select(resource => resource.Id)));
 
         return ids.Where(id => !accepted.Contains(id)).OrderBy(id => id).ToList();
     }

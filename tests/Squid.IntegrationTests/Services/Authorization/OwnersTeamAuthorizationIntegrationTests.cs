@@ -24,7 +24,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// makes it of the default space; Team D is an ordinary team of space D. Each owner is a member of their owners team; the owner of D holds
 /// Space Owner through Team D.
 /// </summary>
-public class OwnersTeamAuthorizationIntegrationTests : TestBase
+public class OwnersTeamAuthorizationIntegrationTests : IntegrationTestBase<OwnersTeamAuthorizationIntegrationTests>
 {
     public enum Caller { OwnerOfA, OwnerOfD, Administrator }
 

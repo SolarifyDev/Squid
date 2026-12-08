@@ -49,7 +49,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// project variable set) and a machine. Callers hold every permission except AdministerSystem through one role: SpaceOne only in space 1,
 /// BothSpaces in spaces 1 and 2; plus a system administrator and the internal (job) caller. Every resource kind is driven by id, read and write.
 /// </summary>
-public class CrossSpaceAuthorizationIntegrationTests : TestBase
+public class CrossSpaceAuthorizationIntegrationTests : IntegrationTestBase<CrossSpaceAuthorizationIntegrationTests>
 {
     public enum Caller { SpaceOne, BothSpaces, Administrator, Internal }
 
@@ -81,6 +81,7 @@ public class CrossSpaceAuthorizationIntegrationTests : TestBase
         ["read channel"] = (m, s, named) => m.RequestAsync<GetReleasesRequest, GetReleasesResponse>(new GetReleasesRequest { SpaceId = named, ProjectId = s.Project, ChannelId = s.Channel }),
         ["write channel"] = (m, s, named) => m.SendAsync<DeleteChannelsCommand, DeleteChannelsResponse>(new DeleteChannelsCommand { SpaceId = named, Ids = [s.Channel] }),
         ["read task (global route)"] = (m, s, _) => m.RequestAsync<GetServerTaskLogsRequest, GetServerTaskLogsResponse>(new GetServerTaskLogsRequest { TaskId = s.Task }),
+        ["read task progress (global route)"] = (m, s, _) => m.RequestAsync<WaitServerTaskProgressRequest, WaitServerTaskProgressResponse>(new WaitServerTaskProgressRequest { TaskId = s.Task, WaitSeconds = 1 }),
         ["write task (global route)"] = (m, s, _) => m.SendAsync<CancelServerTaskCommand, CancelServerTaskResponse>(new CancelServerTaskCommand { TaskId = s.Task }),
         ["read task interruptions"] = (m, s, named) => m.RequestAsync<GetPendingInterruptionsRequest, GetPendingInterruptionsResponse>(new GetPendingInterruptionsRequest { SpaceId = named, ServerTaskId = s.Task }),
         ["read variable set"] = (m, s, named) => m.RequestAsync<GetVariableSetRequest, GetVariableSetResponse>(new GetVariableSetRequest { SpaceId = named, Id = s.VariableSet }),

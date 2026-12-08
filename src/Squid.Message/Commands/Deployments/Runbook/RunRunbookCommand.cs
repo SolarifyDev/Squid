@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Runbook;
 
 [RequiresPermission(Permission.RunbookRun)]
+[MessageSummary("Start a published Runbook in an environment.")]
+[ChangeRisk(ChangeRisk.High)]
 public class RunRunbookCommand : ICommand, ISpaceScoped
 {
     [ResourceScopeExempt("The Runbook must belong to the scoped project and space; the handler verifies ownership.")]

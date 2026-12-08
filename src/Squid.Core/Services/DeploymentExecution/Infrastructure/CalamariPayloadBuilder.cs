@@ -28,7 +28,7 @@ public sealed class CalamariPayloadBuilder : ICalamariPayloadBuilder
             : Array.Empty<byte>();
 
         var (variableBytes, sensitiveBytes, password) =
-            ScriptExecutionHelper.CreateVariableFileContents(request.Variables);
+            ScriptExecutionHelper.CreateVariableFileContents(request.Variables, request.SensitiveFormat);
 
         var templateName = syntax == ScriptSyntax.Bash ? "DeployByCalamari.sh" : "DeployByCalamari.ps1";
 
@@ -53,7 +53,7 @@ public sealed class CalamariPayloadBuilder : ICalamariPayloadBuilder
 
         var packageBytes = File.ReadAllBytes(pkg.LocalPath);
         var (variableBytes, sensitiveBytes, password) =
-            ScriptExecutionHelper.CreateVariableFileContents(request.Variables);
+            ScriptExecutionHelper.CreateVariableFileContents(request.Variables, request.SensitiveFormat);
 
         var templateName = syntax == ScriptSyntax.Bash ? "DeployPackageByCalamari.sh" : "DeployPackageByCalamari.ps1";
 

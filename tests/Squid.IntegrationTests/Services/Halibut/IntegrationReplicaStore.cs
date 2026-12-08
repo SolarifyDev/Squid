@@ -9,7 +9,7 @@ namespace Squid.IntegrationTests.Services.HalibutReplicas;
 /// Integration tier on the real Postgres and the real migration: the replica table the heartbeat writes and the "is another replica alive" count the Redis routing
 /// is gated on. The container's own heartbeat may be a replica too, so every assertion is relative to a baseline taken from the same call.
 /// </summary>
-public class IntegrationReplicaStore : TestBase
+public class IntegrationReplicaStore : IntegrationTestBase<IntegrationReplicaStore>
 {
     private static readonly TimeSpan Window = TimeSpan.FromSeconds(15);
 

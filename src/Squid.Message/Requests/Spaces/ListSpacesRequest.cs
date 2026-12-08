@@ -8,6 +8,7 @@ namespace Squid.Message.Requests.Spaces;
 /// <summary>One page of the spaces, in id order.</summary>
 [RequiresPermission(Permission.SpaceView)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("List the spaces.")]
 public class ListSpacesRequest : PagedRequest, IRequest
 {
 }

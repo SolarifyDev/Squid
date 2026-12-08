@@ -151,3 +151,6 @@ public sealed record HealthCheckCompletedEvent(DeploymentEventContext Context) :
 public sealed record DeploymentCancelledEvent(DeploymentEventContext Context) : DeploymentLifecycleEvent(Context);
 public sealed record DeploymentPausedEvent(DeploymentEventContext Context) : DeploymentLifecycleEvent(Context);
 public sealed record DeploymentTimedOutEvent(DeploymentEventContext Context) : DeploymentLifecycleEvent(Context);
+
+/// <summary>Emitted just before an outcome's state write, carrying the announcement that will follow it if the write applies.</summary>
+public sealed record DeploymentCompletingEvent(DeploymentLifecycleEvent Announcement) : DeploymentLifecycleEvent(Announcement.Context);

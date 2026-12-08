@@ -842,6 +842,8 @@ public class RunbookApiIntegrationTests : TestBase
                 new GetServerTaskDetailsRequest { TaskId = run.ServerTaskId }));
             await Denied(() => mediator.RequestAsync<GetServerTaskLogsRequest, GetServerTaskLogsResponse>(
                 new GetServerTaskLogsRequest { TaskId = run.ServerTaskId }));
+            await Denied(() => mediator.RequestAsync<WaitServerTaskProgressRequest, WaitServerTaskProgressResponse>(
+                new WaitServerTaskProgressRequest { TaskId = run.ServerTaskId }));
             await Denied(() => mediator.RequestAsync<GetServerTaskNodeLogsRequest, GetServerTaskNodeLogsResponse>(
                 new GetServerTaskNodeLogsRequest { TaskId = run.ServerTaskId, NodeId = 1 }));
 

@@ -46,3 +46,46 @@ public class AppliedPlan
     /// <summary>The names of the actions that deploy the package: what a release's selected package refers to.</summary>
     public List<string> PackageActionNames { get; set; } = new();
 }
+
+/// <summary>What applying a plan would do, found without writing anything (the preview of <see cref="PlanApplication"/>).</summary>
+public class PlanApplicationPreview
+{
+    /// <summary>Null when the project would be created.</summary>
+    public int? ProjectId { get; set; }
+
+    public string ProjectName { get; set; }
+
+    public bool ProjectCreated { get; set; }
+
+    /// <summary>The lifecycle the created project would get; null for an existing project (its channel or the project names it).</summary>
+    public int? LifecycleId { get; set; }
+
+    /// <summary>The default channel of the existing project; null when the project would be created.</summary>
+    public int? ChannelId { get; set; }
+
+    public PublishProcessChange Process { get; set; }
+
+    /// <summary>The plan as it would be applied: with the roles the project's steps already target, when it has some.</summary>
+    public DeploymentPlan Plan { get; set; }
+
+    /// <summary>The steps of the existing project's process now, in order; empty for a project that would be created.</summary>
+    public List<ExistingProcessStep> ExistingSteps { get; set; } = new();
+
+    /// <summary>When the existing project last changed; null for a project that would be created.</summary>
+    public DateTimeOffset? ProjectLastModified { get; set; }
+
+    /// <summary>An input's value for the environment differs from the one stored, so it would be written (and a release of this version would get its variables again).</summary>
+    public bool InputsChanged { get; set; }
+}
+
+/// <summary>One step of an existing process, as the publish preview needs it: whether publishing owns it, and the roles it targets.</summary>
+public class ExistingProcessStep
+{
+    public int Id { get; set; }
+
+    public int Order { get; set; }
+
+    public bool Owned { get; set; }
+
+    public List<string> TargetRoles { get; set; } = new();
+}

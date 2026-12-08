@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.LifeCycle;
 
 [RequiresPermission(Permission.LifecycleEdit)]
+[MessageSummary("Update a lifecycle and its phases.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateLifeCycleCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Lifecycle)]

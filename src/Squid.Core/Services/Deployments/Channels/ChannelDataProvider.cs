@@ -26,6 +26,9 @@ public interface IChannelDataProvider : IScopedDependency
     Task<List<Channel>> GetChannelsByProjectIdAsync(int projectId, CancellationToken ct = default);
 
     Task<Channel> GetDefaultChannelByProjectIdAsync(int projectId, CancellationToken ct = default);
+
+    /// <summary>The default channel's id of each project that has one, by project id.</summary>
+    Task<Dictionary<int, int>> GetDefaultChannelIdsByProjectIdsAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct = default);
 }
 
 public class ChannelDataProvider(IUnitOfWork unitOfWork, IRepository repository, IResourceScopeFilter scopeFilter) : IChannelDataProvider
@@ -119,5 +122,14 @@ public class ChannelDataProvider(IUnitOfWork unitOfWork, IRepository repository,
     {
         return await repository.Query<Channel>(c => c.ProjectId == projectId && c.IsDefault)
             .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<Dictionary<int, int>> GetDefaultChannelIdsByProjectIdsAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct = default)
+    {
+        if (projectIds.Count == 0) return new Dictionary<int, int>();
+
+        var defaults = await repository.QueryNoTracking<Channel>(c => projectIds.Contains(c.ProjectId) && c.IsDefault).Select(c => new { c.ProjectId, c.Id }).ToListAsync(ct).ConfigureAwait(false);
+
+        return defaults.GroupBy(c => c.ProjectId).ToDictionary(g => g.Key, g => g.Min(c => c.Id));
     }
 }

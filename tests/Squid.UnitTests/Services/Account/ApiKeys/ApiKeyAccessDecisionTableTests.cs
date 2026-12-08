@@ -7,6 +7,7 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
 using Squid.Core.Services.Account.ApiKeys;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
@@ -170,9 +171,9 @@ public class ApiKeyAccessDecisionTableTests
 
         repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccount, bool>>>())).Returns((Expression<Func<UserAccount, bool>> p) => (p == null ? users.AsQueryable() : users.AsQueryable().Where(p)).BuildMock());
         repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>())).Returns((Expression<Func<UserAccountApiKey, bool>> p) => keys.AsQueryable().Where(p).BuildMock());
-        accountService.Setup(a => a.CreateApiKeyAsync(It.IsAny<int>(), It.IsAny<CreateApiKeyCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync((int userId, CreateApiKeyCommand _, CancellationToken _) => new CreateApiKeyResponseData { Id = KeyId + userId, ApiKey = "raw" });
+        accountService.Setup(a => a.CreateApiKeyAsync(It.IsAny<int>(), It.IsAny<CreateApiKeyCommand>(), It.IsAny<ApiKeyKind>(), It.IsAny<CancellationToken>())).ReturnsAsync((int userId, CreateApiKeyCommand _, ApiKeyKind _, CancellationToken _) => new CreateApiKeyResponseData { Id = KeyId + userId, ApiKey = "raw" });
 
-        return new ApiKeyManagementService(repository.Object, accountService.Object);
+        return new ApiKeyManagementService(repository.Object, accountService.Object, Mock.Of<ICallerOriginAccessor>());
     }
 
     private static IMessage BuildMessage(Operation operation, int? userId) => operation switch

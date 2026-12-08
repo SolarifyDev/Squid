@@ -12,5 +12,6 @@ public static class ApiKeyKinds
 {
     public static readonly string[] BootstrapDescriptions = [MachineScriptService.TentacleBootstrapKeyDescription, MachineScriptService.KubernetesAgentBootstrapKeyDescription];
 
-    public static ApiKeyKind Resolve(int userId, string description) => userId == CurrentUsers.InternalUser.Id && BootstrapDescriptions.Contains(description) ? ApiKeyKind.Bootstrap : ApiKeyKind.User;
+    /// <summary>Bootstrap for the internal user's install-script keys, whatever is asked for; otherwise <paramref name="requested"/>.</summary>
+    public static ApiKeyKind Resolve(int userId, string description, ApiKeyKind requested) => userId == CurrentUsers.InternalUser.Id && BootstrapDescriptions.Contains(description) ? ApiKeyKind.Bootstrap : requested;
 }

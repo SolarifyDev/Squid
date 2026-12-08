@@ -12,7 +12,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Project;
 /// The project list queries against real Postgres: the legacy paging query's SQL, captured from the unmodified data provider on main and
 /// pinned here with and without a role-scope frame, so a canonical list built beside it can never change what the legacy list sends.
 /// </summary>
-public class ProjectDataProviderListTests : TestBase
+public class ProjectDataProviderListTests : IntegrationTestBase<ProjectDataProviderListTests>
 {
     public ProjectDataProviderListTests() : base("ProjectDataProviderList", "squid_it_project_list")
     {

@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Process.Step;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Models.Deployments.Process;
 
@@ -157,7 +158,7 @@ public class DeploymentStepServiceActionAssociationTests
     {
         var (service, mocks, processContextGuard) = CreateServiceWithGuard();
         processContextGuard
-            .Setup(guard => guard.ResolveForWriteAsync(It.IsAny<ProcessContextRequest>(), It.IsAny<CancellationToken>()))
+            .Setup(guard => guard.ResolveProjectDeploymentAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new ProcessContextMismatchException("Process context does not match."));
 
         await Should.ThrowAsync<ProcessContextMismatchException>(() =>
@@ -174,7 +175,7 @@ public class DeploymentStepServiceActionAssociationTests
         mocks.Step.Setup(p => p.GetDeploymentStepByIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DeploymentStep { Id = 1, ProcessId = 1 });
         processContextGuard
-            .Setup(guard => guard.ResolveForWriteAsync(It.IsAny<ProcessContextRequest>(), It.IsAny<CancellationToken>()))
+            .Setup(guard => guard.ResolveProjectDeploymentAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new ProcessContextMismatchException("Process context does not match."));
 
         await Should.ThrowAsync<ProcessContextMismatchException>(() =>
@@ -279,6 +280,9 @@ public class DeploymentStepServiceActionAssociationTests
             actionExEnvProvider.Object,
             actionChannelProvider.Object,
             actionMachineRoleProvider.Object,
+            Mock.Of<IDeploymentStepSpaceReferences>(),
+            Mock.Of<IDeploymentActionSpecCheck>(),
+            new Lazy<IAtRestSecretProtector>(Mock.Of<IAtRestSecretProtector>),
             processContextGuard.Object,
             Mock.Of<Squid.Core.Services.Common.IGenericDataProvider>());
         var mocks = new MockProviders(stepProvider, stepPropertyProvider, actionProvider, actionPropertyProvider, actionEnvProvider, actionExEnvProvider, actionChannelProvider, actionMachineRoleProvider);

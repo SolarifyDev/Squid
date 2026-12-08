@@ -11,7 +11,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// the other team's assignment — the row and its project scope — is exactly as it was. Covers the scope change both routes share and the
 /// removal of the canonical route; a removal through the assignment's own team still removes it.
 /// </summary>
-public class TeamRoleAssignmentOwnershipTests : TestBase
+public class TeamRoleAssignmentOwnershipTests : IntegrationTestBase<TeamRoleAssignmentOwnershipTests>
 {
     public TeamRoleAssignmentOwnershipTests() : base("TeamRoleAssignmentOwnership", "squid_it_team_role_assignment_ownership")
     {

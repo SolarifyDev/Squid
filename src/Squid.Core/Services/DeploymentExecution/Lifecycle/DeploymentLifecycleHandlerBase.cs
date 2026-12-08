@@ -52,6 +52,7 @@ public abstract class DeploymentLifecycleHandlerBase : IDeploymentLifecycleHandl
         DeploymentCancelledEvent e => OnDeploymentCancelledAsync(e.Context, ct),
         DeploymentPausedEvent e => OnDeploymentPausedAsync(e.Context, ct),
         DeploymentTimedOutEvent e => OnDeploymentTimedOutAsync(e.Context, ct),
+        DeploymentCompletingEvent e => OnDeploymentCompletingAsync(e.Announcement, ct),
         _ => Task.CompletedTask
     };
 
@@ -120,4 +121,5 @@ public abstract class DeploymentLifecycleHandlerBase : IDeploymentLifecycleHandl
     protected virtual Task OnDeploymentCancelledAsync(DeploymentEventContext ctx, CancellationToken ct) => Task.CompletedTask;
     protected virtual Task OnDeploymentPausedAsync(DeploymentEventContext ctx, CancellationToken ct) => Task.CompletedTask;
     protected virtual Task OnDeploymentTimedOutAsync(DeploymentEventContext ctx, CancellationToken ct) => Task.CompletedTask;
+    protected virtual Task OnDeploymentCompletingAsync(DeploymentLifecycleEvent announcement, CancellationToken ct) => Task.CompletedTask;
 }

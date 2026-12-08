@@ -130,19 +130,33 @@ public class TargetConnectionTesterTests
         result.Output.ShouldBe("raw");
     }
 
+    // The attack the origin rule closes: a draft that moves the proxy while keeping its stored password is refused before anything is probed.
+    [Fact]
+    public async Task DraftOfAnEditedTarget_MovingTheProxyWhileKeepingItsPassword_IsRefused_AndNothingIsProbed()
+    {
+        Saved(SavedTarget(new KubernetesApiEndpointDto { CommunicationStyle = "KubernetesApi", ClusterUrl = "https://old.example", Proxy = new KubernetesApiEndpointProxyConfig { Host = "proxy.corp", Port = "3128", Username = "u", Password = "stored-proxy-secret" }, ResourceReferences = Draft().ResourceReferences }));
+
+        var draft = EditDraft(77) with { Proxy = new KubernetesApiEndpointProxyConfig { Host = "attacker.example", Password = Squid.Core.Services.Security.EndpointSecretFields.MaskedValue } };
+
+        await Should.ThrowAsync<Squid.Core.Services.Security.Exceptions.EndpointSecretOriginChangedException>(() => _tester.TestDraftOfSavedAsync(draft, CancellationToken.None));
+
+        _probed.ShouldBeEmpty("the stored proxy password must never be sent to the new proxy");
+    }
+
     [Fact]
     public async Task DraftOfAnEditedTarget_KeepsTheStoredProxyPassword_AndAppliesTheDraftOverTheSavedTarget()
     {
         Saved(SavedTarget(new KubernetesApiEndpointDto { CommunicationStyle = "KubernetesApi", ClusterUrl = "https://old.example", Namespace = "apps", Proxy = new KubernetesApiEndpointProxyConfig { Host = "proxy.corp", Port = "3128", Username = "u", Password = "stored-proxy-secret" }, ResourceReferences = Draft().ResourceReferences }));
 
-        var draft = EditDraft(77) with { Proxy = new KubernetesApiEndpointProxyConfig { Port = "8080", Password = "" } };
+        // The proxy keeps its host and port (moving either would need the password again, see EndpointSecretOriginTests); the username changes.
+        var draft = EditDraft(77) with { Proxy = new KubernetesApiEndpointProxyConfig { Username = "u2", Password = "" } };
 
         await _tester.TestDraftOfSavedAsync(draft, CancellationToken.None);
 
         var probed = _probed.ShouldHaveSingleItem();
         var endpoint = JsonSerializer.Deserialize<KubernetesApiEndpointDto>(probed.Endpoint);
         endpoint.ClusterUrl.ShouldBe("https://kube.example:6443");
-        endpoint.Proxy.ShouldBe(new KubernetesApiEndpointProxyConfig { Host = "proxy.corp", Port = "8080", Username = "u", Password = "stored-proxy-secret" }, Comparer());
+        endpoint.Proxy.ShouldBe(new KubernetesApiEndpointProxyConfig { Host = "proxy.corp", Port = "3128", Username = "u2", Password = "stored-proxy-secret" }, Comparer());
         probed.Name.ShouldBe("k8s-prod");
         probed.Id.ShouldBe(0, "a draft is never the saved target: nothing may be recorded against it");
         _validator.Verify(v => v.ValidateAsync(It.Is<KubernetesApiEndpointDto>(e => e.Proxy.Password == "stored-proxy-secret"), SpaceId, It.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 4 })), It.IsAny<CancellationToken>()), Times.Once);

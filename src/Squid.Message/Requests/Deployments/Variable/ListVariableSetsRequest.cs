@@ -11,6 +11,7 @@ namespace Squid.Message.Requests.Deployments.Variable;
 /// so no value (sensitive or not) is ever listed.
 /// </summary>
 [RequiresPermission(Permission.VariableView)]
+[MessageSummary("List the variable sets of the current space.")]
 public class ListVariableSetsRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

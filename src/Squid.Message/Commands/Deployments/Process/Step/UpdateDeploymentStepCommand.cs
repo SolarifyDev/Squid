@@ -7,6 +7,9 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Process.Step;
 
 [RequiresPermission(Permission.ProcessEdit, InRunbookContext = Permission.RunbookEdit)]
+[MessageSummary("Update a step of a deployment process.")]
+[ChangeRisk(ChangeRisk.Medium)]
+[SeeAlso(StepTypeHints.DescribeActions)]
 public class UpdateDeploymentStepCommand : ICommand, IRunbookProcessScoped
 {
     public int? SpaceId { get; set; }
@@ -27,6 +30,11 @@ public class UpdateDeploymentStepCommand : ICommand, IRunbookProcessScoped
     public CreateOrUpdateDeploymentStepModel Step { get; set; }
 }
 
-public class UpdateDeploymentStepResponse : SquidResponse<DeploymentStepDto>
+public class UpdateDeploymentStepResponse : SquidResponse<DeploymentStepDto>, IHasWarnings
 {
+    /// <summary>What the step's actions do not match in their types' specs (unknown keys, unrecognised values). Null when nothing; an AI agent's step is refused instead.</summary>
+    [JsonPropertyName("warnings")]
+    [JsonPropertyOrder(1)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SquidWarning> Warnings { get; set; }
 }

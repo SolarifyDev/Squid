@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Runbook;
 
 [RequiresPermission(Permission.RunbookEdit)]
+[MessageSummary("Create a Runbook in a project.")]
+[ChangeRisk(ChangeRisk.Low)]
 public class CreateRunbookCommand : ICommand, ISpaceScoped
 {
     private int? _spaceId;

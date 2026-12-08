@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Certificate;
 
 [RequiresPermission(Permission.AccountEdit)]
+[MessageSummary("Update a certificate's details.")]
+[ChangeRisk(ChangeRisk.High)]
 public class UpdateCertificateCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

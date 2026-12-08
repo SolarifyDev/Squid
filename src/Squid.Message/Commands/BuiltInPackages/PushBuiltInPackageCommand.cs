@@ -10,6 +10,9 @@ namespace Squid.Message.Commands.BuiltInPackages;
 /// <summary>Pushes a .zip or .tar.gz to the space's built-in feed. Needs <see cref="Permission.FeedEdit"/>: Squid has no separate push permission.</summary>
 [RequiresPermission(Permission.FeedEdit)]
 [SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("Push a package to the built-in feed of the current space.")]
+[NotPlannable("its body is the package stream, which a plan cannot hash and send again")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class PushBuiltInPackageCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }

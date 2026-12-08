@@ -20,7 +20,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// used to build the encryption service eagerly), so it needs the REAL container and the REAL mediator
 /// pipeline — a unit test with hand-built handlers cannot reproduce it.
 /// </summary>
-public class OctopusImportEmptyMasterKeyIntegrationTests : TestBase
+public class OctopusImportEmptyMasterKeyIntegrationTests : IntegrationTestBase<OctopusImportEmptyMasterKeyIntegrationTests>
 {
     private const int SpaceId = 7;
     private const string ExportPassword = "fake-export-password-for-tests";

@@ -10,6 +10,7 @@ using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.OctopusImport.Secrets;
+using Squid.Core.Services.Security;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Snapshots;
@@ -92,7 +93,7 @@ public sealed class PrepareDeploymentImportedSecretTests
 
         _targetFinder.Setup(f => f.FindTargetsAsync(It.IsAny<Deployment>(), It.IsAny<CancellationToken>())).ReturnsAsync([new Machine { Id = 1, Name = "m" }]);
 
-        var phase = new PrepareDeploymentPhase(snapshotService.Object, variableResolver.Object, _targetFinder.Object, new Mock<IDeploymentDataProvider>().Object, new Mock<IActionHandlerRegistry>().Object, null, preflight);
+        var phase = new PrepareDeploymentPhase(snapshotService.Object, variableResolver.Object, _targetFinder.Object, new Mock<IDeploymentDataProvider>().Object, new Mock<IActionHandlerRegistry>().Object, new Lazy<IAtRestSecretProtector>(Mock.Of<IAtRestSecretProtector>), null, preflight);
 
         var ctx = new DeploymentTaskContext
         {

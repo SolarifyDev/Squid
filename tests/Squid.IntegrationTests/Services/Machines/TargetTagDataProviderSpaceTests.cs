@@ -3,7 +3,7 @@ using Squid.Core.Services.TargetTags;
 
 namespace Squid.IntegrationTests.Services.Machines;
 
-public class TargetTagDataProviderSpaceTests : TestBase
+public class TargetTagDataProviderSpaceTests : IntegrationTestBase<TargetTagDataProviderSpaceTests>
 {
     public TargetTagDataProviderSpaceTests() : base("TargetTagDataProviderSpace", "squid_it_target_tag_space")
     {

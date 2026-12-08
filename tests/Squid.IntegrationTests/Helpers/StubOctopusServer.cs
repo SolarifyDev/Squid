@@ -388,7 +388,6 @@ public sealed class StubOctopusServer : IAsyncDisposable
     {
         _releaseHeld.TrySetResult();
         _cts.Cancel();
-        try { _listener.Stop(); } catch { /* ignore */ }
         try { _listener.Close(); } catch { /* ignore */ }
         try { await _loop.ConfigureAwait(false); } catch { /* ignore */ }
         _cts.Dispose();

@@ -19,7 +19,7 @@ namespace Squid.IntegrationTests.Services.Events;
 /// feed sends; and the canonical page built beside it from the same filters: paging, count, newest-first ordering, the space and
 /// document filters, the older-than cursor and role scope.
 /// </summary>
-public class EventServiceListTests : TestBase
+public class EventServiceListTests : IntegrationTestBase<EventServiceListTests>
 {
     public EventServiceListTests() : base("EventServiceList", "squid_it_event_list")
     {
@@ -30,7 +30,7 @@ public class EventServiceListTests : TestBase
         {
             false,
             """
-            SELECT e.id, e.api_key_id, e.category, e.deployment_id, e.document_id, e.environment_id, e.established_with, e.machine_id, e.occurred, e.project_id, e.references_json, e.release_id, e.server_task_id, e.space_id, e.user_agent, e.user_id, e.username
+            SELECT e.id, e.api_key_id, e.category, e.deployment_id, e.document_id, e.environment_id, e.established_with, e.machine_id, e.occurred, e.origin, e.project_id, e.references_json, e.release_id, e.server_task_id, e.space_id, e.user_agent, e.user_id, e.username
             FROM event AS e
             WHERE e.space_id = @__request_SpaceId_Value_0 AND e.project_id = @__request_ProjectId_1 AND e.release_id = @__request_ReleaseId_2 AND e.deployment_id = @__request_DeploymentId_3 AND e.environment_id = @__request_EnvironmentId_4 AND e.machine_id = @__request_MachineId_5 AND e.document_id = @__request_DocumentId_6 AND e.references_json @> @__DocumentTypeFilter_8 AND e.id < @__request_BeforeId_Value_9
             ORDER BY e.id DESC
@@ -46,7 +46,7 @@ public class EventServiceListTests : TestBase
             FROM project AS p
             WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
             ---
-            SELECT e.id, e.api_key_id, e.category, e.deployment_id, e.document_id, e.environment_id, e.established_with, e.machine_id, e.occurred, e.project_id, e.references_json, e.release_id, e.server_task_id, e.space_id, e.user_agent, e.user_id, e.username
+            SELECT e.id, e.api_key_id, e.category, e.deployment_id, e.document_id, e.environment_id, e.established_with, e.machine_id, e.occurred, e.origin, e.project_id, e.references_json, e.release_id, e.server_task_id, e.space_id, e.user_agent, e.user_id, e.username
             FROM event AS e
             WHERE e.space_id = @__request_SpaceId_Value_0 AND e.project_id = @__request_ProjectId_1 AND e.release_id = @__request_ReleaseId_2 AND e.deployment_id = @__request_DeploymentId_3 AND e.environment_id = @__request_EnvironmentId_4 AND e.machine_id = @__request_MachineId_5 AND e.document_id = @__request_DocumentId_6 AND e.references_json @> @__DocumentTypeFilter_8 AND e.id < @__request_BeforeId_Value_9 AND (e.project_id IS NULL OR e.project_id <= 0 OR e.project_id = 101)
             ORDER BY e.id DESC

@@ -27,6 +27,24 @@ tentacle:
       memory: "512Mi"
       cpu: "500m"
 
+  # RBAC of the Tentacle pod itself (the agent, not the script pods it launches).
+  # Everything the Tentacle touches lives in its OWN namespace (script pods are always created there:
+  # the workspace PVC, ServiceAccount and image-pull secrets are namespace-scoped), so by default it gets a
+  # Role in the release namespace plus a ClusterRole limited to reading that one namespace object.
+  # Set clusterWide: true to restore the previous behaviour (cluster-wide create/get/list/update/delete on
+  # pods, secrets and configmaps). REQUIRED when running a Tentacle image older than March 2026 (before
+  # commit 9ef99322, which created script pods in the deployment's target namespace): those agents create
+  # pods and secrets outside the release namespace and are Forbidden without it. Current images do not need it.
+  rbac:
+    clusterWide: false
+
+  # Container security context of the Tentacle container. The image still runs as root (no USER in
+  # Dockerfile.Tentacle; it writes the workspace volume and /root/.dotnet), so runAsNonRoot is NOT set.
+  # allowPrivilegeEscalation=false only blocks setuid/file-capability escalation, which the agent never
+  # uses. Set to null to render no securityContext.
+  securityContext:
+    allowPrivilegeEscalation: false
+
   healthCheckPort: 8080
   # Host the in-pod health-check server binds. "+" = all interfaces so kubelet's
   # httpGet liveness/readiness probes can reach it. (The tentacle binary defaults
@@ -52,17 +70,25 @@ scriptPod:
   # Image used by the ephemeral pod the K8s tentacle creates to execute deploy
   # scripts (kubectl apply / helm upgrade / bash). NOT the application image.
   #
-  # Default is intentionally tag-only for backward compat; ScriptPodImageValidator
-  # runs in Warn mode by default and emits a structured Serilog warning at every
-  # pod creation. For production hardening:
-  #   1. Pin a digest:    image: bitnami/kubectl@sha256:<64-hex>
-  #      (get with `docker inspect --format='{{index .RepoDigests 0}}' bitnami/kubectl:1.29`)
-  #   2. Set env var:     SQUID_SCRIPT_POD_IMAGE_ENFORCEMENT=strict
-  #      so the agent refuses to create pods with unpinned images at startup.
-  # See: src/Squid.Tentacle/Kubernetes/ScriptPodImageValidator.cs +
-  # ~/.claude/CLAUDE.md §"Hardening Three-Mode Enforcement".
+  # Default stays the tag-only bitnami/kubectl:latest so installs keep working with no change: Docker Hub
+  # keeps only a rolling "latest" for this repo, and a digest of it can stop being served. ScriptPodImageValidator
+  # runs in Warn mode by default and logs a warning at every pod creation for a tag-only image.
+  #
+  # RECOMMENDED for production: pin your own digest (ideally one mirrored into a registry you control):
+  #   image: myregistry.example.com/kubectl@sha256:<64-hex>
+  # Find the digest of an image you have pulled with
+  #   docker inspect --format='{{index .RepoDigests 0}}' bitnami/kubectl:latest
+  # or without pulling:  crane digest bitnami/kubectl:latest   (or: docker buildx imagetools inspect <image>)
+  # A pinned image passes the validator silently in every mode; SQUID_SCRIPT_POD_IMAGE_ENFORCEMENT=strict
+  # then refuses any tag-only image. See: src/Squid.Tentacle/Kubernetes/ScriptPodImageValidator.cs
   image: bitnami/kubectl:latest
   serviceAccount: ""
+  # false (default): script pods mount the shared workspace volume at /squid/work, so the files the
+  # Tentacle staged for a ticket are there with no copy. Trade-off: every script pod can read every other
+  # ticket's work directory on that volume.
+  # true: the shared volume is mounted separately and /squid/work is a private 1Gi emptyDir, so scripts
+  # cannot see other tickets' files, but the workspace is size-capped and not shared. Left false because
+  # flipping it changes how running deployments see their files; opt in per install.
   isolateWorkspace: false
   cpuRequest: "25m"
   memoryRequest: "100Mi"
@@ -82,6 +108,30 @@ scriptPod:
     annotations: {}
     labels: {}
 
+  # Script pod RBAC. This is the deployment agent's power: the default grants */*/* cluster-wide
+  # (ClusterRole + ClusterRoleBinding) so deployments can create anything anywhere. That is intentional
+  # and unchanged; narrow it with one of:
+  #
+  #   1. Namespaced mode:  useNamespacedRoles: true
+  #                        targetNamespaces: [app-a, app-b]   (empty = the release namespace only)
+  #      A Role + RoleBinding is created in each listed namespace instead of the cluster-wide pair. The
+  #      namespaces must already exist. Cluster-scoped objects (Namespace, CRD, ClusterRole, PersistentVolume)
+  #      and namespaces outside the list are NOT deployable in this mode, and a step's "create namespace"
+  #      preamble fails unless the namespace exists. nonResourceURLs rules are dropped automatically
+  #      because a Role cannot hold them.
+  #      The release namespace additionally always gets a minimal "-script-watchdog" Role (delete pods,
+  #      create events) because script pods run there and their nfs-watchdog sidecar deletes its own pod when
+  #      the NFS mount goes stale; it does not grant the full rules unless the namespace is also listed.
+  #   2. Custom rules:     override clusterRole.rules (used by both the ClusterRole and the namespaced Roles).
+  #
+  # Secret exposure: with the default cluster-wide grant every script pod can read every Secret in the
+  # agent namespace, including the per-job sensitive-variable key Secrets. That key Secret protects against
+  # volume-level readers (anything that can only read the shared workspace), NOT against other scripts. For
+  # script-to-script isolation use namespaced mode (so the release namespace is not readable via the full
+  # rules) together with isolateWorkspace: true.
+  #
+  # Switching an existing install between modes deletes the old binding and creates the new one in the
+  # same upgrade; nothing is renamed in place.
   rbac:
     useNamespacedRoles: false
     targetNamespaces: []
@@ -114,6 +164,8 @@ workspace:
       pullPolicy: IfNotPresent
     backingVolume:
       storageClassName: ""
+    # The NFS server container is privileged (it mounts and exports a filesystem) and runs as root, so no
+    # runAsNonRoot / allowPrivilegeEscalation=false here: either would stop the pod from starting.
     resources:
       requests:
         memory: "50Mi"
@@ -128,6 +180,10 @@ watchdog:
     repository: squidcd/squid-watchdog
     tag: ""
     pullPolicy: IfNotPresent
+  # The watchdog image runs as root and only reads the workspace mount; allowPrivilegeEscalation=false is
+  # safe, runAsNonRoot is not set (the mount may be root-owned). Set to null to render no securityContext.
+  securityContext:
+    allowPrivilegeEscalation: false
   loopSeconds: ""
   initialBackoffSeconds: ""
   timeoutSeconds: ""

@@ -28,7 +28,7 @@ public partial class KubernetesPodManager
 
     private string ResolveNamespace(string? targetNamespace) => targetNamespace ?? _settings.TentacleNamespace;
 
-    public string CreatePod(string ticketId, string? targetNamespace = null, Dictionary<string, string>? additionalLabels = null)
+    public string CreatePod(string ticketId, string? targetNamespace = null, Dictionary<string, string>? additionalLabels = null, string? keySecretName = null)
     {
         var semaphore = _createLocks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
 
@@ -58,7 +58,7 @@ public partial class KubernetesPodManager
                 }
             }
 
-            var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels);
+            var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels, keySecretName);
             _ops.CreatePod(pod, ns);
 
             Log.Information("Created script pod {PodName} for ticket {TicketId} in namespace {Namespace}", podName, ticketId, ns);
@@ -68,6 +68,20 @@ public partial class KubernetesPodManager
         finally
         {
             semaphore.Release();
+        }
+    }
+
+    /// <summary>The pod's UID, which an owner reference needs; null when the pod cannot be read.</summary>
+    public string? TryGetPodUid(string podName, string? targetNamespace = null)
+    {
+        try
+        {
+            return _ops.ReadPodStatus(podName, ResolveNamespace(targetNamespace))?.Metadata?.Uid;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to read the UID of pod {PodName}", podName);
+            return null;
         }
     }
 

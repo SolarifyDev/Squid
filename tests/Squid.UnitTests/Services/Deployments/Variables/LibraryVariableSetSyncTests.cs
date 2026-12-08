@@ -28,7 +28,8 @@ public class LibraryVariableSetSyncTests
             _variableDataProvider.Object,
             _variableScopeDataProvider.Object,
             _libraryVariableSetDataProvider.Object,
-            new VariableSecretCollaborators(_sensitiveVariableHandler));
+            new VariableSecretCollaborators(_sensitiveVariableHandler),
+            Mock.Of<IVariableScopeSpaceReferences>());
     }
 
     [Fact]

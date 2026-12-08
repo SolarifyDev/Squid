@@ -11,8 +11,9 @@ namespace Squid.IntegrationTests.Services.Deployments.Environments;
 /// <summary>
 /// The environment list queries against real Postgres: the legacy paging query's SQL, captured from the unmodified data provider on main
 /// and pinned here with and without a role-scope frame, so a canonical list built beside it can never change what the legacy list sends.
+/// The one column added since, <c>is_protected</c>, is read because every environment response shows it.
 /// </summary>
-public class EnvironmentDataProviderListTests : TestBase
+public class EnvironmentDataProviderListTests : IntegrationTestBase<EnvironmentDataProviderListTests>
 {
     public EnvironmentDataProviderListTests() : base("EnvironmentDataProviderList", "squid_it_environment_list")
     {
@@ -27,7 +28,7 @@ public class EnvironmentDataProviderListTests : TestBase
             FROM environment AS e
             WHERE e.space_id = @__spaceId_Value_0
             ---
-            SELECT e.id, e.allow_dynamic_infrastructure, e.created_by, e.created_date, e.description, e.last_modified_by, e.last_modified_date, e.name, e.slug, e.sort_order, e.space_id, e.use_guided_failure
+            SELECT e.id, e.allow_dynamic_infrastructure, e.created_by, e.created_date, e.description, e.is_protected, e.last_modified_by, e.last_modified_date, e.name, e.slug, e.sort_order, e.space_id, e.use_guided_failure
             FROM environment AS e
             WHERE e.space_id = @__spaceId_Value_0
             LIMIT @__p_2 OFFSET @__p_1
@@ -40,7 +41,7 @@ public class EnvironmentDataProviderListTests : TestBase
             FROM environment AS e
             WHERE e.space_id = @__spaceId_Value_0 AND (e.id <= 0 OR e.id = 301)
             ---
-            SELECT e.id, e.allow_dynamic_infrastructure, e.created_by, e.created_date, e.description, e.last_modified_by, e.last_modified_date, e.name, e.slug, e.sort_order, e.space_id, e.use_guided_failure
+            SELECT e.id, e.allow_dynamic_infrastructure, e.created_by, e.created_date, e.description, e.is_protected, e.last_modified_by, e.last_modified_date, e.name, e.slug, e.sort_order, e.space_id, e.use_guided_failure
             FROM environment AS e
             WHERE e.space_id = @__spaceId_Value_0 AND (e.id <= 0 OR e.id = 301)
             LIMIT @__p_2 OFFSET @__p_1

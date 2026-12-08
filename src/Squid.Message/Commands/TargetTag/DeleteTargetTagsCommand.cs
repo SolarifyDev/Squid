@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.TargetTag;
 
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Delete target tags from the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteTargetTagsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

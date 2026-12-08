@@ -18,7 +18,7 @@ public class UpdateDeploymentStepCommandHandler : ICommandHandler<UpdateDeployme
 
         await context.PublishAsync(@event, cancellationToken).ConfigureAwait(false);
 
-        return new UpdateDeploymentStepResponse { Data = @event.Data };
+        return new UpdateDeploymentStepResponse { Data = @event.Data, Warnings = @event.Warnings };
     }
 }
 

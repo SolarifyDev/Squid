@@ -5,6 +5,7 @@ using Squid.Core.Services.DeploymentExecution.Intents;
 using Squid.Core.Services.DeploymentExecution.Kubernetes;
 using Squid.Core.Services.DeploymentExecution.Rendering;
 using Squid.Core.Services.DeploymentExecution.Rendering.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Runtime;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.Files;
 using Squid.Message.Enums;
@@ -53,7 +54,7 @@ public sealed class KubernetesAgentIntentRenderer : IIntentRenderer
     private static ScriptExecutionRequest RenderRunScript(RunScriptIntent intent, IntentRenderContext context)
     {
         var resolvedNamespace = KubernetesTargetNamespaceResolver.Resolve(context);
-        var wrappedBody = WrapBodyWithNamespace(intent.ScriptBody, intent.Syntax, DefaultNamespace(resolvedNamespace));
+        var wrappedBody = WrapBodyWithNamespace(RuntimeHelperPreamble.For(intent), intent.Syntax, DefaultNamespace(resolvedNamespace));
 
         return new ScriptExecutionRequest
         {

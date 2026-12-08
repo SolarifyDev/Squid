@@ -1,0 +1,133 @@
+using System.Text.Json;
+using Npgsql;
+using Squid.Core.Settings.Idempotency;
+using Squid.Message.Enums.Idempotency;
+using Squid.Message.Models.Plans;
+
+namespace Squid.Core.Services.Plans;
+
+/// <summary>
+/// The plan tokens taken by an apply. A token is taken once, with the state of the resources its plan names at that moment; while an apply runs
+/// it holds the token's lock, so a second apply of the same token cannot run beside it. Once the apply finishes (or dies and its lock expires)
+/// the token may be taken again, which resumes the plan. Holding and finishing are compare-and-set on the lock the apply took: an apply that
+/// lost the lock to a resumer never touches the token again. Every write commits at once on a connection of its own.
+/// </summary>
+public interface IAppliedPlans : IScopedDependency
+{
+    /// <summary>What an earlier apply of the token left: the state it took the token with and the operations that completed since; null when the token was never taken.</summary>
+    Task<AppliedPlan> FindAsync(PlanTokenPayload token, CancellationToken ct);
+
+    /// <summary>Takes the token for the first time, recording <paramref name="state"/>; answers the lock taken, or null when another apply took it first.</summary>
+    Task<DateTime?> TryTakeAsync(PlanTokenPayload token, IReadOnlyList<StampedResource> state, CancellationToken ct);
+
+    /// <summary>Takes a token an earlier apply took, once that apply finished or its lock expired; answers the lock taken, or null while it holds the lock.</summary>
+    Task<DateTime?> TryResumeAsync(PlanTokenPayload token, CancellationToken ct);
+
+    /// <summary>Extends the lock <paramref name="held"/>, so a plan longer than the lock is not taken over while it runs; answers the new lock, or null when another apply took the token over.</summary>
+    Task<DateTime?> HoldAsync(PlanTokenPayload token, DateTime held, CancellationToken ct);
+
+    /// <summary>Lets go of the lock <paramref name="held"/>: the apply finished, whatever its outcome. False when another apply took the token over.</summary>
+    Task<bool> FinishAsync(PlanTokenPayload token, DateTime held, CancellationToken ct);
+}
+
+/// <summary>An earlier apply of a plan token: the state of the named resources when the token was first taken, and the indexes of the operations whose own idempotency record completed.</summary>
+public sealed record AppliedPlan(IReadOnlyList<StampedResource> TakenState, IReadOnlySet<int> CompletedOperations);
+
+/// <summary>
+/// <see cref="IAppliedPlans"/> as rows of <c>idempotency_record</c> under the message type <see cref="MessageType"/>, keyed by the token's id:
+/// in progress with a lock (<see cref="IdempotencySetting.LockTimeout"/>) while an apply runs, completed once it finished; the state the token
+/// was taken with is kept in its response column. Its unique scope (user, API key, space, message type, key) makes taking atomic, and since a
+/// token binds its user, key and space, one id always lands on one row. An operation counts as completed when its own record (keyed
+/// <c>plan:&lt;id&gt;:&lt;index&gt;</c>) did. The table's purge forgets a token after the idempotency retention (24 hours), long after the
+/// token's own lifetime (15 minutes) has ended, so a forgotten token can never be applied again. No new table, column or migration.
+/// </summary>
+public sealed class PostgresAppliedPlans(SquidDbContext db, IdempotencySetting setting) : IAppliedPlans
+{
+    /// <summary>Not a CLR type name (those never hold ':'), so it cannot share a row with a command's own key.</summary>
+    public const string MessageType = "squid:plan-applied";
+
+    private const string Scope = "user_id = $1 AND api_key_id = $2 AND space_id = $3 AND message_type = $4 AND idempotency_key = $5";
+
+    private const string FindSql = $"SELECT response_json::text FROM idempotency_record WHERE {Scope}";
+
+    private const string CompletedSql = "SELECT idempotency_key FROM idempotency_record WHERE user_id = $1 AND api_key_id = $2 AND starts_with(idempotency_key, $3) AND status = $4";
+
+    private const string TakeSql = """
+        INSERT INTO idempotency_record (user_id, api_key_id, space_id, message_type, idempotency_key, request_hash, status, locked_until, response_json, created_date)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8, $9::jsonb, now())
+        ON CONFLICT ON CONSTRAINT ux_idempotency_record_scope DO NOTHING
+        RETURNING locked_until
+        """;
+
+    // Compare-and-set: of several applies finding the same finished or dead apply, exactly one resumes it.
+    private const string ResumeSql = $"UPDATE idempotency_record SET status = $7, locked_until = now() + $8, completed_date = NULL WHERE {Scope} AND request_hash = $6 AND (status = $9 OR locked_until < now()) RETURNING locked_until";
+
+    private const string HoldSql = $"UPDATE idempotency_record SET locked_until = now() + $8 WHERE {Scope} AND request_hash = $6 AND status = $7 AND locked_until = $9 RETURNING locked_until";
+
+    private const string FinishSql = $"UPDATE idempotency_record SET status = $8, locked_until = now(), completed_date = now() WHERE {Scope} AND request_hash = $6 AND status = $7 AND locked_until = $9 RETURNING id";
+
+    private static readonly short InProgress = (short)IdempotencyRecordStatus.InProgress;
+
+    private static readonly short Completed = (short)IdempotencyRecordStatus.Completed;
+
+    public async Task<AppliedPlan> FindAsync(PlanTokenPayload token, CancellationToken ct)
+    {
+        var rows = await QueryAsync(FindSql, Values(token).Take(5), ct).ConfigureAwait(false);
+
+        if (rows.Count == 0) return null;
+
+        var completed = await QueryAsync(CompletedSql, [token.UserId, token.ApiKeyId ?? 0, PlanService.OperationIdempotencyKey(token.Id, 0)[..^1], Completed], ct).ConfigureAwait(false);
+
+        return new AppliedPlan(rows[0] == null ? [] : JsonSerializer.Deserialize<List<StampedResource>>(rows[0]), completed.Select(IndexOf).ToHashSet());
+    }
+
+    public async Task<DateTime?> TryTakeAsync(PlanTokenPayload token, IReadOnlyList<StampedResource> state, CancellationToken ct) => await ScalarAsync(TakeSql, Values(token).Append(JsonSerializer.Serialize(state)), ct).ConfigureAwait(false) as DateTime?;
+
+    public async Task<DateTime?> TryResumeAsync(PlanTokenPayload token, CancellationToken ct) => await ScalarAsync(ResumeSql, Values(token).Append(Completed), ct).ConfigureAwait(false) as DateTime?;
+
+    public async Task<DateTime?> HoldAsync(PlanTokenPayload token, DateTime held, CancellationToken ct) => await ScalarAsync(HoldSql, Values(token).Append(held), ct).ConfigureAwait(false) as DateTime?;
+
+    public async Task<bool> FinishAsync(PlanTokenPayload token, DateTime held, CancellationToken ct) => await ScalarAsync(FinishSql, Values(token).Take(7).Append(Completed).Append(held), ct).ConfigureAwait(false) != null;
+
+    private IEnumerable<object> Values(PlanTokenPayload token) => [token.UserId, token.ApiKeyId ?? 0, token.SpaceId, MessageType, token.Id, token.RequestHash, InProgress, setting.LockTimeout];
+
+    private static int IndexOf(string key) => int.Parse(key[(key.LastIndexOf(':') + 1)..], System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task<object> ScalarAsync(string sql, IEnumerable<object> values, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = Command(connection, sql, values);
+
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<List<string>> QueryAsync(string sql, IEnumerable<object> values, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = Command(connection, sql, values);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var rows = new List<string>();
+
+        while (await reader.ReadAsync(ct).ConfigureAwait(false)) rows.Add(reader.IsDBNull(0) ? null : reader.GetString(0));
+
+        return rows;
+    }
+
+    private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
+    {
+        var connection = new NpgsqlConnection(db.Database.GetConnectionString());
+
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+
+        return connection;
+    }
+
+    private static NpgsqlCommand Command(NpgsqlConnection connection, string sql, IEnumerable<object> values)
+    {
+        var command = new NpgsqlCommand(sql, connection);
+
+        foreach (var value in values) command.Parameters.Add(new NpgsqlParameter { Value = value });
+
+        return command;
+    }
+}

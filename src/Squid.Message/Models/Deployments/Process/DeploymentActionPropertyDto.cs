@@ -1,3 +1,5 @@
+using Squid.Message.Attributes;
+
 namespace Squid.Message.Models.Deployments.Process;
 
 public class DeploymentActionPropertyDto
@@ -8,5 +10,6 @@ public class DeploymentActionPropertyDto
 
     public string PropertyName { get; set; }
 
+    [SecretWhenKey(nameof(PropertyName))]
     public string PropertyValue { get; set; }
 }
