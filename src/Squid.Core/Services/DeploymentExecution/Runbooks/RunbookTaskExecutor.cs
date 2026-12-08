@@ -209,6 +209,7 @@ public sealed class RunbookTaskExecutor(
             LeaseOwner = owner,
             RequireDispatchTicket = true,
             PersistBatchProgress = false,
+            ExpandScriptBodyVariables = false,
             ShouldCancelRemoteScript = () => false // Completion confirms remote stop using the persisted ticket.
         };
     }

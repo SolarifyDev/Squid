@@ -79,7 +79,7 @@ public sealed partial class ExecuteStepsPhase
             // ($SquidVariables). If those values still contain #{tokens}, whole-script
             // assertions and agent-side rewriters see unresolved templates.
             var expansionDictionary = VariableDictionaryFactory.Create(actionEffective);
-            var expandedAction = VariableExpander.ExpandActionProperties(action, expansionDictionary);
+            var expandedAction = VariableExpander.ExpandActionProperties(action, expansionDictionary, _ctx.ExpandScriptBodyVariables);
 
             // Now promote expanded properties + package version for Calamari / agent consumers.
             var actionVariables = EffectiveVariableBuilder.BuildActionVariables(actionEffective, expandedAction, _ctx.SelectedPackages);

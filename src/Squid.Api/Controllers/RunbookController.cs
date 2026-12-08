@@ -2,7 +2,9 @@ using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Squid.Api.Routing;
 using Squid.Message.Commands.Deployments.Runbook;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Requests.Deployments.Runbook;
+using Squid.Message.Response;
 
 namespace Squid.Api.Controllers;
 
@@ -20,6 +22,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpPost("create")]
+    [CanonicalRoute("POST", "")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateRunbookResponse))]
     public async Task<IActionResult> CreateAsync(
         [FromBody] CreateRunbookCommand command,
@@ -33,6 +36,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpGet("list")]
+    [SucceededBy(nameof(ListRunbooksAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbooksResponse))]
     public async Task<IActionResult> ListAsync(
         [FromQuery] GetRunbooksRequest request,
@@ -43,6 +47,24 @@ public class RunbookController : ControllerBase
             .ConfigureAwait(false);
 
         return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SquidResponse<PagedResult<RunbookDto>>))]
+    public async Task<IActionResult> ListRunbooksAsync([FromQuery] GetRunbooksRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator
+            .RequestAsync<GetRunbooksRequest, GetRunbooksResponse>(request, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (response.Data == null) return Ok(response);
+
+        return Ok(new SquidResponse<PagedResult<RunbookDto>>
+        {
+            Code = response.Code,
+            Msg = response.Msg,
+            Data = new PagedResult<RunbookDto> { Items = response.Data.Runbooks, TotalCount = response.Data.Count }
+        });
     }
 
     [HttpGet("detail/{id:int}")]
@@ -68,6 +90,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpPost("update")]
+    [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateRunbookResponse))]
     public async Task<IActionResult> UpdateAsync(
         [FromBody] UpdateRunbookCommand command,
@@ -81,6 +104,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpPost("copy")]
+    [CanonicalRoute("POST", "{sourceRunbookId:int}/copies")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CopyRunbookResponse))]
     public async Task<IActionResult> CopyAsync(
         [FromBody] CopyRunbookCommand command,
@@ -94,6 +118,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpPost("publish")]
+    [CanonicalRoute("POST", "{id:int}/publications")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PublishRunbookResponse))]
     public async Task<IActionResult> PublishAsync(
         [FromBody] PublishRunbookCommand command,
@@ -107,6 +132,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpPost("run")]
+    [CanonicalRoute("POST", "{id:int}/runs")]
     [ProducesResponseType(StatusCodes.Status202Accepted, Type = typeof(RunRunbookResponse))]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Type = typeof(RunRunbookResponse))]
     public async Task<IActionResult> RunAsync(
@@ -193,6 +219,7 @@ public class RunbookController : ControllerBase
     }
 
     [HttpPost("delete")]
+    [CanonicalRoute("DELETE", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteRunbookResponse))]
     public async Task<IActionResult> DeleteAsync(
         [FromBody] DeleteRunbookCommand command,

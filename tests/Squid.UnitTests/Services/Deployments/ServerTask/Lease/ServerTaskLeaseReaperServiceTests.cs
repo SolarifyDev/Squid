@@ -1,3 +1,4 @@
+using Autofac;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Handlers.CommandHandlers.Deployments.ServerTask;
 using Squid.Core.Jobs.RecurringJobs;
@@ -72,6 +73,50 @@ public class ServerTaskLeaseReaperServiceTests
         _interruptions.Verify(i => i.CancelPendingInterruptionsAsync(8, It.IsAny<CancellationToken>()), Times.Once);
         _checkpoints.Verify(c => c.DeleteAsync(8, It.IsAny<CancellationToken>()), Times.Once);
         _taskService.Verify(s => s.AddLogAsync(8, It.IsAny<long>(), ServerTaskLogCategory.Warning, It.Is<string>(m => m.Contains("Cancelled")), It.IsAny<string>(), null, null, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SlowStopConfirmation_DoesNotBlockAnotherRecovery()
+    {
+        var slow = new StaleServerTask(8, TaskState.Cancelling, "pod-a");
+        var ready = new StaleServerTask(9, TaskState.Executing, "pod-b");
+        Stale(slow, ready);
+        ClaimCancelling(slow.Id);
+
+        var stopStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var readyRecovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(slow.Id, It.IsAny<CancellationToken>()))
+            .Returns<int, CancellationToken>((_, token) =>
+            {
+                stopStarted.SetResult();
+                return releaseStop.Task.WaitAsync(token);
+            });
+        _leases.Setup(l => l.RecoverAsync(ready, TaskState.Paused, StaleAfter, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                readyRecovered.SetResult();
+                return 1;
+            });
+
+        var builder = new ContainerBuilder();
+        builder.Register(context => Service(context.Resolve<ILifetimeScope>())).InstancePerLifetimeScope();
+        await using var container = builder.Build();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var sweep = container.Resolve<ServerTaskLeaseReaperService>().ReapStaleAsync(timeout.Token);
+
+        try
+        {
+            await stopStarted.Task.WaitAsync(timeout.Token);
+            await readyRecovered.Task.WaitAsync(timeout.Token);
+        }
+        finally
+        {
+            releaseStop.SetResult(false);
+        }
+
+        (await sweep).ShouldBe(1);
+        _checkpoints.Verify(c => c.DeleteAsync(slow.Id, It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -194,7 +239,8 @@ public class ServerTaskLeaseReaperServiceTests
     public async Task DefaultSetting_ReapsWithFiveMinuteStaleness_NoDisablePath()
     {
         _leases.Setup(l => l.GetStaleAsync(It.IsAny<TimeSpan>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        var service = new ServerTaskLeaseReaperService(_leases.Object, _taskService.Object, _checkpoints.Object, _interruptions.Object, new Squid.Core.Settings.ServerTask.ServerTaskSetting());
+        await using var scope = new ContainerBuilder().Build();
+        var service = new ServerTaskLeaseReaperService(_leases.Object, _taskService.Object, _checkpoints.Object, _interruptions.Object, new Squid.Core.Settings.ServerTask.ServerTaskSetting(), scope);
 
         await service.ReapStaleAsync();
 
@@ -235,8 +281,8 @@ public class ServerTaskLeaseReaperServiceTests
     private void Recovers(StaleServerTask task, string to, int rows)
         => _leases.Setup(l => l.RecoverAsync(task, to, StaleAfter, It.IsAny<CancellationToken>())).ReturnsAsync(rows);
 
-    private ServerTaskLeaseReaperService Service()
-        => new(_leases.Object, _taskService.Object, _checkpoints.Object, _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object, keeper: _keeper.Object);
+    private ServerTaskLeaseReaperService Service(ILifetimeScope scope = null)
+        => new(_leases.Object, _taskService.Object, _checkpoints.Object, _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object, keeper: _keeper.Object, scope: scope);
 
     private void ClaimCancelling(int taskId)
         => _leases.Setup(l => l.ClaimRunningAsync(taskId, It.IsAny<string>(), StaleAfter, It.IsAny<CancellationToken>())).ReturnsAsync(1);

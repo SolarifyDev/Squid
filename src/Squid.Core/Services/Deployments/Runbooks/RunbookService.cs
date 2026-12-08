@@ -147,6 +147,13 @@ public class RunbookService(
 
         try
         {
+            if (model.RunRetentionPolicy is { } policy && runbook.RunRetentionPolicy != policy)
+            {
+                RunbookRetentionService.EnsureValid(policy, nameof(model.RunRetentionPolicy));
+                await EnsureCanManageRunHistoryAsync(project, cancellationToken).ConfigureAwait(false);
+                runbook.RunRetentionPolicy = policy;
+            }
+
             if (model.AllowedEnvironmentIds != null)
             {
                 var ids = model.AllowedEnvironmentIds.Distinct().Order().ToArray();
@@ -224,21 +231,9 @@ public class RunbookService(
                 "Runbook space is required.");
         var project = await ResolveProjectAsync(command.ProjectId, spaceId, cancellationToken)
             .ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookEdit, cancellationToken).ConfigureAwait(false);
-        await GetOwnedRunbookAsync(
-            command.Id,
-            command.ProjectId,
-            spaceId,
-            cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await aggregateDataProvider.DeleteAsync(
-                command.Id, command.ProjectId, spaceId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (RunbookDbExceptionMapper.IsPublishedDeleteConflict(ex))
-        {
-            throw RunbookConflictException.PublishedDelete(command.Id);
-        }
+        await EnsureCanManageRunHistoryAsync(project, cancellationToken).ConfigureAwait(false);
+        await aggregateDataProvider.DeleteAsync(
+            command.Id, command.ProjectId, spaceId, cancellationToken).ConfigureAwait(false);
 
         return new DeleteRunbookResponseData { Id = command.Id };
     }
@@ -675,6 +670,23 @@ public class RunbookService(
             throw new PermissionDeniedException(Permission.RunbookEdit, "Runbook edit permission does not cover the requested environment changes.");
     }
 
+    private async Task EnsureCanManageRunHistoryAsync(Persistence.Entities.Deployments.Project project, CancellationToken ct)
+    {
+        if (currentUser.IsInternal) return;
+
+        await EnsurePermissionAsync(project, Permission.RunbookEdit, ct).ConfigureAwait(false);
+        var grants = await authorizationService.GetScopeGrantsAsync(new ResourceScopeRequest
+        {
+            UserId = currentUser.Id.Value,
+            Permission = Permission.RunbookEdit,
+            SpaceId = project.SpaceId
+        }, ct).ConfigureAwait(false);
+
+        var target = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
+        if (!grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, target)))
+            throw new PermissionDeniedException(Permission.RunbookEdit, "Runbook history management requires edit access across the project's environments.");
+    }
+
     private async Task EnsurePermissionAsync(
         Persistence.Entities.Deployments.Project project,
         Permission permission,
@@ -729,6 +741,7 @@ public class RunbookService(
             VariableSetId = runbook.VariableSetId,
             PublishedSnapshotId = runbook.PublishedSnapshotId,
             AllowedEnvironmentIds = runbook.AllowedEnvironmentIds,
+            RunRetentionPolicy = runbook.RunRetentionPolicy ?? new(RunbookRunRetentionMode.Default),
             CreatedDate = runbook.CreatedDate,
             CreatedBy = runbook.CreatedBy,
             LastModifiedDate = runbook.LastModifiedDate,

@@ -484,7 +484,7 @@ public sealed partial class ExecuteStepsPhase
 
         var intent = await prepared.Handler.DescribeIntentAsync(prepared.Context, ct).ConfigureAwait(false);
 
-        intent = IntentVariableExpander.Expand(intent, prepared.VariableDictionary);
+        intent = IntentVariableExpander.Expand(intent, prepared.VariableDictionary, _ctx.ExpandScriptBodyVariables);
 
         var (expandedIntent, warnings) = IntentStructuredConfigReplacer.ReplaceIfEnabled(intent, prepared.Context.Action, prepared.VariableDictionary);
 

@@ -5,7 +5,7 @@ using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Security;
 using Squid.Message.Enums;
-using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Squid.Core.Services.Deployments.Runbooks;
 
@@ -122,7 +122,8 @@ public class RunbookAggregateDataProvider(
     IUnitOfWork unitOfWork,
     IGenericDataProvider genericDataProvider,
     IRunbookAggregateWriteObserver writeObserver,
-    Lazy<IVariableEncryptionService> encryption) : IRunbookAggregateDataProvider
+    Lazy<IVariableEncryptionService> encryption,
+    RunbookHistoryDataProvider history) : IRunbookAggregateDataProvider
 {
     public async Task<Runbook> CreateAsync(
         int projectId,
@@ -253,8 +254,8 @@ public class RunbookAggregateDataProvider(
                 .ConfigureAwait(false);
 
             var sourceActionIds = sourceActions.Select(a => a.Id).ToList();
-            var stepIdMap = await ReserveStepIdMapAsync(sourceStepIds, ct).ConfigureAwait(false);
-            var actionIdMap = await ReserveActionIdMapAsync(sourceActionIds, ct).ConfigureAwait(false);
+            var stepIdMap = await ReserveIdMapAsync<DeploymentStep>(sourceStepIds, ct).ConfigureAwait(false);
+            var actionIdMap = await ReserveIdMapAsync<DeploymentAction>(sourceActionIds, ct).ConfigureAwait(false);
 
             var sourceActionProperties = await repository.QueryNoTracking<DeploymentActionProperty>()
                 .Where(p => sourceActionIds.Contains(p.ActionId))
@@ -374,6 +375,7 @@ public class RunbookAggregateDataProvider(
                 Description = source.Runbook.Description,
                 TagsJson = source.Runbook.TagsJson,
                 AllowedEnvironmentIds = [.. source.Runbook.AllowedEnvironmentIds],
+                RunRetentionPolicy = source.Runbook.RunRetentionPolicy,
                 ProcessId = processId,
                 VariableSetId = variableSetId
             };
@@ -422,7 +424,7 @@ public class RunbookAggregateDataProvider(
         var variables = await repository.QueryNoTracking<Variable>(v => v.VariableSetId == sourceSetId).ToListAsync(ct).ConfigureAwait(false);
         if (variables.Count == 0) return;
 
-        var ids = await ReserveIdMapAsync("variable_id_seq", variables.Select(v => v.Id).ToList(), ct).ConfigureAwait(false);
+        var ids = await ReserveIdMapAsync<Variable>(variables.Select(v => v.Id).ToList(), ct).ConfigureAwait(false);
         var sourceIds = ids.Keys.ToList();
         var scopes = await repository.QueryNoTracking<VariableScope>(s => sourceIds.Contains(s.VariableId)).ToListAsync(ct).ConfigureAwait(false);
 
@@ -451,11 +453,13 @@ public class RunbookAggregateDataProvider(
     {
         await genericDataProvider.ExecuteInTransactionAsync(async ct =>
         {
+            if (!await history.LockRunbookAsync(runbookId, ct).ConfigureAwait(false))
+                throw new RunbookEntityNotFoundException("Runbook", runbookId);
+
             var aggregate = await GetOwnedAggregateAsync(runbookId, projectId, spaceId, ct)
                 .ConfigureAwait(false);
 
-            if (await repository.AnyAsync<RunbookSnapshot>(s => s.RunbookId == runbookId, ct).ConfigureAwait(false))
-                throw RunbookConflictException.PublishedDelete(runbookId);
+            await history.DeleteAllHistoryAsync(runbookId, ct).ConfigureAwait(false);
 
             var variables = await repository.Query<Variable>()
                 .Where(v => v.VariableSetId == aggregate.Runbook.VariableSetId)
@@ -580,64 +584,36 @@ public class RunbookAggregateDataProvider(
     private async Task<(int RunbookId, int ProcessId, int VariableSetId)> ReserveAggregateIdsAsync(
         CancellationToken cancellationToken)
     {
-        var runbookIds = await repository.SqlQueryRawAsync<int>(
-            "SELECT nextval('runbook_id_seq')::integer AS \"Value\"").ConfigureAwait(false);
-        var processIds = await repository.SqlQueryRawAsync<int>(
-            "SELECT nextval('deployment_process_id_seq')::integer AS \"Value\"").ConfigureAwait(false);
-        var variableSetIds = await repository.SqlQueryRawAsync<int>(
-            "SELECT nextval('variable_set_id_seq')::integer AS \"Value\"").ConfigureAwait(false);
+        var runbookIds = await ReserveIdsAsync<Runbook>(1, cancellationToken).ConfigureAwait(false);
+        var processIds = await ReserveIdsAsync<DeploymentProcess>(1, cancellationToken).ConfigureAwait(false);
+        var variableSetIds = await ReserveIdsAsync<VariableSet>(1, cancellationToken).ConfigureAwait(false);
 
         return (runbookIds.Single(), processIds.Single(), variableSetIds.Single());
     }
 
-    private async Task<Dictionary<int, int>> ReserveStepIdMapAsync(
+    private async Task<Dictionary<int, int>> ReserveIdMapAsync<TEntity>(
         List<int> sourceIds,
         CancellationToken cancellationToken)
     {
-        return await ReserveIdMapAsync("deployment_step_id_seq", sourceIds, cancellationToken)
-            .ConfigureAwait(false);
+        if (sourceIds.Count == 0) return new Dictionary<int, int>();
+
+        var reserved = await ReserveIdsAsync<TEntity>(sourceIds.Count, cancellationToken).ConfigureAwait(false);
+        return sourceIds.Zip(reserved).ToDictionary(pair => pair.First, pair => pair.Second);
     }
 
-    private async Task<Dictionary<int, int>> ReserveActionIdMapAsync(
-        List<int> sourceIds,
-        CancellationToken cancellationToken)
+    private Task<List<int>> ReserveIdsAsync<TEntity>(int count, CancellationToken cancellationToken)
     {
-        return await ReserveIdMapAsync("deployment_action_id_seq", sourceIds, cancellationToken)
-            .ConfigureAwait(false);
+        var entity = dbContext.Model.FindEntityType(typeof(TEntity));
+        var table = StoreObjectIdentifier.Create(entity, StoreObjectType.Table).Value;
+        var column = entity.FindPrimaryKey().Properties.Single().GetColumnName(table);
+        var tableName = table.Schema == null ? QuoteIdentifier(table.Name) : $"{QuoteIdentifier(table.Schema)}.{QuoteIdentifier(table.Name)}";
+
+        return dbContext.Database.SqlQuery<int>(
+            $"""SELECT nextval(pg_get_serial_sequence({tableName}, {column}))::integer AS "Value" FROM generate_series(1, {count})""")
+            .ToListAsync(cancellationToken);
     }
 
-    private async Task<Dictionary<int, int>> ReserveIdMapAsync(
-        string sequenceName,
-        List<int> sourceIds,
-        CancellationToken cancellationToken)
-    {
-        var count = sourceIds?.Count ?? 0;
-        if (count == 0) return new Dictionary<int, int>();
-
-        var reserved = new List<int>(count);
-        var connection = dbContext.Database.GetDbConnection();
-        if (connection.State != System.Data.ConnectionState.Open)
-            await dbContext.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-        await using var command = connection.CreateCommand();
-        command.Transaction = dbContext.Database.CurrentTransaction?.GetDbTransaction();
-        command.CommandText = "SELECT nextval(CAST(@sequence AS regclass))::integer FROM generate_series(1, @count)";
-        var sequence = command.CreateParameter();
-        sequence.ParameterName = "sequence";
-        sequence.Value = sequenceName;
-        command.Parameters.Add(sequence);
-        var size = command.CreateParameter();
-        size.ParameterName = "count";
-        size.Value = count;
-        command.Parameters.Add(size);
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            reserved.Add(reader.GetInt32(0));
-
-        return sourceIds.Zip(reserved)
-            .ToDictionary(pair => pair.First, pair => pair.Second);
-    }
+    private static string QuoteIdentifier(string name) => $"\"{name.Replace("\"", "\"\"")}\"";
 
     private async Task InsertIfAnyAsync<TEntity>(List<TEntity> entities, CancellationToken cancellationToken)
         where TEntity : class, IEntity

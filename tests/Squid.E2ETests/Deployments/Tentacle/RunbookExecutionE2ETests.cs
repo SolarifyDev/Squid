@@ -46,7 +46,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
     [Fact]
     public async Task RunNow_ExecutesPinnedVersionAndPersistsResultsWithoutDeployment()
     {
-        const string versionAOutput = "runbook-version-a";
+        const string versionAOutput = "runbook-version-a #{Squid.Machine.Name}";
         const string versionBOutput = "runbook-version-b";
         const string versionBError = "runbook-version-b-error";
 
@@ -252,28 +252,41 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
             (await tasks.GetTaskLogsAsync(run.TaskId)).Items.ShouldNotContain(log => log.MessageText == "cancelled"));
     }
 
-    [Fact]
-    public async Task UserCancelAcrossWorkers_StopsTentacleProcessAndReleasesConcurrencySlot()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UserCancelAcrossWorkers_StopsTentacleProcessAndReleasesConcurrencySlot(bool useV2)
     {
         if (OperatingSystem.IsWindows()) return;
 
-        await using var agent = fixture.StartListeningAgent(new BackendScriptServiceAdapter(new LocalScriptService()));
+        var backend = new LocalScriptService();
+        var service = useV2 ? (IScriptService)backend : new BackendScriptServiceAdapter(backend);
+        await using var agent = fixture.StartListeningAgent(service);
         var runbook = await CreateRunbookAsync("Runbook remote cancellation");
         var marker = Path.Combine(Path.GetTempPath(), $"squid-runbook-{Guid.NewGuid():N}.pid");
-        var actionId = await SeedScriptAsync(runbook.ProcessId, $"echo before-cancel; echo $$ > '{marker}'; exec sleep 120");
+        var actionId = await SeedScriptAsync(runbook.ProcessId,
+            $"if [ -s '{marker}' ]; then echo after-cancel; exit 0; fi\necho before-cancel; echo $$ > '{marker}'; exec sleep 120");
         await PublishAsync(runbook);
         var (running, firstJob) = await QueueAsync(runbook);
-        var (waiting, _) = await QueueAsync(runbook);
+        var (waiting, waitingJob) = await QueueAsync(runbook);
         var originalEndpoint = await ReadEndpointAsync();
         Task delivery = Task.CompletedTask;
 
         try
         {
-            await UseListeningAgentAsync(agent.ListeningPort.Value, agent.Thumbprint, useV2: false);
+            await UseListeningAgentAsync(agent.ListeningPort.Value, agent.Thumbprint, useV2);
             delivery = DeliverAsync(firstJob);
             using var started = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             while (!File.Exists(marker) || new FileInfo(marker).Length == 0)
+            {
+                if (delivery.IsFaulted) await delivery;
+                if (delivery.IsCompleted)
+                {
+                    var task = await ReadTaskAsync(running.TaskId);
+                    throw new InvalidOperationException($"Runbook finished before its script started ({task.State}): {task.ErrorMessage}");
+                }
                 await Task.Delay(50, started.Token);
+            }
             var pid = int.Parse(await File.ReadAllTextAsync(marker));
             using var process = System.Diagnostics.Process.GetProcessById(pid);
             process.HasExited.ShouldBeFalse();
@@ -282,6 +295,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
                 var script = (await store.ListAsync(running.TaskId)).ShouldHaveSingleItem();
                 script.Slot.ActionId.ShouldBe(actionId);
                 script.Slot.MachineId.ShouldBe(fixture.TentacleMachineId);
+                script.Protocol.ShouldBe(useV2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1);
                 await Should.ThrowAsync<InvalidOperationException>(() => store.RecordOwnedDispatchAsync(running.TaskId,
                     script.Slot, "wrong-owner-ticket", script.Protocol.Value, "wrong-owner"));
                 (await store.ListAsync(running.TaskId)).ShouldHaveSingleItem().Ticket.ShouldBe(script.Ticket);
@@ -317,12 +331,18 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
                 (await checkpoints.LoadAsync(running.TaskId)).ShouldBeNull());
             await AssertActivityClosedAsync(running.TaskId);
 
-            // Publish a different version and remove this environment from the whitelist.
-            // The waiting job must neither run the new version nor execute in the withdrawn environment.
+            // The waiting job must still run the pinned script once the slot is released.
+            var (withdrawn, withdrawnJob) = await QueueAsync(runbook);
             await fixture.Run<SquidDbContext>(db => db.Set<DeploymentActionProperty>()
                 .Where(p => p.ActionId == actionId && p.PropertyName == SpecialVariables.Action.ScriptBody)
                 .ExecuteUpdateAsync(s => s.SetProperty(p => p.PropertyValue, "echo updated")));
             await PublishAsync(runbook);
+            await DeliverAsync(waitingJob).WaitAsync(TimeSpan.FromSeconds(15));
+            (await ReadTaskAsync(waiting.TaskId)).State.ShouldBe(TaskState.Success);
+            await fixture.Run<IServerTaskService>(async tasks =>
+                (await tasks.GetTaskLogsAsync(waiting.TaskId)).Items.ShouldContain(line => line.MessageText == "after-cancel"));
+
+            // A queued run must respect an environment restriction added after it was scheduled.
             var otherEnvironment = 0;
             await fixture.Run<IRepository, IUnitOfWork>(async (repo, uow) =>
                 otherEnvironment = (await new TestDataBuilder(repo, uow).CreateEnvironmentAsync("Runbook restricted environment")).Id);
@@ -332,8 +352,8 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
                     Id = runbook.Id, ProjectId = runbook.ProjectId, SpaceId = runbook.SpaceId,
                     Runbook = new UpdateRunbookModel { Name = runbook.Name, AllowedEnvironmentIds = [otherEnvironment] }
                 }));
-            await fixture.Run<IRunbookTaskExecutor>(executor => executor.ProcessAsync(waiting.TaskId, CancellationToken.None));
-            var rejected = await ReadTaskAsync(waiting.TaskId);
+            await DeliverAsync(withdrawnJob);
+            var rejected = await ReadTaskAsync(withdrawn.TaskId);
             rejected.State.ShouldBe(TaskState.Failed);
             rejected.ErrorMessage.ShouldContain("environment is no longer allowed");
         }

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Services.Teams;
@@ -46,6 +47,12 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
 
         if (space == null)
             throw new SpaceNotFoundException(command.Id);
+
+        if (command.DefaultRunbookRunRetentionPolicy is { } policy)
+        {
+            RunbookRetentionService.EnsureValid(policy, nameof(command.DefaultRunbookRunRetentionPolicy));
+            space.DefaultRunbookRunRetentionPolicy = policy;
+        }
 
         mapper.Map(command, space);
 

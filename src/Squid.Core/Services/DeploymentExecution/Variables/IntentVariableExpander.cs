@@ -16,14 +16,14 @@ namespace Squid.Core.Services.DeploymentExecution.Variables;
 /// </summary>
 public static class IntentVariableExpander
 {
-    public static ExecutionIntent Expand(ExecutionIntent intent, VariableDictionary variableDictionary)
+    public static ExecutionIntent Expand(ExecutionIntent intent, VariableDictionary variableDictionary, bool expandScriptBody = true)
     {
         ArgumentNullException.ThrowIfNull(intent);
         ArgumentNullException.ThrowIfNull(variableDictionary);
 
         return intent switch
         {
-            RunScriptIntent rs => ExpandRunScript(rs, variableDictionary),
+            RunScriptIntent rs when expandScriptBody => ExpandRunScript(rs, variableDictionary),
             HelmUpgradeIntent h => ExpandHelmUpgrade(h, variableDictionary),
             KubernetesApplyIntent a => ExpandKubernetesApply(a, variableDictionary),
             KubernetesKustomizeIntent k => ExpandKustomize(k, variableDictionary),

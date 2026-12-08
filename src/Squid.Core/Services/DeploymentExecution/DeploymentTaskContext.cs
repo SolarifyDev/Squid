@@ -35,6 +35,7 @@ public class DeploymentTaskContext
     public int? TargetParallelismOverride { get; init; }
     public bool RequireDispatchTicket { get; init; }
     public bool PersistBatchProgress { get; init; } = true;
+    public bool ExpandScriptBodyVariables { get; init; } = true;
 
     // Variables — deployment-level only, not polluted by endpoint variables
     public List<VariableDto> Variables { get; set; }

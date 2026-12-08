@@ -11,7 +11,7 @@ namespace Squid.Core.Services.Deployments.ServerTask.Lease;
 
 public interface IServerTaskLeaseReaperService : IScopedDependency
 {
-    /// <summary>Recovers every active task whose lease went stale and reports how many this call recovered.</summary>
+    /// <summary>Attempts recovery for the oldest batch of stale tasks and reports how many this call recovered.</summary>
     Task<int> ReapStaleAsync(CancellationToken ct = default);
 }
 
@@ -39,13 +39,14 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
     private readonly IServerTaskLeaseKeeper _keeper;
     private readonly IRunbookRunDataProvider _runs;
     private readonly IDeploymentLogWriter _logWriter;
+    private readonly ILifetimeScope _scope;
 
-    public ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskSetting setting, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null, IDeploymentLogWriter logWriter = null)
-        : this(leases, serverTaskService, checkpointService, interruptionService, ServerTaskLeaseOptions.From(setting), scriptCanceller, controlService, keeper, runs, logWriter)
+    public ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskSetting setting, ILifetimeScope scope, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null, IDeploymentLogWriter logWriter = null)
+        : this(leases, serverTaskService, checkpointService, interruptionService, ServerTaskLeaseOptions.From(setting), scriptCanceller, controlService, keeper, runs, logWriter, scope)
     {
     }
 
-    internal ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskLeaseOptions options, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null, IDeploymentLogWriter logWriter = null)
+    internal ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskLeaseOptions options, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null, IDeploymentLogWriter logWriter = null, ILifetimeScope scope = null)
     {
         _controlService = controlService;
         _leases = leases;
@@ -57,6 +58,7 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         _keeper = keeper;
         _runs = runs;
         _logWriter = logWriter;
+        _scope = scope;
     }
 
     public async Task<int> ReapStaleAsync(CancellationToken ct = default)
@@ -64,8 +66,26 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         var stale = await _leases.GetStaleAsync(_options.Stale, ServerTaskLeaseOptions.ReaperBatchSize, ct).ConfigureAwait(false);
         var recovered = 0;
 
-        foreach (var task in stale)
-            recovered += await TryRecoverAsync(task, ct).ConfigureAwait(false) ? 1 : 0;
+        if (_scope == null)
+        {
+            foreach (var task in stale)
+                recovered += await TryRecoverAsync(task, ct).ConfigureAwait(false) ? 1 : 0;
+        }
+        else
+        {
+            // Remote stop confirmation can be slow. Each concurrent recovery owns its own EF context.
+            await Parallel.ForEachAsync(stale, new ParallelOptions
+            {
+                CancellationToken = ct,
+                MaxDegreeOfParallelism = ServerTaskLeaseOptions.ReaperMaxParallelRecoveries
+            }, async (task, token) =>
+            {
+                await using var taskScope = _scope.BeginLifetimeScope();
+                var reaper = taskScope.Resolve<ServerTaskLeaseReaperService>();
+                if (await reaper.TryRecoverAsync(task, token).ConfigureAwait(false))
+                    Interlocked.Increment(ref recovered);
+            }).ConfigureAwait(false);
+        }
 
         return recovered;
     }

@@ -29,13 +29,6 @@ public static class RunbookDbExceptionMapper
             ConstraintName: RunbookRunConfiguration.IdempotencyIndexName
         };
 
-    public static bool IsPublishedDeleteConflict(Exception exception) =>
-        FindPostgresException(exception) is
-        {
-            SqlState: PostgresErrorCodes.ForeignKeyViolation,
-            ConstraintName: "fk_runbook_snapshot_runbook"
-        };
-
     private static PostgresException FindPostgresException(Exception exception)
     {
         for (var current = exception; current != null; current = current.InnerException)

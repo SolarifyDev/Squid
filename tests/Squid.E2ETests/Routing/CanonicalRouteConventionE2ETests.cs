@@ -20,33 +20,14 @@ namespace Squid.E2ETests.Routing;
 /// <summary>
 /// High fidelity: reads the route table, ApiExplorer descriptions and OpenAPI document of the real API host (Program host builder + Startup
 /// on a TestServer, real Postgres and Redis), so every controller and action is covered without editing this class. Two guards: the legacy
-/// route table (everything outside <see cref="CanonicalRoutesAttribute.Prefix"/>) matches the main baseline and the explicit Runbook
-/// compatibility routes, binding included; and every controller migrated off <see cref="NotYetCanonical"/> follows the REST conventions on its
+/// route table (everything outside <see cref="CanonicalRoutesAttribute.Prefix"/>) matches the legacy contract, binding included;
+/// and every controller migrated off <see cref="NotYetCanonical"/> follows the REST conventions on its
 /// canonical routes (the ratchet: later batches only delete names from it).
 /// </summary>
 [Trait("Category", "E2E")]
 public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<CanonicalRouteConventionE2ETests>>
 {
     private const string LegacyRouteTableFile = "Routing/legacy-route-table.txt";
-    private const string MainProcessDetailRoute = "GET api/deployment-processes/detail/{id:int} [id:Path]";
-    private const string RunbookProcessDetailRoute = "GET api/deployment-processes/detail/{id:int} [id:Path, projectId:Query, spaceId:Query, runbookId:Query]";
-
-    // Keep the URLs used by the Runbook UI pinned until that client can move to canonical routes.
-    private static readonly string[] RunbookCompatibilityRoutes =
-    [
-        "GET api/runbooks/detail/{id:int} [id:Path, projectId:Query, spaceId:Query]",
-        "GET api/runbooks/eligible-environments/{id:int} [id:Path, projectId:Query, spaceId:Query]",
-        "GET api/runbooks/list [request:Query]",
-        "GET api/runbooks/runs/list/{id:int} [id:Path, request:Query]",
-        "GET api/runbooks/runs/{runId:int} [runId:Path]",
-        "GET api/runbooks/runs/{runId:int}/logs [runId:Path, afterSequenceNumber:Query, take:Query]",
-        "POST api/runbooks/copy [command:Body]",
-        "POST api/runbooks/create [command:Body]",
-        "POST api/runbooks/delete [command:Body]",
-        "POST api/runbooks/publish [command:Body]",
-        "POST api/runbooks/run [command:Body]",
-        "POST api/runbooks/update [command:Body]"
-    ];
 
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] NotYetCanonical =
@@ -71,18 +52,24 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     public static TheoryData<string> CanonicalControllers => new(ControllerTypeNames().Except(NotYetCanonical));
 
     [Fact]
-    public void LegacyRouteTable_MatchesMainAndRunbookContracts_BindingIncluded()
+    public void LegacyRouteTable_MatchesPinnedContract_BindingIncluded()
     {
         var hosted = _fixture.ControllerEndpoints().Where(e => !IsUnderPrefix(e)).Select(DescribeWithBinding).OrderBy(d => d, StringComparer.Ordinal).ToList();
         var expected = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, LegacyRouteTableFile))
             .Where(l => !string.IsNullOrWhiteSpace(l))
-            .Select(l => l == MainProcessDetailRoute ? RunbookProcessDetailRoute : l)
-            .Concat(RunbookCompatibilityRoutes)
             .OrderBy(d => d, StringComparer.Ordinal)
             .ToList();
 
         hosted.Except(expected).ShouldBeEmpty("new routes belong under api/v2");
         expected.Except(hosted).ShouldBeEmpty("routes clients call today that are lost or bind differently");
+    }
+
+    [Fact]
+    public void RunbookLegacyRoutes_AllHaveCanonicalSuccessors()
+    {
+        var legacy = EndpointsOf("RunbookController").Where(e => !IsCanonical(e)).ToList();
+        legacy.ShouldNotBeEmpty();
+        legacy.Where(e => !IsLegacy(e)).Select(Describe).ShouldBeEmpty();
     }
 
     [Fact]
@@ -146,11 +133,11 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     [Theory]
     [MemberData(nameof(CanonicalControllers))]
-    public void CanonicalController_EveryCanonicalRouteDeclaresATyped200Response(string controller)
+    public void CanonicalController_EveryCanonicalRouteDeclaresATypedSuccessResponse(string controller)
     {
-        var untyped = CanonicalEndpointsOf(controller).Where(e => Typed200Response(e) == null).Select(Describe).ToList();
+        var untyped = CanonicalEndpointsOf(controller).Where(e => TypedSuccessResponse(e) == null).Select(Describe).ToList();
 
-        untyped.ShouldBeEmpty("declare [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(XResponse))]");
+        untyped.ShouldBeEmpty("declare a typed [ProducesResponseType] for the success status");
     }
 
     [Fact]
@@ -221,13 +208,13 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         };
     }
 
-    private bool IsList(RouteEndpoint endpoint) => IsSuccessorOfLegacyList(endpoint) || IsCollection(EnvelopeDataType(Typed200Response(endpoint)));
+    private bool IsList(RouteEndpoint endpoint) => IsSuccessorOfLegacyList(endpoint) || IsCollection(EnvelopeDataType(TypedSuccessResponse(endpoint)));
 
     private bool IsSuccessorOfLegacyList(RouteEndpoint endpoint) => _fixture.ControllerEndpoints().Where(IsLegacy).Any(l => l.RoutePattern.RawText!.EndsWith("/list", StringComparison.Ordinal) && SuccessorOf(l) == Describe(endpoint));
 
     private bool ReturnsPagedResult(RouteEndpoint endpoint)
     {
-        var data = EnvelopeDataType(Typed200Response(endpoint));
+        var data = EnvelopeDataType(TypedSuccessResponse(endpoint));
 
         return data is { IsGenericType: true } && data.GetGenericTypeDefinition() == typeof(PagedResult<>);
     }
@@ -246,12 +233,11 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     private ApiDescription DescriptionOf(Endpoint endpoint) => _fixture.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items.SelectMany(g => g.Items).Single(d => d.ActionDescriptor.Id == ActionOf(endpoint).Id);
 
-    private Type Typed200Response(Endpoint endpoint)
-    {
-        var ok = DescriptionOf(endpoint).SupportedResponseTypes.SingleOrDefault(r => r.StatusCode == StatusCodes.Status200OK)?.Type;
-
-        return ok == null || ok == typeof(void) || ok == typeof(object) ? null : ok;
-    }
+    private Type TypedSuccessResponse(Endpoint endpoint) => DescriptionOf(endpoint).SupportedResponseTypes
+        .Where(r => r.StatusCode >= 200 && r.StatusCode < 300)
+        .OrderBy(r => r.StatusCode)
+        .Select(r => r.Type)
+        .FirstOrDefault(type => type != null && type != typeof(void) && type != typeof(object));
 
     private OpenApiOperation OperationOf(OpenApiDocument document, Endpoint endpoint)
     {

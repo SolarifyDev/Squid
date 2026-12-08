@@ -65,7 +65,9 @@ internal static class RunbookPublicationValidator
         if (properties.Keys.Any(key => !supported.Contains(key)))
             throw Invalid($"'{name}' uses properties outside the supported inline Bash configuration.");
 
-        if (properties.Values.Any(value => value?.Contains("#{", StringComparison.Ordinal) == true))
+        // Runbook script bodies are passed through literally. Other settings still do not support templates.
+        if (properties.Any(p => !string.Equals(p.Key, SpecialVariables.Action.ScriptBody, StringComparison.OrdinalIgnoreCase)
+                && p.Value?.Contains("#{", StringComparison.Ordinal) == true))
             throw Invalid($"'{name}' uses Squid variable expressions, which are not supported in published Runbooks yet.");
     }
 

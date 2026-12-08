@@ -42,7 +42,8 @@ public interface IRunbookRunDataProvider : IScopedDependency
 
 public sealed class RunbookRunDataProvider(
     IRepository repository,
-    IGenericDataProvider transactions) : IRunbookRunDataProvider
+    IGenericDataProvider transactions,
+    RunbookHistoryDataProvider history) : IRunbookRunDataProvider
 {
     public async Task<RunbookRun> CreateAsync(RunbookRun run, CancellationToken cancellationToken = default)
     {
@@ -51,6 +52,15 @@ public sealed class RunbookRunDataProvider(
         {
             return await transactions.ExecuteInTransactionAsync(async ct =>
             {
+                if (!await history.LockRunbookForRunAsync(run.RunbookId, ct).ConfigureAwait(false))
+                    throw new RunbookEntityNotFoundException("Runbook", run.RunbookId);
+                var current = await repository.QueryNoTracking<Runbook>(item => item.Id == run.RunbookId)
+                    .Select(item => new { item.ProjectId, item.SpaceId, item.PublishedSnapshotId })
+                    .SingleAsync(ct).ConfigureAwait(false);
+                if (current.ProjectId != run.ProjectId || current.SpaceId != run.SpaceId || current.PublishedSnapshotId != run.SnapshotId)
+                    throw new RunbookConflictException("runbook.snapshot_changed",
+                        "The published version changed before the run was accepted.");
+
                 // EF inserts the new task first and propagates its key to the run.
                 await repository.InsertAsync(run, ct).ConfigureAwait(false);
                 return run;
@@ -128,7 +138,9 @@ public sealed class RunbookRunDataProvider(
             run.RunbookId == runbook.Id && run.ProjectId == runbook.ProjectId && run.SpaceId == runbook.SpaceId
             && run.Task.ServerTaskType == RunbookTaskTypes.Runbook
             && run.Task.ProjectId == run.ProjectId && run.Task.SpaceId == run.SpaceId
-            && run.Task.EnvironmentId == run.EnvironmentId);
+            && run.Task.EnvironmentId == run.EnvironmentId
+            && run.Task.State != TaskState.Pending && run.Task.State != TaskState.Executing
+            && run.Task.State != TaskState.Cancelling && run.Task.State != TaskState.Paused);
 
     public async Task<bool> FailExecutionAsync(int serverTaskId, string owner, string message, CancellationToken cancellationToken = default) =>
         await MarkFailedAsync(task => task.Id == serverTaskId && task.ServerTaskType == RunbookTaskTypes.Runbook
