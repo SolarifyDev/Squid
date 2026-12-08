@@ -85,7 +85,11 @@ public sealed class MachineCapabilitiesRefresher : IMachineCapabilitiesRefresher
             var probe = _clientFactory.CreateCapabilitiesClient(endpoint).GetCapabilitiesAsync(new CapabilitiesRequest());
             var response = await probe.WaitAsync(_settings.RefreshTimeout, ct).ConfigureAwait(false);
 
-            return response == null ? null : await _recorder.RecordAsync(machineId, response, ct).ConfigureAwait(false);
+            if (response == null) return null;
+            await _recorder.RecordAsync(machineId, response, ct).ConfigureAwait(false);
+            // This answer belongs to the endpoint we just called. A concurrent
+            // health check may already have replaced the machine's cache entry.
+            return MachineCapabilitiesRecorder.Map(response);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

@@ -46,7 +46,9 @@ public sealed class V1ScriptDispatcher : IScriptDispatcher
     {
         var command = BuildCommand(spec);
 
-        return () => client.StartScriptAsync(command);
+        return spec.StopFenceEpoch is { } epoch
+            ? () => client.StartScriptWithFenceAsync(command, epoch)
+            : () => client.StartScriptAsync(command);
     }
 
     public bool IsUnknownTicket(ScriptStatusResponse probe) => IsUnknownTicketProbe(probe);
@@ -74,7 +76,8 @@ public sealed class V1ScriptDispatcher : IScriptDispatcher
             spec.Files)
         {
             ScriptSyntax = MapSyntax(spec.Syntax),
-            TargetNamespace = spec.TargetNamespace
+            TargetNamespace = spec.TargetNamespace,
+            LegacyDispatchOnly = spec.LegacyDispatchOnly
         };
     }
 

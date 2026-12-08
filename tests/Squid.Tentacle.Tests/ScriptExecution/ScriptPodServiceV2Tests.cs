@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using k8s.Models;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
@@ -335,22 +337,82 @@ public class ScriptPodServiceV2Tests : IDisposable
     private static k8s.Autorest.HttpOperationException PodApiError(System.Net.HttpStatusCode status)
         => new() { Response = new k8s.Autorest.HttpResponseMessageWrapper(new System.Net.Http.HttpResponseMessage(status), null) };
 
-    [Fact]
-    public void Cancel_AfterAnUncertainCreate_FailsClosedWhenNoPodIsVisible()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancel_AfterAnUncertainCreate_FencesLatePodAndReleasesMutex(bool restart)
     {
         var service = NewService();
         var command = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "unknown-create");
-        _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Throws(new TimeoutException("create outcome unknown"));
+        var peer = NewCommand("echo peer", ScriptIsolationLevel.FullIsolation, "unknown-create");
+        using var inCreate = new ManualResetEventSlim();
+        using var allowTimeout = new ManualResetEventSlim();
+        V1Pod? delayed = null;
+        _ops.Setup(o => o.CreatePod(It.Is<V1Pod>(pod => pod.Metadata.Labels["squid.io/ticket-id"] == command.ScriptTicket.TaskId),
+                It.IsAny<string>()))
+            .Returns((V1Pod pod, string _) =>
+            {
+                delayed = pod;
+                inCreate.Set();
+                if (!allowTimeout.Wait(TimeSpan.FromSeconds(10))) throw new InvalidOperationException("test timed out");
+                throw new TimeoutException("create outcome unknown");
+            });
+        var start = Task.Run(() => service.StartScript(command));
+        try
+        {
+            inCreate.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+            service.CancelScript(new CancelScriptCommand(command.ScriptTicket, 0)).StopConfirmed.ShouldBeFalse();
+            service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue();
+        }
+        finally { allowTimeout.Set(); }
+        (await start.WaitAsync(TimeSpan.FromSeconds(10))).State.ShouldBe(ScriptStateV2.Pending);
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue();
+
+        if (restart)
+        {
+            service = NewService();
+            new ScriptRecoveryService().RecoverScripts(_workspace, service,
+                new KubernetesPodManager(_ops.Object, _kubernetesSettings), service.IsolationMutex).ShouldBe(1);
+        }
+
+        service.StartScript(peer).State.ShouldBe(ScriptStateV2.Pending);
+        service.RetryPendingPodStops();
+        service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(peer.ScriptTicket.TaskId).ShouldBeTrue();
+
+        delayed!.Spec.Volumes.ShouldContain(volume => volume.Name == "squid-script-activation" && volume.ConfigMap.Optional == false);
+        delayed.Metadata.Uid = "delayed-uid";
+        service.RetireBlockedScriptPod(delayed, command.ScriptTicket.TaskId).ShouldBeTrue();
+        _ops.Verify(o => o.ActivateScriptPod(delayed, It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(delayed.Metadata.Name, "test-ns", 0, "delayed-uid"), Times.Once);
+    }
+
+    [Fact]
+    public void Cancel_AfterUncertainActivation_HoldsMutexUntilTheOriginalUidStops()
+    {
+        var service = NewService();
+        var command = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "unknown-activation");
+        V1Pod? created = null;
+        _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns")).Returns((V1Pod pod, string _) =>
+        {
+            pod.Metadata.Uid = "uid-" + pod.Metadata.Name;
+            pod.Metadata.ResourceVersion = "1";
+            created = pod;
+            return pod;
+        });
+        _ops.Setup(o => o.ActivateScriptPod(It.IsAny<V1Pod>(), "test-ns", It.IsAny<string>()))
+            .Throws(new TimeoutException("activation outcome unknown"));
+
         service.StartScript(command).State.ShouldBe(ScriptStateV2.Pending);
         service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)).StopConfirmed.ShouldBeFalse();
         service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue();
 
-        var restarted = NewService();
-        var stop = restarted.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
-        stop.State.ShouldBe(ScriptStateV2.Pending);
-        stop.StopConfirmed.ShouldBeFalse();
-        restarted.StartScript(command).State.ShouldBe(ScriptStateV2.ResultLost);
-        _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()), Times.Once);
+        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={command.ScriptTicket.TaskId}"))
+            .Returns(new V1PodList { Items = [created!] });
+        service.RetryPendingPodStops();
+        service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeFalse();
     }
 
     [Fact]

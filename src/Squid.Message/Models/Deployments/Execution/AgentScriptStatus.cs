@@ -36,6 +36,7 @@ public sealed record AgentScriptStatus(ScriptTicket Ticket, AgentScriptState Sta
 {
     public bool StopConfirmed { get; init; }
     public bool KnownTicketStopConfirmed { get; init; }
+    public bool LegacyTicketStopConfirmed { get; init; }
     public string StartFenceEpoch { get; init; }
 
     public bool ConfirmsStopFor(ScriptTicket expectedTicket, string dispatchFenceEpoch = null)

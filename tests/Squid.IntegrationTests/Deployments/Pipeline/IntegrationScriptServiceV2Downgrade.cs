@@ -87,7 +87,7 @@ public class IntegrationScriptServiceV2Downgrade : DeploymentFixtureBase
     }
 
     [Fact]
-    public async Task Downgrade_FreshDispatch_WithAStaleCache_FallsBackToV1_AndSucceeds()
+    public async Task Downgrade_FreshDispatch_WithAStaleCache_UsesTheAgentAnswerAndSucceeds()
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         var agents = new Agents();
@@ -109,6 +109,7 @@ public class IntegrationScriptServiceV2Downgrade : DeploymentFixtureBase
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         var agents = new Agents();
         agents.V1.Finish();
+        agents.Capabilities.Services = V1Only;
         var cache = StaleCacheAdvertisingV2(seeded);
 
         // "Pod A" saw the agent after its downgrade and wrote the shared snapshot; this pod's cache is older.
@@ -127,6 +128,7 @@ public class IntegrationScriptServiceV2Downgrade : DeploymentFixtureBase
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         var agents = new Agents();
         agents.V1.Finish();
+        agents.Capabilities.Services = V1Only;
         var machineId = seeded.DispatchSlot.MachineId;
 
         await Run<IMachineCapabilitiesRecorder>(r => r.RecordAsync(machineId, new CapabilitiesResponse { SupportedServices = BothVersions.ToList(), Metadata = new Dictionary<string, string> { ["os"] = "Linux" } }, default)).ConfigureAwait(false);

@@ -17,6 +17,9 @@ public interface IScriptServiceV2
     /// </summary>
     ScriptStatusResponseV2 StartScript(StartScriptCommandV2 command);
 
+    ScriptStatusResponseV2 StartScriptWithFence(StartScriptCommandV2 command, string epoch)
+        => throw new NotSupportedException();
+
     /// <summary>
     /// Returns the current status plus the logs after <see cref="ScriptStatusRequestV2.LastLogSequence"/>.
     /// Pass the returned <see cref="ScriptStatusResponseV2.NextLogSequence"/> back as the next cursor.

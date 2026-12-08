@@ -228,7 +228,9 @@ public partial class LocalScriptService
         try
         {
             if (!running.Process.HasExited)
-                running.Process.WaitForExit(TimeSpan.FromSeconds(30));
+                // The Linux supervisor waits for all descendants. A Complete
+                // racing a long-lived child should return NotYetComplete promptly.
+                running.Process.WaitForExit(TimeSpan.FromSeconds(running.LinuxSupervisor == null ? 30 : 1));
 
             if (HasExecutionExited(running)) AwaitOutputDrained(running);
         }

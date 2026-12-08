@@ -28,7 +28,15 @@ public class ResilientKubernetesPodOperations : IKubernetesPodOperations
     }
 
     public V1Pod CreatePod(V1Pod pod, string namespaceParameter)
-        => _retryPolicy.Execute(() => _inner.CreatePod(pod, namespaceParameter));
+    {
+        // An ambiguous POST must be settled through cancellation. Replaying it
+        // can leave a second Create in flight while the first Pod is activated.
+        if (KubernetesPodManager.HasActivationVolume(pod)) return _inner.CreatePod(pod, namespaceParameter);
+        return _retryPolicy.Execute(() => _inner.CreatePod(pod, namespaceParameter));
+    }
+
+    public void ActivateScriptPod(V1Pod pod, string namespaceParameter, string configMapName)
+        => _inner.ActivateScriptPod(pod, namespaceParameter, configMapName);
 
     public V1Pod ReadPodStatus(string name, string namespaceParameter)
         => _retryPolicy.Execute(() => _inner.ReadPodStatus(name, namespaceParameter));

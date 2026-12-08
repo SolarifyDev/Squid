@@ -16,4 +16,9 @@ public sealed record ScriptDispatchEndpoint(string Uri, string Thumbprint)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string StopFenceEpoch { get; init; }
+
+    // Null identifies checkpoints written before stop-proof negotiation existed.
+    // Once true, an Agent downgrade must never weaken the recorded requirement.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? StopProofRequired { get; init; }
 }

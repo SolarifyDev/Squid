@@ -110,17 +110,35 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
             return false;
         }
 
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_retry.CancelBudget + _grace);
+        var legacy = waitForStop && await AllowsLegacyStopAsync(script, endpoint, deadline.Token).ConfigureAwait(false);
         var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time));
         var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
         var ticket = new ScriptTicket(script.Ticket);
-        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, ticket), ct, waitForStop).ConfigureAwait(false);
+        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, ticket), deadline.Token, waitForStop, verifyLegacyTicket: legacy).ConfigureAwait(false);
 
-        var stopped = outcome.Status.ConfirmsStopFor(ticket, script.Endpoint?.StopFenceEpoch);
+        var status = outcome.Status;
+        var stopped = status.ConfirmsStopFor(ticket, script.Endpoint?.StopFenceEpoch)
+            || (legacy && outcome.LegacyTicketKnown && status.State == AgentScriptState.Completed
+                && status.Ticket?.TaskId == ticket.TaskId
+                && status.ExitCode != Squid.Message.Constants.ScriptExitCodes.UnknownResult
+                && !status.StopConfirmed && !status.KnownTicketStopConfirmed && string.IsNullOrEmpty(status.StartFenceEpoch));
 
         if (waitForStop && !stopped && outcome.Status.IsTerminal)
-            Log.Warning("[Cancel] Agent did not provide verified stop evidence for ticket {Ticket} of task {TaskId}. The checkpoint is retained. For a legacy ticket, retry on an upgraded agent that still owns the ticket", script.Ticket, serverTaskId);
+            Log.Warning("[Cancel] Agent did not provide verified stop evidence for ticket {Ticket} of task {TaskId}. The checkpoint is retained", script.Ticket, serverTaskId);
         Log.Information("[Cancel] Script {Ticket} (protocol {Protocol}) on machine {MachineId} for task {TaskId} reported {State}", script.Ticket, outcome.Version, script.Slot.MachineId, serverTaskId, outcome.Status.State);
         return stopped;
+    }
+
+    private async Task<bool> AllowsLegacyStopAsync(InFlightScript script, ServiceEndPoint endpoint, CancellationToken ct)
+    {
+        if (script.Endpoint?.StopProofRequired == true || !string.IsNullOrEmpty(script.Endpoint?.StopFenceEpoch)) return false;
+
+        // Use the original endpoint's live answer, never a version string or a cached health check.
+        // This also handles checkpoints written before the requirement was persisted.
+        return await ProtocolDowngrade.AgentAllowsLegacyStopConfirmationAsync(_capabilitiesRefresher, script.Slot.MachineId, endpoint, ct)
+            .WaitAsync(ct).ConfigureAwait(false);
     }
 
     // Every database read happens here, one at a time: the machine provider uses the caller's single scoped DbContext, which EF refuses to use from

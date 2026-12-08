@@ -17,6 +17,21 @@ public class KubernetesPodOperations : IKubernetesPodOperations
     public V1Pod CreatePod(V1Pod pod, string namespaceParameter)
         => _client.CoreV1.CreateNamespacedPod(pod, namespaceParameter);
 
+    public void ActivateScriptPod(V1Pod pod, string namespaceParameter, string configMapName)
+    {
+        if (string.IsNullOrEmpty(pod.Metadata.Uid))
+            throw new IOException("Cannot activate a script Pod without its UID.");
+
+        _client.CoreV1.CreateNamespacedConfigMap(new V1ConfigMap
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = configMapName,
+                OwnerReferences = [new V1OwnerReference("v1", "Pod", pod.Metadata.Name, pod.Metadata.Uid)]
+            }
+        }, namespaceParameter);
+    }
+
     public V1Pod ReadPodStatus(string name, string namespaceParameter)
         => _client.CoreV1.ReadNamespacedPodStatus(name, namespaceParameter);
 

@@ -6,6 +6,7 @@ namespace Squid.Tentacle.Kubernetes;
 public interface IKubernetesPodOperations
 {
     V1Pod CreatePod(V1Pod pod, string namespaceParameter);
+    void ActivateScriptPod(V1Pod pod, string namespaceParameter, string configMapName);
     V1Pod ReadPodStatus(string name, string namespaceParameter);
     Stream ReadPodLog(string name, string namespaceParameter, string container, DateTime? sinceTime = null);
     Stream ReadPodLogFollow(string name, string namespaceParameter, string container, DateTime? sinceTime = null);

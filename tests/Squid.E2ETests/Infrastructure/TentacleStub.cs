@@ -134,6 +134,11 @@ public partial class TentacleStub : IAsyncDisposable
             return response;
         }
 
+        public Task<ScriptStatusResponse> StartScriptWithFenceAsync(StartScriptCommand command, string epoch, CancellationToken ct)
+            => epoch == Squid.Tentacle.ScriptExecution.V2.ScriptTombstoneStore.StopFenceEpoch
+                ? StartScriptAsync(command, ct)
+                : throw new InvalidOperationException("Agent changed before script dispatch.");
+
         public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request, CancellationToken ct)
             => Task.FromResult(inner.GetStatus(request));
 
@@ -153,6 +158,11 @@ public partial class TentacleStub : IAsyncDisposable
             afterStart?.Invoke(response.StopConfirmed);
             return response;
         }
+
+        public Task<ScriptStatusResponseV2> StartScriptWithFenceAsync(StartScriptCommandV2 command, string epoch, CancellationToken ct)
+            => epoch == Squid.Tentacle.ScriptExecution.V2.ScriptTombstoneStore.StopFenceEpoch
+                ? StartScriptAsync(command, ct)
+                : throw new InvalidOperationException("Agent changed before script dispatch.");
 
         public Task<ScriptStatusResponseV2> GetStatusAsync(ScriptStatusRequestV2 request, CancellationToken ct)
             => Task.FromResult(inner.GetStatus(request));

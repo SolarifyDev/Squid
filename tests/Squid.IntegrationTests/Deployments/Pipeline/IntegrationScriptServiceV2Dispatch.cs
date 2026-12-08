@@ -184,7 +184,7 @@ public class IntegrationScriptServiceV2Dispatch : DeploymentFixtureBase
         }, extraRegistration: b =>
         {
             b.RegisterInstance(cache).As<IMachineRuntimeCapabilitiesCache>().SingleInstance();
-            b.RegisterInstance(new Factories(agents)).As<IHalibutClientFactory>().As<IScriptServiceV2ClientFactory>().SingleInstance();
+            b.RegisterInstance(new Factories(agents, advertiseV2)).As<IHalibutClientFactory>().As<IScriptServiceV2ClientFactory>().SingleInstance();
         }).ConfigureAwait(false);
     }
 
@@ -211,11 +211,16 @@ public class IntegrationScriptServiceV2Dispatch : DeploymentFixtureBase
         public int V2OpenedClients => V2.OpenedClients;
     }
 
-    private sealed class Factories : IHalibutClientFactory, IScriptServiceV2ClientFactory
+    private sealed class Factories : IHalibutClientFactory, IScriptServiceV2ClientFactory, IAsyncCapabilitiesService
     {
         private readonly Agents _agents;
+        private readonly bool _advertiseV2;
 
-        public Factories(Agents agents) => _agents = agents;
+        public Factories(Agents agents, bool advertiseV2)
+        {
+            _agents = agents;
+            _advertiseV2 = advertiseV2;
+        }
 
         public IAsyncScriptService CreateClient(ServiceEndPoint endpoint) => _agents.V1;
 
@@ -225,7 +230,13 @@ public class IntegrationScriptServiceV2Dispatch : DeploymentFixtureBase
             return _agents.V2;
         }
 
-        public IAsyncCapabilitiesService CreateCapabilitiesClient(ServiceEndPoint endpoint) => throw new NotSupportedException();
+        public IAsyncCapabilitiesService CreateCapabilitiesClient(ServiceEndPoint endpoint) => this;
+
+        public Task<CapabilitiesResponse> GetCapabilitiesAsync(CapabilitiesRequest request)
+            => Task.FromResult(new CapabilitiesResponse
+            {
+                SupportedServices = _advertiseV2 ? ["IScriptService/v1", ScriptServiceCapabilities.V2] : ["IScriptService/v1"]
+            });
 
         public IAsyncClientFileTransferService CreateFileTransferClient(ServiceEndPoint endpoint) => throw new NotSupportedException();
     }

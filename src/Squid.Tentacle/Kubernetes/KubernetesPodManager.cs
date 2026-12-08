@@ -30,6 +30,13 @@ public partial class KubernetesPodManager
 
     private string ResolveNamespace(string? targetNamespace) => targetNamespace ?? _settings.TentacleNamespace;
 
+    private const string ActivationVolume = "squid-script-activation";
+
+    internal static bool HasActivationVolume(V1Pod pod)
+        => pod.Spec?.Volumes?.Any(volume => volume.Name == ActivationVolume) == true;
+
+    internal static string GetScriptPodName(string ticketId) => $"squid-script-{ticketId[..12]}";
+
     public string CreatePod(string ticketId, string? targetNamespace = null, Dictionary<string, string>? additionalLabels = null)
         => CreatePod(ticketId, targetNamespace, additionalLabels, ledger: null);
 
@@ -43,20 +50,49 @@ public partial class KubernetesPodManager
         try
         {
             var ns = ResolveNamespace(targetNamespace);
-            var podName = $"squid-script-{ticketId[..12]}";
+            var podName = GetScriptPodName(ticketId);
 
             var existingPod = FindPodByTicket(ticketId, targetNamespace);
 
             if (existingPod != null)
             {
-                if (ledger != null && ReadPodForStop(existingPod, ns) is { } existing)
-                    ObservePod(ticketId, existing, ledger);
+                if (ledger != null)
+                {
+                    ledger.RecordLaunchIntent(ticketId);
+                    if (ReadPodForStop(existingPod, ns) is { } existing) ObservePod(ticketId, existing, ledger);
+                }
                 return existingPod;
             }
 
             var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels);
+            string? activationName = null;
+            if (ledger != null)
+            {
+                activationName = $"squid-script-activation-{Guid.NewGuid():N}";
+                RequireActivation(pod, activationName);
+                ledger.RecordPodActivationName(ticketId, activationName);
+                ledger.RecordLaunchIntent(ticketId);
+            }
             var created = _ops.CreatePod(pod, ns);
-            if (created != null && ledger != null) ObservePod(ticketId, created, ledger);
+            if (ledger != null)
+            {
+                if (created != null) ObservePod(ticketId, created, ledger);
+                if (!RequiresActivation(created, ticketId, activationName!))
+                {
+                    // The response did not establish that the kubelet must
+                    // wait. Require termination evidence for the returned Pod.
+                    ledger.RecordPodActivationIntent(ticketId);
+                    throw new IOException("The Kubernetes API did not confirm the required script Pod activation volume.");
+                }
+
+                // Publish activation intent first. Cancellation publishes its
+                // veto before reading the intent. At least one party sees the
+                // other's marker, including across restarts on the same PVC.
+                ledger.RecordPodActivationIntent(ticketId);
+                if (ledger.IsPodActivationBlocked(ticketId) || ledger.IsStartFenced(ticketId))
+                    throw new OperationCanceledException("The script Pod was fenced before activation.");
+                _ops.ActivateScriptPod(created, ns, activationName!);
+            }
 
             Log.Information("Created script pod {PodName} for ticket {TicketId} in namespace {Namespace}", podName, ticketId, ns);
 
@@ -66,6 +102,17 @@ public partial class KubernetesPodManager
         {
             semaphore.Release();
         }
+    }
+
+    private static void RequireActivation(V1Pod pod, string activationName)
+    {
+        pod.Spec.Volumes.Add(new V1Volume
+        {
+            Name = ActivationVolume,
+            ConfigMap = new V1ConfigMapVolumeSource { Name = activationName, Optional = false }
+        });
+        pod.Spec.Containers.Single(container => container.Name == "script").VolumeMounts.Add(
+            new V1VolumeMount { Name = ActivationVolume, MountPath = "/var/run/squid-script-activation", ReadOnlyProperty = true });
     }
 
     public string? FindPodByTicket(string ticketId, string? targetNamespace = null)
@@ -269,6 +316,9 @@ public partial class KubernetesPodManager
 
         try
         {
+            var activationName = ledger.ReadPodActivationName(ticketId);
+            if (activationName != null) ledger.BlockPodActivation(ticketId);
+            var activationWasNeverAttempted = activationName != null && !ledger.HasPodActivationIntent(ticketId);
             var previous = ledger.ReadPodStopObservations(ticketId);
             var pod = podName == null ? null : ReadPodForStop(podName, ns);
             // A recovered or already missing pod needs a fresh lookup, as well
@@ -276,6 +326,15 @@ public partial class KubernetesPodManager
             var pods = pod != null ? new[] { pod } : _ops.ListPods(ns, $"squid.io/ticket-id={ticketId}")?.Items;
             if (pods == null) return false;
             if (pods.Any(candidate => !IsScriptPodFor(candidate, ticketId))) return false;
+            if (activationWasNeverAttempted && expectedPodUid == null
+                && pods.All(candidate => RequiresActivation(candidate, ticketId, activationName!)))
+            {
+                // A late Pod can bind to a node. The kubelet cannot start it
+                // until it mounts the required ConfigMap, whose creation is fenced.
+                foreach (var candidate in pods) RetireBlockedScriptPod(candidate, ticketId, ledger);
+                knownTicket = true;
+                return true;
+            }
             if (expectedPodUid != null && pods.Any(candidate => candidate.Metadata.Uid != expectedPodUid))
                 return false;
 
@@ -395,6 +454,24 @@ public partial class KubernetesPodManager
 
     private static bool IsScriptPodFor(V1Pod? pod, string ticketId)
         => pod?.Metadata?.Labels?.TryGetValue("squid.io/ticket-id", out var recorded) == true && recorded == ticketId;
+
+    private static bool RequiresActivation(V1Pod? pod, string ticketId, string activationName)
+        => IsScriptPodFor(pod, ticketId)
+            && pod!.Spec?.Volumes?.Any(volume => volume.Name == ActivationVolume
+                && volume.ConfigMap?.Name == activationName && volume.ConfigMap.Optional != true) == true
+            && pod.Spec.Containers?.Any(container => container.Name == "script"
+                && container.VolumeMounts?.Any(mount => mount.Name == ActivationVolume) == true) == true;
+
+    internal bool RetireBlockedScriptPod(V1Pod pod, string ticketId, ScriptTombstoneStore ledger)
+    {
+        if (!ScriptTombstoneStore.IsValidTicketId(ticketId) || !ledger.IsPodActivationBlocked(ticketId)
+            || ledger.ReadPodActivationName(ticketId) is not { } activationName || !RequiresActivation(pod, ticketId, activationName)
+            || (ledger.HasPodActivationIntent(ticketId) && !ledger.HasKnownTicketStop(ticketId)))
+            return false;
+
+        DeleteStoppedPod(pod, ResolveNamespace(pod.Metadata.NamespaceProperty), 0);
+        return true;
+    }
 
     private static bool HasStopped(V1Pod pod)
         => pod.Status?.Phase == "Succeeded"

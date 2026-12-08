@@ -120,6 +120,12 @@ public class ScriptRecoveryService
 
     private static void RecoverScript(ScriptStateFile state, string workDir, ScriptPodService service, KubernetesPodManager podManager, ScriptIsolationMutex mutex)
     {
+        if (service.HasInterruptedLaunch(state))
+        {
+            service.RecoverInterruptedLaunch(state.TicketId, TryReacquireMutex(state, mutex));
+            return;
+        }
+
         var timeout = service.ReadPendingPodTimeout(state.TicketId);
         if (timeout != null)
         {

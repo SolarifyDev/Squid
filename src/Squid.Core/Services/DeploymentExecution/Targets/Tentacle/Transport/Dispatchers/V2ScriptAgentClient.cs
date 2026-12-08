@@ -21,8 +21,8 @@ internal sealed class V2ScriptAgentClient : IScriptAgentClient
         _inner = inner;
     }
 
-    public async Task<AgentScriptStatus> StartAsync(StartScriptCommandV2 command)
-        => ToNeutral(await _inner.StartScriptAsync(command).ConfigureAwait(false));
+    public async Task<AgentScriptStatus> StartAsync(StartScriptCommandV2 command, string epoch)
+        => ToNeutral(await (epoch == null ? _inner.StartScriptAsync(command) : _inner.StartScriptWithFenceAsync(command, epoch)).ConfigureAwait(false));
 
     public async Task<AgentScriptStatus> GetStatusAsync(ScriptTicket ticket, long lastLogSequence)
         => ToNeutral(await _inner.GetStatusAsync(new ScriptStatusRequestV2(ticket, lastLogSequence)).ConfigureAwait(false));

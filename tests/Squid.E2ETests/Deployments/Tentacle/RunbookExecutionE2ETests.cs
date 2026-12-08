@@ -486,7 +486,8 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
 
         try
         {
-            await UseListeningAgentAsync(original.ListeningPort.Value, original.Thumbprint, useV2);
+            await SwitchEndpointAsync(EndpointJson(original.ListeningPort.Value, original.Thumbprint));
+            fixture.LifetimeScope.Resolve<IMachineRuntimeCapabilitiesCache>().Invalidate(fixture.TentacleMachineId);
 
             var runbook = await CreateRunbookAsync("Runbook delayed start");
             await SeedScriptAsync(runbook.ProcessId, $"echo ran > '{marker}'");
@@ -511,6 +512,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
                 recorded.Protocol.ShouldBe(useV2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1);
                 recorded.Ticket.ShouldBe(ticket.TaskId);
                 recorded.Endpoint.Thumbprint.ShouldBe(original.Thumbprint);
+                recorded.Endpoint.StopFenceEpoch.ShouldNotBeNullOrEmpty();
             });
             await SwitchEndpointAsync(EndpointJson(replacement.ListeningPort.Value, replacement.Thumbprint));
             await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
@@ -539,9 +541,9 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task LegacyCheckpointCancelsTheLongScriptAndItsBackgroundChild(bool useV2)
+    public async Task LegacyCheckpointCancelsTheLongScriptAndItsDetachedChild(bool useV2)
     {
-        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) return;
+        if (!OperatingSystem.IsLinux()) return;
 
         var backend = new LocalScriptService();
         var service = useV2 ? (IScriptService)backend : new BackendScriptServiceAdapter(backend);
@@ -550,7 +552,7 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         var marker = Path.Combine(Path.GetTempPath(), $"squid-runbook-child-{Guid.NewGuid():N}.pid");
         var runbook = await CreateRunbookAsync("Runbook legacy checkpoint and long Bash");
         await SeedScriptAsync(runbook.ProcessId, $"#{new string('x', 140_000)}\n"
-            + $"sleep 120 >/dev/null 2>&1 & echo $! > '{marker}'; wait");
+            + $"setsid /bin/bash -c 'echo \"$$\" > \"$1\"; exec sleep 120' squid-detached '{marker}' >/dev/null 2>&1 & wait");
         await PublishAsync(runbook);
 
         try

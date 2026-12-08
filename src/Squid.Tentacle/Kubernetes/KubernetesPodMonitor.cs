@@ -123,7 +123,7 @@ public class KubernetesPodMonitor
 
     internal void FailPendingPods()
     {
-        _scriptPodService.RetryPendingPodTimeouts();
+        _scriptPodService.RetryPendingPodStops();
         var pods = _podManager.ListManagedPods();
         var activeTickets = _scriptPodService.ActiveScripts;
 
@@ -160,6 +160,8 @@ public class KubernetesPodMonitor
             var podName = pod.Metadata.Name;
             string ticketId = null;
             pod.Metadata.Labels?.TryGetValue("squid.io/ticket-id", out ticketId);
+
+            if (ticketId != null && _scriptPodService.RetireBlockedScriptPod(pod, ticketId)) continue;
 
             var phase = pod.Status?.Phase;
 

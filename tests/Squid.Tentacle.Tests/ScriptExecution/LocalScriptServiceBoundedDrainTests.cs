@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
+using Squid.Tentacle.Platform;
 using Squid.Tentacle.ScriptExecution;
 using Squid.Tentacle.ScriptExecution.Logging;
 using Squid.Tentacle.ScriptExecution.State;
@@ -30,6 +31,57 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     private readonly string _tombstoneDir = Path.Combine(Path.GetTempPath(), $"squid-drain-tombstones-{Guid.NewGuid():N}");
     private readonly List<string> _tickets = new();
     private readonly List<LocalScriptService> _services = new();
+
+    [Fact]
+    public async Task AgentPipeLoss_ReapsDetachedDescendantsBeforePublishingReceiptAndLeavesPeerRunning()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+
+        var ticket = NewTicket();
+        var peer = NewTicket();
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        ledger.RecordLaunchIntent(ticket.TaskId);
+        ledger.RecordLaunchIntent(peer.TaskId);
+        using var first = StartDetached(ticket);
+        using var second = StartDetached(peer);
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var child = await ReadChildAsync(ticket, deadline.Token);
+            using var sibling = await ReadChildAsync(peer, deadline.Token);
+            var restarted = NewService();
+            Cancel(restarted, ticket, v2: true).Confirmed.ShouldBeFalse();
+
+            first.StandardInput.Close();
+            await first.WaitForExitAsync(deadline.Token);
+            child.HasExited.ShouldBeTrue();
+            Cancel(restarted, ticket, v2: true).ShouldBe((true, true));
+            sibling.HasExited.ShouldBeFalse();
+            ledger.HasLocalProcessGroupExit(peer.TaskId).ShouldBeFalse();
+        }
+        finally
+        {
+            first.StandardInput.Close();
+            second.StandardInput.Close();
+            await second.WaitForExitAsync().WaitAsync(MustReturnWithin);
+        }
+
+        Process StartDetached(ScriptTicket scriptTicket)
+        {
+            var dir = Directory.CreateDirectory(WorkDir(scriptTicket)).FullName;
+            var info = new ProcessStartInfo("/bin/bash") { WorkingDirectory = dir, UseShellExecute = false };
+            info.ArgumentList.Add("-c");
+            info.ArgumentList.Add("(setsid /bin/bash -c 'sleep 60 & echo $! > child.tmp; mv child.tmp child.pid' &)");
+            return LinuxScriptSupervisor.Start(info, ledger.LocalExitReceiptPath(scriptTicket.TaskId), allowDrainExemption: false);
+        }
+
+        static async Task<Process> ReadChildAsync(ScriptTicket scriptTicket, CancellationToken ct)
+        {
+            var pidFile = Path.Combine(WorkDir(scriptTicket), "child.pid");
+            while (!File.Exists(pidFile)) await Task.Delay(20, ct);
+            return Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(pidFile, ct)));
+        }
+    }
 
     [Fact]
     public void V1Complete_BackgroundChildHoldsStdout_RetainsTicketUntilTheProcessGroupExits()
@@ -247,11 +299,14 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     [InlineData(true)]
     public async Task Cancel_ConfirmsTheBackgroundChildExitedEvenAfterTheMainScriptExited(bool v2)
     {
-        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsLinux()) return;
 
         var service = NewService();
         var ticket = NewTicket();
-        const string body = "sleep 60 >/dev/null 2>&1 & echo $! > child.pid; exit 0";
+        const string body = """
+            (setsid /bin/bash -c 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! > child.tmp; mv child.tmp child.pid' &)
+            exit 0
+            """;
         if (v2)
             service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
         else
@@ -285,11 +340,14 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     [InlineData(true)]
     public async Task CompleteRacingCancel_DoesNotReleaseWorkspaceBeforeTheGroupStopIsConfirmed(bool v2)
     {
-        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsLinux()) return;
 
         var service = NewService();
         var ticket = NewTicket();
-        const string body = "sleep 60 >/dev/null 2>&1 & echo $! > child.pid; exit 0";
+        const string body = """
+            (setsid /bin/bash -c 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! > child.tmp; mv child.tmp child.pid' &)
+            exit 0
+            """;
         if (v2)
             service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
         else
@@ -329,7 +387,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         (await cancel.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBe((true, true));
         Directory.Exists(WorkDir(ticket)).ShouldBeFalse();
         ledger.HasLaunchIntent(ticket.TaskId).ShouldBeFalse();
-        ledger.HasKnownTicketStop(ticket.TaskId).ShouldBeTrue();
+        ledger.HasKnownLocalTicketStop(ticket.TaskId).ShouldBeTrue();
     }
 
     [Theory]
@@ -337,7 +395,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     [InlineData(true)]
     public void FailedStopConfirmation_RetainsTicketWorkspaceAndLaunchIntent(bool v2)
     {
-        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsLinux()) return;
 
         var service = NewService();
         var ticket = NewTicket();

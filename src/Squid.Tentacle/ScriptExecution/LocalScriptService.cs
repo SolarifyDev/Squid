@@ -333,6 +333,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             var logWriter = new SequencedLogWriter(Path.Combine(workDir, "output.log"));
             Process process;
             UnixScriptProcessGroup? processGroup = null;
+            LinuxScriptSupervisor? supervisor = null;
             WindowsScriptJob? windowsJob = null;
             try
             {
@@ -343,6 +344,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 {
                     ConfigureWindowsStartInfoForTests?.Invoke(startInfo);
                     (process, windowsJob) = WindowsScriptJob.Start(startInfo);
+                }
+                else if (OperatingSystem.IsLinux())
+                {
+                    var receipt = _ticketLedger.LocalExitReceiptPath(ticketId);
+                    process = LinuxScriptSupervisor.Start(startInfo, receipt, allowDrainExemption: !IsServerTaskDispatch(command));
+                    supervisor = new LinuxScriptSupervisor(receipt);
                 }
                 else
                     (process, processGroup) = UnixScriptProcessGroup.Start(startInfo);
@@ -356,8 +363,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             var running = new RunningScript(process, workDir, isolationHandle!, stateStore, logWriter, command, ResolveParentTraceId(command))
             {
                 ProcessGroup = processGroup,
+                LinuxSupervisor = supervisor,
                 WindowsJob = windowsJob,
-                RecordGroupExit = () => _ticketLedger.RecordLocalProcessGroupExit(ticketId),
+                RecordGroupExit = windowsJob != null ? () => _ticketLedger.RecordLocalProcessGroupExit(ticketId) : null,
                 OutputDrainTimeout = OutputDrainTimeout
             };
 
@@ -984,7 +992,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             if (_ticketLedger.IsStartFenced(ticket.TaskId))
             {
-                var knownStop = _ticketLedger.HasKnownTicketStop(ticket.TaskId);
+                var knownStop = _ticketLedger.HasKnownLocalTicketStop(ticket.TaskId);
                 var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticket.TaskId);
                 if (knownStop || fenceEpoch != null) return Stopped(ticket, lastLogSequence, knownStop, fenceEpoch);
 
@@ -1001,7 +1009,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 if (!known && (store.Exists() || _ticketLedger.HasLaunchIntent(ticket.TaskId) || _tombstones.TryRead(ticket.TaskId) != null))
                     return PendingStop(ticket, lastLogSequence);
 
-                if (known) _ticketLedger.FenceStart(ticket.TaskId, knownTicket: true);
+                if (known) _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: true);
                 else _ticketLedger.ConfirmStartFence(ticket.TaskId);
                 _ticketLedger.ClearLaunchIntent(ticket.TaskId);
                 _cancellationRegistry.Cleanup(ticket);
@@ -1025,7 +1033,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             lock (_ticketLocks.For(ticket.TaskId))
             {
                 var verifiedStop = running.TracksProcessTree;
-                _ticketLedger.FenceStart(ticket.TaskId, knownTicket: verifiedStop);
+                _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: verifiedStop);
                 _ticketLedger.ClearLaunchIntent(ticket.TaskId);
                 var (logs, next) = ReadLogsAndCursor(running, lastLogSequence - 1);
                 var exitCode = naturalExitCode ?? ScriptExitCodes.Canceled;
@@ -1039,7 +1047,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 _cancellationRegistry.Cleanup(ticket);
                 return new ScriptStatusResponse(ticket, ProcessState.Complete, exitCode, logs, next)
                 {
-                    StopConfirmed = true,
+                    StopConfirmed = running.ProcessGroup == null,
                     KnownTicketStopConfirmed = verifiedStop
                 };
             }
@@ -1062,6 +1070,15 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             {
                 if (!job.StopAndVerify(TimeSpan.FromSeconds(5))) return false;
             }
+            else if (running.LinuxSupervisor != null && !running.Process.HasExited)
+            {
+                try
+                {
+                    running.Process.StandardInput.Write('x');
+                    running.Process.StandardInput.Flush();
+                }
+                catch (IOException) when (running.Process.HasExited) { }
+            }
             else if (running.ProcessGroup is { } group && !HasExecutionExited(running))
                 group.Kill();
             else if (!running.Process.HasExited)
@@ -1074,6 +1091,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 if (wait.Elapsed >= TimeSpan.FromSeconds(5)) return false;
                 Thread.Sleep(50);
             }
+            // macOS process groups do not account for children that called setsid.
+            if (running.ProcessGroup != null && IsServerTaskDispatch(running.Command!)) return false;
             if (!drainOutput) return true;
             AwaitOutputDrained(running);
             return running.TracksProcessTree || running.OutputEof.Task.IsCompletedSuccessfully;
@@ -1088,10 +1107,14 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private static ScriptStatusResponse PendingStop(ScriptTicket ticket, long next)
         => new(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), next);
 
-    private static ScriptStatusResponse Stopped(ScriptTicket ticket, long next, bool knownTicket = false, string? fenceEpoch = null)
+    private ScriptStatusResponse Stopped(ScriptTicket ticket, long next)
+        => Stopped(ticket, next, _ticketLedger.HasKnownLocalTicketStop(ticket.TaskId),
+            _ticketLedger.ReadConfirmedStartFence(ticket.TaskId));
+
+    private static ScriptStatusResponse Stopped(ScriptTicket ticket, long next, bool knownTicket, string? fenceEpoch)
         => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), next)
         {
-            StopConfirmed = true,
+            StopConfirmed = knownTicket || fenceEpoch != null,
             KnownTicketStopConfirmed = knownTicket,
             StartFenceEpoch = fenceEpoch
         };
@@ -1227,7 +1250,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
                 try
                 {
-                    if (running.TracksProcessTree)
+                    if (running.TracksProcessTree || running.ProcessGroup != null)
                     {
                         if (StopProcess(new ScriptTicket(ticketId), running, drainOutput: false))
                             RecordLocalProcessGroupExit(running);
@@ -2029,6 +2052,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         try
         {
             if (!running.Process.HasExited || running.ProcessGroup?.HasExited() == false
+                || running.LinuxSupervisor?.HasExited() == false
                 || running.WindowsJob?.HasExited() == false) return false;
             running.ExitConfirmed = true;
             return true;
@@ -2186,8 +2210,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     {
         public Process Process { get; }
         public UnixScriptProcessGroup? ProcessGroup { get; init; }
+        public LinuxScriptSupervisor? LinuxSupervisor { get; init; }
         public WindowsScriptJob? WindowsJob { get; init; }
-        public bool TracksProcessTree => ProcessGroup != null || WindowsJob != null;
+        public bool TracksProcessTree => LinuxSupervisor != null || WindowsJob != null;
         public Action? RecordGroupExit { get; init; }
         public string WorkDir { get; }
         public string LogFilePath { get; }

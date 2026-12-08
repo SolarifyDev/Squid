@@ -7,13 +7,132 @@ using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Kubernetes;
 using Squid.Tentacle.ScriptExecution;
 using Squid.Tentacle.ScriptExecution.V2;
+using Squid.Tentacle.Tests.Health;
 
 namespace Squid.Tentacle.Tests.Kubernetes.Integration;
 
+[Collection(TentacleMetricsCollection.Name)]
 public sealed class KubernetesPodStopConfirmationTests
 {
     internal const string KubeconfigVariable = "SQUID_POD_STOP_E2E_KUBECONFIG";
     private const string Namespace = "default";
+
+    [LiveKubernetesFact]
+    public async Task CreateArrivingAfterStopConfirmation_CannotStartAndIsRetired()
+    {
+        using var client = new k8s.Kubernetes(KubernetesClientConfiguration.BuildConfigFromConfigFile(
+            Environment.GetEnvironmentVariable(KubeconfigVariable)));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        var workspace = Directory.CreateTempSubdirectory("squid-late-create-");
+        var ns = "squid-stop-" + ticket.TaskId[..12];
+        await client.CoreV1.CreateNamespaceAsync(new V1Namespace { Metadata = new V1ObjectMeta { Name = ns } },
+            cancellationToken: deadline.Token);
+
+        var settings = new KubernetesSettings { TentacleNamespace = ns, ReleaseName = ns, ScriptPodServiceAccount = "default" };
+        var tentacle = new TentacleSettings { WorkspacePath = workspace.FullName };
+        var real = new KubernetesPodOperations(client);
+        var transport = new Mock<IKubernetesPodOperations>();
+        V1Pod? delayed = null;
+        transport.Setup(ops => ops.ListPods(ns, It.IsAny<string>()))
+            .Returns((string _, string selector) => real.ListPods(ns, selector));
+        transport.Setup(ops => ops.CreatePod(It.IsAny<V1Pod>(), ns))
+            .Returns((V1Pod pod, string _) =>
+            {
+                delayed = pod;
+                throw new TimeoutException("The create response was lost");
+            });
+        var service = new ScriptPodService(tentacle, settings, new KubernetesPodManager(transport.Object, settings));
+        var manager = new KubernetesPodManager(real, settings);
+        var restarted = new ScriptPodService(tentacle, settings, manager);
+        var previousLimit = DiskSpaceChecker.MaxRequiredFreeBytes;
+        try
+        {
+            DiskSpaceChecker.Configure(1024 * 1024);
+            var start = new StartScriptCommand(ticket, "echo should-not-run", ScriptIsolationLevel.FullIsolation,
+                TimeSpan.FromSeconds(10), ticket.TaskId, [], "1", TimeSpan.Zero);
+            service.StartScript(start).State.ShouldBe(ProcessState.Pending);
+            new ScriptRecoveryService().RecoverScripts(workspace.FullName, restarted, manager, restarted.IsolationMutex).ShouldBe(1);
+            restarted.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeTrue();
+            restarted.CancelScript(new CancelScriptCommandV2(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+            restarted.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeFalse();
+
+            delayed.ShouldNotBeNull();
+            // Keep the activation mount as the only dependency, so the test
+            // exercises the kubelet's volume setup even without a test PVC.
+            delayed.Spec.Volumes = delayed.Spec.Volumes.Where(volume => volume.ConfigMap != null).ToList();
+            var activation = delayed.Spec.Volumes.ShouldHaveSingleItem();
+            delayed.Spec.InitContainers = [];
+            var script = delayed.Spec.Containers.Single(container => container.Name == "script");
+            delayed.Spec.Containers = [new V1Container
+            {
+                Name = "script", Image = "nginx:stable-alpine",
+                VolumeMounts = script.VolumeMounts.Where(mount => mount.Name == activation.Name).ToList()
+            }];
+            var pod = real.CreatePod(delayed, ns);
+            while (!real.ListEvents(ns, $"involvedObject.uid={pod.Metadata.Uid}").Items
+                .Any(evt => evt.Reason == "FailedMount" && evt.Message.Contains(activation.ConfigMap.Name)))
+                await Task.Delay(100, deadline.Token);
+            pod = real.ReadPodStatus(pod.Metadata.Name, ns);
+            pod.Status.Phase.ShouldBe("Pending");
+            pod.Status.ContainerStatuses?.Any(status => status.State?.Running != null || status.State?.Terminated != null)
+                .ShouldNotBe(true);
+            restarted.RetireBlockedScriptPod(pod, ticket.TaskId).ShouldBeTrue();
+            while (real.ListPods(ns, $"squid.io/ticket-id={ticket.TaskId}").Items.Count != 0)
+                await Task.Delay(100, deadline.Token);
+            transport.Verify(ops => ops.ActivateScriptPod(It.IsAny<V1Pod>(), ns, It.IsAny<string>()), Times.Never);
+        }
+        finally
+        {
+            DiskSpaceChecker.Configure(previousLimit);
+            foreach (var pod in real.ListPods(ns, $"squid.io/ticket-id={ticket.TaskId}").Items)
+                real.RemovePodFinalizer(pod.Metadata.Name, ns, pod.Metadata.Uid, KubernetesPodManager.ScriptStopEvidenceFinalizer);
+            await client.CoreV1.DeleteNamespaceAsync(ns);
+            workspace.Delete(recursive: true);
+        }
+    }
+
+    [LiveKubernetesFact]
+    public async Task AcknowledgedPod_ActivationVolumeAllowsTheContainerToRun()
+    {
+        using var client = new k8s.Kubernetes(KubernetesClientConfiguration.BuildConfigFromConfigFile(
+            Environment.GetEnvironmentVariable(KubeconfigVariable)));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var name = "squid-activation-" + Guid.NewGuid().ToString("N")[..12];
+        var operations = new KubernetesPodOperations(client);
+        var pod = operations.CreatePod(new V1Pod
+        {
+            Metadata = new V1ObjectMeta { Name = name },
+            Spec = new V1PodSpec
+            {
+                RestartPolicy = "Never",
+                Containers = [new V1Container
+                {
+                    Name = "script", Image = "nginx:stable-alpine", Command = ["/bin/sh", "-c", "exit 0"],
+                    VolumeMounts = [new V1VolumeMount { Name = "activation", MountPath = "/activation" }]
+                }],
+                Volumes = [new V1Volume
+                {
+                    Name = "activation", ConfigMap = new V1ConfigMapVolumeSource { Name = name, Optional = false }
+                }]
+            }
+        }, Namespace);
+        try
+        {
+            operations.ActivateScriptPod(pod, Namespace, name);
+            while (true)
+            {
+                var phase = operations.ReadPodStatus(name, Namespace).Status?.Phase;
+                if (phase == "Succeeded") break;
+                phase.ShouldNotBe("Failed");
+                await Task.Delay(100, deadline.Token);
+            }
+        }
+        finally
+        {
+            operations.DeletePod(name, Namespace, 0, pod.Metadata.Uid);
+        }
+    }
 
     [LiveKubernetesFact]
     public async Task PendingTimeout_UnscheduledPodWithoutContainerStatus_ReleasesItsFinalizer()

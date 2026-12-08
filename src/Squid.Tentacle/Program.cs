@@ -2,7 +2,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Squid.Tentacle.Core;
+using Squid.Tentacle.Platform;
 using Serilog;
+
+if (args.Length > 0 && args[0] == LinuxScriptSupervisor.Command)
+    return LinuxScriptSupervisor.Run(args);
 
 // Direct ALL Serilog output to stderr (Unix convention: diagnostic
 // log lines on stderr, command output on stdout). This keeps stdout

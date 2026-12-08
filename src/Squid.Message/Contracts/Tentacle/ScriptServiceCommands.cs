@@ -103,6 +103,8 @@ public class StartScriptCommand
 
     public ScriptType ScriptSyntax { get; init; } = ScriptType.Bash;
     public string? TargetNamespace { get; init; }
+
+    public bool LegacyDispatchOnly { get; init; }
     public Dictionary<string, string>? Labels { get; init; }
 }
 

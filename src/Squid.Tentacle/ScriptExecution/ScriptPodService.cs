@@ -249,7 +249,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         }
         catch (Exception ex)
         {
-            if (_ticketLedger.HasLaunchIntent(ticketId) && (IsUncertainPodCreate(ex) || _scripts.ContainsKey(ticketId)))
+            if (_ticketLedger.HasLaunchIntent(ticketId) && (IsUncertainPodCreate(ex)
+                || _ticketLedger.HasPodActivationIntent(ticketId) || _scripts.ContainsKey(ticketId)))
             {
                 // The API may have accepted Create. Keep the workspace and
                 // isolation lock until cancellation can determine what happened.
@@ -290,7 +291,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     }
 
     private static bool IsUncertainPodCreate(Exception ex)
-        => ex is HttpRequestException or TimeoutException or OperationCanceledException
+        => ex is HttpRequestException or TimeoutException or OperationCanceledException or IOException
             || (ex is k8s.Autorest.HttpOperationException http &&
                 (http.Response == null || (int)http.Response.StatusCode >= 500 ||
                     http.Response.StatusCode is System.Net.HttpStatusCode.Conflict
@@ -317,7 +318,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             // Script pod always created in agent namespace — PVC, ServiceAccount, and
             // ImagePullSecrets are namespace-scoped and only exist in the agent namespace.
             // TargetNamespace is for kubectl context wrapping (handled by the intent renderer).
-            _ticketLedger.RecordLaunchIntent(ticketId);
+            WriteStateFile(workDir, ticketId, KubernetesPodManager.GetScriptPodName(ticketId), eosMarkerToken, command, launchPending: true);
             var podName = _podManager.CreatePod(ticketId, targetNamespace: null, command.Labels, _ticketLedger);
             RemovePendingSecret(ticketId);
 
@@ -338,7 +339,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
             return !cancelled;
         }
-        catch (Exception ex) when (!IsUncertainPodCreate(ex) && !_scripts.ContainsKey(ticketId))
+        catch (Exception ex) when (!IsUncertainPodCreate(ex) && !_ticketLedger.HasPodActivationIntent(ticketId)
+            && !_scripts.ContainsKey(ticketId))
         {
             RemovePendingSecret(ticketId);
             DeletePersistedStateIfAny(workDir);
@@ -394,7 +396,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         return false;
     }
 
-    private static void WriteStateFile(string workDir, string ticketId, string podName, string eosMarkerToken, StartScriptCommand command)
+    private static void WriteStateFile(string workDir, string ticketId, string podName, string eosMarkerToken,
+        StartScriptCommand command, bool launchPending = false)
     {
         try
         {
@@ -405,10 +408,11 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 EosMarkerToken = eosMarkerToken,
                 Isolation = command.Isolation.ToString(),
                 IsolationMutexName = command.IsolationMutexName,
+                LaunchPending = launchPending,
                 CreatedAt = DateTimeOffset.UtcNow
             });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!launchPending)
         {
             Log.Warning(ex, "Failed to write state file for ticket {TicketId}", ticketId);
         }
@@ -565,14 +569,26 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         CancelPodScript(new ScriptTicket(ctx.TicketId), 0);
     }
 
-    internal void RetryPendingPodTimeouts()
+    internal void RetryPendingPodStops()
     {
-        foreach (var (ticketId, ctx) in _scripts)
-            if (ctx.PendingTimeout != null)
+        foreach (var ticketId in _podStopsRequested.Keys)
+            if (!_startsInFlight.ContainsKey(ticketId))
                 CancelPodScript(new ScriptTicket(ticketId), 0);
     }
 
     internal PendingPodTimeout? ReadPendingPodTimeout(string ticketId) => _ticketLedger.ReadPendingPodTimeout(ticketId);
+
+    internal bool RetireBlockedScriptPod(V1Pod pod, string ticketId)
+        => _podManager.RetireBlockedScriptPod(pod, ticketId, _ticketLedger);
+
+    internal void RecoverInterruptedLaunch(string ticketId, IDisposable? mutexHandle)
+    {
+        if (mutexHandle != null) _mutexLocks[ticketId] = mutexHandle;
+        _podStopsRequested[ticketId] = 0;
+    }
+
+    internal bool HasInterruptedLaunch(ScriptStateFile state)
+        => state.LaunchPending && _ticketLedger.HasLaunchIntent(state.TicketId);
 
     private static ScriptStatusResponse BuildTerminalResponse(string ticketId, int exitCode, List<ProcessOutput> logs)
         => new(new ScriptTicket(ticketId), ProcessState.Complete, exitCode, logs, 0);
@@ -816,6 +832,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             // An untracked pod may belong to an earlier agent instance. Consult
             // the API directly, even if today's workspace and status cache are empty.
             var mayHaveLaunched = legacyFence || _ticketLedger.HasLaunchIntent(ticketId)
+                || _ticketLedger.HasPodActivationIntent(ticketId)
                 || Tombstones.TryRead(ticketId) != null || _terminalResults.ContainsKey(ticketId)
                 || _stateStoreFactory.Create(Path.Combine(_tentacleSettings.WorkspacePath, ticketId)).Exists();
             var timeout = pod?.PendingTimeout;
@@ -880,10 +897,14 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private static ScriptStatusResponse PendingPodStop(ScriptTicket ticket, long lastLogSequence)
         => new(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), lastLogSequence);
 
-    private static ScriptStatusResponse ConfirmedPodStop(ScriptTicket ticket, long lastLogSequence, bool knownTicket = false, string? fenceEpoch = null)
+    private ScriptStatusResponse ConfirmedPodStop(ScriptTicket ticket, long lastLogSequence)
+        => ConfirmedPodStop(ticket, lastLogSequence, _ticketLedger.HasKnownTicketStop(ticket.TaskId),
+            _ticketLedger.ReadConfirmedStartFence(ticket.TaskId));
+
+    private static ScriptStatusResponse ConfirmedPodStop(ScriptTicket ticket, long lastLogSequence, bool knownTicket, string? fenceEpoch)
         => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), lastLogSequence)
         {
-            StopConfirmed = true,
+            StopConfirmed = knownTicket || fenceEpoch != null,
             KnownTicketStopConfirmed = knownTicket,
             StartFenceEpoch = fenceEpoch
         };

@@ -128,6 +128,7 @@ public class CapabilitiesService : ICapabilitiesService
         {
             "IScriptService/v1",
             "ICapabilitiesService/v1",
+            ScriptServiceCapabilities.FencedStart,
             ScriptServiceCapabilities.StopFenceEpochPrefix + ScriptExecution.V2.ScriptTombstoneStore.StopFenceEpoch
         };
 

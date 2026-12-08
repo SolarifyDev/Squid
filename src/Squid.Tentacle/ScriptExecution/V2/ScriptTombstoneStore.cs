@@ -66,6 +66,16 @@ public sealed class ScriptTombstoneStore
 
     public bool HasKnownTicketStop(string ticketId) => HasMarker(ticketId, ".stopped-known");
 
+    internal bool HasKnownLocalTicketStop(string ticketId)
+        => HasMarker(ticketId, ".local-tree-stopped")
+            || (OperatingSystem.IsWindows() && HasKnownTicketStop(ticketId));
+
+    internal void FenceLocalStart(string ticketId, bool knownStop)
+    {
+        FenceStart(ticketId);
+        if (knownStop) WriteMarker(ticketId, ".local-tree-stopped");
+    }
+
     // Process-scoped: a fresh Agent after an upgrade/replacement cannot attest
     // that its predecessor never launched a ticket.
     internal static string StopFenceEpoch { get; } = Guid.NewGuid().ToString("N");
@@ -89,6 +99,29 @@ public sealed class ScriptTombstoneStore
 
     public void RecordLaunchIntent(string ticketId) => WriteMarker(ticketId, ".active");
 
+    internal void RecordPodActivationName(string ticketId, string name)
+    {
+        if (!IsValidTicketId(ticketId)) throw new ArgumentException("Invalid script ticket.", nameof(ticketId));
+        var path = Path.Combine(_directory, ticketId + ".pod-activation-name");
+        Directory.CreateDirectory(_directory);
+        using var receipt = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        receipt.Write(System.Text.Encoding.ASCII.GetBytes(name));
+        receipt.Flush(flushToDisk: true);
+    }
+
+    internal string? ReadPodActivationName(string ticketId)
+    {
+        if (!HasMarker(ticketId, ".pod-activation-name")) return null;
+        var name = File.ReadAllText(Path.Combine(_directory, ticketId + ".pod-activation-name"));
+        return IsValidTicketId(name) ? name : null;
+    }
+
+    internal bool HasPodActivationIntent(string ticketId) => HasMarker(ticketId, ".pod-activate");
+    internal bool IsPodActivationBlocked(string ticketId) => HasMarker(ticketId, ".pod-blocked");
+
+    internal void RecordPodActivationIntent(string ticketId) => WriteMarker(ticketId, ".pod-activate");
+    internal void BlockPodActivation(string ticketId) => WriteMarker(ticketId, ".pod-blocked");
+
     internal PendingPodTimeout? ReadPendingPodTimeout(string ticketId)
         => HasMarker(ticketId, ".pod-timeout")
             ? JsonSerializer.Deserialize<PendingPodTimeout>(File.ReadAllText(Path.Combine(_directory, ticketId + ".pod-timeout")), JsonOptions)
@@ -101,14 +134,25 @@ public sealed class ScriptTombstoneStore
     internal void ClearPendingPodTimeout(string ticketId)
         => File.Delete(Path.Combine(_directory, ticketId + ".pod-timeout"));
 
-    internal void RecordLocalProcessGroupExit(string ticketId) => WriteMarker(ticketId, ".local-exited");
+    private const string LocalExitReceiptSuffix = ".local-tree-exited";
 
-    internal bool HasLocalProcessGroupExit(string ticketId) => HasMarker(ticketId, ".local-exited");
+    internal string LocalExitReceiptPath(string ticketId) => IsValidTicketId(ticketId)
+        ? Path.Combine(_directory, ticketId + LocalExitReceiptSuffix)
+        : throw new ArgumentException("Invalid script ticket.", nameof(ticketId));
+
+    internal void RecordLocalProcessGroupExit(string ticketId) => WriteMarker(ticketId, LocalExitReceiptSuffix);
+
+    internal bool HasLocalProcessGroupExit(string ticketId)
+        => HasMarker(ticketId, LocalExitReceiptSuffix)
+            || (OperatingSystem.IsWindows() && HasMarker(ticketId, ".local-exited"));
 
     internal void ClearLocalProcessGroupExit(string ticketId)
     {
         if (IsValidTicketId(ticketId) && Directory.Exists(_directory))
-            File.Delete(Path.Combine(_directory, ticketId + ".local-exited"));
+        {
+            File.Delete(LocalExitReceiptPath(ticketId));
+            if (OperatingSystem.IsWindows()) File.Delete(Path.Combine(_directory, ticketId + ".local-exited"));
+        }
     }
 
     public void ClearLaunchIntent(string ticketId, bool preserveLocalExitProof = false)
