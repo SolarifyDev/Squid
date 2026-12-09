@@ -70,7 +70,7 @@ public class VariableDataProvider : IVariableDataProvider
     {
         if (variables.Count == 0) return;
 
-        var encryptedVariables = await _encryptionService.EncryptSensitiveVariablesAsync(variables, variableSetId).ConfigureAwait(false);
+        var encryptedVariables = await _encryptionService.EncryptSensitiveVariablesAsync(variables, variableSetId, cancellationToken).ConfigureAwait(false);
 
         foreach (var variable in encryptedVariables)
         {

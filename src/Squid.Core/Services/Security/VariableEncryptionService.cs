@@ -29,6 +29,10 @@ public class VariableEncryptionService : IVariableEncryptionService
     public const string EnforcementEnvVar = "SQUID_MASTER_KEY_ENFORCEMENT";
 
     private const int RequiredKeyLengthBytes = 32;
+    private const int MaxBatchEncryptionParallelism = 4;
+    private static readonly int BatchEncryptionParallelism = Math.Min(MaxBatchEncryptionParallelism, System.Environment.ProcessorCount);
+    // Scoped service instances share the CPU budget across overlapping saves.
+    private static readonly SemaphoreSlim BatchEncryptionSlots = new(BatchEncryptionParallelism, BatchEncryptionParallelism);
 
     private readonly byte[] _masterKey;
     private readonly SecuritySetting _securitySetting;
@@ -337,14 +341,20 @@ public class VariableEncryptionService : IVariableEncryptionService
     }
 
     public async Task<List<Variable>> EncryptSensitiveVariablesAsync(
-        List<Variable> variables, 
-        int variableSetId)
+        List<Variable> variables,
+        int variableSetId,
+        CancellationToken cancellationToken = default)
     {
-        var result = new List<Variable>();
-        
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var result = new List<Variable>(variables.Count);
+        var sensitive = new List<Variable>();
+
         foreach (var variable in variables)
         {
-            var encryptedVariable = new Variable
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var copy = new Variable
             {
                 Id = variable.Id,
                 VariableSetId = variable.VariableSetId,
@@ -358,14 +368,34 @@ public class VariableEncryptionService : IVariableEncryptionService
                 PromptLabel = variable.PromptLabel,
                 PromptDescription = variable.PromptDescription,
                 PromptRequired = variable.PromptRequired,
-                Value = variable.IsSensitive 
-                    ? EncryptAsync(variable.Value, variableSetId)
-                    : variable.Value
+                Value = variable.Value
             };
-            
-            result.Add(encryptedVariable);
+
+            result.Add(copy);
+            if (copy.IsSensitive && !string.IsNullOrEmpty(copy.Value)) sensitive.Add(copy);
         }
-        
+
+        if (sensitive.Count > 0)
+        {
+            var options = new ParallelOptions { MaxDegreeOfParallelism = BatchEncryptionParallelism, CancellationToken = cancellationToken };
+
+            await Parallel.ForEachAsync(sensitive, options, async (variable, token) =>
+            {
+                await BatchEncryptionSlots.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    // PBKDF2 is synchronous. Let an in-flight derivation finish before releasing its slot.
+                    token.ThrowIfCancellationRequested();
+                    variable.Value = EncryptAsync(variable.Value, variableSetId);
+                }
+                finally
+                {
+                    BatchEncryptionSlots.Release();
+                }
+            }).ConfigureAwait(false);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         return result;
     }
 

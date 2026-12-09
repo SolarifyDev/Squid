@@ -1,7 +1,11 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Extensions.Configuration;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using Shouldly;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Security;
 using Squid.Core.Settings.Security;
 using Xunit;
@@ -160,7 +164,82 @@ public sealed class VariableEncryptionServiceB10Tests
             customMessage: $"Envelope must be exactly salt(16) + nonce(12) + tag(16) + ciphertext({System.Text.Encoding.UTF8.GetByteCount(plaintext)}) = {expectedLength}.");
     }
 
+    [Fact]
+    public async Task EncryptBatch_MixedValues_PreservesOrderAndUsesIndependentSaltsAndNonces()
+    {
+        var service = MakeService();
+        var variables = new List<Variable>
+        {
+            new() { Id = 10, IsSensitive = true, Value = "first secret" },
+            new() { Id = 20, Value = "public" },
+            new() { Id = 30, IsSensitive = true, Value = "" },
+            new() { Id = 40, IsSensitive = true, Value = "second secret" },
+            new() { Id = 50, IsSensitive = true }
+        };
+        var originalValues = variables.Select(variable => variable.Value).ToArray();
+
+        var encrypted = await service.EncryptSensitiveVariablesAsync(variables, 7);
+
+        encrypted.Select(variable => variable.Id).ShouldBe(variables.Select(variable => variable.Id));
+        variables.Select(variable => variable.Value).ShouldBe(originalValues);
+        encrypted[1].Value.ShouldBe("public");
+        encrypted[2].Value.ShouldBe("");
+        encrypted[4].Value.ShouldBeNull();
+
+        var first = ReadV2Envelope(encrypted[0].Value);
+        var second = ReadV2Envelope(encrypted[3].Value);
+        first[..16].SequenceEqual(second[..16]).ShouldBeFalse();
+        first[16..28].SequenceEqual(second[16..28]).ShouldBeFalse();
+
+        var decrypted = await service.DecryptSensitiveVariablesAsync(encrypted, 7);
+        decrypted.Select(variable => variable.Value).ShouldBe(originalValues);
+    }
+
+    [Fact]
+    public async Task EncryptBatch_CancelledDuringEncryption_CanRetry()
+    {
+        var service = MakeService();
+        using var cancellation = new CancellationTokenSource();
+        var variables = Enumerable.Range(1, 5)
+            .Select(id => new Variable { Id = id, IsSensitive = true, Value = "secret" }).ToList();
+
+        var previousLogger = Log.Logger;
+        using var logger = new LoggerConfiguration().MinimumLevel.Debug()
+            .WriteTo.Sink(new CancelOnEncryption(cancellation)).CreateLogger();
+        Log.Logger = logger;
+        try
+        {
+            var exception = await Should.ThrowAsync<OperationCanceledException>(
+                () => service.EncryptSensitiveVariablesAsync(variables, 7, cancellation.Token));
+            exception.CancellationToken.ShouldBe(cancellation.Token);
+        }
+        finally
+        {
+            Log.Logger = previousLogger;
+        }
+
+        using var retryTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var encrypted = await service.EncryptSensitiveVariablesAsync(variables, 7, retryTimeout.Token);
+        encrypted.Count.ShouldBe(variables.Count);
+        variables.ShouldAllBe(variable => variable.Value == "secret");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static byte[] ReadV2Envelope(string ciphertext)
+    {
+        ciphertext.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        return Convert.FromBase64String(ciphertext[VariableEncryptionService.EncryptionPrefixV2.Length..]);
+    }
+
+    private sealed class CancelOnEncryption(CancellationTokenSource cancellation) : ILogEventSink
+    {
+        public void Emit(LogEvent logEvent)
+        {
+            if (logEvent.MessageTemplate.Text.StartsWith("Successfully encrypted variable", StringComparison.Ordinal))
+                cancellation.Cancel();
+        }
+    }
 
     private static VariableEncryptionService MakeService()
     {
