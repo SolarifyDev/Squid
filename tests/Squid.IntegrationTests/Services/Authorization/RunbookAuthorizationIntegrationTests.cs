@@ -25,7 +25,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// persisted-context authorization, and audit; chapter 5 owns API routing.
 /// </summary>
 [Collection("RunbookAuthorization")]
-public class RunbookAuthorizationIntegrationTests : TestBase
+public class RunbookAuthorizationIntegrationTests : IntegrationTestBase<RunbookAuthorizationIntegrationTests>
 {
     private const int ViewerUserId = 4101;
     private const int EditorUserId = 4102;

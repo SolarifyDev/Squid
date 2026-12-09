@@ -34,7 +34,7 @@ using SquidProject = Squid.Core.Persistence.Entities.Deployments.Project;
 namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
 
 [Collection("RunbookApi")]
-public class RunbookApiIntegrationTests : TestBase
+public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrationTests>
 {
     private const int ViewerUserId = 5101;
     private const int EditorUserId = 5102;

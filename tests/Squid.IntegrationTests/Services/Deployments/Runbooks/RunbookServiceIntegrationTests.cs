@@ -19,7 +19,7 @@ using SquidVariable = Squid.Core.Persistence.Entities.Deployments.Variable;
 
 namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
 
-public class RunbookServiceIntegrationTests : TestBase
+public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookServiceIntegrationTests>
 {
     public RunbookServiceIntegrationTests()
         : base("_runbook_domain_service_v2_", "squid_it_runbook_domain_service_v2_20261105")

@@ -13,7 +13,7 @@ using SquidProject = Squid.Core.Persistence.Entities.Deployments.Project;
 
 namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
 
-public sealed class RunbookRetentionIntegrationTests : TestBase
+public sealed class RunbookRetentionIntegrationTests : IntegrationTestBase<RunbookRetentionIntegrationTests>
 {
     private static readonly string TestTopic = Guid.NewGuid().ToString("N");
 
