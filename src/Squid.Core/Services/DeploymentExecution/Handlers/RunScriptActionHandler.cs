@@ -2,6 +2,7 @@ using Squid.Core.Extensions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Intents;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Validation;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Execution;
@@ -9,8 +10,13 @@ using Squid.Message.Models.Deployments.Process;
 
 namespace Squid.Core.Services.DeploymentExecution.Handlers;
 
-public class RunScriptActionHandler : IActionHandler
+public class RunScriptActionHandler(
+    IGitScriptSourceReader gitScriptSourceReader = null,
+    IPackageScriptSourceReader packageScriptSourceReader = null) : IActionHandler
 {
+    private readonly IGitScriptSourceReader _gitScriptSourceReader = gitScriptSourceReader ?? new GitScriptSourceReader();
+    private readonly IPackageScriptSourceReader _packageScriptSourceReader = packageScriptSourceReader ?? new PackageScriptSourceReader();
+
     public string ActionType => SpecialVariables.ActionTypes.Script;
 
     /// <summary>
@@ -35,13 +41,14 @@ public class RunScriptActionHandler : IActionHandler
                 CapabilityKeys.Os.MacOS);
 
     /// <summary>
-    /// Produces a <see cref="RunScriptIntent"/> with <c>InjectRuntimeBundle = true</c> so the
-    /// runtime helpers (<c>set_squidvariable</c>, <c>new_squidartifact</c>, <c>fail_step</c>) are
-    /// injected by the SSH and Kubernetes renderers. Tentacle and server-local scripts run the
-    /// user's script as written (it comes first, so a shebang or a <c>param()</c> block keeps working).
+    /// Produces a <see cref="RunScriptIntent"/> whose body is the action's inline script, or the text read from its Git
+    /// repository / acquired package. <c>InjectRuntimeBundle = true</c> so the runtime helpers
+    /// (<c>set_squidvariable</c>, <c>new_squidartifact</c>, <c>fail_step</c>) are injected by the SSH and Kubernetes
+    /// renderers. Tentacle and server-local scripts run the user's script as written (it comes first, so a shebang or a
+    /// <c>param()</c> block keeps working).
     ///
     /// <para><b>P0-1 fix</b> — validates that <see cref="SpecialVariables.Action.ScriptBody"/>
-    /// is non-blank. The pre-fix behaviour silently emitted an empty intent and let the shell
+    /// is non-blank when the source is inline. The pre-fix behaviour silently emitted an empty intent and let the shell
     /// execute a no-op script (<c>set -e</c> immediate exit), reporting success. That hid
     /// misconfigured steps where an operator forgot to fill in the script — the deploy was
     /// "✅ green" while doing nothing, and downstream steps that read output variables saw
@@ -51,21 +58,20 @@ public class RunScriptActionHandler : IActionHandler
     /// an empty body and is NOT routed through this method — it only goes through capability
     /// validation, never execution.</para>
     /// </summary>
-    Task<ExecutionIntent> IActionHandler.DescribeIntentAsync(ActionExecutionContext ctx, CancellationToken ct)
+    async Task<ExecutionIntent> IActionHandler.DescribeIntentAsync(ActionExecutionContext ctx, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
-        var scriptBody = ctx.Action?.GetProperty(SpecialVariables.Action.ScriptBody);
+        var actionName = ctx.Action?.Name ?? "(unknown)";
+        var stepName = ctx.Step?.Name ?? "(unknown)";
+        var source = ResolveSource(ctx.Action, actionName, stepName);
 
-        if (string.IsNullOrWhiteSpace(scriptBody))
-            throw new DeploymentValidationException(
-                $"RunScript action '{ctx.Action?.Name ?? "(unknown)"}' in step '{ctx.Step?.Name ?? "(unknown)"}' " +
-                $"has an empty or whitespace-only ScriptBody. " +
-                $"This usually means the step's script field was left blank during configuration. " +
-                $"Set the '{SpecialVariables.Action.ScriptBody}' property to a non-empty script, " +
-                $"or remove this action / disable this step if it is no longer needed.");
-
-        var syntax = ScriptSyntaxHelper.ResolveSyntax(ctx.Action);
+        var scriptBody = source switch
+        {
+            SpecialVariables.ScriptSources.GitRepository => await ReadGitScriptAsync(ctx, actionName, stepName, ct).ConfigureAwait(false),
+            SpecialVariables.ScriptSources.Package => ReadPackageScript(ctx, actionName, stepName),
+            _ => ReadInlineScript(ctx, actionName, stepName)
+        };
 
         var intent = new RunScriptIntent
         {
@@ -73,10 +79,115 @@ public class RunScriptActionHandler : IActionHandler
             StepName = ctx.Step?.Name ?? string.Empty,
             ActionName = ctx.Action?.Name ?? string.Empty,
             ScriptBody = scriptBody,
-            Syntax = syntax,
+            Syntax = ResolveSyntax(ctx.Action, source),
             InjectRuntimeBundle = true
         };
 
-        return Task.FromResult<ExecutionIntent>(intent);
+        return intent;
+    }
+
+    private static string ResolveSource(DeploymentActionDto action, string actionName, string stepName)
+    {
+        var value = action.GetProperty(SpecialVariables.Action.ScriptSource);
+
+        if (string.IsNullOrWhiteSpace(value)) return SpecialVariables.ScriptSources.Inline;
+
+        if (string.Equals(value, SpecialVariables.ScriptSources.GitRepository, StringComparison.OrdinalIgnoreCase))
+            return SpecialVariables.ScriptSources.GitRepository;
+
+        if (string.Equals(value, SpecialVariables.ScriptSources.Package, StringComparison.OrdinalIgnoreCase))
+            return SpecialVariables.ScriptSources.Package;
+
+        if (string.Equals(value, SpecialVariables.ScriptSources.Inline, StringComparison.OrdinalIgnoreCase))
+            return SpecialVariables.ScriptSources.Inline;
+
+        throw new DeploymentValidationException(
+            $"RunScript action '{actionName}' in step '{stepName}' has an unknown ScriptSource '{value}'. " +
+            $"Use one of {SpecialVariables.ScriptSources.Inline}, {SpecialVariables.ScriptSources.GitRepository} or {SpecialVariables.ScriptSources.Package}.");
+    }
+
+    private static string ReadInlineScript(ActionExecutionContext ctx, string actionName, string stepName)
+    {
+        var scriptBody = ctx.Action?.GetProperty(SpecialVariables.Action.ScriptBody);
+
+        if (string.IsNullOrWhiteSpace(scriptBody))
+            throw new DeploymentValidationException(
+                $"RunScript action '{actionName}' in step '{stepName}' has an empty or whitespace-only ScriptBody. " +
+                $"This usually means the step's script field was left blank during configuration. " +
+                $"Set the '{SpecialVariables.Action.ScriptBody}' property to a non-empty script, " +
+                $"or remove this action / disable this step if it is no longer needed.");
+
+        return scriptBody;
+    }
+
+    private async Task<string> ReadGitScriptAsync(ActionExecutionContext ctx, string actionName, string stepName, CancellationToken ct)
+    {
+        var repositoryUrl = ctx.Action?.GetProperty(SpecialVariables.Action.GitRepositoryUrl);
+        var reference = ctx.Action?.GetProperty(SpecialVariables.Action.GitReference);
+        var scriptPath = ctx.Action?.GetProperty(SpecialVariables.Action.ScriptPath);
+
+        if (string.IsNullOrWhiteSpace(repositoryUrl))
+            throw new DeploymentValidationException(
+                $"RunScript action '{actionName}' in step '{stepName}' reads its script from Git but has no " +
+                $"'{SpecialVariables.Action.GitRepositoryUrl}'.");
+
+        if (string.IsNullOrWhiteSpace(scriptPath))
+            throw new DeploymentValidationException(
+                $"RunScript action '{actionName}' in step '{stepName}' reads its script from Git but has no " +
+                $"'{SpecialVariables.Action.ScriptPath}'.");
+
+        try
+        {
+            return await _gitScriptSourceReader.ReadAsync(repositoryUrl, string.IsNullOrWhiteSpace(reference) ? "main" : reference, scriptPath, ct).ConfigureAwait(false);
+        }
+        catch (DeploymentValidationException ex)
+        {
+            throw new DeploymentValidationException($"RunScript action '{actionName}' in step '{stepName}': {ex.Message}");
+        }
+    }
+
+    private string ReadPackageScript(ActionExecutionContext ctx, string actionName, string stepName)
+    {
+        var packageId = ctx.Action?.GetProperty(SpecialVariables.Action.PackageId);
+        var scriptFileName = ctx.Action?.GetProperty(SpecialVariables.Action.ScriptFileName);
+
+        if (string.IsNullOrWhiteSpace(packageId))
+            throw new DeploymentValidationException(
+                $"RunScript action '{actionName}' in step '{stepName}' reads its script from a package but has no " +
+                $"'{SpecialVariables.Action.PackageId}'.");
+
+        if (string.IsNullOrWhiteSpace(scriptFileName))
+            throw new DeploymentValidationException(
+                $"RunScript action '{actionName}' in step '{stepName}' reads its script from a package but has no " +
+                $"'{SpecialVariables.Action.ScriptFileName}'.");
+
+        if (!ctx.AcquiredPackagePaths.TryGetValue(packageId, out var packageFilePath) || string.IsNullOrWhiteSpace(packageFilePath))
+            throw new DeploymentValidationException(
+                $"RunScript action '{actionName}' in step '{stepName}' needs package '{packageId}', but it was not acquired for this release. " +
+                $"Select a version of '{packageId}' on the process's package list.");
+
+        try
+        {
+            return _packageScriptSourceReader.Read(packageFilePath, scriptFileName);
+        }
+        catch (DeploymentValidationException ex)
+        {
+            throw new DeploymentValidationException($"RunScript action '{actionName}' in step '{stepName}': {ex.Message}");
+        }
+    }
+
+    private static ScriptSyntax ResolveSyntax(DeploymentActionDto action, string source)
+    {
+        if (!string.IsNullOrWhiteSpace(action.GetProperty(SpecialVariables.Action.ScriptSyntax)))
+            return ScriptSyntaxHelper.ResolveSyntax(action);
+
+        var fileName = source switch
+        {
+            SpecialVariables.ScriptSources.GitRepository => action.GetProperty(SpecialVariables.Action.ScriptPath),
+            SpecialVariables.ScriptSources.Package => action.GetProperty(SpecialVariables.Action.ScriptFileName),
+            _ => null
+        };
+
+        return ScriptSyntaxHelper.InferFromFileName(fileName) ?? ScriptSyntax.Bash;
     }
 }

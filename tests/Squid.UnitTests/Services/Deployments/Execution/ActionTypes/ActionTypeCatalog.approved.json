@@ -3858,7 +3858,7 @@
   {
     "type": "Squid.Script",
     "displayName": "Run a Script",
-    "summary": "Run an inline script on each target, or on the Squid server when the step runs on the server.",
+    "summary": "Run a script on each target or the server: inline, from a Git repository, or from a package.",
     "category": "Script",
     "scope": "Target",
     "targetKinds": [
@@ -3873,10 +3873,28 @@
     "package": "None",
     "properties": [
       {
+        "key": "Squid.Action.Script.ScriptSource",
+        "type": "Enum",
+        "default": "Inline",
+        "allowedValues": [
+          {
+            "value": "Inline"
+          },
+          {
+            "value": "GitRepository"
+          },
+          {
+            "value": "Package"
+          }
+        ],
+        "help": "Choose where the script comes from: Inline, GitRepository or Package."
+      },
+      {
         "key": "Squid.Action.Script.ScriptBody",
         "type": "Script",
-        "required": "Always",
-        "help": "Enter the script to run; a blank script fails the step."
+        "required": "When",
+        "requiredWhen": "Squid.Action.Script.ScriptSource=Inline",
+        "help": "Enter the inline script to run; a blank script fails the step."
       },
       {
         "key": "Squid.Action.Script.Syntax",
@@ -3894,9 +3912,51 @@
           }
         ],
         "help": "Choose the script language; Python runs only on the Server and SSH targets; empty or unknown runs as Bash."
+      },
+      {
+        "key": "Squid.Action.Git.RepositoryUrl",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.Script.ScriptSource=GitRepository",
+        "help": "Set the HTTPS URL of the Git repository that holds the script."
+      },
+      {
+        "key": "Squid.Action.Git.Reference",
+        "type": "String",
+        "default": "main",
+        "help": "Set the branch, tag or commit SHA to read; defaults to main."
+      },
+      {
+        "key": "Squid.Action.Script.ScriptPath",
+        "type": "Path",
+        "required": "When",
+        "requiredWhen": "Squid.Action.Script.ScriptSource=GitRepository",
+        "help": "Set the path of the script file inside the repository."
+      },
+      {
+        "key": "Squid.Action.Package.FeedId",
+        "type": "Int",
+        "required": "When",
+        "requiredWhen": "Squid.Action.Script.ScriptSource=Package",
+        "help": "Set the id of the feed that holds the package when the source is Package."
+      },
+      {
+        "key": "Squid.Action.Package.PackageId",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.Script.ScriptSource=Package",
+        "help": "Set the package id when the source is Package."
+      },
+      {
+        "key": "Squid.Action.Script.ScriptFileName",
+        "type": "String",
+        "required": "When",
+        "requiredWhen": "Squid.Action.Script.ScriptSource=Package",
+        "help": "Set the path of the script file inside the package when the source is Package."
       }
     ],
     "example": {
+      "Squid.Action.Script.ScriptSource": "Inline",
       "Squid.Action.Script.ScriptBody": "echo \"Hello from Squid\"",
       "Squid.Action.Script.Syntax": "Bash"
     },

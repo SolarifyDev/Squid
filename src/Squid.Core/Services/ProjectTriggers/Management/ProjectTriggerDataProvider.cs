@@ -122,7 +122,29 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         var row = await ReadRows(trigger, includeConfiguration: true).SingleOrDefaultAsync(ct).ConfigureAwait(false)
             ?? throw new ProjectTriggerNotFoundException();
 
+        await AttachLastReleaseAsync(row.Model, triggerId, ct).ConfigureAwait(false);
+
         return (row.Model, row.ConfigurationJson);
+    }
+
+    private async Task AttachLastReleaseAsync(ProjectTriggerDto model, int triggerId, CancellationToken ct)
+    {
+        // The latest release may sit outside the first history page, so read it directly from runs.
+        var releaseId = await _repository.QueryNoTracking<ProjectTriggerRun>()
+            .Where(r => r.TriggerId == triggerId && r.ReleaseId != null)
+            .OrderByDescending(r => r.ObservedAt).ThenByDescending(r => r.Id)
+            .Select(r => r.ReleaseId).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+
+        if (releaseId is not int id) return;
+
+        var release = await _repository.QueryNoTracking<Release>().SingleOrDefaultAsync(r => r.Id == id, ct)
+            .ConfigureAwait(false);
+
+        if (release == null) return;
+
+        model.LastReleaseId = release.Id;
+        model.LastReleaseVersion = release.Version;
+        model.LastReleaseCreatedAt = release.CreatedDate;
     }
 
     public async Task<PagedResult<ProjectTriggerRunDto>> HistoryAsync(

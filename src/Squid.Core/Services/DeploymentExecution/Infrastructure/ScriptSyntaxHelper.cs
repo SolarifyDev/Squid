@@ -28,4 +28,17 @@ internal static class ScriptSyntaxHelper
 
     internal static bool IsShellSyntax(ScriptSyntax syntax)
         => syntax is ScriptSyntax.Bash or ScriptSyntax.PowerShell;
+
+    /// <summary>
+    /// Infers the syntax from a script file's extension when the action leaves <c>ScriptSyntax</c> unset. Returns null for an
+    /// extension with no obvious language, so the caller can keep its default.
+    /// </summary>
+    internal static ScriptSyntax? InferFromFileName(string fileName)
+        => Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant() switch
+        {
+            ".ps1" => ScriptSyntax.PowerShell,
+            ".py" => ScriptSyntax.Python,
+            ".sh" or ".bash" => ScriptSyntax.Bash,
+            _ => null
+        };
 }
