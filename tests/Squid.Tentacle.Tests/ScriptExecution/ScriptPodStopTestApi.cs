@@ -11,8 +11,12 @@ internal static class ScriptPodStopTestApi
     // A test that needs the pod to keep running can supply acknowledgeTermination.
     internal static void SetupTermination(this Mock<IKubernetesPodOperations> ops, string phase = "Running",
         Func<bool>? acknowledgeTermination = null)
-        => ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
+    {
+        ops.Setup(o => o.RemovePodFinalizer(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            KubernetesPodManager.ScriptStopEvidenceFinalizer)).Returns(true);
+        ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
             .Returns((string name, string _) => ops.ReadScriptPod(name, phase, acknowledgeTermination?.Invoke() ?? true));
+    }
 
     internal static void SetupPendingUntilDeleted(this Mock<IKubernetesPodOperations> ops, string podName, string ns)
     {

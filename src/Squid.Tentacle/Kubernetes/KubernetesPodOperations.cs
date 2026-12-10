@@ -97,8 +97,8 @@ public class KubernetesPodOperations : IKubernetesPodOperations
             new { op = "test", path = "/metadata/resourceVersion", value = pod.Metadata.ResourceVersion },
             new { op = "remove", path = $"/metadata/finalizers/{index}" }
         };
-        _client.CoreV1.PatchNamespacedPod(new V1Patch(patch, V1Patch.PatchType.JsonPatch), name, namespaceParameter);
-        return true;
+        var patched = _client.CoreV1.PatchNamespacedPod(new V1Patch(patch, V1Patch.PatchType.JsonPatch), name, namespaceParameter);
+        return patched.Metadata?.Uid == uid && patched.Metadata.Finalizers?.Contains(finalizer) != true;
     }
 
     public V1PodList ListPods(string namespaceParameter, string labelSelector)

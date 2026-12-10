@@ -154,6 +154,7 @@ public class KubernetesPodMonitor
         TentacleMetrics.SetManagedPods(pods.Count);
 
         var activeTickets = _scriptPodService.ActiveScripts;
+        var liveTickets = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var pod in pods)
         {
@@ -161,7 +162,12 @@ public class KubernetesPodMonitor
             string ticketId = null;
             pod.Metadata.Labels?.TryGetValue("squid.io/ticket-id", out ticketId);
 
-            if (ticketId != null && _scriptPodService.RetireBlockedScriptPod(pod, ticketId)) continue;
+            if (ticketId != null)
+            {
+                liveTickets.Add(ticketId);
+                if (_scriptPodService.RetireBlockedScriptPod(pod, ticketId)
+                    || _scriptPodService.RetryVerifiedPodRetirement(pod, ticketId)) continue;
+            }
 
             var phase = pod.Status?.Phase;
 
@@ -173,6 +179,8 @@ public class KubernetesPodMonitor
 
             CleanupStaleRunningPod(pod, podName, ticketId, activeTickets);
         }
+
+        _scriptPodService.PrunePodStopEvidence(liveTickets);
     }
 
     private void CleanupTerminatedPod(k8s.Models.V1Pod pod, string podName, string ticketId,
