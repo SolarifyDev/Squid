@@ -24,6 +24,14 @@ public sealed class GitRepositoryClient(
 {
     private const string ErrorMessage = "Git repository could not be read.";
 
+    // Standard proxy variables are preserved for git: the child process environment is otherwise cleared, which would
+    // make HTTPS repositories unreachable on networks that require an operator-configured proxy.
+    private static readonly string[] ProxyEnvironmentVariables =
+    [
+        "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
+        "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"
+    ];
+
     public async Task ValidateAsync(GitRepositoryReadRequest request, CancellationToken ct)
     {
         try
@@ -159,6 +167,11 @@ public sealed class GitRepositoryClient(
             start.Environment.Clear();
             if (path != null) start.Environment["PATH"] = path;
             if (systemRoot != null) start.Environment["SystemRoot"] = systemRoot;
+            foreach (var proxyVariable in ProxyEnvironmentVariables)
+            {
+                var value = Environment.GetEnvironmentVariable(proxyVariable);
+                if (!string.IsNullOrEmpty(value)) start.Environment[proxyVariable] = value;
+            }
             var nullFile = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
             start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
             start.Environment["GIT_CONFIG_SYSTEM"] = nullFile;
