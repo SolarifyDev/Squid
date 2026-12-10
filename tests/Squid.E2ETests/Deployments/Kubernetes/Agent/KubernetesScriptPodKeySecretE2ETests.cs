@@ -124,11 +124,11 @@ public sealed class KubernetesScriptPodKeySecretE2ETests : IAsyncLifetime
         var secretName = ScriptKeySecrets.NameFor(ticket);
         (await ExistsAsync($"secret {secretName}")).ShouldBeTrue();
 
-        // Simulate deletion outside the agent. The stop-evidence finalizer must
-        // keep the Pod (and its owned Secret) until the agent confirms the
-        // container has stopped; waiting in kubectl delete here would deadlock
-        // because this test drives the confirmation itself.
-        await _cluster.KubectlAsync($"delete pod {podName} -n {_ns} --wait=false --grace-period=0 --force");
+        // Simulate a graceful deletion outside the agent. The stop-evidence
+        // finalizer must keep the Pod (and its owned Secret) until the agent
+        // confirms the kubelet stopped the container. Do not force-delete: that
+        // intentionally provides no process-stop evidence.
+        await _cluster.KubectlAsync($"delete pod {podName} -n {_ns} --wait=false --grace-period=5");
 
         var deletingPod = _ops.ReadPodStatus(podName, _ns);
         deletingPod.Metadata.DeletionTimestamp.ShouldNotBeNull();
@@ -137,16 +137,10 @@ public sealed class KubernetesScriptPodKeySecretE2ETests : IAsyncLifetime
 
         await WaitUntilAsync(() =>
         {
-            var pod = _ops.ReadPodStatus(podName, _ns);
-            var stopped = pod.Status?.ContainerStatuses?.Any(container =>
-                container.Name == "script"
-                && container.State?.Terminated is { Reason: not "ContainerStatusUnknown" }) == true;
+            var stop = service.CancelScript(new CancelScriptCommand(new ScriptTicket(ticket), 0));
 
-            return Task.FromResult(stopped);
-        }, "the kubelet must report the script container stopped before the finalizer is released", 120);
-
-        service.CancelScript(new CancelScriptCommand(new ScriptTicket(ticket), 0)).StopConfirmed.ShouldBeTrue(
-            "the agent must record the Pod stop before releasing its finalizer");
+            return Task.FromResult(stop.StopConfirmed);
+        }, "the agent must confirm the Pod stop before releasing its finalizer", 120);
 
         await WaitUntilAsync(async () => !await ExistsAsync($"secret {secretName}"), "the ownerReference must make Kubernetes delete the Secret with its pod", 120);
         await WaitUntilAsync(async () => !await ExistsAsync($"pod {podName}"), "the Pod should be deleted after the stop-evidence finalizer is released", 120);
