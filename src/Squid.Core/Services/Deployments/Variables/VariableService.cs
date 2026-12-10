@@ -230,7 +230,7 @@ public class VariableService : IVariableService
 
         if (state != SecretSlotState.Empty) return state;
 
-        var written = await _variableDataProvider.SetSensitiveValueIfEmptyAsync(slot.VariableId, Encrypt(plainValue, variableSetId), cancellationToken).ConfigureAwait(false);
+        var written = await _variableDataProvider.SetSensitiveValueIfEmptyAsync(slot.VariableId, Encrypt(plainValue, variableSetId, slot.VariableId), cancellationToken).ConfigureAwait(false);
 
         return written == 0 ? SecretSlotState.Empty : SecretSlotState.Filled;
     }
@@ -279,8 +279,8 @@ public class VariableService : IVariableService
         return secrets.Select(v => (VariableIdentity.Of(v.Name, v.Type, scopesByVariable[v.Id].Select(s => (s.ScopeType, s.ScopeValue))), v.Value)).ToList();
     }
 
-    private string Encrypt(string plainValue, int variableSetId)
-        => (_secrets.Encryption ?? throw new InvalidOperationException("Filling a sensitive value needs the variable encryption service.")).EncryptVariableValue(plainValue, variableSetId);
+    private string Encrypt(string plainValue, int variableSetId, int variableId)
+        => (_secrets.Encryption ?? throw new InvalidOperationException("Filling a sensitive value needs the variable encryption service.")).EncryptVariableValue(plainValue, variableSetId, variableId);
 
     // Same as a save from the UI: the set's version moves, so snapshots and caches see the change.
     private async Task BumpVersionAsync(int variableSetId, CancellationToken cancellationToken)

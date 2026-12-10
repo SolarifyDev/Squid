@@ -4,15 +4,24 @@ namespace Squid.Core.Services.Security;
 
 public interface IVariableEncryptionService : IScopedDependency
 {
+    bool V3WritesEnabled { get; }
+
     string EncryptAsync(string plainText, int variableSetId);
 
     /// <summary>Variable-only encryption; generic at-rest envelopes keep using <see cref="EncryptAsync"/>.</summary>
     string EncryptVariableValue(string plainText, int variableSetId);
 
+    /// <summary>Variable-only encryption bound to the stable Variable ID when V3 writes are enabled.</summary>
+    string EncryptVariableValue(string plainText, int variableSetId, int variableId);
+
     /// <summary>Variable-only read-both decrypt for V3 and historical V1/V2 values using the configured MasterKey ring.</summary>
     Task<string> DecryptVariableValueAsync(string encryptedText, int variableSetId);
 
+    Task<string> DecryptVariableValueAsync(string encryptedText, int variableSetId, int variableId);
+
     string DecryptVariableValue(string encryptedText, int variableSetId);
+
+    string DecryptVariableValue(string encryptedText, int variableSetId, int variableId);
 
     Task<string> DecryptAsync(string encryptedText, int variableSetId);
 

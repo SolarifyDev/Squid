@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ExternalFeeds;
@@ -17,7 +18,18 @@ namespace Squid.IntegrationTests.Services.Deployments.Variable;
 /// </summary>
 public class SecretFillCompareAndSetIntegrationTests : IntegrationTestBase<SecretFillCompareAndSetIntegrationTests>
 {
-    public SecretFillCompareAndSetIntegrationTests() : base("SecretFillCompareAndSet", "squid_it_secret_fill_cas")
+    public SecretFillCompareAndSetIntegrationTests()
+        : base("SecretFillCompareAndSet", "squid_it_secret_fill_cas", builder => builder.Register(c =>
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddConfiguration(c.Resolve<IConfiguration>())
+                .AddInMemoryCollection(new Dictionary<string, string>
+                {
+                    ["Security:VariableEncryption:EnableV3Writes"] = "true"
+                })
+                .Build();
+            return new Squid.Core.Settings.Security.SecuritySetting(configuration);
+        }).AsSelf().SingleInstance())
     {
     }
 
@@ -51,9 +63,28 @@ public class SecretFillCompareAndSetIntegrationTests : IntegrationTestBase<Secre
 
         state.ShouldBe(expected);
         var value = await StoredValueAsync(variableId);
-        (expected == SecretSlotState.Filled ? await Run<IVariableEncryptionService, string>(e => e.DecryptVariableValueAsync(value, setId)) : value).ShouldBe(expectedPlain);
+        (expected == SecretSlotState.Filled ? await Run<IVariableEncryptionService, string>(e => e.DecryptVariableValueAsync(value, setId, variableId)) : value).ShouldBe(expectedPlain);
         (await VersionAsync(setId)).ShouldBe(expected == SecretSlotState.Filled ? 2 : 1);
         (await Run<SquidDbContext, int>(db => db.Set<Core.Persistence.Entities.Deployments.Variable>().CountAsync(v => v.VariableSetId == setId && v.Value == ""))).ShouldBe(1, "the other scope's empty value is not touched");
+    }
+
+    [Fact]
+    public async Task AddSensitiveVariable_AllocatesStableIdBeforeV3Encryption()
+    {
+        var (setId, _) = await SeedVariableAsync("public", sensitive: false);
+
+        var variableIds = await Run<IVariableService, IReadOnlyList<int>>(variables => variables.AddVariablesAsync(
+            setId,
+            [new VariableModel { Name = "New.Password", Value = "new-secret", Type = VariableType.Password, IsSensitive = true }],
+            CancellationToken.None));
+
+        var variableId = variableIds.Single();
+        var stored = await Run<SquidDbContext, Core.Persistence.Entities.Deployments.Variable>(db =>
+            db.Set<Core.Persistence.Entities.Deployments.Variable>().AsNoTracking().SingleAsync(variable => variable.Id == variableId));
+
+        stored.Value.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        (await Run<IVariableEncryptionService, string>(encryption => encryption.DecryptVariableValueAsync(stored.Value, setId, variableId)))
+            .ShouldBe("new-secret");
     }
 
     // An import fills two secrets of one set in its own (Octopus) order inside one long transaction, and a Variables-page save of that

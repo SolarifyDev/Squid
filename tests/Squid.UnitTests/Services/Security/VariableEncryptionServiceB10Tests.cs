@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Configuration;
 using Serilog;
 using Serilog.Core;
@@ -128,10 +130,10 @@ public sealed class VariableEncryptionServiceB10Tests
     {
         var service = MakeService();
 
-        var encrypted = service.EncryptVariableValue(plaintext, variableSetId: 42);
+        var encrypted = service.EncryptVariableValue(plaintext, variableSetId: 42, variableId: 101);
 
         encrypted.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
-        service.DecryptVariableValue(encrypted, variableSetId: 42).ShouldBe(plaintext);
+        service.DecryptVariableValue(encrypted, variableSetId: 42, variableId: 101).ShouldBe(plaintext);
         service.IsValidEncryptedValue(encrypted).ShouldBeFalse(
             "the generic at-rest envelope detector remains limited to the unchanged V1/V2 API");
         (await service.DecryptAsync(encrypted, variableSetId: 42)).ShouldBe(encrypted,
@@ -143,42 +145,107 @@ public sealed class VariableEncryptionServiceB10Tests
     {
         var service = MakeService();
         const string plaintext = "layout-pin-test";
-        var encrypted = service.EncryptVariableValue(plaintext, variableSetId: 42);
+        var encrypted = service.EncryptVariableValue(plaintext, variableSetId: 42, variableId: 101);
         var envelope = ReadV3Envelope(encrypted);
 
-        envelope.Length.ShouldBe(16 + 12 + 16 + System.Text.Encoding.UTF8.GetByteCount(plaintext));
-        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(encrypted, variableSetId: 43));
+        envelope.Length.ShouldBe(9 + 1 + 16 + 12 + 16 + System.Text.Encoding.UTF8.GetByteCount(plaintext));
+        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(encrypted, variableSetId: 43, variableId: 101));
+    }
+
+    [Fact]
+    public void VariableV3_AuthenticatesVariableId_AndRejectsSwappedCiphertexts()
+    {
+        var service = MakeService();
+        var first = service.EncryptVariableValue("first", variableSetId: 42, variableId: 101);
+        var second = service.EncryptVariableValue("second", variableSetId: 42, variableId: 102);
+
+        service.DecryptVariableValue(first, variableSetId: 42, variableId: 101).ShouldBe("first");
+        service.DecryptVariableValue(second, variableSetId: 42, variableId: 102).ShouldBe("second");
+        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(first, 42, 102));
+        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(second, 42, 101));
+    }
+
+    [Fact]
+    public void VariableV3_DefaultWriteControlIsOff_AndLeavesGenericV2WriteUnchanged()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(GetTestMasterKey())
+            })
+            .Build();
+        using var service = new VariableEncryptionService(new SecuritySetting(configuration));
+
+        service.V3WritesEnabled.ShouldBeFalse();
+        service.EncryptVariableValue("secret", variableSetId: 42).ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        service.EncryptAsync("generic", variableSetId: 42).ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+    }
+
+    [Fact]
+    public void VariableV3_RequiresStableVariableIdWhenWritesAreEnabled()
+    {
+        var service = MakeService();
+
+        Should.Throw<InvalidOperationException>(() => service.EncryptVariableValue("secret", variableSetId: 42));
     }
 
     [Fact]
     public void VariableV3_TamperedNonceTagOrCiphertext_IsRejected()
     {
         var service = MakeService();
-        var envelope = ReadV3Envelope(service.EncryptVariableValue("tamper-detection-payload", variableSetId: 8));
+        var envelope = ReadV3Envelope(service.EncryptVariableValue("tamper-detection-payload", variableSetId: 8, variableId: 9));
 
-        foreach (var position in new[] { 0, 16, 28, 44 })
+        foreach (var position in new[] { 0, 9, 26, 38, 54 })
         {
             var tampered = envelope.ToArray();
             tampered[position] ^= 0x40;
             var corrupted = $"{VariableEncryptionService.EncryptionPrefixV3}{Convert.ToBase64String(tampered)}";
 
-            Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(corrupted, variableSetId: 8));
+            Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(corrupted, variableSetId: 8, variableId: 9));
         }
+    }
+
+    [Fact]
+    public void VariableV3_DamagedDeletedOrUnsupportedFormatMarker_IsRejected()
+    {
+        var service = MakeService();
+        const int setId = 8;
+        const int variableId = 9;
+        var encrypted = service.EncryptVariableValue("marked-secret", setId, variableId);
+
+        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(
+            encrypted[VariableEncryptionService.EncryptionPrefixV3.Length..], setId, variableId));
+        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(
+            encrypted.Replace("SQUID_ENCRYPTED_V3:", "SQUID_ENCRYPTED_V9:", StringComparison.Ordinal), setId, variableId));
+        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(
+            encrypted.Replace("SQUID_ENCRYPTED_V3:", "XQUID_ENCRYPTED_V3:", StringComparison.Ordinal), setId, variableId));
+        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(
+            encrypted.Replace("SQUID_ENCRYPTED_V3:", "BROKEN:", StringComparison.Ordinal), setId, variableId));
+
+        var envelope = ReadV3Envelope(encrypted);
+        var damagedMarker = envelope.ToArray();
+        damagedMarker[5] ^= 0x40;
+        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(
+            $"{VariableEncryptionService.EncryptionPrefixV3}{Convert.ToBase64String(damagedMarker)}", setId, variableId));
+
+        envelope[9] = 99;
+        var unsupportedVersion = $"{VariableEncryptionService.EncryptionPrefixV3}{Convert.ToBase64String(envelope)}";
+        Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(unsupportedVersion, setId, variableId));
     }
 
     [Fact]
     public void VariableV3_ConcurrentEncryptions_UseDistinctNoncesAndCiphertexts()
     {
         var service = MakeService();
-        var encrypted = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var encrypted = new System.Collections.Concurrent.ConcurrentBag<(int VariableId, string Value)>();
 
-        Parallel.For(0, 256, _ => encrypted.Add(service.EncryptVariableValue("same-secret", variableSetId: 7)));
+        Parallel.For(0, 256, index => encrypted.Add((index + 1, service.EncryptVariableValue("same-secret", variableSetId: 7, variableId: index + 1))));
 
         var values = encrypted.ToArray();
-        values.Distinct(StringComparer.Ordinal).Count().ShouldBe(values.Length);
-        values.Select(value => Convert.ToHexString(ReadV3Envelope(value).AsSpan(16, 12).ToArray()))
+        values.Select(value => value.Value).Distinct(StringComparer.Ordinal).Count().ShouldBe(values.Length);
+        values.Select(value => Convert.ToHexString(ReadV3Envelope(value.Value).AsSpan(26, 12).ToArray()))
             .Distinct(StringComparer.Ordinal).Count().ShouldBe(values.Length);
-        values.ShouldAllBe(value => service.DecryptVariableValue(value, 7) == "same-secret");
+        values.ShouldAllBe(value => service.DecryptVariableValue(value.Value, 7, value.VariableId) == "same-secret");
     }
 
     [Fact]
@@ -186,16 +253,16 @@ public sealed class VariableEncryptionServiceB10Tests
     {
         var masterKey = GetTestMasterKey();
         var firstService = MakeService(masterKey);
-        var encrypted = firstService.EncryptVariableValue("persists-across-restart", variableSetId: 17);
+        var encrypted = firstService.EncryptVariableValue("persists-across-restart", variableSetId: 17, variableId: 23);
 
         var restartedService = MakeService(masterKey.ToArray());
-        restartedService.DecryptVariableValue(encrypted, variableSetId: 17).ShouldBe("persists-across-restart");
+        restartedService.DecryptVariableValue(encrypted, variableSetId: 17, variableId: 23).ShouldBe("persists-across-restart");
 
         var rotatedKey = masterKey.ToArray();
         rotatedKey[0] ^= 0x80;
         var rotatedService = MakeService(rotatedKey, masterKey);
-        rotatedService.DecryptVariableValue(rotatedService.EncryptVariableValue("new-key", 17), 17).ShouldBe("new-key");
-        rotatedService.DecryptVariableValue(encrypted, variableSetId: 17).ShouldBe("persists-across-restart");
+        rotatedService.DecryptVariableValue(rotatedService.EncryptVariableValue("new-key", 17, 24), 17, 24).ShouldBe("new-key");
+        rotatedService.DecryptVariableValue(encrypted, variableSetId: 17, variableId: 23).ShouldBe("persists-across-restart");
 
         var legacyV2 = MakeService(masterKey).EncryptAsync("legacy-before-rotation", 17);
         rotatedService.DecryptVariableValue(legacyV2, variableSetId: 17).ShouldBe("legacy-before-rotation");
@@ -215,22 +282,23 @@ public sealed class VariableEncryptionServiceB10Tests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string>
             {
-                ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(oldKey)
+                ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(oldKey),
+                ["Security:VariableEncryption:EnableV3Writes"] = "true"
             })
             .Build();
         var setting = new SecuritySetting(configuration);
         using var oldScope = new VariableEncryptionService(setting);
-        var oldCiphertext = oldScope.EncryptVariableValue("old-scope", 17);
+        var oldCiphertext = oldScope.EncryptVariableValue("old-scope", 17, 23);
 
         configuration["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(newKey);
         configuration["Security:VariableEncryption:PreviousMasterKeys:0"] = Convert.ToBase64String(oldKey);
 
         // A scope snapshots the configuration; the next scope observes a reloaded key ring.
-        oldScope.DecryptVariableValue(oldCiphertext, 17).ShouldBe("old-scope");
+        oldScope.DecryptVariableValue(oldCiphertext, 17, 23).ShouldBe("old-scope");
         using var newScope = new VariableEncryptionService(setting);
-        newScope.DecryptVariableValue(oldCiphertext, 17).ShouldBe("old-scope");
-        var newCiphertext = newScope.EncryptVariableValue("new-scope", 17);
-        Should.Throw<InvalidOperationException>(() => oldScope.DecryptVariableValue(newCiphertext, 17));
+        newScope.DecryptVariableValue(oldCiphertext, 17, 23).ShouldBe("old-scope");
+        var newCiphertext = newScope.EncryptVariableValue("new-scope", 17, 23);
+        Should.Throw<InvalidOperationException>(() => oldScope.DecryptVariableValue(newCiphertext, 17, 23));
     }
 
     [Fact]
@@ -244,7 +312,7 @@ public sealed class VariableEncryptionServiceB10Tests
         var encrypted = await service.EncryptSensitiveVariablesAsync(variables, 7);
 
         encrypted.ShouldAllBe(variable => variable.Value.StartsWith(VariableEncryptionService.EncryptionPrefixV3, StringComparison.Ordinal));
-        encrypted.Select(variable => service.DecryptVariableValue(variable.Value, 7))
+        encrypted.Select(variable => service.DecryptVariableValue(variable.Value, 7, variable.Id))
             .ShouldBe(variables.Select(variable => variable.Value));
     }
 
@@ -285,7 +353,7 @@ public sealed class VariableEncryptionServiceB10Tests
         {
             var service = MakeService(Array.Empty<byte>());
 
-            Should.Throw<InvalidOperationException>(() => service.EncryptVariableValue("secret", variableSetId: 7));
+            Should.Throw<InvalidOperationException>(() => service.EncryptVariableValue("secret", variableSetId: 7, variableId: 1));
             Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(
                 $"{VariableEncryptionService.EncryptionPrefixV3}{Convert.ToBase64String(new byte[44])}", 7));
         }
@@ -305,11 +373,11 @@ public sealed class VariableEncryptionServiceB10Tests
     public void VariableV3_DisposeClearsTheScopedKeyCacheAndRejectsFurtherUse()
     {
         var service = MakeService();
-        service.EncryptVariableValue("secret", 7).ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
+        service.EncryptVariableValue("secret", 7, 1).ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
 
         service.Dispose();
 
-        Should.Throw<InvalidOperationException>(() => service.EncryptVariableValue("secret", 7));
+        Should.Throw<InvalidOperationException>(() => service.EncryptVariableValue("secret", 7, 1));
         Should.Throw<InvalidOperationException>(() => service.DecryptVariableValue(
             $"{VariableEncryptionService.EncryptionPrefixV3}{Convert.ToBase64String(new byte[44])}", 7));
     }
@@ -324,6 +392,16 @@ public sealed class VariableEncryptionServiceB10Tests
 
         service.DecryptVariableValue(v1, variableSetId).ShouldBe("legacy-v1");
         (await service.DecryptVariableValueAsync(v2, variableSetId)).ShouldBe("legacy-v2");
+    }
+
+    [Fact]
+    public void VariableDecrypt_ReadsHistoricalUnboundV3Envelope()
+    {
+        var service = MakeService();
+        const int variableSetId = 100;
+        var legacyV3 = ConstructLegacyV3Envelope("legacy-v3", variableSetId, GetTestMasterKey());
+
+        service.DecryptVariableValue(legacyV3, variableSetId).ShouldBe("legacy-v3");
     }
 
     [Fact]
@@ -406,7 +484,7 @@ public sealed class VariableEncryptionServiceB10Tests
 
         var first = ReadV3Envelope(encrypted[0].Value);
         var second = ReadV3Envelope(encrypted[3].Value);
-        first.AsSpan(16, 12).SequenceEqual(second.AsSpan(16, 12)).ShouldBeFalse();
+        first.AsSpan(26, 12).SequenceEqual(second.AsSpan(26, 12)).ShouldBeFalse();
 
         var decrypted = await service.DecryptSensitiveVariablesAsync(encrypted, 7);
         decrypted.Select(variable => variable.Value).ShouldBe(originalValues);
@@ -463,7 +541,8 @@ public sealed class VariableEncryptionServiceB10Tests
         var key = masterKey ?? GetTestMasterKey();
         var values = new Dictionary<string, string>
         {
-            ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(key)
+            ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(key),
+            ["Security:VariableEncryption:EnableV3Writes"] = "true"
         };
         for (var index = 0; index < previousMasterKeys.Length; index++)
             values[$"Security:VariableEncryption:PreviousMasterKeys:{index}"] = Convert.ToBase64String(previousMasterKeys[index]);
@@ -511,5 +590,34 @@ public sealed class VariableEncryptionServiceB10Tests
         Buffer.BlockCopy(ciphertext, 0, envelope, 28, ciphertext.Length);
 
         return $"SQUID_ENCRYPTED:{Convert.ToBase64String(envelope)}";
+    }
+
+    private static string ConstructLegacyV3Envelope(string plaintext, int variableSetId, byte[] masterKey)
+    {
+        var keyId = System.Security.Cryptography.SHA256.HashData(masterKey)[..16];
+        var key = HKDF.DeriveKey(
+            HashAlgorithmName.SHA256,
+            masterKey,
+            32,
+            salt: null,
+            info: Encoding.UTF8.GetBytes("Squid.VariableEncryption.VariableValue.AES-256-GCM.v3"));
+        var nonce = RandomNumberGenerator.GetBytes(12);
+        var plainBytes = Encoding.UTF8.GetBytes(plaintext);
+        var ciphertext = new byte[plainBytes.Length];
+        var tag = new byte[16];
+        var aadPrefix = Encoding.UTF8.GetBytes("Squid.VariableEncryption.VariableValue.v3\0");
+        var aad = new byte[aadPrefix.Length + keyId.Length + sizeof(int)];
+        Buffer.BlockCopy(aadPrefix, 0, aad, 0, aadPrefix.Length);
+        Buffer.BlockCopy(keyId, 0, aad, aadPrefix.Length, keyId.Length);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(aad.AsSpan(aadPrefix.Length + keyId.Length), variableSetId);
+        using (var aes = new AesGcm(key, 16)) aes.Encrypt(nonce, plainBytes, ciphertext, tag, aad);
+
+        var envelope = new byte[keyId.Length + nonce.Length + tag.Length + ciphertext.Length];
+        Buffer.BlockCopy(keyId, 0, envelope, 0, keyId.Length);
+        Buffer.BlockCopy(nonce, 0, envelope, keyId.Length, nonce.Length);
+        Buffer.BlockCopy(tag, 0, envelope, keyId.Length + nonce.Length, tag.Length);
+        Buffer.BlockCopy(ciphertext, 0, envelope, keyId.Length + nonce.Length + tag.Length, ciphertext.Length);
+        CryptographicOperations.ZeroMemory(key);
+        return $"{VariableEncryptionService.EncryptionPrefixV3}{Convert.ToBase64String(envelope)}";
     }
 }

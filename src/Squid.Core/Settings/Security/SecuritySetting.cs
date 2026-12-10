@@ -4,6 +4,7 @@ public class SecuritySetting(IConfiguration configuration) : IConfigurationSetti
 {
     private const string MasterKeyPath = "Security:VariableEncryption:MasterKey";
     private const string PreviousMasterKeysPath = "Security:VariableEncryption:PreviousMasterKeys";
+    private const string EnableV3WritesPath = "Security:VariableEncryption:EnableV3Writes";
     private string _masterKeyOverride;
     private bool _hasMasterKeyOverride;
 
@@ -25,4 +26,7 @@ public class SecuritySetting(IConfiguration configuration) : IConfigurationSetti
         .Select(child => child.Value)
         .Where(value => !string.IsNullOrWhiteSpace(value))
         .ToArray();
+
+    /// <summary>V3 writes are opt-in so every server can read V3 before any server emits it.</summary>
+    public bool EnableV3Writes => bool.TryParse(configuration[EnableV3WritesPath], out var enabled) && enabled;
 }

@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
@@ -69,6 +70,28 @@ public class VariableDataProvider : IVariableDataProvider
     public async Task AddVariablesAsync(int variableSetId, List<Variable> variables, CancellationToken cancellationToken = default)
     {
         if (variables.Count == 0) return;
+
+        if (_encryptionService.V3WritesEnabled)
+        {
+            // Reserve the same IDs the inserts would get from PostgreSQL, without ever writing plaintext.
+            var variablesNeedingIds = variables
+                .Where(variable => variable.IsSensitive && !string.IsNullOrEmpty(variable.Value))
+                .ToList();
+
+            if (variablesNeedingIds.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var ids = await _repository.Database
+                    .SqlQuery<int>($"SELECT nextval('variable_id_seq')::int AS \"Value\" FROM generate_series(1, {variablesNeedingIds.Count})")
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                if (ids.Count != variablesNeedingIds.Count)
+                    throw new InvalidOperationException("Could not allocate stable Variable IDs for V3 encryption.");
+
+                for (var i = 0; i < variablesNeedingIds.Count; i++)
+                    variablesNeedingIds[i].Id = ids[i];
+            }
+        }
 
         var encryptedVariables = await _encryptionService.EncryptSensitiveVariablesAsync(variables, variableSetId, cancellationToken).ConfigureAwait(false);
 
