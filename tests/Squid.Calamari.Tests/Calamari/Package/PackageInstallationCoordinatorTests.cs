@@ -29,6 +29,45 @@ public class PackageInstallationCoordinatorTests : IDisposable
 
     [Fact]
     [Trait("Category", DeployPackageE2ECategories.Smoke)]
+    public async Task Install_BashHookReadsLargeBodyLocallyAndExportsOrdinaryVariables()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var body = new string('s', 140_000);
+        const string smallAlias = "echo 'imported script'";
+        var custom = new string('u', 32769);
+        var variables = new VariableSet();
+        variables.Set("Squid.Action.Script.ScriptBody", body);
+        variables.Set("Octopus.Action.Script.ScriptBody", smallAlias);
+        variables.Set("app/custom-value", custom);
+        var archive = TestPackageBuilder.CreateZip(_root, new Dictionary<string, string>
+        {
+            ["PreDeploy.sh"] = """
+                if /usr/bin/printenv Squid_Action_Script_ScriptBody; then exit 1; fi
+                printf '%s' "$Squid_Action_Script_ScriptBody" > body.txt
+                /usr/bin/printenv Octopus_Action_Script_ScriptBody > alias.txt
+                /usr/bin/printenv app_custom_value > custom.txt
+                """
+        });
+        var finalDir = Path.Combine(_root, "final");
+
+        await PackageInstallationCoordinator.InstallAsync(new PackageInstallRequest
+        {
+            ArchivePath = archive,
+            ExpectedSha256 = Sha256(archive),
+            Mode = "Versioned",
+            FinalInstallationDirectory = finalDir,
+            PreferredSyntax = ScriptSyntax.Bash,
+            Variables = variables
+        }, CancellationToken.None);
+
+        File.ReadAllText(Path.Combine(finalDir, "body.txt")).ShouldBe(body);
+        File.ReadAllText(Path.Combine(finalDir, "alias.txt")).TrimEnd('\n').ShouldBe(smallAlias);
+        File.ReadAllText(Path.Combine(finalDir, "custom.txt")).TrimEnd('\n').ShouldBe(custom);
+    }
+
+    [Fact]
+    [Trait("Category", DeployPackageE2ECategories.Smoke)]
     public async Task Install_VersionedFirstDeploy_ExtractsAndCommits()
     {
         if (OperatingSystem.IsWindows())

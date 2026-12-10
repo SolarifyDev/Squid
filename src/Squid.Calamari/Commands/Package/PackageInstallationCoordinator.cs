@@ -594,7 +594,7 @@ internal static class PackageInstallationCoordinator
         var original = File.ReadAllText(resolved.Value.Path);
         var preamble = resolved.Value.Syntax == ScriptSyntax.PowerShell
             ? PowerShellVariableBootstrapper.GeneratePreamble(variables)
-            : VariableBootstrapper.GeneratePreamble(variables);
+            : VariableBootstrapper.GenerateScriptPreamble(variables);
         var extension = resolved.Value.Syntax == ScriptSyntax.PowerShell ? ".ps1" : ".sh";
         var bootstrapped = Path.Combine(finalDir, $".squid-{conventionName.ToLowerInvariant()}-{Guid.NewGuid():N}{extension}");
         File.WriteAllText(bootstrapped, preamble + original);
