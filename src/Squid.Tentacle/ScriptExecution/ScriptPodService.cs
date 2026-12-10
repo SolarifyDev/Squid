@@ -593,6 +593,21 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     internal bool RetireBlockedScriptPod(V1Pod pod, string ticketId)
         => _podManager.RetireBlockedScriptPod(pod, ticketId, _ticketLedger);
 
+    internal bool RetryVerifiedPodRetirement(V1Pod pod, string ticketId)
+        => !string.IsNullOrEmpty(pod.Metadata.Uid)
+            && (pod.Metadata.DeletionTimestamp != null || !_ticketLedger.HasLaunchIntent(ticketId))
+            && _ticketLedger.HasPodExit(ticketId, pod.Metadata.Uid)
+            && _podManager.DeleteStoppedPod(pod, _kubernetesSettings.TentacleNamespace, 0);
+
+    internal void PrunePodStopEvidence(HashSet<string> liveTickets)
+    {
+        liveTickets.UnionWith(_scripts.Keys);
+        liveTickets.UnionWith(_startsInFlight.Keys);
+        liveTickets.UnionWith(_podStopsInProgress.Keys);
+        liveTickets.UnionWith(_podStopsRequested.Keys);
+        _ticketLedger.PrunePodStopEvidence(liveTickets);
+    }
+
     internal void RecoverInterruptedLaunch(string ticketId, IDisposable? mutexHandle)
     {
         if (mutexHandle != null) _mutexLocks[ticketId] = mutexHandle;
@@ -872,7 +887,6 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 if (knownTicket) _ticketLedger.FenceStart(ticketId, knownTicket: true);
                 else _ticketLedger.ConfirmStartFence(ticketId);
                 _ticketLedger.ClearLaunchIntent(ticketId);
-                _ticketLedger.ClearPodStopObservations(ticketId);
                 if (timeout != null) _ticketLedger.ClearPendingPodTimeout(ticketId);
                 if (_terminalResults.TryGetValue(ticketId, out var terminal) && !_lostResults.ContainsKey(ticketId))
                 {

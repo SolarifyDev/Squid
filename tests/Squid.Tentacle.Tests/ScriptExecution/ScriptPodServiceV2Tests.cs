@@ -389,6 +389,28 @@ public class ScriptPodServiceV2Tests : IDisposable
     }
 
     [Fact]
+    public void Cancel_FinalizerPatchFailureKeepsStopPendingUntilRetrySucceeds()
+    {
+        var service = NewService();
+        var command = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "patch-retry");
+        service.StartScript(command).State.ShouldBe(ScriptStateV2.Running);
+        var ticket = command.ScriptTicket;
+        var name = $"squid-script-{ticket.TaskId[..12]}";
+        var patched = false;
+        _ops.Setup(o => o.RemovePodFinalizer(name, "test-ns", "uid-" + name, KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Returns(() => patched ? true : throw PodApiError(System.Net.HttpStatusCode.Forbidden));
+
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).StopConfirmed.ShouldBeFalse();
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeTrue();
+        ScriptTombstoneStore.ForWorkspace(_workspace).HasPodExit(ticket.TaskId, "uid-" + name).ShouldBeTrue();
+
+        patched = true;
+        service.RetryPendingPodStops();
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeFalse();
+    }
+
+    [Fact]
     public void Cancel_AfterUncertainActivation_HoldsMutexUntilTheOriginalUidStops()
     {
         var service = NewService();

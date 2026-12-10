@@ -99,10 +99,19 @@ public sealed class KubernetesPodStopConfirmationTests
             Environment.GetEnvironmentVariable(KubeconfigVariable)));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var name = "squid-activation-" + Guid.NewGuid().ToString("N")[..12];
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        var workspace = Directory.CreateTempSubdirectory("squid-normal-proof-");
         var operations = new KubernetesPodOperations(client);
+        var settings = new KubernetesSettings { TentacleNamespace = Namespace };
+        var service = new ScriptPodService(new TentacleSettings { WorkspacePath = workspace.FullName }, settings,
+            new KubernetesPodManager(operations, settings));
         var pod = operations.CreatePod(new V1Pod
         {
-            Metadata = new V1ObjectMeta { Name = name },
+            Metadata = new V1ObjectMeta
+            {
+                Name = name, Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticket.TaskId },
+                Finalizers = [KubernetesPodManager.ScriptStopEvidenceFinalizer]
+            },
             Spec = new V1PodSpec
             {
                 RestartPolicy = "Never",
@@ -127,10 +136,21 @@ public sealed class KubernetesPodStopConfirmationTests
                 phase.ShouldNotBe("Failed");
                 await Task.Delay(100, deadline.Token);
             }
+
+            var workDir = Directory.CreateDirectory(Path.Combine(workspace.FullName, ticket.TaskId)).FullName;
+            service.RestoreActiveScript(new ScriptPodContext(ticket.TaskId, name, workDir, ""), null);
+            service.CompleteScript(new CompleteScriptCommand(ticket, 0)).ExitCode.ShouldBe(0);
+            await WaitForActivationCollection(client, name, deadline.Token);
         }
         finally
         {
-            operations.DeletePod(name, Namespace, 0, pod.Metadata.Uid);
+            try
+            {
+                operations.RemovePodFinalizer(name, Namespace, pod.Metadata.Uid, KubernetesPodManager.ScriptStopEvidenceFinalizer);
+                operations.DeletePod(name, Namespace, 0, pod.Metadata.Uid);
+            }
+            catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+            finally { workspace.Delete(recursive: true); }
         }
     }
 
@@ -176,6 +196,8 @@ public sealed class KubernetesPodStopConfirmationTests
                 }
             }, Namespace, cancellationToken: deadline.Token);
 
+            operations.ActivateScriptPod(pending, Namespace, podName);
+
             while (pending.Status?.Phase != "Pending")
             {
                 await Task.Delay(100, deadline.Token);
@@ -199,6 +221,7 @@ public sealed class KubernetesPodStopConfirmationTests
                        cancellationToken: deadline.Token)).Items.Count != 0)
                 await Task.Delay(200, deadline.Token);
             service.CancelScript(new CancelScriptCommandV2(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+            await WaitForActivationCollection(client, podName, deadline.Token);
         }
         finally
         {
@@ -255,6 +278,8 @@ public sealed class KubernetesPodStopConfirmationTests
                 }
             }, Namespace, cancellationToken: deadline.Token);
 
+            operations.ActivateScriptPod(created, Namespace, podName);
+
             while ((await client.CoreV1.ReadNamespacedPodStatusAsync(podName, Namespace, cancellationToken: deadline.Token))
                 .Status.ContainerStatuses?.Any(container => container.Ready) != true)
                 await Task.Delay(200, deadline.Token);
@@ -277,6 +302,7 @@ public sealed class KubernetesPodStopConfirmationTests
                        cancellationToken: deadline.Token)).Items.Count != 0)
                 await Task.Delay(200, deadline.Token);
             NewAgent().CancelScript(new CancelScriptCommand(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+            await WaitForActivationCollection(client, podName, deadline.Token);
         }
         finally
         {
@@ -289,6 +315,16 @@ public sealed class KubernetesPodStopConfirmationTests
             catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { }
             finally { workspace.Delete(recursive: true); }
         }
+    }
+
+    private static async Task WaitForActivationCollection(IKubernetes client, string name, CancellationToken cancellationToken)
+    {
+        while ((await client.CoreV1.ListNamespacedConfigMapAsync(Namespace, fieldSelector: $"metadata.name={name}",
+                   cancellationToken: cancellationToken)).Items.Count != 0)
+            await Task.Delay(200, cancellationToken);
+
+        (await client.CoreV1.ListNamespacedPodAsync(Namespace, fieldSelector: $"metadata.name={name}",
+            cancellationToken: cancellationToken)).Items.ShouldBeEmpty();
     }
 }
 

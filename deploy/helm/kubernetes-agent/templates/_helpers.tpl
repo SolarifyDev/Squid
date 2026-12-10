@@ -94,7 +94,7 @@ cluster-wide ClusterRole (tentacle.rbac.clusterWide=true) so both grant exactly 
 {{- define "kubernetes-agent.tentacle-namespaced-rules" -}}
 - apiGroups: [""]
   resources: ["pods"]
-  verbs: ["create", "get", "list", "watch", "delete"]
+  verbs: ["create", "get", "list", "watch", "delete", "patch"]
 - apiGroups: [""]
   resources: ["pods/log"]
   verbs: ["get"]

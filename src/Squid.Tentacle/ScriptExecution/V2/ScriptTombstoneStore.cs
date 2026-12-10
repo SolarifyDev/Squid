@@ -33,6 +33,7 @@ public sealed class ScriptTombstoneStore
     public static readonly TimeSpan DefaultRetention = TimeSpan.FromHours(24);
     public const int DefaultMaxEntries = 10_000;
     public static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan PodStopRetention = TimeSpan.FromHours(24);
 
     private static readonly Regex TicketIdWhitelist = new(@"\A[a-zA-Z0-9_-]{1,64}\z", RegexOptions.Compiled);
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -200,9 +201,62 @@ public sealed class ScriptTombstoneStore
             ? Path.Combine(_directory, ticketId + suffix + uid)
             : throw new ArgumentException("Invalid script ticket or Pod UID.");
 
-    internal void ClearPodStopObservations(string ticketId)
+    /// <summary>
+    /// Prunes only settled Pod stop evidence, after a separate late-request window. A live Pod,
+    /// launch intent or pending timeout still needs its UID receipts regardless of age or count.
+    /// Observations are removed before exit receipts so an interrupted sweep leaves usable proof.
+    /// </summary>
+    internal int PrunePodStopEvidence(IReadOnlySet<string> protectedTickets)
     {
-        if (Directory.Exists(_directory)) File.Delete(PodStopPath(ticketId));
+        if (!Directory.Exists(_directory)) return 0;
+
+        var cutoff = (_clock() - PodStopRetention).UtcDateTime;
+        var removed = 0;
+        var groups = new DirectoryInfo(_directory).EnumerateFiles("*.pod-*")
+            .Where(file => IsPodEvidenceFile(file.Name))
+            .GroupBy(file => file.Name[..file.Name.IndexOf('.')]);
+
+        foreach (var group in groups)
+        {
+            var ticketId = group.Key;
+            if (protectedTickets.Contains(ticketId) || HasLaunchIntent(ticketId) || HasMarker(ticketId, ".pod-timeout")
+                || group.Any(file => file.LastWriteTimeUtc >= cutoff)) continue;
+
+            try
+            {
+                if (!HasKnownTicketStop(ticketId)
+                    && ReadPodStopObservations(ticketId).Any(observation => !HasPodExit(ticketId, observation.Uid))) continue;
+
+                var files = group.ToArray();
+                var allObservationsRemoved = true;
+                foreach (var file in files.Where(file => !IsPodExitFile(file.Name)))
+                {
+                    if (TryDelete(file)) removed++;
+                    else allObservationsRemoved = false;
+                }
+
+                if (allObservationsRemoved) removed += files.Where(file => IsPodExitFile(file.Name)).Count(TryDelete);
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or UnauthorizedAccessException)
+            {
+                Log.Warning(ex, "Could not prune Pod stop evidence for ticket {TicketId}", ticketId);
+            }
+        }
+
+        return removed;
+    }
+
+    private static bool IsPodExitFile(string name) => name.Contains(".pod-exited-", StringComparison.Ordinal);
+
+    private static bool IsPodEvidenceFile(string name)
+    {
+        var separator = name.IndexOf('.');
+        if (separator < 0 || !IsValidTicketId(name[..separator])) return false;
+
+        var suffix = name[separator..];
+        return suffix == ".pod-stop"
+            || (suffix.StartsWith(".pod-observed-", StringComparison.Ordinal) && IsValidTicketId(suffix[14..]))
+            || (suffix.StartsWith(".pod-exited-", StringComparison.Ordinal) && IsValidTicketId(suffix[12..]));
     }
 
     private string PodStopPath(string ticketId) => TicketIdWhitelist.IsMatch(ticketId)

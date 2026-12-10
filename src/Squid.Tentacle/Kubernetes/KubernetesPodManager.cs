@@ -263,13 +263,18 @@ public partial class KubernetesPodManager
         }
     }
 
-    internal void DeletePod(string podName, string ns, int? gracePeriodSeconds, string expectedUid)
+    internal bool DeletePod(string podName, string ns, int? gracePeriodSeconds, string expectedUid)
     {
-        if (string.IsNullOrWhiteSpace(expectedUid)) return;
+        if (string.IsNullOrWhiteSpace(expectedUid)) return false;
 
         try { _ops.DeletePod(podName, ns, gracePeriodSeconds, expectedUid); }
         catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { }
-        catch (Exception ex) { Log.Warning(ex, "Failed to delete pod {PodName} with UID {PodUid}", podName, expectedUid); }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to delete pod {PodName} with UID {PodUid}", podName, expectedUid);
+            return false;
+        }
+        return true;
     }
 
     internal void DeleteObservedPod(V1Pod pod, int? gracePeriodSeconds)
@@ -300,16 +305,16 @@ public partial class KubernetesPodManager
     {
         if (!RecordPodStopEvidence(ticketId, pod, ledger)) return false;
 
-        DeleteStoppedPod(pod, ns, gracePeriodSeconds);
-        return true;
+        return DeleteStoppedPod(pod, ns, gracePeriodSeconds);
     }
 
-    internal void DeleteStoppedPod(V1Pod pod, string ns, int? gracePeriodSeconds)
+    internal bool DeleteStoppedPod(V1Pod pod, string ns, int? gracePeriodSeconds)
     {
-        if (pod.Metadata.Finalizers?.Contains(ScriptStopEvidenceFinalizer) == true)
-            ReleaseScriptStopFinalizer(pod.Metadata.Name, ns, pod.Metadata.Uid);
-        if (pod.Metadata.DeletionTimestamp == null)
-            DeletePod(pod.Metadata.Name, ns, gracePeriodSeconds, pod.Metadata.Uid);
+        var released = pod.Metadata.Finalizers?.Contains(ScriptStopEvidenceFinalizer) != true
+            || ReleaseScriptStopFinalizer(pod.Metadata.Name, ns, pod.Metadata.Uid);
+        var deletionRequested = pod.Metadata.DeletionTimestamp != null
+            || DeletePod(pod.Metadata.Name, ns, gracePeriodSeconds, pod.Metadata.Uid);
+        return released && deletionRequested;
     }
 
     internal bool TryRecordStoppedPodByName(string ticketId, string podName, ScriptTombstoneStore ledger, out V1Pod? pod)
@@ -330,7 +335,7 @@ public partial class KubernetesPodManager
     internal bool ReleaseScriptStopFinalizer(string podName, string ns, string uid)
     {
         try { return _ops.RemovePodFinalizer(podName, ns, uid, ScriptStopEvidenceFinalizer); }
-        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { return false; }
+        catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound) { return true; }
         catch (Exception ex)
         {
             Log.Warning(ex, "Could not release stop-evidence finalizer for pod {PodName} UID {PodUid}", podName, uid);
@@ -361,9 +366,10 @@ public partial class KubernetesPodManager
             {
                 // A late Pod can bind to a node. The kubelet cannot start it
                 // until it mounts the required ConfigMap, whose creation is fenced.
-                foreach (var candidate in pods) RetireBlockedScriptPod(candidate, ticketId, ledger);
                 knownTicket = true;
-                return true;
+                var retired = true;
+                foreach (var candidate in pods) retired &= RetireBlockedScriptPod(candidate, ticketId, ledger);
+                return retired;
             }
             if (expectedPodUid != null && pods.Any(candidate => candidate.Metadata.Uid != expectedPodUid))
                 return false;
@@ -438,8 +444,7 @@ public partial class KubernetesPodManager
     {
         if (observation != null && ledger.HasPodExit(ticketId, observation.Uid))
         {
-            DeleteStoppedPod(pod, ns, 0);
-            return true;
+            return DeleteStoppedPod(pod, ns, 0);
         }
 
         if (HasStopped(pod)) return RetireStoppedScriptPod(ticketId, pod, ns, ledger);
@@ -499,8 +504,7 @@ public partial class KubernetesPodManager
             || (ledger.HasPodActivationIntent(ticketId) && !ledger.HasKnownTicketStop(ticketId)))
             return false;
 
-        DeleteStoppedPod(pod, ResolveNamespace(pod.Metadata.NamespaceProperty), 0);
-        return true;
+        return DeleteStoppedPod(pod, ResolveNamespace(pod.Metadata.NamespaceProperty), 0);
     }
 
     private static bool HasStopped(V1Pod pod)
