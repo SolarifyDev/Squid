@@ -30,9 +30,11 @@ public class TentacleListeningE2EFixture<TTestClass> : E2EFixtureBase<TTestClass
 
     private TentacleStub _stub;
 
-    public TentacleStub StartListeningAgent(IScriptService service, Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null)
+    protected virtual string StubReportedOs => null;
+
+    public TentacleStub StartListeningAgent(IScriptService service, Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null, string reportedOs = null)
     {
-        var agent = TentacleStub.CreateListening(GetAvailablePort(), service: service, beforeStart: beforeStart, afterStart: afterStart);
+        var agent = TentacleStub.CreateListening(GetAvailablePort(), service: service, beforeStart: beforeStart, afterStart: afterStart, reportedOs: reportedOs);
         agent.Trust(GetServerThumbprint());
         return agent;
     }
@@ -84,7 +86,7 @@ public class TentacleListeningE2EFixture<TTestClass> : E2EFixtureBase<TTestClass
     {
         ListeningPort = GetAvailablePort();
 
-        _stub = TentacleStub.CreateListening(ListeningPort);
+        _stub = TentacleStub.CreateListening(ListeningPort, reportedOs: StubReportedOs);
         TentacleThumbprint = _stub.Thumbprint;
 
         // Listening Tentacle must trust the Server's cert (Server is the TLS client,

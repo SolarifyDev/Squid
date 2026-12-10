@@ -33,6 +33,28 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     private readonly List<LocalScriptService> _services = new();
 
     [Fact]
+    public void RestartWithLaunchIntentButNoTreeReceipt_DoesNotConfirmStopInEitherProtocol()
+    {
+        var ticket = NewTicket();
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        ledger.RecordLaunchIntent(ticket.TaskId);
+        var restarted = NewService();
+
+        var v1 = restarted.CancelScript(new CancelScriptCommand(ticket, 0));
+        v1.State.ShouldBe(ProcessState.Pending);
+        v1.StopConfirmed.ShouldBeFalse();
+        v1.KnownTicketStopConfirmed.ShouldBeFalse();
+        v1.StartFenceEpoch.ShouldBeNullOrEmpty();
+
+        var v2 = restarted.CancelScript(new CancelScriptCommandV2(ticket, 0));
+        v2.State.ShouldBe(ScriptStateV2.Pending);
+        v2.StopConfirmed.ShouldBeFalse();
+        v2.KnownTicketStopConfirmed.ShouldBeFalse();
+        v2.StartFenceEpoch.ShouldBeNullOrEmpty();
+        ledger.HasLaunchIntent(ticket.TaskId).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task AgentPipeLoss_ReapsDetachedDescendantsBeforePublishingReceiptAndLeavesPeerRunning()
     {
         if (!OperatingSystem.IsLinux()) return;

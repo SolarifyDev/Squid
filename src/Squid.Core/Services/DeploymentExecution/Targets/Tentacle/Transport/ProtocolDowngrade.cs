@@ -33,7 +33,7 @@ internal static class ProtocolDowngrade
         if (refresher == null) return false;
 
         var capabilities = await refresher.RefreshFromAgentAsync(machineId, endpoint, ct).ConfigureAwait(false);
-        return capabilities != null && !capabilities.RequiresScriptStopProof
+        return capabilities != null && !capabilities.IsMacOS && !capabilities.RequiresScriptStopProof
             && capabilities.SupportedServices.Any(service =>
                 string.Equals(service, "IScriptService/v1", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(service, ScriptServiceCapabilities.V2, StringComparison.OrdinalIgnoreCase));

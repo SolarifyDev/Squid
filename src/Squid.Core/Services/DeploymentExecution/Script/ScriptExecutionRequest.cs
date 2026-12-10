@@ -69,6 +69,8 @@ public class ScriptExecutionRequest
     // The caller owns remote cleanup after an observer timeout and needs the recorded ticket to confirm it.
     public bool RetainTicketOnTimeout { get; set; }
 
+    public bool IsRunbook { get; set; }
+
     // Runtime-only state from the live capability negotiation. Legacy confirmation stays distinct from
     // the Agent's stop-proof fields and requires a known-ticket probe plus a completed cancel.
     public bool? StopProofRequired { get; set; }

@@ -39,9 +39,14 @@ using Xunit;
 
 namespace Squid.E2ETests.Deployments.Tentacle;
 
+public sealed class RunbookListeningE2EFixture : TentacleListeningE2EFixture<RunbookExecutionE2ETests>
+{
+    protected override string StubReportedOs => AgentOperatingSystems.Linux;
+}
+
 [Trait("Category", "E2E")]
-public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecutionE2ETests> fixture)
-    : IClassFixture<TentacleListeningE2EFixture<RunbookExecutionE2ETests>>
+public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
+    : IClassFixture<RunbookListeningE2EFixture>
 {
     [Fact]
     public async Task RunNow_ExecutesPinnedVersionAndPersistsResultsWithoutDeployment()
@@ -255,6 +260,48 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task MacOSRunbook_RejectedWithoutStartOrTicket_NextRunAcquiresSlot(bool useV2)
+    {
+        var starts = 0;
+        var backend = new LocalScriptService();
+        var service = useV2 ? (IScriptService)backend : new BackendScriptServiceAdapter(backend);
+        await using var agent = fixture.StartListeningAgent(service, beforeStart: _ =>
+        {
+            Interlocked.Increment(ref starts);
+            return Task.CompletedTask;
+        }, reportedOs: AgentOperatingSystems.MacOS);
+        var originalEndpoint = await ReadEndpointAsync();
+        var runbook = await CreateRunbookAsync("Runbook macOS dispatch limit");
+        await SeedScriptAsync(runbook.ProcessId, "echo next-run");
+        await PublishAsync(runbook);
+        var (rejected, rejectedJob) = await QueueAsync(runbook);
+        var (waiting, waitingJob) = await QueueAsync(runbook);
+
+        try
+        {
+            await UseListeningAgentAsync(agent.ListeningPort.Value, agent.Thumbprint, useV2);
+            await DeliverAsync(rejectedJob).WaitAsync(TimeSpan.FromSeconds(20));
+
+            Volatile.Read(ref starts).ShouldBe(0);
+            (await ReadTaskAsync(rejected.TaskId)).State.ShouldBe(TaskState.Failed);
+            await fixture.Run<IInFlightScriptStore>(async store => (await store.ListAsync(rejected.TaskId)).ShouldBeEmpty());
+            await fixture.Run<IServerTaskService>(async tasks =>
+                (await tasks.GetTaskLogsAsync(rejected.TaskId)).Items.ShouldContain(line =>
+                    line.MessageText.Contains("cannot verify that all script descendants stopped")));
+
+            await SwitchEndpointAsync(originalEndpoint);
+            await DeliverAsync(waitingJob).WaitAsync(TimeSpan.FromSeconds(20));
+            (await ReadTaskAsync(waiting.TaskId)).State.ShouldBe(TaskState.Success);
+        }
+        finally
+        {
+            await SwitchEndpointAsync(originalEndpoint);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task UserCancelAcrossWorkers_StopsTentacleProcessAndReleasesConcurrencySlot(bool useV2)
     {
         if (OperatingSystem.IsWindows()) return;
@@ -392,10 +439,10 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
         var initialEndpoint = await ReadEndpointAsync();
         var runbook = await CreateRunbookAsync("Runbook lease loss");
         var marker = Path.Combine(Path.GetTempPath(), $"squid-runbook-{Guid.NewGuid():N}.pid");
-        await SeedScriptAsync(runbook.ProcessId, $"echo $$ > '{marker}'; exec sleep 120");
+        await SeedScriptAsync(runbook.ProcessId, $"if [ -s '{marker}' ]; then echo after-recovery; exit 0; fi\necho $$ > '{marker}'; exec sleep 120");
         await PublishAsync(runbook);
         var (run, _) = await QueueAsync(runbook);
-        var (waiting, _) = await QueueAsync(runbook);
+        var (waiting, waitingJob) = await QueueAsync(runbook);
 
         using var lost = new CancellationTokenSource();
         var lease = Substitute.For<IServerTaskLease>();
@@ -455,8 +502,10 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
                 (await checkpoints.LoadAsync(run.TaskId)).ShouldBeNull());
             await AssertActivityClosedAsync(run.TaskId);
 
-            await fixture.Run<IServerTaskDataProvider>(tasks => tasks.TransitionStateAsync(waiting.TaskId, TaskState.Pending, TaskState.Executing));
-            (await ReadTaskAsync(waiting.TaskId)).State.ShouldBe(TaskState.Executing);
+            await DeliverAsync(waitingJob).WaitAsync(TimeSpan.FromSeconds(20));
+            (await ReadTaskAsync(waiting.TaskId)).State.ShouldBe(TaskState.Success);
+            await fixture.Run<IServerTaskService>(async tasks =>
+                (await tasks.GetTaskLogsAsync(waiting.TaskId)).Items.ShouldContain(line => line.MessageText == "after-recovery"));
         }
         finally
         {
