@@ -26,7 +26,7 @@ public static class RunbookDbExceptionMapper
         FindPostgresException(exception) is
         {
             SqlState: PostgresErrorCodes.UniqueViolation,
-            ConstraintName: RunbookRunConfiguration.IdempotencyIndexName
+            ConstraintName: RunbookRunConfiguration.IdempotencyIndexName or "pk_runbook_run_request"
         };
 
     private static PostgresException FindPostgresException(Exception exception)

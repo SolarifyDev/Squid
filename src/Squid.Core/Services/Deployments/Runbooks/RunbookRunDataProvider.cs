@@ -39,6 +39,8 @@ public interface IRunbookRunDataProvider : IScopedDependency
 
     Task RecoverUndispatchedAsync(DateTimeOffset dispatchCutoff,
         CancellationToken cancellationToken = default);
+
+    Task PruneSettledCheckpointsAsync(DateTimeOffset settledBefore, int batchSize, CancellationToken ct);
 }
 
 public sealed class RunbookRunDataProvider(
@@ -87,11 +89,21 @@ public sealed class RunbookRunDataProvider(
             .Include(run => run.Task)
             .SingleOrDefaultAsync(cancellationToken);
 
-    public Task<RunbookRun> FindByIdempotencyKeyAsync(int runbookId, int userId, Guid key, CancellationToken ct) =>
-        repository.QueryNoTracking<RunbookRun>(run =>
+    public async Task<RunbookRun> FindByIdempotencyKeyAsync(int runbookId, int userId, Guid key, CancellationToken ct)
+    {
+        // Read the receipt first: a run committed between the two reads must not
+        // be mistaken for pruned history. Insert still fences any missed race.
+        var accepted = await history.HasRunRequestAsync(runbookId, userId, key, ct).ConfigureAwait(false);
+        var existing = await repository.QueryNoTracking<RunbookRun>(run =>
                 run.RunbookId == runbookId && run.InitiatedBy == userId && run.IdempotencyKey == key)
             .Include(run => run.Task)
-            .SingleOrDefaultAsync(ct);
+            .SingleOrDefaultAsync(ct).ConfigureAwait(false);
+        if (existing == null && accepted)
+            throw new RunbookConflictException("runbook.run_history_pruned",
+                "This request was already accepted, but its Runbook run history was removed.");
+
+        return existing;
+    }
 
     public async Task<GetRunbookRunsResponseData> GetHistoryAsync(
         Runbook runbook, HashSet<int> allowedEnvironmentIds, int pageIndex, int pageSize, CancellationToken ct)
@@ -157,6 +169,31 @@ public sealed class RunbookRunDataProvider(
                                       && task.QueueTime < dispatchCutoff,
             "Runbook dispatch was not confirmed. The task was closed and will not be replayed.",
             cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task PruneSettledCheckpointsAsync(DateTimeOffset settledBefore, int batchSize, CancellationToken ct)
+    {
+        // Terminal task states cannot resume. Still require an empty ledger:
+        // administrative force-cancel can leave remote stop evidence unknown.
+        // Give the normal completion path time to close logs and activities.
+        var settled = repository.QueryNoTracking<RunbookRun>(run =>
+                run.Task.ServerTaskType == RunbookTaskTypes.Runbook && run.Task.LeaseOwner == null
+                && run.Task.SpaceId == run.SpaceId && run.Task.ProjectId == run.ProjectId
+                && run.Task.EnvironmentId == run.EnvironmentId
+                && RunbookHistoryDataProvider.TerminalStates.Contains(run.Task.State)
+                && run.Task.CompletedTime < settledBefore)
+            .Select(run => run.ServerTaskId);
+        var checkpointIds = repository.QueryNoTracking<DeploymentExecutionCheckpoint>(checkpoint =>
+                checkpoint.DeploymentId == null
+                && (checkpoint.InFlightScriptsJson == "[]" || checkpoint.InFlightScriptsJson == "{}")
+                && settled.Contains(checkpoint.ServerTaskId))
+            .OrderBy(checkpoint => checkpoint.Id).Select(checkpoint => checkpoint.Id).Take(batchSize);
+
+        // Recheck the ledger on the row being deleted, including after waiting
+        // for a concurrent update, rather than deleting previously read IDs.
+        await repository.ExecuteDeleteAsync<DeploymentExecutionCheckpoint>(checkpoint =>
+            checkpointIds.Contains(checkpoint.Id)
+            && (checkpoint.InFlightScriptsJson == "[]" || checkpoint.InFlightScriptsJson == "{}"), ct).ConfigureAwait(false);
     }
 
     private Task<int> MarkFailedAsync(Expression<Func<ServerTaskEntity, bool>> predicate, string message, CancellationToken ct)

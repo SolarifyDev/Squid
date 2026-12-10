@@ -240,6 +240,38 @@ public class HalibutInFlightScriptCancellerTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunbookCancellation_PersistsAnEmptyLedgerOnlyAfterEveryStopIsVerified(bool lastStopConfirmed)
+    {
+        var first = new InFlightScript(new DispatchSlot(1, 10, 100), "first", ScriptProtocolVersion.V1);
+        var last = new InFlightScript(new DispatchSlot(1, 10, 101), "last", ScriptProtocolVersion.V1);
+        Recorded(first, last);
+        Machines(1);
+        var agent = new Mock<IAsyncScriptService>();
+        agent.Setup(a => a.CancelScriptAsync(It.IsAny<CancelScriptCommand>()))
+            .ReturnsAsync((CancelScriptCommand command) =>
+            {
+                var confirmed = command.Ticket.TaskId == first.Ticket || lastStopConfirmed;
+                return new ScriptStatusResponse(command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0)
+                {
+                    StopConfirmed = confirmed,
+                    KnownTicketStopConfirmed = confirmed
+                };
+            });
+
+        var canceller = Canceller(agent.Object, new FakeV2Agent(_events));
+        (await canceller.TryCancelAllAsync(TaskId)).ShouldBe(lastStopConfirmed);
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, It.IsAny<DispatchSlot>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+
+        (await canceller.TryCancelAllAndClearAsync(TaskId)).ShouldBe(lastStopConfirmed);
+        var expected = lastStopConfirmed ? Times.Once() : Times.Never();
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, first.Slot, first.Ticket, It.IsAny<CancellationToken>()), expected);
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, last.Slot, last.Ticket, It.IsAny<CancellationToken>()), expected);
+    }
+
+    [Theory]
     [InlineData(ScriptExitCodes.UnknownResult, false, false)]
     [InlineData(ScriptExitCodes.Canceled, false, false)]
     [InlineData(ScriptExitCodes.Canceled, true, false)]

@@ -45,12 +45,15 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
     }
 
     public async Task CancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
-        await CancelRecordedScriptsAsync(serverTaskId, waitForStop: false, ct).ConfigureAwait(false);
+        await CancelRecordedScriptsAsync(serverTaskId, waitForStop: false, clearConfirmed: false, ct).ConfigureAwait(false);
 
     public Task<bool> TryCancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
-        CancelRecordedScriptsAsync(serverTaskId, waitForStop: true, ct);
+        CancelRecordedScriptsAsync(serverTaskId, waitForStop: true, clearConfirmed: false, ct);
 
-    private async Task<bool> CancelRecordedScriptsAsync(int serverTaskId, bool waitForStop, CancellationToken ct)
+    public Task<bool> TryCancelAllAndClearAsync(int serverTaskId, CancellationToken ct = default) =>
+        CancelRecordedScriptsAsync(serverTaskId, waitForStop: true, clearConfirmed: true, ct);
+
+    private async Task<bool> CancelRecordedScriptsAsync(int serverTaskId, bool waitForStop, bool clearConfirmed, CancellationToken ct)
     {
         var scripts = await ListScriptsAsync(serverTaskId, ct).ConfigureAwait(false);
 
@@ -62,7 +65,14 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         var endpoints = await ResolveEndpointsAsync(scripts, ct).ConfigureAwait(false);
 
         var confirmed = await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, waitForStop, ct))).ConfigureAwait(false);
-        return confirmed.All(stopped => stopped);
+        if (confirmed.Any(stopped => !stopped)) return false;
+
+        // The store shares the scoped DbContext. Persist confirmations serially.
+        if (clearConfirmed)
+            foreach (var script in scripts)
+                await _store.ClearIfCurrentAsync(serverTaskId, script.Slot, script.Ticket, ct).ConfigureAwait(false);
+
+        return true;
     }
 
     private async Task<IReadOnlyList<InFlightScript>> ListScriptsAsync(int serverTaskId, CancellationToken ct)

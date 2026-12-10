@@ -19,6 +19,7 @@ using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.Deployments.Checkpoints;
@@ -108,6 +109,100 @@ public class RunbookExecutionE2ETests(TentacleListeningE2EFixture<RunbookExecuti
             nodes.Single(node => node.ParentId == null).Status.ShouldBe(DeploymentActivityLogNodeStatus.Success);
             nodes.ShouldContain(node => node.NodeType == DeploymentActivityLogNodeType.Action && node.Status == DeploymentActivityLogNodeStatus.Success);
         });
+    }
+
+    [Fact]
+    public async Task Retention_PrunesHistoryWithoutReplayingTheAcceptedRequest()
+    {
+        var marker = Path.Combine(Path.GetTempPath(), $"squid-runbook-{Guid.NewGuid():N}.txt");
+        var runbook = await CreateRunbookAsync("Runbook retained request");
+        await SeedScriptAsync(runbook.ProcessId, $"echo executed >> '{marker}'");
+        var snapshot = await PublishAsync(runbook);
+        var command = new RunRunbookCommand
+        {
+            Id = runbook.Id, ProjectId = runbook.ProjectId, SpaceId = runbook.SpaceId,
+            EnvironmentId = fixture.EnvironmentId, IdempotencyKey = Guid.NewGuid(), ExpectedSnapshotId = snapshot.Id
+        };
+        var jobs = new MockSquidBackgroundJobClient { AsyncJobId = Guid.NewGuid().ToString("N") };
+        Task<RunRunbookResponse> SubmitAsync() => fixture.Run<IMediator, RunRunbookResponse>(
+            mediator => mediator.SendAsync<RunRunbookCommand, RunRunbookResponse>(command), builder =>
+            {
+                builder.RegisterType<HttpContextAccessor>().As<IHttpContextAccessor>();
+                builder.RegisterInstance(jobs).As<ISquidBackgroundJobClient>();
+            });
+
+        try
+        {
+            var responses = await Task.WhenAll(SubmitAsync(), SubmitAsync());
+            var run = responses[0].Data;
+            responses[1].Data.TaskId.ShouldBe(run.TaskId);
+            await DeliverAsync((Expression<Func<IRunbookTaskExecutor, Task>>)jobs.EnqueuedJobs.Single());
+            (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Success);
+
+            var (newer, _) = await QueueAsync(runbook);
+            await fixture.Run<SquidDbContext>(async db =>
+            {
+                var row = await db.Set<Runbook>().SingleAsync(row => row.Id == runbook.Id);
+                row.RunRetentionPolicy = new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Runs, 1);
+                await db.SaveChangesAsync();
+                await db.Set<RunbookRun>().Where(row => row.Id == run.Id).ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.CreatedDate, DateTimeOffset.UtcNow.AddDays(-1)));
+            });
+            await fixture.Run<IRunbookRetentionService>(service => service.EnforceAsync(CancellationToken.None));
+            await fixture.Run<SquidDbContext>(async db =>
+            {
+                (await db.Set<RunbookRun>().AnyAsync(row => row.Id == run.Id)).ShouldBeFalse();
+                (await db.Set<ServerTask>().AnyAsync(task => task.Id == run.TaskId)).ShouldBeFalse();
+                (await db.Set<RunbookRun>().AnyAsync(row => row.Id == newer.Id)).ShouldBeTrue();
+            });
+
+            var conflict = await Should.ThrowAsync<RunbookConflictException>(SubmitAsync);
+            conflict.Code.ShouldBe("runbook.run_history_pruned");
+            jobs.EnqueuedJobs.ShouldHaveSingleItem();
+            (await File.ReadAllLinesAsync(marker)).ShouldBe(["executed"]);
+        }
+        finally
+        {
+            File.Delete(marker);
+        }
+    }
+
+    [Fact]
+    public async Task Reaper_RetriesCheckpointCleanupAfterWorkerCommittedTheTerminalState()
+    {
+        var runbook = await CreateRunbookAsync("Runbook checkpoint retry");
+        await SeedScriptAsync(runbook.ProcessId, "echo finished");
+        await PublishAsync(runbook);
+        var (run, _) = await QueueAsync(runbook);
+
+        await Should.ThrowAsync<IOException>(() => fixture.Run<IRunbookTaskExecutor, bool>(async executor =>
+        {
+            await executor.ProcessAsync(run.TaskId, CancellationToken.None);
+            return true;
+        }, builder =>
+        {
+            builder.Register(ctx =>
+            {
+                var real = ctx.Resolve<DeploymentCheckpointService>();
+                var checkpoints = Substitute.For<IDeploymentCheckpointService>();
+                checkpoints.EnsureExistsAsync(Arg.Any<int>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
+                    .Returns(call => real.EnsureExistsAsync(call.ArgAt<int>(0), call.ArgAt<int?>(1), call.ArgAt<CancellationToken>(2)));
+                checkpoints.DeleteAsync(run.TaskId, Arg.Any<CancellationToken>())
+                    .Returns(Task.FromException(new IOException("Checkpoint cleanup failed")));
+                return checkpoints;
+            }).As<IDeploymentCheckpointService>();
+        }));
+
+        (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Success);
+        await fixture.Run<IServerTaskLeaseReaperService>(reaper => reaper.ReapStaleAsync());
+        await fixture.Run<IDeploymentCheckpointService>(async checkpoints =>
+            (await checkpoints.LoadAsync(run.TaskId)).ShouldNotBeNull());
+        await fixture.Run<SquidDbContext>(db => db.Set<ServerTask>().Where(task => task.Id == run.TaskId)
+            .ExecuteUpdateAsync(update => update.SetProperty(task => task.CompletedTime, DateTimeOffset.UtcNow.AddHours(-1))));
+        await fixture.Run<IServerTaskLeaseReaperService>(reaper => reaper.ReapStaleAsync());
+        await fixture.Run<IDeploymentCheckpointService>(async checkpoints =>
+            (await checkpoints.LoadAsync(run.TaskId)).ShouldBeNull());
+        (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Success);
     }
 
     [Fact]

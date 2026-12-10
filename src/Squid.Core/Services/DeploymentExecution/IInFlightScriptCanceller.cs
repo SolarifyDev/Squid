@@ -14,4 +14,7 @@ public interface IInFlightScriptCanceller : IScopedDependency
 
     /// <summary>True only if no recorded script is still running or unconfirmed.</summary>
     Task<bool> TryCancelAllAsync(int serverTaskId, CancellationToken ct = default);
+
+    /// <summary>Persists an empty ticket ledger before the Runbook transitions to a terminal state.</summary>
+    Task<bool> TryCancelAllAndClearAsync(int serverTaskId, CancellationToken ct = default);
 }

@@ -11,6 +11,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
 public class RunbookUpgradeMigrationTests
 {
     private const string HardeningScript = "20261202_harden_runbook_run.sql";
+    private const string RequestRecordScript = "20261209_record_runbook_run_requests.sql";
 
     [Fact]
     public async Task Upgrade_BackfillsPendingRunsAndPreservesExistingDeploymentCheckpoints()
@@ -26,17 +27,7 @@ public class RunbookUpgradeMigrationTests
         EnsureDatabase.For.PostgresqlDatabase(connectionString);
         try
         {
-            var previous = DeployChanges.To.PostgresqlDatabase(connectionString)
-                .WithScriptsFromFileSystem(Path.Combine(AppContext.BaseDirectory, DbUpRunner.ScriptFolder),
-                    new FileSystemScriptOptions
-                    {
-                        IncludeSubDirectories = true,
-                        Filter = file => string.CompareOrdinal(Path.GetFileName(file), HardeningScript) < 0
-                    })
-                .WithTransaction()
-                .Build()
-                .PerformUpgrade();
-            if (!previous.Successful) throw previous.Error;
+            UpgradeToBefore(connectionString, HardeningScript);
 
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync();
@@ -44,7 +35,7 @@ public class RunbookUpgradeMigrationTests
             (await ReadAsync(connection, "SELECT concurrency_tag FROM server_task WHERE id = 101")).ShouldBe(DBNull.Value);
             (await ReadAsync(connection, CheckpointNullability)).ShouldBe("NO");
 
-            new DbUpRunner(connectionString).Run();
+            UpgradeToBefore(connectionString, RequestRecordScript);
 
             (await ReadAsync(connection, "SELECT concurrency_tag FROM server_task WHERE id = 101")).ShouldBe("runbook:21:env-42");
             (await ReadAsync(connection, "SELECT concurrency_tag FROM server_task WHERE id = 102")).ShouldBe("deployment:10:env-42");
@@ -64,11 +55,46 @@ public class RunbookUpgradeMigrationTests
                 """);
             (await ReadAsync(connection, "SELECT deployment_id FROM deployment_execution_checkpoint WHERE server_task_id = 101"))
                 .ShouldBe(DBNull.Value);
+
+            // The now-live Runbook service could have accepted a keyed request before this upgrade.
+            await ExecuteAsync(connection, """
+                UPDATE runbook_run SET idempotency_key = '27156ba7-5eb4-44d7-834c-71dbca1c00d8'
+                WHERE server_task_id = 101;
+                """);
+            new DbUpRunner(connectionString).Run();
+            await ExecuteAsync(connection, """
+                DELETE FROM runbook_run WHERE server_task_id = 101;
+                """);
+            (await ReadAsync(connection, """
+                SELECT idempotency_key FROM runbook_run_request WHERE runbook_id = 21 AND initiated_by = 8888
+                """)).ShouldBe(Guid.Parse("27156ba7-5eb4-44d7-834c-71dbca1c00d8"));
+
+            var duplicate = await Should.ThrowAsync<PostgresException>(() => ExecuteAsync(connection, """
+                INSERT INTO runbook_run (runbook_id, snapshot_id, server_task_id, project_id, space_id, environment_id, initiated_by, idempotency_key)
+                VALUES (21, 22, 101, 10, 1, 42, 8888, '27156ba7-5eb4-44d7-834c-71dbca1c00d8');
+                """));
+            duplicate.SqlState.ShouldBe(PostgresErrorCodes.UniqueViolation);
+            duplicate.ConstraintName.ShouldBe("pk_runbook_run_request");
         }
         finally
         {
             ThrowawayDatabase.Drop(connectionString, database);
         }
+    }
+
+    private static void UpgradeToBefore(string connectionString, string script)
+    {
+        var upgrade = DeployChanges.To.PostgresqlDatabase(connectionString)
+            .WithScriptsFromFileSystem(Path.Combine(AppContext.BaseDirectory, DbUpRunner.ScriptFolder),
+                new FileSystemScriptOptions
+                {
+                    IncludeSubDirectories = true,
+                    Filter = file => string.CompareOrdinal(Path.GetFileName(file), script) < 0
+                })
+            .WithTransaction()
+            .Build()
+            .PerformUpgrade();
+        if (!upgrade.Successful) throw upgrade.Error;
     }
 
     private static async Task<object> ReadAsync(NpgsqlConnection connection, string sql)
