@@ -12,6 +12,7 @@ namespace Squid.Core.Services.DeploymentExecution.Lifecycle.Handlers;
 public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 {
     private const string SystemSource = CurrentUsers.InternalUser.DisplayName;
+    private static readonly TimeSpan LogWriteTimeout = TimeSpan.FromSeconds(10);
 
     private long? _taskNodeId;
     private readonly IDeploymentLogWriter _logWriter;
@@ -20,10 +21,18 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
     private readonly ConcurrentDictionary<(int StepDisplayOrder, string MachineName, int ActionSortOrder), long?> _actionNodes = new();
     private SensitiveValueMasker _masker;
 
-    // Numbering and enqueueing happen under one gate, so the writer's queue (and so its commits) is in number order: a reader that follows the log by
-    // sequence number never sees N+1 committed before N. The first numbered line seeds the counter from the task's highest number, so a resumed run
-    // (a new context) continues after the lines of the run before it.
-    private bool _sequenceSeeded;
+    private long? _committedSequence;
+    private PendingLogWrite _pendingWrite;
+
+    private sealed record PendingLogWrite(long LastSequence, IReadOnlyList<ScriptOutputLine> Lines)
+    {
+        public void Acknowledge()
+        {
+            if (Lines == null) return;
+
+            foreach (var line in Lines) line.Committed = true;
+        }
+    }
 
     public DeploymentActivityLogger(IDeploymentLogWriter logWriter)
     {
@@ -561,9 +570,8 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         try
         {
             var maskedMessage = MaskSensitiveValues(message);
-            await WriteInSequenceAsync(
-                () => _logWriter.AddLogAsync(Ctx.ServerTaskId, Ctx.NextLogSequence(), category, maskedMessage, source, activityNodeId, DateTimeOffset.UtcNow, ct),
-                ct).ConfigureAwait(false);
+            await WriteInSequenceAsync(token => CommitAsync(1, null,
+                firstSequence => _logWriter.AddLogAsync(Ctx.ServerTaskId, firstSequence, category, maskedMessage, source, activityNodeId, DateTimeOffset.UtcNow, token)), ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -575,38 +583,40 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
     {
         if (chunk == null || chunk.Count == 0) return Task.CompletedTask;
 
-        return WriteInSequenceAsync(() => _logWriter.AddLogsAsync(Ctx.ServerTaskId, chunk.Select(line => new ServerTaskLogWriteEntry
+        return WriteInSequenceAsync(token =>
         {
-            Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
-            MessageText = MaskSensitiveValues(line.Text),
-            Source = source,
-            OccurredAt = DateTimeOffset.UtcNow,
-            SequenceNumber = Ctx.NextLogSequence(),
-            ActivityNodeId = activityNodeId
-        }).ToList(), ct), ct);
+            var remaining = chunk.Where(line => !line.Committed).ToList();
+            if (remaining.Count == 0) return Task.CompletedTask;
+
+            return CommitAsync(remaining.Count, remaining, firstSequence => _logWriter.AddLogsAsync(Ctx.ServerTaskId,
+                remaining.Select((line, index) => new ServerTaskLogWriteEntry
+                {
+                    Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
+                    MessageText = MaskSensitiveValues(line.Text),
+                    Source = source,
+                    OccurredAt = DateTimeOffset.UtcNow,
+                    SequenceNumber = firstSequence + index,
+                    ActivityNodeId = activityNodeId
+                }).ToList(), token));
+        }, ct);
     }
 
     private async Task PersistScriptOutputAsync(ScriptExecutionResult execResult, string source, long? activityNodeId, CancellationToken ct)
     {
-        if (execResult?.LogLines == null || execResult.LogLines.Count == 0) return;
+        if (execResult == null || execResult.OutputStreamed) return;
 
-        // Output already streamed live (line-by-line) while the script ran — skip the bulk persist
-        // so those lines are not duplicated. (Set only on the live-streaming Halibut path.)
-        if (execResult.OutputStreamed) return;
+        var chunk = execResult.UnacknowledgedOutput;
+        if (chunk == null)
+        {
+            if (execResult.LogLines == null || execResult.LogLines.Count == 0) return;
 
-        var stderrSet = execResult.StderrLines?.Count > 0 ? new HashSet<string>(execResult.StderrLines, StringComparer.Ordinal) : null;
+            var stderrSet = execResult.StderrLines?.Count > 0 ? new HashSet<string>(execResult.StderrLines, StringComparer.Ordinal) : null;
+            chunk = execResult.LogLines.Select(line => new ScriptOutputLine(line, stderrSet?.Contains(line) == true)).ToList();
+        }
 
         try
         {
-            await WriteInSequenceAsync(() => _logWriter.AddLogsAsync(Ctx.ServerTaskId, execResult.LogLines.Select(line => new ServerTaskLogWriteEntry
-            {
-                Category = stderrSet != null && stderrSet.Contains(line) ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
-                MessageText = MaskSensitiveValues(line),
-                Source = source,
-                OccurredAt = DateTimeOffset.UtcNow,
-                SequenceNumber = Ctx.NextLogSequence(),
-                ActivityNodeId = activityNodeId
-            }).ToList(), ct), ct).ConfigureAwait(false);
+            await PersistScriptChunkAsync(chunk, source, activityNodeId, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -616,23 +626,41 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     // A log tail advances by sequence number. Allocate and commit in the
     // same order so concurrent targets cannot make a poll skip a late batch.
-    private async Task WriteInSequenceAsync(Func<Task> write, CancellationToken ct)
+    private async Task WriteInSequenceAsync(Func<CancellationToken, Task> write, CancellationToken ct)
     {
-        await _logWrites.WaitAsync(ct).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(LogWriteTimeout);
+        await _logWrites.WaitAsync(timeout.Token).ConfigureAwait(false);
         try
         {
-            if (!_sequenceSeeded)
+            if (_committedSequence == null || _pendingWrite != null)
             {
-                Ctx.SeedLogSequence(await _logWriter.GetLastLogSequenceAsync(Ctx.ServerTaskId, CancellationToken.None).ConfigureAwait(false));
-                _sequenceSeeded = true;
+                _committedSequence = await _logWriter.GetLastLogSequenceAsync(Ctx.ServerTaskId, timeout.Token).ConfigureAwait(false);
+                if (_pendingWrite != null && _committedSequence == _pendingWrite.LastSequence)
+                    _pendingWrite.Acknowledge();
+
+                _pendingWrite = null;
             }
 
-            await write().ConfigureAwait(false);
+            await write(timeout.Token).ConfigureAwait(false);
         }
         finally
         {
             _logWrites.Release();
         }
+    }
+
+    private async Task CommitAsync(int count, IReadOnlyList<ScriptOutputLine> lines, Func<long, Task> write)
+    {
+        var firstSequence = _committedSequence.Value + 1;
+        var pending = new PendingLogWrite(firstSequence + count - 1, lines);
+        _pendingWrite = pending;
+
+        await write(firstSequence).ConfigureAwait(false);
+
+        _committedSequence = pending.LastSequence;
+        pending.Acknowledge();
+        _pendingWrite = null;
     }
 
     private async Task FlushLogWriterAsync(CancellationToken ct)
