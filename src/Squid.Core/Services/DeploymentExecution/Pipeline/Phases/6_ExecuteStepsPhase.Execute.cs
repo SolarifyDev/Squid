@@ -17,6 +17,7 @@ using Squid.Message.Constants;
 using Squid.Message.Hardening;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
+using Squid.Core.Services.Deployments.Runbooks;
 
 namespace Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 
@@ -389,6 +390,7 @@ public sealed partial class ExecuteStepsPhase
                     new ScriptProgressReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptOutputChunk = lines }), sinkCt);
 
                 request.ShouldCancelRemoteScript = _ctx.ShouldCancelRemoteScript;
+                request.IsRunbook = string.Equals(_ctx.Task?.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase);
                 if (_ctx.RequireDispatchTicket || _ctx.Lease != null)
                 {
                     request.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;

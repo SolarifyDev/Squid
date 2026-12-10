@@ -142,6 +142,12 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             {
                 throw;
             }
+            catch (RunbookMacOSDispatchRejectedException)
+            {
+                // This deterministic admission decision is not evidence that the Agent
+                // is unreachable. The breaker is shared with normal Deployments.
+                throw;
+            }
             catch (Exception)
             {
                 breaker?.RecordFailure();
@@ -243,6 +249,9 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         public bool? StopProofRequired { get; init; }
     }
 
+    private sealed class RunbookMacOSDispatchRejectedException(string message)
+        : Exceptions.DeploymentTargetException(message);
+
     /// <summary>A ticket a prior run recorded, with the protocol version it was dispatched with.</summary>
     private sealed record RecordedDispatch(string TicketId, ScriptProtocolVersion Version, ScriptDispatchEndpoint? Endpoint);
 
@@ -320,13 +329,19 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
     private async Task<DispatchContext> BindFreshDispatchAsync(DispatchContext dispatch, CancellationToken ct)
     {
-        if (!dispatch.Request.RetainTicketOnTimeout && dispatch.Request.RequiredDispatchLeaseOwner == null) return dispatch;
+        if (!dispatch.Request.IsRunbook && !dispatch.Request.RetainTicketOnTimeout && dispatch.Request.RequiredDispatchLeaseOwner == null) return dispatch;
+        if (dispatch.Request.IsRunbook && (_inFlightStore == null || _capabilitiesRefresher == null))
+            throw new InvalidOperationException("Runbook dispatch requires live Agent capabilities and a durable script ticket store.");
         if (_inFlightStore == null || _capabilitiesRefresher == null) return dispatch;
         var machineId = dispatch.Request.Machine.Id;
         var fresh = await _capabilitiesRefresher.RefreshFromAgentAsync(machineId, dispatch.Endpoint, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (fresh == null)
             throw new HalibutClientException("Could not confirm the Agent's script dispatch identity.");
+
+        if (dispatch.Request.IsRunbook && fresh.IsMacOS)
+            throw new RunbookMacOSDispatchRejectedException(
+                $"Agent '{dispatch.Request.Machine.Name}' cannot run Runbooks on macOS: it cannot verify that all script descendants stopped. Use a supported Runbook target.");
 
         var fencedStart = fresh.SupportedServices.Contains(ScriptServiceCapabilities.FencedStart);
         string epoch = null;
@@ -460,6 +475,13 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             (dispatch.Endpoint.BaseUri.AbsoluteUri != pinned.Uri ||
              !string.Equals(dispatch.Endpoint.RemoteThumbprint, pinned.Thumbprint, StringComparison.OrdinalIgnoreCase)))
             return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());
+
+        if (request.IsRunbook && _capabilitiesRefresher != null)
+        {
+            var fresh = await _capabilitiesRefresher.RefreshFromAgentAsync(request.Machine.Id, dispatch.Endpoint, ct).ConfigureAwait(false);
+            if (fresh == null || fresh.IsMacOS)
+                return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());
+        }
 
         var session = OpenSessionFor(dispatch, recorded.Version);
         var probed = await ProbeRecordedTicketAsync(dispatch, session, existingTicket, ct).ConfigureAwait(false);

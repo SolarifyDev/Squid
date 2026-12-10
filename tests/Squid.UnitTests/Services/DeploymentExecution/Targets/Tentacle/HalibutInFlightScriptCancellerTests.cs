@@ -70,6 +70,34 @@ public class HalibutInFlightScriptCancellerTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MacOSLegacyTicket_StillSendsCancel_ButDoesNotTreatUnverifiedReplyAsStopped(bool v2)
+    {
+        const string ticket = "macos-existing-ticket";
+        Recorded(new InFlightScript(new DispatchSlot(1, 10, 100), ticket, v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD")
+        });
+        Machines(1);
+        var v1Agent = new FakeV1Agent(_events);
+        var v2Agent = new FakeV2Agent(_events);
+        var refresher = new FakeCapabilitiesRefresher(_events)
+        {
+            AgentAnswer = new MachineRuntimeCapabilities
+            {
+                Os = AgentOperatingSystems.MacOS,
+                SupportedServices = v2 ? V2Agent().SupportedServices : V1OnlyAgent().SupportedServices
+            }
+        };
+
+        (await Canceller(v1Agent, v2Agent, refresher: refresher).TryCancelAllAsync(TaskId)).ShouldBeFalse();
+
+        _events.ShouldContain($"{(v2 ? "V2" : "V1")}.Cancel:{ticket}");
+        _events.ShouldNotContain(item => item.Contains("GetStatus", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData(false, "required")]
     [InlineData(true, "required")]
     [InlineData(false, "epoch")]
