@@ -109,25 +109,28 @@ public class ChannelService : IChannelService
     {
         var channel = await _channelDataProvider.GetChannelByIdAsync(channelId, cancellationToken).ConfigureAwait(false) ?? throw new ChannelNotFoundException(channelId);
 
-        await EnsureReferencesInSpaceAsync(channel.SpaceId, model, channel, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesInSpaceAsync(_spaceReferences, channel.SpaceId, model, channel, cancellationToken).ConfigureAwait(false);
 
         return _mapper.Map(model, channel);
     }
 
     private async Task<Channel> MapNewChannelAsync(CreateOrUpdateChannelModel model, CancellationToken cancellationToken)
     {
-        await EnsureReferencesInSpaceAsync(model?.SpaceId ?? 0, model, null, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesInSpaceAsync(_spaceReferences, model?.SpaceId ?? 0, model, null, cancellationToken).ConfigureAwait(false);
 
         return _mapper.Map<Channel>(model);
     }
 
-    // A channel may reference only the project and lifecycle of its own space; what the stored channel already references keeps saving.
-    private async Task EnsureReferencesInSpaceAsync(int spaceId, CreateOrUpdateChannelModel model, Channel stored, CancellationToken cancellationToken)
+    /// <summary>
+    /// A channel may reference only the project and lifecycle of its own space; what the stored channel already references keeps saving. The
+    /// save runs it, and so does a plan's preview of the save, so both refuse the same references.
+    /// </summary>
+    public static async Task EnsureReferencesInSpaceAsync(ISpaceReferenceValidator spaceReferences, int spaceId, CreateOrUpdateChannelModel model, Channel stored, CancellationToken cancellationToken)
     {
         if (model == null) return;
 
-        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Project, Referenced(model.ProjectId), Referenced(stored?.ProjectId), cancellationToken).ConfigureAwait(false);
-        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Lifecycle, Referenced(model.LifecycleId), Referenced(stored?.LifecycleId), cancellationToken).ConfigureAwait(false);
+        await spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Project, Referenced(model.ProjectId), Referenced(stored?.ProjectId), cancellationToken).ConfigureAwait(false);
+        await spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Lifecycle, Referenced(model.LifecycleId), Referenced(stored?.LifecycleId), cancellationToken).ConfigureAwait(false);
     }
 
     // An id of zero or less is the absence of a reference (no lifecycle inherits the project's), not a reference to check.

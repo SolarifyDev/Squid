@@ -9,7 +9,7 @@ namespace Squid.Message.Commands.Deployments.Channel;
 [RequiresPermission(Permission.ChannelEdit)]
 [MessageSummary("Update a channel.")]
 [ChangeRisk(ChangeRisk.Medium)]
-public class UpdateChannelCommand : ICommand, ISpaceScoped
+public class UpdateChannelCommand : ICommand, ISpaceAssignable
 {
     /// <summary>
     /// The channel to replace, which only the canonical route's <c>{id}</c> sets: the legacy body has never carried it (its model has no id
@@ -21,6 +21,7 @@ public class UpdateChannelCommand : ICommand, ISpaceScoped
 
     public CreateOrUpdateChannelModel Channel { get; set; }
     int? ISpaceScoped.SpaceId => Channel?.SpaceId;
+    void ISpaceAssignable.AssignSpace(int spaceId) { if (Channel != null) Channel.SpaceId = spaceId; }
 }
 
 public class UpdateChannelResponse : SquidResponse<ChannelDto>

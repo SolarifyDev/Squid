@@ -9,12 +9,13 @@ namespace Squid.Message.Commands.Machine;
 [RequiresPermission(Permission.MachineEdit)]
 [MessageSummary("Replace a machine policy.")]
 [ChangeRisk(ChangeRisk.Medium)]
-public class UpdateMachinePolicyCommand : ICommand, ISpaceScoped
+public class UpdateMachinePolicyCommand : ICommand, ISpaceAssignable
 {
     [ResourceScope(ResourceKind.MachinePolicy)]
     public int Id { get; set; }
     public MachinePolicyDto MachinePolicy { get; set; }
     int? ISpaceScoped.SpaceId => MachinePolicy?.SpaceId;
+    void ISpaceAssignable.AssignSpace(int spaceId) { if (MachinePolicy != null) MachinePolicy.SpaceId = spaceId; }
 }
 
 public class UpdateMachinePolicyResponse : SquidResponse<MachinePolicyDto>

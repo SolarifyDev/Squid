@@ -25,6 +25,7 @@ using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Interruption;
+using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.Variable;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
@@ -32,6 +33,7 @@ using Squid.Message.Enums.Deployments;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Deployments.Process;
+using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Deployments.Environment;
@@ -51,6 +53,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 {
     private const int Allowed = 7300;
     private const int Unprivileged = 7301;
+    private const int Administrator = 7302;
 
     private static readonly RecordingCacheManager Cache = new();
 
@@ -60,7 +63,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 
     private const string Secret = "plan-preview-secret-value";
 
-    private sealed record World(int Environment, int Doomed, int Release, int Interruption, int VariableSet, int Project, int Foreign, int Scoped, int Process, int Step);
+    private sealed record World(int Environment, int Doomed, int Release, int Interruption, int VariableSet, int Project, int Foreign, int Scoped, int Process, int Step, int Group, int Lifecycle, int ForeignGroup, int ForeignLifecycle);
 
     public enum Credential { Session, UserKey, AiAgentKey }
 
@@ -227,6 +230,25 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         plan.Token.ShouldBeNull();
     }
 
+    // The plan's space is the project's space even when the project's body names none, so a project group or lifecycle of another space is a
+    // blocker at preview, as the save refuses it. The caller is a system administrator, whom authorization lets act on resources of several
+    // spaces at once, so only the same-space check stands in the way.
+    [Fact]
+    public async Task AProjectNamingAnotherSpacesGroupOrLifecycle_IsBlockedAtPreview_AsTheSaveRefusesIt_AndWritesNothing()
+    {
+        var world = await SeedAsync();
+        var before = await SnapshotAsync();
+
+        var plan = await PreviewAsync(Administrator, Binder(world), null, "create-project-foreign", "update-project-foreign", "create-project");
+
+        (await SnapshotAsync()).ShouldBe(before);
+        plan.Operations.Select(o => (o.Ref, o.Outcome, string.Join(",", o.Blockers.Select(b => b.Code)))).ShouldBe([("create-project-foreign", PlanOperationOutcome.Blocked, PlanIssueCodes.ReferencesOutsideSpace), ("update-project-foreign", PlanOperationOutcome.Blocked, PlanIssueCodes.ReferencesOutsideSpace), ("create-project", PlanOperationOutcome.Ready, "")]);
+        plan.Operations[0].Blockers.Single().Message.ShouldBe($"ProjectGroup {world.ForeignGroup} not found in space 1");
+        plan.Operations[1].Blockers.Single().Message.ShouldBe($"Lifecycle {world.ForeignLifecycle} not found in space 1");
+        plan.Operations.ShouldAllBe(o => o.Completeness == PreviewCompleteness.Rich);
+        plan.Token.ShouldBeNull();
+    }
+
     [Fact]
     public async Task APreviewerThatFails_BlocksOnlyItsOwnOperation_UnderAStableCode()
     {
@@ -348,7 +370,11 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         [typeof(UpdateDeploymentStepCommand)] = world => new UpdateDeploymentStepCommand { Id = world.Step, ProcessId = world.Process, Step = new CreateOrUpdateDeploymentStepModel { Name = "guard", Actions = [new CreateOrUpdateDeploymentActionModel { Name = "guard", ActionType = SpecialVariables.ActionTypes.Script, Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.ScriptBody, PropertyValue = "echo" }] }] } },
         [typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand)] = world => new Squid.Message.Commands.Deployments.Release.CreateReleaseCommand { ProjectId = world.Project, Version = "9.9.9-guard" },
         [typeof(Squid.Message.Commands.Publishing.PublishPackageCommand)] = world => new Squid.Message.Commands.Publishing.PublishPackageCommand { PackageId = "guard", Version = "1.0.0", EnvironmentId = world.Environment, TargetRoles = ["web"], Inputs = new() { ["hostPort"] = "8080" } },
-        [typeof(Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand)] = _ => new Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand { Id = 1, FeedType = "BuiltIn", Name = "guard" }
+        [typeof(Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand)] = _ => new Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand { Id = 1, FeedType = "BuiltIn", Name = "guard" },
+        [typeof(CreateProjectCommand)] = world => new CreateProjectCommand { Project = ProjectBody(world.Group, world.Lifecycle) },
+        [typeof(UpdateProjectCommand)] = world => new UpdateProjectCommand { Id = world.Project, Project = ProjectBody(world.Group, world.Lifecycle) },
+        [typeof(Squid.Message.Commands.Deployments.Channel.CreateChannelCommand)] = world => new Squid.Message.Commands.Deployments.Channel.CreateChannelCommand { Channel = new() { Name = "guard", ProjectId = world.Project, LifecycleId = world.Lifecycle } },
+        [typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand)] = world => new Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand { Channel = new() { Name = "guard", ProjectId = world.Project, LifecycleId = world.Lifecycle } }
     };
 
     private static string MethodOf(Type commandType) => commandType.Name.StartsWith("Create") ? "POST" : commandType.Name.StartsWith("Delete") ? "DELETE" : "PUT";
@@ -426,8 +452,16 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         ["create-scope-protected"] = () => CreateVariables(world, Variable("Region", "eu", world.Environment)),
         ["secret"] = () => SaveVariables(world, new VariableModel { Name = "Password", Value = Secret, IsSensitive = true }, Variable("Region", "visible-value", 0)),
         ["secret-stale"] = () => SaveVariables(world, 0, new VariableModel { Name = "Password", Value = Secret, IsSensitive = true }),
-        ["delete-variables"] = () => new BoundOperation(new DeleteVariableSetCommand { Id = world.VariableSet }, "DELETE", typeof(DeleteVariableSetResponse), ["Id"], [])
+        ["delete-variables"] = () => new BoundOperation(new DeleteVariableSetCommand { Id = world.VariableSet }, "DELETE", typeof(DeleteVariableSetResponse), ["Id"], []),
+        ["create-project"] = () => CreateProject(world.Group, world.Lifecycle),
+        ["create-project-foreign"] = () => CreateProject(world.ForeignGroup, world.Lifecycle),
+        ["update-project-foreign"] = () => new BoundOperation(new UpdateProjectCommand { Id = world.Project, Project = ProjectBody(world.Group, world.ForeignLifecycle) }, "PUT", typeof(UpdateProjectResponse), ["Id"], [])
     });
+
+    // A project's body as an AI agent sends it: no space of its own, the plan's is meant.
+    private static BoundOperation CreateProject(int groupId, int lifecycleId) => new(new CreateProjectCommand { Project = ProjectBody(groupId, lifecycleId) }, "POST", typeof(CreateProjectResponse), [], []);
+
+    private static CreateOrUpdateProjectModel ProjectBody(int groupId, int lifecycleId) => new() { Name = $"Project {Guid.NewGuid():N}", Slug = $"project-{Guid.NewGuid():N}", Json = "{}", ProjectGroupId = groupId, LifecycleId = lifecycleId };
 
     private static BoundOperation SaveVariables(World world, params VariableModel[] variables) => SaveVariables(world, null, variables);
 
@@ -512,6 +546,8 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
             var doomed = await builder.CreateEnvironmentAsync($"Doomed {suffix}");
             var foreign = await builder.CreateEnvironmentAsync($"Foreign {suffix}");
             var scoped = await builder.CreateEnvironmentAsync($"Scoped {suffix}");
+            var foreignGroup = await builder.CreateProjectGroupAsync($"Foreign group {suffix}");
+            var foreignLifecycle = await builder.CreateLifecycleAsync($"Foreign lifecycle {suffix}");
             var (process, step) = await DeployableProcessAsync(builder);
             var project = await builder.CreateProjectAsync(0, process.Id, group.Id, lifecycle.Id, $"Project {suffix}");
             var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == project.Id);
@@ -530,13 +566,17 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 
             release.ProjectDeploymentProcessSnapshotId = (await snapshots.SnapshotProcessFromIdAsync(process.Id)).Id;
             foreign.SpaceId = 2;
+            foreignGroup.SpaceId = 2;
+            foreignLifecycle.SpaceId = 2;
             db.Update(release);
             db.Update(foreign);
+            db.Update(foreignGroup);
+            db.Update(foreignLifecycle);
             db.Set<DeploymentInterruption>().Add(interruption);
             db.Set<VariableScope>().Add(new VariableScope { VariableId = stored.Id, ScopeType = VariableScopeType.Environment, ScopeValue = scoped.Id.ToString() });
             await db.SaveChangesAsync();
 
-            world = new World(environment.Id, doomed.Id, release.Id, interruption.Id, variableSet.Id, project.Id, foreign.Id, scoped.Id, process.Id, step.Id);
+            world = new World(environment.Id, doomed.Id, release.Id, interruption.Id, variableSet.Id, project.Id, foreign.Id, scoped.Id, process.Id, step.Id, group.Id, lifecycle.Id, foreignGroup.Id, foreignLifecycle.Id);
         });
 
         await GrantAsync();
@@ -571,6 +611,15 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
             await teams.AddAsync(team);
             await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = Allowed });
             await scopedRoles.AddAsync(new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = 1 });
+
+            var administration = new UserRole { Name = "System administration", IsBuiltIn = false };
+            await roles.AddAsync(administration);
+            await roles.SetPermissionsAsync(administration.Id, Enum.GetValues<Permission>().Select(p => p.ToString()).ToList());
+
+            var administrators = new Team { Name = "plan-preview-administrators", SpaceId = 1 };
+            await teams.AddAsync(administrators);
+            await teams.AddMemberAsync(new TeamMember { TeamId = administrators.Id, UserId = Administrator });
+            await scopedRoles.AddAsync(new ScopedUserRole { TeamId = administrators.Id, UserRoleId = administration.Id, SpaceId = null });
         });
     }
 
