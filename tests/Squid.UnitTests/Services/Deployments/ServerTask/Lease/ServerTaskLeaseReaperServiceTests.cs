@@ -130,7 +130,7 @@ public class ServerTaskLeaseReaperServiceTests
         keeper.Setup(k => k.Start(8, It.IsAny<string>())).Returns(Mock.Of<IServerTaskLease>());
         _leases.Setup(l => l.ClaimRunningAsync(8, It.IsAny<string>(), StaleAfter, It.IsAny<CancellationToken>())).ReturnsAsync(1);
         var order = new List<string>();
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>()))
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>()))
             .Callback(() => order.Add("agent")).ReturnsAsync(confirmed);
         _taskService.Setup(s => s.TransitionStateAsync(8, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Callback(() => order.Add("state")).Returns(Task.CompletedTask);

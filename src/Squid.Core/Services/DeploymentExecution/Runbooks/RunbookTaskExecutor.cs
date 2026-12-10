@@ -123,7 +123,7 @@ public sealed class RunbookTaskExecutor(
 
             using var completion = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             var ct = completion.Token;
-            var stopped = await scripts.TryCancelAllAsync(serverTaskId, ct).ConfigureAwait(false);
+            var stopped = await scripts.TryCancelAllAndClearAsync(serverTaskId, ct).ConfigureAwait(false);
             var message = exception is OperationCanceledException || cancellationToken.IsCancellationRequested
                 ? "Runbook execution was interrupted. The task will not be replayed."
                 : exception.Message;

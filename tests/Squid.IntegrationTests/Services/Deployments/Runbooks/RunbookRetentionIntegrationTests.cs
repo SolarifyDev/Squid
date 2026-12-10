@@ -2,9 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Enums.Deployments;
@@ -39,13 +41,19 @@ public sealed class RunbookRetentionIntegrationTests : IntegrationTestBase<Runbo
 
         var activeTaskId = runs.Single(run => run.Kind == "active").TaskId;
         var checkpointTaskId = runs.Single(run => run.Kind == "checkpoint").TaskId;
+        var slot = new DispatchSlot(1, 2, 3);
+        await Run<IInFlightScriptStore>(scripts => scripts.RecordDispatchedAsync(checkpointTaskId, slot, "unverified-ticket"));
         await Run<SquidDbContext>(async db =>
         {
             await db.Set<ServerTask>().Where(task => task.Id == activeTaskId)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.State, "Unknown"));
-            await db.Set<DeploymentExecutionCheckpoint>().Where(checkpoint => checkpoint.ServerTaskId == checkpointTaskId)
-                .ExecuteDeleteAsync();
+            await db.Set<ServerTask>().Where(task => task.Id == checkpointTaskId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.CompletedTime, DateTimeOffset.UtcNow.AddHours(-1)));
         });
+
+        await Run<IServerTaskLeaseReaperService>(reaper => reaper.ReapStaleAsync());
+        await Run<IInFlightScriptStore>(async scripts =>
+            (await scripts.ListAsync(checkpointTaskId)).ShouldHaveSingleItem().Ticket.ShouldBe("unverified-ticket"));
 
         await Run<IRunbookService>(async service =>
         {
@@ -53,6 +61,16 @@ public sealed class RunbookRetentionIntegrationTests : IntegrationTestBase<Runbo
             conflict.Code.ShouldBe("runbook.active_history");
         });
         await AssertHistoryAsync(runbook.Id, runs, expected);
+
+        await Run<IInFlightScriptStore>(scripts => scripts.ClearIfCurrentAsync(checkpointTaskId, slot, "unverified-ticket"));
+        await Run<IServerTaskLeaseReaperService>(reaper => reaper.ReapStaleAsync());
+        await Run<IDeploymentCheckpointService>(async checkpoints =>
+            (await checkpoints.LoadAsync(checkpointTaskId)).ShouldBeNull());
+
+        // The unknown state still blocks deletion after the settled checkpoint is gone.
+        await Run<IRunbookService>(async service =>
+            (await Should.ThrowAsync<RunbookConflictException>(() => service.DeleteRunbookAsync(delete)))
+                .Code.ShouldBe("runbook.active_history"));
 
         await Run<SquidDbContext>(db => db.Set<ServerTask>().Where(task => task.Id == activeTaskId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.State, TaskState.Success)));
@@ -63,6 +81,47 @@ public sealed class RunbookRetentionIntegrationTests : IntegrationTestBase<Runbo
         {
             (await db.Set<Runbook>().AnyAsync(item => item.Id == runbook.Id)).ShouldBeFalse();
             (await db.Set<RunbookSnapshot>().AnyAsync(item => item.RunbookId == runbook.Id)).ShouldBeFalse();
+        });
+    }
+
+    [Fact]
+    public async Task Retention_MigratedNullPoliciesUseTheExistingPerEnvironmentDefault()
+    {
+        var (runbook, runs) = await SeedHistoryAsync(null);
+        var originalTaskId = runs.Single(run => run.Kind == "old").TaskId;
+        await Run<SquidDbContext>(async db =>
+        {
+            var space = await db.Set<Space>().SingleAsync(space => space.Id == runbook.SpaceId);
+            space.DefaultRunbookRunRetentionPolicy = null;
+            await db.SaveChangesAsync();
+
+            // Insert terminal history in just one environment, beyond the existing default cap.
+            await db.Database.ExecuteSqlAsync($"""
+                WITH tasks AS (
+                    INSERT INTO server_task (name, description, state, server_task_type, queue_time, completed_time,
+                                             project_id, space_id, environment_id, has_warnings_or_errors, duration_seconds)
+                    SELECT task.name, task.description, task.state, task.server_task_type, now(), now(),
+                           task.project_id, task.space_id, task.environment_id, task.has_warnings_or_errors, task.duration_seconds
+                    FROM server_task task CROSS JOIN generate_series(1, 101)
+                    WHERE task.id = {originalTaskId}
+                    RETURNING id
+                )
+                INSERT INTO runbook_run (runbook_id, snapshot_id, server_task_id, project_id, space_id,
+                                         environment_id, initiated_by, created_date)
+                SELECT run.runbook_id, run.snapshot_id, tasks.id, run.project_id, run.space_id,
+                       run.environment_id, run.initiated_by, now()
+                FROM tasks CROSS JOIN runbook_run run
+                WHERE run.server_task_id = {originalTaskId}
+                """);
+        });
+        await Run<IRunbookRetentionService>(service => service.EnforceAsync(CancellationToken.None));
+
+        await Run<SquidDbContext>(async db =>
+        {
+            (await db.Set<RunbookRun>().AnyAsync(run => run.ServerTaskId == originalTaskId)).ShouldBeFalse();
+            var counts = await db.Set<RunbookRun>().Where(run => run.RunbookId == runbook.Id)
+                .GroupBy(run => run.EnvironmentId).Select(group => group.Count()).OrderBy(count => count).ToArrayAsync();
+            counts.ShouldBe([2, 102]); // 100 newest, plus the older active and checkpointed runs.
         });
     }
 

@@ -8,7 +8,13 @@ namespace Squid.Core.Services.Deployments.Runbooks;
 
 public sealed class RunbookHistoryDataProvider(SquidDbContext dbContext, IRepository repository) : IScopedDependency
 {
-    private static readonly string[] TerminalStates = [TaskState.Success, TaskState.Failed, TaskState.Cancelled, TaskState.TimedOut];
+    internal static readonly string[] TerminalStates = [TaskState.Success, TaskState.Failed, TaskState.Cancelled, TaskState.TimedOut];
+
+    public Task<bool> HasRunRequestAsync(int runbookId, int initiatedBy, Guid key, CancellationToken ct) =>
+        dbContext.Database.SqlQuery<int>($"""
+            SELECT 1 AS "Value" FROM runbook_run_request
+            WHERE runbook_id = {runbookId} AND initiated_by = {initiatedBy} AND idempotency_key = {key}
+            """).AnyAsync(ct);
 
     public async Task<bool> LockRunbookAsync(int id, CancellationToken ct)
     {

@@ -1008,6 +1008,7 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
         {
             await using var transaction = await db.Database.BeginTransactionAsync();
             await db.Database.ExecuteSqlRawAsync("""
+                DROP TRIGGER tr_record_runbook_run_request ON runbook_run;
                 ALTER TABLE runbook DROP COLUMN allowed_environment_ids;
                 ALTER TABLE runbook_run DROP COLUMN idempotency_key;
                 ALTER TABLE deployment_execution_checkpoint ALTER COLUMN deployment_id SET NOT NULL;

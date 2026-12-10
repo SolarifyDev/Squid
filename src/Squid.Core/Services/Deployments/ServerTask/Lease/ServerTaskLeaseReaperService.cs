@@ -87,6 +87,19 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
             }).ConfigureAwait(false);
         }
 
+        if (_runs != null)
+        {
+            try
+            {
+                await _runs.PruneSettledCheckpointsAsync(DateTimeOffset.UtcNow - _options.Stale,
+                    ServerTaskLeaseOptions.ReaperBatchSize, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Log.Warning(ex, "[Lease] Could not clean up settled Runbook checkpoints; the next sweep will retry");
+            }
+        }
+
         return recovered;
     }
 
@@ -139,7 +152,10 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         await using var lease = _keeper.Start(task.Id, owner);
         using var completion = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.LostToken);
         completion.CancelAfter(TimeSpan.FromSeconds(90));
-        if (!await _scriptCanceller.TryCancelAllAsync(task.Id, completion.Token).ConfigureAwait(false)) return false;
+        var stopped = isRunbook
+            ? await _scriptCanceller.TryCancelAllAndClearAsync(task.Id, completion.Token).ConfigureAwait(false)
+            : await _scriptCanceller.TryCancelAllAsync(task.Id, completion.Token).ConfigureAwait(false);
+        if (!stopped) return false;
 
         const string message = "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.";
         // Both writes check the current state and lease. A cancel requested while
