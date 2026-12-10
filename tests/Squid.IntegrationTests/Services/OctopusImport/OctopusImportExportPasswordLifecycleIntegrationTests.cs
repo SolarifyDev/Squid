@@ -332,7 +332,7 @@ public class OctopusImportExportPasswordLifecycleIntegrationTests : IntegrationT
                 var db = scope.Resolve<SquidDbContext>();
                 var project = await db.Set<Project>().SingleAsync(p => p.Name == projectName);
                 var secret = await db.Set<Variable>().SingleAsync(v => v.VariableSetId == project.VariableSetId && v.Name == "Db:Password");
-                (await scope.Resolve<IVariableEncryptionService>().DecryptAsync(secret.Value, project.VariableSetId)).ShouldBe("db-p@ss");
+                (await scope.Resolve<IVariableEncryptionService>().DecryptVariableValueAsync(secret.Value, project.VariableSetId)).ShouldBe("db-p@ss");
                 (await StoredSessionAsync(scope, sessionId)).ProtectedExportPassword.ShouldBeNull();
             }, builder => builder.RegisterInstance(AllowAllAuthorization()).As<IAuthorizationService>());
         }

@@ -420,7 +420,7 @@ public class McpSecretSlotsE2ETests : IClassFixture<KestrelApiHostE2EFixture<Mcp
     {
         var stored = await StoredAsync(setId, name);
 
-        return await _fixture.Run<IVariableEncryptionService, string>(encryption => encryption.DecryptAsync(stored, setId));
+        return await _fixture.Run<IVariableEncryptionService, string>(encryption => encryption.DecryptVariableValueAsync(stored, setId));
     }
 
     private Task<string> ScalarAsync(string sql) => _fixture.Run<SquidDbContext, string>(async db =>

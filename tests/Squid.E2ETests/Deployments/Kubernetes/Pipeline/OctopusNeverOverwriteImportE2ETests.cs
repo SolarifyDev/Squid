@@ -133,7 +133,7 @@ public class OctopusNeverOverwriteImportE2ETests : IClassFixture<OctopusNeverOve
     {
         var variable = await _fixture.Run<SquidDbContext, Variable>(db => db.Set<Variable>().AsNoTracking().SingleAsync(v => v.Name == name));
 
-        return string.IsNullOrEmpty(variable.Value) ? variable.Value : await _fixture.Run<IVariableEncryptionService, string>(e => e.DecryptAsync(variable.Value, variable.VariableSetId));
+        return string.IsNullOrEmpty(variable.Value) ? variable.Value : await _fixture.Run<IVariableEncryptionService, string>(e => e.DecryptVariableValueAsync(variable.Value, variable.VariableSetId));
     }
 
     // The space's own source-map rows (installation, export fingerprint) are live only while the space row exists.

@@ -445,7 +445,7 @@ public partial class OctopusImportFromServerIntegrationTests
     {
         var variable = await VariableAsync(variableName);
 
-        return string.IsNullOrEmpty(variable.Value) ? variable.Value : await Run<IVariableEncryptionService, string>(e => e.DecryptAsync(variable.Value, variable.VariableSetId));
+        return string.IsNullOrEmpty(variable.Value) ? variable.Value : await Run<IVariableEncryptionService, string>(e => e.DecryptVariableValueAsync(variable.Value, variable.VariableSetId));
     }
 
     private async Task<(string Username, string Password)> FeedCredentialsAsync()

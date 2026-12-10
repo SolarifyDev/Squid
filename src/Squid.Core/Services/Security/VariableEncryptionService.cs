@@ -1,12 +1,13 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Buffers.Binary;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Settings.Security;
 using Squid.Message.Hardening;
 
 namespace Squid.Core.Services.Security;
 
-public class VariableEncryptionService : IVariableEncryptionService
+public class VariableEncryptionService : IVariableEncryptionService, IDisposable
 {
     /// <summary>
     /// Env var that selects the enforcement mode for MasterKey validation.
@@ -29,13 +30,10 @@ public class VariableEncryptionService : IVariableEncryptionService
     public const string EnforcementEnvVar = "SQUID_MASTER_KEY_ENFORCEMENT";
 
     private const int RequiredKeyLengthBytes = 32;
-    private const int MaxBatchEncryptionParallelism = 4;
-    private static readonly int BatchEncryptionParallelism = Math.Min(MaxBatchEncryptionParallelism, System.Environment.ProcessorCount);
-    // Scoped service instances share the CPU budget across overlapping saves.
-    private static readonly SemaphoreSlim BatchEncryptionSlots = new(BatchEncryptionParallelism, BatchEncryptionParallelism);
-
+    private const int MaxPreviousMasterKeys = 3;
     private readonly byte[] _masterKey;
-    private readonly SecuritySetting _securitySetting;
+    private readonly VariableKey[] _variableKeys;
+    private int _disposed;
     private readonly string _encryptionPrefix = "SQUID_ENCRYPTED:";
 
     /// <summary>
@@ -45,6 +43,16 @@ public class VariableEncryptionService : IVariableEncryptionService
     /// || ciphertext(var)</c>, base64-encoded as a whole.</para>
     /// </summary>
     internal const string EncryptionPrefixV2 = "SQUID_ENCRYPTED_V2:";
+
+    /// <summary>Variable-only AES-GCM format. Generic EncryptAsync continues to emit V2.</summary>
+    internal const string EncryptionPrefixV3 = "SQUID_ENCRYPTED_V3:";
+
+    private const int VariableNonceSizeBytes = 12;
+    private const int VariableTagSizeBytes = 16;
+    private const int VariableKeySizeBytes = 32;
+    private const int VariableKeyIdSizeBytes = 16;
+    private static readonly byte[] VariableKeyDerivationInfo = Encoding.UTF8.GetBytes("Squid.VariableEncryption.VariableValue.AES-256-GCM.v3");
+    private static readonly byte[] VariableValueAadPrefix = Encoding.UTF8.GetBytes("Squid.VariableEncryption.VariableValue.v3\0");
 
     /// <summary>
     /// PBKDF2-SHA256 iteration count for V2. OWASP 2023 recommendation.
@@ -58,8 +66,43 @@ public class VariableEncryptionService : IVariableEncryptionService
 
     public VariableEncryptionService(SecuritySetting securitySetting)
     {
-        _securitySetting = securitySetting;
-        _masterKey = ValidateMasterKey(_securitySetting.MasterKey, ReadEnforcementMode());
+        _masterKey = ValidateMasterKey(securitySetting.MasterKey, ReadEnforcementMode());
+
+        var keys = new List<byte[]> { _masterKey };
+        try
+        {
+            var previousMasterKeys = securitySetting.PreviousMasterKeys;
+            if (previousMasterKeys.Count > MaxPreviousMasterKeys)
+                throw new InvalidOperationException($"At most {MaxPreviousMasterKeys} PreviousMasterKeys are supported.");
+
+            foreach (var encodedKey in previousMasterKeys)
+            {
+                var previousKey = ValidateMasterKey(encodedKey, EnforcementMode.Strict);
+                if (keys.Any(existing => CryptographicOperations.FixedTimeEquals(existing, previousKey)))
+                {
+                    CryptographicOperations.ZeroMemory(previousKey);
+                    continue;
+                }
+
+                keys.Add(previousKey);
+            }
+
+            _variableKeys = keys.Select(key => new VariableKey(key)).ToArray();
+            EnsureUniqueVariableKeyIds(_variableKeys);
+        }
+        catch
+        {
+            foreach (var key in keys) CryptographicOperations.ZeroMemory(key);
+            throw;
+        }
+    }
+
+    private static void EnsureUniqueVariableKeyIds(IReadOnlyList<VariableKey> keys)
+    {
+        for (var i = 0; i < keys.Count; i++)
+        for (var j = i + 1; j < keys.Count; j++)
+            if (CryptographicOperations.FixedTimeEquals(keys[i].KeyId, keys[j].KeyId))
+                throw new InvalidOperationException("Configured MasterKeys produced a duplicate Variable encryption key identifier.");
     }
 
     /// <summary>
@@ -233,13 +276,24 @@ public class VariableEncryptionService : IVariableEncryptionService
 
         try
         {
+            ThrowIfDisposed();
             // P1-B.10: always emit V2. Random per-payload salt +
             // 600k PBKDF2 iters = OWASP-aligned. Existing V1 ciphertexts
             // remain readable via the dual-format decrypt path; new writes
             // upgrade naturally as variables are saved.
             var salt = RandomNumberGenerator.GetBytes(SaltSizeBytesV2);
             var derivedKey = DeriveKeyV2(_masterKey, salt);
-            var (nonce, tag, ciphertext) = EncryptWithAesGcmRaw(plainText, derivedKey);
+            byte[] nonce;
+            byte[] tag;
+            byte[] ciphertext;
+            try
+            {
+                (nonce, tag, ciphertext) = EncryptWithAesGcmRaw(plainText, derivedKey);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(derivedKey);
+            }
 
             var envelope = new byte[salt.Length + nonce.Length + tag.Length + ciphertext.Length];
             Buffer.BlockCopy(salt, 0, envelope, 0, salt.Length);
@@ -259,6 +313,176 @@ public class VariableEncryptionService : IVariableEncryptionService
         }
     }
 
+    /// <summary>
+    /// Encrypts a persisted sensitive Variable value using a Variable-only HKDF-derived AES-256 key.
+    /// Unlike the generic envelope, the key is derived once per scoped service rather than with PBKDF2 per value.
+    /// </summary>
+    public string EncryptVariableValue(string plainText, int variableSetId)
+    {
+        if (string.IsNullOrEmpty(plainText)) return plainText;
+
+        try
+        {
+            ThrowIfDisposed();
+            var currentKey = _variableKeys[0];
+            var plaintext = Encoding.UTF8.GetBytes(plainText);
+            var nonce = RandomNumberGenerator.GetBytes(VariableNonceSizeBytes);
+            var tag = new byte[VariableTagSizeBytes];
+            var ciphertext = new byte[plaintext.Length];
+            var associatedData = CreateVariableValueAssociatedData(variableSetId, currentKey.KeyId);
+
+            using var aes = new AesGcm(currentKey.EncryptionKey, VariableTagSizeBytes);
+            aes.Encrypt(nonce, plaintext, ciphertext, tag, associatedData);
+
+            // V3 layout: key id(16) || nonce(12) || tag(16) || ciphertext.
+            var envelope = new byte[currentKey.KeyId.Length + nonce.Length + tag.Length + ciphertext.Length];
+            Buffer.BlockCopy(currentKey.KeyId, 0, envelope, 0, currentKey.KeyId.Length);
+            Buffer.BlockCopy(nonce, 0, envelope, currentKey.KeyId.Length, nonce.Length);
+            Buffer.BlockCopy(tag, 0, envelope, currentKey.KeyId.Length + nonce.Length, tag.Length);
+            Buffer.BlockCopy(ciphertext, 0, envelope, currentKey.KeyId.Length + nonce.Length + tag.Length, ciphertext.Length);
+
+            Log.Debug("Successfully encrypted variable for VariableSet {VariableSetId}", variableSetId);
+            return $"{EncryptionPrefixV3}{Convert.ToBase64String(envelope)}";
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Failed to encrypt variable for VariableSet {variableSetId}", ex);
+        }
+    }
+
+    /// <summary>Read-both variable value decrypt: V3 selects a cached key by id; legacy V1/V2 try the configured key ring.</summary>
+    public string DecryptVariableValue(string encryptedText, int variableSetId)
+    {
+        if (string.IsNullOrEmpty(encryptedText) || !IsValidVariableEncryptedValue(encryptedText))
+            return encryptedText;
+
+        try
+        {
+            ThrowIfDisposed();
+            if (!encryptedText.StartsWith(EncryptionPrefixV3, StringComparison.Ordinal))
+                return DecryptVariableLegacy(encryptedText, variableSetId);
+
+            var envelope = Convert.FromBase64String(encryptedText[EncryptionPrefixV3.Length..]);
+            var minimumSize = VariableKeyIdSizeBytes + VariableNonceSizeBytes + VariableTagSizeBytes;
+            if (envelope.Length < minimumSize)
+                throw new ArgumentException($"V3 envelope too short ({envelope.Length} bytes); expected ≥ {minimumSize}.");
+
+            var keyId = envelope.AsSpan(0, VariableKeyIdSizeBytes).ToArray();
+            var key = _variableKeys.FirstOrDefault(candidate => CryptographicOperations.FixedTimeEquals(candidate.KeyId, keyId));
+            if (key == null)
+                throw new CryptographicException("Variable encryption key id is not present in the configured key ring.");
+
+            var nonceOffset = VariableKeyIdSizeBytes;
+            var tagOffset = nonceOffset + VariableNonceSizeBytes;
+            var ciphertextOffset = tagOffset + VariableTagSizeBytes;
+            var nonce = envelope.AsSpan(nonceOffset, VariableNonceSizeBytes);
+            var tag = envelope.AsSpan(tagOffset, VariableTagSizeBytes);
+            var ciphertext = envelope.AsSpan(ciphertextOffset);
+            var plaintext = new byte[ciphertext.Length];
+            var associatedData = CreateVariableValueAssociatedData(variableSetId, keyId);
+
+            using var aes = new AesGcm(key.EncryptionKey, VariableTagSizeBytes);
+            aes.Decrypt(nonce, ciphertext, tag, plaintext, associatedData);
+            return Encoding.UTF8.GetString(plaintext);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Failed to decrypt variable for VariableSet {variableSetId}", ex);
+        }
+    }
+
+    public Task<string> DecryptVariableValueAsync(string encryptedText, int variableSetId)
+        => Task.FromResult(DecryptVariableValue(encryptedText, variableSetId));
+
+    private static byte[] DeriveVariableEncryptionKey(byte[] masterKey)
+    {
+        if (masterKey.Length < RequiredKeyLengthBytes || IsAllZero(masterKey))
+            throw new InvalidOperationException(
+                $"Variable encryption requires a non-zero MasterKey of at least {RequiredKeyLengthBytes} bytes. " +
+                $"Set Security:VariableEncryption:MasterKey to a base64-encoded random key; {EnforcementEnvVar}=warn/off does not disable this requirement for Variable values.");
+
+        return HKDF.DeriveKey(
+            HashAlgorithmName.SHA256,
+            masterKey,
+            VariableKeySizeBytes,
+            salt: null,
+            info: VariableKeyDerivationInfo);
+    }
+
+    private static byte[] CreateVariableValueAssociatedData(int variableSetId, ReadOnlySpan<byte> keyId)
+    {
+        var associatedData = new byte[VariableValueAadPrefix.Length + keyId.Length + sizeof(int)];
+        Buffer.BlockCopy(VariableValueAadPrefix, 0, associatedData, 0, VariableValueAadPrefix.Length);
+        keyId.CopyTo(associatedData.AsSpan(VariableValueAadPrefix.Length));
+        BinaryPrimitives.WriteInt32BigEndian(associatedData.AsSpan(VariableValueAadPrefix.Length + keyId.Length), variableSetId);
+        return associatedData;
+    }
+
+    private string DecryptVariableLegacy(string encryptedText, int variableSetId)
+    {
+        foreach (var key in _variableKeys) EnsureVariableMasterKeyIsValid(key.MasterKey);
+
+        return DecryptWithConfiguredMasterKeys(encryptedText, variableSetId);
+    }
+
+    private string DecryptWithConfiguredMasterKeys(string encryptedText, int variableSetId)
+    {
+        CryptographicException lastFailure = null;
+        foreach (var key in _variableKeys)
+        {
+            try
+            {
+                return DecryptWithMasterKey(encryptedText, variableSetId, key.MasterKey);
+            }
+            catch (CryptographicException ex)
+            {
+                lastFailure = ex;
+            }
+        }
+
+        throw new CryptographicException("Ciphertext could not be authenticated with any configured MasterKey.", lastFailure);
+    }
+
+    private void ThrowIfDisposed()
+    {
+        if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(VariableEncryptionService));
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        foreach (var key in _variableKeys) key.Dispose();
+    }
+
+    private sealed class VariableKey(byte[] masterKey) : IDisposable
+    {
+        private readonly Lazy<byte[]> _encryptionKey = new(() => DeriveVariableEncryptionKey(masterKey), LazyThreadSafetyMode.ExecutionAndPublication);
+
+        public byte[] MasterKey { get; } = masterKey;
+        public byte[] KeyId { get; } = SHA256.HashData(masterKey)[..VariableKeyIdSizeBytes];
+        public byte[] EncryptionKey => _encryptionKey.Value;
+
+        public void Dispose()
+        {
+            CryptographicOperations.ZeroMemory(MasterKey);
+            if (_encryptionKey.IsValueCreated)
+                CryptographicOperations.ZeroMemory(_encryptionKey.Value);
+        }
+    }
+
+    private static void EnsureVariableMasterKeyIsValid(byte[] masterKey)
+    {
+        if (masterKey.Length < RequiredKeyLengthBytes || IsAllZero(masterKey))
+            throw new InvalidOperationException(
+                $"Variable encryption requires a non-zero MasterKey of at least {RequiredKeyLengthBytes} bytes. " +
+                $"Set Security:VariableEncryption:MasterKey to a base64-encoded random key; {EnforcementEnvVar}=warn/off does not disable this requirement for Variable values.");
+    }
+
+    private static bool IsValidVariableEncryptedValue(string encryptedText)
+        => encryptedText.StartsWith(EncryptionPrefixV3, StringComparison.Ordinal)
+            || encryptedText.StartsWith(EncryptionPrefixV2, StringComparison.Ordinal)
+            || encryptedText.StartsWith("SQUID_ENCRYPTED:", StringComparison.Ordinal);
+
     // DecryptAsync's work is entirely synchronous CPU (AES-GCM + PBKDF2 — no I/O), so it delegates to
     // this sync core. Callers on a synchronous path (e.g. IEndpointVariableContributor.ContributeVariables)
     // can decrypt without forcing their signatures async. The "Async" name is kept for the existing API.
@@ -272,24 +496,8 @@ public class VariableEncryptionService : IVariableEncryptionService
 
         try
         {
-            // P1-B.10: dual-format decrypt. V2 prefix gets the
-            // V2 path (random salt from envelope, 600k iters); V1 prefix
-            // gets the legacy path (deterministic salt from variableSetId,
-            // 10k iters). Existing ciphertexts remain readable.
-            string plainText;
-
-            if (encryptedText.StartsWith(EncryptionPrefixV2, StringComparison.Ordinal))
-            {
-                plainText = DecryptV2(encryptedText);
-            }
-            else
-            {
-                // V1 legacy path.
-                var base64Data = encryptedText.Substring(_encryptionPrefix.Length);
-                var encryptedData = Convert.FromBase64String(base64Data);
-                var derivedKey = DeriveKey(_masterKey, variableSetId);
-                plainText = DecryptWithAesGcm(encryptedData, derivedKey);
-            }
+            ThrowIfDisposed();
+            var plainText = DecryptWithConfiguredMasterKeys(encryptedText, variableSetId);
 
             Log.Debug("Successfully decrypted variable for VariableSet {VariableSetId}", variableSetId);
             return plainText;
@@ -300,7 +508,26 @@ public class VariableEncryptionService : IVariableEncryptionService
         }
     }
 
-    private string DecryptV2(string encryptedText)
+    private string DecryptWithMasterKey(string encryptedText, int variableSetId, byte[] masterKey)
+    {
+        if (encryptedText.StartsWith(EncryptionPrefixV2, StringComparison.Ordinal))
+            return DecryptV2(encryptedText, masterKey);
+
+        // V1 legacy path: deterministic salt from VariableSetId, 10k iterations.
+        var base64Data = encryptedText.Substring(_encryptionPrefix.Length);
+        var encryptedData = Convert.FromBase64String(base64Data);
+        var derivedKey = DeriveKey(masterKey, variableSetId);
+        try
+        {
+            return DecryptWithAesGcm(encryptedData, derivedKey);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(derivedKey);
+        }
+    }
+
+    private static string DecryptV2(string encryptedText, byte[] masterKey)
     {
         var base64Data = encryptedText.Substring(EncryptionPrefixV2.Length);
         var envelope = Convert.FromBase64String(base64Data);
@@ -320,12 +547,18 @@ public class VariableEncryptionService : IVariableEncryptionService
         Buffer.BlockCopy(envelope, SaltSizeBytesV2 + 12, tag, 0, 16);
         Buffer.BlockCopy(envelope, minSize, ciphertext, 0, ciphertext.Length);
 
-        var derivedKey = DeriveKeyV2(_masterKey, salt);
-
-        var plainBytes = new byte[ciphertext.Length];
-        using var aes = new AesGcm(derivedKey, 16);
-        aes.Decrypt(nonce, ciphertext, tag, plainBytes);
-        return Encoding.UTF8.GetString(plainBytes);
+        var derivedKey = DeriveKeyV2(masterKey, salt);
+        try
+        {
+            var plainBytes = new byte[ciphertext.Length];
+            using var aes = new AesGcm(derivedKey, 16);
+            aes.Decrypt(nonce, ciphertext, tag, plainBytes);
+            return Encoding.UTF8.GetString(plainBytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(derivedKey);
+        }
     }
 
     private static (byte[] Nonce, byte[] Tag, byte[] Ciphertext) EncryptWithAesGcmRaw(string plainText, byte[] key)
@@ -340,7 +573,7 @@ public class VariableEncryptionService : IVariableEncryptionService
         return (nonce, tag, ciphertext);
     }
 
-    public async Task<List<Variable>> EncryptSensitiveVariablesAsync(
+    public Task<List<Variable>> EncryptSensitiveVariablesAsync(
         List<Variable> variables,
         int variableSetId,
         CancellationToken cancellationToken = default)
@@ -348,8 +581,6 @@ public class VariableEncryptionService : IVariableEncryptionService
         cancellationToken.ThrowIfCancellationRequested();
 
         var result = new List<Variable>(variables.Count);
-        var sensitive = new List<Variable>();
-
         foreach (var variable in variables)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -371,32 +602,14 @@ public class VariableEncryptionService : IVariableEncryptionService
                 Value = variable.Value
             };
 
+            if (copy.IsSensitive && !string.IsNullOrEmpty(copy.Value))
+                copy.Value = EncryptVariableValue(copy.Value, variableSetId);
+
             result.Add(copy);
-            if (copy.IsSensitive && !string.IsNullOrEmpty(copy.Value)) sensitive.Add(copy);
-        }
-
-        if (sensitive.Count > 0)
-        {
-            var options = new ParallelOptions { MaxDegreeOfParallelism = BatchEncryptionParallelism, CancellationToken = cancellationToken };
-
-            await Parallel.ForEachAsync(sensitive, options, async (variable, token) =>
-            {
-                await BatchEncryptionSlots.WaitAsync(token).ConfigureAwait(false);
-                try
-                {
-                    // PBKDF2 is synchronous. Let an in-flight derivation finish before releasing its slot.
-                    token.ThrowIfCancellationRequested();
-                    variable.Value = EncryptAsync(variable.Value, variableSetId);
-                }
-                finally
-                {
-                    BatchEncryptionSlots.Release();
-                }
-            }).ConfigureAwait(false);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return result;
+        return Task.FromResult(result);
     }
 
     public async Task<List<Variable>> DecryptSensitiveVariablesAsync(
@@ -422,7 +635,7 @@ public class VariableEncryptionService : IVariableEncryptionService
                 PromptDescription = variable.PromptDescription,
                 PromptRequired = variable.PromptRequired,
                 Value = variable.IsSensitive 
-                    ? await DecryptAsync(variable.Value, variableSetId)
+                    ? await DecryptVariableValueAsync(variable.Value, variableSetId)
                     : variable.Value
             };
             

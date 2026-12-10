@@ -74,7 +74,7 @@ public class OctopusImportFullFidelityIntegrationTests : IntegrationTestBase<Oct
                 var imapPassword = libraryVariables.Single(v => v.Name == "Email:Imap:Password");
                 imapPassword.IsSensitive.ShouldBeTrue();
                 imapPassword.Value.ShouldNotBe("imap-p@ss'word", customMessage: "sensitive values must be encrypted at rest");
-                (await scope.Resolve<IVariableEncryptionService>().DecryptAsync(imapPassword.Value, library.VariableSetId)).ShouldBe("imap-p@ss'word");
+                (await scope.Resolve<IVariableEncryptionService>().DecryptVariableValueAsync(imapPassword.Value, library.VariableSetId)).ShouldBe("imap-p@ss'word");
                 libraryVariables.Single(v => v.Name == "Empty:Secret").IsSensitive.ShouldBeTrue();
 
                 var feed = await db.Set<ExternalFeed>().AsNoTracking().SingleAsync(f => f.SpaceId == SpaceId && f.Name == "Yamimeal ACR");

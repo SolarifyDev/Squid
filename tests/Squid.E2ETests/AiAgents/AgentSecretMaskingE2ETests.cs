@@ -191,7 +191,7 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
         (applied["data"]?["status"]?.GetValue<int>()).ShouldBe(1, applied.ToJsonString());
         var stored = await ScalarAsync($"SELECT value FROM variable WHERE variable_set_id = {setId} AND name = 'DbPassword'");
 
-        (await _fixture.Run<IVariableEncryptionService, string>(e => e.DecryptAsync(stored, setId))).ShouldBe(secret, "the mask an agent sent back keeps the stored value");
+        (await _fixture.Run<IVariableEncryptionService, string>(e => e.DecryptVariableValueAsync(stored, setId))).ShouldBe(secret, "the mask an agent sent back keeps the stored value");
     }
 
     [Fact]

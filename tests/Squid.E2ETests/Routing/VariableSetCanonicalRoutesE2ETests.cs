@@ -264,6 +264,6 @@ public class VariableSetCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtur
     {
         var stored = await _fixture.Run<IRepository, string>(repository => repository.QueryNoTracking<Squid.Core.Persistence.Entities.Deployments.Variable>(v => v.VariableSetId == setId && v.Name == "Secret").Select(v => v.Value).SingleAsync());
 
-        return await _fixture.Run<IVariableEncryptionService, string>(encryption => encryption.DecryptAsync(stored, setId));
+        return await _fixture.Run<IVariableEncryptionService, string>(encryption => encryption.DecryptVariableValueAsync(stored, setId));
     }
 }

@@ -106,7 +106,7 @@ public class OctopusSecretFillImportE2ETests : IClassFixture<OctopusSecretFillIm
     {
         var variable = await _fixture.Run<SquidDbContext, Variable>(db => db.Set<Variable>().AsNoTracking().SingleAsync(v => v.Name == name));
 
-        return string.IsNullOrEmpty(variable.Value) ? variable.Value : await _fixture.Run<IVariableEncryptionService, string>(e => e.DecryptAsync(variable.Value, variable.VariableSetId));
+        return string.IsNullOrEmpty(variable.Value) ? variable.Value : await _fixture.Run<IVariableEncryptionService, string>(e => e.DecryptVariableValueAsync(variable.Value, variable.VariableSetId));
     }
 
     // What a release would carry: the real snapshot service over the variable set the value lives in.
@@ -116,7 +116,7 @@ public class OctopusSecretFillImportE2ETests : IClassFixture<OctopusSecretFillIm
         var snapshot = await _fixture.Run<IDeploymentSnapshotService, Squid.Message.Models.Deployments.Snapshots.VariableSetSnapshotDto>(s => s.SnapshotVariableSetFromIdsAsync([variable.VariableSetId]));
         var value = snapshot.Data.Variables.Single(v => v.Name == name).Value;
 
-        return await _fixture.Run<IVariableEncryptionService, string>(e => e.DecryptAsync(value, variable.VariableSetId));
+        return await _fixture.Run<IVariableEncryptionService, string>(e => e.DecryptVariableValueAsync(value, variable.VariableSetId));
     }
 
     private async Task<(string Username, string Password)> FeedCredentialsAsync()

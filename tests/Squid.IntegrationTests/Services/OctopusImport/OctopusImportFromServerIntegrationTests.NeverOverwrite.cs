@@ -320,7 +320,7 @@ public partial class OctopusImportFromServerIntegrationTests
     {
         var variable = await Run<SquidDbContext, Variable>(db => db.Set<Variable>().AsNoTracking().SingleAsync(v => v.Name == "Db.Password" && v.VariableSetId == project.VariableSetId));
 
-        return string.IsNullOrEmpty(variable.Value) ? "" : await Run<IVariableEncryptionService, string>(e => e.DecryptAsync(variable.Value, variable.VariableSetId));
+        return string.IsNullOrEmpty(variable.Value) ? "" : await Run<IVariableEncryptionService, string>(e => e.DecryptVariableValueAsync(variable.Value, variable.VariableSetId));
     }
 
     // A re-created project carries what the re-importing source has (the API withholds the value). A deleted release leaves the project's

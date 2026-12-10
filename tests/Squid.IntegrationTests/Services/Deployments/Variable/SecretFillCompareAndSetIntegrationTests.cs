@@ -51,7 +51,7 @@ public class SecretFillCompareAndSetIntegrationTests : IntegrationTestBase<Secre
 
         state.ShouldBe(expected);
         var value = await StoredValueAsync(variableId);
-        (expected == SecretSlotState.Filled ? await Run<IVariableEncryptionService, string>(e => e.DecryptAsync(value, setId)) : value).ShouldBe(expectedPlain);
+        (expected == SecretSlotState.Filled ? await Run<IVariableEncryptionService, string>(e => e.DecryptVariableValueAsync(value, setId)) : value).ShouldBe(expectedPlain);
         (await VersionAsync(setId)).ShouldBe(expected == SecretSlotState.Filled ? 2 : 1);
         (await Run<SquidDbContext, int>(db => db.Set<Core.Persistence.Entities.Deployments.Variable>().CountAsync(v => v.VariableSetId == setId && v.Value == ""))).ShouldBe(1, "the other scope's empty value is not touched");
     }
