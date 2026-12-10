@@ -19,6 +19,9 @@ public class ScriptExecutionResult
     /// </summary>
     public bool OutputStreamed { get; set; }
 
+    /// <summary>Ordered, bounded suffix not acknowledged by the live sink. Null for legacy, non-streamed output.</summary>
+    internal IReadOnlyList<ScriptOutputLine> UnacknowledgedOutput { get; set; }
+
     public string BuildErrorSummary(int maxLines = 10)
     {
         var description = ScriptExitCodes.Describe(ExitCode);

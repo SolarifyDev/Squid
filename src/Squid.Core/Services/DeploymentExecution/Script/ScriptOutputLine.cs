@@ -2,10 +2,12 @@ namespace Squid.Core.Services.DeploymentExecution.Script;
 
 /// <summary>
 /// A single line of script output streamed live from an agent while a script is still running.
-/// Carries the raw (unmasked) text plus its source so the consumer can categorise and mask it
-/// exactly as the post-completion persistence path does.
+/// Carries text and its source so the consumer can categorise and mask it.
 /// </summary>
-public sealed record ScriptOutputLine(string Text, bool IsStdErr);
+public sealed record ScriptOutputLine(string Text, bool IsStdErr)
+{
+    internal bool Committed { get; set; }
+}
 
 /// <summary>
 /// Optional live-output sink threaded into a script execution. When set, the observer invokes it

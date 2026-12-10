@@ -5,7 +5,7 @@ using Squid.Message.Enums.Deployments;
 
 namespace Squid.Core.Services.DeploymentExecution.Lifecycle;
 
-/// <summary>Each write completes after its database transaction commits. A streamed chunk is one batch.</summary>
+/// <summary>Each write completes after its database transaction commits. A streamed chunk is one atomic save.</summary>
 public sealed class DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptions) : IDeploymentLogWriter
 {
     public async Task<ActivityLog> AddActivityNodeAsync(int taskId, long? parentId, string name, DeploymentActivityLogNodeType nodeType, DeploymentActivityLogNodeStatus status, int sortOrder, CancellationToken ct = default)
