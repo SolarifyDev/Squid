@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Squid.Calamari.Commands;
 
 namespace Squid.Calamari.Tests.Calamari.Commands;
@@ -5,6 +6,52 @@ namespace Squid.Calamari.Tests.Calamari.Commands;
 [Collection("Process Environment")]
 public class RunScriptCommandTests
 {
+    [Fact]
+    public async Task MainAndConventionScripts_KeepLargeBodyLocalAndExportCustomCollision()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"squid-calamari-body-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var scriptPath = Path.Combine(tempDir, "command.sh");
+            var variablesPath = Path.Combine(tempDir, "variables.json");
+            var body = new string('é', 70_000);
+            var custom = new string('u', 32769);
+            File.WriteAllText(variablesPath, JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["Squid-Action/Script.ScriptBody"] = custom,
+                ["Squid.Action.Script.ScriptBody"] = body,
+                ["Octopus.Action.Script.ScriptBody"] = body
+            }));
+
+            const string checks = """
+                if /usr/bin/printenv Octopus_Action_Script_ScriptBody; then exit 1; fi
+                printf '%s' "$Octopus_Action_Script_ScriptBody" > "$1-body.txt"
+                /usr/bin/printenv Squid_Action_Script_ScriptBody > "$1-custom.txt"
+                """;
+            File.WriteAllText(scriptPath, "set -- main\n" + checks);
+            File.WriteAllText(Path.Combine(tempDir, "PreDeploy.sh"), "set -- pre\n" + checks);
+            File.WriteAllText(Path.Combine(tempDir, "PostDeploy.sh"), "set -- post\n" + checks);
+
+            var result = await new RunScriptCommand().ExecuteWithResultAsync(
+                scriptPath, variablesPath, null, null, CancellationToken.None);
+
+            result.ExitCode.ShouldBe(0);
+            foreach (var phase in new[] { "main", "pre", "post" })
+            {
+                File.ReadAllText(Path.Combine(tempDir, $"{phase}-body.txt")).ShouldBe(body);
+                File.ReadAllText(Path.Combine(tempDir, $"{phase}-custom.txt")).TrimEnd('\n').ShouldBe(custom);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ExecuteWithResultAsync_ReturnsExitCode_And_OutputVariables()
     {
