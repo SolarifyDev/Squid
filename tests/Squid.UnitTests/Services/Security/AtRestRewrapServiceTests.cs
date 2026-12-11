@@ -138,6 +138,129 @@ public sealed class AtRestRewrapServiceTests
         v3Service.Decrypt(store[2].Value, new EncryptionContext(EncryptionPurposes.Variable, 30)).ShouldBe("val-3");
     }
 
+    [Fact]
+    public async Task VariableRewrap_CorruptRowDoesNotBlockHealthyRowsInSameOrLaterSets()
+    {
+        var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
+        var lostKey = VariableEncryptionServiceB10Tests.GetTestMasterKey(99);
+        var v2Service = MakeService(key0, writeFormat: "V2");
+        var lostKeyService = MakeService(lostKey, writeFormat: "V2");
+        var v3Service = MakeService(key0, writeFormat: "V3");
+
+        var store = new List<Variable>
+        {
+            new() { Id = 1, VariableSetId = 10, Name = "Corrupt", IsSensitive = true, Value = lostKeyService.Encrypt("unreadable", new EncryptionContext(EncryptionPurposes.Variable, 10)) },
+            new() { Id = 2, VariableSetId = 10, Name = "HealthySameSet", IsSensitive = true, Value = v2Service.Encrypt("same-set-ok", new EncryptionContext(EncryptionPurposes.Variable, 10)) },
+            new() { Id = 3, VariableSetId = 20, Name = "HealthyNextSet", IsSensitive = true, Value = v2Service.Encrypt("next-set-ok", new EncryptionContext(EncryptionPurposes.Variable, 20)) }
+        };
+
+        var harness = new VariableRewrapHarness(store, v3Service);
+
+        var result = await harness.Target.RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero);
+
+        result.RewrappedCount.ShouldBe(2);
+        result.FailedCount.ShouldBe(1);
+        result.RemainingCount.ShouldBe(1);
+        v3Service.IsCurrentFormatAndKey(store[0].Value).ShouldBeFalse();
+        v3Service.IsCurrentFormatAndKey(store[1].Value).ShouldBeTrue();
+        v3Service.IsCurrentFormatAndKey(store[2].Value).ShouldBeTrue();
+        v3Service.Decrypt(store[1].Value, new EncryptionContext(EncryptionPurposes.Variable, 10)).ShouldBe("same-set-ok");
+        v3Service.Decrypt(store[2].Value, new EncryptionContext(EncryptionPurposes.Variable, 20)).ShouldBe("next-set-ok");
+    }
+
+    [Fact]
+    public async Task VariableRewrap_DecryptsOutsideVariableSetLock_AndLocksOnlyForCompareAndSetWrites()
+    {
+        var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
+        var v2Service = MakeService(key0, writeFormat: "V2");
+        var v3Service = MakeService(key0, writeFormat: "V3");
+
+        var store = new List<Variable>
+        {
+            new() { Id = 1, VariableSetId = 10, Name = "Secret", IsSensitive = true, Value = v2Service.Encrypt("secret-val", new EncryptionContext(EncryptionPurposes.Variable, 10)) }
+        };
+
+        var events = new List<string>();
+        var spyEncryption = new Mock<IVariableEncryptionService>();
+        spyEncryption.Setup(e => e.GetCurrentEnvelopeSqlPrefixes()).Returns(() => v3Service.GetCurrentEnvelopeSqlPrefixes());
+        spyEncryption.Setup(e => e.IsCurrentFormatAndKey(It.IsAny<string>())).Returns<string>(v => v3Service.IsCurrentFormatAndKey(v));
+        spyEncryption.Setup(e => e.DecryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns((List<Variable> vars, int setId, CancellationToken ct) =>
+            {
+                events.Add("decrypt");
+                return v3Service.DecryptSensitiveVariablesAsync(vars, setId, ct);
+            });
+        spyEncryption.Setup(e => e.EncryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns((List<Variable> vars, int setId, CancellationToken ct) =>
+            {
+                events.Add("encrypt");
+                return v3Service.EncryptSensitiveVariablesAsync(vars, setId, ct);
+            });
+
+        var harness = new VariableRewrapHarness(store, spyEncryption.Object,
+            onEnterLock: () => events.Add("lock-enter"),
+            beforeCompareAndSet: () => events.Add("cas-update"));
+
+        var result = await harness.Target.RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero);
+
+        result.RewrappedCount.ShouldBe(1);
+        events.ShouldBe(["decrypt", "encrypt", "lock-enter", "cas-update"]);
+    }
+
+    [Fact]
+    public async Task DeploymentActionPropertyRewrap_UpgradesEncryptedSecrets_LeavesReferencesAlone_AndIsolatesCorruptRows()
+    {
+        var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
+        var lostKey = VariableEncryptionServiceB10Tests.GetTestMasterKey(99);
+        var v2Service = MakeService(key0, writeFormat: "V2");
+        var lostKeyService = MakeService(lostKey, writeFormat: "V2");
+        var v3Service = MakeService(key0, writeFormat: "V3");
+        var secretPropertyName = SecretActionProperties.Keys.First();
+
+        var store = new List<DeploymentActionProperty>
+        {
+            new() { ActionId = 1, PropertyName = secretPropertyName, PropertyValue = lostKeyService.Encrypt("corrupt", SecretActionProperties.Context) },
+            new() { ActionId = 2, PropertyName = secretPropertyName, PropertyValue = v2Service.Encrypt("step-secret", SecretActionProperties.Context) },
+            new() { ActionId = 3, PropertyName = secretPropertyName, PropertyValue = "#{MyVariable}" },
+            new() { ActionId = 4, PropertyName = "NonSecret.Property", PropertyValue = "plain-text" }
+        };
+
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.QueryNoTracking<DeploymentActionProperty>(It.IsAny<Expression<Func<DeploymentActionProperty, bool>>>()))
+            .Returns((Expression<Func<DeploymentActionProperty, bool>> predicate) =>
+            {
+                var compiled = predicate?.Compile();
+                var filtered = compiled == null ? store.ToList() : store.Where(compiled).ToList();
+                return filtered.AsQueryable().BuildMock();
+            });
+        repository.Setup(r => r.ExecuteUpdateAsync(
+                It.IsAny<Expression<Func<DeploymentActionProperty, bool>>>(),
+                It.IsAny<Expression<Func<SetPropertyCalls<DeploymentActionProperty>, SetPropertyCalls<DeploymentActionProperty>>>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((
+                Expression<Func<DeploymentActionProperty, bool>> predicate,
+                Expression<Func<SetPropertyCalls<DeploymentActionProperty>, SetPropertyCalls<DeploymentActionProperty>>> setters,
+                CancellationToken _) =>
+            {
+                var matching = store.Where(predicate.Compile()).ToList();
+                var call = (MethodCallExpression)setters.Body;
+                var newValue = Expression.Lambda<Func<string>>(call.Arguments[1]).Compile().Invoke();
+                foreach (var row in matching) row.PropertyValue = newValue;
+                return matching.Count;
+            });
+
+        var target = new DeploymentActionPropertyAtRestRewrapTarget(repository.Object, v3Service);
+        var result = await target.RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero);
+
+        result.RewrappedCount.ShouldBe(1);
+        result.FailedCount.ShouldBe(1);
+        result.RemainingCount.ShouldBe(1);
+        v3Service.IsCurrentFormatAndKey(store[1].PropertyValue).ShouldBeTrue();
+        v3Service.Decrypt(store[1].PropertyValue, SecretActionProperties.Context).ShouldBe("step-secret");
+        store[2].PropertyValue.ShouldBe("#{MyVariable}");
+        store[3].PropertyValue.ShouldBe("plain-text");
+    }
+
     private sealed class VariableRewrapHarness
     {
         public VariableAtRestRewrapTarget Target { get; }
@@ -146,7 +269,8 @@ public sealed class AtRestRewrapServiceTests
             List<Variable> store,
             IVariableEncryptionService encryptionService,
             Action beforeCompareAndSet = null,
-            Action afterSetCompleted = null)
+            Action afterSetCompleted = null,
+            Action onEnterLock = null)
         {
             var repository = new Mock<IRepository>();
             var dataProvider = new Mock<IVariableDataProvider>();
@@ -162,6 +286,7 @@ public sealed class AtRestRewrapServiceTests
             dataProvider.Setup(p => p.ExecuteWithVariableSetLockedAsync(It.IsAny<int>(), It.IsAny<Func<CancellationToken, Task<int>>>(), It.IsAny<CancellationToken>()))
                 .Returns(async (int _, Func<CancellationToken, Task<int>> action, CancellationToken ct) =>
                 {
+                    onEnterLock?.Invoke();
                     var updated = await action(ct);
                     afterSetCompleted?.Invoke();
                     return updated;

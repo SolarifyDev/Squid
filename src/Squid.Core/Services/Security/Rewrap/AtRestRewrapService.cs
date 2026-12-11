@@ -32,11 +32,11 @@ public sealed class AtRestRewrapService(
             var result = await target.RewrapAsync(maxBatches, batchDelay, cancellationToken).ConfigureAwait(false);
             results.Add(result);
 
-            if (result.RewrappedCount > 0 || result.RemainingCount > 0)
+            if (result.RewrappedCount > 0 || result.RemainingCount > 0 || result.FailedCount > 0)
             {
                 Log.Information(
-                    "At-rest rewrap target {TargetName}: rewrapped {RewrappedCount} values, {RemainingCount} remaining",
-                    result.TargetName, result.RewrappedCount, result.RemainingCount);
+                    "At-rest rewrap target {TargetName}: rewrapped {RewrappedCount} values, {RemainingCount} remaining, {FailedCount} failed",
+                    result.TargetName, result.RewrappedCount, result.RemainingCount, result.FailedCount);
             }
         }
 

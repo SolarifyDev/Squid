@@ -60,6 +60,7 @@ public class VariableEncryptionService : IVariableEncryptionService
     internal const byte EnvelopeVersionV3 = 1;
     internal const int SaltSizeBytesV3 = 16;
     internal const int HeaderSizeBytesV3 = 1 + KeyIdSizeBytesV3 + SaltSizeBytesV3 + NonceSizeBytes + TagSizeBytes;
+    internal const int MinBase64LengthV3 = ((HeaderSizeBytesV3 + 2) / 3) * 4;
 
     private static readonly byte[] HkdfInfoPrefixV3 = Encoding.UTF8.GetBytes("Squid.AtRest.AES256GCM.v3\0");
     private static readonly byte[] AadPrefixV3 = Encoding.UTF8.GetBytes("Squid.AtRest.v3\0");
@@ -701,7 +702,7 @@ public class VariableEncryptionService : IVariableEncryptionService
         return result;
     }
 
-    private int ResolveBatchParallelism()
+    internal int ResolveBatchParallelism()
         => _securitySetting.MaxBatchParallelism is > 0 and var configured
             ? configured
             : Math.Max(1, Math.Min(System.Environment.ProcessorCount, DefaultMaxBatchParallelism));
@@ -750,7 +751,7 @@ public class VariableEncryptionService : IVariableEncryptionService
             return false;
 
         var base64 = encryptedText.AsSpan(EncryptionPrefixV3.Length);
-        if (base64.Length < 8) return false;
+        if (base64.Length < MinBase64LengthV3) return false;
 
         // Decode only the first 8 base64 chars (6 bytes) to inspect version(1) + keyId(4).
         Span<byte> header = stackalloc byte[6];
@@ -762,6 +763,36 @@ public class VariableEncryptionService : IVariableEncryptionService
 
         var keyId = BinaryPrimitives.ReadInt32BigEndian(header.Slice(1, KeyIdSizeBytesV3));
         return keyId == _activeKey.KeyId;
+    }
+
+    public IReadOnlyList<string> GetCurrentEnvelopeSqlPrefixes()
+    {
+        if (!_emitV3Writes || !_activeKey.IsStrongKey)
+            return [EncryptionPrefixV2];
+
+        return ComputeV3SqlPrefixes(_activeKey.KeyId);
+    }
+
+    /// <summary>
+    /// Computes the 4 exact 7-character Base64 prefixes for V3 envelopes stamped with <c>(EnvelopeVersionV3, keyId)</c>.
+    /// Bytes 0..4 (version + 4-byte big-endian keyId = 40 bits) plus the top 2 bits of salt[0] (4 possible values)
+    /// determine the first 7 Base64 characters (42 bits) uniquely with zero false positives and zero false negatives.
+    /// </summary>
+    internal static IReadOnlyList<string> ComputeV3SqlPrefixes(int keyId)
+    {
+        Span<byte> header = stackalloc byte[6];
+        header[0] = EnvelopeVersionV3;
+        BinaryPrimitives.WriteInt32BigEndian(header.Slice(1, KeyIdSizeBytesV3), keyId);
+
+        var prefixes = new string[4];
+        for (var i = 0; i < 4; i++)
+        {
+            header[5] = (byte)(i << 6);
+            var encoded = Convert.ToBase64String(header);
+            prefixes[i] = string.Concat(EncryptionPrefixV3, encoded.AsSpan(0, 7));
+        }
+
+        return prefixes;
     }
 
     /// <summary>

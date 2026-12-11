@@ -10,10 +10,18 @@ using Squid.Core.Services.Packages.Storage;
 
 namespace Squid.Core.Services.Security.Rewrap;
 
+internal sealed class RewrapColumnRow
+{
+    public int Id { get; init; }
+
+    public string Value { get; init; }
+}
+
 /// <summary>
 /// Shared compare-and-set rewrap helper for protector-backed entity columns (accounts, certificates, feeds, package stores).
-/// Each row is decrypted and re-encrypted under its domain <see cref="EncryptionContext"/> and written only if the stored
-/// value is unchanged (compare-and-set), so concurrent user edits are never overwritten.
+/// Projects only <c>(Id, Value)</c> with SQL prefix exclusion (so already-current rows and large blobs are never hydrated),
+/// isolates unreadable rows so one corrupt row never starves subsequent rows, and writes via compare-and-set so concurrent
+/// user edits are never overwritten.
 /// </summary>
 internal static class ProtectorColumnRewrapHelper
 {
@@ -22,7 +30,7 @@ internal static class ProtectorColumnRewrapHelper
         IRepository repository,
         IVariableEncryptionService encryptionService,
         EncryptionContext context,
-        Expression<Func<TEntity, string>> columnSelector,
+        Expression<Func<TEntity, RewrapColumnRow>> rowProjection,
         Func<int, string, string, CancellationToken, Task<int>> compareAndSetAsync,
         int maxBatches,
         TimeSpan batchDelay,
@@ -31,39 +39,66 @@ internal static class ProtectorColumnRewrapHelper
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var getter = columnSelector.Compile();
-        var rows = await repository.QueryNoTracking<TEntity>()
+        var projected = repository.QueryNoTracking<TEntity>()
             .OrderBy(e => e.Id)
-            .ToListAsync(cancellationToken).ConfigureAwait(false);
+            .Select(rowProjection)
+            .Where(r => r.Value != null && r.Value != "");
 
+        var currentPrefixes = encryptionService.GetCurrentEnvelopeSqlPrefixes();
+        if (currentPrefixes is { Count: > 0 })
+        {
+            foreach (var prefix in currentPrefixes)
+            {
+                var p = prefix;
+                projected = projected.Where(r => !r.Value.StartsWith(p));
+            }
+        }
+
+        var rows = await projected.ToListAsync(cancellationToken).ConfigureAwait(false);
         var stale = rows
-            .Select(entity => (entity.Id, Value: getter(entity)))
             .Where(row => !string.IsNullOrEmpty(row.Value) && !encryptionService.IsCurrentFormatAndKey(row.Value))
             .ToList();
 
         if (stale.Count == 0)
-            return new AtRestRewrapTargetResult(targetName, RewrappedCount: 0, RemainingCount: 0);
+            return new AtRestRewrapTargetResult(targetName, RewrappedCount: 0, RemainingCount: 0, FailedCount: 0);
 
-        var toProcess = stale.Take(maxBatches).ToList();
         var rewrapped = 0;
+        var failed = 0;
+        var succeeded = 0;
 
-        for (var i = 0; i < toProcess.Count; i++)
+        for (var i = 0; i < stale.Count && succeeded < maxBatches; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var (id, oldValue) = toProcess[i];
-            var plain = encryptionService.Decrypt(oldValue, context);
-            var nextValue = encryptionService.Encrypt(plain, context);
+            var id = stale[i].Id;
+            var oldValue = stale[i].Value;
+            try
+            {
+                var plain = encryptionService.Decrypt(oldValue, context);
+                var nextValue = encryptionService.Encrypt(plain, context);
 
-            if (!string.Equals(oldValue, nextValue, StringComparison.Ordinal))
-                rewrapped += await compareAndSetAsync(id, oldValue, nextValue, cancellationToken).ConfigureAwait(false);
+                if (!string.Equals(oldValue, nextValue, StringComparison.Ordinal))
+                {
+                    rewrapped += await compareAndSetAsync(id, oldValue, nextValue, cancellationToken).ConfigureAwait(false);
+                    succeeded++;
 
-            if (batchDelay > TimeSpan.Zero && i + 1 < toProcess.Count)
-                await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
+                    if (batchDelay > TimeSpan.Zero && succeeded < maxBatches && i + 1 < stale.Count)
+                        await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                Log.Warning(ex, "At-rest rewrap skipped unreadable row in {TargetName} (Id={EntityId})", targetName, id);
+            }
         }
 
-        var remaining = Math.Max(0, stale.Count - toProcess.Count);
-        return new AtRestRewrapTargetResult(targetName, rewrapped, remaining);
+        var remaining = Math.Max(0, stale.Count - succeeded);
+        return new AtRestRewrapTargetResult(targetName, rewrapped, remaining, failed);
     }
 }
 
@@ -79,7 +114,7 @@ public sealed class AccountAtRestRewrapTarget(
             repository,
             encryptionService,
             DeploymentAccountDataProvider.CredentialsContext,
-            a => a.Credentials,
+            a => new RewrapColumnRow { Id = a.Id, Value = a.Credentials },
             (id, oldVal, newVal, ct) => repository.ExecuteUpdateAsync<DeploymentAccount>(
                 a => a.Id == id && a.Credentials == oldVal,
                 s => s.SetProperty(a => a.Credentials, newVal),
@@ -100,8 +135,8 @@ public sealed class CertificatePasswordAtRestRewrapTarget(
             Name,
             repository,
             encryptionService,
-            CertificateDataProvider.SecretContext,
-            c => c.Password,
+            CertificateDataProvider.PasswordContext,
+            c => new RewrapColumnRow { Id = c.Id, Value = c.Password },
             (id, oldVal, newVal, ct) => repository.ExecuteUpdateAsync<Certificate>(
                 c => c.Id == id && c.Password == oldVal,
                 s => s.SetProperty(c => c.Password, newVal),
@@ -122,8 +157,8 @@ public sealed class CertificateDataAtRestRewrapTarget(
             Name,
             repository,
             encryptionService,
-            CertificateDataProvider.SecretContext,
-            c => c.CertificateData,
+            CertificateDataProvider.CertificateDataContext,
+            c => new RewrapColumnRow { Id = c.Id, Value = c.CertificateData },
             (id, oldVal, newVal, ct) => repository.ExecuteUpdateAsync<Certificate>(
                 c => c.Id == id && c.CertificateData == oldVal,
                 s => s.SetProperty(c => c.CertificateData, newVal),
@@ -145,7 +180,7 @@ public sealed class ExternalFeedAtRestRewrapTarget(
             repository,
             encryptionService,
             ExternalFeedDataProvider.PasswordContext,
-            f => f.Password,
+            f => new RewrapColumnRow { Id = f.Id, Value = f.Password },
             (id, oldVal, newVal, ct) => repository.ExecuteUpdateAsync<ExternalFeed>(
                 f => f.Id == id && f.Password == oldVal,
                 s => s.SetProperty(f => f.Password, newVal),
@@ -167,7 +202,7 @@ public sealed class PackageStoreAtRestRewrapTarget(
             repository,
             encryptionService,
             PackageStoreDataProvider.SecretContext,
-            p => p.Secret,
+            p => new RewrapColumnRow { Id = p.Id, Value = p.Secret },
             (id, oldVal, newVal, ct) => repository.ExecuteUpdateAsync<PackageStore>(
                 p => p.Id == id && p.Secret == oldVal,
                 s => s.SetProperty(p => p.Secret, newVal),
@@ -175,4 +210,87 @@ public sealed class PackageStoreAtRestRewrapTarget(
             maxBatches,
             batchDelay,
             cancellationToken);
+}
+
+public sealed class DeploymentActionPropertyAtRestRewrapTarget(
+    IRepository repository,
+    IVariableEncryptionService encryptionService) : IAtRestRewrapTarget
+{
+    public string Name => "deployment_action_property.property_value";
+
+    public async Task<AtRestRewrapTargetResult> RewrapAsync(int maxBatches, TimeSpan batchDelay, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Only consider already-encrypted rows (never alter plaintext #{Variable} references or non-secret properties).
+        var query = repository.QueryNoTracking<DeploymentActionProperty>(
+            p => p.PropertyValue != null && p.PropertyValue.StartsWith("SQUID_ENCRYPTED"));
+
+        var currentPrefixes = encryptionService.GetCurrentEnvelopeSqlPrefixes();
+        if (currentPrefixes is { Count: > 0 })
+        {
+            foreach (var prefix in currentPrefixes)
+            {
+                var p = prefix;
+                query = query.Where(row => !row.PropertyValue.StartsWith(p));
+            }
+        }
+
+        var rows = await query
+            .OrderBy(p => p.ActionId)
+            .ThenBy(p => p.PropertyName)
+            .Select(p => new { p.ActionId, p.PropertyName, p.PropertyValue })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        var stale = rows
+            .Where(r => SecretActionProperties.IsSecret(r.PropertyName)
+                && SecretActionProperties.LooksEncrypted(r.PropertyValue)
+                && !encryptionService.IsCurrentFormatAndKey(r.PropertyValue))
+            .ToList();
+
+        if (stale.Count == 0)
+            return new AtRestRewrapTargetResult(Name, RewrappedCount: 0, RemainingCount: 0, FailedCount: 0);
+
+        var rewrapped = 0;
+        var failed = 0;
+        var succeeded = 0;
+
+        for (var i = 0; i < stale.Count && succeeded < maxBatches; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var row = stale[i];
+            try
+            {
+                var plain = encryptionService.Decrypt(row.PropertyValue, SecretActionProperties.Context);
+                var nextValue = encryptionService.Encrypt(plain, SecretActionProperties.Context);
+
+                if (!string.Equals(row.PropertyValue, nextValue, StringComparison.Ordinal))
+                {
+                    rewrapped += await repository.ExecuteUpdateAsync<DeploymentActionProperty>(
+                        p => p.ActionId == row.ActionId && p.PropertyName == row.PropertyName && p.PropertyValue == row.PropertyValue,
+                        s => s.SetProperty(p => p.PropertyValue, nextValue),
+                        cancellationToken).ConfigureAwait(false);
+                    succeeded++;
+
+                    if (batchDelay > TimeSpan.Zero && succeeded < maxBatches && i + 1 < stale.Count)
+                        await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                Log.Warning(ex,
+                    "At-rest rewrap skipped unreadable action property (ActionId={ActionId}, PropertyName={PropertyName})",
+                    row.ActionId, row.PropertyName);
+            }
+        }
+
+        var remaining = Math.Max(0, stale.Count - succeeded);
+        return new AtRestRewrapTargetResult(Name, rewrapped, remaining, failed);
+    }
 }

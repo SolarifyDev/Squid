@@ -20,7 +20,7 @@ namespace Squid.Core.Services.Security;
 /// is. Do NOT "normalize" the two halves — making <c>Protect</c> async adds a needless Task allocation
 /// and making <c>UnprotectAsync</c> sync would block on a real async decrypt.</para>
 ///
-/// <para>This wraps <see cref="IVariableEncryptionService"/> (the AES-256-GCM V2 envelope + KDF) so
+/// <para>This wraps <see cref="IVariableEncryptionService"/> (the active AES-256-GCM envelope + KDF, V2 by default or V3 when enabled) so
 /// the providers depend on this narrow contract rather than re-implementing the
 /// <c>IsValidEncryptedValue</c>-guarded encrypt + passthrough-decrypt in each one (previously four
 /// near-identical copies). The ENTITY-level anti-flush concern (read via <c>QueryNoTracking</c> or

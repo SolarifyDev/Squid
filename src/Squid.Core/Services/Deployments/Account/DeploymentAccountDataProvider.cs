@@ -26,9 +26,9 @@ public interface IDeploymentAccountDataProvider : IScopedDependency
 /// and the account service transparently — mirroring how <c>VariableDataProvider</c>
 /// protects the <c>Variable</c> table.
 ///
-/// <para>Read-both / non-breaking: <see cref="IVariableEncryptionService.EncryptAsync"/>
-/// always emits the <c>SQUID_ENCRYPTED_V2:</c> envelope; <c>DecryptAsync</c> returns any
-/// value lacking that prefix verbatim, so pre-existing plaintext rows still load and
+/// <para>Read-both / non-breaking: <see cref="IVariableEncryptionService.Encrypt"/>
+/// always emits the configured modern envelope (V2 by default, V3 when enabled); <c>Decrypt</c> returns any
+/// value lacking an envelope prefix verbatim, so pre-existing plaintext rows still load and
 /// upgrade naturally on the next save. Reads use the repository's AsNoTracking query so
 /// decrypting the in-memory entity can never be flushed back to the DB as plaintext.</para>
 /// </summary>

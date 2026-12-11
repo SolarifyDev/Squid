@@ -18,7 +18,8 @@ public static class EncryptionPurposes
     public const string Legacy = "legacy";
     public const string Variable = "variable";
     public const string AccountCredentials = "account.credentials";
-    public const string CertificateSecret = "certificate.secret";
+    public const string CertificatePassword = "certificate.password";
+    public const string CertificateData = "certificate.data";
     public const string FeedPassword = "feed.password";
     public const string EndpointSecret = "endpoint.secret";
     public const string StepProperty = "step.property";

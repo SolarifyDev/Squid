@@ -39,4 +39,10 @@ public interface IVariableEncryptionService : IScopedDependency
 
     /// <summary>Returns true when <paramref name="encryptedText"/> already uses the active write format and active master key id.</summary>
     bool IsCurrentFormatAndKey(string encryptedText);
+
+    /// <summary>
+    /// Exact SQL-pushable string prefixes matching every envelope produced under the active write format and active master key id.
+    /// Allows background rewrap queries to exclude already-current rows in SQL without hydrating them into memory.
+    /// </summary>
+    IReadOnlyList<string> GetCurrentEnvelopeSqlPrefixes();
 }

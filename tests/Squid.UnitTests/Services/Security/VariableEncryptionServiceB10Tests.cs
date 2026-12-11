@@ -94,7 +94,8 @@ public sealed class VariableEncryptionServiceB10Tests
         foreach (var purpose in new[]
         {
             EncryptionPurposes.AccountCredentials,
-            EncryptionPurposes.CertificateSecret,
+            EncryptionPurposes.CertificatePassword,
+            EncryptionPurposes.CertificateData,
             EncryptionPurposes.FeedPassword,
             EncryptionPurposes.EndpointSecret,
             EncryptionPurposes.StepProperty,
@@ -140,6 +141,20 @@ public sealed class VariableEncryptionServiceB10Tests
         exportWrapped.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
         v3Reader.Decrypt(exportWrapped, new EncryptionContext(EncryptionPurposes.OctopusExportPassword, OctopusImportExportSecretStore.ExportPasswordKdfScope))
             .ShouldBe(OctopusImportExportSecretStore.PurposeTag + "export-pw");
+
+        // 7. Reverse rolling-upgrade direction: V3 writer -> default-V2 reader (same release binary before flipping WriteFormat=V3 everywhere).
+        var v3ProtectorOnly = new AtRestSecretProtector(v3Reader);
+        var v2ReaderProtector = new AtRestSecretProtector(v2Writer);
+        var v3Secret = v3ProtectorOnly.Protect("canary-v3-secret", new EncryptionContext(EncryptionPurposes.ServerSecret, 0));
+        v3Secret.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
+        v2ReaderProtector.Unprotect(v3Secret, new EncryptionContext(EncryptionPurposes.ServerSecret, 0)).ShouldBe("canary-v3-secret");
+        (await v2ReaderProtector.UnprotectAsync(v3Secret, new EncryptionContext(EncryptionPurposes.ServerSecret, 0))).ShouldBe("canary-v3-secret");
+
+        var qV3Writer = new QueueMessageKeyProtector(new Lazy<IVariableEncryptionService>(() => v3Reader));
+        var qV2Reader = new QueueMessageKeyProtector(new Lazy<IVariableEncryptionService>(() => v2Writer));
+        var qV3Wrapped = qV3Writer.Wrap(qKey);
+        qV3Wrapped.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
+        qV2Reader.Unwrap(qV3Wrapped).ShouldBe(qKey);
     }
 
     [Fact]
@@ -356,7 +371,12 @@ public sealed class VariableEncryptionServiceB10Tests
         Should.Throw<InvalidOperationException>(() =>
             service.Decrypt(accountCipher, new EncryptionContext(EncryptionPurposes.FeedPassword, 0)));
         Should.Throw<InvalidOperationException>(() =>
-            service.Decrypt(accountCipher, new EncryptionContext(EncryptionPurposes.CertificateSecret, 0)));
+            service.Decrypt(accountCipher, new EncryptionContext(EncryptionPurposes.CertificatePassword, 0)));
+
+        // Certificate columns have distinct purposes so CertificateData cannot be swapped into Password or vice versa.
+        var certPasswordCipher = service.Encrypt("pfx-pass", new EncryptionContext(EncryptionPurposes.CertificatePassword, 0));
+        Should.Throw<InvalidOperationException>(() =>
+            service.Decrypt(certPasswordCipher, new EncryptionContext(EncryptionPurposes.CertificateData, 0)));
     }
 
     [Fact]
@@ -439,6 +459,52 @@ public sealed class VariableEncryptionServiceB10Tests
         VariableEncryptionService.IsModernEnvelope("plaintext-not-encrypted").ShouldBeFalse();
         VariableEncryptionService.IsModernEnvelope("").ShouldBeFalse();
         VariableEncryptionService.IsModernEnvelope(null).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(42)]
+    public void V3SqlPrefixes_MatchAllActiveKeyEnvelopesAndZeroAdjacentKeys(int activeKeyId)
+    {
+        var keyA = GetTestMasterKey(1);
+        var keyB = GetTestMasterKey(2);
+        var active = MakeKeyRingService(activeKeyId, "V3", new Dictionary<int, byte[]> { [activeKeyId] = keyA });
+        var adjacent = MakeKeyRingService(activeKeyId + 1, "V3", new Dictionary<int, byte[]> { [activeKeyId + 1] = keyB });
+        var prefixes = active.GetCurrentEnvelopeSqlPrefixes();
+
+        prefixes.Count.ShouldBe(4);
+        for (var i = 0; i < 64; i++)
+        {
+            var currentCipher = active.Encrypt($"secret-{i}", new EncryptionContext(EncryptionPurposes.Variable, 1));
+            prefixes.Any(p => currentCipher.StartsWith(p, StringComparison.Ordinal)).ShouldBeTrue();
+
+            var adjacentCipher = adjacent.Encrypt($"secret-{i}", new EncryptionContext(EncryptionPurposes.Variable, 1));
+            prefixes.Any(p => adjacentCipher.StartsWith(p, StringComparison.Ordinal)).ShouldBeFalse();
+        }
+
+        var v2Cipher = MakeService(writeFormat: "V2").EncryptAsync("v2", 1);
+        prefixes.Any(p => v2Cipher.StartsWith(p, StringComparison.Ordinal)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void IsCurrentFormatAndKey_RejectsTruncatedV3EnvelopeWithValidHeader()
+    {
+        var service = MakeService(writeFormat: "V3");
+        // Valid 6-byte header (version=1, keyId=0, salt[0]=0) but truncated below 49-byte minimum envelope.
+        var truncated = $"{VariableEncryptionService.EncryptionPrefixV3}{Convert.ToBase64String(new byte[] { 1, 0, 0, 0, 0, 0 })}";
+
+        service.IsCurrentFormatAndKey(truncated).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void DefaultBatchParallelism_CapsAtFourOrProcessorCount()
+    {
+        var service = MakeService(maxBatchParallelism: null, writeFormat: "V3");
+
+        service.ResolveBatchParallelism().ShouldBe(Math.Max(1, Math.Min(System.Environment.ProcessorCount, 4)));
     }
 
     [Fact]

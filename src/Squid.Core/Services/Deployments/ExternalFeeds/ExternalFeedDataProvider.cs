@@ -40,9 +40,9 @@ public interface IExternalFeedDataProvider : IScopedDependency
 /// feed service), so encrypting here covers every consumer transparently — same pattern as
 /// <c>DeploymentAccountDataProvider</c> / <c>VariableDataProvider</c>.
 ///
-/// <para>Read-both / non-breaking: <see cref="IVariableEncryptionService.EncryptAsync"/> always
-/// emits the <c>SQUID_ENCRYPTED_V2:</c> envelope; <c>DecryptAsync</c> returns any value lacking
-/// that prefix verbatim, so pre-existing plaintext rows still load and upgrade lazily on next save.
+/// <para>Read-both / non-breaking: <see cref="IVariableEncryptionService.Encrypt"/> always
+/// emits the configured modern envelope (V2 by default, V3 when enabled); <c>Decrypt</c> returns any value lacking
+/// an envelope prefix verbatim, so pre-existing plaintext rows still load and upgrade lazily on next save.
 /// Reads use the repository's AsNoTracking query (<c>QueryNoTracking</c>) so decrypting the
 /// in-memory entity can never be flushed back to the DB as plaintext by a later shared-scope
 /// SaveChanges.</para>
@@ -52,8 +52,7 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
     // Parallel steps read feeds through this scope's shared DbContext, so the reads below go through the gate.
     private readonly IScopedDbGate _dbGate = dbGate ?? new ScopedDbGate();
 
-    // The V2 envelope derives its key from a random per-payload salt, so the legacy KDF-scope
-    // argument (a V1-only deterministic-salt input) is irrelevant for feeds, which only write V2.
+    // Scope 0 with a domain-specific Purpose: V2 ignores scope, while V3 binds (Purpose, ScopeId) into HKDF info and AAD.
     private const int PasswordKdfScope = 0;
 
     public async Task AddExternalFeedAsync(Persistence.Entities.Deployments.ExternalFeed externalFeed, bool forceSave = true, CancellationToken cancellationToken = default)

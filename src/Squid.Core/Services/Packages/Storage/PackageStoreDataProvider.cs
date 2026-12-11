@@ -9,8 +9,8 @@ using Squid.Message.Response;
 namespace Squid.Core.Services.Packages.Storage;
 
 /// <summary>
-/// Protects <see cref="PackageStore.Secret"/> the same way <c>ExternalFeedDataProvider</c> protects a feed password: the V2 envelope on every write,
-/// read-both on every read. Every read here is no-tracking, so decrypting the entity in memory can never be flushed back as plaintext by a later
+/// Protects <see cref="PackageStore.Secret"/> the same way <c>ExternalFeedDataProvider</c> protects a feed password: the active modern envelope
+/// (V2 by default, V3 when enabled) on every write, read-both on every read. Every read here is no-tracking, so decrypting the entity in memory can never be flushed back as plaintext by a later
 /// SaveChanges in the same scope. Writes that can race another change (update, set default, delete) are shaped so the loser fails with a specific
 /// exception, or cannot hurt the winner at all.
 /// </summary>

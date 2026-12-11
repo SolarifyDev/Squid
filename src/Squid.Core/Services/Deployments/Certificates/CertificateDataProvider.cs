@@ -32,9 +32,9 @@ public interface ICertificateDataProvider : IScopedDependency
 /// encrypting here covers every consumer transparently — same pattern as
 /// <c>DeploymentAccountDataProvider</c> / <c>ExternalFeedDataProvider</c> / <c>VariableDataProvider</c>.
 ///
-/// <para>Read-both / non-breaking: <see cref="IVariableEncryptionService.EncryptAsync"/> always
-/// emits the <c>SQUID_ENCRYPTED_V2:</c> envelope; <c>DecryptAsync</c> returns any value lacking
-/// that prefix verbatim, so pre-existing plaintext rows still load and upgrade lazily on next save.
+/// <para>Read-both / non-breaking: <see cref="IVariableEncryptionService.Encrypt"/> always
+/// emits the configured modern envelope (V2 by default, V3 when enabled); <c>Decrypt</c> returns any value lacking
+/// an envelope prefix verbatim, so pre-existing plaintext rows still load and upgrade lazily on next save.
 /// Reads load tracked (identity-map reuse) then <c>Detach</c> each entity before the in-place
 /// decrypt: detaching guarantees a later shared-scope SaveChanges cannot flush the plaintext back,
 /// and — unlike a second AsNoTracking instance — frees the identity map so a same-scope
@@ -125,16 +125,17 @@ public class CertificateDataProvider(IUnitOfWork unitOfWork, IRepository reposit
         return await DecryptSecretsAsync(certificate).ConfigureAwait(false);
     }
 
-    internal static readonly EncryptionContext SecretContext = new(EncryptionPurposes.CertificateSecret, SecretKdfScope);
+    internal static readonly EncryptionContext PasswordContext = new(EncryptionPurposes.CertificatePassword, SecretKdfScope);
+    internal static readonly EncryptionContext CertificateDataContext = new(EncryptionPurposes.CertificateData, SecretKdfScope);
 
-    // Encrypt the password + the cert blob; Protect is idempotent (null/empty/already-encrypted
-    // passes through) so a re-save never double-wraps.
+    // Encrypt the password + the cert blob under distinct purposes so ciphertexts cannot be swapped between columns;
+    // Protect is idempotent (null/empty/already-encrypted passes through) so a re-save never double-wraps.
     private void EncryptSecrets(Persistence.Entities.Deployments.Certificate certificate)
     {
         if (certificate == null) return;
 
-        certificate.Password = protector.Protect(certificate.Password, SecretContext);
-        certificate.CertificateData = protector.Protect(certificate.CertificateData, SecretContext);
+        certificate.Password = protector.Protect(certificate.Password, PasswordContext);
+        certificate.CertificateData = protector.Protect(certificate.CertificateData, CertificateDataContext);
     }
 
     private async Task<Persistence.Entities.Deployments.Certificate> DecryptSecretsAsync(Persistence.Entities.Deployments.Certificate certificate)
@@ -146,8 +147,8 @@ public class CertificateDataProvider(IUnitOfWork unitOfWork, IRepository reposit
         repository.Detach(certificate);
 
         // Read-both: a plaintext (unprefixed) value is returned verbatim by Unprotect.
-        certificate.Password = await protector.UnprotectAsync(certificate.Password, SecretContext).ConfigureAwait(false);
-        certificate.CertificateData = await protector.UnprotectAsync(certificate.CertificateData, SecretContext).ConfigureAwait(false);
+        certificate.Password = await protector.UnprotectAsync(certificate.Password, PasswordContext).ConfigureAwait(false);
+        certificate.CertificateData = await protector.UnprotectAsync(certificate.CertificateData, CertificateDataContext).ConfigureAwait(false);
 
         return certificate;
     }

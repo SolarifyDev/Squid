@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using Microsoft.Extensions.Configuration;
+using MockQueryable;
 using Moq;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -143,6 +145,48 @@ public class VariableDataProviderStorageTests
         encryption.Verify(e => e.Encrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>()), Times.Never);
         encryption.Verify(e => e.Decrypt(It.IsAny<string>(), It.IsAny<int>()), Times.Never);
         encryption.Verify(e => e.Decrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>()), Times.Never);
+        encryption.Verify(e => e.DecryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetVariablesByVariableSetIds_DecryptsAcrossSetsInSingleFlattenedBatch_PreservingRequestedOrder()
+    {
+        var repository = new Mock<IRepository>();
+        var encryption = new Mock<IVariableEncryptionService>();
+        var stored = new List<Variable>
+        {
+            new() { Id = 1, VariableSetId = 20, Name = "B", SortOrder = 0, IsSensitive = true, Value = "SQUID_ENCRYPTED_V3:b" },
+            new() { Id = 2, VariableSetId = 10, Name = "A", SortOrder = 0, IsSensitive = true, Value = "SQUID_ENCRYPTED_V3:a" }
+        };
+
+        repository.Setup(r => r.QueryNoTracking<Variable>(It.IsAny<Expression<Func<Variable, bool>>>()))
+            .Returns((Expression<Func<Variable, bool>> predicate) =>
+            {
+                var filtered = predicate == null ? stored : stored.Where(predicate.Compile()).ToList();
+                return filtered.AsQueryable().BuildMock();
+            });
+
+        List<Variable> receivedBatch = null;
+        encryption.Setup(e => e.DecryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((List<Variable> vars, CancellationToken _) =>
+            {
+                receivedBatch = vars;
+                return vars.Select(v => new Variable { Id = v.Id, VariableSetId = v.VariableSetId, Name = v.Name, IsSensitive = v.IsSensitive, Value = $"plain({v.Name})" }).ToList();
+            });
+
+        var provider = new VariableDataProvider(
+            Mock.Of<IUnitOfWork>(),
+            repository.Object,
+            Mock.Of<IMapper>(),
+            encryption.Object,
+            Mock.Of<IVariableScopeDataProvider>(),
+            Mock.Of<IResourceScopeFilter>());
+
+        var result = await provider.GetVariablesByVariableSetIdsAsync([10, 20], CancellationToken.None);
+
+        result.Select(v => (v.VariableSetId, v.Value)).ShouldBe([(10, "plain(A)"), (20, "plain(B)")]);
+        receivedBatch.Select(v => v.VariableSetId).ShouldBe([10, 20]);
+        encryption.Verify(e => e.DecryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<CancellationToken>()), Times.Once);
         encryption.Verify(e => e.DecryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

@@ -5,9 +5,10 @@ using Squid.Core.Services.Deployments.Variables;
 namespace Squid.Core.Services.Security.Rewrap;
 
 /// <summary>
-/// Rewraps non-current sensitive <see cref="Variable"/> values in batches per <c>VariableSetId</c>
-/// under the existing variable-set lock (<see cref="IVariableDataProvider.ExecuteWithVariableSetLockedAsync{T}"/>),
-/// using compare-and-set updates so concurrent user saves or secret fills never lose data.
+/// Rewraps non-current sensitive <see cref="Variable"/> values in batches per <c>VariableSetId</c>.
+/// Decryption and re-encryption run outside the database lock (so legacy PBKDF2-600k decryption never
+/// blocks concurrent user saves), and compare-and-set updates are applied inside
+/// <see cref="IVariableDataProvider.ExecuteWithVariableSetLockedAsync{T}"/> so concurrent saves or fills never lose data.
 /// </summary>
 public sealed class VariableAtRestRewrapTarget(
     IRepository repository,
@@ -22,80 +23,166 @@ public sealed class VariableAtRestRewrapTarget(
 
         var candidateSetIds = await FindVariableSetIdsNeedingRewrapAsync(cancellationToken).ConfigureAwait(false);
         if (candidateSetIds.Count == 0)
-            return new AtRestRewrapTargetResult(Name, RewrappedCount: 0, RemainingCount: 0);
+            return new AtRestRewrapTargetResult(Name, RewrappedCount: 0, RemainingCount: 0, FailedCount: 0);
 
-        var setsToProcess = candidateSetIds.Take(maxBatches).ToList();
         var rewrapped = 0;
+        var failed = 0;
+        var setsProgressed = 0;
 
-        for (var i = 0; i < setsToProcess.Count; i++)
+        for (var i = 0; i < candidateSetIds.Count && setsProgressed < maxBatches; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var setId = setsToProcess[i];
-            rewrapped += await RewrapSetAsync(setId, cancellationToken).ConfigureAwait(false);
+            var setId = candidateSetIds[i];
+            var (setRewrapped, setFailed) = await RewrapSetAsync(setId, cancellationToken).ConfigureAwait(false);
+            rewrapped += setRewrapped;
+            failed += setFailed;
 
-            if (batchDelay > TimeSpan.Zero && i + 1 < setsToProcess.Count)
-                await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
+            if (setRewrapped > 0)
+            {
+                setsProgressed++;
+
+                if (batchDelay > TimeSpan.Zero && setsProgressed < maxBatches && i + 1 < candidateSetIds.Count)
+                    await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         var remaining = await CountRemainingAsync(cancellationToken).ConfigureAwait(false);
-        return new AtRestRewrapTargetResult(Name, rewrapped, remaining);
+        return new AtRestRewrapTargetResult(Name, rewrapped, remaining, failed);
     }
 
-    private Task<int> RewrapSetAsync(int variableSetId, CancellationToken cancellationToken)
-        => variableDataProvider.ExecuteWithVariableSetLockedAsync(variableSetId, async ct =>
+    private async Task<(int Rewrapped, int Failed)> RewrapSetAsync(int variableSetId, CancellationToken cancellationToken)
+    {
+        var stored = await variableDataProvider.GetStoredVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
+        var stale = stored
+            .Where(v => v.IsSensitive && !string.IsNullOrEmpty(v.Value) && !encryptionService.IsCurrentFormatAndKey(v.Value))
+            .ToList();
+
+        if (stale.Count == 0)
+            return (0, 0);
+
+        // Perform CPU-heavy decryption (legacy PBKDF2-600k) and re-encryption outside the variable-set row lock
+        // so background rewrap never blocks user saves on the same set.
+        var (updates, failed) = await ComputeRewrappedValuesAsync(variableSetId, stale, cancellationToken).ConfigureAwait(false);
+        if (updates.Count == 0)
+            return (0, failed);
+
+        var updated = await variableDataProvider.ExecuteWithVariableSetLockedAsync(variableSetId, async ct =>
         {
-            var stored = await variableDataProvider.GetStoredVariablesByVariableSetIdAsync(variableSetId, ct).ConfigureAwait(false);
-            var stale = stored
-                .Where(v => v.IsSensitive && !string.IsNullOrEmpty(v.Value) && !encryptionService.IsCurrentFormatAndKey(v.Value))
-                .ToList();
-
-            if (stale.Count == 0) return 0;
-
-            var decrypted = await encryptionService.DecryptSensitiveVariablesAsync(stale, variableSetId, ct).ConfigureAwait(false);
-            var reencrypted = await encryptionService.EncryptSensitiveVariablesAsync(decrypted, variableSetId, ct).ConfigureAwait(false);
-
-            var updated = 0;
-            for (var i = 0; i < stale.Count; i++)
+            var count = 0;
+            foreach (var (id, previousCiphertext, nextCiphertext) in updates)
             {
                 ct.ThrowIfCancellationRequested();
 
-                var id = stale[i].Id;
-                var previousCiphertext = stale[i].Value;
-                var nextCiphertext = reencrypted[i].Value;
-
-                if (string.Equals(previousCiphertext, nextCiphertext, StringComparison.Ordinal))
-                    continue;
-
-                updated += await repository.ExecuteUpdateAsync<Variable>(
+                count += await repository.ExecuteUpdateAsync<Variable>(
                     v => v.Id == id && v.Value == previousCiphertext,
                     setters => setters.SetProperty(v => v.Value, nextCiphertext),
                     ct).ConfigureAwait(false);
             }
 
-            return updated;
-        }, cancellationToken);
+            return count;
+        }, cancellationToken).ConfigureAwait(false);
+
+        return (updated, failed);
+    }
+
+    private async Task<(List<(int Id, string PreviousCiphertext, string NextCiphertext)> Updates, int Failed)> ComputeRewrappedValuesAsync(
+        int variableSetId,
+        List<Variable> stale,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var decrypted = await encryptionService.DecryptSensitiveVariablesAsync(stale, variableSetId, cancellationToken).ConfigureAwait(false);
+            var reencrypted = await encryptionService.EncryptSensitiveVariablesAsync(decrypted, variableSetId, cancellationToken).ConfigureAwait(false);
+
+            var batchUpdates = new List<(int, string, string)>(stale.Count);
+            for (var i = 0; i < stale.Count; i++)
+            {
+                var previousCiphertext = stale[i].Value;
+                var nextCiphertext = reencrypted[i].Value;
+
+                if (!string.Equals(previousCiphertext, nextCiphertext, StringComparison.Ordinal))
+                    batchUpdates.Add((stale[i].Id, previousCiphertext, nextCiphertext));
+            }
+
+            return (batchUpdates, 0);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // At least one row in this set failed to decrypt/re-encrypt: fall back to per-row processing so one
+            // unreadable legacy row cannot starve healthy variables in the same set.
+            return ComputeRewrappedValuesPerRow(variableSetId, stale, cancellationToken);
+        }
+    }
+
+    private (List<(int Id, string PreviousCiphertext, string NextCiphertext)> Updates, int Failed) ComputeRewrappedValuesPerRow(
+        int variableSetId,
+        List<Variable> stale,
+        CancellationToken cancellationToken)
+    {
+        var context = new EncryptionContext(EncryptionPurposes.Variable, variableSetId);
+        var updates = new List<(int, string, string)>(stale.Count);
+        var failed = 0;
+
+        foreach (var variable in stale)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            try
+            {
+                var plain = encryptionService.Decrypt(variable.Value, context);
+                var nextCiphertext = encryptionService.Encrypt(plain, context);
+
+                if (!string.Equals(variable.Value, nextCiphertext, StringComparison.Ordinal))
+                    updates.Add((variable.Id, variable.Value, nextCiphertext));
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                Log.Warning(ex,
+                    "At-rest rewrap skipped unreadable variable row (VariableSetId={VariableSetId}, VariableId={VariableId})",
+                    variableSetId, variable.Id);
+            }
+        }
+
+        return (updates, failed);
+    }
+
+    private IQueryable<Variable> BuildStaleVariablesQuery()
+    {
+        var query = repository.QueryNoTracking<Variable>(v => v.IsSensitive && v.Value != null && v.Value != "");
+        var currentPrefixes = encryptionService.GetCurrentEnvelopeSqlPrefixes();
+
+        if (currentPrefixes is { Count: > 0 })
+        {
+            foreach (var prefix in currentPrefixes)
+            {
+                var p = prefix;
+                query = query.Where(v => !v.Value.StartsWith(p));
+            }
+        }
+
+        return query;
+    }
 
     private async Task<List<int>> FindVariableSetIdsNeedingRewrapAsync(CancellationToken cancellationToken)
     {
-        var sensitiveRows = await repository.QueryNoTracking<Variable>(v => v.IsSensitive && v.Value != null && v.Value != "")
-            .Select(v => new { v.VariableSetId, v.Value })
-            .ToListAsync(cancellationToken).ConfigureAwait(false);
-
-        return sensitiveRows
-            .Where(row => !encryptionService.IsCurrentFormatAndKey(row.Value))
-            .Select(row => row.VariableSetId)
+        return await BuildStaleVariablesQuery()
+            .Select(v => v.VariableSetId)
             .Distinct()
             .OrderBy(id => id)
-            .ToList();
-    }
-
-    private async Task<int> CountRemainingAsync(CancellationToken cancellationToken)
-    {
-        var sensitiveValues = await repository.QueryNoTracking<Variable>(v => v.IsSensitive && v.Value != null && v.Value != "")
-            .Select(v => v.Value)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
-
-        return sensitiveValues.Count(value => !encryptionService.IsCurrentFormatAndKey(value));
     }
+
+    private Task<int> CountRemainingAsync(CancellationToken cancellationToken)
+        => BuildStaleVariablesQuery().CountAsync(cancellationToken);
 }
