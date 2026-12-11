@@ -101,17 +101,17 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
 
         if (available.TryGetValue(key, out var candidates)) return candidates;
 
-        var response = await _versions.ListVersionsAsync(
+        var listing = await _versions.ReadAllVersionsAsync(
             reference.FeedId,
             reference.PackageId,
-            PackageVersionEnumerationCap.Resolve(),
-            true,
-            null,
             ct).ConfigureAwait(false);
 
-        available[key] = response.Versions;
+        if (!listing.Completed)
+            throw new TriggerActionRejectedException($"The bound feed could not list its versions: {listing.Failure}");
 
-        return response.Versions;
+        available[key] = listing.Versions;
+
+        return listing.Versions;
     }
 
     // Called under the business transaction. Only stored references, pins and Channel rules are read here.
@@ -127,7 +127,7 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
             throw new TriggerActionRejectedException("A selected version is required for every applicable package reference.");
     }
 
-    private async Task<Inputs> LoadInputsAsync(
+    internal async Task<Inputs> LoadInputsAsync(
         ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
     {
         var processId = await _dataProvider.GetReleaseProcessIdAsync(
@@ -230,7 +230,7 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
         return (action?.ToUpperInvariant(), (reference ?? string.Empty).ToUpperInvariant());
     }
 
-    private bool IsAllowed(string action, string version, IReadOnlyList<ChannelVersionRule> rules)
+    internal bool IsAllowed(string action, string version, IReadOnlyList<ChannelVersionRule> rules)
     {
         if (string.IsNullOrWhiteSpace(version) || version.Length > 200) return false;
 
@@ -278,5 +278,5 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
         }
     }
 
-    private sealed record Inputs(List<TriggerPackageReference> References, List<ChannelVersionRule> Rules);
+    internal sealed record Inputs(List<TriggerPackageReference> References, List<ChannelVersionRule> Rules);
 }

@@ -63,6 +63,66 @@ public class FeedVersionListingTests
         (listing.Completed, listing.Versions.Count).ShouldBe((true, 2));
     }
 
+    [Fact]
+    public async Task Docker_AnUnreadableAnswer_IsAFailure_NotAnEmptyListing()
+    {
+        var listing = await new DockerPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "not json")])))
+            .ReadVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
+
+        listing.Completed.ShouldBeFalse();
+        listing.Failure.ShouldBe("Docker registry returned an invalid response.");
+    }
+
+    [Fact]
+    public async Task Docker_ReachingTheCapWithAnotherPage_IsAFailure()
+    {
+        var first = Answer(HttpStatusCode.OK, """{"tags":["1.0.0","1.1.0"]}""");
+        first.Headers.Add("Link", "<https://registry.example.com/v2/acme/web/tags/list?n=100&last=1.1.0>; rel=\"next\"");
+        var previous = System.Environment.GetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar);
+        System.Environment.SetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar, "2");
+
+        FeedVersionListing listing;
+        try
+        {
+            listing = await new DockerPackageVersionStrategy(Factory(new Stub([first])))
+                .ReadVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
+        }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar, previous);
+        }
+
+        listing.Completed.ShouldBeFalse();
+        listing.Failure.ShouldContain("enumeration limit");
+    }
+
+    [Fact]
+    public async Task Helm_AnUnreadableIndex_IsAFailure_NotAnEmptyListing()
+    {
+        var listing = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "entries: [unclosed")])))
+            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+
+        listing.Completed.ShouldBeFalse();
+        listing.Failure.ShouldBe("Helm repository returned an invalid index.");
+    }
+
+    [Fact]
+    public async Task Helm_ACompleteIndex_ListsChartVersions()
+    {
+        const string index = """
+            entries:
+              web:
+                - version: 2.0.0
+                - version: 1.0.0
+            """;
+
+        var listing = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
+            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+
+        listing.Completed.ShouldBeTrue();
+        listing.Versions.ShouldBe(["2.0.0", "1.0.0"]);
+    }
+
     private static HttpResponseMessage Answer(HttpStatusCode status, string body = "") => new(status) { Content = new StringContent(body) };
 
     private static ISquidHttpClientFactory Factory(Stub stub)

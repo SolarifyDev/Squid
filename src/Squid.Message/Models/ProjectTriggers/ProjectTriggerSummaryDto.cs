@@ -20,6 +20,12 @@ public class ProjectTriggerSummaryDto
 
     public bool IsDisabled { get; set; }
 
+    /// <summary>The Channel of an External Feed trigger, read from its stored configuration.</summary>
+    public int? ChannelId { get; set; }
+
+    /// <summary>The Channel name when the referenced Channel still exists in the project's space.</summary>
+    public string ChannelName { get; set; }
+
     public int Revision { get; set; }
 
     public int ExecutionUserId { get; set; }

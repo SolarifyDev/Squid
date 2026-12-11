@@ -115,6 +115,26 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
 
         await _packages.ValidateAsync(definition, plan, ct).ConfigureAwait(false);
 
+        if (definition.TriggerType == ProjectTriggerTypes.ExternalFeed && plan.ExternalFeedChanges is { Count: > 0 })
+        {
+            int? existingRelease = null;
+            var allUsed = true;
+            foreach (var change in plan.ExternalFeedChanges)
+            {
+                if (change == null || !plan.SelectedPackages.Any(p => p.FeedId == change.FeedId
+                    && p.ActionName == change.ActionName && p.PackageReferenceName == change.PackageReferenceName
+                    && p.Version == change.Version))
+                    throw new TriggerActionRejectedException("External feed changes must match the frozen package selections.");
+
+                var used = await _dataProvider.FindPackageReleaseAsync(project.SpaceId, project.Id, channelId,
+                    change.FeedId, change.ActionName, change.PackageReferenceName, change.Version, ct).ConfigureAwait(false);
+                allUsed &= used.HasValue;
+                existingRelease ??= used;
+            }
+
+            if (allUsed) return existingRelease.Value;
+        }
+
         var created = await _releases.CreateReleaseAsync(new CreateReleaseCommand
         {
             SpaceId = project.SpaceId,

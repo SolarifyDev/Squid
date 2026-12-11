@@ -11,6 +11,7 @@ using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Enums;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.ExternalFeeds;
+using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Message.Commands.Deployments.Release;
@@ -206,6 +207,21 @@ public class TriggerReleasePackageResolverTests
         _versions.VerifyNoOtherCalls();
     }
 
+    [Fact]
+    public async Task PreparePropagatesAnIncompleteVersionListing()
+    {
+        using var db = await SeedAsync();
+        _versions.Setup(s => s.ReadAllVersionsAsync(6, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FeedVersionListing.Failed([], "Registry unavailable"));
+
+        var error = await Should.ThrowAsync<TriggerActionRejectedException>(() =>
+            Resolver(db).PrepareAsync(Definition, new() { ChannelId = 2 }, default));
+
+        error.Message.ShouldContain("Registry unavailable");
+        _versions.Verify(s => s.ListVersionsAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private TriggerReleasePackageResolver Resolver(SquidDbContext db, ICurrentUser user = null)
     {
         var repository = new EfRepository(db);
@@ -221,11 +237,11 @@ public class TriggerReleasePackageResolverTests
         public string Name => "Trigger actor";
     }
 
-    private System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<SearchFeedPackageVersionsResponseData>>> ReturnVersions(string package, params string[] versions)
+    private System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<FeedVersionListing>>> ReturnVersions(string package, params string[] versions)
     {
-        System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<SearchFeedPackageVersionsResponseData>>> lookup =
-            s => s.ListVersionsAsync(6, package, It.IsAny<int>(), true, null, It.IsAny<CancellationToken>());
-        _versions.Setup(lookup).ReturnsAsync(new SearchFeedPackageVersionsResponseData { Versions = versions.ToList() });
+        System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<FeedVersionListing>>> lookup =
+            s => s.ReadAllVersionsAsync(6, package, It.IsAny<CancellationToken>());
+        _versions.Setup(lookup).ReturnsAsync(FeedVersionListing.Of(versions.ToList()));
         return lookup;
     }
 
