@@ -1,0 +1,97 @@
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Script;
+using Xunit;
+
+namespace Squid.UnitTests.Services.Deployments.Script;
+
+public class ScriptSourceReaderTests
+{
+    // ── Git: validation happens before any network call ──────────────────────
+
+    [Theory]
+    [InlineData(null, "main", "deploy.sh")]
+    [InlineData("file:///tmp/repository", "main", "deploy.sh")]
+    [InlineData("http://example.com/repository", "main", "deploy.sh")]
+    [InlineData("https://user:secret@example.com/repository", "main", "deploy.sh")]
+    [InlineData("https://example.com/repository?secret=value", "main", "deploy.sh")]
+    [InlineData("https://example.com/repository#fragment", "main", "deploy.sh")]
+    [InlineData("https://example.com/repository", "--upload-pack=bad", "deploy.sh")]
+    [InlineData("https://example.com/repository", "main:other", "deploy.sh")]
+    [InlineData("https://example.com/repository", "main", "scripts/../deploy.sh")]
+    [InlineData("https://example.com/repository", "main", "scripts:deploy.sh")]
+    public async Task GitReader_RejectsUnsafeInputs(string url, string reference, string scriptPath)
+    {
+        var reader = new GitScriptSourceReader();
+
+        await Assert.ThrowsAsync<DeploymentValidationException>(
+            () => reader.ReadAsync(url, reference, scriptPath, CancellationToken.None));
+    }
+
+    // ── Package: reads a file out of the acquired zip ────────────────────────
+
+    [Fact]
+    public void PackageReader_ReadsFileFromArchive()
+    {
+        var package = CreatePackage(("scripts/deploy.sh", "echo from-package"));
+        try
+        {
+            var content = new PackageScriptSourceReader().Read(package, "scripts/deploy.sh");
+
+            Assert.Equal("echo from-package", content);
+        }
+        finally { File.Delete(package); }
+    }
+
+    [Fact]
+    public void PackageReader_NormalizesBackslashesAndLeadingSlash()
+    {
+        var package = CreatePackage(("scripts/deploy.sh", "echo normalized"));
+        try
+        {
+            var content = new PackageScriptSourceReader().Read(package, "\\scripts\\deploy.sh");
+
+            Assert.Equal("echo normalized", content);
+        }
+        finally { File.Delete(package); }
+    }
+
+    [Fact]
+    public void PackageReader_MissingEntry_Throws()
+    {
+        var package = CreatePackage(("scripts/deploy.sh", "echo"));
+        try
+        {
+            var exception = Assert.Throws<DeploymentValidationException>(
+                () => new PackageScriptSourceReader().Read(package, "scripts/missing.sh"));
+
+            Assert.Contains("scripts/missing.sh", exception.Message);
+        }
+        finally { File.Delete(package); }
+    }
+
+    [Fact]
+    public void PackageReader_MissingFile_Throws()
+    {
+        Assert.Throws<DeploymentValidationException>(
+            () => new PackageScriptSourceReader().Read("/tmp/does-not-exist-squid.zip", "deploy.sh"));
+    }
+
+    private static string CreatePackage(params (string Path, string Content)[] entries)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"squid-script-package-{Guid.NewGuid():N}.zip");
+
+        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
+
+        foreach (var (entryPath, content) in entries)
+        {
+            using var writer = new StreamWriter(archive.CreateEntry(entryPath).Open(), Encoding.UTF8);
+
+            writer.Write(content);
+        }
+
+        return path;
+    }
+}

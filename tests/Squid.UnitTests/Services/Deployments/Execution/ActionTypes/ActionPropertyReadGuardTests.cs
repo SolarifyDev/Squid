@@ -99,7 +99,15 @@ public class ActionPropertyReadGuardTests(ITestOutputHelper output)
     [Fact]
     public void HandlerProbe_SeesEveryExampleKeyOfASimpleType()
     {
-        HandlerReads.Value[SpecialVariables.ActionTypes.Script].ShouldBe([SpecialVariables.Action.ScriptBody, SpecialVariables.Action.ScriptSyntax], ignoreOrder: true);
+        HandlerReads.Value[SpecialVariables.ActionTypes.Script].ShouldBe(
+            [
+                SpecialVariables.Action.ScriptSource,
+                SpecialVariables.Action.ScriptBody,
+                SpecialVariables.Action.GitRepositoryUrl,
+                SpecialVariables.Action.PackageId,
+                SpecialVariables.Action.ScriptSyntax
+            ],
+            ignoreOrder: true);
         HandlerReads.Value[SpecialVariables.ActionTypes.Manual].ShouldBe([SpecialVariables.Action.ManualInstructions, SpecialVariables.Action.ManualResponsibleTeamIds], ignoreOrder: true);
     }
 

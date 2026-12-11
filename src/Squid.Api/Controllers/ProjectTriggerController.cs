@@ -98,4 +98,16 @@ public class ProjectTriggerController : ControllerBase
 
         return Ok(response);
     }
+
+    // The sources belong to the project's deployment process, so the canonical route lives under the project.
+    [CanonicalRoute("GET", "/api/v2/projects/{projectId:int}/git-trigger-sources")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetGitTriggerSourcesResponse))]
+    public async Task<IActionResult> GetGitTriggerSourcesAsync(
+        [FromRoute] int projectId, [FromQuery] GetGitTriggerSourcesRequest request, CancellationToken cancellationToken)
+    {
+        request.ProjectId = projectId;
+        var response = await _mediator.RequestAsync<GetGitTriggerSourcesRequest, GetGitTriggerSourcesResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
 }

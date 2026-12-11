@@ -48,8 +48,16 @@ public partial class ProjectTriggerRuntimeIntegrationTests : IntegrationTestBase
         builder.RegisterInstance(_access.Object).As<IProjectTriggerAccess>();
         builder.RegisterInstance(_jobs.Object).As<ISquidBackgroundJobClient>();
         builder.Register(c => Handler(c.Resolve<SquidDbContext>(), c.Resolve<ICurrentUser>())).As<IProjectTriggerHandler>().InstancePerLifetimeScope();
+        // Isolate the registry from the auto-registered GitRepository handler so the mock Git handler below is the only one.
+        builder.Register(c => new ProjectTriggerRegistry(c.Resolve<IEnumerable<IProjectTriggerHandler>>()
+                .Where(h => h.TriggerType != ProjectTriggerTypes.GitRepository)
+                .Append(c.Resolve<IProjectTriggerHandler>())))
+            .As<IProjectTriggerRegistry>().InstancePerLifetimeScope();
         builder.Register(c => Actions(c.Resolve<SquidDbContext>(), c.Resolve<ICurrentUser>())).As<ITriggerBusinessActions>().InstancePerLifetimeScope();
-        if (source != null) builder.Register(c => source(c.Resolve<SquidDbContext>(), c.Resolve<ICurrentUser>())).As<IProjectTriggerPollingSource>().InstancePerLifetimeScope();
+        builder.Register(c => source == null
+                ? Array.Empty<IProjectTriggerPollingSource>()
+                : new[] { source(c.Resolve<SquidDbContext>(), c.Resolve<ICurrentUser>()) })
+            .As<IEnumerable<IProjectTriggerPollingSource>>().InstancePerLifetimeScope();
     });
 
     private IProjectTriggerHandler Handler(SquidDbContext db, ICurrentUser actor)
