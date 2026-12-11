@@ -163,12 +163,14 @@ public class ServerTaskControlService(
 
         if (isRunbook)
         {
-            // Retain the checkpoint so operators can identify the outstanding agent tickets.
-            Log.Warning("User {UserId} force-cancelled Runbook task {TaskId} after {AgeSeconds}s; the remote script outcome is unknown",
-                currentUser?.Id, task.Id, (long)age.TotalSeconds);
+            var checkpoint = await checkpointService.LoadAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
+            var inFlight = checkpoint?.InFlightScriptsJson;
+            Log.Warning("User {UserId} force-cancelled Runbook task {TaskId} after {AgeSeconds}s; the remote script outcome is unknown (inFlightScripts={InFlightScripts})",
+                currentUser?.Id, task.Id, (long)age.TotalSeconds, string.IsNullOrWhiteSpace(inFlight) ? "[]" : inFlight);
             await serverTaskDataProvider.SetErrorMessageAsync(task.Id, "The Runbook was force-cancelled. The remote script outcome is unknown.",
                 CancellationToken.None).ConfigureAwait(false);
             if (logWriter != null) await logWriter.TryCloseRunningNodesAsync(task.Id).ConfigureAwait(false);
+            await checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
             return;
         }
 

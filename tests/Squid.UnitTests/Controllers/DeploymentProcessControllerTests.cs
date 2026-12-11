@@ -25,7 +25,7 @@ public class DeploymentProcessControllerTests
             });
 
         var controller = new DeploymentProcessController(mediator.Object);
-        var result = await controller.GetDeploymentProcessAsync(
+        var result = await controller.GetCanonicalDeploymentProcessAsync(
             id: 31,
             projectId: 11,
             spaceId: 7,

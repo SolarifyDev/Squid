@@ -94,7 +94,7 @@ public partial class SquidDbContext : IDocumentChangeAnnotator
         {
             DocumentType = documentType,
             DocumentId = keys.DocumentId,
-            ProjectId = documentType == "Runbook" ? keys.ProjectId : null,
+            ProjectId = keys.IncludeProjectIdInReferences ? keys.ProjectId : null,
             Name = keys.Name,
             Changes = changes
         }

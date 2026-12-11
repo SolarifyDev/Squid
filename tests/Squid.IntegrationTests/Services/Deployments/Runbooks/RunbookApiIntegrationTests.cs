@@ -89,8 +89,8 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
                         PageIndex = 1,
                         PageSize = 1
                     });
-                listed.Data.Count.ShouldBe(1);
-                listed.Data.Runbooks.Single().Id.ShouldBe(created.Data.Id);
+                listed.Data.TotalCount.ShouldBe(1);
+                listed.Data.Items.Single().Id.ShouldBe(created.Data.Id);
 
                 var detail = await mediator.RequestAsync<GetRunbookRequest, GetRunbookResponse>(
                     new GetRunbookRequest
@@ -276,8 +276,8 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
                         PageIndex = 1,
                         PageSize = 20
                     });
-                allowed.Data.Count.ShouldBe(1);
-                allowed.Data.Runbooks.Single().ProjectId.ShouldBe(fixture.OtherProject.Id);
+                allowed.Data.TotalCount.ShouldBe(1);
+                allowed.Data.Items.Single().ProjectId.ShouldBe(fixture.OtherProject.Id);
             },
             CurrentUser(OtherProjectViewerUserId));
     }
@@ -586,7 +586,7 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
         {
             var rejected = await mediator.SendAsync<RunRunbookCommand, RunRunbookResponse>(command);
 
-            rejected.Code.ShouldBe(HttpStatusCode.Accepted);
+            rejected.Code.ShouldBe(HttpStatusCode.ServiceUnavailable);
             rejected.Data.State.ShouldBe(TaskState.Failed);
             jobs.ShouldBeOfType<MockSquidBackgroundJobClient>().EnqueuedJobs.ShouldHaveSingleItem();
 
@@ -915,17 +915,17 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
                 mediator.RequestAsync<GetRunbookRunsRequest, GetRunbookRunsResponse>(request), CurrentUser(userId));
 
         var restricted = (await Read(ViewerUserId, Page(original.RunbookId, 1))).Data;
-        restricted.Count.ShouldBe(1);
-        restricted.Runs.Single().Id.ShouldBe(original.Id);
-        restricted.Runs.Single().EnvironmentName.ShouldBe("Execution environment");
-        restricted.Runs.Single().SnapshotVersion.ShouldBe(1);
+        restricted.TotalCount.ShouldBe(1);
+        restricted.Items.Single().Id.ShouldBe(original.Id);
+        restricted.Items.Single().EnvironmentName.ShouldBe("Execution environment");
+        restricted.Items.Single().SnapshotVersion.ShouldBe(1);
 
         var first = (await Read(RunnerUserId, Page(original.RunbookId, 1))).Data;
-        first.Count.ShouldBe(2);
-        first.Runs.Single().Id.ShouldBe(newer.Id);
-        first.Runs.Single().State.ShouldBe(state);
-        (await Read(RunnerUserId, Page(original.RunbookId, 2))).Data.Runs.Single().Id.ShouldBe(original.Id);
-        (await Read(RunnerUserId, Page(otherRunbook.Id, 1))).Data.Count.ShouldBe(0);
+        first.TotalCount.ShouldBe(2);
+        first.Items.Single().Id.ShouldBe(newer.Id);
+        first.Items.Single().State.ShouldBe(state);
+        (await Read(RunnerUserId, Page(original.RunbookId, 2))).Data.Items.Single().Id.ShouldBe(original.Id);
+        (await Read(RunnerUserId, Page(otherRunbook.Id, 1))).Data.TotalCount.ShouldBe(0);
     }
 
     [Fact]
@@ -993,7 +993,7 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
             var root = (await logs.GetTreeByTaskIdAsync(run.ServerTaskId)).ShouldHaveSingleItem();
             root.Status.ShouldBe(DeploymentActivityLogNodeStatus.Failed);
             root.EndedAt.ShouldNotBeNull();
-            (await scripts.ListAsync(run.ServerTaskId)).ShouldHaveSingleItem().Ticket.ShouldBe("force-cancel-ticket");
+            (await scripts.ListAsync(run.ServerTaskId)).ShouldBeEmpty();
         });
     }
 

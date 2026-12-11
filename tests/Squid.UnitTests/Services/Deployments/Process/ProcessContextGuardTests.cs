@@ -176,21 +176,24 @@ public class ProcessContextGuardTests
         SquidProject project = null,
         Runbook runbook = null)
     {
+        var processes = process == null ? Array.Empty<DeploymentProcess>() : [process];
+        var projects = project == null ? Array.Empty<SquidProject>() : [project];
+        var runbooks = runbook == null ? Array.Empty<Runbook>() : [runbook];
+
         _repository.Setup(repository => repository.QueryNoTracking<DeploymentProcess>(
                 It.IsAny<System.Linq.Expressions.Expression<Func<DeploymentProcess, bool>>>()))
-            .Returns(new[] { process }.AsQueryable().BuildMock());
+            .Returns((System.Linq.Expressions.Expression<Func<DeploymentProcess, bool>> predicate) =>
+                (predicate == null ? processes.AsQueryable() : processes.AsQueryable().Where(predicate)).BuildMock());
 
         _repository.Setup(repository => repository.QueryNoTracking<SquidProject>(
                 It.IsAny<System.Linq.Expressions.Expression<Func<SquidProject, bool>>>()))
-            .Returns(project == null
-                ? Array.Empty<SquidProject>().AsQueryable().BuildMock()
-                : new[] { project }.AsQueryable().BuildMock());
+            .Returns((System.Linq.Expressions.Expression<Func<SquidProject, bool>> predicate) =>
+                (predicate == null ? projects.AsQueryable() : projects.AsQueryable().Where(predicate)).BuildMock());
 
         _repository.Setup(repository => repository.QueryNoTracking<Runbook>(
                 It.IsAny<System.Linq.Expressions.Expression<Func<Runbook, bool>>>()))
-            .Returns(runbook == null
-                ? Array.Empty<Runbook>().AsQueryable().BuildMock()
-                : new[] { runbook }.AsQueryable().BuildMock());
+            .Returns((System.Linq.Expressions.Expression<Func<Runbook, bool>> predicate) =>
+                (predicate == null ? runbooks.AsQueryable() : runbooks.AsQueryable().Where(predicate)).BuildMock());
     }
 
     private static SquidProject Project(int id, int spaceId, int deploymentProcessId)

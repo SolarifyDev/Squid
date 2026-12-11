@@ -83,6 +83,18 @@ public sealed class RunbookHistoryDataProvider(SquidDbContext dbContext, IReposi
         await repository.ExecuteDeleteAsync<ServerTaskEntity>(task => taskIds.Contains(task.Id), ct).ConfigureAwait(false);
     }
 
+    public Task DeleteUnreferencedSnapshotsAsync(Runbook runbook, CancellationToken ct)
+    {
+        var referencedSnapshotIds = repository.QueryNoTracking<RunbookRun>(run => run.RunbookId == runbook.Id)
+            .Select(run => run.SnapshotId);
+
+        return repository.ExecuteDeleteAsync<RunbookSnapshot>(
+            snapshot => snapshot.RunbookId == runbook.Id
+                        && snapshot.Id != runbook.PublishedSnapshotId
+                        && !referencedSnapshotIds.Contains(snapshot.Id),
+            ct);
+    }
+
     private IQueryable<RunbookRun> DeletableRuns(Runbook runbook)
     {
         var checkpoints = repository.QueryNoTracking<DeploymentExecutionCheckpoint>();

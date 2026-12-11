@@ -352,6 +352,8 @@ public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookService
     {
         var projectId = 0;
         var sourceId = 0;
+        var sourceProcessId = 0;
+        var sourceVariableSetId = 0;
 
         await Run<SquidDbContext>(async db =>
         {
@@ -366,6 +368,8 @@ public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookService
             {
                 var source = await service.CreateRunbookAsync(CreateCommand(project, "Delete Me"));
                 sourceId = source.Id;
+                sourceProcessId = source.ProcessId;
+                sourceVariableSetId = source.VariableSetId;
                 var other = await service.CreateRunbookAsync(CreateCommand(otherProject, "Keep Me"));
                 otherId = other.Id;
 
@@ -391,8 +395,8 @@ public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookService
             (await db.Set<Runbook>().AnyAsync(r => r.Id == otherId)).ShouldBeTrue();
             (await db.Set<DeploymentProcess>().AnyAsync(p => p.Id == projectProcessId)).ShouldBeTrue();
             (await db.Set<VariableSet>().AnyAsync(v => v.Id == projectVariableSetId)).ShouldBeTrue();
-            (await db.Set<DeploymentProcess>().AnyAsync(p => p.Id == project.DeploymentProcessId)).ShouldBeTrue();
-            (await db.Set<VariableSet>().AnyAsync(v => v.Id == project.VariableSetId)).ShouldBeTrue();
+            (await db.Set<DeploymentProcess>().AnyAsync(p => p.Id == sourceProcessId)).ShouldBeFalse();
+            (await db.Set<VariableSet>().AnyAsync(v => v.Id == sourceVariableSetId)).ShouldBeFalse();
             (await db.Set<DeploymentStep>().AnyAsync(s => s.Name == "Keep step")).ShouldBeTrue();
             (await db.Set<DeploymentStep>().AnyAsync(s => s.Name == "Delete step")).ShouldBeFalse();
             (await db.Set<DeploymentAction>().AnyAsync(a => a.Name == "Keep action")).ShouldBeTrue();

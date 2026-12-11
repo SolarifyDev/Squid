@@ -174,4 +174,77 @@ public class RunbookCommandValidatorTests
 
         result.IsValid.ShouldBeFalse();
     }
+
+    [Fact]
+    public void PublishRunbook_ValidatesRequiredIds()
+    {
+        new PublishRunbookCommandValidator().Validate(new PublishRunbookCommand
+        {
+            Id = 30,
+            ProjectId = 10,
+            SpaceId = 1
+        }).IsValid.ShouldBeTrue();
+
+        new PublishRunbookCommandValidator().Validate(new PublishRunbookCommand
+        {
+            Id = 0,
+            ProjectId = 10
+        }).IsValid.ShouldBeFalse();
+
+        new PublishRunbookCommandValidator().Validate(new PublishRunbookCommand
+        {
+            Id = 30,
+            ProjectId = 0
+        }).IsValid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void RunRunbook_ValidatesRequiredIdsAndOptionalSnapshot()
+    {
+        new RunRunbookCommandValidator().Validate(new RunRunbookCommand
+        {
+            Id = 30,
+            ProjectId = 10,
+            EnvironmentId = 5,
+            SpaceId = 1,
+            ExpectedSnapshotId = 7
+        }).IsValid.ShouldBeTrue();
+
+        new RunRunbookCommandValidator().Validate(new RunRunbookCommand
+        {
+            Id = 30,
+            ProjectId = 10,
+            EnvironmentId = 0
+        }).IsValid.ShouldBeFalse();
+
+        new RunRunbookCommandValidator().Validate(new RunRunbookCommand
+        {
+            Id = 30,
+            ProjectId = 10,
+            EnvironmentId = 5,
+            ExpectedSnapshotId = 0
+        }).IsValid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GetEligibleEnvironments_ValidatesRequiredIds()
+    {
+        new GetRunbookEligibleEnvironmentsRequestValidator().Validate(new GetRunbookEligibleEnvironmentsRequest
+        {
+            Id = 30,
+            ProjectId = 10
+        }).IsValid.ShouldBeTrue();
+
+        new GetRunbookEligibleEnvironmentsRequestValidator().Validate(new GetRunbookEligibleEnvironmentsRequest
+        {
+            Id = 0,
+            ProjectId = 10
+        }).IsValid.ShouldBeFalse();
+
+        new GetRunbookEligibleEnvironmentsRequestValidator().Validate(new GetRunbookEligibleEnvironmentsRequest
+        {
+            Id = 30,
+            ProjectId = 0
+        }).IsValid.ShouldBeFalse();
+    }
 }

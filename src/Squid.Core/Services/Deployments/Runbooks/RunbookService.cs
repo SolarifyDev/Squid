@@ -2,7 +2,9 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
+using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.Environments;
@@ -73,7 +75,9 @@ public class RunbookService(
     IMachineDataProvider machineDataProvider,
     IRunbookRunDataProvider runbookRunDataProvider,
     IServerTaskDataProvider serverTaskDataProvider,
-    ISquidBackgroundJobClient backgroundJobClient) : IRunbookService
+    ISquidBackgroundJobClient backgroundJobClient,
+    ITransportRegistry transportRegistry = null,
+    IActionHandlerRegistry actionHandlerRegistry = null) : IRunbookService
 {
     public async Task<RunbookDto> CreateRunbookAsync(
         CreateRunbookCommand command,
@@ -147,7 +151,8 @@ public class RunbookService(
 
         try
         {
-            if (model.RunRetentionPolicy is { } policy && runbook.RunRetentionPolicy != policy)
+            var currentPolicy = runbook.RunRetentionPolicy ?? new(RunbookRunRetentionMode.Default);
+            if (model.RunRetentionPolicy is { } policy && currentPolicy != policy)
             {
                 RunbookRetentionService.EnsureValid(policy, nameof(model.RunRetentionPolicy));
                 await EnsureCanManageRunHistoryAsync(project, cancellationToken).ConfigureAwait(false);
@@ -263,12 +268,12 @@ public class RunbookService(
                 "Runbook space is required.");
         var project = await ResolveProjectAsync(request.ProjectId, spaceId, cancellationToken)
             .ConfigureAwait(false);
+        await EnsurePermissionAsync(project, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
         var runbook = await GetOwnedRunbookAsync(
             request.Id,
             request.ProjectId,
             spaceId,
             cancellationToken).ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
 
         var dto = ToDto(runbook);
         if (runbook.PublishedSnapshotId is int snapshotId)
@@ -461,7 +466,7 @@ public class RunbookService(
 
         // Revalidate the immutable payload at acceptance. This keeps the API
         // fail-closed if a snapshot was imported or altered outside the publish path.
-        RunbookPublicationValidator.EnsureSupported(published.Process);
+        RunbookPublicationValidator.EnsureSupported(published.Process, actionHandlerRegistry);
 
         var environment = await environmentDataProvider
             .GetEnvironmentByIdAsync(command.EnvironmentId, cancellationToken)
@@ -579,16 +584,11 @@ public class RunbookService(
             CreatedDate = run.CreatedDate
         };
 
-    private static bool IsEnvironmentEligible(DeploymentProcessSnapshotDataDto process,
+    private bool IsEnvironmentEligible(DeploymentProcessSnapshotDataDto process,
         Persistence.Entities.Deployments.Environment environment,
-        List<Machine> machines)
-    {
-        var actions = RunbookTargetEligibility.GetEnabledActions(process).ToList();
-
-        return actions.Count > 0 && actions.All(pair => RunbookTargetEligibility
-            .FindTargets(machines, environment.SpaceId, environment.Id, pair.Step, pair.Action)
-            .Any());
-    }
+        List<Machine> machines) =>
+        RunbookTargetEligibility.IsEnvironmentEligible(
+            process, environment.SpaceId, environment.Id, machines, transportRegistry, actionHandlerRegistry);
 
     private static EnvironmentDto ToEnvironmentDto(Persistence.Entities.Deployments.Environment environment) =>
         new()

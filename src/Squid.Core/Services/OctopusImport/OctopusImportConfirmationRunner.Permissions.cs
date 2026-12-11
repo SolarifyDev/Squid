@@ -65,7 +65,9 @@ public sealed partial class OctopusImportConfirmationRunner
             OctopusResourceKind.LibraryVariableSet => Permission.VariableEdit,
             OctopusResourceKind.Channel => ResolveChannelPermission(resource, previews),
             OctopusResourceKind.VariableSet => Permission.VariableEdit,
-            OctopusResourceKind.DeploymentProcess => Permission.ProcessEdit,
+            OctopusResourceKind.DeploymentProcess
+                or OctopusResourceKind.DeploymentStep
+                or OctopusResourceKind.DeploymentAction => Permission.ProcessEdit,
             OctopusResourceKind.Release => Permission.ReleaseCreate,
             OctopusResourceKind.Deployment or OctopusResourceKind.ServerTask => Permission.DeploymentCreate,
             _ => null

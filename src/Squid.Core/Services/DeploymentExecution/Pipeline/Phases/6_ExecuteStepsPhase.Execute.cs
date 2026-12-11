@@ -545,7 +545,7 @@ public sealed partial class ExecuteStepsPhase
 
             var ctx = new StepActionContext
             {
-                ServerTaskId = _ctx.ServerTaskId, DeploymentId = _ctx.Deployment.Id, SpaceId = _ctx.Deployment.SpaceId,
+                ServerTaskId = _ctx.ServerTaskId, DeploymentId = _ctx.Deployment?.Id ?? 0, SpaceId = _ctx.Deployment?.SpaceId ?? _ctx.Project?.SpaceId ?? 0,
                 Step = step, Action = action, Variables = _ctx.Variables, ReleaseVersion = _ctx.Release?.Version,
                 StepDisplayOrder = stepDisplayOrder, ActionSortOrder = actionSortOrder,
                 DeploymentContext = _ctx
@@ -791,7 +791,7 @@ public sealed partial class ExecuteStepsPhase
 
             try
             {
-                var result = await packageAcquisitionService.AcquireAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment.Id, ct).ConfigureAwait(false);
+                var result = await packageAcquisitionService.AcquireAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment?.Id ?? 0, ct).ConfigureAwait(false);
 
                 _ctx.AcquiredPackages[pkg.PackageReferenceName] = result;
                 totalSize += result.SizeBytes;

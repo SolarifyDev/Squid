@@ -1,26 +1,32 @@
 using Squid.Core.Persistence.Entities.Deployments;
-using Squid.Core.Services.Deployments.Checkpoints;
-using Squid.Core.Services.Deployments.ServerTask.Cancel;
-using Squid.Core.Services.Deployments.ServerTask.Exceptions;
-using Squid.Core.Services.Deployments.ServerTask.Lease;
-using Squid.Core.Services.DeploymentExecution.Pipeline;
-using Squid.Core.Services.Jobs;
+using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
+using Squid.Core.Services.DeploymentExecution.Pipeline;
 using Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 using Squid.Core.Services.DeploymentExecution.Script;
-using Squid.Core.Services.DeploymentExecution.Lifecycle;
+using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Core.Services.DeploymentExecution.Variables;
+using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.ServerTask.Cancel;
+using Squid.Core.Services.Deployments.ServerTask.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
+using Squid.Core.Services.Jobs;
 using Squid.Core.Services.Machines;
-using Squid.Message.Models.Deployments.Process;
+using Squid.Core.Services.Security;
+using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Snapshots;
+using Squid.Message.Models.Deployments.Variable;
 
 namespace Squid.Core.Services.DeploymentExecution.Runbooks;
 
 /// <summary>
-/// Owns Runbook task delivery and completion. Published actions execute through the shared process phases.
+/// Owns Runbook task delivery and completion. Published actions execute through the shared
+/// target preparation, setup announcement, planning, and step execution phases.
 /// </summary>
 public sealed class RunbookTaskExecutor(
     IRunbookRunDataProvider runbookRunDataProvider,
@@ -28,7 +34,13 @@ public sealed class RunbookTaskExecutor(
     IProjectDataProvider projects,
     IEnvironmentDataProvider environments,
     IMachineDataProvider machineDataProvider,
+    IDeploymentVariableResolver variableResolver,
+    ITransportRegistry transportRegistry,
+    IActionHandlerRegistry actionHandlerRegistry,
+    Lazy<IAtRestSecretProtector> secretProtector,
     PrepareTargetsPhase prepareTargets,
+    AnnounceSetupPhase announceSetup,
+    PlanDeploymentPhase planDeployment,
     ExecuteStepsPhase executeSteps,
     IDeploymentLifecycle lifecycle,
     IDeploymentLogWriter logWriter,
@@ -73,8 +85,9 @@ public sealed class RunbookTaskExecutor(
             registry.Promote(serverTaskId, userCancel);
             await using var lease = leases.Start(serverTaskId, owner);
             await using var watch = cancelWatcher.Start(serverTaskId, () => registry.TryCancel(serverTaskId));
-            using var execution = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, userCancel.Token, lease.LostToken);
-            await ExecuteClaimedAsync(run, owner, lease, execution.Token).ConfigureAwait(false);
+            using var timeoutCts = new CancellationTokenSource(DeploymentPipelineRunner.ResolveDeploymentTimeout());
+            using var execution = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, userCancel.Token, lease.LostToken, timeoutCts.Token);
+            await ExecuteClaimedAsync(run, owner, lease, timeoutCts.Token, execution.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -94,7 +107,12 @@ public sealed class RunbookTaskExecutor(
             await tasks.SetJobIdAsync(taskId, jobId, ct).ConfigureAwait(false);
     }
 
-    private async Task ExecuteClaimedAsync(RunbookRun run, string owner, IServerTaskLease lease, CancellationToken cancellationToken)
+    private async Task ExecuteClaimedAsync(
+        RunbookRun run,
+        string owner,
+        IServerTaskLease lease,
+        CancellationToken timeoutToken,
+        CancellationToken cancellationToken)
     {
         var serverTaskId = run.ServerTaskId;
         var lifecycleStarted = false;
@@ -102,10 +120,14 @@ public sealed class RunbookTaskExecutor(
         {
             var context = await LoadExecutionContextAsync(run, owner, cancellationToken).ConfigureAwait(false);
             lifecycle.Initialize(context);
-            lifecycleStarted = true;
-            await lifecycle.EmitAsync(new DeploymentStartingEvent(new DeploymentEventContext()), cancellationToken).ConfigureAwait(false);
 
+            // Prepare targets before announcing setup so sensitive endpoint credentials
+            // and resolved variables are both present when the masker initializes.
             await prepareTargets.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
+            await announceSetup.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
+            lifecycleStarted = true;
+
+            await planDeployment.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
             await executeSteps.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -116,6 +138,7 @@ public sealed class RunbookTaskExecutor(
                 .ConfigureAwait(false);
 
             await AnnounceOutcomeAsync(new DeploymentSucceededEvent(new DeploymentEventContext())).ConfigureAwait(false);
+            await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -124,12 +147,14 @@ public sealed class RunbookTaskExecutor(
             using var completion = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             var ct = completion.Token;
             var stopped = await scripts.TryCancelAllAndClearAsync(serverTaskId, ct).ConfigureAwait(false);
-            var message = exception is OperationCanceledException || cancellationToken.IsCancellationRequested
-                ? "Runbook execution was interrupted. The task will not be replayed."
-                : exception.Message;
+            var message = timeoutToken.IsCancellationRequested
+                ? "Runbook execution timed out."
+                : exception is OperationCanceledException || cancellationToken.IsCancellationRequested
+                    ? "Runbook execution was interrupted. The task will not be replayed."
+                    : exception.Message;
             if (!stopped)
             {
-                Log.Warning("[Runbook] Task {TaskId} left active for recovery: Tentacle has not confirmed the script stopped", serverTaskId);
+                Log.Warning("[Runbook] Task {TaskId} left active for recovery: agent has not confirmed the script stopped", serverTaskId);
                 return; // The lease reaper retries with the slot and ledger still held.
             }
 
@@ -147,6 +172,7 @@ public sealed class RunbookTaskExecutor(
             if (lifecycleStarted)
             {
                 await AnnounceOutcomeAsync(outcome).ConfigureAwait(false);
+                await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
                 await logWriter.TryCloseRunningNodesAsync(serverTaskId).ConfigureAwait(false);
             }
         }
@@ -169,23 +195,64 @@ public sealed class RunbookTaskExecutor(
         if (published?.Process == null)
             throw new InvalidOperationException("The pinned Runbook snapshot is unavailable.");
 
-        RunbookPublicationValidator.EnsureSupported(published.Process);
+        RunbookPublicationValidator.EnsureSupported(published.Process, actionHandlerRegistry);
 
-        var machines = await machineDataProvider.GetMachinesInSpaceInListOrderAsync(run.SpaceId, ct).ConfigureAwait(false);
-
-        // Existing snapshots complete each action on all its targets before starting the next.
-        // Assign unique execution order while preserving the original step/action IDs for tickets.
-        var steps = new List<DeploymentStepDto>();
-        var requiredTargets = new Dictionary<int, HashSet<int>>();
-        foreach (var (step, action) in RunbookTargetEligibility.GetEnabledActions(published.Process))
+        var processSnapshot = new DeploymentProcessSnapshotDto
         {
-            var order = steps.Count + 1;
-            steps.Add(ProcessSnapshotStepConverter.ConvertStep(run.SnapshotId, step, order, [action]));
-            requiredTargets.Add(order, RunbookTargetEligibility.FindTargets(machines, run.SpaceId, run.EnvironmentId, step, action)
-                .Select(machine => machine.Id).ToHashSet());
+            Id = run.SnapshotId,
+            OriginalProcessId = runbook.ProcessId,
+            Version = published.Snapshot.Version,
+            Data = published.Process
+        };
+
+        var steps = ProcessSnapshotStepConverter.Convert(processSnapshot);
+        SecretActionProperties.Unprotect(
+            steps.SelectMany(s => s.Actions ?? []).SelectMany(a => a.Properties ?? []),
+            secretProtector);
+
+        var variables = await ResolveVariablesAsync(project, environment, runbook, published.Snapshot.Id, published.Snapshot.Version, ct)
+            .ConfigureAwait(false);
+
+        var isServerOnly = RunOnServerEvaluator.IsEntireDeploymentServerOnly(steps, actionHandlerRegistry.ResolveScope);
+        var allTargets = new List<Machine>();
+        List<Machine> excludedByHealth = null;
+
+        if (!isServerOnly)
+        {
+            var machines = await machineDataProvider.GetMachinesInSpaceInListOrderAsync(run.SpaceId, ct).ConfigureAwait(false);
+            var targetIds = new HashSet<int>();
+
+            foreach (var (step, action) in RunbookTargetEligibility.GetEnabledActions(published.Process))
+            {
+                if (!RunbookTargetEligibility.AppliesToEnvironment(action, run.EnvironmentId)
+                    || RunbookTargetEligibility.IsServerOrStepLevel(step, action, actionHandlerRegistry))
+                {
+                    continue;
+                }
+
+                var actionTargets = RunbookTargetEligibility
+                    .FindTargets(machines, run.SpaceId, run.EnvironmentId, step, action, transportRegistry)
+                    .ToList();
+
+                if (actionTargets.Count == 0)
+                    throw new InvalidOperationException($"No eligible healthy target machines were found for step '{step.Name}' in environment '{environment.Name}'.");
+
+                foreach (var machine in actionTargets)
+                    targetIds.Add(machine.Id);
+            }
+
+            allTargets = machines
+                .Where(machine => targetIds.Contains(machine.Id))
+                .OrderBy(machine => machine.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(machine => machine.Id)
+                .ToList();
+
+            var skipped = RunbookTargetEligibility.FindExcludedByHealth(
+                machines, run.SpaceId, run.EnvironmentId, published.Process, transportRegistry, actionHandlerRegistry);
+            if (skipped.Count > 0)
+                excludedByHealth = skipped;
         }
 
-        var targetIds = requiredTargets.Values.SelectMany(ids => ids).ToHashSet();
         return new DeploymentTaskContext
         {
             ServerTaskId = run.ServerTaskId,
@@ -193,25 +260,39 @@ public sealed class RunbookTaskExecutor(
             Project = project,
             Environment = environment,
             TaskDisplayName = $"Run Runbook {runbook.Name} version {published.Snapshot.Version} in {environment.Name}",
-            ProcessSnapshot = new DeploymentProcessSnapshotDto
-            {
-                Id = run.SnapshotId,
-                OriginalProcessId = runbook.ProcessId,
-                Version = published.Snapshot.Version,
-                Data = published.Process
-            },
+            ProcessSnapshot = processSnapshot,
             Steps = steps,
-            Variables = [],
-            AllTargets = machines.Where(machine => targetIds.Contains(machine.Id))
-                .OrderBy(machine => machine.Name, StringComparer.OrdinalIgnoreCase).ThenBy(machine => machine.Id).ToList(),
-            RequiredTargetsByStepOrder = requiredTargets,
-            TargetParallelismOverride = 1,
+            Variables = variables,
+            AllTargets = allTargets,
+            ExcludedByHealthTargets = excludedByHealth,
+            IsServerOnlyDeployment = isServerOnly,
             LeaseOwner = owner,
             RequireDispatchTicket = true,
             PersistBatchProgress = false,
-            ExpandScriptBodyVariables = false,
             ShouldCancelRemoteScript = () => false // Completion confirms remote stop using the persisted ticket.
         };
+    }
+
+    private async Task<List<VariableDto>> ResolveVariablesAsync(
+        Persistence.Entities.Deployments.Project project,
+        Persistence.Entities.Deployments.Environment environment,
+        Runbook runbook,
+        int snapshotId,
+        int snapshotVersion,
+        CancellationToken ct)
+    {
+        var variables = await variableResolver.ResolveRunbookVariablesAsync(project, runbook, ct).ConfigureAwait(false);
+
+        variables.Add(new VariableDto { Name = SpecialVariables.Project.Id, Value = project.Id.ToString() });
+        variables.Add(new VariableDto { Name = SpecialVariables.Project.Name, Value = project.Name ?? string.Empty });
+        variables.Add(new VariableDto { Name = SpecialVariables.Environment.Id, Value = environment.Id.ToString() });
+        variables.Add(new VariableDto { Name = SpecialVariables.Environment.Name, Value = environment.Name ?? string.Empty });
+        variables.Add(new VariableDto { Name = SpecialVariables.Runbook.Id, Value = runbook.Id.ToString() });
+        variables.Add(new VariableDto { Name = SpecialVariables.Runbook.Name, Value = runbook.Name ?? string.Empty });
+        variables.Add(new VariableDto { Name = SpecialVariables.Runbook.SnapshotId, Value = snapshotId.ToString() });
+        variables.Add(new VariableDto { Name = SpecialVariables.Runbook.SnapshotVersion, Value = snapshotVersion.ToString() });
+
+        return variables;
     }
 
     private async Task AnnounceOutcomeAsync(DeploymentLifecycleEvent outcome)

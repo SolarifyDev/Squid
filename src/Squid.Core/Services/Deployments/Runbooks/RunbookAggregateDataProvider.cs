@@ -240,43 +240,57 @@ public class RunbookAggregateDataProvider(
                 .ConfigureAwait(false);
 
             var sourceStepIds = sourceSteps.Select(s => s.Id).ToList();
-            var sourceStepProperties = await repository.QueryNoTracking<DeploymentStepProperty>()
-                .Where(p => sourceStepIds.Contains(p.StepId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
+            var sourceStepProperties = sourceStepIds.Count == 0
+                ? []
+                : await repository.QueryNoTracking<DeploymentStepProperty>()
+                    .Where(p => sourceStepIds.Contains(p.StepId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
 
-            var sourceActions = await repository.QueryNoTracking<DeploymentAction>()
-                .Where(a => sourceStepIds.Contains(a.StepId))
-                .OrderBy(a => a.StepId)
-                .ThenBy(a => a.ActionOrder)
-                .ThenBy(a => a.Id)
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
+            var sourceActions = sourceStepIds.Count == 0
+                ? []
+                : await repository.QueryNoTracking<DeploymentAction>()
+                    .Where(a => sourceStepIds.Contains(a.StepId))
+                    .OrderBy(a => a.StepId)
+                    .ThenBy(a => a.ActionOrder)
+                    .ThenBy(a => a.Id)
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
 
             var sourceActionIds = sourceActions.Select(a => a.Id).ToList();
             var stepIdMap = await ReserveIdMapAsync<DeploymentStep>(sourceStepIds, ct).ConfigureAwait(false);
             var actionIdMap = await ReserveIdMapAsync<DeploymentAction>(sourceActionIds, ct).ConfigureAwait(false);
 
-            var sourceActionProperties = await repository.QueryNoTracking<DeploymentActionProperty>()
-                .Where(p => sourceActionIds.Contains(p.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
-            var sourceActionEnvironments = await repository.QueryNoTracking<ActionEnvironment>()
-                .Where(s => sourceActionIds.Contains(s.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
-            var sourceActionExcludedEnvironments = await repository.QueryNoTracking<ActionExcludedEnvironment>()
-                .Where(s => sourceActionIds.Contains(s.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
-            var sourceActionChannels = await repository.QueryNoTracking<ActionChannel>()
-                .Where(s => sourceActionIds.Contains(s.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
-            var sourceActionMachineRoles = await repository.QueryNoTracking<ActionMachineRole>()
-                .Where(s => sourceActionIds.Contains(s.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
+            var sourceActionProperties = sourceActionIds.Count == 0
+                ? []
+                : await repository.QueryNoTracking<DeploymentActionProperty>()
+                    .Where(p => sourceActionIds.Contains(p.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
+            var sourceActionEnvironments = sourceActionIds.Count == 0
+                ? []
+                : await repository.QueryNoTracking<ActionEnvironment>()
+                    .Where(s => sourceActionIds.Contains(s.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
+            var sourceActionExcludedEnvironments = sourceActionIds.Count == 0
+                ? []
+                : await repository.QueryNoTracking<ActionExcludedEnvironment>()
+                    .Where(s => sourceActionIds.Contains(s.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
+            var sourceActionChannels = sourceActionIds.Count == 0
+                ? []
+                : await repository.QueryNoTracking<ActionChannel>()
+                    .Where(s => sourceActionIds.Contains(s.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
+            var sourceActionMachineRoles = sourceActionIds.Count == 0
+                ? []
+                : await repository.QueryNoTracking<ActionMachineRole>()
+                    .Where(s => sourceActionIds.Contains(s.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
 
             var (runbookId, processId, variableSetId) = await ReserveAggregateIdsAsync(ct)
                 .ConfigureAwait(false);
