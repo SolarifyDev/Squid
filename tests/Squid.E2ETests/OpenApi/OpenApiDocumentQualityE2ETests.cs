@@ -45,7 +45,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         "POST api/machines/register/openclaw: bound RegisterOpenClawCommand, derived none", "POST api/machines/register/ssh: bound RegisterSshCommand, derived none",
         "POST api/machines/register/tentacle-polling: bound RegisterTentaclePollingCommand, derived none", "POST api/machines/register/tentacle-listening: bound RegisterTentacleListeningCommand, derived none",
         "POST api/machines/test-connection/kubernetes-api: bound TestKubernetesApiConnectionCommand, derived none", "POST api/machines/{machineId}/test-connection/draft: bound TestMachineConnectionDraftCommand, derived none",
-        "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none", "POST api/releases/delete: bound DeleteReleaseCommand, derived none"
+        "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none"
     ];
 
     // Actions that bind no message and whose 200 response type no single handler produces (shared TestConnectionResponse) or that send no Mediator message at all.
