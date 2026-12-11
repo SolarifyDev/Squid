@@ -2,6 +2,7 @@ using System.Data;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
+using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Message.Models.Deployments.Runbook;
@@ -38,7 +39,8 @@ public sealed class RunbookPublicationDataProvider(
     IRepository repository,
     IUnitOfWork unitOfWork,
     IDeploymentSnapshotService snapshotService,
-    IRunbookPublicationWriteObserver writeObserver) : IRunbookPublicationDataProvider
+    IRunbookPublicationWriteObserver writeObserver,
+    IActionHandlerRegistry actionHandlerRegistry = null) : IRunbookPublicationDataProvider
 {
     public async Task<RunbookPublishedSnapshotDto> PublishAsync(
         int id, int projectId, int spaceId, int publishedBy, CancellationToken ct)
@@ -56,7 +58,7 @@ public sealed class RunbookPublicationDataProvider(
                 ?? throw new RunbookEntityNotFoundException("Runbook", id);
 
             var draft = await snapshotService.CaptureRunbookDraftAsync(runbook, ct).ConfigureAwait(false);
-            RunbookPublicationValidator.EnsureSupported(draft);
+            RunbookPublicationValidator.EnsureSupported(draft, actionHandlerRegistry);
 
             var version = (await repository.QueryNoTracking<RunbookSnapshot>(s => s.RunbookId == runbook.Id)
                 .Select(s => (int?)s.Version)

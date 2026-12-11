@@ -20,7 +20,7 @@ public class RunbookApiE2ETests(ApiHostE2EFixture<RunbookApiE2ETests> fixture)
         var owner = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
         var project = await PinnedProject.CreateAsync(fixture, owner.Jwt, $"runbook-{Guid.NewGuid():N}");
 
-        var create = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/runbooks/create",
+        var create = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/runbooks",
             new { runbook = new { projectId = project.ProjectId, name = "HTTP Runbook" } });
         create.Code.ShouldBe(200, create.Raw);
         create.Data!["spaceId"]!.GetValue<int>().ShouldBe(1);
@@ -43,7 +43,7 @@ public class RunbookApiE2ETests(ApiHostE2EFixture<RunbookApiE2ETests> fixture)
     }
 
     [Fact]
-    public async Task CanonicalRoutes_UseRouteIdentityAndPreserveLegacyListEnvelope()
+    public async Task CanonicalRoutes_UseRouteIdentityAndPagedListEnvelope()
     {
         var owner = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
         var project = await PinnedProject.CreateAsync(fixture, owner.Jwt, $"runbook-v2-{Guid.NewGuid():N}");
@@ -71,12 +71,6 @@ public class RunbookApiE2ETests(ApiHostE2EFixture<RunbookApiE2ETests> fixture)
         list.Status.ShouldBe(HttpStatusCode.OK, list.Raw);
         list.Data!["totalCount"]!.GetValue<int>().ShouldBe(2);
         ((JsonArray)list.Data!["items"]!).ShouldHaveSingleItem();
-
-        var legacy = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Get, $"/api/runbooks/list?projectId={projectId}");
-        legacy.Status.ShouldBe(HttpStatusCode.OK, legacy.Raw);
-        legacy.Header("Link").ShouldContain(path);
-        legacy.Data!["count"]!.GetValue<int>().ShouldBe(2);
-        ((JsonArray)legacy.Data!["runbooks"]!).Count.ShouldBe(2);
 
         var deleted = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Delete,
             $"{path}/{copyId}?projectId={projectId}&id={id}");

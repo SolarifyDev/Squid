@@ -183,6 +183,19 @@ public class RunbookAuthorizationIntegrationTests : IntegrationTestBase<RunbookA
                         }));
 
                 denied.Message.ShouldContain(nameof(Permission.RunbookView));
+
+                // Forging ProjectId to the caller's own project must still be denied because
+                // ResourceKind.Runbook resolves the persisted Runbook ownership.
+                var forgedDenied = await Should.ThrowAsync<InvalidOperationException>(() =>
+                    mediator.RequestAsync<GetRunbookRequest, GetRunbookResponse>(
+                        new GetRunbookRequest
+                        {
+                            Id = fixture.Runbook.Id,
+                            ProjectId = fixture.OtherProject.Id,
+                            SpaceId = fixture.Project.SpaceId
+                        }));
+
+                forgedDenied.Message.ShouldContain(nameof(Permission.RunbookView));
             },
             CurrentUser(ScopedViewerUserId));
     }

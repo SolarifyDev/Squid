@@ -354,6 +354,7 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
                     && task.State == TaskState.Pending,
             setters => setters
                 .SetProperty(task => task.State, TaskState.Failed)
+                .SetProperty(task => task.BusinessProcessState, TaskState.Failed)
                 .SetProperty(task => task.ErrorMessage, errorMessage)
                 .SetProperty(task => task.HasWarningsOrErrors, true)
                 .SetProperty(task => task.CompletedTime, now)

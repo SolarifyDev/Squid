@@ -494,7 +494,7 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
         return TimeSpan.FromMinutes(minutes);
     }
 
-    private static TimeSpan ResolveDeploymentTimeout()
+    internal static TimeSpan ResolveDeploymentTimeout()
         => ParseDeploymentTimeout(Environment.GetEnvironmentVariable(DeploymentTimeoutMinutesEnvVar));
 
     /// <summary>

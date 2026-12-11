@@ -10,7 +10,7 @@ namespace Squid.Message.Requests.Deployments.Runbook;
 [MessageSummary("List the runs of a Runbook.")]
 public class GetRunbookRunsRequest : IPaginatedRequest, ISpaceScoped
 {
-    [ResourceScopeExempt("The handler verifies Runbook ownership in the requested project and space.")]
+    [ResourceScope(ResourceKind.Runbook)]
     public int Id { get; set; }
 
     [ResourceScope(ResourceKind.Project)]
@@ -22,7 +22,7 @@ public class GetRunbookRunsRequest : IPaginatedRequest, ISpaceScoped
     public int PageSize { get; set; }
 }
 
-public class GetRunbookRunsResponse : SquidResponse<GetRunbookRunsResponseData>;
+public class GetRunbookRunsResponse : SquidResponse<PagedResult<RunbookRunStatusDto>>;
 
 public class GetRunbookRunsResponseData
 {

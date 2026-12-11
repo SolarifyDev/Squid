@@ -457,7 +457,7 @@ public class DeploymentStepService : IDeploymentStepService
         }
 
         return await _processContextGuard.ResolveForReadAsync(
-            new ProcessContextRequest(processId, runbookId.HasValue ? spaceId : null, projectId, runbookId),
+            new ProcessContextRequest(processId, spaceId is > 0 ? spaceId : null, projectId, runbookId),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -469,7 +469,7 @@ public class DeploymentStepService : IDeploymentStepService
         CancellationToken cancellationToken)
     {
         return await _processContextGuard.ResolveForWriteAsync(
-            new ProcessContextRequest(processId, runbookId.HasValue ? spaceId : null, projectId, runbookId),
+            new ProcessContextRequest(processId, spaceId is > 0 ? spaceId : null, projectId, runbookId),
             cancellationToken).ConfigureAwait(false);
     }
 

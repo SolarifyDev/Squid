@@ -68,6 +68,7 @@ public sealed class RunbookRetentionService(
         var cutoff = byCount ? DateTimeOffset.MaxValue : now.AddDays(-Math.Min(policy.Quantity.Value, (now - DateTimeOffset.MinValue).Days));
         var taskIds = await history.GetExpiredTaskIdsAsync(runbook, keepCount, cutoff, ct).ConfigureAwait(false);
         await history.DeleteRunsAsync(id, taskIds, ct).ConfigureAwait(false);
+        await history.DeleteUnreferencedSnapshotsAsync(runbook, ct).ConfigureAwait(false);
     }
 
     internal static void EnsureValid(RunbookRunRetentionPolicy policy, string field)

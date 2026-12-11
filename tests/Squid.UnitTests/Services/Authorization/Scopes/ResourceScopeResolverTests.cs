@@ -47,6 +47,8 @@ public class ResourceScopeResolverTests
         Seed(new LibraryVariableSet { Id = 201, SpaceId = 2 });
         Seed(new RunbookRun { Id = 211, ProjectId = 2, EnvironmentId = 200, SpaceId = 2 },
             new RunbookRun { Id = 212, ProjectId = 2, EnvironmentId = 100, SpaceId = 1 });
+        Seed(new Runbook { Id = 221, ProjectId = 2, SpaceId = 2 },
+            new Runbook { Id = 222, ProjectId = 2, SpaceId = 1 });
     }
 
     // Kinds that only belong to a space: each found resource carries its space (none when shared by every space) and no placement. A team of
@@ -102,7 +104,8 @@ public class ResourceScopeResolverTests
         { ResourceKind.Machine, [101, 102], [new(EnvironmentId: 100), new(EnvironmentId: 200)] },
         { ResourceKind.Interruption, [111, 999], [new(2, 20, 200)] },
         // A historical run keeps its stored placement without inheriting a project group from another space.
-        { ResourceKind.RunbookRun, [211, 212, 999], [new(2, 20, 200), new(ProjectId: 2, EnvironmentId: 100)] }
+        { ResourceKind.RunbookRun, [211, 212, 999], [new(2, 20, 200), new(ProjectId: 2, EnvironmentId: 100)] },
+        { ResourceKind.Runbook, [221, 222, 999], [new(2, 20), new(ProjectId: 2)] }
     };
 
     [Theory]

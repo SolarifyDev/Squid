@@ -45,6 +45,36 @@ public class DeploymentVariableResolver : IDeploymentVariableResolver
         return variables;
     }
 
+    public async Task<List<VariableDto>> ResolveRunbookVariablesAsync(
+        Persistence.Entities.Deployments.Project project,
+        Persistence.Entities.Deployments.Runbook runbook,
+        CancellationToken cancellationToken = default)
+    {
+        var variableSetIds = new List<int>();
+
+        var libraryIds = project.GetIncludedLibraryVariableSetIdList();
+        if (libraryIds.Count > 0)
+        {
+            var libraryVariableSets = await _libraryVariableSetDataProvider
+                .GetByIdsAsync(libraryIds, cancellationToken).ConfigureAwait(false);
+
+            variableSetIds.AddRange(libraryVariableSets.Select(lvs => lvs.VariableSetId));
+        }
+
+        if (project.VariableSetId > 0)
+            variableSetIds.Add(project.VariableSetId);
+
+        if (runbook.VariableSetId > 0)
+            variableSetIds.Add(runbook.VariableSetId);
+
+        var variables = await _deploymentSnapshotService
+            .LoadVariablesFromSetIdsAsync(variableSetIds, cancellationToken).ConfigureAwait(false);
+
+        await _certificateExpander.ExpandAsync(variables, cancellationToken).ConfigureAwait(false);
+
+        return variables;
+    }
+
     private async Task<List<VariableDto>> LoadVariablesFromSnapshotAsync(int snapshotId, CancellationToken ct)
     {
         var snapshot = await _deploymentSnapshotService

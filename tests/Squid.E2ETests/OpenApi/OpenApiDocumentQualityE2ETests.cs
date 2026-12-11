@@ -50,8 +50,6 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] BoundButNotDerivable =
     [
-        // The canonical runbook list route adapts GetRunbooksResponse to SquidResponse<PagedResult<RunbookDto>>.
-        "GET api/v2/runbooks: bound GetRunbooksRequest, derived none",
         "POST api/releases/delete: bound DeleteReleaseCommand, derived none",
         "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none",
     ];
