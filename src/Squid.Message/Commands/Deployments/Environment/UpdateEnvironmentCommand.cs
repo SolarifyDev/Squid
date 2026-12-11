@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Environment;
 
 [RequiresPermission(Permission.EnvironmentEdit)]
+[MessageSummary("Update an environment.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateEnvironmentCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.Environment)]

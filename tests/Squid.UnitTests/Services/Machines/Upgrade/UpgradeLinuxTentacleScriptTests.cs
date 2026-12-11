@@ -308,7 +308,7 @@ public sealed class UpgradeLinuxTentacleScriptTests
         // Audit H-7: without timeout, a hung systemd unit eats the entire
         // Halibut script budget. Both restart (90s) and fallback stop (30s)
         // are wrapped. Rollback paths also wrap systemctl calls.
-        RenderedScript.ShouldContain("timeout \"$RESTART_TIMEOUT_SECS\" sudo systemctl restart",
+        RenderedScript.ShouldContain("timeout \"$RESTART_TIMEOUT_SECS\" \"${SVCCTL[@]}\" restart",
             customMessage: "main service restart (in scope) must be capped");
         RenderedScript.ShouldContain("rollback_start_unit start 30",
             customMessage: "rollback start must be capped");
@@ -340,7 +340,7 @@ public sealed class UpgradeLinuxTentacleScriptTests
         // incident: ANY `systemctl stop|start|restart squid-tentacle` before
         // the scope-detach exec is a self-kill. The detach point MUST come
         // before any service-manipulation command.
-        var scopeExecIdx = RenderedScript.IndexOf("\n  exec sudo systemd-run --scope --collect", StringComparison.Ordinal);
+        var scopeExecIdx = RenderedScript.IndexOf("\n  sudo systemd-run --scope --collect", StringComparison.Ordinal);
         scopeExecIdx.ShouldBeGreaterThan(-1, "scope exec boundary must be present");
 
         var preScope = RenderedScript.Substring(0, scopeExecIdx);
@@ -1154,10 +1154,10 @@ public sealed class UpgradeLinuxTentacleScriptTests
         RenderedScript.ShouldContain($"\"$PWD/{Squid.Tentacle.ScriptExecution.LocalScriptService.DrainExemptMarkerFileName}\"");
 
         var marker = RenderedScript.IndexOf(": > \"$PWD/.squid-drain-exempt\"", StringComparison.Ordinal);
-        var exec = RenderedScript.IndexOf("\n  exec sudo systemd-run --scope --collect", StringComparison.Ordinal);
+        var exec = RenderedScript.IndexOf("\n  sudo systemd-run --scope --collect", StringComparison.Ordinal);
 
         marker.ShouldBeGreaterThan(0);
-        exec.ShouldBeGreaterThan(marker, "the marker must exist before exec replaces the tracked process with sudo");
+        exec.ShouldBeGreaterThan(marker, "the marker must exist before the shell hands over to the scope (the tracked process then waits on sudo)");
     }
 
     [Fact]
@@ -1179,7 +1179,7 @@ public sealed class UpgradeLinuxTentacleScriptTests
         // The stop that performs this upgrade must run under the old settings (unchanged proven
         // behaviour); the drop-in takes effect for the next stop. The server reads the LAST event
         // as the outcome, so the drop-in's own event must precede the terminal `success` event.
-        var restart = RenderedScript.IndexOf("timeout \"$RESTART_TIMEOUT_SECS\" sudo systemctl restart", StringComparison.Ordinal);
+        var restart = RenderedScript.IndexOf("timeout \"$RESTART_TIMEOUT_SECS\" \"${SVCCTL[@]}\" restart", StringComparison.Ordinal);
         var versionCheck = RenderedScript.IndexOf("RUNNING_VERSION=$(timeout 5", StringComparison.Ordinal);
         var call = RenderedScript.IndexOf("\n  ensure_graceful_stop_dropin\n", StringComparison.Ordinal);
         var successEvent = RenderedScript.IndexOf("emit_event B success ", StringComparison.Ordinal);

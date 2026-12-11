@@ -6,20 +6,28 @@ namespace Squid.Core.Services.Deployments.ExternalFeeds;
 
 public static class ExternalFeedProperties
 {
+    // The keys of a feed's properties: stored data and the feed type catalog's fields, so a rename is a breaking change.
+    public const string ApiVersionKey = "ApiVersion";
+    public const string RegistryPathKey = "RegistryPath";
+    public const string RegionKey = "Region";
+    public const string DownloadAttemptsKey = "DownloadAttempts";
+    public const string DownloadRetryBackoffSecondsKey = "DownloadRetryBackoffSeconds";
+    public const string EnhancedModeKey = "EnhancedMode";
+
     // Container registry
-    public static string GetApiVersion(ExternalFeed feed) => GetString(feed, "ApiVersion");
-    public static string GetRegistryPath(ExternalFeed feed) => GetString(feed, "RegistryPath");
+    public static string GetApiVersion(ExternalFeed feed) => GetString(feed, ApiVersionKey);
+    public static string GetRegistryPath(ExternalFeed feed) => GetString(feed, RegistryPathKey);
 
     // Download retry (NuGet, Maven, GitHub)
     public static int GetDownloadAttempts(ExternalFeed feed, int defaultValue = 5) =>
-        GetInt(feed, "DownloadAttempts", defaultValue);
+        GetInt(feed, DownloadAttemptsKey, defaultValue);
 
     public static int GetDownloadRetryBackoffSeconds(ExternalFeed feed, int defaultValue = 10) =>
-        GetInt(feed, "DownloadRetryBackoffSeconds", defaultValue);
+        GetInt(feed, DownloadRetryBackoffSecondsKey, defaultValue);
 
     // NuGet
     public static bool GetEnhancedMode(ExternalFeed feed, bool defaultValue = false) =>
-        GetBool(feed, "EnhancedMode", defaultValue);
+        GetBool(feed, EnhancedModeKey, defaultValue);
 
     // Generic accessors
     public static string GetString(ExternalFeed feed, string key)

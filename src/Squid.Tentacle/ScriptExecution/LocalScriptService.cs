@@ -483,18 +483,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// <para>Pinned by <c>ResolveWorkDir_MaliciousTicketId_Throws</c> +
     /// <c>ResolveWorkDir_LegitimateTicketId_ReturnsPathUnderTemp</c>.</para>
     /// </summary>
-    private static readonly System.Text.RegularExpressions.Regex TicketIdWhitelist =
-        new("^[a-zA-Z0-9_-]{1,64}$", System.Text.RegularExpressions.RegexOptions.Compiled);
-
     internal static string ResolveWorkDir(string ticketId)
     {
-        if (ticketId == null || !TicketIdWhitelist.IsMatch(ticketId))
-            throw new ArgumentException(
-                $"Invalid ticketId (got: '{ticketId ?? "<null>"}'). Must match {TicketIdWhitelist} — " +
-                "alphanumerics + hyphen + underscore, 1-64 chars. Path-traversal, whitespace, " +
-                "null bytes, and non-ASCII characters are rejected to prevent workspace-dir " +
-                "escape attacks.",
-                nameof(ticketId));
+        TicketIdValidator.EnsureValid(ticketId);
 
         return Path.Combine(Path.GetTempPath(), $"squid-tentacle-{ticketId}");
     }

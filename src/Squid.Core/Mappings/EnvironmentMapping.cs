@@ -9,10 +9,14 @@ public class EnvironmentMapping : Profile
     public EnvironmentMapping()
     {
         CreateMap<Environment, EnvironmentDto>();
-        CreateMap<EnvironmentDto, Environment>();
+        // Protection is changed only by UpdateEnvironmentProtectionCommand.
+        CreateMap<EnvironmentDto, Environment>()
+            .ForMember(dest => dest.IsProtected, opt => opt.Ignore());
 
         CreateMap<CreateEnvironmentCommand, Environment>();
 
-        CreateMap<UpdateEnvironmentCommand, Environment>();
+        // An environment stays in the space it was created in, whatever space the update names.
+        CreateMap<UpdateEnvironmentCommand, Environment>()
+            .ForMember(dest => dest.SpaceId, opt => opt.Ignore());
     }
 }

@@ -10,7 +10,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Packages;
 /// Integration tier on the real Postgres schema: the sweep reads each folder's deployment and that deployment's server task, and removes only the folders of
 /// deployments that have ended or no longer exist. A folder of its own root, so it never touches the real <c>squid-packages</c> folder other tests use.
 /// </summary>
-public class AcquiredPackageCleanupIntegrationTests : TestBase, IDisposable
+public class AcquiredPackageCleanupIntegrationTests : IntegrationTestBase<AcquiredPackageCleanupIntegrationTests>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-it-acquired-{Guid.NewGuid():N}");
 

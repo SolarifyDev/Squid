@@ -1,6 +1,8 @@
+using Squid.Core.Services.Common.Exceptions;
+
 namespace Squid.Core.Services.Deployments.ServerTask.Exceptions;
 
-public class ServerTaskAwaitingInterruptionException : InvalidOperationException
+public class ServerTaskAwaitingInterruptionException : InvalidOperationException, IResourceConflictException
 {
     public int TaskId { get; }
 

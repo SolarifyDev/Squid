@@ -17,7 +17,7 @@ namespace Squid.IntegrationTests.Services.Machines.Upgrade;
 /// restart (a fresh in-memory store hydrated from the DB) restores the trace —
 /// the whole point of persisting the terminal outcome.
 /// </summary>
-public sealed class UpgradeTracePersistenceIntegrationTests : TestBase
+public sealed class UpgradeTracePersistenceIntegrationTests : IntegrationTestBase<UpgradeTracePersistenceIntegrationTests>
 {
     public UpgradeTracePersistenceIntegrationTests()
         : base("UpgradeTracePersistence", "squid_it_upgrade_trace")

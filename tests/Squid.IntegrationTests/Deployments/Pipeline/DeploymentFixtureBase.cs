@@ -13,7 +13,7 @@ using Machine = Squid.Core.Persistence.Entities.Deployments.Machine;
 namespace Squid.IntegrationTests.Deployments.Pipeline;
 
 [Collection("Deployment Tests")]
-public class DeploymentFixtureBase : TestBase
+public class DeploymentFixtureBase : IntegrationTestBase<DeploymentFixtureBase>
 {
     protected DeploymentFixtureBase() : base("_deployment_", "squid_test_deployment") { }
 

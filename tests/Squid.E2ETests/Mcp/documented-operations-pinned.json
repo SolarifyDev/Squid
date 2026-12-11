@@ -1,0 +1,874 @@
+{
+  "v1 GET /api/tasks/{taskId}": {
+    "deprecated": true,
+    "operationId": "ServerTask_GetTask_Legacy",
+    "parameters": [
+      {
+        "in": "path",
+        "name": "taskId",
+        "required": true,
+        "schema": {
+          "format": "int32",
+          "type": "integer"
+        }
+      }
+    ],
+    "responses": {
+      "200": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskResponse"
+            }
+          },
+          "text/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskResponse"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskResponse"
+            }
+          }
+        },
+        "description": "OK"
+      }
+    },
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "apiKeyAuth": []
+      }
+    ],
+    "summary": "Get a task.",
+    "tags": [
+      "ServerTask"
+    ],
+    "x-squid-agent": {
+      "allowedWhenReadOnly": true,
+      "humanOnly": false,
+      "idempotencyKeyRequired": false,
+      "planRequired": "never",
+      "plannable": false
+    },
+    "x-squid-message": {
+      "name": "GetServerTaskRequest",
+      "source": "handler"
+    },
+    "x-squid-permissions": [
+      {
+        "name": "TaskView",
+        "scope": "Mixed"
+      }
+    ],
+    "x-squid-route-role": "legacy",
+    "x-squid-space": {
+      "scoped": false
+    },
+    "x-squid-successor": "ServerTask_GetTask"
+  },
+  "v1 GET /api/tasks/{taskId}/logs": {
+    "deprecated": true,
+    "operationId": "ServerTask_GetTaskLogs_Legacy",
+    "parameters": [
+      {
+        "in": "path",
+        "name": "taskId",
+        "required": true,
+        "schema": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      {
+        "in": "query",
+        "name": "afterSequenceNumber",
+        "schema": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      {
+        "in": "query",
+        "name": "take",
+        "schema": {
+          "format": "int32",
+          "type": "integer"
+        }
+      }
+    ],
+    "responses": {
+      "200": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskLogsResponse"
+            }
+          },
+          "text/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskLogsResponse"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskLogsResponse"
+            }
+          }
+        },
+        "description": "OK"
+      }
+    },
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "apiKeyAuth": []
+      }
+    ],
+    "summary": "Get a page of a task's log.",
+    "tags": [
+      "ServerTask"
+    ],
+    "x-squid-agent": {
+      "allowedWhenReadOnly": true,
+      "humanOnly": false,
+      "idempotencyKeyRequired": false,
+      "planRequired": "never",
+      "plannable": false
+    },
+    "x-squid-message": {
+      "name": "GetServerTaskLogsRequest",
+      "source": "handler"
+    },
+    "x-squid-permissions": [
+      {
+        "name": "TaskView",
+        "scope": "Mixed"
+      }
+    ],
+    "x-squid-route-role": "legacy",
+    "x-squid-space": {
+      "scoped": false
+    },
+    "x-squid-successor": "ServerTask_GetTaskLogs"
+  },
+  "v1 GET /api/v2/agents/context": {
+    "operationId": "Agent_GetAgentContext",
+    "responses": {
+      "200": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetAgentContextResponse"
+            }
+          },
+          "text/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetAgentContextResponse"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "$ref": "#/components/schemas/GetAgentContextResponse"
+            }
+          }
+        },
+        "description": "OK"
+      },
+      "400": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Bad Request"
+      },
+      "401": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Unauthorized (no body when the caller is not signed in)"
+      },
+      "403": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Forbidden"
+      },
+      "404": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Not Found"
+      },
+      "409": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Conflict"
+      }
+    },
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "apiKeyAuth": []
+      }
+    ],
+    "summary": "Get the server, caller and spaces an AI agent works with.",
+    "tags": [
+      "Agent"
+    ],
+    "x-squid-agent": {
+      "allowedWhenReadOnly": true,
+      "humanOnly": false,
+      "idempotencyKeyRequired": false,
+      "planRequired": "never",
+      "plannable": false
+    },
+    "x-squid-message": {
+      "name": "GetAgentContextRequest",
+      "source": "handler"
+    },
+    "x-squid-permissions": [],
+    "x-squid-route-role": "canonical",
+    "x-squid-space": {
+      "scoped": false
+    }
+  },
+  "v1 GET /api/v2/tasks/{taskId}": {
+    "operationId": "ServerTask_GetTask",
+    "parameters": [
+      {
+        "in": "path",
+        "name": "taskId",
+        "required": true,
+        "schema": {
+          "format": "int32",
+          "type": "integer"
+        }
+      }
+    ],
+    "responses": {
+      "200": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskResponse"
+            }
+          },
+          "text/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskResponse"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskResponse"
+            }
+          }
+        },
+        "description": "OK"
+      },
+      "400": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Bad Request"
+      },
+      "401": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Unauthorized (no body when the caller is not signed in)"
+      },
+      "403": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Forbidden"
+      },
+      "404": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Not Found"
+      },
+      "409": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Conflict"
+      }
+    },
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "apiKeyAuth": []
+      }
+    ],
+    "summary": "Get a task.",
+    "tags": [
+      "ServerTask"
+    ],
+    "x-squid-agent": {
+      "allowedWhenReadOnly": true,
+      "humanOnly": false,
+      "idempotencyKeyRequired": false,
+      "planRequired": "never",
+      "plannable": false
+    },
+    "x-squid-message": {
+      "name": "GetServerTaskRequest",
+      "source": "handler"
+    },
+    "x-squid-permissions": [
+      {
+        "name": "TaskView",
+        "scope": "Mixed"
+      }
+    ],
+    "x-squid-route-role": "canonical",
+    "x-squid-space": {
+      "scoped": false
+    }
+  },
+  "v1 GET /api/v2/tasks/{taskId}/logs": {
+    "operationId": "ServerTask_GetTaskLogs",
+    "parameters": [
+      {
+        "in": "path",
+        "name": "taskId",
+        "required": true,
+        "schema": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      {
+        "in": "query",
+        "name": "afterSequenceNumber",
+        "schema": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      {
+        "in": "query",
+        "name": "take",
+        "schema": {
+          "format": "int32",
+          "type": "integer"
+        }
+      }
+    ],
+    "responses": {
+      "200": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskLogsResponse"
+            }
+          },
+          "text/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskLogsResponse"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskLogsResponse"
+            }
+          }
+        },
+        "description": "OK"
+      },
+      "400": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Bad Request"
+      },
+      "401": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Unauthorized (no body when the caller is not signed in)"
+      },
+      "403": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Forbidden"
+      },
+      "404": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Not Found"
+      },
+      "409": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Conflict"
+      }
+    },
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "apiKeyAuth": []
+      }
+    ],
+    "summary": "Get a page of a task's log.",
+    "tags": [
+      "ServerTask"
+    ],
+    "x-squid-agent": {
+      "allowedWhenReadOnly": true,
+      "humanOnly": false,
+      "idempotencyKeyRequired": false,
+      "planRequired": "never",
+      "plannable": false
+    },
+    "x-squid-message": {
+      "name": "GetServerTaskLogsRequest",
+      "source": "handler"
+    },
+    "x-squid-permissions": [
+      {
+        "name": "TaskView",
+        "scope": "Mixed"
+      }
+    ],
+    "x-squid-route-role": "canonical",
+    "x-squid-space": {
+      "scoped": false
+    }
+  },
+  "v2 GET /api/v2/agents/context": {
+    "operationId": "Agent_GetAgentContext",
+    "responses": {
+      "200": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetAgentContextResponse"
+            }
+          },
+          "text/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetAgentContextResponse"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "$ref": "#/components/schemas/GetAgentContextResponse"
+            }
+          }
+        },
+        "description": "OK"
+      },
+      "400": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Bad Request"
+      },
+      "401": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Unauthorized (no body when the caller is not signed in)"
+      },
+      "403": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Forbidden"
+      },
+      "404": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Not Found"
+      },
+      "409": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Conflict"
+      }
+    },
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "apiKeyAuth": []
+      }
+    ],
+    "summary": "Get the server, caller and spaces an AI agent works with.",
+    "tags": [
+      "Agent"
+    ],
+    "x-squid-agent": {
+      "allowedWhenReadOnly": true,
+      "humanOnly": false,
+      "idempotencyKeyRequired": false,
+      "planRequired": "never",
+      "plannable": false
+    },
+    "x-squid-message": {
+      "name": "GetAgentContextRequest",
+      "source": "handler"
+    },
+    "x-squid-permissions": [],
+    "x-squid-route-role": "canonical",
+    "x-squid-space": {
+      "scoped": false
+    }
+  },
+  "v2 GET /api/v2/tasks/{taskId}": {
+    "operationId": "ServerTask_GetTask",
+    "parameters": [
+      {
+        "in": "path",
+        "name": "taskId",
+        "required": true,
+        "schema": {
+          "format": "int32",
+          "type": "integer"
+        }
+      }
+    ],
+    "responses": {
+      "200": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskResponse"
+            }
+          },
+          "text/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskResponse"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskResponse"
+            }
+          }
+        },
+        "description": "OK"
+      },
+      "400": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Bad Request"
+      },
+      "401": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Unauthorized (no body when the caller is not signed in)"
+      },
+      "403": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Forbidden"
+      },
+      "404": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Not Found"
+      },
+      "409": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Conflict"
+      }
+    },
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "apiKeyAuth": []
+      }
+    ],
+    "summary": "Get a task.",
+    "tags": [
+      "ServerTask"
+    ],
+    "x-squid-agent": {
+      "allowedWhenReadOnly": true,
+      "humanOnly": false,
+      "idempotencyKeyRequired": false,
+      "planRequired": "never",
+      "plannable": false
+    },
+    "x-squid-message": {
+      "name": "GetServerTaskRequest",
+      "source": "handler"
+    },
+    "x-squid-permissions": [
+      {
+        "name": "TaskView",
+        "scope": "Mixed"
+      }
+    ],
+    "x-squid-route-role": "canonical",
+    "x-squid-space": {
+      "scoped": false
+    }
+  },
+  "v2 GET /api/v2/tasks/{taskId}/logs": {
+    "operationId": "ServerTask_GetTaskLogs",
+    "parameters": [
+      {
+        "in": "path",
+        "name": "taskId",
+        "required": true,
+        "schema": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      {
+        "in": "query",
+        "name": "afterSequenceNumber",
+        "schema": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      {
+        "in": "query",
+        "name": "take",
+        "schema": {
+          "format": "int32",
+          "type": "integer"
+        }
+      }
+    ],
+    "responses": {
+      "200": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskLogsResponse"
+            }
+          },
+          "text/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskLogsResponse"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "$ref": "#/components/schemas/GetServerTaskLogsResponse"
+            }
+          }
+        },
+        "description": "OK"
+      },
+      "400": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Bad Request"
+      },
+      "401": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Unauthorized (no body when the caller is not signed in)"
+      },
+      "403": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Forbidden"
+      },
+      "404": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Not Found"
+      },
+      "409": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SquidResponse"
+            }
+          }
+        },
+        "description": "Conflict"
+      }
+    },
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "apiKeyAuth": []
+      }
+    ],
+    "summary": "Get a page of a task's log.",
+    "tags": [
+      "ServerTask"
+    ],
+    "x-squid-agent": {
+      "allowedWhenReadOnly": true,
+      "humanOnly": false,
+      "idempotencyKeyRequired": false,
+      "planRequired": "never",
+      "plannable": false
+    },
+    "x-squid-message": {
+      "name": "GetServerTaskLogsRequest",
+      "source": "handler"
+    },
+    "x-squid-permissions": [
+      {
+        "name": "TaskView",
+        "scope": "Mixed"
+      }
+    ],
+    "x-squid-route-role": "canonical",
+    "x-squid-space": {
+      "scoped": false
+    }
+  }
+}

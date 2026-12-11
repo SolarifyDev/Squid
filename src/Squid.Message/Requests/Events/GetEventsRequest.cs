@@ -11,7 +11,8 @@ namespace Squid.Message.Requests.Events;
 /// by the monotonic event id (newest first).
 /// </summary>
 [RequiresPermission(Permission.ProjectView)]
-public class GetEventsRequest : IRequest, ISpaceScoped
+[MessageSummary("List the audit events of a project, release, deployment, environment or machine.")]
+public class GetEventsRequest : IRequest, ISpaceScoped, IEventFilter
 {
     public int? SpaceId { get; set; }
 

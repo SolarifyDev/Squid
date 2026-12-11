@@ -8,6 +8,8 @@ namespace Squid.Message.Commands.Authorization;
 
 [RequiresPermission(Permission.UserRoleEdit)]
 [SpaceLevelResource("users, teams and roles are administered per space, not per project or environment")]
+[MessageSummary("Create a custom user role with a set of permissions.")]
+[ChangeRisk(ChangeRisk.High)]
 public class CreateUserRoleCommand : ICommand, ISpaceScoped
 {
     public string Name { get; set; }

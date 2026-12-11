@@ -452,6 +452,7 @@ internal static class KubernetesTolerationPayloadProperties
     internal const string Operator = "operator";
     internal const string Value = "value";
     internal const string Effect = "effect";
+    internal const string TolerationSeconds = "tolerationSeconds";
 }
 
 /// <summary>

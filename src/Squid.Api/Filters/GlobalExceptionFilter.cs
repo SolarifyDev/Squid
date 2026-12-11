@@ -1,145 +1,71 @@
 using System.Net;
-using FluentValidation;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Serilog;
-using Squid.Core.Services.Account.ApiKeys.Exceptions;
-using Squid.Core.Services.Authorization;
-using Squid.Core.Services.Authorization.Exceptions;
-using Squid.Core.Services.DeploymentExecution.Exceptions;
-using Squid.Core.Services.Deployments.Account.Exceptions;
-using Squid.Core.Services.Deployments.Certificates.Exceptions;
-using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
-using Squid.Core.Services.Deployments.ServerTask.Exceptions;
-using Squid.Core.Services.Deployments.Variables.Exceptions;
-using Squid.Core.Services.Machines.Exceptions;
-using Squid.Core.Services.OctopusImport.Exceptions;
-using Squid.Core.Services.Packages.BuiltIn.Exceptions;
-using Squid.Core.Services.Packages.Storage.Exceptions;
-using Squid.Core.Services.Publishing.Exceptions;
-using Squid.Core.Services.TargetTags.Exceptions;
-using Squid.Core.Services.OctopusImport.Rest;
-using Squid.Core.Services.Packages.Versioning.Exceptions;
-using Squid.Message.Response;
+using Squid.Api.Errors;
+using Squid.Api.Routing;
+using Squid.Core.Middlewares.DryRun;
 
 namespace Squid.Api.Filters;
 
 public class GlobalExceptionFilter : IExceptionFilter
 {
+    /// <summary>The status recorded for a request its client closed before the answer (nginx's 499); the client never sees it.</summary>
+    public const int ClientClosedRequestStatus = 499;
+
     public void OnException(ExceptionContext context)
     {
-        var statusCode = context.Exception switch
+        if (IsClosedByClient(context))
         {
-            ValidationException => HttpStatusCode.BadRequest,
-            UnauthorizedAccessException => HttpStatusCode.Unauthorized,
-            PermissionDeniedException => HttpStatusCode.Forbidden,
-            MachineNotFoundException => HttpStatusCode.NotFound,
-            PackageVersionFeedNotFoundException => HttpStatusCode.NotFound,
-            PackageVersionTemplateException => HttpStatusCode.BadRequest,
-            MachineNameConflictException => HttpStatusCode.Conflict,
-            DeploymentAccountInUseException => HttpStatusCode.Conflict,
-            DeploymentAccountNotFoundException => HttpStatusCode.NotFound,
-            CertificateInUseException => HttpStatusCode.Conflict,
-            MachineEndpointUpdateNotApplicableException => HttpStatusCode.BadRequest,
-            OctopusImportSessionNotFoundException => HttpStatusCode.NotFound,
-            OctopusImportSessionStateTransitionException => HttpStatusCode.Conflict,
-            OctopusImportSessionConcurrencyException => HttpStatusCode.Conflict,
-            OctopusImportSessionExpiredException => HttpStatusCode.Conflict,
-            ImportedServerTaskReadOnlyException => HttpStatusCode.Conflict,
-            VariableSetVersionConflictException => HttpStatusCode.Conflict,
-            OctopusRestException => HttpStatusCode.BadRequest,
-            OctopusImportSessionNotServerSourceException => HttpStatusCode.BadRequest,
-            OctopusImportHistoryServerMismatchException => HttpStatusCode.BadRequest,
-            OctopusImportApiKeyRestrictedException => HttpStatusCode.BadRequest,
-            OctopusImportProjectSelectionInvalidException => HttpStatusCode.BadRequest,
-            OctopusImportProjectSelectionBeyondReadException => HttpStatusCode.Conflict,
-            OctopusImportHistoryStagingLostException => HttpStatusCode.Conflict,
-            OctopusImportStorageException => HttpStatusCode.InsufficientStorage,
-            PackageStoreNotFoundException => HttpStatusCode.NotFound,
-            NoDefaultPackageStoreException => HttpStatusCode.NotFound,
-            PackageStoreNameConflictException => HttpStatusCode.Conflict,
-            DefaultPackageStoreDeletionException => HttpStatusCode.Conflict,
-            PackageStoreConfigurationInvalidException => HttpStatusCode.BadRequest,
-            PackageStoreProviderNotFoundException => HttpStatusCode.BadRequest,
-            PackageStoreInUseException => HttpStatusCode.Conflict,
-            PackageStoreLocationChangeException => HttpStatusCode.Conflict,
-            BuiltInFeedNotFoundException => HttpStatusCode.NotFound,
-            BuiltInPackageNotFoundException => HttpStatusCode.NotFound,
-            PackageTooLargeException => HttpStatusCode.RequestEntityTooLarge,
-            EmptyPackageUploadException => HttpStatusCode.BadRequest,
-            UnsupportedPackageFormatException => HttpStatusCode.BadRequest,
-            PackageArchiveRejectedException => HttpStatusCode.BadRequest,
-            PackageIdRequiredException => HttpStatusCode.BadRequest,
-            InvalidPackageIdException => HttpStatusCode.BadRequest,
-            PackageVersionAlreadyExistsException => HttpStatusCode.Conflict,
-            PackageVersionInUseException => HttpStatusCode.Conflict,
-            BuiltInPackageNoLongerStoredException => HttpStatusCode.Conflict,
-            BuiltInFeedStoreInvalidException => HttpStatusCode.BadRequest,
-            BuiltInPackageTooLargeToDeployException => HttpStatusCode.Conflict,
-            BuiltInPackageIntegrityException => HttpStatusCode.InternalServerError,
-            PackageArchiveLimitExceededException => HttpStatusCode.RequestEntityTooLarge,
-            BuiltInFeedConflictException => HttpStatusCode.Conflict,
-            BuiltInFeedDeletionException => HttpStatusCode.Conflict,
-            BuiltInFeedTypeChangeException => HttpStatusCode.Conflict,
-            BuiltInFeedCreationException => HttpStatusCode.Conflict,
-            DeploymentValidationException => HttpStatusCode.BadRequest,
-            RecipeInputInvalidException => HttpStatusCode.BadRequest,
-            PublishFactsMissingException => HttpStatusCode.Conflict,
-            PublishRecipeUnknownException => HttpStatusCode.BadRequest,
-            PublishNoRecipeFitsException => HttpStatusCode.BadRequest,
-            PublishDefaultsMissingException => HttpStatusCode.BadRequest,
-            PublishProjectNameConflictException => HttpStatusCode.Conflict,
-            PublishTargetRolesConflictException => HttpStatusCode.Conflict,
-            PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
-            InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
-            PackageBlobNotFoundException => HttpStatusCode.NotFound,
-            ApiKeyNotFoundException => HttpStatusCode.NotFound,
-            ApiKeyOwnerNotFoundException => HttpStatusCode.NotFound,
-            ApiKeyForAnotherPersonException => HttpStatusCode.Forbidden,
-            ApiKeyForSystemUserException => HttpStatusCode.Forbidden,
-            BootstrapApiKeyNotRevocableException => HttpStatusCode.Conflict,
-            TargetTagNotFoundException => HttpStatusCode.NotFound,
-            _ => HttpStatusCode.InternalServerError
-        };
-
-        Log.Error(context.Exception, "Unhandled exception on {Method} {Path}", context.HttpContext.Request.Method, context.HttpContext.Request.Path);
-
-        var message = context.Exception.InnerException != null
-            ? $"{context.Exception.Message} → {context.Exception.InnerException.Message}"
-            : context.Exception.Message;
-
-        var response = new SquidResponse
-        {
-            Code = statusCode,
-            Msg = message,
-            ErrorKind = OctopusImportErrorKinds.Of(context.Exception)
-        };
-
-        // PR 2 (1.7.0): when the failure is a permission denial, enrich the
-        // response with the missing permission name + the built-in roles that
-        // grant it. Tentacle CLI and install-script consumers read these
-        // structured fields and emit operator-actionable hints — without this,
-        // every 403 is a bare "permission denied" that operators have to debug
-        // by reading server source.
-        if (context.Exception is PermissionDeniedException permissionEx)
-        {
-            EnrichForPermissionDenial(response, permissionEx);
+            EndClosedRequest(context);
+            return;
         }
 
-        if (context.Exception is ValidationException validationEx)
-            response.FieldErrors = validationEx.Errors.Select(e => new SquidFieldError(e.PropertyName, e.ErrorMessage)).ToList();
+        LogException(context);
+
+        var response = SquidErrorResponses.From(context.Exception);
+
+        response.Code = StatusForRoute(context, response.Code);
+
+        WriteRetryAfter(context);
 
         context.Result = new OkObjectResult(response);
         context.ExceptionHandled = true;
     }
 
-    private static void EnrichForPermissionDenial(SquidResponse response, PermissionDeniedException ex)
-    {
-        var permissionName = ex.Permission.ToString();
-        var suggestedRoles = PermissionRoleResolver.GetBuiltInRolesGranting(ex.Permission);
-        var hint = PermissionRoleResolver.BuildOperatorHint(ex.Permission);
+    // The client went away (a long poll it stopped waiting for, a page it left) and the request's token cancelled the work: nothing failed on the server
+    // and nobody reads an answer. A cancellation the client did not cause (a timeout, a shutdown) still goes the error path.
+    private static bool IsClosedByClient(ExceptionContext context) => context.Exception is OperationCanceledException && context.HttpContext.RequestAborted.IsCancellationRequested;
 
-        response.MissingPermission = permissionName;
-        response.SuggestedRoles = suggestedRoles;
-        response.Msg = $"{response.Msg} {hint}";
+    private static void EndClosedRequest(ExceptionContext context)
+    {
+        Log.Information("{Method} {Path} ended: the client closed the request", context.HttpContext.Request.Method, context.HttpContext.Request.Path);
+
+        if (!context.HttpContext.Response.HasStarted) context.HttpContext.Response.StatusCode = ClientClosedRequestStatus;
+        context.Result = new EmptyResult();
+        context.ExceptionHandled = true;
+    }
+
+    // Canonical routes answer marked not-found / conflict exceptions with 404 / 409; legacy routes keep the shared mapping.
+    private static HttpStatusCode StatusForRoute(ExceptionContext context, HttpStatusCode mapped) => ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, mapped));
+
+    private static void WriteRetryAfter(ExceptionContext context)
+    {
+        var seconds = SquidErrorResponses.RetryAfterSeconds(context.Exception);
+
+        if (seconds == null) return;
+
+        context.HttpContext.Response.Headers.RetryAfter = seconds.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    // A dry run is stopped and caught by whoever sent it; one that gets here is a bug (500), but not a failure of the request to log as an error.
+    private static void LogException(ExceptionContext context)
+    {
+        if (context.Exception is DryRunHaltException)
+        {
+            Log.Warning("A dry run reached the exception filter on {Method} {Path}: {Message}", context.HttpContext.Request.Method, context.HttpContext.Request.Path, context.Exception.Message);
+            return;
+        }
+
+        Log.Error(context.Exception, "Unhandled exception on {Method} {Path}", context.HttpContext.Request.Method, context.HttpContext.Request.Path);
     }
 }

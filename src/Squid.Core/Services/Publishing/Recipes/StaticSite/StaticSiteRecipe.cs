@@ -18,6 +18,8 @@ public sealed class StaticSiteRecipe : IDeployRecipe
 
     public string Kind => RecipeKind;
 
+    public RecipeDeclaration Declaration => ContainerAppPlan.Declaration;
+
     public RecipeMatch Match(PackageFacts facts)
     {
         if (!facts.Is(PackageFactKeys.MarkerIndexHtml)) return new RecipeMatch { Reasons = ["The package has no index.html"] };

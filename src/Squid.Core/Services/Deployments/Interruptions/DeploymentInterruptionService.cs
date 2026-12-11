@@ -1,11 +1,16 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.Interruptions.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Teams;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Interruption;
+using Squid.Message.Requests.Deployments.Interruption;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Deployments.Interruptions;
 
@@ -38,12 +43,15 @@ public interface IDeploymentInterruptionService : IScopedDependency
 
     Task<List<DeploymentInterruption>> GetPendingInterruptionsAsync(int serverTaskId, CancellationToken ct = default);
 
+    /// <summary>One page of the task's pending interruptions in the request space, oldest first, each with what the current user may do about it.</summary>
+    Task<PagedResult<InterruptionDto>> ListPendingInterruptionsAsync(ListTaskInterruptionsRequest request, CancellationToken ct = default);
+
     Task<DeploymentInterruption> FindResolvedInterruptionAsync(int serverTaskId, string stepName, string actionName, string machineName, CancellationToken ct = default);
 
     Task CancelPendingInterruptionsAsync(int serverTaskId, CancellationToken ct = default);
 }
 
-public class DeploymentInterruptionService(IRepository repository, IUnitOfWork unitOfWork, IServerTaskService serverTaskService, IInterruptionAuthorizationService authService, ICurrentUser currentUser, IScopedDbGate dbGate = null) : IDeploymentInterruptionService
+public class DeploymentInterruptionService(IRepository repository, IUnitOfWork unitOfWork, IServerTaskService serverTaskService, IInterruptionAuthorizationService authService, ICurrentUser currentUser, ITeamDataProvider teams, IScopedDbGate dbGate = null) : IDeploymentInterruptionService
 {
     // Parallel steps and targets look up and raise interruptions on the run's one scoped DbContext, so those two calls go through the gate.
     private readonly IScopedDbGate _dbGate = dbGate ?? new ScopedDbGate();
@@ -83,7 +91,7 @@ public class DeploymentInterruptionService(IRepository repository, IUnitOfWork u
         var interruption = await repository.GetByIdAsync<DeploymentInterruption>(interruptionId, ct).ConfigureAwait(false);
 
         if (interruption == null)
-            throw new InvalidOperationException($"DeploymentInterruption {interruptionId} not found");
+            throw new InterruptionNotFoundException(interruptionId);
 
         await EnsureTaskNotImportedAsync(interruption, ct).ConfigureAwait(false);
 
@@ -111,7 +119,7 @@ public class DeploymentInterruptionService(IRepository repository, IUnitOfWork u
         var interruption = await repository.GetByIdAsync<DeploymentInterruption>(interruptionId, ct).ConfigureAwait(false);
 
         if (interruption == null)
-            throw new InvalidOperationException($"DeploymentInterruption {interruptionId} not found");
+            throw new InterruptionNotFoundException(interruptionId);
 
         await EnsureTaskNotImportedAsync(interruption, ct).ConfigureAwait(false);
 
@@ -179,8 +187,42 @@ public class DeploymentInterruptionService(IRepository repository, IUnitOfWork u
 
     public async Task<List<DeploymentInterruption>> GetPendingInterruptionsAsync(int serverTaskId, CancellationToken ct = default)
     {
-        return await repository.ToListAsync<DeploymentInterruption>(i => i.ServerTaskId == serverTaskId && i.Resolution == null, ct).ConfigureAwait(false);
+        return await repository.ToListAsync(PendingOf(serverTaskId), ct).ConfigureAwait(false);
     }
+
+    public async Task<PagedResult<InterruptionDto>> ListPendingInterruptionsAsync(ListTaskInterruptionsRequest request, CancellationToken ct = default)
+    {
+        var spaceId = request.SpaceId!.Value;
+        var query = repository.QueryNoTracking(PendingOf(request.TaskId)).Where(i => i.SpaceId == spaceId);
+
+        var totalCount = await query.CountAsync(ct).ConfigureAwait(false);
+        var page = await query.OrderBy(i => i.Id).Skip(request.Skip).Take(request.Take).ToListAsync(ct).ConfigureAwait(false);
+
+        var access = await authService.GetAccessForEachAsync(page, currentUser.Id, ct).ConfigureAwait(false);
+        var teamNames = await TeamNamesOfAsync(page, ct).ConfigureAwait(false);
+
+        return new PagedResult<InterruptionDto> { Items = page.Select((interruption, i) => WithResponsibleTeams(InterruptionDtoMapper.ToDto(interruption, access[i]), interruption, teamNames)).ToList(), TotalCount = totalCount };
+    }
+
+    // Who may answer: the responsible teams by name, read once for the page.
+    private async Task<IReadOnlyDictionary<int, string>> TeamNamesOfAsync(IReadOnlyCollection<DeploymentInterruption> page, CancellationToken ct)
+    {
+        var ids = page.SelectMany(i => TeamIdParser.ParseCsv(i.ResponsibleTeamIds)).Distinct().ToList();
+
+        if (ids.Count == 0) return new Dictionary<int, string>();
+
+        return (await teams.GetByIdsAsync(ids, ct).ConfigureAwait(false)).ToDictionary(t => t.Id, t => t.Name);
+    }
+
+    private static InterruptionDto WithResponsibleTeams(InterruptionDto dto, DeploymentInterruption interruption, IReadOnlyDictionary<int, string> teamNames)
+    {
+        dto.ResponsibleTeams = InterruptionDtoMapper.ResponsibleTeamsOf(interruption, teamNames);
+
+        return dto;
+    }
+
+    // What every pending-interruption read shares; a list adds only its own space, ordering and paging.
+    private static Expression<Func<DeploymentInterruption, bool>> PendingOf(int serverTaskId) => i => i.ServerTaskId == serverTaskId && i.Resolution == null;
 
     public Task<DeploymentInterruption> FindResolvedInterruptionAsync(int serverTaskId, string stepName, string actionName, string machineName, CancellationToken ct = default)
         => _dbGate.RunAsync(() => repository.QueryNoTracking<DeploymentInterruption>(i =>

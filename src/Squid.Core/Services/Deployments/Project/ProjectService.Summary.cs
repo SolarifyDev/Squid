@@ -17,7 +17,8 @@ public partial class ProjectService
         var lifecycleEnvMap = await ResolveLifecycleEnvironmentIdsAsync(request.SpaceId, projects, cancellationToken).ConfigureAwait(false);
         var environments = await LoadEnvironmentsAsync(request, lifecycleEnvMap, cancellationToken).ConfigureAwait(false);
         var items = await LoadDashboardItemsAsync(projects, cancellationToken).ConfigureAwait(false);
-        var summaries = BuildGroupSummaries(groups, projects, lifecycleEnvMap);
+        var projectDtos = await ToDtosAsync(projects, cancellationToken).ConfigureAwait(false);
+        var summaries = BuildGroupSummaries(groups, projectDtos, lifecycleEnvMap);
 
         return new GetProjectSummariesResponse
         {
@@ -33,7 +34,7 @@ public partial class ProjectService
     private async Task<List<Persistence.Entities.Deployments.ProjectGroup>> LoadProjectGroupsAsync(GetProjectSummariesRequest request, CancellationToken ct)
     {
         if (request.ProjectGroupIds is { Count: > 0 })
-            return await _scopeFilter.FilterAsync(await _projectGroupDataProvider.GetProjectGroupsAsync(request.ProjectGroupIds, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            return await _scopeFilter.FilterAsync(InRequestedSpace(await _projectGroupDataProvider.GetProjectGroupsAsync(request.ProjectGroupIds, ct).ConfigureAwait(false), g => g.SpaceId, request.SpaceId), ct).ConfigureAwait(false);
 
         var (_, groups) = await _projectGroupDataProvider.GetProjectGroupPagingAsync(spaceId: request.SpaceId, ct: ct).ConfigureAwait(false);
 
@@ -43,7 +44,7 @@ public partial class ProjectService
     private async Task<List<Persistence.Entities.Deployments.Project>> LoadProjectsAsync(GetProjectSummariesRequest request, List<Persistence.Entities.Deployments.ProjectGroup> groups, CancellationToken ct)
     {
         if (request.ProjectIds is { Count: > 0 })
-            return await _scopeFilter.FilterAsync(await _projectDataProvider.GetProjectsAsync(request.ProjectIds, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            return await _scopeFilter.FilterAsync(InRequestedSpace(await _projectDataProvider.GetProjectsAsync(request.ProjectIds, ct).ConfigureAwait(false), p => p.SpaceId, request.SpaceId), ct).ConfigureAwait(false);
 
         var allProjects = await _projectDataProvider.GetAllProjectsAsync(request.SpaceId, ct).ConfigureAwait(false);
 
@@ -135,8 +136,11 @@ public partial class ProjectService
 
         var environments = await _environmentDataProvider.GetEnvironmentsByIdsAsync(environmentIds, ct).ConfigureAwait(false);
 
-        return await _scopeFilter.FilterAsync(environments, ct).ConfigureAwait(false);
+        return await _scopeFilter.FilterAsync(InRequestedSpace(environments, e => e.SpaceId, request.SpaceId), ct).ConfigureAwait(false);
     }
+
+    // Rows asked for by id are kept only when they belong to the space the dashboard is read in; a request naming no space (none or 0) keeps them all, as before.
+    private static List<T> InRequestedSpace<T>(IEnumerable<T> rows, Func<T, int> spaceOf, int? spaceId) => rows.Where(row => spaceId is null or <= 0 || spaceOf(row) == spaceId).ToList();
 
     private async Task<List<ProjectDashboardItemDto>> LoadDashboardItemsAsync(List<Persistence.Entities.Deployments.Project> projects, CancellationToken ct)
     {
@@ -222,7 +226,7 @@ public partial class ProjectService
         };
     }
 
-    private List<ProjectGroupSummaryDto> BuildGroupSummaries(List<Persistence.Entities.Deployments.ProjectGroup> groups, List<Persistence.Entities.Deployments.Project> projects, Dictionary<int, HashSet<int>> lifecycleEnvMap)
+    private static List<ProjectGroupSummaryDto> BuildGroupSummaries(List<Persistence.Entities.Deployments.ProjectGroup> groups, List<ProjectDto> projects, Dictionary<int, HashSet<int>> lifecycleEnvMap)
     {
         var projectsByGroup = projects
             .GroupBy(p => p.ProjectGroupId)
@@ -243,7 +247,7 @@ public partial class ProjectService
                 Name = g.Name,
                 Description = g.Description,
                 Slug = g.Slug,
-                Projects = _mapper.Map<List<ProjectDto>>(groupProjects ?? []),
+                Projects = groupProjects ?? [],
                 EnvironmentIds = envIds
             };
         }).ToList();

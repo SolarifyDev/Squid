@@ -23,6 +23,9 @@ public interface IServerTaskLogDataProvider : IScopedDependency
     Task<List<ServerTaskLog>> GetLatestLogsByTaskAndNodeAsync(int serverTaskId, long activityNodeId, int take, CancellationToken ct = default);
 
     Task<List<ServerTaskLog>> GetLatestUnscopedLogsByTaskAsync(int serverTaskId, int take, CancellationToken ct = default);
+
+    /// <summary>The last line of <paramref name="category"/> each of the activity nodes logged (at most one per node), in one query.</summary>
+    Task<List<ServerTaskLog>> GetLastLogPerNodeAsync(int serverTaskId, IReadOnlyCollection<long> activityNodeIds, ServerTaskLogCategory category, CancellationToken ct = default);
 }
 
 public class ServerTaskLogDataProvider : IServerTaskLogDataProvider
@@ -141,5 +144,14 @@ public class ServerTaskLogDataProvider : IServerTaskLogDataProvider
             .ConfigureAwait(false);
 
         return logs.OrderBy(log => log.SequenceNumber).ToList();
+    }
+
+    public async Task<List<ServerTaskLog>> GetLastLogPerNodeAsync(int serverTaskId, IReadOnlyCollection<long> activityNodeIds, ServerTaskLogCategory category, CancellationToken ct = default)
+    {
+        if (activityNodeIds == null || activityNodeIds.Count == 0) return [];
+
+        var ids = activityNodeIds.Select(id => (long?)id).ToList();
+
+        return await _repository.QueryNoTracking<ServerTaskLog>(log => log.ServerTaskId == serverTaskId && log.Category == category && ids.Contains(log.ActivityNodeId)).GroupBy(log => log.ActivityNodeId).Select(g => g.OrderByDescending(log => log.SequenceNumber).First()).ToListAsync(ct).ConfigureAwait(false);
     }
 }

@@ -55,6 +55,25 @@ public class ApiKeyMaterialTests
         ApiKeyMaterial.Hint(rawKey).ShouldBe(expectedHint);
     }
 
+    public static IEnumerable<object[]> FormatCases() =>
+    [
+        [ApiKeyMaterial.Generate(), true],
+        [SampleApiKeys.Current, true],
+        [SampleApiKeys.Current[..^1], false],
+        [SampleApiKeys.Current + "A", false],
+        ["api-" + SampleApiKeys.Current[4..], false],
+        ["SHARED-KEY-BEFORE-ROTATION", false],
+        ["", false],
+        [null, false]
+    ];
+
+    [Theory]
+    [MemberData(nameof(FormatCases))]
+    public void IsCurrentFormat_IsThePrefixPlus32Characters(string rawKey, bool expected)
+    {
+        ApiKeyMaterial.IsCurrentFormat(rawKey).ShouldBe(expected);
+    }
+
     [Fact]
     public void StoredValue_UserKey_IsAPlaceholderThatCannotBePresented()
     {

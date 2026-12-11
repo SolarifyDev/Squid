@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Process;
 
 [RequiresPermission(Permission.ProcessEdit)]
+[MessageSummary("Update a deployment process.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateDeploymentProcessCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -7,7 +7,7 @@ using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
 namespace Squid.IntegrationTests.Deployments.Releases;
 
-public class IntegrationReleaseDuplicateVersion : TestBase
+public class IntegrationReleaseDuplicateVersion : IntegrationTestBase<IntegrationReleaseDuplicateVersion>
 {
     public IntegrationReleaseDuplicateVersion()
         : base("ReleaseDuplicateVersion", "squid_it_release_duplicate_version")

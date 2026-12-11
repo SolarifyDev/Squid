@@ -6,10 +6,13 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Project;
 
 [RequiresPermission(Permission.ProjectCreate)]
-public class CreateProjectCommand : ICommand, ISpaceScoped
+[MessageSummary("Create a project in the current space.")]
+[ChangeRisk(ChangeRisk.Low)]
+public class CreateProjectCommand : ICommand, ISpaceAssignable
 {
     public CreateOrUpdateProjectModel Project { get; set; }
     int? ISpaceScoped.SpaceId => Project?.SpaceId;
+    void ISpaceAssignable.AssignSpace(int spaceId) { if (Project != null) Project.SpaceId = spaceId; }
 }
 
 public class CreateProjectResponse : SquidResponse<ProjectDto>

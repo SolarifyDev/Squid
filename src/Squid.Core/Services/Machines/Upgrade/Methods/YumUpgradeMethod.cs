@@ -52,11 +52,22 @@ public sealed class YumUpgradeMethod : ILinuxUpgradeMethod
                      echo "[upgrade-method:yum] Squid RPM repo configured — attempting \`$YUM_BIN install squid-tentacle-{{targetVersion}}-{{PackagingRelease}}\`"
                      OLD_VERSION_RPM=$(rpm -q squid-tentacle --qf '%{VERSION}-%{RELEASE}' 2>/dev/null || echo "<none>")
                      echo "[upgrade-method:yum] Pre-upgrade version: $OLD_VERSION_RPM"
-                     # 1.9.9+ installs ship a root-owned helper granted by a wildcard-free
-                     # sudoers rule (sudo-rs rejects argument wildcards). Older installs
-                     # only have the legacy argument-wildcard rules, so their exact
-                     # command below stays unchanged.
-                     if [ -x "{{LinuxPackageInstallHelper.FilePath}}" ]; then
+                     {{LinuxPackageInstallDispatch.RenderSelect()}}
+                     # How the install is granted was decided above by asking sudo (PKG_INSTALL_VIA):
+                     #   priv   - the upgrade-priv helper layout: its package-install verb.
+                     #   helper - 1.9.9+ installs: the standalone root-owned helper granted by a
+                     #            wildcard-free sudoers rule (sudo-rs rejects argument wildcards).
+                     #   (none) - older installs only have the legacy argument-wildcard rules, so
+                     #            their exact command below stays unchanged.
+                     if [ "$PKG_INSTALL_VIA" = "priv" ]; then
+                       if sudo -n "{{LinuxUpgradePrivHelper.FilePath}}" package-install "$YUM_BIN" "{{targetVersion}}-{{PackagingRelease}}"; then
+                         INSTALL_OK=1
+                         INSTALL_METHOD=yum
+                         echo "[upgrade-method:yum] Installed squid-tentacle-{{targetVersion}}-{{PackagingRelease}} via $YUM_BIN (upgrade-priv package-install)"
+                       else
+                         echo "[upgrade-method:yum] upgrade-priv package-install failed (exit $?); falling through to next method"
+                       fi
+                     elif [ "$PKG_INSTALL_VIA" = "helper" ]; then
                        if sudo -n "{{LinuxPackageInstallHelper.FilePath}}" "$YUM_BIN" "{{targetVersion}}-{{PackagingRelease}}"; then
                          INSTALL_OK=1
                          INSTALL_METHOD=yum

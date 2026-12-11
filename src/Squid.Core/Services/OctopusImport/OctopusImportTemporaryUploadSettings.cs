@@ -1,3 +1,5 @@
+using Squid.Core.Services.Common;
+
 namespace Squid.Core.Services.OctopusImport;
 
 public interface IOctopusImportTemporaryUploadSettings : IScopedDependency
@@ -33,7 +35,7 @@ public sealed class OctopusImportTemporaryUploadSettings : IOctopusImportTempora
     public OctopusImportTemporaryUploadSettings(IConfiguration configuration)
     {
         RootPath = configuration.GetValue<string>("OctopusImport:TemporaryUploads:RootPath")
-                   ?? Path.Combine(Path.GetTempPath(), "squid-octopus-import-uploads");
+                   ?? ServerPrivateDirectory.Resolve("squid-octopus-import-uploads");
 
         DefaultRetentionPeriod = PositiveHours(
             configuration.GetValue<double?>("OctopusImport:TemporaryUploads:DefaultRetentionHours"),

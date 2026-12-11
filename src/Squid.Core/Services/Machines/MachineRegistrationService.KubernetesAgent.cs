@@ -10,9 +10,11 @@ public partial class MachineRegistrationService
 {
     public async Task<RegisterMachineResponseData> RegisterKubernetesAgentAsync(RegisterKubernetesAgentCommand command, CancellationToken cancellationToken = default)
     {
-        var resolvedEnvironmentIds = await ResolveEnvironmentIdsAsync(command.Environments, cancellationToken).ConfigureAwait(false);
+        var resolvedEnvironmentIds = await ResolveEnvironmentIdsAsync(command.Environments, command.SpaceId, cancellationToken).ConfigureAwait(false);
 
         var existing = await _dataProvider.GetMachineBySubscriptionIdAsync(command.SubscriptionId, cancellationToken).ConfigureAwait(false);
+
+        EnsureExistingMachineInCallersSpace(existing);
 
         Machine machine;
 
@@ -22,8 +24,7 @@ public partial class MachineRegistrationService
         {
             var agentVersion = command.AgentVersion ?? EndpointJsonHelper.GetField(existing.Endpoint, "AgentVersion");
 
-            existing.Roles = serializedRoles ?? existing.Roles;
-            existing.EnvironmentIds = resolvedEnvironmentIds ?? existing.EnvironmentIds;
+            ReRegisterPlacement(existing, serializedRoles, command.Environments, resolvedEnvironmentIds);
             existing.Endpoint = BuildKubernetesAgentEndpointJson(command, agentVersion);
 
             await _dataProvider.UpdateMachineAsync(existing, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -37,6 +38,7 @@ public partial class MachineRegistrationService
             machine = BuildKubernetesAgentMachine(command, resolvedEnvironmentIds);
 
             await EnsureUniqueNameAsync(machine.Name, machine.SpaceId, cancellationToken).ConfigureAwait(false);
+            await EnsureReferencesNotInOtherSpaceAsync(machine, cancellationToken).ConfigureAwait(false);
             await AssignDefaultPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
             await _dataProvider.AddMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 

@@ -19,7 +19,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// consumers it exists for — lifecycle progression and rollback-target selection. History is written by the real
 /// importer and recorded in the source map exactly as a confirmation does.
 /// </summary>
-public class OctopusImportedHistoryReadOnlyIntegrationTests : TestBase
+public class OctopusImportedHistoryReadOnlyIntegrationTests : IntegrationTestBase<OctopusImportedHistoryReadOnlyIntegrationTests>
 {
     private const int SpaceId = 1;
 

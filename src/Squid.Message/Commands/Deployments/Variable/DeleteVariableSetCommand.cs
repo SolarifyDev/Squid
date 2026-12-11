@@ -5,6 +5,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Variable;
 
 [RequiresPermission(Permission.VariableEdit)]
+[MessageSummary("Delete a variable set.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteVariableSetCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

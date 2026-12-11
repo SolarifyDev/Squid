@@ -20,7 +20,7 @@ namespace Squid.IntegrationTests.Services.Deployments;
 /// Real Postgres, real DI, through the mediator: deleting an account or certificate that a deployment target, machine
 /// policy or certificate variable still uses is refused with every user named, and nothing is deleted; an unused one deletes.
 /// </summary>
-public class IntegrationDeleteInUseAccountsAndCertificates : TestBase
+public class IntegrationDeleteInUseAccountsAndCertificates : IntegrationTestBase<IntegrationDeleteInUseAccountsAndCertificates>
 {
     private const int SpaceId = 1;
 

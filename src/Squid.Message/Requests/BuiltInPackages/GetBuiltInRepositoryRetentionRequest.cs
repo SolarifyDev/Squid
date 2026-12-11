@@ -6,6 +6,7 @@ namespace Squid.Message.Requests.BuiltInPackages;
 
 [RequiresPermission(Permission.FeedView)]
 [SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("Get the retention setting of the built-in feed of the current space.")]
 public class GetBuiltInRepositoryRetentionRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

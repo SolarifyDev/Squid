@@ -134,9 +134,10 @@ public class MaskedSensitiveValuesTests
     {
         var (_, dataProvider, scopes) = Service();
         var settlement = new Mock<IVariableSetSavedHook>();
-        var service = new VariableService(MapperFor(), dataProvider.Object, scopes.Object, new Mock<ILibraryVariableSetDataProvider>().Object, new VariableSecretCollaborators(new SensitiveVariableHandler(), savedHooks: [settlement.Object]));
+        var service = new VariableService(MapperFor(), dataProvider.Object, scopes.Object, new Mock<ILibraryVariableSetDataProvider>().Object, new VariableSecretCollaborators(new SensitiveVariableHandler(), savedHooks: [settlement.Object]), Mock.Of<IVariableScopeSpaceReferences>());
         var command = Command(Secret("Db.Password", "k1", "3"));
-        command.SpaceId = 5;
+        command.SpaceId = 9;
+        dataProvider.Setup(p => p.GetVariableSetByIdAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync(new VariableSet { Id = SetId, OwnerType = VariableSetOwnerType.Project, SpaceId = 5 });
 
         await service.UpdateVariableSetAsync(command, CancellationToken.None);
 
@@ -154,7 +155,7 @@ public class MaskedSensitiveValuesTests
         scopes.Setup(p => p.GetVariableScopesByVariableIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         RunLockedActions(dataProvider);
 
-        return (new VariableService(MapperFor(), dataProvider.Object, scopes.Object, new Mock<ILibraryVariableSetDataProvider>().Object, new VariableSecretCollaborators(new SensitiveVariableHandler())), dataProvider, scopes);
+        return (new VariableService(MapperFor(), dataProvider.Object, scopes.Object, new Mock<ILibraryVariableSetDataProvider>().Object, new VariableSecretCollaborators(new SensitiveVariableHandler()), Mock.Of<IVariableScopeSpaceReferences>()), dataProvider, scopes);
     }
 
     private static IMapper MapperFor()

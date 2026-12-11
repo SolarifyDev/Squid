@@ -4,12 +4,14 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Squid.Core.Persistence.Entities.Deployments;
-using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.Machines;
+using Squid.Core.Services.Machines.Exceptions;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Machine;
+using Squid.Message.Requests.Machines;
 
 namespace Squid.UnitTests.Services.Machines;
 
@@ -394,23 +396,25 @@ public class MachinePolicyServiceTests
     }
 
     // ========================================================================
-    // DefaultMachinePolicySeeder — BuildDefaultPolicy
+    // DefaultMachinePolicyProvisioner — BuildDefaultPolicy
     // ========================================================================
 
-    [Fact]
-    public void BuildDefaultPolicy_IsDefault_True()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    public void BuildDefaultPolicy_IsTheDefaultOfTheGivenSpace(int spaceId)
     {
-        var policy = DefaultMachinePolicySeeder.BuildDefaultPolicy();
+        var policy = DefaultMachinePolicyProvisioner.BuildDefaultPolicy(spaceId);
 
         policy.IsDefault.ShouldBeTrue();
         policy.Name.ShouldBe("Default Machine Policy");
-        policy.SpaceId.ShouldBe(1);
+        policy.SpaceId.ShouldBe(spaceId);
     }
 
     [Fact]
     public void BuildDefaultPolicy_AllJsonFieldsPopulated()
     {
-        var policy = DefaultMachinePolicySeeder.BuildDefaultPolicy();
+        var policy = DefaultMachinePolicyProvisioner.BuildDefaultPolicy(1);
 
         policy.MachineHealthCheckPolicy.ShouldNotBeNullOrWhiteSpace();
         policy.MachineConnectivityPolicy.ShouldNotBeNullOrWhiteSpace();
@@ -422,7 +426,7 @@ public class MachinePolicyServiceTests
     [Fact]
     public void BuildDefaultPolicy_RoundTripsToDefaultDtoValues()
     {
-        var policy = DefaultMachinePolicySeeder.BuildDefaultPolicy();
+        var policy = DefaultMachinePolicyProvisioner.BuildDefaultPolicy(1);
         var dto = MachinePolicyService.ToDto(policy);
 
         dto.MachineHealthCheckPolicy.HealthCheckScheduleType.ShouldBe(HealthCheckScheduleType.Interval);
@@ -453,7 +457,7 @@ public class MachinePolicyServiceTests
         };
 
         policyDataProvider.Setup(p => p.GetByIdAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(customPolicy);
-        policyDataProvider.Setup(p => p.GetDefaultAsync(It.IsAny<CancellationToken>())).ReturnsAsync(defaultPolicy);
+        policyDataProvider.Setup(p => p.GetDefaultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(defaultPolicy);
         machineDataProvider.Setup(p => p.GetMachinesByPolicyIdAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(machines);
 
         var service = new MachinePolicyService(policyDataProvider.Object, machineDataProvider.Object);
@@ -502,4 +506,226 @@ public class MachinePolicyServiceTests
         policyDataProvider.Verify(p => p.DeleteAsync(It.IsAny<MachinePolicy>(), It.IsAny<CancellationToken>()), Times.Never);
         machineDataProvider.Verify(p => p.GetMachinesByPolicyIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    // ========================================================================
+    // Create / Update / Save — the canonical writes and the legacy save share one path
+    // ========================================================================
+
+    [Fact]
+    public async Task Create_IgnoresAnIdInTheBody_AndAlwaysAddsANewPolicy()
+    {
+        var policyDataProvider = new Mock<IMachinePolicyDataProvider>();
+        var service = new MachinePolicyService(policyDataProvider.Object, new Mock<IMachineDataProvider>().Object);
+
+        await service.CreateAsync(new CreateMachinePolicyCommand { MachinePolicy = new MachinePolicyDto { Id = 7, SpaceId = 1, Name = "created" } });
+
+        policyDataProvider.Verify(p => p.AddAsync(It.Is<MachinePolicy>(m => m.Name == "created" && m.Id == 0), It.IsAny<CancellationToken>()), Times.Once);
+        policyDataProvider.Verify(p => p.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Update_EditsThePolicyTheCommandNames_NotTheIdInTheBody()
+    {
+        var policyDataProvider = new Mock<IMachinePolicyDataProvider>();
+        var named = new MachinePolicy { Id = 3, SpaceId = 1, Name = "before" };
+
+        policyDataProvider.Setup(p => p.GetByIdAsync(3, It.IsAny<CancellationToken>())).ReturnsAsync(named);
+
+        var service = new MachinePolicyService(policyDataProvider.Object, new Mock<IMachineDataProvider>().Object);
+
+        var response = await service.UpdateAsync(new UpdateMachinePolicyCommand { Id = 3, MachinePolicy = new MachinePolicyDto { Id = 9, SpaceId = 1, Name = "after" } });
+
+        response.Data.Id.ShouldBe(3);
+        response.Data.Name.ShouldBe("after");
+        policyDataProvider.Verify(p => p.UpdateAsync(named, It.IsAny<CancellationToken>()), Times.Once);
+        policyDataProvider.Verify(p => p.GetByIdAsync(9, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(4, false)]
+    public async Task Save_AddsWithoutAnId_UpdatesWithOne(int id, bool expectAdd)
+    {
+        var policyDataProvider = new Mock<IMachinePolicyDataProvider>();
+
+        policyDataProvider.Setup(p => p.GetByIdAsync(4, It.IsAny<CancellationToken>())).ReturnsAsync(new MachinePolicy { Id = 4, SpaceId = 1 });
+
+        var service = new MachinePolicyService(policyDataProvider.Object, new Mock<IMachineDataProvider>().Object);
+
+        await service.SaveAsync(new SaveMachinePolicyCommand { MachinePolicy = new MachinePolicyDto { Id = id, SpaceId = 1, Name = "saved" } });
+
+        policyDataProvider.Verify(p => p.AddAsync(It.IsAny<MachinePolicy>(), It.IsAny<CancellationToken>()), expectAdd ? Times.Once() : Times.Never());
+        policyDataProvider.Verify(p => p.UpdateAsync(It.IsAny<MachinePolicy>(), It.IsAny<CancellationToken>()), expectAdd ? Times.Never() : Times.Once());
+    }
+
+    public static TheoryData<string> MissingPolicyOperations => new() { "get", "save", "update", "delete" };
+
+    [Theory]
+    [MemberData(nameof(MissingPolicyOperations))]
+    public async Task MissingPolicy_IsReportedAsNotFound_WithTheMessageLegacyRoutesAlwaysAnswered(string operation)
+    {
+        var service = new MachinePolicyService(new Mock<IMachinePolicyDataProvider>().Object, new Mock<IMachineDataProvider>().Object);
+        var dto = new MachinePolicyDto { Id = 987654, SpaceId = 1, Name = "missing" };
+
+        Task act() => operation switch
+        {
+            "get" => service.GetByIdAsync(new GetMachinePolicyRequest { Id = 987654 }),
+            "save" => service.SaveAsync(new SaveMachinePolicyCommand { MachinePolicy = dto }),
+            "update" => service.UpdateAsync(new UpdateMachinePolicyCommand { Id = 987654, MachinePolicy = dto }),
+            _ => service.DeleteAsync(new DeleteMachinePolicyCommand { Id = 987654 })
+        };
+
+        var exception = await Should.ThrowAsync<MachinePolicyNotFoundException>(act);
+
+        exception.Message.ShouldBe("MachinePolicy 987654 not found");
+        exception.ShouldBeAssignableTo<InvalidOperationException>();
+        exception.ShouldBeAssignableTo<IResourceNotFoundException>();
+    }
+
+    // ========================================================================
+    // Space — a policy belongs to one space
+    // ========================================================================
+
+    public static TheoryData<string> SpaceBoundOperations => new() { "get", "save", "update", "delete" };
+
+    [Theory]
+    [MemberData(nameof(SpaceBoundOperations))]
+    public async Task PolicyOfAnotherSpace_ReadsExactlyLikeAMissingOne(string operation)
+    {
+        var policies = new Mock<IMachinePolicyDataProvider>();
+
+        policies.Setup(p => p.GetByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(new MachinePolicy { Id = 5, SpaceId = 2, Name = "of space 2" });
+
+        var service = new MachinePolicyService(policies.Object, new Mock<IMachineDataProvider>().Object);
+
+        var exception = await Should.ThrowAsync<MachinePolicyNotFoundException>(() => InSpaceOne(service, operation, 5));
+
+        exception.Message.ShouldBe("MachinePolicy 5 not found");
+        policies.Verify(p => p.UpdateAsync(It.IsAny<MachinePolicy>(), It.IsAny<CancellationToken>()), Times.Never);
+        policies.Verify(p => p.DeleteAsync(It.IsAny<MachinePolicy>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [MemberData(nameof(SpaceBoundOperations))]
+    public async Task PolicyOfTheNamedSpace_IsReached(string operation)
+    {
+        var policies = new Mock<IMachinePolicyDataProvider>();
+
+        policies.Setup(p => p.GetByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(new MachinePolicy { Id = 5, SpaceId = 1, Name = "of space 1" });
+        var machines = new Mock<IMachineDataProvider>();
+
+        machines.Setup(p => p.GetMachinesByPolicyIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
+        var service = new MachinePolicyService(policies.Object, machines.Object);
+
+        await Should.NotThrowAsync(() => InSpaceOne(service, operation, 5));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    public async Task NamingNoSpace_ReachesAPolicyOfAnySpace(int? spaceId)
+    {
+        var policies = new Mock<IMachinePolicyDataProvider>();
+
+        policies.Setup(p => p.GetByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(new MachinePolicy { Id = 5, SpaceId = 2, Name = "of space 2" });
+
+        var service = new MachinePolicyService(policies.Object, new Mock<IMachineDataProvider>().Object);
+
+        var response = await service.GetByIdAsync(new GetMachinePolicyRequest { SpaceId = spaceId, Id = 5 });
+
+        response.Data.SpaceId.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Update_KeepsTheStoredSpaceAndDefaultFlag_WhateverTheBodySays(bool storedDefault, bool bodyDefault)
+    {
+        var policies = new Mock<IMachinePolicyDataProvider>();
+        var stored = new MachinePolicy { Id = 5, SpaceId = 1, IsDefault = storedDefault, Name = "before" };
+
+        policies.Setup(p => p.GetByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(stored);
+
+        var service = new MachinePolicyService(policies.Object, new Mock<IMachineDataProvider>().Object);
+
+        var response = await service.SaveAsync(new SaveMachinePolicyCommand { MachinePolicy = new MachinePolicyDto { Id = 5, SpaceId = 1, IsDefault = bodyDefault, Name = "after" } });
+
+        response.Data.SpaceId.ShouldBe(1);
+        response.Data.IsDefault.ShouldBe(storedDefault);
+        response.Data.Name.ShouldBe("after");
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(3, true)]
+    public async Task Create_AddsToTheBodysSpace_AndIsNeverTheDefault(int spaceId, bool bodyDefault)
+    {
+        var policies = new Mock<IMachinePolicyDataProvider>();
+        var service = new MachinePolicyService(policies.Object, new Mock<IMachineDataProvider>().Object);
+
+        await service.CreateAsync(new CreateMachinePolicyCommand { MachinePolicy = new MachinePolicyDto { SpaceId = spaceId, IsDefault = bodyDefault, Name = "created" } });
+
+        policies.Verify(p => p.AddAsync(It.Is<MachinePolicy>(m => m.SpaceId == spaceId && !m.IsDefault), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(null, false)]
+    [InlineData(0, false)]
+    public async Task LegacyList_ListsTheNamedSpacesPolicies_EverySpacesWhenItNamesNone(int? spaceId, bool bySpace)
+    {
+        var policies = new Mock<IMachinePolicyDataProvider>();
+
+        policies.Setup(p => p.GetBySpaceAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync([new MachinePolicy { Id = 7, SpaceId = 2 }]);
+        policies.Setup(p => p.GetAllAsync(It.IsAny<CancellationToken>())).ReturnsAsync([new MachinePolicy { Id = 7, SpaceId = 2 }, new MachinePolicy { Id = 8, SpaceId = 1 }]);
+
+        var service = new MachinePolicyService(policies.Object, new Mock<IMachineDataProvider>().Object);
+
+        var response = await service.GetAllAsync(new GetMachinePoliciesRequest { SpaceId = spaceId });
+
+        response.Data.MachinePolicies.Select(p => p.Id).ShouldBe(bySpace ? [7] : [7, 8]);
+    }
+
+    [Theory]
+    [InlineData(2, 2)]
+    [InlineData(null, null)]
+    [InlineData(0, null)]
+    public async Task CanonicalList_PagesTheNamedSpacesPolicies(int? spaceId, int? expectedSpace)
+    {
+        var policies = new Mock<IMachinePolicyDataProvider>();
+
+        policies.Setup(p => p.GetPageAsync(It.IsAny<int?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Squid.Message.Response.PagedResult<MachinePolicy> { Items = [] });
+
+        var service = new MachinePolicyService(policies.Object, new Mock<IMachineDataProvider>().Object);
+
+        await service.ListAsync(new ListMachinePoliciesRequest { SpaceId = spaceId, Skip = 0, Take = 50 });
+
+        policies.Verify(p => p.GetPageAsync(expectedSpace, 0, 50, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Delete_ReassignsMachinesToTheDefaultOfThePolicysOwnSpace()
+    {
+        var policies = new Mock<IMachinePolicyDataProvider>();
+        var machines = new Mock<IMachineDataProvider>();
+        var machine = new Machine { Id = 10, SpaceId = 2, MachinePolicyId = 5 };
+
+        policies.Setup(p => p.GetByIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync(new MachinePolicy { Id = 5, SpaceId = 2 });
+        policies.Setup(p => p.GetDefaultAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(new MachinePolicy { Id = 20, SpaceId = 2, IsDefault = true });
+        machines.Setup(p => p.GetMachinesByPolicyIdAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync([machine]);
+
+        await new MachinePolicyService(policies.Object, machines.Object).DeleteAsync(new DeleteMachinePolicyCommand { SpaceId = 2, Id = 5 });
+
+        machine.MachinePolicyId.ShouldBe(20);
+        policies.Verify(p => p.GetDefaultAsync(It.Is<int>(id => id != 2), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private static Task InSpaceOne(MachinePolicyService service, string operation, int id) => operation switch
+    {
+        "get" => service.GetByIdAsync(new GetMachinePolicyRequest { SpaceId = 1, Id = id }),
+        "save" => service.SaveAsync(new SaveMachinePolicyCommand { MachinePolicy = new MachinePolicyDto { Id = id, SpaceId = 1, Name = "edited" } }),
+        "update" => service.UpdateAsync(new UpdateMachinePolicyCommand { Id = id, MachinePolicy = new MachinePolicyDto { SpaceId = 1, Name = "edited" } }),
+        _ => service.DeleteAsync(new DeleteMachinePolicyCommand { SpaceId = 1, Id = id })
+    };
 }

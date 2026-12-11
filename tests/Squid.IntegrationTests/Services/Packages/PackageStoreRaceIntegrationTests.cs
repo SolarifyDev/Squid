@@ -13,7 +13,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// a race get a domain exception (never a raw database error), a row whose settings are broken cannot break the list, and a stored secret never travels
 /// to a destination the caller just typed in. Every test inserts its own rows (the base class truncates every table after each test).
 /// </summary>
-public class PackageStoreRaceIntegrationTests : TestBase
+public class PackageStoreRaceIntegrationTests : IntegrationTestBase<PackageStoreRaceIntegrationTests>
 {
     private const string Token = "race-token-31d4-PLAINTEXT-VALUE";
     private const string SecretKind = "SecretProbe";

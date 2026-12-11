@@ -5,10 +5,13 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.LifeCycle;
 
 [RequiresPermission(Permission.LifecycleDelete)]
-[SpaceLevelResource("lifecycles are shared by projects across the space")]
+[MessageSummary("Delete lifecycles from the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteLifeCyclesCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [FromRouteValue("id")]
+    [ResourceScope(ResourceKind.Lifecycle)]
     public List<int> Ids { get; set; }
 }
 
@@ -16,7 +19,7 @@ public class DeleteLifeCyclesResponse : SquidResponse<DeleteLifeCyclesResponseDa
 {
 }
 
-public class DeleteLifeCyclesResponseData
+public class DeleteLifeCyclesResponseData : IReportsFailedIds
 {
     public List<int> FailIds { get; set; }
 }

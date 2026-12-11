@@ -17,7 +17,7 @@ using SquidEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment
 
 namespace Squid.IntegrationTests.Services.OctopusImport;
 
-public class OctopusImportDeploymentIntegrationTests : TestBase
+public class OctopusImportDeploymentIntegrationTests : IntegrationTestBase<OctopusImportDeploymentIntegrationTests>
 {
     private const int SpaceId = 7;
 

@@ -14,6 +14,7 @@ public partial class MachineRegistrationService
         var machine = BuildSshMachine(command, endpointJson);
 
         await EnsureUniqueNameAsync(machine.Name, command.SpaceId, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesNotInOtherSpaceAsync(machine, cancellationToken).ConfigureAwait(false);
         await AssignDefaultPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
         await _dataProvider.AddMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -25,13 +26,7 @@ public partial class MachineRegistrationService
 
     private string BuildSshEndpointJson(RegisterSshCommand command)
     {
-        // Encrypt the proxy password at rest before it lands in the endpoint JSON column. Idempotent +
-        // read-both via the shared protector; without a protector (tests) it is stored as-is.
-        var proxyPassword = _protector != null
-            ? _protector.Protect(command.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope)
-            : command.ProxyPassword;
-
-        return JsonSerializer.Serialize(new SshEndpointDto
+        var endpoint = new SshEndpointDto
         {
             CommunicationStyle = nameof(CommunicationStyleEnum.Ssh),
             Host = command.Host,
@@ -42,9 +37,16 @@ public partial class MachineRegistrationService
             ProxyHost = command.ProxyHost,
             ProxyPort = command.ProxyPort,
             ProxyUsername = command.ProxyUsername,
-            ProxyPassword = proxyPassword,
+            ProxyPassword = command.ProxyPassword,
             ResourceReferences = command.ResourceReferences
-        });
+        };
+
+        // A new endpoint has nothing stored, so an echoed mask is no secret; Protect is idempotent and read-both.
+        Security.EndpointSecretFields.RestoreMasked(endpoint, null);
+
+        if (_protector != null) Security.EndpointSecretFields.Protect(endpoint, _protector);
+
+        return JsonSerializer.Serialize(endpoint);
     }
 
     private static Machine BuildSshMachine(RegisterSshCommand command, string endpointJson)

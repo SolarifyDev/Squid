@@ -35,7 +35,12 @@ public class TentacleCertificateManager : ITentacleCertificateManager
         var passwordFilePath = certPath + ".pwd";
 
         var existing = TryLoadExistingCertificate(certPath, passwordFilePath);
-        if (existing != null) return existing;
+
+        if (existing != null)
+        {
+            HardenCertificateFiles(certPath, passwordFilePath);
+            return existing;
+        }
 
         return GenerateAndPersistCertificate(certPath, passwordFilePath);
     }
@@ -80,9 +85,18 @@ public class TentacleCertificateManager : ITentacleCertificateManager
         if (_encryptor != null)
             WriteCertPassword(passwordFilePath, newPassword);
 
+        HardenCertificateFiles(certPath, passwordFilePath);
+
         Log.Information("Tentacle certificate saved to {Path}, thumbprint={Thumbprint}", certPath, cert.Thumbprint);
 
         return cert;
+    }
+
+    // Tighten permissions in place (never rewriting content) so an install that predates this, or a file another tool created 0644, is covered too.
+    private static void HardenCertificateFiles(string certPath, string passwordFilePath)
+    {
+        TentacleSecretFile.Harden(certPath);
+        TentacleSecretFile.Harden(passwordFilePath);
     }
 
     private string ResolveCertPassword(string passwordFilePath)
@@ -163,6 +177,7 @@ public class TentacleCertificateManager : ITentacleCertificateManager
 
                 if (!string.IsNullOrEmpty(existingId))
                 {
+                    TentacleSecretFile.Harden(idPath);
                     Log.Information("Loaded existing subscription ID: {SubscriptionId}", existingId);
                     return existingId;
                 }
@@ -176,6 +191,7 @@ public class TentacleCertificateManager : ITentacleCertificateManager
         var newId = Guid.NewGuid().ToString("N");
         EnsureDirectoryExists(_certsPath);
         WriteSubscriptionId(newId, idPath, encryptedMarker);
+        TentacleSecretFile.Harden(idPath);
 
         Log.Information("Generated new subscription ID: {SubscriptionId}", newId);
 

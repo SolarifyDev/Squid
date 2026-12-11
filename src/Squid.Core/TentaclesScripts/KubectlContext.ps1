@@ -37,6 +37,14 @@ try {
         exit 1
     }
 
+    # A file that will hold a secret is created empty and made owner-only before the secret is written, like everything KubectlContext.sh
+    # writes under its umask 077: otherwise it lands in the shared temp directory readable by every local user (0644 under the default umask).
+    function Write-OwnerOnlyFile([string]$Path, [string]$Content) {
+        [System.IO.File]::WriteAllText($Path, "")
+        if (-not $IsWindows) { & chmod 600 $Path }
+        [System.IO.File]::WriteAllText($Path, $Content)
+    }
+
     function Require-Input([string]$Value, [string]$Message) {
         if ([string]::IsNullOrEmpty($Value)) { Fail-Connect $Message }
     }
@@ -89,7 +97,7 @@ try {
         # A temporary key is valid only with its session token, which an AWS account does not store (AwsKeyVerdicts).
         if ($accessKey -clike "ASIA*") { $AWS_KEY_SUFFIX = $accessKey.Substring($accessKey.Length - 4); Fail-Connect "the Access Key ID of $AUTH_IDENTITY is a temporary key (ASIA, ****$AWS_KEY_SUFFIX), which AWS accepts only with the session token issued with it, and Squid stores no session token. Use a long-term access key (AKIA) of an IAM user, or an AWS role or OIDC account for temporary credentials." }
         $script:credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-aws-$([Guid]::NewGuid().ToString('N'))")
-        [System.IO.File]::WriteAllText($script:credFile, (B64D "{{SecretKey}}"))
+        Write-OwnerOnlyFile $script:credFile (B64D "{{SecretKey}}")
         $secretKey = [System.IO.File]::ReadAllText($script:credFile).Trim()
         Require-Input $secretKey "the Secret Access Key of $AUTH_IDENTITY is empty. Edit the AWS account and enter the secret access key."
         $suffix = if ($accessKey.Length -ge 4) { $accessKey.Substring($accessKey.Length - 4) } else { "" }
@@ -206,6 +214,45 @@ try {
     $script:awsRoleChain = @()
     $script:awsRoleSecretVars = @()
 
+    # Secrets never ride on a command line: the arguments of a running process are visible to every other process on
+    # the host. kubectl is given a placeholder where a secret belongs and writes the kubeconfig exactly as before; the
+    # secret is then written over the placeholder in the kubeconfig by this script, the same as KubectlContext.sh.
+    $script:kubeconfigSecrets = @()
+
+    # $Value as a double-quoted YAML (and JSON) scalar.
+    function ConvertTo-YamlDoubleQuoted([string]$Value) {
+        $quoted = New-Object System.Text.StringBuilder
+        [void]$quoted.Append('"')
+        foreach ($ch in $Value.ToCharArray()) {
+            $code = [int]$ch
+            if ($code -eq 34) { [void]$quoted.Append('\"') }
+            elseif ($code -eq 92) { [void]$quoted.Append('\\') }
+            elseif ($code -lt 32 -or $code -eq 127) { [void]$quoted.Append(('\u{0:X4}' -f $code)) }
+            else { [void]$quoted.Append($ch) }
+        }
+        [void]$quoted.Append('"')
+        return $quoted.ToString()
+    }
+
+    # The argument for kubectl: $FixedPart is its fixed part (--token=), $Secret the secret, which is kept for
+    # Set-KubeconfigSecrets and replaced by a placeholder. An empty secret is not a secret: it stays as it was.
+    function Add-KubeconfigSecret([string]$FixedPart, [string]$Secret) {
+        if ([string]::IsNullOrEmpty($Secret)) { return $FixedPart }
+        $script:kubeconfigSecrets += $Secret
+        return $FixedPart + "__SQUID_SECRET_" + $script:kubeconfigSecrets.Count + "__"
+    }
+
+    function Set-KubeconfigSecrets {
+        for ($i = 1; $i -le $script:kubeconfigSecrets.Count; $i++) {
+            $placeholder = "__SQUID_SECRET_" + $i + "__"
+            $content = [System.IO.File]::ReadAllText($kubeconfigPath)
+            if (-not $content.Contains($placeholder)) { throw "kubectl did not write the credentials into the kubeconfig" }
+            $quoted = ConvertTo-YamlDoubleQuoted $script:kubeconfigSecrets[$i - 1]
+            [System.IO.File]::WriteAllText($kubeconfigPath, $content.Replace($placeholder, $quoted))
+        }
+        $script:kubeconfigSecrets = @()
+    }
+
     # Assume an IAM role with the current credentials. squid-calamari assumes it every time it signs a token, so the
     # token never outlives the role session; the AWS CLI path assumes it once here and exports the session credentials.
     function Invoke-AwsRoleAssumption([string]$RoleArn, [string]$Duration, [string]$ExternalId, [string]$Failure) {
@@ -223,9 +270,19 @@ try {
         }
         $assumeArgs = @("sts", "assume-role", "--role-arn", $RoleArn, "--role-session-name", "squid-deploy")
         if ($Duration -ne "") { $assumeArgs += @("--duration-seconds", $Duration) }
-        if ($ExternalId -ne "") { $assumeArgs += @("--external-id", $ExternalId) }
-        $assumedJson = & aws @assumeArgs
-        if ($LASTEXITCODE -ne 0) { throw $Failure }
+        # The external id is a secret: the AWS CLI reads it from a file only its owner can read (--cli-input-json), not from its arguments.
+        $assumeInput = $null
+        if ($ExternalId -ne "") {
+            $assumeInput = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "aws-assume-$([Guid]::NewGuid().ToString('N'))")
+            [System.IO.File]::WriteAllText($assumeInput, "")
+            if (-not $IsWindows) { & chmod 600 $assumeInput }
+            $quotedExternalId = ConvertTo-YamlDoubleQuoted $ExternalId
+            [System.IO.File]::WriteAllText($assumeInput, '{"ExternalId": ' + $quotedExternalId + '}')
+            $assumeArgs += @("--cli-input-json", "file://$assumeInput")
+        }
+        try { $assumedJson = & aws @assumeArgs; $assumeExit = $LASTEXITCODE }
+        finally { if ($assumeInput) { Remove-Item -Force $assumeInput -ErrorAction SilentlyContinue } }
+        if ($assumeExit -ne 0) { throw $Failure }
         $assumed = $assumedJson | ConvertFrom-Json
         $env:AWS_ACCESS_KEY_ID = $assumed.Credentials.AccessKeyId
         $env:AWS_SECRET_ACCESS_KEY = $assumed.Credentials.SecretAccessKey
@@ -275,32 +332,41 @@ try {
         if ($kubeCredentialPlugin) {
             $execArgs += "--exec-env=SQUID_KUBE_CREDENTIAL_FILE=$(Write-KubeCredentialFile)"
         } else {
-            if ($env:AWS_ACCESS_KEY_ID) { $execArgs += @("--exec-env=AWS_ACCESS_KEY_ID=$($env:AWS_ACCESS_KEY_ID)", "--exec-env=AWS_SECRET_ACCESS_KEY=$($env:AWS_SECRET_ACCESS_KEY)", "--exec-env=AWS_SESSION_TOKEN=$($env:AWS_SESSION_TOKEN)") }
+            if ($env:AWS_ACCESS_KEY_ID) {
+                $execArgs += Add-KubeconfigSecret "--exec-env=AWS_ACCESS_KEY_ID=" $env:AWS_ACCESS_KEY_ID
+                $execArgs += Add-KubeconfigSecret "--exec-env=AWS_SECRET_ACCESS_KEY=" $env:AWS_SECRET_ACCESS_KEY
+                $execArgs += Add-KubeconfigSecret "--exec-env=AWS_SESSION_TOKEN=" $env:AWS_SESSION_TOKEN
+            }
             if ($env:AWS_WEB_IDENTITY_TOKEN_FILE) { $execArgs += @("--exec-env=AWS_WEB_IDENTITY_TOKEN_FILE=$($env:AWS_WEB_IDENTITY_TOKEN_FILE)", "--exec-env=AWS_ROLE_ARN=$($env:AWS_ROLE_ARN)") }
         }
         & $kubectlExe @execArgs
         if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+        Set-KubeconfigSecrets
     }
 
     # Set credentials based on account type
     switch ($ACCOUNT_TYPE) {
         "Token" {
             $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-token-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($credFile, (B64D "{{Token}}"))
+            Write-OwnerOnlyFile $credFile (B64D "{{Token}}")
             $token = [System.IO.File]::ReadAllText($credFile).Trim()
             Require-Input $token "the token of $AUTH_IDENTITY is empty. Edit the account and paste a valid bearer (service account) token."
-            & $kubectlExe config set-credentials $userName --token="$token"
+            $tokenArg = Add-KubeconfigSecret "--token=" $token
+            & $kubectlExe config set-credentials $userName $tokenArg
             if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+            Set-KubeconfigSecrets
         }
         "UsernamePassword" {
             $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-pass-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($credFile, (B64D "{{Password}}"))
+            Write-OwnerOnlyFile $credFile (B64D "{{Password}}")
             $authUsername = B64D "{{Username}}"
             $authPassword = [System.IO.File]::ReadAllText($credFile).Trim()
             Require-Input $authUsername "the username of $AUTH_IDENTITY is empty. Edit the account and enter the username."
             Require-Input $authPassword "the password of $AUTH_IDENTITY is empty. Edit the account and enter the password."
-            & $kubectlExe config set-credentials $userName --username="$authUsername" --password="$authPassword"
+            $passwordArg = Add-KubeconfigSecret "--password=" $authPassword
+            & $kubectlExe config set-credentials $userName --username="$authUsername" $passwordArg
             if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
+            Set-KubeconfigSecrets
         }
         "ClientCertificate" {
             $clientCert = B64D "{{ClientCertificateData}}"
@@ -310,7 +376,7 @@ try {
             $clientCertPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "client-cert-$([Guid]::NewGuid().ToString('N')).pem")
             $clientKeyPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "client-key-$([Guid]::NewGuid().ToString('N')).pem")
             [System.IO.File]::WriteAllText($clientCertPath, $clientCert)
-            [System.IO.File]::WriteAllText($clientKeyPath, $clientKey)
+            Write-OwnerOnlyFile $clientKeyPath $clientKey
             & $kubectlExe config set-credentials $userName --client-certificate="$clientCertPath" --client-key="$clientKeyPath"
             if ($LASTEXITCODE -ne 0) { throw "kubectl config set-credentials failed" }
         }
@@ -338,7 +404,7 @@ try {
                 Fail-Connect "the web identity token of $AUTH_IDENTITY is empty. Edit the AWS OIDC account and provide the OIDC token."
             }
             $awsWebIdentityFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "aws-token-$([Guid]::NewGuid().ToString('N'))")
-            [System.IO.File]::WriteAllText($awsWebIdentityFile, $awsWebIdentityToken)
+            Write-OwnerOnlyFile $awsWebIdentityFile $awsWebIdentityToken
             $env:AWS_WEB_IDENTITY_TOKEN_FILE = $awsWebIdentityFile
             $env:AWS_ROLE_ARN = $awsRoleArn
             Set-AwsExecCredentials @("--exec-arg=--role-arn", "--exec-arg=$awsRoleArn")
@@ -355,11 +421,15 @@ try {
                 [System.IO.Directory]::CreateDirectory($azureConfigDir) | Out-Null
                 $env:AZURE_CONFIG_DIR = $azureConfigDir
                 $credFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "cred-azure-$([Guid]::NewGuid().ToString('N'))")
-                [System.IO.File]::WriteAllText($credFile, (B64D "{{AzureKey}}"))
+                Write-OwnerOnlyFile $credFile (B64D "{{AzureKey}}")
                 $azureKey = [System.IO.File]::ReadAllText($credFile).Trim()
                 if ([string]::IsNullOrEmpty($azureKey)) {
                     Fail-Connect "the client secret of $AUTH_IDENTITY is empty. Edit the Azure account and enter the client secret."
                 }
+                # Known exposure: `az login` accepts the client secret / federated token only as an argument (-p, --federated-token);
+                    # it has no environment, file or stdin form (Microsoft Learn: "Sign in with Azure CLI using a service principal").
+                    # While it runs, the secret is in its command line. A server that ships squid-calamari never gets here: it signs
+                    # in natively (Get-AksCredentialsNatively) with the secret in a 0600 file.
                 & az login --service-principal -u $AZURE_CLIENT_ID -p "$azureKey" --tenant $AZURE_TENANT_ID
                 if ($LASTEXITCODE -ne 0) { throw "az login failed" }
                 Get-AksCredentials
@@ -374,6 +444,10 @@ try {
                 $env:AZURE_CONFIG_DIR = $azureConfigDir
                 $azureOidcToken = B64D "{{AzureOidcToken}}"
                 Require-Input $azureOidcToken "the federated (OIDC) token of $AUTH_IDENTITY is empty. Edit the Azure OIDC account and provide the token."
+                # Known exposure: `az login` accepts the client secret / federated token only as an argument (-p, --federated-token);
+                    # it has no environment, file or stdin form (Microsoft Learn: "Sign in with Azure CLI using a service principal").
+                    # While it runs, the secret is in its command line. A server that ships squid-calamari never gets here: it signs
+                    # in natively (Get-AksCredentialsNatively) with the secret in a 0600 file.
                 & az login --service-principal --federated-token $azureOidcToken -u $AZURE_CLIENT_ID --tenant $AZURE_TENANT_ID
                 if ($LASTEXITCODE -ne 0) { throw "az login (OIDC) failed" }
                 Get-AksCredentials
@@ -400,7 +474,7 @@ try {
                     Fail-Connect "the JSON key of $AUTH_IDENTITY is empty. Edit the Google Cloud account and upload the service account JSON key."
                 }
                 $gkeKeyFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcp-key-$([Guid]::NewGuid().ToString('N')).json")
-                [System.IO.File]::WriteAllText($gkeKeyFile, $gcpJsonKey)
+                Write-OwnerOnlyFile $gkeKeyFile $gcpJsonKey
                 # A gcloud configuration of its own per run, like AZURE_CONFIG_DIR: no shared or leftover sign-in.
                 $gcloudConfigDir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "gcloud-$([Guid]::NewGuid().ToString('N'))")
                 [System.IO.Directory]::CreateDirectory($gcloudConfigDir) | Out-Null
@@ -421,6 +495,16 @@ try {
         "PodServiceAccount" {
             $POD_SA_DIR = B64D "{{PodServiceAccountDirectory}}"
             $podSaToken = [System.IO.Path]::Combine($POD_SA_DIR, "token")
+            if (Test-Path $POD_SA_DIR -PathType Container) {
+                $podSaDenied = $null
+                # .NET on Linux reports a denial as UnauthorizedAccessException wrapping an IOException, and PowerShell wraps both again, so walk the whole chain.
+                try { [void][System.IO.File]::ReadAllBytes($podSaToken) } catch { for ($e = $_.Exception; $e; $e = $e.InnerException) { if ($e -is [System.UnauthorizedAccessException]) { $podSaDenied = $e.Message; break } } }
+                if ($podSaDenied) {
+                    $POD_SA_WHO = if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix) { "$(id -un) (uid $(id -u), gid $(id -g))" } else { [System.Environment]::UserName }
+                    $POD_SA_SEEN = $podSaDenied
+                    Fail-Connect "the target uses the Pod Service Account, but this script runs as $POD_SA_WHO and cannot read $POD_SA_DIR/token [$POD_SA_SEEN]. The Squid server pod's securityContext (runAsUser or fsGroup) mounts the token readable only by that user or group. Remove runAsUser and fsGroup from the Squid server pod, set ScriptEnvironment:RunAsRunnerUser=false on the server, or select an account on the target instead."
+                }
+            }
             if (-not (Test-Path $podSaToken -PathType Leaf)) {
                 Fail-Connect "the target uses the Pod Service Account, but $POD_SA_DIR/token does not exist, so Squid is not running in a Kubernetes pod with a mounted service account. Run Squid inside the cluster, or select an account on the target instead."
             }

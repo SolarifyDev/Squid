@@ -1,12 +1,14 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Message.Models.Authorization;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Authorization;
 
 public interface IScopedUserRoleDataProvider : IScopedDependency
 {
     Task<List<ScopedUserRole>> GetByTeamIdsAsync(List<int> teamIds, CancellationToken ct = default);
+    Task<PagedResult<ScopedUserRole>> GetPageByTeamIdAsync(int teamId, int skip, int take, CancellationToken ct = default);
 
     /// <summary>The scoped roles of the teams together with each role's project, project group and environment scope, in ONE query.</summary>
     Task<List<ScopedUserRoleWithScope>> GetWithScopesByTeamIdsAsync(List<int> teamIds, CancellationToken ct = default);
@@ -24,8 +26,20 @@ public class ScopedUserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repo
 {
     public async Task<List<ScopedUserRole>> GetByTeamIdsAsync(List<int> teamIds, CancellationToken ct = default)
     {
-        return await repository.Query<ScopedUserRole>(x => teamIds.Contains(x.TeamId)).ToListAsync(ct).ConfigureAwait(false);
+        return await OfTeams(teamIds).ToListAsync(ct).ConfigureAwait(false);
     }
+
+    public async Task<PagedResult<ScopedUserRole>> GetPageByTeamIdAsync(int teamId, int skip, int take, CancellationToken ct = default)
+    {
+        var query = OfTeams([teamId]);
+
+        var totalCount = await query.CountAsync(ct).ConfigureAwait(false);
+        var items = await query.OrderBy(r => r.Id).Skip(skip).Take(take).ToListAsync(ct).ConfigureAwait(false);
+
+        return new PagedResult<ScopedUserRole> { Items = items, TotalCount = totalCount };
+    }
+
+    private IQueryable<ScopedUserRole> OfTeams(List<int> teamIds) => repository.Query<ScopedUserRole>(x => teamIds.Contains(x.TeamId));
 
     public async Task<List<ScopedUserRoleWithScope>> GetWithScopesByTeamIdsAsync(List<int> teamIds, CancellationToken ct = default)
     {

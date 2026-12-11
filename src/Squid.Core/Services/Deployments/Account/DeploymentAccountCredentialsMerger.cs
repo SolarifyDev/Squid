@@ -3,14 +3,15 @@ using System.Text.Json;
 using FluentValidation;
 using FluentValidation.Results;
 using Squid.Message.Attributes;
+using Squid.Core.Services.Security;
 using Squid.Message.Enums;
 
 namespace Squid.Core.Services.Deployments.Account;
 
 /// <summary>
 /// Works out the credentials an account edit leaves behind. Only what the edit sends changes: a field it leaves out keeps
-/// its stored value, and a secret sent as null or "" also keeps its stored value (an edit form never has the secret to
-/// send back). Emptying a secret takes an explicit entry in the clear list. Changing the account type starts from nothing,
+/// its stored value, and a secret sent as null, "" or a mask Squid writes (<see cref="SecretMasks"/>, what a read or an AI agent's
+/// answer shows) also keeps its stored value (an edit form never has the secret to send back). Emptying a secret takes an explicit entry in the clear list. Changing the account type starts from nothing,
 /// so every required field of the new type has to be sent.
 /// </summary>
 public static class DeploymentAccountCredentialsMerger
@@ -44,7 +45,7 @@ public static class DeploymentAccountCredentialsMerger
 
             var value = CredentialFieldTrimming.Normalize(property, ReadString(sent.Value));
 
-            if (IsSecret(property) && string.IsNullOrEmpty(value)) continue;
+            if (IsSecret(property) && (string.IsNullOrEmpty(value) || SecretMasks.IsMask(value))) continue;
 
             property.SetValue(credentials, value);
         }

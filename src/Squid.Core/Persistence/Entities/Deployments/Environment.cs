@@ -18,6 +18,8 @@ public class Environment : IEntity<int>, IAuditable
 
     public bool AllowDynamicInfrastructure { get; set; }
 
+    public bool IsProtected { get; set; }
+
     // IAuditable
     public DateTimeOffset CreatedDate { get; set; }
     public int CreatedBy { get; set; }

@@ -8,6 +8,7 @@ using Squid.Message.Constants.Events;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Events;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Events;
 
@@ -55,6 +56,18 @@ public class EventService : IEventService
         return BuildPage(rows, take, apiKeyHints);
     }
 
+    public async Task<PagedResult<EventDto>> ListEventsAsync(ListEventsRequest request, CancellationToken cancellationToken = default)
+    {
+        var query = await _scopeFilter.RestrictAsync(BuildFilteredQuery(request), cancellationToken).ConfigureAwait(false);
+
+        var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await query.OrderByDescending(e => e.Id).Skip(request.Skip).Take(request.Take).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        var apiKeyHints = await LoadApiKeyHintsAsync(rows, cancellationToken).ConfigureAwait(false);
+
+        return new PagedResult<EventDto> { Items = rows.Select(e => ToDto(e, apiKeyHints)).ToList(), TotalCount = totalCount };
+    }
+
     public async Task<int> PruneByServerTaskIdsAsync(IReadOnlyCollection<int> serverTaskIds, CancellationToken cancellationToken = default)
     {
         if (serverTaskIds is null || serverTaskIds.Count == 0) return 0;
@@ -63,7 +76,7 @@ public class EventService : IEventService
         return await _repository.ExecuteDeleteAsync<Event>(e => e.ServerTaskId != null && serverTaskIds.Contains(e.ServerTaskId.Value), cancellationToken).ConfigureAwait(false);
     }
 
-    private IQueryable<Event> BuildFilteredQuery(GetEventsRequest request)
+    private IQueryable<Event> BuildFilteredQuery(IEventFilter request)
     {
         var query = _repository.QueryNoTracking<Event>(e => e.SpaceId == request.SpaceId!.Value);
 

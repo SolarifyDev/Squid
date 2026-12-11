@@ -12,6 +12,9 @@ namespace Squid.Core.Services.DeploymentExecution.OpenClaw;
 
 public class OpenClawExecutionStrategy : IExecutionStrategy
 {
+    /// <summary>How the FieldMappings and MessagesJson properties are deserialized (keys matched without regard to case); their schemas are derived from the same models.</summary>
+    internal static readonly JsonSerializerOptions ModelJson = new() { PropertyNameCaseInsensitive = true };
+
     private readonly OpenClawClient _client;
 
     public OpenClawExecutionStrategy(ISquidHttpClientFactory httpClientFactory)
@@ -20,6 +23,18 @@ public class OpenClawExecutionStrategy : IExecutionStrategy
     }
 
     public async Task<ScriptExecutionResult> ExecuteScriptAsync(ScriptExecutionRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return await DispatchAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (PatternTimeoutException ex)
+        {
+            return Fail(ex.Message);
+        }
+    }
+
+    private async Task<ScriptExecutionResult> DispatchAsync(ScriptExecutionRequest request, CancellationToken ct)
     {
         var props = request.ActionProperties ?? new Dictionary<string, string>();
         return request.ActionType switch
@@ -159,14 +174,14 @@ public class OpenClawExecutionStrategy : IExecutionStrategy
             {
                 lastSummary = response.ResultJson;
 
-                if (!string.IsNullOrEmpty(successPattern) && Regex.IsMatch(response.ResultJson, successPattern, RegexOptions.IgnoreCase))
+                if (!string.IsNullOrEmpty(successPattern) && MatchesPattern(response.ResultJson, successPattern, "success pattern"))
                 {
                     lastStatus = "Success";
                     lines.Add($"Session matched success pattern: {successPattern}");
                     break;
                 }
 
-                if (!string.IsNullOrEmpty(failPattern) && Regex.IsMatch(response.ResultJson, failPattern, RegexOptions.IgnoreCase))
+                if (!string.IsNullOrEmpty(failPattern) && MatchesPattern(response.ResultJson, failPattern, "failure pattern"))
                 {
                     lastStatus = "Failed";
                     lines.Add($"Session matched failure pattern: {failPattern}");
@@ -237,7 +252,7 @@ public class OpenClawExecutionStrategy : IExecutionStrategy
 
         try
         {
-            var mappings = JsonSerializer.Deserialize<List<FieldMapping>>(mappingsJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            var mappings = JsonSerializer.Deserialize<List<FieldMapping>>(mappingsJson, ModelJson);
 
             if (mappings == null)
                 return new ScriptExecutionResult { Success = true, ExitCode = 0, LogLines = lines };
@@ -310,7 +325,7 @@ public class OpenClawExecutionStrategy : IExecutionStrategy
         {
             try
             {
-                var parsed = JsonSerializer.Deserialize<List<OpenClawChatMessage>>(messagesJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var parsed = JsonSerializer.Deserialize<List<OpenClawChatMessage>>(messagesJson, ModelJson);
 
                 if (parsed != null && parsed.Count > 0)
                     return parsed;
@@ -420,12 +435,27 @@ public class OpenClawExecutionStrategy : IExecutionStrategy
             "equals" => string.Equals(actual, expected, StringComparison.Ordinal),
             "equalsignorecase" => string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase),
             "contains" => actual.Contains(expected, StringComparison.Ordinal),
-            "matches" => Regex.IsMatch(actual, expected, RegexOptions.IgnoreCase),
+            "matches" => MatchesPattern(actual, expected, "assertion pattern"),
             "notequals" => !string.Equals(actual, expected, StringComparison.Ordinal),
             "greaterthan" => double.TryParse(actual, out var a) && double.TryParse(expected, out var b) && a > b,
             "lessthan" => double.TryParse(actual, out var la) && double.TryParse(expected, out var lb) && la < lb,
             _ => string.Equals(actual, expected, StringComparison.Ordinal)
         };
+    }
+
+    /// <summary>Longest a user-supplied pattern may run against one result before it is abandoned (a catastrophic-backtracking pattern would otherwise hang the deployment).</summary>
+    internal static readonly TimeSpan PatternMatchTimeout = TimeSpan.FromSeconds(2);
+
+    internal static bool MatchesPattern(string input, string pattern, string what)
+    {
+        try
+        {
+            return Regex.IsMatch(input, pattern, RegexOptions.IgnoreCase, PatternMatchTimeout);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            throw new PatternTimeoutException($"The {what} '{pattern}' took longer than {PatternMatchTimeout.TotalSeconds:0}s to evaluate and was abandoned. Simplify the pattern (nested quantifiers cause catastrophic backtracking).");
+        }
     }
 
     private static ScriptExecutionResult Fail(string message) => new()
@@ -452,3 +482,5 @@ public class OpenClawExecutionStrategy : IExecutionStrategy
 }
 
 internal record FieldMapping(string JsonPath, string OutputName);
+
+internal sealed class PatternTimeoutException(string message) : InvalidOperationException(message);

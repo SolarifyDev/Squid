@@ -32,4 +32,10 @@ public interface IPackageVersionStrategy : IScopedDependency
     /// — is responsible for filter, semver sort, and take.
     /// </summary>
     Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct);
+
+    /// <summary>
+    /// As <see cref="ListVersionsAsync"/>, and says why the listing stopped when it did not complete (<see cref="FeedVersionListing.Failure"/>): an
+    /// HTTP error, a refused credential, a page that failed after others were read. A strategy that cannot fail this way keeps the default.
+    /// </summary>
+    async Task<FeedVersionListing> ReadVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) => FeedVersionListing.Of(await ListVersionsAsync(feed, packageId, ct).ConfigureAwait(false));
 }

@@ -15,6 +15,7 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
         // mismatches the int2 column) and the structured references to jsonb.
         builder.Property(p => p.Category).HasColumnType("smallint");
         builder.Property(p => p.EstablishedWith).HasColumnType("smallint");
+        builder.Property(p => p.Origin).HasColumnType("smallint");
         builder.Property(p => p.ReferencesJson).HasColumnType("jsonb");
 
         // Indexes are created by the DbUp migration (the DDL source of truth).

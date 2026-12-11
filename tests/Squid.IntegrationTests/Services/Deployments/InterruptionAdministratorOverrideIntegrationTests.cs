@@ -22,7 +22,7 @@ namespace Squid.IntegrationTests.Services.Deployments;
 /// approved by a Space Owner of the interruption's space or a System Administrator — and by nobody else
 /// who is not a team member. Team-member behaviour is unchanged.
 /// </summary>
-public class InterruptionAdministratorOverrideIntegrationTests : TestBase
+public class InterruptionAdministratorOverrideIntegrationTests : IntegrationTestBase<InterruptionAdministratorOverrideIntegrationTests>
 {
     private const int SpaceId = 1;
     private const int OtherSpaceId = 2;

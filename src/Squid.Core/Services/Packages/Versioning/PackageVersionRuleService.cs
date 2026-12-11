@@ -6,6 +6,8 @@ using Squid.Core.Services.Packages.Versioning.Exceptions;
 using Squid.Message.Commands.PackageVersioning;
 using Squid.Message.Constants;
 using Squid.Message.Models.PackageVersioning;
+using Squid.Message.Requests.PackageVersioning;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Packages.Versioning;
 
@@ -19,6 +21,9 @@ public interface IPackageVersionRuleService : IScopedDependency
 
     /// <summary>The packages of the feed that have a rule of their own.</summary>
     Task<List<PackageVersionRuleDto>> ListRulesAsync(int? spaceId, int feedId, CancellationToken ct);
+
+    /// <summary>One page of the packages of the feed that have a rule of their own, ordered by package id (then row id), with how many there are whatever the page.</summary>
+    Task<PagedResult<PackageVersionRuleDto>> ListRulePageAsync(PackageVersionRuleListRequest request, CancellationToken ct);
 }
 
 public sealed class PackageVersionRuleService(IRepository repository, IPackageVersionAssigner assigner, ICurrentUser currentUser) : IPackageVersionRuleService
@@ -50,10 +55,25 @@ public sealed class PackageVersionRuleService(IRepository repository, IPackageVe
     {
         await EnsureFeedAsync(spaceId, feedId, ct).ConfigureAwait(false);
 
-        var rules = await repository.QueryNoTracking<PackageVersionRule>(r => r.FeedId == feedId).OrderBy(r => r.PackageId).ToListAsync(ct).ConfigureAwait(false);
+        var rules = await RulesOf(feedId).ToListAsync(ct).ConfigureAwait(false);
 
         return rules.Select(ToDto).ToList();
     }
+
+    public async Task<PagedResult<PackageVersionRuleDto>> ListRulePageAsync(PackageVersionRuleListRequest request, CancellationToken ct)
+    {
+        await EnsureFeedAsync(request.SpaceId, request.FeedId, ct).ConfigureAwait(false);
+
+        var query = RulesOf(request.FeedId);
+
+        var totalCount = await query.CountAsync(ct).ConfigureAwait(false);
+        var rules = await query.ThenBy(r => r.Id).Skip(request.Skip).Take(request.Take).ToListAsync(ct).ConfigureAwait(false);
+
+        return new PagedResult<PackageVersionRuleDto> { Items = rules.Select(ToDto).ToList(), TotalCount = totalCount };
+    }
+
+    // The rows and order every rule list of a feed shares; a page adds the row id as a tie-breaker.
+    private IOrderedQueryable<PackageVersionRule> RulesOf(int feedId) => repository.QueryNoTracking<PackageVersionRule>(r => r.FeedId == feedId).OrderBy(r => r.PackageId);
 
     // A feed of another space is reported as missing, so a caller cannot probe it by changing the space id.
     private async Task EnsureFeedAsync(int? spaceId, int feedId, CancellationToken ct)

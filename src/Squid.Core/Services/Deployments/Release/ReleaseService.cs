@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Channels;
@@ -14,6 +15,7 @@ using Squid.Message.Events.Deployments.Release;
 using Squid.Message.Models.Deployments.Release;
 using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Requests.Deployments.Release;
+using Squid.Message.Response;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
 namespace Squid.Core.Services.Deployments.Release;
@@ -21,12 +23,19 @@ namespace Squid.Core.Services.Deployments.Release;
 public interface IReleaseService : IScopedDependency
 {
     Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, CancellationToken cancellationToken = default);
+
+    /// <summary>As <see cref="CreateReleaseAsync(CreateReleaseCommand, CancellationToken)"/>, with how the request is worked out (publishing works out only the steps it owns).</summary>
+    Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, ReleaseDraftOptions options, CancellationToken cancellationToken = default);
+
+    Task<ReleasePreviewDto> PreviewCreateReleaseAsync(CreateReleaseCommand command, ReleaseDraftOptions options, CancellationToken cancellationToken = default);
     
     Task<ReleaseUpdatedEvent> UpdateReleaseAsync(UpdateReleaseCommand command, CancellationToken cancellationToken = default);
     
     Task DeleteReleaseAsync(DeleteReleaseCommand command, CancellationToken cancellationToken = default);
     
     Task<GetReleasesResponse> GetReleasesAsync(GetReleasesRequest request, CancellationToken cancellationToken = default);
+
+    Task<PagedResult<ReleaseListItemDto>> ListReleasesAsync(ListReleasesRequest request, CancellationToken cancellationToken = default);
     
     Task UpdateReleaseVariableAsync(UpdateReleaseVariableCommand command, CancellationToken cancellationToken = default);
 
@@ -42,8 +51,6 @@ public partial class ReleaseService : IReleaseService
     private readonly IReleaseSelectedPackageDataProvider _releaseSelectedPackageDataProvider;
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IDeploymentSnapshotService _deploymentSnapshotService;
-    private readonly IProjectDataProvider _projectDataProvider;
-    private readonly IChannelDataProvider _channelDataProvider;
     private readonly IChannelVersionRuleDataProvider _channelVersionRuleDataProvider;
     private readonly IChannelVersionRuleValidator _channelVersionRuleValidator;
     private readonly ILifecycleResolver _lifecycleResolver;
@@ -52,6 +59,9 @@ public partial class ReleaseService : IReleaseService
     private readonly IEnvironmentDataProvider _environmentDataProvider;
     private readonly IRepository _repository;
     private readonly IResourceScopeFilter _scopeFilter;
+    private readonly IReleaseDraftResolver _releaseDraftResolver;
+    private readonly ICallerOriginAccessor _origin;
+    private readonly IAgentCallContext _callContext;
 
     public ReleaseService(
         IMapper mapper,
@@ -59,8 +69,6 @@ public partial class ReleaseService : IReleaseService
         IReleaseSelectedPackageDataProvider releaseSelectedPackageDataProvider,
         IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
         IDeploymentSnapshotService deploymentSnapshotService,
-        IProjectDataProvider projectDataProvider,
-        IChannelDataProvider channelDataProvider,
         IChannelVersionRuleDataProvider channelVersionRuleDataProvider,
         IChannelVersionRuleValidator channelVersionRuleValidator,
         ILifecycleResolver lifecycleResolver,
@@ -68,16 +76,20 @@ public partial class ReleaseService : IReleaseService
         ILifeCycleDataProvider lifeCycleDataProvider,
         IEnvironmentDataProvider environmentDataProvider,
         IRepository repository,
-        IResourceScopeFilter scopeFilter)
+        IResourceScopeFilter scopeFilter,
+        IReleaseDraftResolver releaseDraftResolver,
+        ICallerOriginAccessor origin,
+        IAgentCallContext callContext)
     {
+        _origin = origin;
+        _callContext = callContext;
         _scopeFilter = scopeFilter;
+        _releaseDraftResolver = releaseDraftResolver;
         _mapper = mapper;
         _releaseDataProvider = releaseDataProvider;
         _releaseSelectedPackageDataProvider = releaseSelectedPackageDataProvider;
         _deploymentCompletionDataProvider = deploymentCompletionDataProvider;
         _deploymentSnapshotService = deploymentSnapshotService;
-        _projectDataProvider = projectDataProvider;
-        _channelDataProvider = channelDataProvider;
         _channelVersionRuleDataProvider = channelVersionRuleDataProvider;
         _channelVersionRuleValidator = channelVersionRuleValidator;
         _lifecycleResolver = lifecycleResolver;
@@ -87,37 +99,30 @@ public partial class ReleaseService : IReleaseService
         _repository = repository;
     }
 
-    public async Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, CancellationToken cancellationToken = default)
+    public Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, CancellationToken cancellationToken = default) => CreateReleaseAsync(command, ReleaseDraftOptions.Default, cancellationToken);
+
+    public async Task<ReleaseCreatedEvent> CreateReleaseAsync(CreateReleaseCommand command, ReleaseDraftOptions options, CancellationToken cancellationToken = default)
     {
+        var draft = await _releaseDraftResolver.ResolveAsync(command, options, cancellationToken).ConfigureAwait(false);
+
+        EnsureVersionWorkedOut(draft.Preview);
+        EnsurePackagesWorkedOutForAgent(draft.Preview, IsAgentCall(command));
+
+        var warnings = WarnUnresolvedPackages(draft.Preview);
+
+        command = ReleaseDraftResolver.Complete(command, draft.Preview);
+
         var release = _mapper.Map<Persistence.Entities.Deployments.Release>(command);
-
-        var project = await _projectDataProvider.GetProjectByIdAsync(command.ProjectId, cancellationToken).ConfigureAwait(false);
-        if (project == null)
-            throw new ReleaseProjectNotFoundException(command.ProjectId);
-
-        var channel = await _channelDataProvider.GetChannelByIdAsync(command.ChannelId, cancellationToken).ConfigureAwait(false);
-        if (channel == null)
-            throw new ReleaseChannelNotFoundException(command.ChannelId);
-
-        if (channel.ProjectId != project.Id)
-            throw new ReleaseChannelProjectMismatchException(command.ChannelId, project.Id, channel.ProjectId);
-
-        if (channel.SpaceId != project.SpaceId)
-            throw new ReleaseSpaceMismatchException(project.Id, channel.Id, project.SpaceId, channel.SpaceId);
+        var project = draft.Project;
 
         await EnsureChannelRulesAsync(command, project, cancellationToken).ConfigureAwait(false);
-
-        var existingRelease = await _releaseDataProvider
-            .GetReleaseByVersionAsync(command.ProjectId, command.ChannelId, command.Version, cancellationToken).ConfigureAwait(false);
-
-        if (existingRelease != null)
-            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version);
+        await EnsureVersionIsNewAsync(command, cancellationToken).ConfigureAwait(false);
 
         release.SpaceId = project.SpaceId;
         
         var deploymentProcessSnapshot = await AttachSnapshotsAsync(release, command, cancellationToken).ConfigureAwait(false);
 
-        await _releaseDataProvider.CreateReleaseAsync(release, forceSave: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await InsertReleaseAsync(release, command, cancellationToken).ConfigureAwait(false);
 
         if (command.HistoricalCreatedDate is { } historicalCreatedDate)
         {
@@ -136,8 +141,33 @@ public partial class ReleaseService : IReleaseService
 
         return new ReleaseCreatedEvent
         {
-            Release = _mapper.Map<ReleaseDto>(release)
+            Release = _mapper.Map<ReleaseDto>(release),
+            Warnings = warnings
         };
+    }
+
+    // Two requests racing for one version both pass the check before the insert; the unique index refuses the second, as the check would have.
+    private async Task InsertReleaseAsync(ReleaseEntity release, CreateReleaseCommand command, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _releaseDataProvider.CreateReleaseAsync(release, forceSave: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505", ConstraintName: ReleaseVersionUniqueIndex })
+        {
+            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version);
+        }
+    }
+
+    /// <summary>The unique index over a release's project, channel and version (001_initial_schema.sql).</summary>
+    public const string ReleaseVersionUniqueIndex = "ix_release_project_channel_version";
+
+    private async Task EnsureVersionIsNewAsync(CreateReleaseCommand command, CancellationToken cancellationToken)
+    {
+        var existingRelease = await _releaseDataProvider.GetReleaseByVersionAsync(command.ProjectId, command.ChannelId, command.Version, cancellationToken).ConfigureAwait(false);
+
+        if (existingRelease != null)
+            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version);
     }
 
     // Returns the process snapshot it took, or null when a historical import reused the snapshots of its earlier release.
@@ -182,7 +212,7 @@ public partial class ReleaseService : IReleaseService
         var release = await _releaseDataProvider.GetReleaseByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
 
         if (release == null)
-            throw new Exception($"Release {command.Id} not found");
+            throw new ReleaseNotFoundException(command.Id);
 
         _mapper.Map(command.Release, release);
 
@@ -199,7 +229,7 @@ public partial class ReleaseService : IReleaseService
         var release = await _releaseDataProvider.GetReleaseByIdAsync(command.ReleaseId, cancellationToken).ConfigureAwait(false);
 
         if (release == null)
-            throw new Exception($"Release {command.ReleaseId} not found");
+            throw new ReleaseNotFoundException(command.ReleaseId);
         
         await _releaseDataProvider.DeleteReleaseAsync(release, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
@@ -223,6 +253,25 @@ public partial class ReleaseService : IReleaseService
                 CurrentDeployedReleaseIds = currentDeployedReleaseIds
             }
         };
+    }
+
+    public async Task<PagedResult<ReleaseListItemDto>> ListReleasesAsync(ListReleasesRequest request, CancellationToken cancellationToken = default)
+    {
+        var page = await _releaseDataProvider.GetReleasePageAsync(request, cancellationToken).ConfigureAwait(false);
+        var currentDeployedReleaseIds = await GetCurrentDeployedReleaseIdsAsync(request.ProjectId, cancellationToken).ConfigureAwait(false);
+
+        var items = _mapper.Map<List<ReleaseListItemDto>>(page.Items);
+
+        await EnrichSelectedPackagesAsync(items.Cast<ReleaseDto>().ToList(), page.Items, cancellationToken).ConfigureAwait(false);
+
+        MarkCurrentlyDeployed(items, currentDeployedReleaseIds);
+
+        return new PagedResult<ReleaseListItemDto> { Items = items, TotalCount = page.TotalCount };
+    }
+
+    private static void MarkCurrentlyDeployed(List<ReleaseListItemDto> items, List<int> currentDeployedReleaseIds)
+    {
+        foreach (var item in items) item.IsCurrentlyDeployed = currentDeployedReleaseIds.Contains(item.Id);
     }
 
     private async Task EnrichSelectedPackagesAsync(List<ReleaseDto> dtos, List<Persistence.Entities.Deployments.Release> releases, CancellationToken ct)
@@ -253,7 +302,7 @@ public partial class ReleaseService : IReleaseService
         var release = await _releaseDataProvider.GetReleaseByIdAsync(command.ReleaseId, cancellationToken).ConfigureAwait(false);
 
         if (release == null)
-            throw new Exception($"Release {command.ReleaseId} not found");
+            throw new ReleaseNotFoundException(command.ReleaseId);
         
         var variableSetSnapshot = await _deploymentSnapshotService
             .SnapshotVariableSetFromReleaseAsync(release, cancellationToken).ConfigureAwait(false);
@@ -268,7 +317,7 @@ public partial class ReleaseService : IReleaseService
         var release = await _releaseDataProvider.GetReleaseByIdAsync(request.ReleaseId, cancellationToken).ConfigureAwait(false);
 
         if (release == null)
-            throw new Exception($"Release {request.ReleaseId} not found");
+            throw new ReleaseNotFoundException(request.ReleaseId);
 
         var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, cancellationToken).ConfigureAwait(false);
 

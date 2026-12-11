@@ -24,7 +24,8 @@ namespace Squid.E2ETests.Deployments.Ssh;
 /// Soft-skips when Docker is unavailable.
 /// </summary>
 [Trait("Category", "E2E")]
-public class SshDeployPackageE2ETests : IClassFixture<SshDeployPackageE2EFixture>
+[Collection(SshDeployPackageE2ECollection.Name)]
+public class SshDeployPackageE2ETests
 {
     private const string ActionName = "Deploy a Package";
     private const string PackageId = "Acme.SshWeb";

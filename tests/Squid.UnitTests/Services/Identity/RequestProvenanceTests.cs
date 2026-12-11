@@ -2,6 +2,8 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Squid.Core.Services.Identity;
 using Squid.Message.Constants;
+using Squid.Message.Enums.Account;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Events;
 
@@ -45,6 +47,25 @@ public sealed class RequestProvenanceTests
         provenance.ShouldBe(new RequestProvenance(establishedWith, apiKeyId, userAgent));
 
         if (accessor != null) new ApiUser(accessor).Id.ShouldBe(actorId, customMessage: "provenance must describe the same identity ICurrentUser takes the actor from");
+    }
+
+    [Theory]
+    [InlineData(null, CallerOrigin.None)]
+    [InlineData(nameof(ApiKeyKind.User), CallerOrigin.None)]
+    [InlineData(nameof(ApiKeyKind.AiAgent), CallerOrigin.AiAgentKey)]
+    public void Current_RecordsTheCallerOrigin(string keyKind, CallerOrigin expected)
+    {
+        var identity = ApiKeyIdentity(withKeyId: true);
+
+        if (keyKind != null) identity.AddClaim(new Claim(SquidClaimTypes.ApiKeyKind, keyKind));
+
+        new HttpRequestProvenanceAccessor(Accessor(Request(new ClaimsPrincipal(identity)))).Current.Origin.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void Server_HasNoCallerOrigin()
+    {
+        RequestProvenance.Server.Origin.ShouldBe(CallerOrigin.None);
     }
 
     [Fact]

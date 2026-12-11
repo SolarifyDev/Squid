@@ -3,11 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Authorization;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
+using Squid.Message.Requests.Authorization;
 
 namespace Squid.UnitTests.Services.Authorization;
 
@@ -16,6 +19,8 @@ public class UserRoleServiceTests
     private readonly Mock<IUserRoleDataProvider> _userRoleDataProvider = new();
     private readonly Mock<IScopedUserRoleDataProvider> _scopedUserRoleDataProvider = new();
     private readonly Mock<ITeamDataProvider> _teamDataProvider = new();
+    private readonly Mock<IResourceScopeResolverRegistry> _resourceScopeResolvers = new();
+    private readonly Dictionary<(ResourceKind Kind, int Id), int?> _resourceSpaces = new();
     private readonly Mock<IAuthorizationService> _authorizationService = new();
     private readonly Mock<ICurrentUser> _currentUser = new();
     private readonly UserRoleService _sut;
@@ -29,11 +34,13 @@ public class UserRoleServiceTests
         _authorizationService
             .Setup(a => a.CheckPermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(PermissionCheckResult.Denied("default deny in unit test"));
+        _resourceScopeResolvers.Setup(r => r.Get(It.IsAny<ResourceKind>())).Returns<ResourceKind>(LocatingResolver);
 
         _sut = new UserRoleService(
             _userRoleDataProvider.Object,
             _scopedUserRoleDataProvider.Object,
             _teamDataProvider.Object,
+            _resourceScopeResolvers.Object,
             _authorizationService.Object,
             _currentUser.Object);
     }
@@ -599,6 +606,31 @@ public class UserRoleServiceTests
         result.All(p => !string.IsNullOrEmpty(p.Scope)).ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(5, 4)]
+    [InlineData(0, 500)]
+    public async Task ListPermissions_PagesTheCatalog_InCatalogOrder(int skip, int take)
+    {
+        var catalog = await _sut.GetAllPermissionsAsync();
+
+        var page = _sut.ListPermissions(new ListPermissionsRequest { Skip = skip, Take = take });
+
+        page.TotalCount.ShouldBe(catalog.Count);
+        page.Items.Select(p => (p.Name, p.Scope)).ShouldBe(catalog.Skip(skip).Take(take).Select(p => (p.Name, p.Scope)));
+    }
+
+    [Fact]
+    public async Task ListPermissions_PastTheEnd_IsAnEmptyPageWithTheFullCount()
+    {
+        var catalog = await _sut.GetAllPermissionsAsync();
+
+        var page = _sut.ListPermissions(new ListPermissionsRequest { Skip = catalog.Count, Take = 10 });
+
+        page.Items.ShouldBeEmpty();
+        page.TotalCount.ShouldBe(catalog.Count);
+    }
+
     [Fact]
     public async Task GetUserPermissions_AggregatesFromAllTeamRoles()
     {
@@ -666,4 +698,170 @@ public class UserRoleServiceTests
 
         ex.Message.ShouldContain("999");
     }
+
+    [Fact]
+    public async Task UpdateRoleScope_OfAnotherTeamsAssignment_Throws_BeforeWritingAnyScope()
+    {
+        var command = new UpdateRoleScopeCommand { TeamId = 10, ScopedUserRoleId = 200, ProjectIds = new List<int> { 1 }, EnvironmentIds = new List<int>(), ProjectGroupIds = new List<int>() };
+
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole> { new() { Id = 100, TeamId = 10, UserRoleId = 50 } });
+
+        (await Should.ThrowAsync<ScopedUserRoleNotFoundException>(() => _sut.UpdateRoleScopeAsync(command))).Message.ShouldBe("Scoped user role 200 not found");
+
+        _scopedUserRoleDataProvider.Verify(x => x.SetProjectScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _scopedUserRoleDataProvider.Verify(x => x.SetEnvironmentScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _scopedUserRoleDataProvider.Verify(x => x.SetProjectGroupScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(100, true)]
+    [InlineData(200, false)]
+    public async Task RemoveTeamRoleAssignment_RemovesOnlyAnAssignmentOfTheNamedTeam(int scopedUserRoleId, bool ownedByTeam)
+    {
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole> { new() { Id = 100, TeamId = 10, UserRoleId = 50 } });
+
+        var remove = () => _sut.RemoveTeamRoleAssignmentAsync(10, scopedUserRoleId);
+
+        if (ownedByTeam) await remove();
+        else (await Should.ThrowAsync<ScopedUserRoleNotFoundException>(remove)).ScopedUserRoleId.ShouldBe(scopedUserRoleId);
+
+        _scopedUserRoleDataProvider.Verify(x => x.DeleteAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), ownedByTeam ? Times.Once() : Times.Never());
+    }
+
+    [Theory]
+    [InlineData(1, 1, false, null)]                                                  // space team, own space
+    [InlineData(1, 2, false, typeof(RoleAssignmentInAnotherSpaceException))]       // space team, another space
+    [InlineData(1, null, false, typeof(SystemRoleAssignmentToSpaceTeamException))] // space team, system level
+    [InlineData(0, 2, false, null)]                                                  // system team, any space
+    [InlineData(0, null, false, null)]                                               // system team, system level
+    [InlineData(1, 2, true, null)]                                                   // system administrator, another space
+    [InlineData(1, null, true, null)]                                                // system administrator, system level
+    [InlineData(-1, 2, false, null)]                                                 // missing team: answered as before, by the write
+    public async Task AssignRoleToTeam_TeamSpaceRule(int teamSpaceId, int? spaceId, bool callerIsAdministrator, Type refusal)
+    {
+        var command = new AssignRoleToTeamCommand { TeamId = 10, UserRoleId = 50, SpaceId = spaceId };
+
+        SetUpTeamAndRole(teamSpaceId, callerIsAdministrator, "TeamView", "TeamEdit");
+
+        if (refusal == null)
+        {
+            (await _sut.AssignRoleToTeamAsync(command)).SpaceId.ShouldBe(spaceId);
+            _scopedUserRoleDataProvider.Verify(x => x.AddAsync(It.Is<ScopedUserRole>(r => r.SpaceId == spaceId), true, It.IsAny<CancellationToken>()), Times.Once);
+            return;
+        }
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => _sut.AssignRoleToTeamAsync(command))).GetType().ShouldBe(refusal);
+        _scopedUserRoleDataProvider.Verify(x => x.AddAsync(It.IsAny<ScopedUserRole>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // A space's owners team is stored without a space but placed by the team resolver in the space it owns (1), so it is held to that space.
+    [Theory]
+    [InlineData(1, false, null)]
+    [InlineData(2, false, typeof(RoleAssignmentInAnotherSpaceException))]
+    [InlineData(null, false, typeof(SystemRoleAssignmentToSpaceTeamException))]
+    [InlineData(null, true, null)]
+    public async Task AssignRoleToTeam_OwnersTeam_IsHeldToTheSpaceItOwns(int? spaceId, bool callerIsAdministrator, Type refusal)
+    {
+        var command = new AssignRoleToTeamCommand { TeamId = 10, UserRoleId = 50, SpaceId = spaceId };
+
+        SetUpTeamAndRole(0, callerIsAdministrator, "TeamView", "TeamEdit");
+        _resourceSpaces[(ResourceKind.Team, 10)] = 1;
+
+        if (refusal == null)
+        {
+            (await _sut.AssignRoleToTeamAsync(command)).SpaceId.ShouldBe(spaceId);
+            return;
+        }
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => _sut.AssignRoleToTeamAsync(command))).GetType().ShouldBe(refusal);
+        _scopedUserRoleDataProvider.Verify(x => x.AddAsync(It.IsAny<ScopedUserRole>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AssignRoleToTeam_SystemOnlyRole_CallerNotAdmin_KeepsThePrivescRefusal_BeforeTheTeamSpaceRule()
+    {
+        SetUpTeamAndRole(1, false, "AdministerSystem");
+
+        var thrown = await Should.ThrowAsync<InvalidOperationException>(() => _sut.AssignRoleToTeamAsync(new AssignRoleToTeamCommand { TeamId = 10, UserRoleId = 50, SpaceId = null }));
+
+        thrown.ShouldNotBeOfType<SystemRoleAssignmentToSpaceTeamException>();
+        thrown.Message.ShouldContain("requires the caller to hold AdministerSystem");
+    }
+
+    [Theory]
+    [InlineData(ResourceKind.Project, 1, 1, false, false)]       // own space
+    [InlineData(ResourceKind.Project, 1, 2, false, true)]        // another space
+    [InlineData(ResourceKind.Environment, 1, 2, false, true)]
+    [InlineData(ResourceKind.ProjectGroup, 1, 2, false, true)]
+    [InlineData(ResourceKind.Project, 1, 0, false, false)]       // a resource of no space
+    [InlineData(ResourceKind.Project, 1, null, false, false)]    // an id that matches nothing
+    [InlineData(ResourceKind.Project, null, 2, false, false)]    // an assignment at system level
+    [InlineData(ResourceKind.Project, 1, 2, true, false)]        // system administrator
+    public async Task UpdateRoleScope_ScopeSpaceRule(ResourceKind kind, int? assignmentSpaceId, int? resourceSpaceId, bool callerIsAdministrator, bool refused)
+    {
+        const int resourceId = 7;
+
+        if (resourceSpaceId != null) _resourceSpaces[(kind, resourceId)] = resourceSpaceId == 0 ? null : resourceSpaceId;
+
+        SetUpAssignment(assignmentSpaceId, callerIsAdministrator);
+
+        var command = new UpdateRoleScopeCommand { TeamId = 10, ScopedUserRoleId = 100, ProjectIds = IdsOf(kind, ResourceKind.Project, resourceId), EnvironmentIds = IdsOf(kind, ResourceKind.Environment, resourceId), ProjectGroupIds = IdsOf(kind, ResourceKind.ProjectGroup, resourceId) };
+
+        if (!refused)
+        {
+            await _sut.UpdateRoleScopeAsync(command);
+            _scopedUserRoleDataProvider.Verify(x => x.SetProjectScopeAsync(100, It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Once);
+            return;
+        }
+
+        var thrown = await Should.ThrowAsync<RoleScopeInAnotherSpaceException>(() => _sut.UpdateRoleScopeAsync(command));
+
+        thrown.Message.ShouldBe($"{kind} ids {resourceId} are not in space {assignmentSpaceId}, the space of the role assignment");
+        _scopedUserRoleDataProvider.Verify(x => x.SetProjectScopeAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private static List<int> IdsOf(ResourceKind kind, ResourceKind listKind, int id) => kind == listKind ? [id] : [];
+
+    private void SetUpTeamAndRole(int teamSpaceId, bool callerIsAdministrator, params string[] permissions)
+    {
+        _teamDataProvider.Setup(x => x.GetByIdAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(teamSpaceId < 0 ? null : new Team { Id = 10, SpaceId = teamSpaceId });
+        if (teamSpaceId >= 0) _resourceSpaces[(ResourceKind.Team, 10)] = teamSpaceId > 0 ? teamSpaceId : null;
+        _userRoleDataProvider.Setup(x => x.GetPermissionsAsync(50, It.IsAny<CancellationToken>())).ReturnsAsync(permissions.ToList());
+        _userRoleDataProvider.Setup(x => x.GetByIdAsync(50, It.IsAny<CancellationToken>())).ReturnsAsync(new UserRole { Id = 50, Name = "Role" });
+        SetUpEmptyScopes();
+        SetUpCallerIsAdministrator(callerIsAdministrator);
+    }
+
+    private void SetUpAssignment(int? spaceId, bool callerIsAdministrator)
+    {
+        _scopedUserRoleDataProvider.Setup(x => x.GetByTeamIdsAsync(It.Is<List<int>>(l => l.Contains(10)), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ScopedUserRole> { new() { Id = 100, TeamId = 10, UserRoleId = 50, SpaceId = spaceId } });
+        _userRoleDataProvider.Setup(x => x.GetByIdAsync(50, It.IsAny<CancellationToken>())).ReturnsAsync(new UserRole { Id = 50, Name = "Role" });
+        SetUpEmptyScopes();
+        SetUpCallerIsAdministrator(callerIsAdministrator);
+    }
+
+    private void SetUpEmptyScopes()
+    {
+        _scopedUserRoleDataProvider.Setup(x => x.GetProjectScopeAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
+        _scopedUserRoleDataProvider.Setup(x => x.GetEnvironmentScopeAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
+        _scopedUserRoleDataProvider.Setup(x => x.GetProjectGroupScopeAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<int>());
+    }
+
+    private void SetUpCallerIsAdministrator(bool callerIsAdministrator)
+    {
+        if (!callerIsAdministrator) return;
+
+        _authorizationService.Setup(a => a.CheckPermissionAsync(It.Is<PermissionCheckRequest>(r => r.Permission == Permission.AdministerSystem && r.SpaceId == null), It.IsAny<CancellationToken>())).ReturnsAsync(PermissionCheckResult.Authorized());
+    }
+
+    // Locates each requested id the dictionary knows, in the space it names; ids it does not know match nothing.
+    private IResourceScopeResolver LocatingResolver(ResourceKind kind)
+    {
+        var resolver = new Mock<IResourceScopeResolver>();
+
+        resolver.Setup(r => r.LocateAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync((IReadOnlyCollection<int> ids, CancellationToken _) => ids.Where(id => _resourceSpaces.ContainsKey((kind, id))).Select(id => new LocatedResource(kind, id, _resourceSpaces[(kind, id)], [])).ToList());
+
+        return resolver.Object;
+    }
 }
+

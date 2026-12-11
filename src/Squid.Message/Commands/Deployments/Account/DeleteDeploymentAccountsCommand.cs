@@ -5,10 +5,13 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Account;
 
 [RequiresPermission(Permission.AccountDelete)]
-[SpaceLevelResource("accounts and certificates are space-level infrastructure")]
+[MessageSummary("Delete deployment accounts from the current space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteDeploymentAccountsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
+    [FromRouteValue("id")]
+    [ResourceScope(ResourceKind.DeploymentAccount)]
     public List<int> Ids { get; set; }
 }
 
@@ -16,7 +19,7 @@ public class DeleteDeploymentAccountsResponse : SquidResponse<DeleteDeploymentAc
 {
 }
 
-public class DeleteDeploymentAccountsResponseData
+public class DeleteDeploymentAccountsResponseData : IReportsFailedIds
 {
     public List<int> FailIds { get; set; }
 }

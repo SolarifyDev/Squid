@@ -6,6 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.ServerTask;
 
 [RequiresPermission(Permission.TaskView)]
+[MessageSummary("List the tasks of a project.")]
 public class GetServerTaskListRequest : IPaginatedRequest
 {
     [ResourceScope(ResourceKind.Project)]

@@ -10,9 +10,11 @@ public partial class MachineRegistrationService
 {
     public async Task<RegisterMachineResponseData> RegisterTentacleListeningAsync(RegisterTentacleListeningCommand command, CancellationToken cancellationToken = default)
     {
-        var resolvedEnvironmentIds = await ResolveEnvironmentIdsAsync(command.Environments, cancellationToken).ConfigureAwait(false);
+        var resolvedEnvironmentIds = await ResolveEnvironmentIdsAsync(command.Environments, command.SpaceId, cancellationToken).ConfigureAwait(false);
 
         var existing = await _dataProvider.GetMachineByEndpointUriAsync(command.Uri, cancellationToken).ConfigureAwait(false);
+
+        EnsureExistingMachineInCallersSpace(existing);
 
         Machine machine;
 
@@ -22,8 +24,7 @@ public partial class MachineRegistrationService
         {
             existing.Endpoint = BuildTentacleListeningEndpointJson(command);
 
-            if (serializedRoles != null) existing.Roles = serializedRoles;
-            if (resolvedEnvironmentIds != null) existing.EnvironmentIds = resolvedEnvironmentIds;
+            ReRegisterPlacement(existing, serializedRoles, command.Environments, resolvedEnvironmentIds);
 
             await _dataProvider.UpdateMachineAsync(existing, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -36,6 +37,7 @@ public partial class MachineRegistrationService
             machine = BuildTentacleListeningMachine(command, BuildTentacleListeningEndpointJson(command), serializedRoles, resolvedEnvironmentIds);
 
             await EnsureUniqueNameAsync(machine.Name, command.SpaceId, cancellationToken).ConfigureAwait(false);
+            await EnsureReferencesNotInOtherSpaceAsync(machine, cancellationToken).ConfigureAwait(false);
             await AssignDefaultPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
             await _dataProvider.AddMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
 

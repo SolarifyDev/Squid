@@ -7,6 +7,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Variable;
 
 [RequiresPermission(Permission.VariableEdit)]
+[MessageSummary("Update a variable set and its variables.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class UpdateVariableSetCommand : ICommand, ISpaceScoped
 {
     [ResourceScope(ResourceKind.VariableSet)]
@@ -24,6 +26,11 @@ public class UpdateVariableSetCommand : ICommand, ISpaceScoped
     [JsonIgnore]
     [ResourceScope(ResourceKind.Project)]
     public int? OwnerProjectId => OwnerType == VariableSetOwnerType.Project ? OwnerId : null;
+
+    /// <summary>The library variable set the set belongs to when it is a library set; it must be in the same space.</summary>
+    [JsonIgnore]
+    [ResourceScope(ResourceKind.LibraryVariableSet)]
+    public int? OwnerLibraryVariableSetId => OwnerType == VariableSetOwnerType.LibraryVariableSet ? OwnerId : null;
 
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;

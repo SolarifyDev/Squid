@@ -15,4 +15,5 @@ public record SshConnectionInfo(
     string ProxyHost = null,
     int ProxyPort = 0,
     string ProxyUsername = null,
-    string ProxyPassword = null);
+    string ProxyPassword = null,
+    int MachineId = 0);

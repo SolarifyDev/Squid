@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Project;
 
 [RequiresPermission(Permission.ProjectEdit)]
+[MessageSummary("Save the deployment settings of a project.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class SaveDeploymentSettingsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

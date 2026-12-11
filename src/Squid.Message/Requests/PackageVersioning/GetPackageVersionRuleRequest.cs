@@ -6,11 +6,12 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.PackageVersioning;
 
 [RequiresPermission(Permission.FeedView)]
-[SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("Get the version rule of a package in a feed.")]
 public class GetPackageVersionRuleRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
 
+    [ResourceScope(ResourceKind.ExternalFeed)]
     public int FeedId { get; set; }
 
     public string PackageId { get; set; }

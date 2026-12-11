@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Teams;
 
@@ -8,6 +9,7 @@ public interface ITeamDataProvider : IScopedDependency
     Task<Team> GetByIdAsync(int id, CancellationToken ct = default);
     Task<List<Team>> GetByIdsAsync(List<int> ids, CancellationToken ct = default);
     Task<List<Team>> GetAllBySpaceAsync(int spaceId, CancellationToken ct = default);
+    Task<PagedResult<Team>> GetPageBySpaceAsync(int spaceId, int skip, int take, CancellationToken ct = default);
     Task AddAsync(Team team, bool forceSave = true, CancellationToken ct = default);
     Task UpdateAsync(Team team, bool forceSave = true, CancellationToken ct = default);
     Task DeleteAsync(Team team, bool forceSave = true, CancellationToken ct = default);
@@ -33,8 +35,21 @@ public class TeamDataProvider(IUnitOfWork unitOfWork, IRepository repository) : 
 
     public async Task<List<Team>> GetAllBySpaceAsync(int spaceId, CancellationToken ct = default)
     {
-        return await repository.Query<Team>(x => x.SpaceId == spaceId || x.SpaceId == 0).ToListAsync(ct).ConfigureAwait(false);
+        return await TeamsVisibleIn(spaceId).ToListAsync(ct).ConfigureAwait(false);
     }
+
+    public async Task<PagedResult<Team>> GetPageBySpaceAsync(int spaceId, int skip, int take, CancellationToken ct = default)
+    {
+        var query = TeamsVisibleIn(spaceId);
+
+        var totalCount = await query.CountAsync(ct).ConfigureAwait(false);
+        var items = await query.OrderBy(t => t.Id).Skip(skip).Take(take).ToListAsync(ct).ConfigureAwait(false);
+
+        return new PagedResult<Team> { Items = items, TotalCount = totalCount };
+    }
+
+    // The teams every team list of a space shows: the space's own and the system teams (space 0) every space shares.
+    private IQueryable<Team> TeamsVisibleIn(int spaceId) => repository.Query<Team>(x => x.SpaceId == spaceId || x.SpaceId == 0);
 
     public async Task AddAsync(Team team, bool forceSave = true, CancellationToken ct = default)
     {

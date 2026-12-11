@@ -6,8 +6,10 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 using Squid.Core.Services.Deployments.Project;
+using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
+using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Project;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 
@@ -145,5 +147,27 @@ public class PrepareDeploymentPhaseTransientTargetTests
 
         Should.Throw<DeploymentTargetException>(() => PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, ["web"]))
             .Message.ShouldContain("web-down");
+    }
+
+    [Fact]
+    public void PackageStep_UnavailableTargetOfAnUnusedRole_DoesNotFailTheDeployment()
+    {
+        // Phase 4 injects the synthetic Acquire Packages step before it collects the step roles. The roles must still be the ones the
+        // real steps target, or an unavailable machine no step uses (here win-real) fails a deployment its preview said was ready.
+        var deploy = new DeploymentStepDto
+        {
+            Name = "Deploy package",
+            Properties = [new DeploymentStepPropertyDto { PropertyName = SpecialVariables.Step.TargetRoles, PropertyValue = "web" }],
+            Actions = [new DeploymentActionDto { Name = "Deploy package", ActionType = SpecialVariables.ActionTypes.TentaclePackage, Properties = [] }]
+        };
+        var steps = PackageAcquisitionInjector.InjectAcquisitionSteps([deploy], [new ReleaseSelectedPackage { ActionName = "Deploy package" }]);
+
+        var web = new Machine { Name = "web-1", HealthStatus = MachineHealthStatus.Healthy, Roles = "[\"web\"]" };
+        var windows = new Machine { Name = "real windows", HealthStatus = MachineHealthStatus.Unavailable, Roles = "[\"win-real\"]" };
+        var ctx = Context(null, web, windows);
+
+        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, DeploymentTargetFinder.CollectAllTargetRoles(steps));
+
+        ctx.AllTargets.ShouldBe([web]);
     }
 }

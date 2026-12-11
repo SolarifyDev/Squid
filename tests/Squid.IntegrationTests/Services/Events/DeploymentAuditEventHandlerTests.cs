@@ -17,7 +17,7 @@ namespace Squid.IntegrationTests.Services.Events;
 /// pre-deployment-data event is skipped rather than persisted as an orphan.
 /// </summary>
 [Collection("EventsAudit")]
-public class DeploymentAuditEventHandlerTests : TestBase
+public class DeploymentAuditEventHandlerTests : IntegrationTestBase<DeploymentAuditEventHandlerTests>
 {
     public DeploymentAuditEventHandlerTests()
         : base("Events", "squid_it_audit_handler")

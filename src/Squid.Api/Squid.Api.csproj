@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <PackageReference Include="Correlate.AspNetCore" Version="4.0.0" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
     <PackageReference Include="Hangfire.Correlate" Version="2.0.0" />
     <PackageReference Include="Serilog.AspNetCore" Version="8.0.3" />
     <PackageReference Include="Serilog.Enrichers.CorrelationId" Version="3.0.1" />

@@ -1,3 +1,4 @@
+using Squid.Core.Settings.PublishedSecrets;
 using Squid.Core.Settings.SelfCert;
 
 namespace Squid.Core.Setup.Secrets;
@@ -10,19 +11,18 @@ namespace Squid.Core.Setup.Secrets;
 /// </summary>
 public static class InstallSecrets
 {
-    public const string JwtKeyPath = "Authentication:Jwt:SymmetricKey";
+    public const string JwtKeyPath = KnownPublishedSecrets.JwtSymmetricKeyPath;
     public const string MasterKeyPath = "Security:VariableEncryption:MasterKey";
     public const string SelfCertBase64Path = "SelfCert:Base64";
     public const string SelfCertPasswordPath = "SelfCert:Password";
 
-    private const int JwtKeyBytes = 64;
     private const int MasterKeyBytes = 32;
 
     public static IReadOnlyDictionary<string, string> GenerateMissing(IConfiguration configuration)
     {
         var missing = new Dictionary<string, string>();
 
-        AddIfMissing(configuration, missing, JwtKeyPath, () => RandomSecret.Base64(JwtKeyBytes));
+        AddIfMissing(configuration, missing, JwtKeyPath, KnownPublishedSecrets.Jwt.Generate);
         AddIfMissing(configuration, missing, MasterKeyPath, () => RandomSecret.Base64(MasterKeyBytes));
         AddServerCertificateIfMissing(configuration, missing);
 

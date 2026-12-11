@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.Deployments.Environment;
 
 [RequiresPermission(Permission.EnvironmentView)]
 [SpaceLevelResource("list; results are narrowed to the caller's scope by the list query")]
+[MessageSummary("List the environments of the current space.")]
 public class GetEnvironmentsRequest : IPaginatedRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

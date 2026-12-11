@@ -1,3 +1,4 @@
+using Squid.Message.Attributes;
 using Squid.Message.Enums;
 
 namespace Squid.Message.Models.Deployments.Machine;
@@ -76,6 +77,7 @@ public class MachineUpdatePolicyDto
 
     public AgentUpdateBehavior KubernetesAgentUpdateBehavior { get; set; }
 
+    [ResourceScope(ResourceKind.DeploymentAccount)]
     public int? TentacleUpdateAccountId { get; set; }
 }
 

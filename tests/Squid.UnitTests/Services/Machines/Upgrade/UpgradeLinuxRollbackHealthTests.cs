@@ -123,8 +123,8 @@ public sealed class UpgradeLinuxRollbackHealthTests
     {
         CountOccurrences(RenderedScript, "rollback_start_unit start 30").ShouldBe(2, "versioned + tarball");
         CountOccurrences(RenderedScript, "rollback_start_unit restart \"$RESTART_TIMEOUT_SECS\"").ShouldBe(2, "apt + yum");
-        Regex.Matches(RenderedScript, @"timeout 30 sudo systemctl start").Count.ShouldBe(0, "no rollback path may start the unit without reset-failed");
-        Regex.Matches(RenderedScript, @"^\s+timeout ""\$RESTART_TIMEOUT_SECS"" sudo systemctl restart", RegexOptions.Multiline).Count.ShouldBe(0);
+        Regex.Matches(RenderedScript, @"timeout 30 \S*SVCCTL\S* start").Count.ShouldBe(0, "no rollback path may start the unit without reset-failed");
+        Regex.Matches(RenderedScript, @"^\s+timeout ""\$RESTART_TIMEOUT_SECS"" ""\$\{SVCCTL\[@\]\}"" restart", RegexOptions.Multiline).Count.ShouldBe(0);
     }
 
     [Theory]
@@ -276,6 +276,7 @@ public sealed class UpgradeLinuxRollbackHealthTests
               eval "echo \${$idx}"
             }
             sudo() { "$@"; }
+            SVCCTL=(sudo systemctl)
             sleep() { echo "$1" >> "$STUB_DIR/sleeps"; }
             systemctl() {
               case "$1" in
@@ -365,6 +366,7 @@ public sealed class UpgradeLinuxRollbackHealthTests
             HEALTHCHECK_URL=http://127.0.0.1:8080/healthz
             BASELINE_HEALTHZ_PRE=FAIL
             sudo() { "$@"; }
+            SVCCTL=(sudo systemctl)
             timeout() { shift; "$@"; }
             sleep() { :; }
             # Stub of a unit that is in start-limit-hit: start/restart are refused until reset-failed.

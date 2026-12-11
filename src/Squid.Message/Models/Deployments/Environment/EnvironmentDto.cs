@@ -18,6 +18,9 @@ public class EnvironmentDto : IBaseModel
 
     public bool AllowDynamicInfrastructure { get; set; }
 
+    /// <summary>Whether an AI agent's change to this environment needs a person's approval. Read-only here: only <c>UpdateEnvironmentProtectionCommand</c> changes it.</summary>
+    public bool IsProtected { get; set; }
+
     public DateTimeOffset LastModifiedDate { get; set; }
 
     public int LastModifiedBy { get; set; }

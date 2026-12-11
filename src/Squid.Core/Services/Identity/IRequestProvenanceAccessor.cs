@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Squid.Core.Services.AiAgents;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Events;
@@ -38,7 +39,7 @@ public sealed class HttpRequestProvenanceAccessor : IRequestProvenanceAccessor
 
         var identity = ActorIdentity(context.User);
 
-        return new RequestProvenance(EstablishedWith(identity), ApiKeyId(identity), UserAgentSanitizer.Sanitize(context.Request.Headers.UserAgent));
+        return new RequestProvenance(EstablishedWith(identity), ApiKeyId(identity), UserAgentSanitizer.Sanitize(context.Request.Headers.UserAgent)) { Origin = HttpCallerOriginAccessor.Resolve(context) };
     }
 
     /// <summary>

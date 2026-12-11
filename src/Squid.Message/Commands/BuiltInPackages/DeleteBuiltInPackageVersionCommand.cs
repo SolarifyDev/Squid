@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.BuiltInPackages;
 /// <summary>Deletes one stored version of a built-in feed package. Refused (409) while a release selects the version.</summary>
 [RequiresPermission(Permission.FeedEdit)]
 [SpaceLevelResource("feeds and packages are space-level infrastructure")]
+[MessageSummary("Delete a stored version of a built-in feed package.")]
+[ChangeRisk(ChangeRisk.High)]
 public class DeleteBuiltInPackageVersionCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }

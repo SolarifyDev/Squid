@@ -33,5 +33,8 @@ public class ProjectDto
     public DateTimeOffset LastModifiedDate { get; set; }
 
     public bool AllowIgnoreChannelRules { get; set; }
+
+    /// <summary>The channel a release goes to when none is named; null when the project has none.</summary>
+    public int? DefaultChannelId { get; set; }
 }
 

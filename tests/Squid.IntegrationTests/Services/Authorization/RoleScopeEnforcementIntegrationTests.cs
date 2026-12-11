@@ -14,6 +14,7 @@ using Squid.Message.Commands.Deployments.Channel;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Interruption;
+using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.ProjectGroup;
 using Squid.Message.Enums;
@@ -43,7 +44,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// Callers hold every permission except AdministerSystem, through one role whose scope differs:
 /// Unrestricted (none), Project (P1), Environment (S), Group (GA), Combined (P1 × S), plus the internal (job) caller.
 /// </summary>
-public class RoleScopeEnforcementIntegrationTests : TestBase
+public class RoleScopeEnforcementIntegrationTests : IntegrationTestBase<RoleScopeEnforcementIntegrationTests>
 {
     public enum Caller { Unrestricted, Project, Environment, Group, Combined, Internal, SpaceOneOnly }
 
@@ -63,6 +64,10 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
         ["Missing project"] = ("YYYYY", (m, _) => m.RequestAsync<GetProjectRequest, GetProjectResponse>(new GetProjectRequest { SpaceId = 1, Id = 987654 })),
         ["Project group GA"] = ("YNYYN", (m, w) => m.SendAsync<DeleteProjectGroupsCommand, DeleteProjectGroupsResponse>(new DeleteProjectGroupsCommand { SpaceId = 1, Ids = [w.GroupA] })),
         ["Project group GB"] = ("YNYNN", (m, w) => m.SendAsync<DeleteProjectGroupsCommand, DeleteProjectGroupsResponse>(new DeleteProjectGroupsCommand { SpaceId = 1, Ids = [w.GroupB] })),
+        ["Read project group GA"] = ("YNYYN", (m, w) => m.RequestAsync<GetProjectGroupRequest, GetProjectGroupResponse>(new GetProjectGroupRequest { SpaceId = 1, Id = w.GroupA })),
+        ["Read project group GB"] = ("YNYNN", (m, w) => m.RequestAsync<GetProjectGroupRequest, GetProjectGroupResponse>(new GetProjectGroupRequest { SpaceId = 1, Id = w.GroupB })),
+        ["Read environment S"] = ("YYYYY", (m, w) => m.RequestAsync<GetEnvironmentRequest, GetEnvironmentResponse>(new GetEnvironmentRequest { SpaceId = 1, Id = w.Staging })),
+        ["Read environment P"] = ("YYNYN", (m, w) => m.RequestAsync<GetEnvironmentRequest, GetEnvironmentResponse>(new GetEnvironmentRequest { SpaceId = 1, Id = w.Production })),
         ["Environment S"] = ("YYYYY", (m, w) => m.SendAsync<DeleteEnvironmentsCommand, DeleteEnvironmentsResponse>(new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [w.Staging] })),
         ["Environment P"] = ("YYNYN", (m, w) => m.SendAsync<DeleteEnvironmentsCommand, DeleteEnvironmentsResponse>(new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [w.Production] })),
         ["Environments S and P"] = ("YYNYN", (m, w) => m.SendAsync<DeleteEnvironmentsCommand, DeleteEnvironmentsResponse>(new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [w.Staging, w.Production] })),
@@ -78,6 +83,12 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
         ["Health-check task"] = ("YYYYY", (m, w) => m.RequestAsync<GetServerTaskRequest, GetServerTaskResponse>(new GetServerTaskRequest { TaskId = w.HealthTask })),
         ["Variable set of P2"] = ("YNYNN", (m, w) => m.RequestAsync<GetVariableSetRequest, GetVariableSetResponse>(new GetVariableSetRequest { SpaceId = 1, Id = w.VariableSet2 })),
         ["Library variable set"] = ("YYYYY", (m, w) => m.RequestAsync<GetVariableSetRequest, GetVariableSetResponse>(new GetVariableSetRequest { SpaceId = 1, Id = w.LibrarySet })),
+        ["Read channel of P2"] = ("YNYNN", (m, w) => m.RequestAsync<GetChannelRequest, GetChannelResponse>(new GetChannelRequest { SpaceId = 1, Id = w.Channel2 })),
+        ["Read variable set of P2"] = ("YNYNN", (m, w) => m.RequestAsync<GetVariableSetDetailRequest, GetVariableSetDetailResponse>(new GetVariableSetDetailRequest { SpaceId = 1, Id = w.VariableSet2 })),
+        ["Read library variable set"] = ("YYYYY", (m, w) => m.RequestAsync<GetVariableSetDetailRequest, GetVariableSetDetailResponse>(new GetVariableSetDetailRequest { SpaceId = 1, Id = w.LibrarySet })),
+        ["Steps of P2's process"] = ("YNYNN", (m, w) => m.RequestAsync<ListDeploymentStepsRequest, ListDeploymentStepsResponse>(new ListDeploymentStepsRequest { SpaceId = 1, ProcessId = w.Process2 })),
+        ["Step of P2 read under P1's process"] = ("YNYNN", (m, w) => m.RequestAsync<GetDeploymentStepRequest, GetDeploymentStepResponse>(new GetDeploymentStepRequest { SpaceId = 1, Id = w.Step2, ProcessId = w.Process1 })),
+        ["Step order of P2's process"] = ("YNYNN", (m, w) => m.SendAsync<UpdateDeploymentStepOrderCommand, UpdateDeploymentStepOrderResponse>(new UpdateDeploymentStepOrderCommand { SpaceId = 1, ProcessId = w.Process2, StepOrders = [new StepOrderItem { StepId = w.Step2, StepOrder = 1 }] })),
         ["Machine in P"] = ("YYNYN", (m, w) => m.RequestAsync<GetUpgradeInfoRequest, GetUpgradeInfoResponse>(new GetUpgradeInfoRequest { SpaceId = 1, MachineId = w.MachineP })),
         ["Interruption of P2/P"] = ("YNNNN", (m, w) => m.SendAsync<SubmitInterruptionCommand, SubmitInterruptionResponse>(new SubmitInterruptionCommand { SpaceId = 1, InterruptionId = w.Interruption2, Values = new Dictionary<string, string> { ["Result"] = "Proceed" } })),
         ["Deploy R1 to S"] = ("YYYYY", (m, w) => m.SendAsync<CreateDeploymentCommand, CreateDeploymentResponse>(new CreateDeploymentCommand { SpaceId = 1, ReleaseId = w.Release1, EnvironmentId = w.Staging })),
@@ -132,6 +143,7 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
     public async Task ProjectScopedCaller_EditingTheirProject_WithALibrarySetWhoseIdMatchesAnotherProjectsVariableSet_Succeeds()
     {
         var w = await SeedAsync();
+        await AddLibrarySetsUpToAsync(w.VariableSet2);
         var project = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project1));
         var edit = new UpdateProjectCommand { Id = project.Id, Project = new CreateOrUpdateProjectModel { Name = project.Name, Slug = project.Slug, ProjectGroupId = project.ProjectGroupId, LifecycleId = project.LifecycleId, Json = "{}", SpaceId = 1, IncludedLibraryVariableSetIds = [w.VariableSet2] } };
 
@@ -210,6 +222,16 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
         var tasks = await AsAsync(caller, m => m.RequestAsync<GetServerTaskListRequest, GetServerTaskListResponse>(new GetServerTaskListRequest { ProjectId = w.Project1, PageIndex = 1, PageSize = 50 }));
         var events = await AsAsync(caller, m => m.RequestAsync<GetEventsRequest, GetEventsResponse>(new GetEventsRequest { SpaceId = 1, Take = 50 }));
 
+        var canonicalProjects = await AsAsync(caller, m => m.RequestAsync<ListProjectsRequest, ListProjectsResponse>(new ListProjectsRequest { SpaceId = 1, Take = 50 }));
+        var canonicalGroups = await AsAsync(caller, m => m.RequestAsync<ListProjectGroupsRequest, ListProjectGroupsResponse>(new ListProjectGroupsRequest { SpaceId = 1, Take = 50 }));
+        var canonicalEnvironments = await AsAsync(caller, m => m.RequestAsync<ListEnvironmentsRequest, ListEnvironmentsResponse>(new ListEnvironmentsRequest { SpaceId = 1, Take = 50 }));
+
+        canonicalProjects.Data.Items.Select(p => p.Id).ShouldBe(expected.Projects, ignoreOrder: true);
+        canonicalProjects.Data.TotalCount.ShouldBe(expected.Projects.Length);
+        canonicalGroups.Data.Items.Select(g => g.Id).ShouldBe(expected.Groups, ignoreOrder: true);
+        canonicalGroups.Data.TotalCount.ShouldBe(expected.Groups.Length);
+        canonicalEnvironments.Data.Items.Select(e => e.Id).ShouldBe(expected.Environments, ignoreOrder: true);
+        canonicalEnvironments.Data.TotalCount.ShouldBe(expected.Environments.Length);
         projects.Data.Projects.Select(p => p.Id).ShouldBe(expected.Projects, ignoreOrder: true);
         projects.Data.Count.ShouldBe(expected.Projects.Length);
         groups.Data.ProjectGroups.Select(g => g.Id).ShouldBe(expected.Groups, ignoreOrder: true);
@@ -241,6 +263,26 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
         summary.Data.Groups.SelectMany(g => g.Projects).Select(p => p.Id).ShouldBe(expected.Projects, ignoreOrder: true);
         summary.Data.Environments.Select(e => e.Id).ShouldBe(expected.Environments, ignoreOrder: true);
         summary.Data.Items.Select(i => i.DeploymentId).ShouldBe(expected.Deployments, ignoreOrder: true);
+    }
+
+    [Theory]
+    [MemberData(nameof(AllCallers))]
+    public async Task CanonicalChannelVariableSetAndProcessLists_ShowOnlyInScopeItems_AndCountTheFilteredSet(Caller caller)
+    {
+        var w = await SeedAsync();
+        var expected = ExpectedLists(w, caller);
+        var expectedProcesses = await Run<SquidDbContext, int[]>(db => db.Set<DeploymentProcess>().Where(p => p.SpaceId == 1 && expected.Projects.Contains(p.ProjectId)).Select(p => p.Id).ToArrayAsync());
+
+        var channels = await AsAsync(caller, m => m.RequestAsync<ListChannelsRequest, ListChannelsResponse>(new ListChannelsRequest { SpaceId = 1, Take = 50 }));
+        var variableSets = await AsAsync(caller, m => m.RequestAsync<ListVariableSetsRequest, ListVariableSetsResponse>(new ListVariableSetsRequest { SpaceId = 1, Take = 50 }));
+        var processes = await AsAsync(caller, m => m.RequestAsync<ListDeploymentProcessesRequest, ListDeploymentProcessesResponse>(new ListDeploymentProcessesRequest { SpaceId = 1, Take = 50 }));
+
+        channels.Data.Items.Select(c => c.Id).ShouldBe(expected.Channels, ignoreOrder: true);
+        channels.Data.TotalCount.ShouldBe(expected.Channels.Length);
+        variableSets.Data.Items.Select(v => v.Id).ShouldBe(expected.VariableSets, ignoreOrder: true);
+        variableSets.Data.TotalCount.ShouldBe(expected.VariableSets.Length);
+        processes.Data.Items.Select(p => p.Id).ShouldBe(expectedProcesses, ignoreOrder: true);
+        processes.Data.TotalCount.ShouldBe(expectedProcesses.Length);
     }
 
     [Theory]
@@ -453,6 +495,18 @@ public class RoleScopeEnforcementIntegrationTests : TestBase
 
         return task.Id;
     }
+
+    // A project may only include library sets of its own space, so the space is given library sets until one carries the wanted number.
+    private Task AddLibrarySetsUpToAsync(int id) => Run<SquidDbContext>(async db =>
+    {
+        while (!await db.Set<LibraryVariableSet>().AnyAsync(l => l.Id == id))
+        {
+            if (await db.Set<LibraryVariableSet>().AnyAsync(l => l.Id > id))
+                throw new InvalidOperationException($"Library set ids already passed {id}");
+
+            await AddAsync(db, new LibraryVariableSet { Name = $"library-{Guid.NewGuid():N}", ContentType = "Variables", Json = string.Empty, SpaceId = 1, Version = 1 });
+        }
+    });
 
     private static async Task<T> AddAsync<T>(SquidDbContext db, T entity) where T : class
     {

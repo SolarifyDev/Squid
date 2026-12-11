@@ -20,7 +20,7 @@ namespace Squid.IntegrationTests.Services.OctopusImport;
 /// precedence over ResourceStatusCheck, an enabled custom resource with Octostache expressions, unmapped
 /// Octopus built-ins being reported, and a disabled ConfigMap still referenced by the pod being reported.
 /// </summary>
-public class OctopusImportKubernetesContainersIntegrationTests : TestBase
+public class OctopusImportKubernetesContainersIntegrationTests : IntegrationTestBase<OctopusImportKubernetesContainersIntegrationTests>
 {
     private const int SpaceId = 7;
     private const string P = "Octopus.Action.KubernetesContainers.";

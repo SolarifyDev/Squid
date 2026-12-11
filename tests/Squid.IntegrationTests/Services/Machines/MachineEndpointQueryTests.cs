@@ -6,7 +6,7 @@ using Squid.Message.Enums;
 
 namespace Squid.IntegrationTests.Services.Machines;
 
-public class MachineEndpointQueryTests : TestBase
+public class MachineEndpointQueryTests : IntegrationTestBase<MachineEndpointQueryTests>
 {
     public MachineEndpointQueryTests()
         : base("MachineEndpointQuery", "squid_it_machine_endpoint_query")
@@ -190,6 +190,77 @@ public class MachineEndpointQueryTests : TestBase
         }).ConfigureAwait(false);
     }
 
+    [Fact]
+    public async Task GetPollingThumbprintsAsync_ExcludesDisabledMachines()
+    {
+        var thumbprint = $"DISABLED-{Guid.NewGuid():N}";
+        await SeedMachineAsync(name: "Disabled Polling Agent", subscriptionId: Guid.NewGuid().ToString(), thumbprint: thumbprint, isDisabled: true);
+
+        await Run<IMachineDataProvider>(async provider =>
+        {
+            var thumbprints = await provider.GetPollingThumbprintsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            thumbprints.ShouldNotContain(thumbprint);
+        }).ConfigureAwait(false);
+    }
+
+    [Fact]
+    public async Task GetPollingThumbprintsAsync_DisabledMachineSharingThumbprintWithEnabledOne_StaysTrusted()
+    {
+        var shared = $"SHARED-DIS-{Guid.NewGuid():N}";
+        await SeedMachineAsync(name: "Disabled Twin", subscriptionId: Guid.NewGuid().ToString(), thumbprint: shared, isDisabled: true);
+        await SeedMachineAsync(name: "Enabled Twin", subscriptionId: Guid.NewGuid().ToString(), thumbprint: shared);
+
+        await Run<IMachineDataProvider>(async provider =>
+        {
+            var thumbprints = await provider.GetPollingThumbprintsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            thumbprints.Count(t => t == shared).ShouldBe(1);
+        }).ConfigureAwait(false);
+    }
+
+    [Fact]
+    public async Task GetPollingThumbprintsAsync_DisableThenReEnable_TrustFollowsTheFlagWithoutRestart()
+    {
+        var thumbprint = $"TOGGLE-{Guid.NewGuid():N}";
+        var machineId = await SeedMachineAsync(name: "Toggled Agent", subscriptionId: Guid.NewGuid().ToString(), thumbprint: thumbprint);
+
+        await SetDisabledAsync(machineId, true);
+        (await ThumbprintsAsync()).ShouldNotContain(thumbprint);
+
+        await SetDisabledAsync(machineId, false);
+        (await ThumbprintsAsync()).ShouldContain(thumbprint);
+    }
+
+    private async Task SetDisabledAsync(int machineId, bool disabled)
+    {
+        await Run<IMachineDataProvider>(async provider =>
+        {
+            var machine = await provider.GetMachinesByIdAsync(machineId, CancellationToken.None).ConfigureAwait(false);
+            machine.IsDisabled = disabled;
+
+            await provider.UpdateMachineAsync(machine, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<string>> ThumbprintsAsync()
+    {
+        IReadOnlyList<string> result = null;
+
+        await Run<IMachineDataProvider>(async provider => result = await provider.GetPollingThumbprintsAsync(CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+
+        return result;
+    }
+
+    [Fact]
+    public async Task GetPollingThumbprintsAsync_DisabledListeningMachine_IsUnaffected()
+    {
+        // A listening machine never appears here (enabled or not): trust for it is the agent's own pinning, not this list.
+        await SeedMachineAsync(name: "Disabled Listener", uri: $"https://l-{Guid.NewGuid()}.example.com:10933", thumbprint: "L-DIS", isDisabled: true);
+
+        (await ThumbprintsAsync()).ShouldNotContain("L-DIS");
+    }
+
     #endregion
 
     #region Helpers
@@ -198,7 +269,8 @@ public class MachineEndpointQueryTests : TestBase
         string name = null,
         string uri = null,
         string subscriptionId = null,
-        string thumbprint = null)
+        string thumbprint = null,
+        bool isDisabled = false)
     {
         var machineId = 0;
         name ??= $"Test Agent {Guid.NewGuid():N}";
@@ -208,7 +280,7 @@ public class MachineEndpointQueryTests : TestBase
             var machine = new Machine
             {
                 Name = name,
-                IsDisabled = false,
+                IsDisabled = isDisabled,
                 Roles = JsonSerializer.Serialize(new[] { "web-server" }),
                 EnvironmentIds = JsonSerializer.Serialize(new[] { 1 }),
                 SpaceId = 1,

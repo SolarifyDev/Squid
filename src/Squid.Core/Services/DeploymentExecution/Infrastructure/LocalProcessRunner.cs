@@ -1,12 +1,26 @@
 using System.Diagnostics;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Settings.Scripts;
 using Squid.Message.Constants;
 
 namespace Squid.Core.Services.DeploymentExecution.Infrastructure;
 
 public sealed class LocalProcessRunner : ILocalProcessRunner
 {
+    private readonly ScriptEnvironmentPolicy _environmentPolicy;
+    private readonly Func<RunnerIdentity> _runnerIdentity;
+
+    public LocalProcessRunner(ScriptEnvironmentSetting environmentSetting = null) : this(environmentSetting, () => ScriptRunnerUser.Current)
+    {
+    }
+
+    internal LocalProcessRunner(ScriptEnvironmentSetting environmentSetting, Func<RunnerIdentity> runnerIdentity)
+    {
+        _environmentPolicy = new ScriptEnvironmentPolicy(environmentSetting);
+        _runnerIdentity = environmentSetting is { RunAsRunnerUser: false } ? () => null : runnerIdentity;
+    }
+
     public async Task<ScriptExecutionResult> RunAsync(
         string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null)
     {
@@ -25,11 +39,8 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
             CreateNoWindow = true
         };
 
-        if (environmentVariables != null)
-        {
-            foreach (var (key, value) in environmentVariables)
-                psi.Environment[key] = value;
-        }
+        ApplyEnvironment(psi, environmentVariables);
+        var ranAsRunner = ApplyRunnerUser(psi, workDir, environmentVariables);
 
         using var process = new Process { StartInfo = psi };
 
@@ -88,6 +99,9 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
 
         var exitCode = process.ExitCode;
 
+        if (RunnerPermissionHint.Applies(ranAsRunner, exitCode, logLines))
+            logLines.Add(RunnerPermissionHint.Message);
+
         Log.Information("[Deploy] Local process exited with code {ExitCode}", exitCode);
 
         return new ScriptExecutionResult
@@ -97,6 +111,38 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
             StderrLines = stderrLines,
             ExitCode = exitCode
         };
+    }
+
+    // The child gets an allow-listed copy of the server's environment, not all of it: the server's database, Redis, key and certificate settings live there.
+    private void ApplyEnvironment(ProcessStartInfo psi, Dictionary<string, string> environmentVariables)
+    {
+        var environment = _environmentPolicy.Build(ScriptEnvironmentPolicy.CurrentProcessEnvironment(), environmentVariables);
+
+        psi.Environment.Clear();
+
+        foreach (var (key, value) in environment)
+            psi.Environment[key] = value;
+    }
+
+    // As the unprivileged account, when there is one that works: the script then cannot read the server's /proc/<pid>/environ or its secret files.
+    private bool ApplyRunnerUser(ProcessStartInfo psi, string workDir, Dictionary<string, string> environmentVariables)
+    {
+        var identity = _runnerIdentity();
+
+        if (identity == null) return false;
+
+        ScriptRunnerUser.Chown(workDir, identity);
+
+        psi.UserName = identity.UserName;
+
+        foreach (var name in new[] { "HOME", "USER", "LOGNAME" })
+        {
+            if (environmentVariables?.ContainsKey(name) == true) continue;
+
+            psi.Environment[name] = name == "HOME" ? identity.Home : identity.UserName;
+        }
+
+        return true;
     }
 
     private static void TryKillProcess(Process process)

@@ -44,6 +44,7 @@ namespace Squid.Message.Requests.Machines;
 /// at the same 2-3s cadence as the events timeline endpoint.</para>
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
+[MessageSummary("Get the status of a machine's latest agent upgrade.")]
 public class GetUpgradeStatusRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.OctopusImport;
 
 [RequiresPermission(Permission.ProjectCreate)]
 [SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes")]
+[MessageSummary("Get the status of an Octopus import session.")]
 public class GetOctopusImportStatusRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

@@ -18,7 +18,7 @@ namespace Squid.Core.Services.OctopusImport.Secrets;
 public static class ImportedSecretPreflightRules
 {
     /// <summary>Scope dimensions a deployment fixes before any target is chosen; machine, role, action and process differ per target or step.</summary>
-    public static IReadOnlySet<VariableScopeType> DeploymentLevelScopes { get; } = new HashSet<VariableScopeType> { VariableScopeType.Environment, VariableScopeType.Channel };
+    public static IReadOnlySet<VariableScopeType> DeploymentLevelScopes => VariableScopeEvaluator.DeploymentLevelScopes;
 
     /// <summary>The source types the preflight reads: the owner variable set's source id (part of the key) and the secret rows.</summary>
     public static IReadOnlyList<string> SourceTypes { get; } = [nameof(OctopusResourceKind.VariableSet), OctopusImportSourceMapQueries.VariableSecretSourceType];
@@ -50,8 +50,7 @@ public static class ImportedSecretPreflightRules
     private static bool IsEmptySecret(VariableDto variable) => variable.IsSensitive && string.IsNullOrEmpty(variable.Value) && variable.VariableSetId > 0;
 
     // Target-level scopes are unknown here, so they never exclude: the guard errs towards naming a secret a target might use.
-    private static bool AppliesToDeployment(VariableDto variable, VariableScopeContext deployment)
-        => VariableScopeEvaluator.IsApplicable(new VariableDto(variable) { Scopes = (variable.Scopes ?? []).Where(s => DeploymentLevelScopes.Contains(s.ScopeType)).ToList() }, deployment);
+    private static bool AppliesToDeployment(VariableDto variable, VariableScopeContext deployment) => VariableScopeEvaluator.AppliesAtDeploymentLevel(variable, deployment);
 
     // A value scoped only at deployment level applies to every target, so one that outranks the variable is always chosen over it.
     private static bool IsOutranked(VariableDto variable, IReadOnlyList<VariableDto> all, VariableScopeContext deployment)

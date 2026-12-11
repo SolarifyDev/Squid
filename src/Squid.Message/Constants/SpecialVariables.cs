@@ -65,6 +65,18 @@ public static class SpecialVariables
         };
     }
 
+    /// <summary>
+    /// Other names of action types that some clients (the UI's templates) saved. A step saved under one of them is stored under the canonical
+    /// type it names; an AI agent must send the canonical type.
+    /// </summary>
+    public static class ActionTypeAliases
+    {
+        public const string ManualIntervention = "Squid.ManualIntervention";
+        public const string IIS = "Squid.IIS";
+        public const string WindowsService = "Squid.WindowsService";
+        public const string KubernetesKustomize = "Squid.Kubernetes.Kustomize";
+    }
+
     public static class StepTypes
     {
         public const string Manual = "Manual";
@@ -117,6 +129,21 @@ public static class SpecialVariables
         public const string StructuredConfigurationVariablesEnabled = "Squid.Action.StructuredConfigurationVariables.Enabled";
         public const string JsonConfigVariablesEnabled = "Squid.Action.JsonConfigVariables.Enabled";
         public const string JsonConfigVariablesTargets = "Squid.Action.JsonConfigVariables.Targets";
+        public const string PackageSkipIfAlreadyInstalled = "Squid.Action.Package.SkipIfAlreadyInstalled";
+        public const string PackagePurgeBeforeInstall = "Squid.Action.Package.PurgeBeforeInstall";
+        public const string PackagePreservePaths = "Squid.Action.Package.PreservePaths";
+        public const string PackageRetentionCount = "Squid.Action.Package.RetentionCount";
+        public const string PackageUseCurrentPointer = "Squid.Action.Package.UseCurrentPointer";
+        public const string PackageRollbackOnFailure = "Squid.Action.Package.RollbackOnFailure";
+        public const string ConfigurationTransformsEnabled = "Squid.Action.ConfigurationTransforms.Enabled";
+        public const string ConfigurationTransformsEnvironmentName = "Squid.Action.ConfigurationTransforms.EnvironmentName";
+        public const string ConfigurationTransformsAdditionalTransforms = "Squid.Action.ConfigurationTransforms.AdditionalTransforms";
+        public const string SubstituteInFilesEnabled = "Squid.Action.SubstituteInFiles.Enabled";
+        public const string SubstituteInFilesTargetFiles = "Squid.Action.SubstituteInFiles.TargetFiles";
+        public const string SubstituteInFilesShouldFailDeploymentOnSubstitutionFails = "Squid.Action.SubstituteInFiles.ShouldFailDeploymentOnSubstitutionFails";
+        public const string HealthCheckType = "Squid.Action.HealthCheck.Type";
+        public const string HealthCheckErrorHandling = "Squid.Action.HealthCheck.ErrorHandling";
+        public const string HealthCheckIncludeMachinesInDeployment = "Squid.Action.HealthCheck.IncludeMachinesInDeployment";
     }
 
     public static class Step

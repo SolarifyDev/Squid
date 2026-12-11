@@ -27,7 +27,7 @@ namespace Squid.E2ETests.HalibutRedisQueue;
 /// script service, not the Tentacle binary. Redis unreachable FAILS the tests.
 /// </summary>
 [Trait("Category", "E2E")]
-public class HalibutRedisQueueFailoverE2ETests : IClassFixture<TwoPodsFixture>
+public class HalibutRedisQueueFailoverE2ETests : IClassFixture<TwoPodsFixture>, IAsyncLifetime
 {
     private const string PasswordMarker = "E2E-REDIS-PASSWORD-MARKER-5d02";
     private const string VariablesMarker = "E2E-REDIS-VARIABLES-MARKER-91be";
@@ -39,6 +39,12 @@ public class HalibutRedisQueueFailoverE2ETests : IClassFixture<TwoPodsFixture>
     {
         _pods = pods;
     }
+
+    // Every test starts with cross-pod requests proven to work, whatever the test before it did to Redis. A closed breaker is not that proof: it follows the
+    // health probe's own connection, while requests go through the queue's connection, which comes back on its own schedule after a cut.
+    public Task InitializeAsync() => _pods.WaitUntilCrossPodRequestsWorkAsync();
+
+    public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
     public async Task AgentPollsPodB_RequestIssuedOnPodA_IsServedThroughRedis()
@@ -73,7 +79,8 @@ public class HalibutRedisQueueFailoverE2ETests : IClassFixture<TwoPodsFixture>
         sent.ShouldNotContain("HMSET");
         sent.ShouldNotContain("RPUSH");
         sent.ShouldNotContain("PUBLISH");
-        _pods.RedisKeysWithPrefix().Where(k => k.Contains(":hash:") || k.Contains(":list:")).ShouldBeEmpty("no request key was created for it");
+        // Scoped to this agent: keys of other agents' cross-pod requests (earlier tests, the cross-pod check before each test) are removed by Halibut asynchronously.
+        _pods.RedisKeysWithPrefix().Where(k => k.Contains(agent.PollUri) && (k.Contains(":hash:") || k.Contains(":list:"))).ShouldBeEmpty("no request key was created for it");
     }
 
     [Fact]
@@ -440,6 +447,51 @@ public sealed class TwoPodsFixture : IAsyncLifetime
 
     public TestAgent StartAgent(IFailoverPod pollsThisPod) => TestAgent.Polling(pollsThisPod, A, B);
 
+    /// <summary>
+    /// Both breakers closed AND a request issued on pod A reaches an agent polling pod B through Redis. Each attempt gets a short pickup timeout so a stalled one is
+    /// retried rather than waited out; if cross-pod requests do not recover within <see cref="CrossPodRecoveryLimit"/> that is a failure in its own right.
+    /// </summary>
+    public async Task WaitUntilCrossPodRequestsWorkAsync()
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var until = DateTime.UtcNow + CrossPodRecoveryLimit;
+
+        while (!(A.Health.IsAvailable && B.Health.IsAvailable))
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException($"Redis breakers did not close within {CrossPodRecoveryLimit} (pod A {A.Health.State}, pod B {B.Health.State}); check the 'Redis queue breaker' log lines");
+
+            await Task.Delay(200);
+        }
+
+        await using var probe = StartAgent(B);
+        Exception last = null;
+
+        while (DateTime.UtcNow < until)
+        {
+            try
+            {
+                var command = new StartScriptCommand(new ScriptTicket($"cross-pod-check-{Guid.NewGuid():N}"), "echo check", ScriptIsolationLevel.NoIsolation, TimeSpan.FromSeconds(1), null, [], "e2e-task", TimeSpan.FromSeconds(1));
+                var response = await probe.CallFrom(A, TimeSpan.FromSeconds(15)).StartScriptAsync(command).WaitAsync(TimeSpan.FromSeconds(20));
+
+                if (response.State != ProcessState.Complete) continue;
+
+                Serilog.Log.Information("Cross-pod requests through Redis work: checked in {Elapsed} ({Attempts} attempt(s) failed first)", started.Elapsed, last == null ? 0 : "at least 1");
+
+                return;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                last = ex;
+            }
+
+            await Task.Delay(500);
+        }
+
+        throw new TimeoutException($"A request issued on pod A did not reach an agent polling pod B through Redis within {CrossPodRecoveryLimit} although both breakers are closed (last error: {last?.GetType().Name}: {last?.Message}); check the 'redis-queue' log lines for the queue's own connection");
+    }
+
+    public static readonly TimeSpan CrossPodRecoveryLimit = TimeSpan.FromMinutes(2);
+
     public TestAgent StartListeningAgent(IFailoverPod calledBy) => TestAgent.Listening(calledBy, A, B);
 
     private static (string Host, int Port) RealRedisEndpoint()
@@ -477,6 +529,9 @@ public sealed class TestAgent : IAsyncDisposable
 {
     private readonly X509Certificate2 _cert;
     private readonly string _subscription;
+
+    /// <summary>The address this agent polls under, as it appears in its Redis queue keys.</summary>
+    public string PollUri => $"poll://{_subscription}/";
     private readonly Uri _listenEndpoint;
     private IFailoverPod _polledPod;
     private HalibutRuntime _runtime;

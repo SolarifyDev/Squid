@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.LifeCycle;
+using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Message.Models.Deployments.Release;
 using Squid.Message.Requests.Deployments.Release;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
@@ -26,7 +27,7 @@ public partial class ReleaseService
         var release = await _releaseDataProvider.GetReleaseByIdAsync(releaseId, ct).ConfigureAwait(false);
 
         if (release == null)
-            throw new InvalidOperationException($"Release {releaseId} not found");
+            throw new ReleaseNotFoundException(releaseId);
 
         return release;
     }

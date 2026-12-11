@@ -14,7 +14,7 @@ namespace Squid.IntegrationTests.Services.Packages;
 /// Package stores hold credentials, so changing one must leave an audit event, and the event must say what changed without ever carrying the
 /// settings or the secret. Real Postgres + the real SaveChanges document-audit path.
 /// </summary>
-public class PackageStoreAuditIntegrationTests : TestBase
+public class PackageStoreAuditIntegrationTests : IntegrationTestBase<PackageStoreAuditIntegrationTests>
 {
     private const string Token = "audit-token-77c1-PLAINTEXT-VALUE";
     private const string SecretKind = "AuditSecretKind";

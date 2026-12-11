@@ -4,7 +4,7 @@ using Squid.Message.Enums.Account;
 namespace Squid.Api.Authentication.ApiKey;
 
 /// <summary>
-/// The <c>WWW-Authenticate</c> value a 401 carries when an <c>X-API-KEY</c> was presented and rejected (RFC 6750 §3 error attributes).
+/// The <c>WWW-Authenticate</c> value a 401 carries when an API key (<c>X-API-KEY</c> or bearer) was presented and rejected (RFC 6750 §3 error attributes).
 /// Only "expired" is told apart: unknown, disabled and disabled-owner keys share one description so the header is no oracle for which exist.
 /// </summary>
 public static class ApiKeyChallenge

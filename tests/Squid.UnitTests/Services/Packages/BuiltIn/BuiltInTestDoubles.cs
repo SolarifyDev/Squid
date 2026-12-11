@@ -290,6 +290,8 @@ internal sealed class FakeRules(string template = PackageVersioning.DefaultTempl
     public Task<PackageVersionRuleDto> SetRuleAsync(Squid.Message.Commands.PackageVersioning.SetPackageVersionRuleCommand command, CancellationToken ct) => throw new NotSupportedException();
 
     public Task<List<PackageVersionRuleDto>> ListRulesAsync(int? spaceId, int feedId, CancellationToken ct) => throw new NotSupportedException();
+
+    public Task<Squid.Message.Response.PagedResult<PackageVersionRuleDto>> ListRulePageAsync(Squid.Message.Requests.PackageVersioning.PackageVersionRuleListRequest request, CancellationToken ct) => throw new NotSupportedException();
 }
 
 /// <summary>Wraps the real assigner and remembers every call, so a test can say a version was (not) assigned and with which template and package id.</summary>

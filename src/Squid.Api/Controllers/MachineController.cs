@@ -1,3 +1,5 @@
+using Squid.Api.Authentication.EnrollmentTicket;
+using Squid.Api.Routing;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Requests.Machines;
 using Microsoft.AspNetCore.Authorization;
@@ -7,6 +9,7 @@ namespace Squid.Api.Controllers;
 [Authorize]
 [ApiController]
 [Route("api/machines")]
+[CanonicalRoutes("2026-12-01")]
 public class MachineController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -17,6 +20,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpPost("register/kubernetes-agent")]
+    [AcceptsEnrollmentTicket]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
     public async Task<IActionResult> RegisterKubernetesAgentAsync([FromBody] RegisterKubernetesAgentCommand command, CancellationToken ct)
     {
@@ -53,6 +57,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpPost("register/tentacle-polling")]
+    [AcceptsEnrollmentTicket]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
     public async Task<IActionResult> RegisterTentaclePollingAsync([FromBody] RegisterTentaclePollingCommand command, CancellationToken ct)
     {
@@ -62,6 +67,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpPost("register/tentacle-listening")]
+    [AcceptsEnrollmentTicket]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
     public async Task<IActionResult> RegisterTentacleListeningAsync([FromBody] RegisterTentacleListeningCommand command, CancellationToken ct)
     {
@@ -97,7 +103,60 @@ public class MachineController : ControllerBase
         return Ok(response);
     }
     
+    // ── Connecting targets ───────────────────────────────────────────────────
+    // Canonical-only twins of the registration routes above: those stay legacy routes with no successor, since agents and install scripts in
+    // the field call them, so they never answer with deprecation headers. These send the same message the same way. The install scripts get
+    // no canonical route: they hand out the shared bootstrap key, which an AI agent must never be able to plan its way to. An agent gets an
+    // enrollment ticket instead: install commands carrying a one-time ticket that only the registration of that one target accepts (the
+    // registrations a ticket can authorize carry [AcceptsEnrollmentTicket], legacy and canonical alike, since the installers call the legacy ones).
+
+    [CanonicalRoute("POST", "enrollment-tickets")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateTargetEnrollmentTicketResponse))]
+    public async Task<IActionResult> CreateTargetEnrollmentTicketAsync([FromBody] CreateTargetEnrollmentTicketCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<CreateTargetEnrollmentTicketCommand, CreateTargetEnrollmentTicketResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "enrollment-tickets/{ticketId}/revocations")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RevokeTargetEnrollmentTicketResponse))]
+    public async Task<IActionResult> RevokeTargetEnrollmentTicketAsync([FromBody] RevokeTargetEnrollmentTicketCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<RevokeTargetEnrollmentTicketCommand, RevokeTargetEnrollmentTicketResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "registrations/kubernetes-agent")]
+    [AcceptsEnrollmentTicket]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateKubernetesAgentRegistrationAsync([FromBody] RegisterKubernetesAgentCommand command, CancellationToken ct) => RegisterKubernetesAgentAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/kubernetes-api")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateKubernetesApiRegistrationAsync([FromBody] RegisterKubernetesApiCommand command, CancellationToken ct) => RegisterKubernetesApiAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/openclaw")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateOpenClawRegistrationAsync([FromBody] RegisterOpenClawCommand command, CancellationToken ct) => RegisterOpenClawAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/ssh")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateSshRegistrationAsync([FromBody] RegisterSshCommand command, CancellationToken ct) => RegisterSshAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/tentacle-polling")]
+    [AcceptsEnrollmentTicket]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateTentaclePollingRegistrationAsync([FromBody] RegisterTentaclePollingCommand command, CancellationToken ct) => RegisterTentaclePollingAsync(command, ct);
+
+    [CanonicalRoute("POST", "registrations/tentacle-listening")]
+    [AcceptsEnrollmentTicket]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RegisterMachineResponse))]
+    public Task<IActionResult> CreateTentacleListeningRegistrationAsync([FromBody] RegisterTentacleListeningCommand command, CancellationToken ct) => RegisterTentacleListeningAsync(command, ct);
+
     [HttpPost("update")]
+    [CanonicalRoute("PUT", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateMachineResponse))]
     public async Task<IActionResult> UpdateMachineAsync([FromBody] UpdateMachineCommand command, CancellationToken ct)
     {
@@ -107,6 +166,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpGet("list")]
+    [SucceededBy(nameof(ListMachinesAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMachinesResponse))]
     public async Task<IActionResult> GetMachinesAsync([FromQuery] GetMachinesRequest request, CancellationToken ct)
     {
@@ -115,7 +175,26 @@ public class MachineController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListMachinesResponse))]
+    public async Task<IActionResult> ListMachinesAsync([FromQuery] ListMachinesRequest request, CancellationToken ct)
+    {
+        var response = await _mediator.RequestAsync<ListMachinesRequest, ListMachinesResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "{id:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMachineResponse))]
+    public async Task<IActionResult> GetMachineAsync([FromQuery] GetMachineRequest request, CancellationToken ct)
+    {
+        var response = await _mediator.RequestAsync<GetMachineRequest, GetMachineResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpPost("delete")]
+    [CanonicalRoute("DELETE", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteMachinesResponse))]
     public async Task<IActionResult> DeleteMachinesAsync([FromBody] DeleteMachinesCommand command, CancellationToken ct)
     {
@@ -153,35 +232,39 @@ public class MachineController : ControllerBase
 
     /// <summary>Tests a brand-new, unsaved Kubernetes API target (the register payload): runs the real health check, records nothing.</summary>
     [HttpPost("test-connection/kubernetes-api")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    [CanonicalRoute("POST", "connection-tests/kubernetes-api")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestKubernetesApiConnectionResponse))]
     public async Task<IActionResult> TestKubernetesApiConnectionAsync([FromBody] TestKubernetesApiConnectionCommand command, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestKubernetesApiConnectionCommand, TestConnectionResponse>(command, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestKubernetesApiConnectionCommand, TestKubernetesApiConnectionResponse>(command, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
 
     /// <summary>Tests unsaved edits of a saved Kubernetes API target (applied over it as saving would): runs the real health check, records nothing.</summary>
     [HttpPost("{machineId:int}/test-connection/draft")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    [CanonicalRoute("POST", "{machineId:int}/connection-tests/draft")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestMachineConnectionDraftResponse))]
     public async Task<IActionResult> TestMachineConnectionDraftAsync([FromRoute] int machineId, [FromBody] TestMachineConnectionDraftCommand command, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestMachineConnectionDraftCommand, TestConnectionResponse>(command with { MachineId = machineId }, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestMachineConnectionDraftCommand, TestMachineConnectionDraftResponse>(command with { MachineId = machineId }, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
 
     /// <summary>Tests a saved target: its manual health check (recorded), with a plain-language cause.</summary>
     [HttpPost("{machineId:int}/test-connection")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestConnectionResponse))]
+    [CanonicalRoute("POST", "{machineId:int}/connection-tests")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TestMachineConnectionResponse))]
     public async Task<IActionResult> TestMachineConnectionAsync([FromRoute] int machineId, CancellationToken ct)
     {
-        var response = await _mediator.SendAsync<TestMachineConnectionCommand, TestConnectionResponse>(new TestMachineConnectionCommand { MachineId = machineId }, ct).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<TestMachineConnectionCommand, TestMachineConnectionResponse>(new TestMachineConnectionCommand { MachineId = machineId }, ct).ConfigureAwait(false);
 
         return Ok(response);
     }
 
     [HttpPost("{machineId:int}/health-check")]
+    [CanonicalRoute("POST", "{machineId:int}/health-checks")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RunMachineHealthCheckResponse))]
     public async Task<IActionResult> RunHealthCheckAsync(int machineId, CancellationToken ct)
     {
@@ -203,6 +286,7 @@ public class MachineController : ControllerBase
     /// no dispatch.
     /// </summary>
     [HttpGet("{machineId:int}/upgrade-info")]
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-info")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetUpgradeInfoResponse))]
     public async Task<IActionResult> GetUpgradeInfoAsync(int machineId, CancellationToken ct)
     {
@@ -226,6 +310,7 @@ public class MachineController : ControllerBase
     /// recently (cache cold; refills on next health check).</para>
     /// </summary>
     [HttpGet("{machineId:int}/upgrade-events")]
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-events")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetUpgradeEventTimelineResponse))]
     public async Task<IActionResult> GetUpgradeEventTimelineAsync(int machineId, CancellationToken ct)
     {
@@ -245,6 +330,7 @@ public class MachineController : ControllerBase
     /// operators can SSH for the on-disk original.
     /// </summary>
     [HttpGet("{machineId:int}/upgrade-log")]
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-log")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetUpgradeLogResponse))]
     public async Task<IActionResult> GetUpgradeLogAsync(int machineId, CancellationToken ct)
     {
@@ -264,6 +350,7 @@ public class MachineController : ControllerBase
     /// probe. In-memory recent-events buffer (not persisted across restarts).
     /// </summary>
     [HttpGet("{machineId:int}/connection-log")]
+    [CanonicalRoute("GET", "{machineId:int}/connection-log")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMachineConnectionLogResponse))]
     public async Task<IActionResult> GetConnectionLogAsync([FromRoute] int machineId, [FromQuery] GetMachineConnectionLogRequest request, CancellationToken ct)
     {
@@ -290,6 +377,7 @@ public class MachineController : ControllerBase
     /// cold; refills on next health check).</para>
     /// </summary>
     [HttpGet("{machineId:int}/upgrade-status")]
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-status")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetUpgradeStatusResponse))]
     public async Task<IActionResult> GetUpgradeStatusAsync(int machineId, CancellationToken ct)
     {
@@ -301,6 +389,7 @@ public class MachineController : ControllerBase
     }
 
     [HttpPost("{machineId:int}/upgrade")]
+    [CanonicalRoute("POST", "{machineId:int}/upgrades")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpgradeMachineResponse))]
     public async Task<IActionResult> UpgradeMachineAsync(int machineId, [FromBody] UpgradeMachineCommand body, CancellationToken ct)
     {

@@ -156,7 +156,12 @@ internal static class HelmUpgradeScriptBuilder
         {
             var user = ShellEscapeHelper.EscapeBash(repo.Username!);
             var pass = ShellEscapeHelper.EscapeBash(repo.Password!);
-            sb.AppendLine($"helm repo add \"{repo.Name}\" \"{url}\" --username \"{user}\" --password \"{pass}\" --force-update");
+            // The password is a secret: helm reads it from stdin (--password-stdin) instead of its command line. A Helm too
+            // old to have the flag keeps `--password`, exactly as before.
+            sb.AppendLine("case \"$(helm repo add --help 2>&1 || true)\" in");
+            sb.AppendLine($"    *--password-stdin*) printf '%s' \"{pass}\" | helm repo add \"{repo.Name}\" \"{url}\" --username \"{user}\" --password-stdin --force-update ;;");
+            sb.AppendLine($"    *) helm repo add \"{repo.Name}\" \"{url}\" --username \"{user}\" --password \"{pass}\" --force-update ;;");
+            sb.AppendLine("esac");
         }
         else
         {
@@ -241,7 +246,13 @@ internal static class HelmUpgradeScriptBuilder
         {
             var user = ShellEscapeHelper.EscapePowerShell(repo.Username!);
             var pass = ShellEscapeHelper.EscapePowerShell(repo.Password!);
-            sb.AppendLine($"& helm repo add \"{repo.Name}\" \"{url}\" --username \"{user}\" --password \"{pass}\" --force-update 2>$null");
+            // The password is a secret: helm reads it from stdin (--password-stdin) instead of its command line. A Helm too
+            // old to have the flag keeps `--password`, exactly as before.
+            sb.AppendLine("if ((& helm repo add --help 2>&1 | Out-String) -match '--password-stdin') {");
+            sb.AppendLine($"    \"{pass}\" | & helm repo add \"{repo.Name}\" \"{url}\" --username \"{user}\" --password-stdin --force-update 2>$null");
+            sb.AppendLine("} else {");
+            sb.AppendLine($"    & helm repo add \"{repo.Name}\" \"{url}\" --username \"{user}\" --password \"{pass}\" --force-update 2>$null");
+            sb.AppendLine("}");
         }
         else
         {

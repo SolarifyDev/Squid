@@ -31,6 +31,7 @@ public class AccountController : ControllerBase
 
     [Authorize]
     [HttpGet("me")]
+    [SucceededBy(typeof(UserController), nameof(UserController.GetMeAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetCurrentUserResponse))]
     public async Task<IActionResult> MeAsync(CancellationToken cancellationToken)
     {
@@ -54,6 +55,7 @@ public class AccountController : ControllerBase
 
     [Authorize]
     [HttpPost("change-password")]
+    [SucceededBy(typeof(UserController), nameof(UserController.ChangeUserPasswordAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ChangePasswordResponse))]
     public async Task<IActionResult> ChangePasswordAsync([FromBody] ChangePasswordCommand command, CancellationToken cancellationToken)
     {
@@ -64,6 +66,7 @@ public class AccountController : ControllerBase
 
     [Authorize]
     [HttpPost("users/{userId:int}/status")]
+    [SucceededBy(typeof(UserController), nameof(UserController.UpdateUserStatusAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateUserStatusResponse))]
     public async Task<IActionResult> UpdateUserStatusAsync(int userId, [FromBody] UpdateUserStatusCommand command, CancellationToken cancellationToken)
     {

@@ -7,6 +7,8 @@ namespace Squid.Message.Commands.Spaces;
 
 [RequiresPermission(Permission.SpaceCreate)]
 [SpaceLevelResource("system-level administration outside any project or environment")]
+[MessageSummary("Create a space.")]
+[ChangeRisk(ChangeRisk.High)]
 public class CreateSpaceCommand : ICommand
 {
     public string Name { get; set; }

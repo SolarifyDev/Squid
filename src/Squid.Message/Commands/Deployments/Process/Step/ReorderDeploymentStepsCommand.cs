@@ -6,6 +6,8 @@ using Squid.Message.Response;
 namespace Squid.Message.Commands.Deployments.Process.Step;
 
 [RequiresPermission(Permission.ProcessEdit)]
+[MessageSummary("Reorder the steps of a deployment process.")]
+[ChangeRisk(ChangeRisk.Medium)]
 public class ReorderDeploymentStepsCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }

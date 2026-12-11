@@ -364,3 +364,14 @@ public sealed class SshDeployPackageE2EFixture : E2EFixtureBase<SshDeployPackage
         return (process.ExitCode, stdout, stderr);
     }
 }
+
+/// <summary>
+/// Every test class that uses <see cref="SshDeployPackageE2EFixture"/> shares ONE instance through this collection. The fixture is not
+/// generic, so its isolated database and containers are named after the fixture type: two class-fixture instances would share the same
+/// database and the first to finish would drop it under the other (57P01 "terminating connection due to administrator command").
+/// </summary>
+[CollectionDefinition(Name)]
+public sealed class SshDeployPackageE2ECollection : ICollectionFixture<SshDeployPackageE2EFixture>
+{
+    public const string Name = "SshDeployPackageE2E";
+}

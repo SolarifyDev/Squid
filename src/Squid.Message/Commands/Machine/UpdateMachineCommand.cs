@@ -21,11 +21,14 @@ namespace Squid.Message.Commands.Machine;
 /// when the machine is of the matching style.</para>
 /// </summary>
 [RequiresPermission(Permission.MachineEdit)]
+[MessageSummary("Update a machine's details and connection settings.")]
+[ChangeRisk(ChangeRisk.High)]
 public class UpdateMachineCommand : ICommand, ISpaceScoped
 {
     public int? SpaceId { get; set; }
 
     [ResourceScope(ResourceKind.Machine)]
+    [FromRouteValue("id")]
     public int MachineId { get; set; }
 
     // ── Common (any style) ──────────────────────────────────────────────
@@ -39,6 +42,7 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
     [ResourceScope(ResourceKind.Environment)]
     public List<int> EnvironmentIds { get; set; }
 
+    [ResourceScopeExempt("the machine service refuses a policy that is not of the machine's own space, the way a reference to another space reads as missing; a policy the machine already holds keeps saving")]
     public int? MachinePolicyId { get; set; }
 
     // ── KubernetesApi endpoint ──────────────────────────────────────────
@@ -90,9 +94,9 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
 
     public string BaseUrl { get; set; }
 
-    public string InlineGatewayToken { get; set; }
+    [SecretField] public string InlineGatewayToken { get; set; }
 
-    public string InlineHooksToken { get; set; }
+    [SecretField] public string InlineHooksToken { get; set; }
 
     // ── SSH endpoint ────────────────────────────────────────────────────
 
@@ -112,7 +116,7 @@ public class UpdateMachineCommand : ICommand, ISpaceScoped
 
     public string ProxyUsername { get; set; }
 
-    public string ProxyPassword { get; set; }
+    [SecretField] public string ProxyPassword { get; set; }
 
     // ── Shared across endpoints that support it (K8sApi / OpenClaw / SSH) ──
 

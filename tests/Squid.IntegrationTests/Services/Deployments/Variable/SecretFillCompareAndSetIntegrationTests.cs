@@ -15,7 +15,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Variable;
 /// The compare-and-set statements behind filling a secret an import left empty, on the real database: the conditional UPDATE
 /// writes only an empty sensitive value (or empty feed credentials) and nothing else — whatever the caller believed it read.
 /// </summary>
-public class SecretFillCompareAndSetIntegrationTests : TestBase
+public class SecretFillCompareAndSetIntegrationTests : IntegrationTestBase<SecretFillCompareAndSetIntegrationTests>
 {
     public SecretFillCompareAndSetIntegrationTests() : base("SecretFillCompareAndSet", "squid_it_secret_fill_cas")
     {

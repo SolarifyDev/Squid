@@ -6,43 +6,135 @@ using Squid.Message.Attributes;
 namespace Squid.UnitTests.Services.Authorization.Scopes;
 
 /// <summary>
-/// Guards the declarations the authorization pipeline relies on: a permissioned message that does not say which resources it acts on would
-/// be checked at space level only, which silently widens every scoped role. Adding a permissioned message therefore fails here until it
-/// either names its resources with [ResourceScope] or is deliberately declared [SpaceLevelResource] (and added to the pinned list below).
+/// Guards the declarations the authorization pipeline relies on. Every id of a resource that belongs to a space is declared with
+/// [ResourceScope], whether its kind also sits in projects and environments (a project, a release) or only in a space (an account, a feed, a
+/// lifecycle, a team, a machine policy): the pipeline evaluates the permission in that resource's space, so an
+/// undeclared id would let a caller reach another space. [SpaceLevelResource] therefore means the message carries no such id at all (it creates, lists, or acts on the space or on global
+/// things). Adding a permissioned message fails here until it does one or the other (and a space-level one is added to the pinned list below).
 /// </summary>
 public class MessageScopeGuardTests
 {
     private static readonly string[] ResourceIdSuffixes =
     [
         "ProjectId", "ProjectIds", "ProjectGroupId", "ProjectGroupIds", "EnvironmentId", "EnvironmentIds", "ReleaseId", "ReleaseIds", "DeploymentId", "DeploymentIds",
-        "ProcessId", "StepId", "ChannelId", "TaskId", "VariableSetId", "VariableSetIds", "MachineId", "MachineIds", "InterruptionId"
+        "ProcessId", "StepId", "ChannelId", "TaskId", "VariableSetId", "VariableSetIds", "MachineId", "MachineIds", "InterruptionId",
+        "LifecycleId", "AccountId", "CertificateId", "FeedId", "MachinePolicyId", "TeamId", "ScopedUserRoleId", "LibraryVariableSetId", "LibraryVariableSetIds"
     ];
 
+    // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] PinnedSpaceLevelMessages =
     [
-        "AddTeamMemberCommand", "AssignRoleToTeamCommand", "AutoMachineHealthCheckCommand", "ConfirmOctopusImportCommand", "ConnectOctopusImportCommand",
-        "CreateCertificateCommand", "CreateDeploymentAccountCommand", "CreateEnvironmentCommand", "CreateExternalFeedCommand", "CreateLifeCycleCommand",
-        "CreatePackageStoreCommand", "CreateProjectGroupCommand", "CreateSpaceCommand", "CreateTargetTagCommand", "CreateTeamCommand", "CreateUserApiKeyCommand", "CreateUserCommand",
-        "CreateUserRoleCommand", "DeleteBuiltInPackageVersionCommand", "DeleteCertificatesCommand", "DeleteDeploymentAccountsCommand", "DeleteExternalFeedsCommand",
-        "DeleteLifeCyclesCommand", "DeleteMachinePolicyCommand", "DeletePackageStoreCommand", "DeleteSpaceCommand", "DeleteTargetTagCommand", "DeleteTargetTagsCommand", "DeleteTeamCommand",
-        "DeleteUserApiKeyCommand", "DeleteUserRoleCommand", "EnforceRetentionPolicyCommand", "ExtractOctopusImportCommand", "FetchOctopusImportHistoryCommand",
-        "GenerateKubernetesAgentInstallScriptCommand", "GenerateTentacleInstallScriptCommand", "GetBuiltInPackageVersionRequest", "GetBuiltInRepositoryRetentionRequest",
-        "GetBuiltInRepositorySummaryRequest", "GetCertificatesRequest", "GetConnectionStatusRequest", "GetDeploymentAccountsRequest", "GetEnvironmentsRequest",
-        "GetExternalFeedsRequest", "GetLatestKubernetesAgentVersionRequest", "GetLifecycleRequest", "GetMachinePoliciesRequest", "GetMachinePolicyRequest",
-        "GetMachinesRequest", "GetOctopusImportPreviewRequest", "GetOctopusImportProjectsRequest", "GetOctopusImportStatusRequest", "GetPackageNotesRequest",
-        "GetPackageStoreRequest", "GetPackageVersionRuleRequest", "GetProjectGroupsRequest", "GetProjectSummariesRequest", "GetProjectsRequest",
-        "GetRecipeRecommendationsRequest", "GetSpaceManagersRequest", "GetSpaceRequest", "GetSpacesRequest", "GetTargetTagsRequest", "GetTeamMembersRequest", "GetTeamRequest",
-        "GetTeamRolesRequest", "GetTeamsRequest", "GetTentacleDownloadsRequest", "GetUserRoleRequest", "GetUserRolesRequest", "GetUsersRequest",
-        "ListApiKeysRequest", "ListBuiltInPackageVersionsRequest", "ListBuiltInPackagesRequest", "ListOctopusImportSessionsRequest", "ListOctopusServerProjectsRequest",
-        "ListPackageStoreProvidersRequest", "ListPackageStoresRequest", "ListPackageVersionRulesRequest", "ListTargetTagsRequest", "ListUserApiKeysRequest", "PreviewBuiltInRepositoryRetentionRequest",
-        "ProbeOctopusServerCommand", "PushBuiltInPackageCommand", "RegisterKubernetesAgentCommand", "RegisterTentacleListeningCommand", "RegisterTentaclePollingCommand",
-        "RemoveRoleFromTeamCommand", "RemoveTeamMemberCommand", "ReplaceCertificateCommand", "RotateBootstrapApiKeyCommand", "SaveMachinePolicyCommand",
-        "SearchFeedPackageVersionsRequest", "SearchFeedPackagesRequest", "SelectOctopusImportProjectsCommand", "SendOpenClawChatCommand",
-        "SetBuiltInRepositoryRetentionCommand", "SetDefaultPackageStoreCommand", "SetPackageVersionRuleCommand", "TestDeploymentAccountCommand",
-        "TestDeploymentAccountTargetsCommand", "TestExternalFeedCommand", "TestPackageStoreCommand", "TestPackageStoreSettingsCommand", "TestSavedDeploymentAccountCommand",
-        "UpdateCertificateCommand", "UpdateDeploymentAccountCommand", "UpdateExternalFeedCommand", "UpdateLifeCycleCommand", "UpdatePackageStoreCommand",
-        "UpdateRoleScopeCommand", "UpdateSpaceCommand", "UpdateTeamCommand", "UpdateUserRoleCommand", "UpdateUserStatusCommand", "UploadOctopusImportCommand",
-        "ValidateOctopusImportCommand"
+        "AutoMachineHealthCheckCommand",
+        "BuiltInPackageListRequest",
+        "BuiltInPackageVersionListRequest",
+        "ConfirmOctopusImportCommand",
+        "ConnectOctopusImportCommand",
+        "CreateCertificateCommand",
+        "CreateDeploymentAccountCommand",
+        "CreateEnvironmentCommand",
+        "CreateExternalFeedCommand",
+        "CreateLifeCycleCommand",
+        "CreatePackageStoreCommand",
+        "CreatePackageUploadTicketCommand",
+        "CreateProjectGroupCommand",
+        "CreateSpaceCommand",
+        "CreateTargetTagCommand",
+        "CreateTeamCommand",
+        "CreateUserApiKeyCommand",
+        "CreateUserCommand",
+        "CreateUserRoleCommand",
+        "DeleteBuiltInPackageVersionCommand",
+        "DeletePackageStoreCommand",
+        "DeleteSpaceCommand",
+        "DeleteTargetTagCommand",
+        "DeleteUserApiKeyCommand",
+        "DeleteUserRoleCommand",
+        "EnforceRetentionPolicyCommand",
+        "ExternalFeedListRequest",
+        "ExtractOctopusImportCommand",
+        "FetchOctopusImportHistoryCommand",
+        "GenerateKubernetesAgentInstallScriptCommand",
+        "GenerateTentacleInstallScriptCommand",
+        "GetBuiltInPackageVersionRequest",
+        "GetBuiltInRepositoryRetentionRequest",
+        "GetBuiltInRepositorySummaryRequest",
+        "GetCertificatesRequest",
+        "GetConnectionStatusRequest",
+        "GetDeploymentAccountsRequest",
+        "GetEnvironmentsRequest",
+        "GetExternalFeedRequest",
+        "GetExternalFeedsRequest",
+        "GetLatestKubernetesAgentVersionRequest",
+        "GetLifecycleRequest",
+        "GetMachinePoliciesRequest",
+        "GetMachinesRequest",
+        "GetOctopusImportPreviewRequest",
+        "GetOctopusImportProjectsRequest",
+        "GetOctopusImportStatusRequest",
+        "GetPackageStoreRequest",
+        "GetProjectGroupsRequest",
+        "GetProjectSummariesRequest",
+        "GetProjectsRequest",
+        "GetRecipeRecommendationsRequest",
+        "GetServerCertificateRotationRequest",
+        "GetSpaceManagersRequest",
+        "GetSpaceRequest",
+        "GetSpacesRequest",
+        "GetTargetTagsRequest",
+        "GetTeamMembersRequest",
+        "GetTeamRequest",
+        "GetTeamRolesRequest",
+        "GetTeamsRequest",
+        "GetTentacleDownloadsRequest",
+        "GetUserRoleRequest",
+        "GetUserRolesRequest",
+        "GetUsersRequest",
+        "ListApiKeysRequest",
+        "ListBuiltInPackageVersionsRequest",
+        "ListBuiltInPackagesRequest",
+        "ListCertificatesRequest",
+        "ListDeploymentAccountsRequest",
+        "ListEnvironmentsRequest",
+        "ListLifecyclesRequest",
+        "ListMachinePoliciesRequest",
+        "ListMachinesRequest",
+        "ListOctopusImportSessionsRequest",
+        "ListOctopusServerProjectsRequest",
+        "ListPackageStoreProvidersRequest",
+        "ListPackageStoresRequest",
+        "ListProjectGroupsRequest",
+        "ListProjectsRequest",
+        "ListSpacesRequest",
+        "ListTargetTagsRequest",
+        "ListTeamsRequest",
+        "ListUserApiKeysRequest",
+        "ListUserRolesRequest",
+        "ListUsersRequest",
+        "PackageStoreListRequest",
+        "PackageStoreProviderListRequest",
+        "PreviewBuiltInRepositoryRetentionRequest",
+        "ProbeOctopusServerCommand",
+        "PushBuiltInPackageCommand",
+        "RegisterKubernetesAgentCommand",
+        "RegisterTentacleListeningCommand",
+        "RegisterTentaclePollingCommand",
+        "RevokeTargetEnrollmentTicketCommand",
+        "RotateBootstrapApiKeyCommand",
+        "SelectOctopusImportProjectsCommand",
+        "SendOpenClawChatCommand",
+        "SetBuiltInRepositoryRetentionCommand",
+        "SetDefaultPackageStoreCommand",
+        "TestDeploymentAccountCommand",
+        "TestPackageStoreCommand",
+        "TestPackageStoreSettingsCommand",
+        "UpdatePackageStoreCommand",
+        "UpdateSpaceAgentPolicyCommand",
+        "UpdateSpaceCommand",
+        "UpdateUserRoleCommand",
+        "UpdateUserStatusCommand",
+        "UploadOctopusImportCommand",
+        "UploadPackageWithTicketCommand",
+        "ValidateOctopusImportCommand",
     ];
 
     public static TheoryData<string> PermissionedMessageNames => new(PermissionedMessages().Select(t => t.Name));
@@ -73,6 +165,12 @@ public class MessageScopeGuardTests
         var actual = PermissionedMessages().Where(t => t.GetCustomAttribute<SpaceLevelResourceAttribute>() != null).Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
         actual.ShouldBe(PinnedSpaceLevelMessages.OrderBy(n => n, StringComparer.Ordinal).ToArray(), customMessage: "declaring a permissioned message space-level exempts it from every project/environment/project group scope: update the pinned list deliberately");
+    }
+
+    [Fact]
+    public void PinnedSpaceLevelMessages_IsSortedWithoutDuplicates()
+    {
+        PinnedSpaceLevelMessages.ShouldBe(PinnedSpaceLevelMessages.Distinct().OrderBy(n => n, StringComparer.Ordinal).ToArray(), customMessage: "one entry per line, sorted ordinally, so parallel additions merge cleanly");
     }
 
     [Theory]

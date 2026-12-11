@@ -1,3 +1,5 @@
+using Squid.Core.Services.Common.Exceptions;
+
 namespace Squid.Core.Services.Deployments.Releases.Exceptions;
 
 public abstract class CreateReleaseAssertionException : InvalidOperationException
@@ -77,7 +79,7 @@ public sealed class ChannelRulesCannotBeIgnoredException : CreateReleaseAssertio
     }
 }
 
-public sealed class ReleaseDuplicateVersionException : CreateReleaseAssertionException
+public sealed class ReleaseDuplicateVersionException : CreateReleaseAssertionException, IResourceConflictException
 {
     public int ProjectId { get; }
 
@@ -91,5 +93,42 @@ public sealed class ReleaseDuplicateVersionException : CreateReleaseAssertionExc
         ProjectId = projectId;
         ChannelId = channelId;
         Version = version;
+    }
+}
+
+public sealed class ReleaseDefaultChannelNotFoundException : CreateReleaseAssertionException
+{
+    public int ProjectId { get; }
+
+    public ReleaseDefaultChannelNotFoundException(int projectId)
+        : base($"Project {projectId} has no default channel; pass channelId")
+    {
+        ProjectId = projectId;
+    }
+}
+
+public sealed class ReleaseVersionRequiredException : CreateReleaseAssertionException
+{
+    public int ProjectId { get; }
+
+    public int ChannelId { get; }
+
+    public ReleaseVersionRequiredException(int projectId, int channelId, string reason)
+        : base($"A version is required for the release of project {projectId} in channel {channelId}: {reason}")
+    {
+        ProjectId = projectId;
+        ChannelId = channelId;
+    }
+}
+
+/// <summary>A release asked for without a version for some of its package steps, where Squid found none: each problem names the step and why.</summary>
+public sealed class ReleasePackageVersionsUnresolvedException : CreateReleaseAssertionException
+{
+    public IReadOnlyList<string> Problems { get; }
+
+    public ReleasePackageVersionsUnresolvedException(IReadOnlyList<string> problems)
+        : base($"No package version could be chosen: {string.Join("; ", problems)}. Select a version for each in selectedPackages")
+    {
+        Problems = problems;
     }
 }

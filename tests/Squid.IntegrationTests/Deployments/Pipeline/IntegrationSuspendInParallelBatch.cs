@@ -132,6 +132,8 @@ public class IntegrationSuspendInParallelBatch : DeploymentFixtureBase
 
         public Task<List<DeploymentInterruption>> GetPendingInterruptionsAsync(int serverTaskId, CancellationToken ct = default) => inner.GetPendingInterruptionsAsync(serverTaskId, ct);
 
+        public Task<Squid.Message.Response.PagedResult<Squid.Message.Models.Deployments.Interruption.InterruptionDto>> ListPendingInterruptionsAsync(Squid.Message.Requests.Deployments.Interruption.ListTaskInterruptionsRequest request, CancellationToken ct = default) => inner.ListPendingInterruptionsAsync(request, ct);
+
         public Task<DeploymentInterruption> FindResolvedInterruptionAsync(int serverTaskId, string stepName, string actionName, string machineName, CancellationToken ct = default) => inner.FindResolvedInterruptionAsync(serverTaskId, stepName, actionName, machineName, ct);
 
         public Task CancelPendingInterruptionsAsync(int serverTaskId, CancellationToken ct = default) => inner.CancelPendingInterruptionsAsync(serverTaskId, ct);

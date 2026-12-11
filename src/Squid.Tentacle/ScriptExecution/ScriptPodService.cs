@@ -26,6 +26,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private readonly KubernetesSettings _kubernetesSettings;
     private readonly KubernetesPodManager _podManager;
     private readonly IKubernetesPodOperations? _podOps;
+    private readonly ScriptKeySecrets _keySecrets;
     private readonly ConcurrentDictionary<string, ScriptPodContext> _scripts = new();
     private readonly ConcurrentDictionary<string, (ScriptStatusResponse Response, DateTimeOffset CreatedAt)> _terminalResults = new();
 
@@ -66,6 +67,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         _kubernetesSettings = kubernetesSettings;
         _podManager = podManager;
         _podOps = podOps;
+        _keySecrets = new ScriptKeySecrets(podOps, kubernetesSettings.TentacleNamespace);
         _mutexTimeout = TimeSpan.FromMinutes(kubernetesSettings.IsolationMutexTimeoutMinutes);
     }
 
@@ -86,6 +88,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     /// </summary>
     private T StartOnce<T>(StartScriptCommand command, Func<T?> peekKnown, Func<ScriptStatusResponse, T> map) where T : class
     {
+        TicketIdValidator.EnsureValid(command.ScriptTicket.TaskId);
+
         StartAdmission admission;
         ScriptStatusResponse? rejection;
 
@@ -126,7 +130,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
         if (IsQueuedOrLaunching(ticketId)) return new ScriptStatusResponse(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), 0);
 
-        var persisted = TryBuildStatusFromPersistedState(ticket, Path.Combine(_tentacleSettings.WorkspacePath, ticketId));
+        var persisted = TryBuildStatusFromPersistedState(ticket, WorkspaceFor(ticketId));
 
         if (persisted != null) Log.Information("Redelivered StartScript for ticket {TicketId} — returning persisted state", ticketId);
 
@@ -272,6 +276,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         var wrappedCommand = WrapCommandWithEosMarker(command, eosMarkerToken);
 
         var workDir = PrepareWorkspace(ticketId, wrappedCommand);
+        var password = SensitivePasswordOf(wrappedCommand);
 
         // Persist generic "Starting" state before pod creation so a crash
         // between CreatePod and the in-memory _scripts insert leaves a
@@ -284,11 +289,13 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             // Script pod always created in agent namespace — PVC, ServiceAccount, and
             // ImagePullSecrets are namespace-scoped and only exist in the agent namespace.
             // TargetNamespace is for kubectl context wrapping (handled by the intent renderer).
-            var podName = _podManager.CreatePod(ticketId, additionalLabels: command.Labels);
+            var keySecretName = _keySecrets.TryUpsert(ticketId, password);
+            var podName = _podManager.CreatePod(ticketId, additionalLabels: command.Labels, keySecretName: keySecretName);
             RemovePendingSecret(ticketId);
+            OwnKeySecretByPod(ticketId, password, podName, keySecretName);
 
             var ctx = new ScriptPodContext(ticketId, podName, workDir, eosMarkerToken);
-            ctx.SensitiveValues = SensitiveVariableDecryptor.ExtractSensitiveValues(workDir);
+            ctx.SensitiveValues = SensitiveVariableDecryptor.ExtractSensitiveValues(workDir, password);
             _scripts[ticketId] = ctx;
             TentacleMetrics.ScriptStarted();
             StartLogStream(ctx);
@@ -307,6 +314,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         catch
         {
             RemovePendingSecret(ticketId);
+            _keySecrets.Delete(ticketId);
             DeletePersistedStateIfAny(workDir);
             CleanupWorkspace(workDir);
             throw;
@@ -595,7 +603,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             // so a Running answer here (exit code 0) could be taken for success.
             if (launching) return CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult);
 
-            DeletePersistedStateIfAny(Path.Combine(_tentacleSettings.WorkspacePath, command.Ticket.TaskId));
+            DeletePersistedStateIfAny(WorkspaceFor(command.Ticket.TaskId));
 
             return CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult);
         }
@@ -614,7 +622,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         _lostResults.TryRemove(ticket.TaskId, out _);
 
         if (recordFinal?.Invoke(terminal) ?? true)
-            DeletePersistedStateIfAny(Path.Combine(_tentacleSettings.WorkspacePath, ticket.TaskId));
+            DeletePersistedStateIfAny(WorkspaceFor(ticket.TaskId));
 
         return terminal;
     }
@@ -654,7 +662,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private int ReadPodExitCode(ScriptPodContext ctx)
         => _podManager.GetScriptContainerTermination(ctx.PodName)?.ExitCode ?? _podManager.GetPodExitCode(ctx.PodName);
 
-    private void DeleteScriptPod(ScriptPodContext ctx) => _podManager.DeletePod(ctx.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+    // Every removal of a script pod goes through here, so the pod's key Secret never outlives it (the owner reference is the backstop if the agent dies first).
+    private void DeleteScriptPod(ScriptPodContext ctx)
+    {
+        _podManager.DeletePod(ctx.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+        _keySecrets.Delete(ctx.TicketId);
+    }
 
     private static readonly TimeSpan PodTerminationWait = TimeSpan.FromSeconds(30);
 
@@ -751,7 +764,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     {
         Interlocked.Decrement(ref _pendingCount);
         RemovePendingSecret(ticket.TaskId);
-        DeletePersistedStateIfAny(Path.Combine(_tentacleSettings.WorkspacePath, ticket.TaskId));
+        DeletePersistedStateIfAny(WorkspaceFor(ticket.TaskId));
         TentacleMetrics.ScriptCanceled();
 
         return CompletedResponse(ticket, ScriptExitCodes.Canceled);
@@ -761,7 +774,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     {
         StopLogStream(ctx);
         PersistCompleteState(ticket.TaskId, ctx.WorkDir, ScriptExitCodes.Canceled, ctx.LogSequence);
-        _podManager.DeletePod(ctx.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+        DeleteScriptPod(ctx);
         CleanupWorkspace(ctx.WorkDir);
 
         TentacleMetrics.ScriptCanceled();
@@ -771,7 +784,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
     private ScriptStatusResponse CancelUnknown(ScriptTicket ticket)
     {
-        DeletePersistedStateIfAny(Path.Combine(_tentacleSettings.WorkspacePath, ticket.TaskId));
+        DeletePersistedStateIfAny(WorkspaceFor(ticket.TaskId));
 
         return CompletedResponse(ticket, ScriptExitCodes.Canceled);
     }

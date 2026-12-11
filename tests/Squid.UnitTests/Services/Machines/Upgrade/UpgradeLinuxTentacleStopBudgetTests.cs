@@ -111,10 +111,10 @@ public sealed class UpgradeLinuxTentacleStopBudgetTests : IDisposable
     public void Script_RestartAndRollbackWaits_AreSizedFromTheUnit_NotFixedConstants()
     {
         RenderedScript.ShouldContain("TimeoutStopUSec");
-        RenderedScript.ShouldContain("timeout \"$RESTART_TIMEOUT_SECS\" sudo systemctl restart");
+        RenderedScript.ShouldContain("timeout \"$RESTART_TIMEOUT_SECS\" \"${SVCCTL[@]}\" restart");
         RenderedScript.ShouldNotContain("timeout 90 sudo systemctl restart", customMessage: "a fixed 90s restart cap is shorter than the agent's 300s drain");
-        RenderedScript.ShouldNotContain("timeout 30 sudo systemctl stop", customMessage: "a fixed 30s stop cap abandons a draining agent");
-        RenderedScript.ShouldNotContain("timeout 30 sudo systemctl restart", customMessage: "package rollback restart must use the drain-aware cap too");
+        RenderedScript.ShouldNotContain("timeout 30 \"${SVCCTL[@]}\" stop", customMessage: "a fixed 30s stop cap abandons a draining agent");
+        RenderedScript.ShouldNotContain("timeout 30 \"${SVCCTL[@]}\" restart", customMessage: "package rollback restart must use the drain-aware cap too");
     }
 
     [Fact]
@@ -122,10 +122,10 @@ public sealed class UpgradeLinuxTentacleStopBudgetTests : IDisposable
     {
         System.Text.RegularExpressions.Regex.Matches(RenderedScript, @"\n {2,4}stop_unit_or_fail_rollback """).Count.ShouldBe(4, "versioned + tarball + apt + yum rollback");
 
-        RenderedScript.ShouldContain("\n  stop_unit_or_fail_rollback \"install directories not modified, previous version intact\"\n\n  sudo ln -sfn \"$OLD_VER_TARGET\"", customMessage: "versioned: wait before repointing current");
-        RenderedScript.ShouldContain("preserved in $BAK_DIR\"\n  sudo rm -rf \"$INSTALL_DIR\"\n  sudo mv \"$BAK_DIR\"", customMessage: "tarball: wait before removing the live install dir");
-        RenderedScript.ShouldContain("manual downgrade required\"\n\n  ROLLBACK_INSTALL_OK=0\n  if sudo dpkg -i --force-downgrade", customMessage: "apt: wait before dpkg replaces files");
-        RenderedScript.ShouldContain("manual downgrade required\"\n\n    if sudo \"$YUM_BIN_FOR_ROLLBACK\" downgrade", customMessage: "yum: wait before dnf replaces files");
+        RenderedScript.ShouldContain("\n  stop_unit_or_fail_rollback \"install directories not modified, previous version intact\"\n\n  ln -sfn \"$OLD_VER_TARGET\"", customMessage: "versioned: wait before repointing current");
+        RenderedScript.ShouldContain("preserved in $BAK_DIR\"\n  if [ \"$PHASE_B_AS_ROOT\" = \"1\" ]; then\n    sudo rm -rf \"$INSTALL_DIR\"", customMessage: "tarball: wait before removing the live install dir");
+        RenderedScript.ShouldContain("manual downgrade required\"\n\n  ROLLBACK_INSTALL_OK=0\n  if rollback_apt_snapshot >/dev/null", customMessage: "apt: wait before dpkg replaces files");
+        RenderedScript.ShouldContain("manual downgrade required\"\n\n    if rollback_yum_downgrade >/dev/null", customMessage: "yum: wait before dnf replaces files");
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public sealed class UpgradeLinuxTentacleStopBudgetTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "states"), states + "\n");
         File.WriteAllText(Path.Combine(_dir, "counter"), "0");
 
-        var script = "set -uo pipefail\nSERVICE_NAME=fake\nemit_event() { :; }\nwrite_status() { echo \"[status] $*\"; }\n"
+        var script = "set -uo pipefail\nSERVICE_NAME=fake\nSVCCTL=(sudo systemctl)\nemit_event() { :; }\nwrite_status() { echo \"[status] $*\"; }\n"
                      + RenderedScript.Substring(start, end - start)
                      + body + "\n";
         var scriptPath = Path.Combine(_dir, "run.sh");
