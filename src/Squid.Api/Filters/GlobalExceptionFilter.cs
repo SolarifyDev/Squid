@@ -4,6 +4,7 @@ using Serilog;
 using Squid.Api.Errors;
 using Squid.Api.Routing;
 using Squid.Core.Middlewares.DryRun;
+using Squid.Core.Middlewares.SpaceScope;
 
 namespace Squid.Api.Filters;
 
@@ -45,8 +46,17 @@ public class GlobalExceptionFilter : IExceptionFilter
         context.ExceptionHandled = true;
     }
 
-    // Canonical routes answer marked not-found / conflict exceptions with 404 / 409; legacy routes keep the shared mapping.
-    private static HttpStatusCode StatusForRoute(ExceptionContext context, HttpStatusCode mapped) => ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, mapped));
+    // Canonical routes answer cross-space denials with 403 and marked not-found / conflict exceptions with 404 / 409; legacy routes keep the
+    // shared mapping so their pinned responses stay byte-for-byte what main answered.
+    private static HttpStatusCode StatusForRoute(ExceptionContext context, HttpStatusCode mapped)
+    {
+        if (context.Exception is CrossSpaceAccessDeniedException && IsCanonical(context)) mapped = HttpStatusCode.Forbidden;
+
+        return ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, mapped));
+    }
+
+    private static bool IsCanonical(ExceptionContext context) =>
+        context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<CanonicalRouteMetadata>() != null;
 
     private static void WriteRetryAfter(ExceptionContext context)
     {

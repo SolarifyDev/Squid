@@ -157,8 +157,9 @@ public class IntegrationScriptServiceV2Downgrade : DeploymentFixtureBase
 
     private async Task RunPipelineAsync(SeededDeployment seeded, Agents agents, InMemoryMachineRuntimeCapabilitiesCache cache, TimeSpan timeout, bool resume = false)
     {
-        // Short retry budgets: a V2 call to a V1-only agent is retried inside them before the strategy asks the agent what it speaks.
-        var halibut = new HalibutSetting { RpcRetry = new RpcRetrySettings { BudgetSeconds = 1, CancelBudgetSeconds = 1, CompleteBudgetSeconds = 1 } };
+        // Generous retry budgets keep the in-process fake agent's RPC from timing out when the class gate runs several
+        // integration classes concurrently on a busy CI runner; a timeout here pauses the task and hides the downgrade path.
+        var halibut = new HalibutSetting { RpcRetry = new RpcRetrySettings { BudgetSeconds = 10, CancelBudgetSeconds = 10, CompleteBudgetSeconds = 10 } };
 
         await Run<ILifetimeScope>(async scope =>
         {

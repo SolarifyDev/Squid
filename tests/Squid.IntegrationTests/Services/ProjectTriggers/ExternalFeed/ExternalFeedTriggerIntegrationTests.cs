@@ -11,6 +11,7 @@ using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Feeds;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Runtime;
+using Squid.IntegrationTests.Base;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
@@ -19,7 +20,7 @@ using Squid.Message.Requests.Deployments.ExternalFeed;
 
 namespace Squid.IntegrationTests.Services.ProjectTriggers.Feeds;
 
-public class ExternalFeedTriggerIntegrationTests() : TestBase("external-feed-trigger", "squid_test_external_feed_trigger")
+public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<ExternalFeedTriggerIntegrationTests>("external-feed-trigger", "squid_test_external_feed_trigger")
 {
     private const int Owner = 71;
     private readonly Clock _clock = new();
