@@ -1,5 +1,5 @@
 using Npgsql;
-using Squid.Core.Settings.System;
+using Squid.Core.Persistence;
 
 namespace Squid.Core.Services.Security.Rewrap;
 
@@ -16,7 +16,7 @@ public interface IAtRestRewrapLock : IScopedDependency
     Task<IAsyncDisposable> TryAcquireAsync(CancellationToken cancellationToken = default);
 }
 
-public sealed class PostgresAtRestRewrapLock(SquidConnectionString connectionString) : IAtRestRewrapLock
+public sealed class PostgresAtRestRewrapLock : IAtRestRewrapLock
 {
     internal const int AdvisoryLockClass = 0x52455752; // "REWR"
     internal const int AdvisoryLockKey = 1;
@@ -24,12 +24,24 @@ public sealed class PostgresAtRestRewrapLock(SquidConnectionString connectionStr
     private const string TryLockSql = "SELECT pg_try_advisory_lock($1, $2)";
     private const string UnlockSql = "SELECT pg_advisory_unlock($1, $2)";
 
+    private readonly string _connectionString;
+
+    public PostgresAtRestRewrapLock(SquidDbContext db)
+        : this(db?.Database.GetConnectionString())
+    {
+    }
+
+    internal PostgresAtRestRewrapLock(string connectionString)
+    {
+        _connectionString = connectionString;
+    }
+
     public async Task<IAsyncDisposable> TryAcquireAsync(CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(connectionString?.Value))
+        if (string.IsNullOrWhiteSpace(_connectionString))
             return NoOpLockHandle.Instance;
 
-        var connection = new NpgsqlConnection(connectionString.Value);
+        var connection = new NpgsqlConnection(_connectionString);
         try
         {
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);

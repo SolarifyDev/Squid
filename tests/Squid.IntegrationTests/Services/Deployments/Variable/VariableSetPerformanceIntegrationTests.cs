@@ -3,13 +3,13 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
+using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Security;
 using Squid.Core.Services.Security.Rewrap;
 using Squid.Core.Settings.Security;
-using Squid.Core.Settings.System;
 using Squid.Core.Setup.Secrets;
 using Squid.Message.Commands.Deployments.Variable;
 using Squid.Message.Enums;
@@ -186,9 +186,9 @@ public class VariableSetPerformanceIntegrationTests : IntegrationTestBase<Variab
     [Fact]
     public async Task PostgresAtRestRewrapLock_SerializesClusterWideAndReleasesCleanly()
     {
-        var connStr = await Run<SquidConnectionString, string>(s => Task.FromResult(s.Value));
-        var lock1 = new PostgresAtRestRewrapLock(new SquidConnectionString(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["SquidStore:ConnectionString"] = connStr }).Build()));
-        var lock2 = new PostgresAtRestRewrapLock(new SquidConnectionString(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["SquidStore:ConnectionString"] = connStr }).Build()));
+        var connStr = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
+        var lock1 = new PostgresAtRestRewrapLock(connStr);
+        var lock2 = new PostgresAtRestRewrapLock(connStr);
 
         await using (var handle1 = await lock1.TryAcquireAsync())
         {
@@ -203,7 +203,7 @@ public class VariableSetPerformanceIntegrationTests : IntegrationTestBase<Variab
     [Fact]
     public async Task AtRestRewrapService_UpgradesServerSecretRowFromV2ToV3_AndSecondRunIsNoOp()
     {
-        var connStr = await Run<SquidConnectionString, string>(s => Task.FromResult(s.Value));
+        var connStr = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
         var v2ServerSecret = await Run<IConfiguration, string>(cfg =>
         {
             var v2Config = new ConfigurationBuilder()

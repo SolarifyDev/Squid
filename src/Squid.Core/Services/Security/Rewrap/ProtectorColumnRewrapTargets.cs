@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Npgsql;
+using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -10,7 +11,6 @@ using Squid.Core.Services.Deployments.Certificates;
 using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.Storage;
-using Squid.Core.Settings.System;
 using Squid.Core.Setup.Secrets;
 
 namespace Squid.Core.Services.Security.Rewrap;
@@ -443,7 +443,7 @@ public sealed class MachineEndpointAtRestRewrapTarget(
 }
 
 public sealed class ServerSecretAtRestRewrapTarget(
-    SquidConnectionString connectionString,
+    SquidDbContext db,
     IVariableEncryptionService encryptionService) : IAtRestRewrapTarget
 {
     private const string SelectAllSql = "SELECT name, value FROM server_secret ORDER BY name";
@@ -455,12 +455,13 @@ public sealed class ServerSecretAtRestRewrapTarget(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (string.IsNullOrWhiteSpace(connectionString?.Value))
+        var connStr = db?.Database.GetConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
             return new AtRestRewrapTargetResult(Name, RewrappedCount: 0, RemainingCount: 0, FailedCount: 0);
 
         var rows = new List<(string SecretName, string Value)>();
 
-        await using var connection = new NpgsqlConnection(connectionString.Value);
+        await using var connection = new NpgsqlConnection(connStr);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         await using (var selectCmd = new NpgsqlCommand(SelectAllSql, connection))
