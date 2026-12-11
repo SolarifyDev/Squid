@@ -37,9 +37,7 @@ public class DeploymentAccountDataProvider(IRepository repository, IUnitOfWork u
     // Parallel targets load their account through this scope's shared DbContext, so that read goes through the gate.
     private readonly IScopedDbGate _dbGate = dbGate ?? new ScopedDbGate();
 
-    // The V2 envelope derives its key from a random per-payload salt, so the legacy
-    // KDF-scope argument (a V1-only deterministic-salt input) is irrelevant for accounts,
-    // which only ever write V2. Pass a constant.
+    // Scope 0 with a domain-specific Purpose: V2 ignores scope, while V3 binds (Purpose, ScopeId) into HKDF info and AAD.
     private const int CredentialsKdfScope = 0;
 
     public async Task<DeploymentAccount> GetAccountByIdAsync(int accountId, CancellationToken cancellationToken = default)
@@ -133,12 +131,14 @@ public class DeploymentAccountDataProvider(IRepository repository, IUnitOfWork u
         return query;
     }
 
+    internal static readonly EncryptionContext CredentialsContext = new(EncryptionPurposes.AccountCredentials, CredentialsKdfScope);
+
     // Protect is idempotent (null/empty/already-encrypted passes through), so a re-save never double-wraps.
     private void EncryptCredentials(DeploymentAccount account)
     {
         if (account == null) return;
 
-        account.Credentials = protector.Protect(account.Credentials, CredentialsKdfScope);
+        account.Credentials = protector.Protect(account.Credentials, CredentialsContext);
     }
 
     private async Task<DeploymentAccount> DecryptCredentialsAsync(DeploymentAccount account)
@@ -146,7 +146,7 @@ public class DeploymentAccountDataProvider(IRepository repository, IUnitOfWork u
         if (account == null || string.IsNullOrEmpty(account.Credentials)) return account;
 
         // Read-both: a plaintext (unprefixed) value is returned verbatim by Unprotect.
-        account.Credentials = await protector.UnprotectAsync(account.Credentials, CredentialsKdfScope).ConfigureAwait(false);
+        account.Credentials = await protector.UnprotectAsync(account.Credentials, CredentialsContext).ConfigureAwait(false);
 
         return account;
     }

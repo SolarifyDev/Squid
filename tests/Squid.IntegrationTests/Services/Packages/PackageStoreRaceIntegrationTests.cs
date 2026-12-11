@@ -226,7 +226,7 @@ public class PackageStoreRaceIntegrationTests : IntegrationTestBase<PackageStore
 
         var raw = (await RawRowAsync(dto.Id)).Secret;
 
-        raw.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        raw.ShouldStartWith("SQUID_ENCRYPTED_V2:");
         raw.ShouldNotContain(Token);
     }
 
@@ -245,7 +245,7 @@ public class PackageStoreRaceIntegrationTests : IntegrationTestBase<PackageStore
 
         var raw = (await RawRowAsync(dto.Id)).Secret;
 
-        raw.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        raw.ShouldStartWith("SQUID_ENCRYPTED_V2:");
         raw.ShouldNotContain(Token);
     }
 

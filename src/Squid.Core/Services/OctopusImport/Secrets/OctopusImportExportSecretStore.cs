@@ -35,8 +35,10 @@ public interface IOctopusImportExportSecretStore : IScopedDependency
 /// </summary>
 public sealed class OctopusImportExportSecretStore(IOctopusImportSessionDataProvider dataProvider, Lazy<IVariableEncryptionService> encryption, ICurrentUser currentUser) : IOctopusImportExportSecretStore
 {
-    /// <summary>Scope passed to the encryption service (log context / legacy V1 KDF). NOT a domain separator — see <see cref="PurposeTag"/>.</summary>
+    /// <summary>Scope passed to the encryption service (log context / legacy V1 KDF / V3 AAD). Combined with <see cref="PurposeTag"/> and <see cref="EncryptionPurposes.OctopusExportPassword"/>.</summary>
     public const int ExportPasswordKdfScope = -1001;
+
+    private static readonly EncryptionContext Context = new(EncryptionPurposes.OctopusExportPassword, ExportPasswordKdfScope);
 
     /// <summary>Prepended to the password inside the authenticated envelope; a loaded plaintext without it is rejected. Persisted format — pinned.</summary>
     public const string PurposeTag = "squid.octopus-import.export-password.v1\n";
@@ -80,7 +82,7 @@ public sealed class OctopusImportExportSecretStore(IOctopusImportSessionDataProv
     {
         if (!TryGetEncryption(out var service)) return NotRetainedMarker;
 
-        return service.EncryptAsync(PurposeTag + password, ExportPasswordKdfScope);
+        return service.Encrypt(PurposeTag + password, Context);
     }
 
     private string UnprotectOrNull(string stored)
@@ -100,7 +102,7 @@ public sealed class OctopusImportExportSecretStore(IOctopusImportSessionDataProv
     {
         try
         {
-            var plaintext = service.Decrypt(envelope, ExportPasswordKdfScope);
+            var plaintext = service.Decrypt(envelope, Context);
 
             if (plaintext.StartsWith(PurposeTag, StringComparison.Ordinal)) return plaintext[PurposeTag.Length..];
 

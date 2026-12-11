@@ -146,9 +146,11 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
             .ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    internal static readonly EncryptionContext PasswordContext = new(EncryptionPurposes.FeedPassword, PasswordKdfScope);
+
     public Task<int> SetCredentialsIfEmptyAsync(int feedId, string username, string password, CancellationToken cancellationToken = default)
     {
-        var protectedPassword = protector.Protect(password, PasswordKdfScope);
+        var protectedPassword = protector.Protect(password, PasswordContext);
         var fileUsername = string.IsNullOrEmpty(username) ? null : username;
 
         return repository.Database.ExecuteSqlInterpolatedAsync($"UPDATE external_feed SET username = COALESCE({fileUsername}, username), password = {protectedPassword}, last_modified_date = now() WHERE id = {feedId} AND (password IS NULL OR password = '') AND (username IS NULL OR username = '' OR username = {fileUsername})", cancellationToken);
@@ -159,7 +161,7 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
     {
         if (feed == null) return;
 
-        feed.Password = protector.Protect(feed.Password, PasswordKdfScope);
+        feed.Password = protector.Protect(feed.Password, PasswordContext);
     }
 
     private async Task<Persistence.Entities.Deployments.ExternalFeed> DecryptPasswordAsync(Persistence.Entities.Deployments.ExternalFeed feed)
@@ -167,7 +169,7 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
         if (feed == null || string.IsNullOrEmpty(feed.Password)) return feed;
 
         // Read-both: a plaintext (unprefixed) value is returned verbatim by Unprotect.
-        feed.Password = await protector.UnprotectAsync(feed.Password, PasswordKdfScope).ConfigureAwait(false);
+        feed.Password = await protector.UnprotectAsync(feed.Password, PasswordContext).ConfigureAwait(false);
 
         return feed;
     }

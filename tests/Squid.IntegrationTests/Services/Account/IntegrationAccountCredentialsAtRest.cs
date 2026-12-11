@@ -47,7 +47,7 @@ public class IntegrationAccountCredentialsAtRest : IntegrationTestBase<Integrati
             var raw = await repository.Query<DeploymentAccount>(a => a.Id == id).FirstOrDefaultAsync().ConfigureAwait(false);
 
             raw.ShouldNotBeNull();
-            raw.Credentials.ShouldStartWith("SQUID_ENCRYPTED_V3:",
+            raw.Credentials.ShouldStartWith("SQUID_ENCRYPTED_V2:",
                 customMessage: "the persisted credentials column must be a V2 envelope, never cleartext");
             raw.Credentials.ShouldNotContain(Secret,
                 customMessage: "the secret must not survive verbatim in the DB column");
@@ -120,7 +120,7 @@ public class IntegrationAccountCredentialsAtRest : IntegrationTestBase<Integrati
         {
             var raw = await repository.Query<DeploymentAccount>(a => a.Id == id).FirstOrDefaultAsync().ConfigureAwait(false);
 
-            raw.Credentials.ShouldStartWith("SQUID_ENCRYPTED_V3:",
+            raw.Credentials.ShouldStartWith("SQUID_ENCRYPTED_V2:",
                 customMessage: "a read+decrypt followed by an unrelated SaveChanges in the same scope must NOT flush plaintext back — reads must be AsNoTracking");
         }).ConfigureAwait(false);
     }
@@ -149,7 +149,7 @@ public class IntegrationAccountCredentialsAtRest : IntegrationTestBase<Integrati
         {
             var raw = await repository.Query<DeploymentAccount>(a => a.Id == id).FirstOrDefaultAsync().ConfigureAwait(false);
 
-            raw.Credentials.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+            raw.Credentials.ShouldStartWith("SQUID_ENCRYPTED_V2:");
             raw.Credentials.ShouldNotContain(newSecret);
         }).ConfigureAwait(false);
 

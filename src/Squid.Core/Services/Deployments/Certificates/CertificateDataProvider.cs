@@ -46,8 +46,7 @@ public class CertificateDataProvider(IUnitOfWork unitOfWork, IRepository reposit
     // Parallel targets and variable expansion read certificates through this scope's shared DbContext, so that read goes through the gate.
     private readonly IScopedDbGate _dbGate = dbGate ?? new ScopedDbGate();
 
-    // The V2 envelope derives its key from a random per-payload salt, so the legacy KDF-scope
-    // argument (a V1-only deterministic-salt input) is irrelevant for certificates (write V2 only).
+    // Scope 0 with a domain-specific Purpose: V2 ignores scope, while V3 binds (Purpose, ScopeId) into HKDF info and AAD.
     private const int SecretKdfScope = 0;
 
     public async Task AddCertificateAsync(Persistence.Entities.Deployments.Certificate certificate, bool forceSave = true, CancellationToken cancellationToken = default)
@@ -126,14 +125,16 @@ public class CertificateDataProvider(IUnitOfWork unitOfWork, IRepository reposit
         return await DecryptSecretsAsync(certificate).ConfigureAwait(false);
     }
 
+    internal static readonly EncryptionContext SecretContext = new(EncryptionPurposes.CertificateSecret, SecretKdfScope);
+
     // Encrypt the password + the cert blob; Protect is idempotent (null/empty/already-encrypted
     // passes through) so a re-save never double-wraps.
     private void EncryptSecrets(Persistence.Entities.Deployments.Certificate certificate)
     {
         if (certificate == null) return;
 
-        certificate.Password = protector.Protect(certificate.Password, SecretKdfScope);
-        certificate.CertificateData = protector.Protect(certificate.CertificateData, SecretKdfScope);
+        certificate.Password = protector.Protect(certificate.Password, SecretContext);
+        certificate.CertificateData = protector.Protect(certificate.CertificateData, SecretContext);
     }
 
     private async Task<Persistence.Entities.Deployments.Certificate> DecryptSecretsAsync(Persistence.Entities.Deployments.Certificate certificate)
@@ -145,8 +146,8 @@ public class CertificateDataProvider(IUnitOfWork unitOfWork, IRepository reposit
         repository.Detach(certificate);
 
         // Read-both: a plaintext (unprefixed) value is returned verbatim by Unprotect.
-        certificate.Password = await protector.UnprotectAsync(certificate.Password, SecretKdfScope).ConfigureAwait(false);
-        certificate.CertificateData = await protector.UnprotectAsync(certificate.CertificateData, SecretKdfScope).ConfigureAwait(false);
+        certificate.Password = await protector.UnprotectAsync(certificate.Password, SecretContext).ConfigureAwait(false);
+        certificate.CertificateData = await protector.UnprotectAsync(certificate.CertificateData, SecretContext).ConfigureAwait(false);
 
         return certificate;
     }

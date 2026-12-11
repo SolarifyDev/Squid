@@ -114,9 +114,18 @@ public class VariableDataProvider : IVariableDataProvider
         for (var i = 0; i < variables.Count; i++)
         {
             var variable = variables[i];
-            if (preEncryptedIndices.Contains(i) && variable.IsSensitive && _encryptionService.IsValidEncryptedValue(variable.Value))
+            if (preEncryptedIndices.Contains(i) && variable.IsSensitive && VariableEncryptionService.IsModernEnvelope(variable.Value))
             {
                 result[i] = VariableEncryptionService.CloneVariable(variable);
+            }
+            else if (preEncryptedIndices.Contains(i) && variable.IsSensitive && _encryptionService.IsValidEncryptedValue(variable.Value))
+            {
+                // Legacy V1 (deterministic salt, 10k iterations): decrypt first so the save upgrades it
+                // to the active envelope format instead of keeping V1 forever or double-encrypting it.
+                var upgraded = VariableEncryptionService.CloneVariable(variable);
+                upgraded.Value = _encryptionService.Decrypt(variable.Value, new EncryptionContext(EncryptionPurposes.Variable, variableSetId));
+                toEncryptIndices.Add(i);
+                toEncrypt.Add(upgraded);
             }
             else
             {
@@ -172,23 +181,21 @@ public class VariableDataProvider : IVariableDataProvider
 
     public async Task<List<Variable>> GetVariablesByVariableSetIdsAsync(List<int> variableSetIds, CancellationToken cancellationToken = default)
     {
+        if (variableSetIds == null || variableSetIds.Count == 0) return [];
+
         var variables = await _repository.QueryNoTracking<Variable>()
             .Where(v => variableSetIds.Contains(v.VariableSetId))
             .OrderBy(v => v.SortOrder)
             .ThenBy(v => v.Name)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
-        var result = new List<Variable>(variables.Count);
+        var bySetId = variables.ToLookup(x => x.VariableSetId);
+        var ordered = new List<Variable>(variables.Count);
 
         foreach (var variableSetId in variableSetIds)
-        {
-            var setVariables = variables.Where(x => x.VariableSetId == variableSetId).ToList();
-            if (setVariables.Count == 0) continue;
+            ordered.AddRange(bySetId[variableSetId]);
 
-            result.AddRange(await _encryptionService.DecryptSensitiveVariablesAsync(setVariables, variableSetId, cancellationToken).ConfigureAwait(false));
-        }
-
-        return result;
+        return await _encryptionService.DecryptSensitiveVariablesAsync(ordered, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task AddVariableSetAsync(VariableSet variableSet, bool forceSave = true, CancellationToken cancellationToken = default)

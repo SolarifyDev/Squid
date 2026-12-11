@@ -48,7 +48,7 @@ public class IntegrationMasterKeyStrictDefault : IntegrationTestBase<Integration
                 return (c, d);
             }).ConfigureAwait(false);
 
-            cipher.ShouldStartWith("SQUID_ENCRYPTED_V3:",
+            cipher.ShouldStartWith("SQUID_ENCRYPTED_V2:",
                 customMessage: "the container must boot with the configured real key and emit a V2 envelope.");
             cipher.ShouldNotContain(secret, customMessage: "ciphertext must never contain the plaintext.");
             decrypted.ShouldBe(secret,

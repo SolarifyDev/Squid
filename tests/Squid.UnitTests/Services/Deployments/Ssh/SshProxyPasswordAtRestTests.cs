@@ -49,7 +49,7 @@ public sealed class SshProxyPasswordAtRestTests
         var protector = RealProtector();
         var envelope = protector.Protect("proxy-secret", SshEndpointDto.ProxyPasswordKdfScope);
 
-        envelope.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3, customMessage: "test setup: the stored value must be an envelope.");
+        envelope.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "test setup: the stored value must be an envelope.");
 
         ContributedProxyPassword(new SshEndpointVariableContributor(protector), envelope)
             .ShouldBe("proxy-secret",

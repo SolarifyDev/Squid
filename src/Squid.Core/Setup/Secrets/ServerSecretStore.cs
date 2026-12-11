@@ -12,8 +12,10 @@ namespace Squid.Core.Setup.Secrets;
 /// </summary>
 public static class ServerSecretStore
 {
-    /// <summary>The KDF scope of every stored secret; the envelope carries a random salt, so it only has to agree between write and read.</summary>
+    /// <summary>The KDF scope of every stored secret; bound together with <see cref="EncryptionPurposes.ServerSecret"/> in V3 AAD.</summary>
     public const int KdfScope = 0;
+
+    internal static readonly EncryptionContext Context = new(EncryptionPurposes.ServerSecret, KdfScope);
 
     private const int MaxReplaceAttempts = 3;
     private const string InsertSql = "INSERT INTO server_secret (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING";
@@ -66,7 +68,7 @@ public static class ServerSecretStore
 
         try
         {
-            secret = protector.Unprotect(stored, KdfScope);
+            secret = protector.Unprotect(stored, Context);
 
             return true;
         }
@@ -76,7 +78,7 @@ public static class ServerSecretStore
         }
     }
 
-    private static string Seal(string secret, IAtRestSecretProtector protector) => protector == null ? secret : protector.Protect(secret, KdfScope);
+    private static string Seal(string secret, IAtRestSecretProtector protector) => protector == null ? secret : protector.Protect(secret, Context);
 
     private static bool IsEnvelope(string value) => VariableEncryptionService.IsModernEnvelope(value);
 

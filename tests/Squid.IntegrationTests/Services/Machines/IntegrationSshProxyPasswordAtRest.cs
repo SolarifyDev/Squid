@@ -35,7 +35,7 @@ public class IntegrationSshProxyPasswordAtRest : IntegrationTestBase<Integration
         var envelope = await Run<IAtRestSecretProtector, string>(p =>
             Task.FromResult(p.Protect(secret, SshEndpointDto.ProxyPasswordKdfScope))).ConfigureAwait(false);
 
-        envelope.ShouldStartWith("SQUID_ENCRYPTED_V3:", customMessage: "the real protector must emit an authenticated envelope.");
+        envelope.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the real protector must emit a V2 envelope.");
         envelope.ShouldNotContain(secret);
 
         var machineId = await SeedSshMachineAsync(envelope).ConfigureAwait(false);
@@ -45,7 +45,7 @@ public class IntegrationSshProxyPasswordAtRest : IntegrationTestBase<Integration
             var machine = await machines.GetMachinesByIdAsync(machineId, CancellationToken.None).ConfigureAwait(false);
 
             // The raw column carries the envelope, never the cleartext.
-            machine.Endpoint.ShouldContain("SQUID_ENCRYPTED_V3:");
+            machine.Endpoint.ShouldContain("SQUID_ENCRYPTED_V2:");
             machine.Endpoint.ShouldNotContain(secret);
 
             var ssh = contributors.OfType<SshEndpointVariableContributor>().Single();

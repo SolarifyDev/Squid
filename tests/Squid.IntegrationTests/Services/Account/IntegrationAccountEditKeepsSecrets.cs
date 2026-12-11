@@ -81,7 +81,7 @@ public class IntegrationAccountEditKeepsSecrets : IntegrationTestBase<Integratio
         (await StoredCredentialsAsync(id)).Password.ShouldBe(StoredSecret, "a secret the edit did not re-send must survive");
 
         var raw = await RawCredentialsColumnAsync(id);
-        raw.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        raw.ShouldStartWith("SQUID_ENCRYPTED_V2:");
         raw.ShouldNotContain(StoredSecret);
 
         var modified = (await ModifiedEventsAsync()).ShouldHaveSingleItem();

@@ -34,14 +34,23 @@ public interface IAtRestSecretProtector : IScopedDependency
     /// KDF salt scope (the entity's encryption scope constant).</summary>
     string Protect(string value, int kdfScope);
 
+    /// <summary>Encrypt <paramref name="value"/> for at-rest storage bound to <paramref name="context"/> (purpose + scope), idempotently.</summary>
+    string Protect(string value, EncryptionContext context);
+
     /// <summary>Decrypt an at-rest <paramref name="value"/>, read-both: a legacy unprefixed plaintext
     /// is returned verbatim. <paramref name="kdfScope"/> must match the scope used to Protect it.</summary>
     Task<string> UnprotectAsync(string value, int kdfScope);
 
-    /// <summary>Synchronous <see cref="UnprotectAsync"/> — decrypt is pure CPU work (no I/O), so a caller
+    /// <summary>Decrypt an at-rest <paramref name="value"/> bound to <paramref name="context"/>, read-both.</summary>
+    Task<string> UnprotectAsync(string value, EncryptionContext context);
+
+    /// <summary>Synchronous <see cref="UnprotectAsync(string, int)"/> — decrypt is pure CPU work (no I/O), so a caller
     /// on a synchronous path (e.g. an endpoint variable contributor) can decrypt without an async
     /// signature. Same read-both contract: legacy unprefixed plaintext passes through verbatim.</summary>
     string Unprotect(string value, int kdfScope);
+
+    /// <summary>Synchronous <see cref="UnprotectAsync(string, EncryptionContext)"/> — read-both.</summary>
+    string Unprotect(string value, EncryptionContext context);
 }
 
 public sealed class AtRestSecretProtector(IVariableEncryptionService encryption) : IAtRestSecretProtector
@@ -56,11 +65,24 @@ public sealed class AtRestSecretProtector(IVariableEncryptionService encryption)
         return encryption.EncryptAsync(value, kdfScope);
     }
 
+    public string Protect(string value, EncryptionContext context)
+    {
+        if (string.IsNullOrEmpty(value) || encryption.IsValidEncryptedValue(value)) return value;
+
+        return encryption.Encrypt(value, context);
+    }
+
     public Task<string> UnprotectAsync(string value, int kdfScope)
         // DecryptAsync is read-both: an unprefixed plaintext value passes through verbatim.
         => encryption.DecryptAsync(value, kdfScope);
 
+    public Task<string> UnprotectAsync(string value, EncryptionContext context)
+        => encryption.DecryptAsync(value, context);
+
     public string Unprotect(string value, int kdfScope)
         // Decrypt is the synchronous core of DecryptAsync (pure CPU); same read-both passthrough.
         => encryption.Decrypt(value, kdfScope);
+
+    public string Unprotect(string value, EncryptionContext context)
+        => encryption.Decrypt(value, context);
 }

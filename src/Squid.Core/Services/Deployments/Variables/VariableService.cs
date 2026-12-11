@@ -280,7 +280,8 @@ public class VariableService : IVariableService
     }
 
     private string Encrypt(string plainValue, int variableSetId)
-        => (_secrets.Encryption ?? throw new InvalidOperationException("Filling a sensitive value needs the variable encryption service.")).EncryptAsync(plainValue, variableSetId);
+        => (_secrets.Encryption ?? throw new InvalidOperationException("Filling a sensitive value needs the variable encryption service."))
+            .Encrypt(plainValue, new EncryptionContext(EncryptionPurposes.Variable, variableSetId));
 
     // Same as a save from the UI: the set's version moves, so snapshots and caches see the change.
     private async Task BumpVersionAsync(int variableSetId, CancellationToken cancellationToken)

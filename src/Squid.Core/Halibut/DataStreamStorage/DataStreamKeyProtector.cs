@@ -23,15 +23,17 @@ public interface IDataStreamKeyProtector
 /// </summary>
 public sealed class DataStreamKeyProtector(Lazy<IVariableEncryptionService> encryption) : IDataStreamKeyProtector, ISingletonDependency
 {
-    /// <summary>Scope passed to the encryption service (log context / legacy KDF), not a domain separator. Persisted format: pinned.</summary>
+    /// <summary>Scope passed to the encryption service (log context / legacy KDF / V3 AAD). Persisted format: pinned.</summary>
     public const int KdfScope = -1003;
+
+    private static readonly EncryptionContext Context = new(EncryptionPurposes.DataStreamKey, KdfScope);
 
     /// <summary>Prepended to the key inside the envelope; an unwrapped plaintext without it is refused. Persisted format: pinned.</summary>
     public const string PurposeTag = "squid.halibut-data-stream-key.v1\n";
 
     public byte[] NewKey() => RandomNumberGenerator.GetBytes(DataStreamCodec.KeyBytes);
 
-    public string Wrap(byte[] key) => encryption.Value.EncryptAsync(PurposeTag + Convert.ToBase64String(key), KdfScope);
+    public string Wrap(byte[] key) => encryption.Value.Encrypt(PurposeTag + Convert.ToBase64String(key), Context);
 
     public byte[] Unwrap(string wrapped, Guid streamId)
     {
@@ -51,7 +53,7 @@ public sealed class DataStreamKeyProtector(Lazy<IVariableEncryptionService> encr
 
         try
         {
-            return encryption.Value.Decrypt(wrapped, KdfScope);
+            return encryption.Value.Decrypt(wrapped, Context);
         }
         catch (InvalidOperationException ex)
         {

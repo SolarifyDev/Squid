@@ -1,12 +1,15 @@
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.Extensions.Configuration;
 using Moq;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Security;
+using Squid.Core.Settings.Security;
 using Squid.Message.Enums;
+using Squid.UnitTests.Services.Security;
 
 namespace Squid.UnitTests.Services.Deployments.Variables;
 
@@ -15,7 +18,7 @@ public class VariableDataProviderStorageTests
     private const int SetId = 42;
 
     [Fact]
-    public async Task AddVariables_PreEncryptedValidCiphertexts_ArePersistedVerbatimWithoutReEncrypting()
+    public async Task AddVariables_PreEncryptedValidModernCiphertexts_ArePersistedVerbatimWithoutReEncrypting()
     {
         var (provider, encryption, inserted) = BuildProvider();
         var variables = Enumerable.Range(0, 30)
@@ -36,6 +39,7 @@ public class VariableDataProviderStorageTests
             It.Is<List<Variable>>(list => list.Count == 2 && list[0].Name == "AddedSecret" && list[1].Name == "Plain"),
             SetId,
             It.IsAny<CancellationToken>()), Times.Once);
+        encryption.Verify(e => e.Decrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>()), Times.Never);
     }
 
     [Fact]
@@ -76,23 +80,70 @@ public class VariableDataProviderStorageTests
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("V2", "SQUID_ENCRYPTED_V2:")]
+    [InlineData("V3", "SQUID_ENCRYPTED_V3:")]
+    public async Task AddVariables_PreEncryptedV1Secret_UpgradesToActiveFormatWithoutDoubleEncrypting(string writeFormat, string expectedPrefix)
+    {
+        var masterKey = VariableEncryptionServiceB10Tests.GetTestMasterKey();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(masterKey),
+                ["Security:VariableEncryption:WriteFormat"] = writeFormat
+            })
+            .Build();
+        var realEncryption = new VariableEncryptionService(new SecuritySetting(config));
+        var v1Ciphertext = VariableEncryptionServiceB10Tests.ConstructV1Envelope("v1-secret-value", SetId, masterKey);
+
+        var unitOfWork = new Mock<IUnitOfWork>();
+        var repository = new Mock<IRepository>();
+        var inserted = new List<Variable>();
+        repository.Setup(r => r.InsertAllAsync(It.IsAny<IEnumerable<Variable>>(), It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<Variable>, CancellationToken>((vars, _) => inserted.AddRange(vars))
+            .Returns(Task.CompletedTask);
+        unitOfWork.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+        var provider = new VariableDataProvider(
+            unitOfWork.Object,
+            repository.Object,
+            Mock.Of<IMapper>(),
+            realEncryption,
+            Mock.Of<IVariableScopeDataProvider>(),
+            Mock.Of<IResourceScopeFilter>());
+
+        var variables = new List<Variable>
+        {
+            new() { Name = "LegacyV1Secret", Type = VariableType.Password, IsSensitive = true, Value = v1Ciphertext }
+        };
+
+        await provider.AddVariablesAsync(SetId, variables, new HashSet<int> { 0 }, CancellationToken.None);
+
+        var stored = inserted.Single().Value;
+        stored.ShouldStartWith(expectedPrefix, customMessage: "untouched V1 secrets must upgrade to the active modern envelope on save.");
+        realEncryption.Decrypt(stored, new EncryptionContext(EncryptionPurposes.Variable, SetId)).ShouldBe("v1-secret-value",
+            customMessage: "V1 secret must be decrypted before re-encrypting (never double-encrypted).");
+    }
+
     [Fact]
-    public async Task AddVariables_AllVariablesPreEncrypted_DoesNotInvokeEncryption()
+    public async Task AddVariables_AllVariablesModernPreEncrypted_TriggersZeroCryptoCallsOnSpy()
     {
         var (provider, encryption, inserted) = BuildProvider();
         var variables = new List<Variable>
         {
-            new() { Name = "SecretA", Type = VariableType.Password, IsSensitive = true, Value = "SQUID_ENCRYPTED_V2:a" },
-            new() { Name = "SecretB", Type = VariableType.Password, IsSensitive = true, Value = "SQUID_ENCRYPTED:b" }
+            new() { Name = "SecretV2", Type = VariableType.Password, IsSensitive = true, Value = "SQUID_ENCRYPTED_V2:a" },
+            new() { Name = "SecretV3", Type = VariableType.Password, IsSensitive = true, Value = "SQUID_ENCRYPTED_V3:b" }
         };
 
         await provider.AddVariablesAsync(SetId, variables, new HashSet<int> { 0, 1 }, CancellationToken.None);
 
-        inserted.Select(v => v.Value).ShouldBe(["SQUID_ENCRYPTED_V2:a", "SQUID_ENCRYPTED:b"]);
-        encryption.Verify(e => e.EncryptSensitiveVariablesAsync(
-            It.IsAny<List<Variable>>(),
-            It.IsAny<int>(),
-            It.IsAny<CancellationToken>()), Times.Never);
+        inserted.Select(v => v.Value).ShouldBe(["SQUID_ENCRYPTED_V2:a", "SQUID_ENCRYPTED_V3:b"]);
+        encryption.Verify(e => e.EncryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        encryption.Verify(e => e.EncryptAsync(It.IsAny<string>(), It.IsAny<int>()), Times.Never);
+        encryption.Verify(e => e.Encrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>()), Times.Never);
+        encryption.Verify(e => e.Decrypt(It.IsAny<string>(), It.IsAny<int>()), Times.Never);
+        encryption.Verify(e => e.Decrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>()), Times.Never);
+        encryption.Verify(e => e.DecryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private static (VariableDataProvider Provider, Mock<IVariableEncryptionService> Encryption, List<Variable> Inserted) BuildProvider()
@@ -103,7 +154,7 @@ public class VariableDataProviderStorageTests
         var inserted = new List<Variable>();
 
         encryption.Setup(e => e.IsValidEncryptedValue(It.IsAny<string>()))
-            .Returns<string>(v => !string.IsNullOrEmpty(v) && (v.StartsWith("SQUID_ENCRYPTED_V2:", StringComparison.Ordinal) || v.StartsWith("SQUID_ENCRYPTED:", StringComparison.Ordinal)));
+            .Returns<string>(v => !string.IsNullOrEmpty(v) && (v.StartsWith("SQUID_ENCRYPTED_V3:", StringComparison.Ordinal) || v.StartsWith("SQUID_ENCRYPTED_V2:", StringComparison.Ordinal) || v.StartsWith("SQUID_ENCRYPTED:", StringComparison.Ordinal)));
 
         encryption.Setup(e => e.EncryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((List<Variable> vars, int _, CancellationToken _) => vars.Select(v => new Variable

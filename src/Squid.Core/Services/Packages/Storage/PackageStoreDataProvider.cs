@@ -16,7 +16,7 @@ namespace Squid.Core.Services.Packages.Storage;
 /// </summary>
 public class PackageStoreDataProvider(IUnitOfWork unitOfWork, IRepository repository, IAtRestSecretProtector protector) : IPackageStoreDataProvider
 {
-    // The V2 envelope derives its key from a random per-payload salt, so the legacy KDF-scope argument is irrelevant here.
+    // Scope 0 with a domain-specific Purpose: V2 ignores scope, while V3 binds (Purpose, ScopeId) into HKDF info and AAD.
     public const int SecretKdfScope = 0;
 
     private static readonly string[] RaceSqlStates = [PostgresErrorCodes.UniqueViolation, PostgresErrorCodes.DeadlockDetected, PostgresErrorCodes.SerializationFailure];
@@ -70,9 +70,11 @@ public class PackageStoreDataProvider(IUnitOfWork unitOfWork, IRepository reposi
         return repository.QueryNoTracking<PackageStore>(s => s.Name.ToLower() == lowered && s.Id != exceptId).AnyAsync(ct);
     }
 
+    internal static readonly EncryptionContext SecretContext = new(EncryptionPurposes.PackageStore, SecretKdfScope);
+
     public async Task AddAsync(PackageStore store, CancellationToken ct)
     {
-        store.Secret = protector.Protect(store.Secret, SecretKdfScope);
+        store.Secret = protector.Protect(store.Secret, SecretContext);
 
         await repository.InsertAsync(store, ct).ConfigureAwait(false);
 
@@ -99,7 +101,7 @@ public class PackageStoreDataProvider(IUnitOfWork unitOfWork, IRepository reposi
 
         current.Name = store.Name;
         current.Properties = store.Properties;
-        current.Secret = protector.Protect(store.Secret, SecretKdfScope);
+        current.Secret = protector.Protect(store.Secret, SecretContext);
 
         if (resetTestResult) ClearTestResult(current);
 
@@ -214,7 +216,7 @@ public class PackageStoreDataProvider(IUnitOfWork unitOfWork, IRepository reposi
     {
         if (store == null || string.IsNullOrEmpty(store.Secret)) return store;
 
-        store.Secret = await protector.UnprotectAsync(store.Secret, SecretKdfScope).ConfigureAwait(false);
+        store.Secret = await protector.UnprotectAsync(store.Secret, SecretContext).ConfigureAwait(false);
 
         return store;
     }

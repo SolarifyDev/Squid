@@ -105,7 +105,7 @@ public class PublishedSecretReplacerIntegrationTests : IntegrationTestBase<Publi
 
     // ── at rest: with a usable master key the stored row is the envelope ───
 
-    private const string Envelope = "SQUID_ENCRYPTED_V3:";
+    private const string Envelope = "SQUID_ENCRYPTED_V2:";
 
     private static string MasterKey(byte seed) => Convert.ToBase64String(Enumerable.Range(0, 32).Select(i => (byte)(i + seed)).ToArray());
 
@@ -207,7 +207,7 @@ public class PublishedSecretReplacerIntegrationTests : IntegrationTestBase<Publi
         Resolve(WithMasterKey(MasterKey(1)), await ConnectionAsync(), false);
 
         (await ScalarAsync("SELECT count(*) FROM insert_audit")).ShouldBe("1");
-        (await ScalarAsync("SELECT count(*) FROM insert_audit WHERE value NOT LIKE 'SQUID_ENCRYPTED_V3:%'")).ShouldBe("0");
+        (await ScalarAsync("SELECT count(*) FROM insert_audit WHERE value NOT LIKE 'SQUID_ENCRYPTED_V2:%'")).ShouldBe("0");
     }
 
     [Fact]
@@ -236,9 +236,20 @@ public class PublishedSecretReplacerIntegrationTests : IntegrationTestBase<Publi
             return inner.Protect(value, kdfScope);
         }
 
+        public string Protect(string value, Squid.Core.Services.Security.EncryptionContext context)
+        {
+            if (++_calls == 2) otherReplicaSeals();
+
+            return inner.Protect(value, context);
+        }
+
         public Task<string> UnprotectAsync(string value, int kdfScope) => inner.UnprotectAsync(value, kdfScope);
 
+        public Task<string> UnprotectAsync(string value, Squid.Core.Services.Security.EncryptionContext context) => inner.UnprotectAsync(value, context);
+
         public string Unprotect(string value, int kdfScope) => inner.Unprotect(value, kdfScope);
+
+        public string Unprotect(string value, Squid.Core.Services.Security.EncryptionContext context) => inner.Unprotect(value, context);
     }
 
     [Fact]

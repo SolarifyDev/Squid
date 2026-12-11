@@ -186,7 +186,7 @@ public class QueueMessageKeyProtectorTests
         var key = Bytes(32, 5);
         var wrapped = Protector().Wrap(key);
 
-        wrapped.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
+        wrapped.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
         wrapped.ShouldNotContain(Convert.ToBase64String(key));
         Protector().Unwrap(wrapped).ShouldBe(key);
     }

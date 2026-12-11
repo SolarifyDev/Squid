@@ -27,7 +27,7 @@ namespace Squid.UnitTests.Services.Deployments.OpenClaw;
 /// </summary>
 public sealed class OpenClawSecretsAtRestTests
 {
-    internal const string Envelope = VariableEncryptionService.EncryptionPrefixV3;
+    internal const string Envelope = "SQUID_ENCRYPTED_V2:";
 
     internal static IAtRestSecretProtector RealProtector()
     {

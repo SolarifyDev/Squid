@@ -172,7 +172,7 @@ public class SecretFillCompareAndSetIntegrationTests : IntegrationTestBase<Secre
         }
 
         stored.Username.ShouldBe("robot");
-        stored.Password.ShouldStartWith("SQUID_ENCRYPTED_V3:", customMessage: "the filled password is protected at rest");
+        stored.Password.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the filled password is protected at rest");
         (await Run<IAtRestSecretProtector, string>(p => p.UnprotectAsync(stored.Password, 0))).ShouldBe("registry-token");
     }
 

@@ -20,7 +20,7 @@ namespace Squid.IntegrationTests.Services.Machines;
 /// </summary>
 public class IntegrationOpenClawSecretsAtRest : IntegrationTestBase<IntegrationOpenClawSecretsAtRest>
 {
-    private const string Envelope = "SQUID_ENCRYPTED_V3:";
+    private const string Envelope = "SQUID_ENCRYPTED_V2:";
 
     public IntegrationOpenClawSecretsAtRest() : base("OpenClawSecretsAtRest", "squid_it_openclaw_secrets_atrest")
     {

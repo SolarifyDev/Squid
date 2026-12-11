@@ -170,7 +170,7 @@ public class IntegrationEndpointSecretEcho : IntegrationTestBase<IntegrationEndp
 
         await UpdateAsync(new UpdateMachineCommand { MachineId = legacy, Namespace = "apps" });
 
-        (await Stored(legacy)).ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        (await Stored(legacy)).ShouldStartWith("SQUID_ENCRYPTED_V2:");
         (await Plain(legacy)).ShouldBe("legacy-plain");
     }
 }

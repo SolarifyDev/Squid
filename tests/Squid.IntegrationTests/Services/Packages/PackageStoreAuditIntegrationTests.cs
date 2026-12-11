@@ -105,7 +105,7 @@ public class PackageStoreAuditIntegrationTests : IntegrationTestBase<PackageStor
 
         var ciphertext = await Run<IRepository, string>(async repository => (await repository.QueryNoTracking<Squid.Core.Persistence.Entities.PackageStorage.PackageStore>(s => s.Id == dto.Id).SingleAsync()).Secret);
 
-        ciphertext.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        ciphertext.ShouldStartWith("SQUID_ENCRYPTED_V2:");
 
         await Run<IPackageStoreService>(service => service.UpdateAsync(new UpdatePackageStoreCommand { Id = dto.Id, Name = "Audited", Properties = new Dictionary<string, string> { ["Endpoint"] = "https://other" }, Secrets = new Dictionary<string, string> { ["Token"] = "rotated-PLAINTEXT" } }, CancellationToken.None));
         await Run<IPackageStoreService>(service => service.DeleteAsync(dto.Id, CancellationToken.None));

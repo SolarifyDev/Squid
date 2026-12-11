@@ -37,7 +37,7 @@ public class OctopusImportSessionFileStoreIntegrationTests : IntegrationTestBase
         (await Run<IOctopusImportSessionFileStore, byte[]>(s => s.ReadAsync(sessionId, "export.zip"))).ShouldBe(content);
         (await StoredChunksAsync(sessionId)).ShouldAllBe(chunk => !Encoding.UTF8.GetString(chunk).Contains("marker-91a7c3"));
         (await HeaderColumnAsync(sessionId, "export.zip", "encryption")).ShouldBe(OctopusImportSessionFileCodec.AesGcmV1);
-        (await WrappedKeyAsync(sessionId)).ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        (await WrappedKeyAsync(sessionId)).ShouldStartWith("SQUID_ENCRYPTED_V2:");
     }
 
     [Fact]

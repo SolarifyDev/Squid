@@ -40,7 +40,7 @@ public sealed class DeploymentAccountCredentialsEncryptionTests
 
         var stored = encryption.EncryptAsync(plaintextJson, variableSetId: 0);
 
-        stored.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3, customMessage: "the at-rest column value must be an authenticated envelope, never cleartext");
+        stored.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the at-rest column value must be a V2 envelope, never cleartext");
         encryption.IsValidEncryptedValue(stored).ShouldBeTrue();
         stored.ShouldNotContain("super-secret", customMessage: "no secret material may survive verbatim in the envelope");
 
@@ -89,9 +89,9 @@ public sealed class DeploymentAccountCredentialsEncryptionTests
         var stored = encryption.EncryptAsync("{\"secretKey\":\"super-secret\"}", variableSetId: 0);
 
         // Flip a byte in the base64 body — GCM tag authentication must reject it.
-        var body = stored[VariableEncryptionService.EncryptionPrefixV3.Length..].ToCharArray();
+        var body = stored["SQUID_ENCRYPTED_V2:".Length..].ToCharArray();
         body[^2] = body[^2] == 'A' ? 'B' : 'A';
-        var tampered = VariableEncryptionService.EncryptionPrefixV3 + new string(body);
+        var tampered = "SQUID_ENCRYPTED_V2:" + new string(body);
 
         await Should.ThrowAsync<Exception>(() => encryption.DecryptAsync(tampered, variableSetId: 0));
     }

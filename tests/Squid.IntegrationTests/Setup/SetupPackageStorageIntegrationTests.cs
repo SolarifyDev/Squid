@@ -90,7 +90,7 @@ public sealed class SetupPackageStorageIntegrationTests : IDisposable
 
         row.Kind.ShouldBe(SecretKind);
         row.IsDefault.ShouldBeTrue();
-        row.Secret.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        row.Secret.ShouldStartWith("SQUID_ENCRYPTED_V2:");
         row.Secret.ShouldNotContain(Token);
         row.Properties.ShouldNotContain(Token);
 

@@ -736,7 +736,7 @@ public class MachineRegistrationServiceTests
         }, CancellationToken.None);
 
         var endpoint = JsonSerializer.Deserialize<SshEndpointDto>(captured.Endpoint);
-        endpoint.ProxyPassword.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3,
+        endpoint.ProxyPassword.ShouldStartWith("SQUID_ENCRYPTED_V2:",
             customMessage: "the registered proxy password must be encrypted at rest, not persisted plaintext.");
         endpoint.ProxyPassword.ShouldNotContain("proxy-pw");
         (await protector.UnprotectAsync(endpoint.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope)).ShouldBe("proxy-pw");

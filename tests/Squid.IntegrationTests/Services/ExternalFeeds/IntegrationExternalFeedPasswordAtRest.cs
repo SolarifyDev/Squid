@@ -39,7 +39,7 @@ public class IntegrationExternalFeedPasswordAtRest : IntegrationTestBase<Integra
             var raw = await repository.Query<ExternalFeed>(f => f.Id == id).FirstOrDefaultAsync().ConfigureAwait(false);
 
             raw.ShouldNotBeNull();
-            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V3:", customMessage: "the persisted feed password must be a V2 envelope, never cleartext");
+            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the persisted feed password must be a V2 envelope, never cleartext");
             raw.Password.ShouldNotContain(Secret, customMessage: "the secret must not survive verbatim in the DB column");
         }).ConfigureAwait(false);
 
@@ -90,7 +90,7 @@ public class IntegrationExternalFeedPasswordAtRest : IntegrationTestBase<Integra
         await Run<IRepository>(async repository =>
         {
             var raw = await repository.Query<ExternalFeed>(f => f.Id == id).FirstOrDefaultAsync().ConfigureAwait(false);
-            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V3:",
+            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V2:",
                 customMessage: "a read+decrypt then unrelated same-scope SaveChanges must NOT un-encrypt the column — reads must be AsNoTracking");
         }).ConfigureAwait(false);
     }
@@ -117,7 +117,7 @@ public class IntegrationExternalFeedPasswordAtRest : IntegrationTestBase<Integra
         await Run<IRepository>(async repository =>
         {
             var raw = await repository.Query<ExternalFeed>(f => f.Id == id).FirstOrDefaultAsync().ConfigureAwait(false);
-            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V2:");
             raw.Password.ShouldNotContain(rotated);
         }).ConfigureAwait(false);
 

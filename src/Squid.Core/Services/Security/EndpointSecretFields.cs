@@ -12,12 +12,14 @@ namespace Squid.Core.Services.Security;
 /// </summary>
 public static class EndpointSecretFields
 {
-    /// <summary>KDF scope of every endpoint secret; the envelope carries a random salt, so it only has to agree between write and read.</summary>
+    /// <summary>KDF scope of every endpoint secret; bound together with <see cref="EncryptionPurposes.EndpointSecret"/> in V3 AAD.</summary>
     public const int KdfScope = 0;
 
-    public static void Protect(object endpoint, IAtRestSecretProtector protector) => Transform(endpoint, value => protector.Protect(value, KdfScope));
+    internal static readonly EncryptionContext Context = new(EncryptionPurposes.EndpointSecret, KdfScope);
 
-    public static void Unprotect(object endpoint, IAtRestSecretProtector protector) => Transform(endpoint, value => protector.Unprotect(value, KdfScope));
+    public static void Protect(object endpoint, IAtRestSecretProtector protector) => Transform(endpoint, value => protector.Protect(value, Context));
+
+    public static void Unprotect(object endpoint, IAtRestSecretProtector protector) => Transform(endpoint, value => protector.Unprotect(value, Context));
 
     /// <summary>What API output shows in place of a stored secret, so "is set" stays observable without the value. A client that echoes it back on a write means "keep the stored value".</summary>
     public const string MaskedValue = "********";
