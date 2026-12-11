@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Shouldly;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Security;
 using Squid.Core.Settings.Security;
 using Xunit;
@@ -160,16 +161,81 @@ public sealed class VariableEncryptionServiceB10Tests
             customMessage: $"Envelope must be exactly salt(16) + nonce(12) + tag(16) + ciphertext({System.Text.Encoding.UTF8.GetByteCount(plaintext)}) = {expectedLength}.");
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    [InlineData(4)]
+    public async Task BatchEncryptAndDecrypt_MixedVariables_PreservesOrderMetadataAndRoundTrips(int? maxBatchParallelism)
+    {
+        var service = MakeService(maxBatchParallelism);
+        var created = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var variables = new List<Variable>
+        {
+            new() { Id = 10, VariableSetId = 7, Name = "Secret1", IsSensitive = true, Value = "first-secret", CreatedDate = created, CreatedBy = 5 },
+            new() { Id = 20, VariableSetId = 7, Name = "Plain", IsSensitive = false, Value = "public-value" },
+            new() { Id = 30, VariableSetId = 7, Name = "EmptySecret", IsSensitive = true, Value = "" },
+            new() { Id = 40, VariableSetId = 7, Name = "Secret2", IsSensitive = true, Value = "first-secret" },
+            new() { Id = 50, VariableSetId = 7, Name = "NullSecret", IsSensitive = true, Value = null },
+            new() { Id = 60, VariableSetId = 7, Name = "Secret3", IsSensitive = true, Value = "unicode-🔐" }
+        };
+        var originalValues = variables.Select(v => v.Value).ToArray();
+
+        var encrypted = await service.EncryptSensitiveVariablesAsync(variables, 7);
+
+        encrypted.Select(v => v.Id).ShouldBe(variables.Select(v => v.Id));
+        variables.Select(v => v.Value).ShouldBe(originalValues, customMessage: "batch encrypt must not mutate caller inputs");
+        encrypted[0].CreatedDate.ShouldBe(created);
+        encrypted[0].CreatedBy.ShouldBe(5);
+        encrypted[0].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        encrypted[1].Value.ShouldBe("public-value");
+        encrypted[2].Value.ShouldBe("");
+        encrypted[3].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        encrypted[3].Value.ShouldNotBe(encrypted[0].Value, customMessage: "parallel encrypts must use independent random salts and nonces");
+        encrypted[4].Value.ShouldBeNull();
+        encrypted[5].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+
+        // Also include a legacy V1 ciphertext and legacy plaintext in the same decrypt batch.
+        var decryptInput = new List<Variable>(encrypted)
+        {
+            new() { Id = 70, VariableSetId = 7, Name = "LegacyV1", IsSensitive = true, Value = ConstructV1Envelope("v1-secret", 7, GetTestMasterKey()) },
+            new() { Id = 80, VariableSetId = 7, Name = "LegacyPlain", IsSensitive = true, Value = "legacy-plain" }
+        };
+
+        var decrypted = await service.DecryptSensitiveVariablesAsync(decryptInput, 7);
+
+        decrypted.Select(v => v.Value).ShouldBe([.. originalValues, "v1-secret", "legacy-plain"]);
+    }
+
+    [Fact]
+    public async Task BatchEncryptAndDecrypt_PreCancelledToken_ThrowsOperationCanceledException()
+    {
+        var service = MakeService();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var variables = new List<Variable>
+        {
+            new() { Id = 1, IsSensitive = true, Value = "secret" }
+        };
+
+        await Should.ThrowAsync<OperationCanceledException>(() => service.EncryptSensitiveVariablesAsync(variables, 7, cts.Token));
+        await Should.ThrowAsync<OperationCanceledException>(() => service.DecryptSensitiveVariablesAsync(variables, 7, cts.Token));
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static VariableEncryptionService MakeService()
+    private static VariableEncryptionService MakeService(int? maxBatchParallelism = null)
     {
         var key = GetTestMasterKey();
+        var values = new Dictionary<string, string>
+        {
+            ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(key)
+        };
+        if (maxBatchParallelism.HasValue)
+            values["Security:VariableEncryption:MaxBatchParallelism"] = maxBatchParallelism.Value.ToString();
+
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string>
-            {
-                ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(key)
-            })
+            .AddInMemoryCollection(values)
             .Build();
         var setting = new SecuritySetting(configuration);
         return new VariableEncryptionService(setting);

@@ -235,7 +235,17 @@ public class VariableEncryptionService : IVariableEncryptionService
             // upgrade naturally as variables are saved.
             var salt = RandomNumberGenerator.GetBytes(SaltSizeBytesV2);
             var derivedKey = DeriveKeyV2(_masterKey, salt);
-            var (nonce, tag, ciphertext) = EncryptWithAesGcmRaw(plainText, derivedKey);
+            byte[] nonce;
+            byte[] tag;
+            byte[] ciphertext;
+            try
+            {
+                (nonce, tag, ciphertext) = EncryptWithAesGcmRaw(plainText, derivedKey);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(derivedKey);
+            }
 
             var envelope = new byte[salt.Length + nonce.Length + tag.Length + ciphertext.Length];
             Buffer.BlockCopy(salt, 0, envelope, 0, salt.Length);
@@ -284,7 +294,14 @@ public class VariableEncryptionService : IVariableEncryptionService
                 var base64Data = encryptedText.Substring(_encryptionPrefix.Length);
                 var encryptedData = Convert.FromBase64String(base64Data);
                 var derivedKey = DeriveKey(_masterKey, variableSetId);
-                plainText = DecryptWithAesGcm(encryptedData, derivedKey);
+                try
+                {
+                    plainText = DecryptWithAesGcm(encryptedData, derivedKey);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(derivedKey);
+                }
             }
 
             Log.Debug("Successfully decrypted variable for VariableSet {VariableSetId}", variableSetId);
@@ -317,11 +334,24 @@ public class VariableEncryptionService : IVariableEncryptionService
         Buffer.BlockCopy(envelope, minSize, ciphertext, 0, ciphertext.Length);
 
         var derivedKey = DeriveKeyV2(_masterKey, salt);
-
-        var plainBytes = new byte[ciphertext.Length];
-        using var aes = new AesGcm(derivedKey, 16);
-        aes.Decrypt(nonce, ciphertext, tag, plainBytes);
-        return Encoding.UTF8.GetString(plainBytes);
+        try
+        {
+            var plainBytes = new byte[ciphertext.Length];
+            using var aes = new AesGcm(derivedKey, 16);
+            try
+            {
+                aes.Decrypt(nonce, ciphertext, tag, plainBytes);
+                return Encoding.UTF8.GetString(plainBytes);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plainBytes);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(derivedKey);
+        }
     }
 
     private static (byte[] Nonce, byte[] Tag, byte[] Ciphertext) EncryptWithAesGcmRaw(string plainText, byte[] key)
@@ -332,75 +362,115 @@ public class VariableEncryptionService : IVariableEncryptionService
         var ciphertext = new byte[plainBytes.Length];
 
         using var aes = new AesGcm(key, 16);
-        aes.Encrypt(nonce, plainBytes, ciphertext, tag);
-        return (nonce, tag, ciphertext);
+        try
+        {
+            aes.Encrypt(nonce, plainBytes, ciphertext, tag);
+            return (nonce, tag, ciphertext);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plainBytes);
+        }
     }
 
-    public async Task<List<Variable>> EncryptSensitiveVariablesAsync(
-        List<Variable> variables, 
-        int variableSetId)
+    public Task<List<Variable>> EncryptSensitiveVariablesAsync(
+        List<Variable> variables,
+        int variableSetId,
+        CancellationToken cancellationToken = default)
+        => TransformSensitiveVariablesAsync(
+            variables,
+            value => EncryptAsync(value, variableSetId),
+            shouldTransform: value => !string.IsNullOrEmpty(value),
+            cancellationToken);
+
+    public Task<List<Variable>> DecryptSensitiveVariablesAsync(
+        List<Variable> variables,
+        int variableSetId,
+        CancellationToken cancellationToken = default)
+        => TransformSensitiveVariablesAsync(
+            variables,
+            value => Decrypt(value, variableSetId),
+            shouldTransform: IsValidEncryptedValue,
+            cancellationToken);
+
+    private async Task<List<Variable>> TransformSensitiveVariablesAsync(
+        List<Variable> variables,
+        Func<string, string> transform,
+        Func<string, bool> shouldTransform,
+        CancellationToken cancellationToken)
     {
-        var result = new List<Variable>();
-        
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (variables == null || variables.Count == 0)
+            return [];
+
+        var result = new List<Variable>(variables.Count);
+        var workItems = new List<Variable>();
+
         foreach (var variable in variables)
         {
-            var encryptedVariable = new Variable
-            {
-                Id = variable.Id,
-                VariableSetId = variable.VariableSetId,
-                Name = variable.Name,
-                Description = variable.Description,
-                Type = variable.Type,
-                IsSensitive = variable.IsSensitive,
-                SortOrder = variable.SortOrder,
-                LastModifiedDate = variable.LastModifiedDate,
-                LastModifiedBy = variable.LastModifiedBy,
-                PromptLabel = variable.PromptLabel,
-                PromptDescription = variable.PromptDescription,
-                PromptRequired = variable.PromptRequired,
-                Value = variable.IsSensitive 
-                    ? EncryptAsync(variable.Value, variableSetId)
-                    : variable.Value
-            };
-            
-            result.Add(encryptedVariable);
+            var copy = CloneVariable(variable);
+
+            if (copy.IsSensitive && shouldTransform(copy.Value))
+                workItems.Add(copy);
+
+            result.Add(copy);
         }
-        
+
+        if (workItems.Count == 0)
+            return result;
+
+        var parallelism = ResolveBatchParallelism();
+        if (workItems.Count == 1 || parallelism == 1)
+        {
+            foreach (var variable in workItems)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                variable.Value = transform(variable.Value);
+            }
+
+            return result;
+        }
+
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = parallelism,
+            CancellationToken = cancellationToken
+        };
+
+        await Parallel.ForEachAsync(workItems, options, (variable, ct) =>
+        {
+            ct.ThrowIfCancellationRequested();
+            variable.Value = transform(variable.Value);
+            return ValueTask.CompletedTask;
+        }).ConfigureAwait(false);
+
         return result;
     }
 
-    public async Task<List<Variable>> DecryptSensitiveVariablesAsync(
-        List<Variable> variables, 
-        int variableSetId)
+    private int ResolveBatchParallelism()
+        => _securitySetting.MaxBatchParallelism is > 0 and var configured
+            ? configured
+            : Math.Max(1, System.Environment.ProcessorCount);
+
+    internal static Variable CloneVariable(Variable variable) => new()
     {
-        var result = new List<Variable>();
-        
-        foreach (var variable in variables)
-        {
-            var decryptedVariable = new Variable
-            {
-                Id = variable.Id,
-                VariableSetId = variable.VariableSetId,
-                Name = variable.Name,
-                Description = variable.Description,
-                Type = variable.Type,
-                IsSensitive = variable.IsSensitive,
-                SortOrder = variable.SortOrder,
-                LastModifiedDate = variable.LastModifiedDate,
-                LastModifiedBy = variable.LastModifiedBy,
-                PromptLabel = variable.PromptLabel,
-                PromptDescription = variable.PromptDescription,
-                PromptRequired = variable.PromptRequired,
-                Value = variable.IsSensitive 
-                    ? await DecryptAsync(variable.Value, variableSetId)
-                    : variable.Value
-            };
-            
-            result.Add(decryptedVariable);
-        }
-        
-        return result;
-    }
+        Id = variable.Id,
+        VariableSetId = variable.VariableSetId,
+        Name = variable.Name,
+        Description = variable.Description,
+        Type = variable.Type,
+        IsSensitive = variable.IsSensitive,
+        SortOrder = variable.SortOrder,
+        CreatedDate = variable.CreatedDate,
+        CreatedBy = variable.CreatedBy,
+        LastModifiedDate = variable.LastModifiedDate,
+        LastModifiedBy = variable.LastModifiedBy,
+        PromptLabel = variable.PromptLabel,
+        PromptDescription = variable.PromptDescription,
+        PromptRequired = variable.PromptRequired,
+        Value = variable.Value
+    };
 
     public bool IsValidEncryptedValue(string encryptedText)
     {

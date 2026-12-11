@@ -14,12 +14,14 @@ public interface IVariableEncryptionService : IScopedDependency
     string Decrypt(string encryptedText, int variableSetId);
 
     Task<List<Variable>> EncryptSensitiveVariablesAsync(
-        List<Variable> variables, 
-        int variableSetId);
+        List<Variable> variables,
+        int variableSetId,
+        CancellationToken cancellationToken = default);
 
     Task<List<Variable>> DecryptSensitiveVariablesAsync(
-        List<Variable> variables, 
-        int variableSetId);
+        List<Variable> variables,
+        int variableSetId,
+        CancellationToken cancellationToken = default);
 
     bool IsValidEncryptedValue(string encryptedText);
 }

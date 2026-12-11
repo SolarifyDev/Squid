@@ -98,11 +98,11 @@ public class VariableService : IVariableService
         variableSet.OwnerType = command.OwnerType;
         variableSet.Version++;
 
-        await KeepStoredValuesOfMaskedSecretsAsync(variableSet.Id, command.Variables, cancellationToken).ConfigureAwait(false);
+        var restoredSecretIndices = await KeepStoredValuesOfMaskedSecretsAsync(variableSet.Id, command.Variables, cancellationToken).ConfigureAwait(false);
 
         await _variableDataProvider.DeleteVariablesByVariableSetIdAsync(variableSet.Id, cancellationToken).ConfigureAwait(false);
 
-        await AddVariablesToSetAsync(variableSet.Id, command.Variables, cancellationToken).ConfigureAwait(false);
+        await AddVariablesToSetAsync(variableSet.Id, command.Variables, cancellationToken, restoredSecretIndices).ConfigureAwait(false);
 
         await _variableDataProvider.UpdateVariableSetAsync(variableSet, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -143,7 +143,7 @@ public class VariableService : IVariableService
         if (variableSet == null) return null;
 
         var variableSetDto = _mapper.Map<VariableSetDto>(variableSet);
-        var variables = await _variableDataProvider.GetVariablesByVariableSetIdAsync(id, cancellationToken).ConfigureAwait(false);
+        var variables = await _variableDataProvider.GetStoredVariablesByVariableSetIdAsync(id, cancellationToken).ConfigureAwait(false);
 
         variableSetDto.Variables = _mapper.Map<List<VariableDto>>(variables);
 
@@ -246,7 +246,7 @@ public class VariableService : IVariableService
 
         await _scopeSpaceReferences.EnsureInSpaceAsync(variableSet.SpaceId, variables, variableSet.Id, cancellationToken).ConfigureAwait(false);
 
-        var existing = await _variableDataProvider.GetVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
+        var existing = await _variableDataProvider.GetStoredVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
         var nextSortOrder = existing.Count == 0 ? 0 : existing.Max(v => v.SortOrder) + 1;
 
         for (var i = 0; i < variables.Count; i++) variables[i].SortOrder = nextSortOrder + i;
@@ -258,19 +258,19 @@ public class VariableService : IVariableService
         return added.Select(v => v.Id).ToList();
     }
 
-    // The page posts each secret back as the mask it read: keep what is stored (read before the delete) instead of saving the mask.
-    private async Task KeepStoredValuesOfMaskedSecretsAsync(int variableSetId, List<VariableModel> incoming, CancellationToken cancellationToken)
+    // The page posts each secret back as the mask it read: keep what is stored (as stored, without decrypting) instead of saving the mask.
+    private async Task<HashSet<int>> KeepStoredValuesOfMaskedSecretsAsync(int variableSetId, List<VariableModel> incoming, CancellationToken cancellationToken)
     {
-        if (!MaskedSensitiveValues.AnyMasked(incoming)) return;
+        if (!MaskedSensitiveValues.AnyMasked(incoming)) return [];
 
         var stored = await StoredSensitiveValuesAsync(variableSetId, cancellationToken).ConfigureAwait(false);
 
-        MaskedSensitiveValues.Restore(incoming, stored);
+        return MaskedSensitiveValues.RestoreAndTrack(incoming, stored);
     }
 
     private async Task<List<(VariableIdentity Identity, string Value)>> StoredSensitiveValuesAsync(int variableSetId, CancellationToken cancellationToken)
     {
-        var variables = await _variableDataProvider.GetVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
+        var variables = await _variableDataProvider.GetStoredVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
         var secrets = variables.Where(v => v.IsSensitive).ToList();
 
         var scopes = await _variableScopeDataProvider.GetVariableScopesByVariableIdsAsync(secrets.Select(v => v.Id).ToList(), cancellationToken).ConfigureAwait(false);
@@ -292,7 +292,7 @@ public class VariableService : IVariableService
         await _variableDataProvider.UpdateVariableSetAsync(variableSet, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<List<Variable>> AddVariablesToSetAsync(int variableSetId, IEnumerable<VariableModel> variableDtos, CancellationToken cancellationToken)
+    private async Task<List<Variable>> AddVariablesToSetAsync(int variableSetId, IEnumerable<VariableModel> variableDtos, CancellationToken cancellationToken, IReadOnlySet<int> preEncryptedIndices = null)
     {
         if (variableDtos?.Any() != true) return [];
 
@@ -305,7 +305,10 @@ public class VariableService : IVariableService
             return variable;
         }).ToList();
 
-        await _variableDataProvider.AddVariablesAsync(variableSetId, variables, cancellationToken).ConfigureAwait(false);
+        if (preEncryptedIndices is { Count: > 0 })
+            await _variableDataProvider.AddVariablesAsync(variableSetId, variables, preEncryptedIndices, cancellationToken).ConfigureAwait(false);
+        else
+            await _variableDataProvider.AddVariablesAsync(variableSetId, variables, cancellationToken).ConfigureAwait(false);
 
         var allScopes = new List<VariableScope>();
 

@@ -22,14 +22,55 @@ public static class MaskedSensitiveValues
     /// with that name (its scope was edited). Anything else — none, or several to choose from — is saved empty.
     /// </summary>
     public static void Restore(IReadOnlyList<VariableModel> incoming, IReadOnlyList<(VariableIdentity Identity, string Value)> stored)
+        => RestoreAndTrack(incoming, stored);
+
+    /// <summary>
+    /// Restores each masked secret using the same matching rules as <see cref="Restore"/>, and returns the indices
+    /// in <paramref name="incoming"/> that received a non-empty value from <paramref name="stored"/>.
+    /// </summary>
+    public static HashSet<int> RestoreAndTrack(IReadOnlyList<VariableModel> incoming, IReadOnlyList<(VariableIdentity Identity, string Value)> stored)
     {
+        var restoredIndices = new HashSet<int>();
+        if (incoming == null || incoming.Count == 0) return restoredIndices;
+
         var unclaimed = (stored ?? []).ToList();
-        var masked = (incoming ?? []).Where(IsMasked).ToList();
+        var masked = new List<(int Index, VariableModel Variable)>();
 
-        var unmatched = masked.Where(v => !TryClaim(unclaimed, v, unclaimed.Where(s => IdentityOf(v).Matches(s.Identity)).Take(1))).ToList();
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            if (incoming[i] != null && IsMasked(incoming[i]))
+                masked.Add((i, incoming[i]));
+        }
 
-        foreach (var variable in unmatched)
-            if (!TryClaim(unclaimed, variable, SingleByName(unclaimed, variable.Name))) variable.Value = string.Empty;
+        var unmatched = new List<(int Index, VariableModel Variable)>();
+
+        foreach (var item in masked)
+        {
+            if (TryClaim(unclaimed, item.Variable, unclaimed.Where(s => IdentityOf(item.Variable).Matches(s.Identity)).Take(1)))
+            {
+                if (!string.IsNullOrEmpty(item.Variable.Value))
+                    restoredIndices.Add(item.Index);
+            }
+            else
+            {
+                unmatched.Add(item);
+            }
+        }
+
+        foreach (var item in unmatched)
+        {
+            if (TryClaim(unclaimed, item.Variable, SingleByName(unclaimed, item.Variable.Name)))
+            {
+                if (!string.IsNullOrEmpty(item.Variable.Value))
+                    restoredIndices.Add(item.Index);
+            }
+            else
+            {
+                item.Variable.Value = string.Empty;
+            }
+        }
+
+        return restoredIndices;
     }
 
     private static IEnumerable<(VariableIdentity Identity, string Value)> SingleByName(List<(VariableIdentity Identity, string Value)> unclaimed, string name)
