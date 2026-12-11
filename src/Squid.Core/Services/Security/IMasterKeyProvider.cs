@@ -1,5 +1,4 @@
 using Squid.Core.Settings.Security;
-using Squid.Message.Hardening;
 
 namespace Squid.Core.Services.Security;
 
@@ -58,16 +57,18 @@ public sealed class ConfigurationMasterKeyProvider : IMasterKeyProvider
         {
             foreach (var (rawId, encoded) in configuredKeys)
             {
-                if (!int.TryParse(rawId, out var keyId) || keyId < 0)
-                    throw new InvalidOperationException($"Invalid key id '{rawId}' in Security:VariableEncryption:Keys. Key IDs must be non-negative integers.");
-
-                rawKeys[keyId] = encoded;
+                var keyId = VariableEncryptionStartupCheck.ParseCanonicalKeyId(rawId);
+                if (!rawKeys.TryAdd(keyId, encoded))
+                    throw new InvalidOperationException($"Security:VariableEncryption:Keys contains duplicate key id '{keyId}'.");
             }
         }
-
-        // Single-key backward compatibility: MasterKey maps to keyId 0 when not explicitly overridden in Keys.
-        if (!rawKeys.ContainsKey(0) && (rawKeys.Count == 0 || !string.IsNullOrWhiteSpace(_setting.MasterKey)))
+        else
+        {
+            // Single-key backward compatibility: when Keys is not configured, MasterKey maps to keyId 0.
+            // When Keys IS configured, Keys is authoritative so a stale MasterKey in an inherited config
+            // layer cannot silently resurrect a retired keyId 0.
             rawKeys[0] = _setting.MasterKey;
+        }
 
         if (!rawKeys.TryGetValue(activeKeyId, out var activeRawKey))
             throw new InvalidOperationException($"Security:VariableEncryption:ActiveKeyId '{activeKeyId}' does not match any configured key.");
@@ -82,7 +83,9 @@ public sealed class ConfigurationMasterKeyProvider : IMasterKeyProvider
         {
             if (keyId == activeKeyId) continue;
 
-            var bytes = VariableEncryptionService.ValidateMasterKey(rawKey, enforcementMode);
+            // Retired keys are read-only for decrypting historical data; allow rotating off a legacy weak key
+            // even under Strict enforcement while still rejecting empty or malformed base64.
+            var bytes = VariableEncryptionService.DecodeRetiredMasterKey(rawKey, keyId);
             var entry = new MasterKeyEntry(keyId, bytes, VariableEncryptionService.IsStrongMasterKey(bytes));
             byId[keyId] = entry;
             ordered.Add(entry);

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.Extensions.Configuration;
 using MockQueryable;
@@ -12,6 +13,7 @@ using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Security;
 using Squid.Core.Services.Security.Rewrap;
 using Squid.Core.Settings.Security;
+using Squid.Message.Models.Deployments.Machine;
 using Xunit;
 
 namespace Squid.UnitTests.Services.Security;
@@ -31,6 +33,135 @@ public sealed class AtRestRewrapServiceTests
         summary.Skipped.ShouldBeTrue();
         summary.Targets.ShouldBeEmpty();
         target.Verify(t => t.RewrapAsync(It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenClusterLockAlreadyHeld_SkipsWithoutTouchingTargets()
+    {
+        var setting = BuildSetting(writeFormat: "V3");
+        var target = new Mock<IAtRestRewrapTarget>();
+        var rewrapLock = new Mock<IAtRestRewrapLock>();
+        rewrapLock.Setup(l => l.TryAcquireAsync(It.IsAny<CancellationToken>())).ReturnsAsync((IAsyncDisposable)null);
+
+        var service = new AtRestRewrapService(setting, new Lazy<IEnumerable<IAtRestRewrapTarget>>(() => [target.Object]), rewrapLock.Object);
+
+        var summary = await service.ExecuteAsync();
+
+        summary.Skipped.ShouldBeTrue();
+        summary.Targets.ShouldBeEmpty();
+        target.Verify(t => t.RewrapAsync(It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task VariableRewrap_RespectsMaxVariablesPerRunRowBudget()
+    {
+        var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
+        var v2Service = MakeService(key0, writeFormat: "V2");
+        var v3Service = MakeService(key0, writeFormat: "V3");
+
+        var store = new List<Variable>
+        {
+            new() { Id = 1, VariableSetId = 10, Name = "A1", IsSensitive = true, Value = v2Service.Encrypt("v1", new EncryptionContext(EncryptionPurposes.Variable, 10)) },
+            new() { Id = 2, VariableSetId = 10, Name = "A2", IsSensitive = true, Value = v2Service.Encrypt("v2", new EncryptionContext(EncryptionPurposes.Variable, 10)) },
+            new() { Id = 3, VariableSetId = 20, Name = "B1", IsSensitive = true, Value = v2Service.Encrypt("v3", new EncryptionContext(EncryptionPurposes.Variable, 20)) }
+        };
+
+        var setting = BuildSetting(writeFormat: "V3", maxVariablesPerRun: 2);
+        var harness = new VariableRewrapHarness(store, v3Service, setting: setting);
+
+        var first = await harness.Target.RewrapAsync(maxBatches: 50, batchDelay: TimeSpan.Zero);
+
+        first.RewrappedCount.ShouldBe(2);
+        first.RemainingCount.ShouldBe(1);
+        v3Service.IsCurrentFormatAndKey(store[0].Value).ShouldBeTrue();
+        v3Service.IsCurrentFormatAndKey(store[1].Value).ShouldBeTrue();
+        v3Service.IsCurrentFormatAndKey(store[2].Value).ShouldBeFalse("row budget stopped before set 20");
+    }
+
+    [Fact]
+    public async Task MachineEndpointRewrap_UpgradesSshAndOpenClawSecrets_PreservesOtherFieldsAndNonSecretEndpoints()
+    {
+        var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
+        var v2Service = MakeService(key0, writeFormat: "V2");
+        var v3Service = MakeService(key0, writeFormat: "V3");
+
+        var sshEndpoint = JsonSerializer.Serialize(new SshEndpointDto
+        {
+            CommunicationStyle = nameof(Squid.Message.Enums.CommunicationStyle.Ssh),
+            Host = "ssh.example.internal",
+            Port = 22,
+            ProxyPassword = v2Service.Encrypt("ssh-proxy-pw", EndpointSecretFields.Context)
+        });
+        var openClawEndpoint = JsonSerializer.Serialize(new OpenClawEndpointDto
+        {
+            CommunicationStyle = nameof(Squid.Message.Enums.CommunicationStyle.OpenClaw),
+            BaseUrl = "https://claw.example.internal",
+            InlineGatewayToken = v2Service.Encrypt("gw-token", EndpointSecretFields.Context),
+            InlineHooksToken = v2Service.Encrypt("hooks-token", EndpointSecretFields.Context)
+        });
+        var pollingEndpoint = JsonSerializer.Serialize(new TentaclePollingEndpointDto
+        {
+            CommunicationStyle = nameof(Squid.Message.Enums.CommunicationStyle.TentaclePolling),
+            SubscriptionId = "poll://abc",
+            Thumbprint = "DEADBEEF"
+        });
+
+        var store = new List<Machine>
+        {
+            new() { Id = 1, Name = "ssh-1", Endpoint = sshEndpoint },
+            new() { Id = 2, Name = "claw-1", Endpoint = openClawEndpoint },
+            new() { Id = 3, Name = "poll-1", Endpoint = pollingEndpoint }
+        };
+
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.QueryNoTracking<Machine>(It.IsAny<Expression<Func<Machine, bool>>>()))
+            .Returns((Expression<Func<Machine, bool>> predicate) =>
+            {
+                var compiled = predicate?.Compile();
+                var filtered = compiled == null ? store.ToList() : store.Where(compiled).ToList();
+                return filtered.AsQueryable().BuildMock();
+            });
+        repository.Setup(r => r.ExecuteUpdateAsync(
+                It.IsAny<Expression<Func<Machine, bool>>>(),
+                It.IsAny<Expression<Func<SetPropertyCalls<Machine>, SetPropertyCalls<Machine>>>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((
+                Expression<Func<Machine, bool>> predicate,
+                Expression<Func<SetPropertyCalls<Machine>, SetPropertyCalls<Machine>>> setters,
+                CancellationToken _) =>
+            {
+                var matching = store.Where(predicate.Compile()).ToList();
+                var call = (MethodCallExpression)setters.Body;
+                var newValue = Expression.Lambda<Func<string>>(call.Arguments[1]).Compile().Invoke();
+                foreach (var row in matching) row.Endpoint = newValue;
+                return matching.Count;
+            });
+
+        var target = new MachineEndpointAtRestRewrapTarget(repository.Object, v3Service);
+        var first = await target.RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero);
+
+        first.RewrappedCount.ShouldBe(2);
+        first.RemainingCount.ShouldBe(0);
+        first.FailedCount.ShouldBe(0);
+
+        var updatedSsh = JsonSerializer.Deserialize<SshEndpointDto>(store[0].Endpoint);
+        updatedSsh.Host.ShouldBe("ssh.example.internal");
+        updatedSsh.ProxyPassword.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        v3Service.Decrypt(updatedSsh.ProxyPassword, EndpointSecretFields.Context).ShouldBe("ssh-proxy-pw");
+
+        var updatedClaw = JsonSerializer.Deserialize<OpenClawEndpointDto>(store[1].Endpoint);
+        updatedClaw.BaseUrl.ShouldBe("https://claw.example.internal");
+        updatedClaw.InlineGatewayToken.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        updatedClaw.InlineHooksToken.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        v3Service.Decrypt(updatedClaw.InlineGatewayToken, EndpointSecretFields.Context).ShouldBe("gw-token");
+        v3Service.Decrypt(updatedClaw.InlineHooksToken, EndpointSecretFields.Context).ShouldBe("hooks-token");
+
+        store[2].Endpoint.ShouldBe(pollingEndpoint);
+
+        // Second run is a no-op.
+        var second = await target.RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero);
+        second.RewrappedCount.ShouldBe(0);
+        second.RemainingCount.ShouldBe(0);
     }
 
     [Fact]
@@ -270,7 +401,8 @@ public sealed class AtRestRewrapServiceTests
             IVariableEncryptionService encryptionService,
             Action beforeCompareAndSet = null,
             Action afterSetCompleted = null,
-            Action onEnterLock = null)
+            Action onEnterLock = null,
+            SecuritySetting setting = null)
         {
             var repository = new Mock<IRepository>();
             var dataProvider = new Mock<IVariableDataProvider>();
@@ -317,7 +449,7 @@ public sealed class AtRestRewrapServiceTests
                     return matching.Count;
                 });
 
-            Target = new VariableAtRestRewrapTarget(repository.Object, dataProvider.Object, encryptionService);
+            Target = new VariableAtRestRewrapTarget(repository.Object, dataProvider.Object, encryptionService, setting);
         }
 
         private static string ExtractSetValue(Expression<Func<SetPropertyCalls<Variable>, SetPropertyCalls<Variable>>> setters)
@@ -328,7 +460,7 @@ public sealed class AtRestRewrapServiceTests
         }
     }
 
-    private static SecuritySetting BuildSetting(string writeFormat, int? batchSize = null, int? delayMs = null)
+    private static SecuritySetting BuildSetting(string writeFormat, int? batchSize = null, int? delayMs = null, int? maxVariablesPerRun = null)
     {
         var values = new Dictionary<string, string>
         {
@@ -337,6 +469,7 @@ public sealed class AtRestRewrapServiceTests
         if (writeFormat != null) values["Security:VariableEncryption:WriteFormat"] = writeFormat;
         if (batchSize.HasValue) values["Security:VariableEncryption:RewrapBatchSize"] = batchSize.Value.ToString();
         if (delayMs.HasValue) values["Security:VariableEncryption:RewrapBatchDelayMs"] = delayMs.Value.ToString();
+        if (maxVariablesPerRun.HasValue) values["Security:VariableEncryption:RewrapMaxVariablesPerRun"] = maxVariablesPerRun.Value.ToString();
 
         var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         return new SecuritySetting(config);

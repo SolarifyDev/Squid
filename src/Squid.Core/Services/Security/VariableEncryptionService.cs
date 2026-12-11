@@ -86,6 +86,15 @@ public class VariableEncryptionService : IVariableEncryptionService
         VariableEncryptionStartupCheck.ValidateConfiguration(_securitySetting);
         _emitV3Writes = ResolveWriteFormat(_securitySetting.WriteFormat);
         _activeKey = _masterKeyProvider.GetActiveKey();
+
+        if (_emitV3Writes && !_activeKey.IsStrongKey)
+        {
+            // Weak key under explicit warn/off opt-out: preserve PBKDF2-600k stretching instead of
+            // dropping to HKDF-only derivation. Logged once per service instance to avoid per-secret spam.
+            Log.Warning(
+                "Active MasterKey (keyId={KeyId}) is shorter than {Required} bytes or all-zero; falling back to V2 PBKDF2 writes to preserve key stretching.",
+                _activeKey.KeyId, RequiredKeyLengthBytes);
+        }
     }
 
     /// <summary>Returns true when <paramref name="writeFormat"/> opts into V3 writes; false for default V2 writes; throws on unrecognised values.</summary>
@@ -103,6 +112,15 @@ public class VariableEncryptionService : IVariableEncryptionService
 
     internal static bool IsStrongMasterKey(byte[] decoded)
         => decoded != null && decoded.Length >= RequiredKeyLengthBytes && !IsAllZero(decoded);
+
+    internal static byte[] DecodeRetiredMasterKey(string? rawBase64, int keyId)
+    {
+        var settingPath = $"Security:VariableEncryption:Keys:{keyId}";
+        if (string.IsNullOrWhiteSpace(rawBase64))
+            throw new InvalidOperationException($"Retired master key at {settingPath} is empty.");
+
+        return TryDecodeBase64OrThrow(rawBase64, settingPath);
+    }
 
     /// <summary>
     /// Validates a base64-encoded master key and returns the decoded bytes.
@@ -289,9 +307,6 @@ public class VariableEncryptionService : IVariableEncryptionService
                 {
                     // Weak key under explicit warn/off opt-out: preserve PBKDF2-600k stretching instead of
                     // dropping to HKDF-only derivation.
-                    Log.Warning(
-                        "Active MasterKey (keyId={KeyId}) is shorter than {Required} bytes or all-zero; falling back to V2 PBKDF2 writes to preserve key stretching.",
-                        _activeKey.KeyId, RequiredKeyLengthBytes);
                     result = EncryptV2(plainText, _activeKey.KeyMaterial);
                 }
             }

@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Variables;
+using Squid.Core.Settings.Security;
 
 namespace Squid.Core.Services.Security.Rewrap;
 
@@ -9,12 +10,17 @@ namespace Squid.Core.Services.Security.Rewrap;
 /// Decryption and re-encryption run outside the database lock (so legacy PBKDF2-600k decryption never
 /// blocks concurrent user saves), and compare-and-set updates are applied inside
 /// <see cref="IVariableDataProvider.ExecuteWithVariableSetLockedAsync{T}"/> so concurrent saves or fills never lose data.
+/// Bounded by both <c>maxBatches</c> (sets) and <see cref="SecuritySetting.RewrapMaxVariablesPerRun"/> (rows)
+/// so large legacy sets never overrun the recurring job window on CPU-limited pods.
 /// </summary>
 public sealed class VariableAtRestRewrapTarget(
     IRepository repository,
     IVariableDataProvider variableDataProvider,
-    IVariableEncryptionService encryptionService) : IAtRestRewrapTarget
+    IVariableEncryptionService encryptionService,
+    SecuritySetting securitySetting = null) : IAtRestRewrapTarget
 {
+    internal const int DefaultMaxVariablesPerRun = 200;
+
     public string Name => "variable";
 
     public async Task<AtRestRewrapTargetResult> RewrapAsync(int maxBatches, TimeSpan batchDelay, CancellationToken cancellationToken = default)
@@ -25,11 +31,12 @@ public sealed class VariableAtRestRewrapTarget(
         if (candidateSetIds.Count == 0)
             return new AtRestRewrapTargetResult(Name, RewrappedCount: 0, RemainingCount: 0, FailedCount: 0);
 
+        var maxVariables = securitySetting?.RewrapMaxVariablesPerRun ?? DefaultMaxVariablesPerRun;
         var rewrapped = 0;
         var failed = 0;
         var setsProgressed = 0;
 
-        for (var i = 0; i < candidateSetIds.Count && setsProgressed < maxBatches; i++)
+        for (var i = 0; i < candidateSetIds.Count && setsProgressed < maxBatches && rewrapped < maxVariables; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -42,7 +49,7 @@ public sealed class VariableAtRestRewrapTarget(
             {
                 setsProgressed++;
 
-                if (batchDelay > TimeSpan.Zero && setsProgressed < maxBatches && i + 1 < candidateSetIds.Count)
+                if (batchDelay > TimeSpan.Zero && setsProgressed < maxBatches && rewrapped < maxVariables && i + 1 < candidateSetIds.Count)
                     await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
             }
         }

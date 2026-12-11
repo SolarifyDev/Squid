@@ -5,11 +5,16 @@ namespace Squid.Core.Services.Security.Rewrap;
 /// <summary>
 /// Re-encrypts stored at-rest secrets that are not in the active envelope format + active master key ID
 /// (e.g. V1/V2 → V3 after rollout, or retired keyId → active keyId during master-key rotation).
-/// Gated on <c>Security:VariableEncryption:WriteFormat=V3</c> so nothing is rewritten until the fleet reads V3.
+/// Gated on <c>Security:VariableEncryption:WriteFormat=V3</c> so nothing is rewritten until the fleet reads V3,
+/// and serialized cluster-wide via <see cref="IAtRestRewrapLock"/> so overlapping recurring runs never duplicate work.
+/// <para>Note on key rotation: immutable historical snapshots (<c>DeploymentProcessSnapshot</c>) and active deployment
+/// payloads/checkpoints are not rewritten by this job; retain retired read-only keys in <c>Security:VariableEncryption:Keys</c>
+/// until those snapshots/deployments expire.</para>
 /// </summary>
 public sealed class AtRestRewrapService(
     SecuritySetting securitySetting,
-    Lazy<IEnumerable<IAtRestRewrapTarget>> targets) : IAtRestRewrapService
+    Lazy<IEnumerable<IAtRestRewrapTarget>> targets,
+    IAtRestRewrapLock rewrapLock = null) : IAtRestRewrapService
 {
     internal const int DefaultBatchSize = 50;
     internal const int DefaultBatchDelayMs = 100;
@@ -21,25 +26,39 @@ public sealed class AtRestRewrapService(
         if (!VariableEncryptionService.ResolveWriteFormat(securitySetting.WriteFormat))
             return new AtRestRewrapSummary(Skipped: true, Targets: []);
 
-        var maxBatches = securitySetting.RewrapBatchSize ?? DefaultBatchSize;
-        var batchDelay = TimeSpan.FromMilliseconds(securitySetting.RewrapBatchDelayMs ?? DefaultBatchDelayMs);
-        var results = new List<AtRestRewrapTargetResult>();
-
-        foreach (var target in targets.Value.OrderBy(t => t.Name, StringComparer.Ordinal))
+        IAsyncDisposable lockHandle = null;
+        if (rewrapLock != null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var result = await target.RewrapAsync(maxBatches, batchDelay, cancellationToken).ConfigureAwait(false);
-            results.Add(result);
-
-            if (result.RewrappedCount > 0 || result.RemainingCount > 0 || result.FailedCount > 0)
+            lockHandle = await rewrapLock.TryAcquireAsync(cancellationToken).ConfigureAwait(false);
+            if (lockHandle == null)
             {
-                Log.Information(
-                    "At-rest rewrap target {TargetName}: rewrapped {RewrappedCount} values, {RemainingCount} remaining, {FailedCount} failed",
-                    result.TargetName, result.RewrappedCount, result.RemainingCount, result.FailedCount);
+                Log.Information("At-rest rewrap skipped because another worker already holds the cluster rewrap lock.");
+                return new AtRestRewrapSummary(Skipped: true, Targets: []);
             }
         }
 
-        return new AtRestRewrapSummary(Skipped: false, Targets: results);
+        await using (lockHandle)
+        {
+            var maxBatches = securitySetting.RewrapBatchSize ?? DefaultBatchSize;
+            var batchDelay = TimeSpan.FromMilliseconds(securitySetting.RewrapBatchDelayMs ?? DefaultBatchDelayMs);
+            var results = new List<AtRestRewrapTargetResult>();
+
+            foreach (var target in targets.Value.OrderBy(t => t.Name, StringComparer.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var result = await target.RewrapAsync(maxBatches, batchDelay, cancellationToken).ConfigureAwait(false);
+                results.Add(result);
+
+                if (result.RewrappedCount > 0 || result.RemainingCount > 0 || result.FailedCount > 0)
+                {
+                    Log.Information(
+                        "At-rest rewrap target {TargetName}: rewrapped {RewrappedCount} values, {RemainingCount} remaining, {FailedCount} failed",
+                        result.TargetName, result.RewrappedCount, result.RemainingCount, result.FailedCount);
+                }
+            }
+
+            return new AtRestRewrapSummary(Skipped: false, Targets: results);
+        }
     }
 }

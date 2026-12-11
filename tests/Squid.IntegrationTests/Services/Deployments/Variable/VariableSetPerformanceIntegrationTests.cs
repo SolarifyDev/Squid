@@ -1,14 +1,19 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Npgsql;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Security;
 using Squid.Core.Services.Security.Rewrap;
 using Squid.Core.Settings.Security;
+using Squid.Core.Settings.System;
+using Squid.Core.Setup.Secrets;
 using Squid.Message.Commands.Deployments.Variable;
 using Squid.Message.Enums;
+using Squid.Message.Models.Deployments.Machine;
 using Squid.Message.Models.Deployments.Variable;
 
 namespace Squid.IntegrationTests.Services.Deployments.Variable;
@@ -176,5 +181,124 @@ public class VariableSetPerformanceIntegrationTests : IntegrationTestBase<Variab
 
         var second = await Run<IAtRestRewrapService, AtRestRewrapSummary>(s => s.ExecuteAsync());
         second.Targets.Single(t => t.TargetName == "variable").RewrappedCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task PostgresAtRestRewrapLock_SerializesClusterWideAndReleasesCleanly()
+    {
+        var connStr = await Run<SquidConnectionString, string>(s => Task.FromResult(s.Value));
+        var lock1 = new PostgresAtRestRewrapLock(new SquidConnectionString(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["SquidStore:ConnectionString"] = connStr }).Build()));
+        var lock2 = new PostgresAtRestRewrapLock(new SquidConnectionString(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["SquidStore:ConnectionString"] = connStr }).Build()));
+
+        await using (var handle1 = await lock1.TryAcquireAsync())
+        {
+            handle1.ShouldNotBeNull();
+            (await lock2.TryAcquireAsync()).ShouldBeNull("concurrent worker must skip when advisory lock is held");
+        }
+
+        await using var handleAfterRelease = await lock2.TryAcquireAsync();
+        handleAfterRelease.ShouldNotBeNull("lock must be acquirable immediately after first worker releases it");
+    }
+
+    [Fact]
+    public async Task AtRestRewrapService_UpgradesServerSecretRowFromV2ToV3_AndSecondRunIsNoOp()
+    {
+        var connStr = await Run<SquidConnectionString, string>(s => Task.FromResult(s.Value));
+        var v2ServerSecret = await Run<IConfiguration, string>(cfg =>
+        {
+            var v2Config = new ConfigurationBuilder()
+                .AddConfiguration(cfg)
+                .AddInMemoryCollection(new Dictionary<string, string> { ["Security:VariableEncryption:WriteFormat"] = "V2" })
+                .Build();
+            var v2Service = new VariableEncryptionService(new SecuritySetting(v2Config));
+            return Task.FromResult(v2Service.Encrypt("jwt-signing-secret-v2", ServerSecretStore.Context));
+        });
+
+        const string secretName = "Test:Rewrap:JwtKey";
+        await using (var conn = new NpgsqlConnection(connStr))
+        {
+            await conn.OpenAsync();
+            await using var cmd = new NpgsqlCommand("INSERT INTO server_secret (name, value) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET value = $2", conn);
+            cmd.Parameters.AddWithValue(secretName);
+            cmd.Parameters.AddWithValue(v2ServerSecret);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var first = await Run<IAtRestRewrapService, AtRestRewrapSummary>(s => s.ExecuteAsync());
+        var serverSecretResult = first.Targets.Single(t => t.TargetName == "server_secret.value");
+        serverSecretResult.RewrappedCount.ShouldBeGreaterThanOrEqualTo(1);
+        serverSecretResult.RemainingCount.ShouldBe(0);
+
+        string storedAfter;
+        await using (var conn = new NpgsqlConnection(connStr))
+        {
+            await conn.OpenAsync();
+            await using var cmd = new NpgsqlCommand("SELECT value FROM server_secret WHERE name = $1", conn);
+            cmd.Parameters.AddWithValue(secretName);
+            storedAfter = (string)await cmd.ExecuteScalarAsync();
+        }
+
+        storedAfter.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        var opened = await Run<IVariableEncryptionService, string>(e => Task.FromResult(e.Decrypt(storedAfter, ServerSecretStore.Context)));
+        opened.ShouldBe("jwt-signing-secret-v2");
+
+        var second = await Run<IAtRestRewrapService, AtRestRewrapSummary>(s => s.ExecuteAsync());
+        second.Targets.Single(t => t.TargetName == "server_secret.value").RewrappedCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task AtRestRewrapService_UpgradesMachineEndpointJsonbSecretsFromV2ToV3_AndSecondRunIsNoOp()
+    {
+        var v2ProxyPw = await Run<IConfiguration, string>(cfg =>
+        {
+            var v2Config = new ConfigurationBuilder()
+                .AddConfiguration(cfg)
+                .AddInMemoryCollection(new Dictionary<string, string> { ["Security:VariableEncryption:WriteFormat"] = "V2" })
+                .Build();
+            var v2Service = new VariableEncryptionService(new SecuritySetting(v2Config));
+            return Task.FromResult(v2Service.Encrypt("pg-ssh-proxy-pw", EndpointSecretFields.Context));
+        });
+
+        var endpointJson = JsonSerializer.Serialize(new SshEndpointDto
+        {
+            CommunicationStyle = nameof(CommunicationStyle.Ssh),
+            Host = "ssh-it.internal",
+            Port = 22,
+            ProxyPassword = v2ProxyPw
+        });
+
+        var machineId = await Run<SquidDbContext, int>(async db =>
+        {
+            var name = $"rewrap-ssh-{Guid.NewGuid():N}";
+            var machine = new Machine
+            {
+                Name = name,
+                Slug = name,
+                SpaceId = 1,
+                Endpoint = endpointJson,
+                Roles = "[]",
+                EnvironmentIds = "[]",
+                HealthStatus = MachineHealthStatus.Unknown
+            };
+            db.Set<Machine>().Add(machine);
+            await db.SaveChangesAsync();
+            return machine.Id;
+        });
+
+        var first = await Run<IAtRestRewrapService, AtRestRewrapSummary>(s => s.ExecuteAsync());
+        var machineResult = first.Targets.Single(t => t.TargetName == "machine.endpoint");
+        machineResult.RewrappedCount.ShouldBeGreaterThanOrEqualTo(1);
+        machineResult.RemainingCount.ShouldBe(0);
+
+        var storedAfter = await Run<SquidDbContext, string>(db =>
+            db.Set<Machine>().AsNoTracking().Where(m => m.Id == machineId).Select(m => m.Endpoint).SingleAsync());
+        var dto = JsonSerializer.Deserialize<SshEndpointDto>(storedAfter);
+        dto.Host.ShouldBe("ssh-it.internal");
+        dto.ProxyPassword.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        var opened = await Run<IVariableEncryptionService, string>(e => Task.FromResult(e.Decrypt(dto.ProxyPassword, EndpointSecretFields.Context)));
+        opened.ShouldBe("pg-ssh-proxy-pw");
+
+        var second = await Run<IAtRestRewrapService, AtRestRewrapSummary>(s => s.ExecuteAsync());
+        second.Targets.Single(t => t.TargetName == "machine.endpoint").RewrappedCount.ShouldBe(0);
     }
 }

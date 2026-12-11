@@ -32,6 +32,9 @@ public class SecuritySetting(IConfiguration configuration) : IConfigurationSetti
     /// <summary>Minimum delay in milliseconds between rewrap batches. Defaults to 100.</summary>
     public int? RewrapBatchDelayMs { get; set; } = configuration.GetValue<int?>("Security:VariableEncryption:RewrapBatchDelayMs");
 
+    /// <summary>Maximum number of sensitive variable rows rewrapped per background run. Defaults to 200.</summary>
+    public int? RewrapMaxVariablesPerRun { get; set; } = configuration.GetValue<int?>("Security:VariableEncryption:RewrapMaxVariablesPerRun");
+
     private static Dictionary<string, string> ReadKeys(IConfiguration configuration)
     {
         var section = configuration.GetSection("Security:VariableEncryption:Keys");

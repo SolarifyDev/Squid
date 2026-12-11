@@ -40,6 +40,36 @@ public sealed class ServerSecretProtectionTests
     }
 
     [Fact]
+    public void KeyRingWithoutLegacyMasterKey_GivesAProtector_ThatReadsRetiredKeyAndSealsWithActiveKey()
+    {
+        var key0 = Convert.ToBase64String(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
+        var key1 = Convert.ToBase64String(Enumerable.Range(50, 32).Select(i => (byte)i).ToArray());
+
+        var oldProtector = ServerSecretProtection.TryCreate(Configuration(key0));
+        var sealedUnderKey0 = oldProtector.Protect("existing-jwt-key", ServerSecretStore.Context);
+
+        var keyRingConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [MasterKeyPath] = "",
+                ["Security:VariableEncryption:Keys:0"] = key0,
+                ["Security:VariableEncryption:Keys:1"] = key1,
+                ["Security:VariableEncryption:ActiveKeyId"] = "1",
+                ["Security:VariableEncryption:WriteFormat"] = "V3"
+            })
+            .Build();
+
+        var keyRingProtector = ServerSecretProtection.TryCreate(keyRingConfig);
+
+        keyRingProtector.ShouldNotBeNull("keyring-only config with empty legacy MasterKey must still protect server_secret");
+        keyRingProtector.Unprotect(sealedUnderKey0, ServerSecretStore.Context).ShouldBe("existing-jwt-key");
+
+        var sealedUnderKey1 = keyRingProtector.Protect("new-jwt-key", ServerSecretStore.Context);
+        sealedUnderKey1.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+        keyRingProtector.Unprotect(sealedUnderKey1, ServerSecretStore.Context).ShouldBe("new-jwt-key");
+    }
+
+    [Fact]
     public void TheDataDirectoryJwtKey_ComesFromTheSameGeneratorAsTheDatabaseReplacement()
     {
         using var dir = new TempDataDirectory();

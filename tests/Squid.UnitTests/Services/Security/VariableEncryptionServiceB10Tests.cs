@@ -176,6 +176,7 @@ public sealed class VariableEncryptionServiceB10Tests
     [InlineData("MaxBatchParallelism", "-2")]
     [InlineData("RewrapBatchSize", "0")]
     [InlineData("RewrapBatchDelayMs", "-1")]
+    [InlineData("RewrapMaxVariablesPerRun", "0")]
     [InlineData("ActiveKeyId", "-1")]
     [InlineData("ActiveKeyId", "2")]
     public void StartupCheck_InvalidConfiguration_FailsAtBoot(string key, string value)
@@ -202,6 +203,17 @@ public sealed class VariableEncryptionServiceB10Tests
             })
             .Build();
         Should.Throw<InvalidOperationException>(() => new VariableEncryptionStartupCheck(new SecuritySetting(badKeyIdConfig)).Start());
+
+        foreach (var nonCanonical in new[] { "00", "+0", " 1 " })
+        {
+            var nonCanonicalConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string>
+                {
+                    [$"Security:VariableEncryption:Keys:{nonCanonical}"] = Convert.ToBase64String(GetTestMasterKey())
+                })
+                .Build();
+            Should.Throw<InvalidOperationException>(() => new VariableEncryptionStartupCheck(new SecuritySetting(nonCanonicalConfig)).Start());
+        }
 
         var missingActiveConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string>
@@ -338,6 +350,63 @@ public sealed class VariableEncryptionServiceB10Tests
         // Service without key0 must reject ciphertext stamped with unknown keyId 0.
         var key1OnlyService = MakeKeyRingService(activeKeyId: 1, writeFormat: "V3", keys: new Dictionary<int, byte[]> { [1] = key1 });
         Should.Throw<InvalidOperationException>(() => key1OnlyService.Decrypt(v3WithKey0, new EncryptionContext(EncryptionPurposes.Variable, 9)));
+
+        // When Keys is explicitly configured without key 0, a stale legacy MasterKey must NOT resurrect key 0.
+        var retiredKey0Config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(key0),
+                ["Security:VariableEncryption:Keys:1"] = Convert.ToBase64String(key1),
+                ["Security:VariableEncryption:ActiveKeyId"] = "1",
+                ["Security:VariableEncryption:WriteFormat"] = "V3"
+            })
+            .Build();
+        var retiredKey0Service = new VariableEncryptionService(new SecuritySetting(retiredKey0Config));
+        Should.Throw<InvalidOperationException>(() => retiredKey0Service.Decrypt(v3WithKey0, new EncryptionContext(EncryptionPurposes.Variable, 9)));
+    }
+
+    [Fact]
+    public void KeyRingRotation_FromWeakLegacyKeyToStrongActiveKey_SucceedsUnderStrictEnforcement()
+    {
+        var weakOldKey = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+        var strongNewKey = GetTestMasterKey(88);
+
+        var envVar = VariableEncryptionService.EnforcementEnvVar;
+        var prior = System.Environment.GetEnvironmentVariable(envVar);
+        string v2UnderWeakKey;
+        System.Environment.SetEnvironmentVariable(envVar, "off");
+        try
+        {
+            var oldConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string>
+                {
+                    ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(weakOldKey),
+                    ["Security:VariableEncryption:WriteFormat"] = "V2"
+                })
+                .Build();
+            v2UnderWeakKey = new VariableEncryptionService(new SecuritySetting(oldConfig)).EncryptAsync("legacy-weak-secret", 5);
+        }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable(envVar, "strict");
+        }
+
+        try
+        {
+            var rotationService = MakeKeyRingService(
+                activeKeyId: 1,
+                writeFormat: "V3",
+                keys: new Dictionary<int, byte[]> { [0] = weakOldKey, [1] = strongNewKey });
+
+            rotationService.Decrypt(v2UnderWeakKey, 5).ShouldBe("legacy-weak-secret");
+            var upgraded = rotationService.Encrypt("legacy-weak-secret", new EncryptionContext(EncryptionPurposes.Variable, 5));
+            upgraded.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
+            rotationService.Decrypt(upgraded, new EncryptionContext(EncryptionPurposes.Variable, 5)).ShouldBe("legacy-weak-secret");
+        }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable(envVar, prior);
+        }
     }
 
     [Fact]

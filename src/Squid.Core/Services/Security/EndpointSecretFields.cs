@@ -1,5 +1,7 @@
 using System.Collections;
 using System.Reflection;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Squid.Message.Attributes;
 
@@ -24,6 +26,8 @@ public static class EndpointSecretFields
     /// <summary>What API output shows in place of a stored secret, so "is set" stays observable without the value. A client that echoes it back on a write means "keep the stored value".</summary>
     public const string MaskedValue = "********";
 
+    private static readonly JsonSerializerOptions RewrapWriteOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     /// <summary>Endpoint JSON with each stored secret replaced by <see cref="MaskedValue"/> (an absent or empty one stays as it is); JSON with no secret is returned as it came, byte for byte.</summary>
     public static string Mask(string endpointJson, Type endpointType)
     {
@@ -35,6 +39,43 @@ public static class EndpointSecretFields
         catch (System.Text.Json.JsonException) { return null; }
 
         return root is JsonObject obj && MaskSecrets(obj, endpointType) ? obj.ToJsonString() : endpointJson;
+    }
+
+    /// <summary>
+    /// Returns true when <paramref name="endpointJson"/> contains at least one non-empty secret field
+    /// that is not already in the active envelope format and active key ID (zero cryptographic work).
+    /// </summary>
+    internal static bool HasNonCurrentSecret(string endpointJson, Type endpointType, IVariableEncryptionService encryptionService)
+    {
+        if (string.IsNullOrEmpty(endpointJson) || endpointType == null || !HasSecretField(endpointType))
+            return false;
+
+        JsonNode root;
+        try { root = JsonNode.Parse(endpointJson); }
+        catch (JsonException) { return false; }
+
+        return root is JsonObject obj && ContainsNonCurrentSecret(obj, endpointType, encryptionService);
+    }
+
+    /// <summary>
+    /// Re-encrypts any non-current secret fields inside <paramref name="endpointJson"/> under <see cref="Context"/>,
+    /// leaving all non-secret fields intact. Returns <c>true</c> only when at least one secret field changed.
+    /// </summary>
+    internal static bool TryRewrap(string endpointJson, Type endpointType, IVariableEncryptionService encryptionService, out string updatedJson)
+    {
+        updatedJson = endpointJson;
+        if (string.IsNullOrEmpty(endpointJson) || endpointType == null || !HasSecretField(endpointType))
+            return false;
+
+        JsonNode root;
+        try { root = JsonNode.Parse(endpointJson); }
+        catch (JsonException) { return false; }
+
+        if (root is not JsonObject obj || !RewrapSecrets(obj, endpointType, encryptionService))
+            return false;
+
+        updatedJson = obj.ToJsonString(RewrapWriteOptions);
+        return !string.Equals(updatedJson, endpointJson, StringComparison.Ordinal);
     }
 
     private static void Transform(object target, Func<string, string> transform)
@@ -131,6 +172,74 @@ public static class EndpointSecretFields
         node[key] = MaskedValue;
 
         return true;
+    }
+
+    private static bool ContainsNonCurrentSecret(JsonObject node, Type type, IVariableEncryptionService encryptionService)
+    {
+        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            var key = node.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, property.Name, StringComparison.OrdinalIgnoreCase));
+            if (key == null) continue;
+
+            if (IsSecret(property))
+            {
+                if (node[key] is JsonValue value && value.TryGetValue<string>(out var text)
+                    && !string.IsNullOrEmpty(text)
+                    && !encryptionService.IsCurrentFormatAndKey(text))
+                    return true;
+            }
+            else if (IsNested(property.PropertyType) && node[key] is JsonObject child)
+            {
+                if (ContainsNonCurrentSecret(child, property.PropertyType, encryptionService))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool RewrapSecrets(JsonObject node, Type type, IVariableEncryptionService encryptionService)
+    {
+        var changed = false;
+
+        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            var key = node.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, property.Name, StringComparison.OrdinalIgnoreCase));
+            if (key == null) continue;
+
+            if (IsSecret(property))
+            {
+                if (node[key] is JsonValue value && value.TryGetValue<string>(out var text)
+                    && !string.IsNullOrEmpty(text)
+                    && !encryptionService.IsCurrentFormatAndKey(text))
+                {
+                    var plain = encryptionService.Decrypt(text, Context);
+                    var next = encryptionService.Encrypt(plain, Context);
+                    if (!string.Equals(text, next, StringComparison.Ordinal))
+                    {
+                        node[key] = next;
+                        changed = true;
+                    }
+                }
+            }
+            else if (IsNested(property.PropertyType) && node[key] is JsonObject child)
+            {
+                changed |= RewrapSecrets(child, property.PropertyType, encryptionService);
+            }
+        }
+
+        return changed;
+    }
+
+    private static bool HasSecretField(Type type)
+    {
+        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (IsSecret(property)) return true;
+            if (IsNested(property.PropertyType) && HasSecretField(property.PropertyType)) return true;
+        }
+
+        return false;
     }
 
     private static bool IsSecret(PropertyInfo property) => property.PropertyType == typeof(string) && property.CanWrite && property.IsDefined(typeof(SecretFieldAttribute), true);
