@@ -562,7 +562,7 @@ public class MachineServiceTests
         await service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = 31, ProxyPassword = "proxy-pw" }, CancellationToken.None);
 
         var updated = JsonSerializer.Deserialize<SshEndpointDto>(machine.Endpoint);
-        updated.ProxyPassword.ShouldStartWith("SQUID_ENCRYPTED_V2:",
+        updated.ProxyPassword.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3,
             customMessage: "a proxy password supplied on update must be encrypted at rest, not stored plaintext.");
         updated.ProxyPassword.ShouldNotContain("proxy-pw");
         (await protector.UnprotectAsync(updated.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope)).ShouldBe("proxy-pw");
@@ -608,7 +608,7 @@ public class MachineServiceTests
         await service.UpdateMachineAsync(new UpdateMachineCommand { MachineId = 33, Host = "new-host" }, CancellationToken.None);
 
         var updated = JsonSerializer.Deserialize<SshEndpointDto>(machine.Endpoint);
-        updated.ProxyPassword.ShouldStartWith("SQUID_ENCRYPTED_V2:",
+        updated.ProxyPassword.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3,
             customMessage: "an unrelated edit must opportunistically encrypt a legacy plaintext proxy password.");
         (await protector.UnprotectAsync(updated.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope)).ShouldBe("legacy-plaintext");
     }

@@ -22,7 +22,7 @@ public sealed class ServerSecretProtectionTests
 
         var sealedValue = protector.Protect("secret", ServerSecretStore.KdfScope);
 
-        sealedValue.ShouldStartWith("SQUID_ENCRYPTED_V2:");
+        sealedValue.ShouldStartWith(Squid.Core.Services.Security.VariableEncryptionService.EncryptionPrefixV3);
         protector.Unprotect(sealedValue, ServerSecretStore.KdfScope).ShouldBe("secret");
         protector.Unprotect("legacy-plain", ServerSecretStore.KdfScope).ShouldBe("legacy-plain");
     }

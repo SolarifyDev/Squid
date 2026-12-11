@@ -46,7 +46,7 @@ public sealed class DataStreamKeyProtector(Lazy<IVariableEncryptionService> encr
 
     private string Decrypt(string wrapped, Guid streamId)
     {
-        if (string.IsNullOrEmpty(wrapped) || !wrapped.StartsWith(VariableEncryptionService.EncryptionPrefixV2, StringComparison.Ordinal))
+        if (!VariableEncryptionService.IsModernEnvelope(wrapped))
             throw new DataStreamUnreadableException(streamId, "its key envelope is not encrypted");
 
         try

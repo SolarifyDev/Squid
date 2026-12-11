@@ -49,7 +49,7 @@ public sealed class QueueMessageKeyProtector(Lazy<IVariableEncryptionService> en
 
     private string Decrypt(string wrapped)
     {
-        if (string.IsNullOrEmpty(wrapped) || !wrapped.StartsWith(VariableEncryptionService.EncryptionPrefixV2, StringComparison.Ordinal))
+        if (!VariableEncryptionService.IsModernEnvelope(wrapped))
             throw new QueueMessageUnreadableException("its key envelope is not encrypted");
 
         try

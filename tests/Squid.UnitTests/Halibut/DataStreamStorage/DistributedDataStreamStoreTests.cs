@@ -265,7 +265,7 @@ public class DistributedDataStreamStoreTests
         var everything = stored.Chunks.Values.SelectMany(c => c).ToArray();
         IndexOf(everything, Encoding.UTF8.GetBytes(marker)).ShouldBe(-1, "ciphertext must not contain the plaintext");
         IndexOf(everything, Encoding.UTF8.GetBytes("Password")).ShouldBe(-1);
-        stored.Header.ProtectedKey.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2, Case.Sensitive);
+        stored.Header.ProtectedKey.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3, Case.Sensitive);
         keys.Unwrap(stored.Header.ProtectedKey, stream.Id).Length.ShouldBe(DataStreamCodec.KeyBytes);
     }
 

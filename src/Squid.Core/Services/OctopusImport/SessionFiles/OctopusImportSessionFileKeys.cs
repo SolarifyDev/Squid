@@ -24,7 +24,7 @@ public static class OctopusImportSessionFileKeys
     /// <summary>The key, or null when the envelope is not a file-key envelope or cannot be decrypted (rotated master key, tampering).</summary>
     public static byte[] UnwrapOrNull(IVariableEncryptionService encryption, string envelope)
     {
-        if (string.IsNullOrEmpty(envelope) || !envelope.StartsWith(VariableEncryptionService.EncryptionPrefixV2, StringComparison.Ordinal)) return null;
+        if (!VariableEncryptionService.IsModernEnvelope(envelope)) return null;
 
         try
         {

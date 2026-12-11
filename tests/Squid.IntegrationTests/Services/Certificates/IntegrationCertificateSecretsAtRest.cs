@@ -42,8 +42,8 @@ public class IntegrationCertificateSecretsAtRest : IntegrationTestBase<Integrati
             var raw = await repository.Query<Certificate>(c => c.Id == id).FirstOrDefaultAsync().ConfigureAwait(false);
 
             raw.ShouldNotBeNull();
-            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the PFX password must be a V2 envelope at rest");
-            raw.CertificateData.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the cert blob (private-key material) must be a V2 envelope at rest");
+            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V3:", customMessage: "the PFX password must be a V2 envelope at rest");
+            raw.CertificateData.ShouldStartWith("SQUID_ENCRYPTED_V3:", customMessage: "the cert blob (private-key material) must be a V2 envelope at rest");
             raw.Password.ShouldNotContain(Password);
             raw.CertificateData.ShouldNotContain(CertData);
         }).ConfigureAwait(false);
@@ -97,9 +97,9 @@ public class IntegrationCertificateSecretsAtRest : IntegrationTestBase<Integrati
         await Run<IRepository>(async repository =>
         {
             var raw = await repository.Query<Certificate>(c => c.Id == id).FirstOrDefaultAsync().ConfigureAwait(false);
-            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V2:",
+            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V3:",
                 customMessage: "a read+decrypt then unrelated same-scope SaveChanges must NOT un-encrypt — the provider detaches the entity after decrypting so EF cannot flush the in-memory plaintext");
-            raw.CertificateData.ShouldStartWith("SQUID_ENCRYPTED_V2:");
+            raw.CertificateData.ShouldStartWith("SQUID_ENCRYPTED_V3:");
         }).ConfigureAwait(false);
     }
 
@@ -126,8 +126,8 @@ public class IntegrationCertificateSecretsAtRest : IntegrationTestBase<Integrati
         {
             var raw = await repository.Query<Certificate>(c => c.Id == id).FirstOrDefaultAsync().ConfigureAwait(false);
             raw.Name.ShouldBe("renamed");
-            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V2:");
-            raw.CertificateData.ShouldStartWith("SQUID_ENCRYPTED_V2:");
+            raw.Password.ShouldStartWith("SQUID_ENCRYPTED_V3:");
+            raw.CertificateData.ShouldStartWith("SQUID_ENCRYPTED_V3:");
         }).ConfigureAwait(false);
 
         await Run<ICertificateDataProvider>(async provider =>

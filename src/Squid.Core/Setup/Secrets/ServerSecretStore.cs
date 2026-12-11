@@ -78,7 +78,7 @@ public static class ServerSecretStore
 
     private static string Seal(string secret, IAtRestSecretProtector protector) => protector == null ? secret : protector.Protect(secret, KdfScope);
 
-    private static bool IsEnvelope(string value) => value.StartsWith(VariableEncryptionService.EncryptionPrefixV2, StringComparison.Ordinal);
+    private static bool IsEnvelope(string value) => VariableEncryptionService.IsModernEnvelope(value);
 
     private static object Execute(NpgsqlConnection connection, string sql, params string[] parameters)
     {

@@ -83,7 +83,7 @@ public class DataStreamKeyProtectorTests
 
         var wrapped = keys.Wrap(key);
 
-        wrapped.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        wrapped.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
         keys.Unwrap(wrapped, Guid.NewGuid()).ShouldBe(key);
     }
 

@@ -142,7 +142,7 @@ public class IntegrationDistributedDataStreamStore : IntegrationTestBase<Integra
         await using var header = new NpgsqlCommand("SELECT protected_key, length, chunk_count FROM halibut_data_stream", connection);
         await using var headerReader = await header.ExecuteReaderAsync();
         (await headerReader.ReadAsync()).ShouldBeTrue();
-        headerReader.GetString(0).ShouldStartWith("SQUID_ENCRYPTED_V2:");
+        headerReader.GetString(0).ShouldStartWith("SQUID_ENCRYPTED_V3:");
         headerReader.GetInt64(1).ShouldBe(plaintext.Length);
         headerReader.GetInt32(2).ShouldBe(1);
     }

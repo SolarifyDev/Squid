@@ -44,8 +44,6 @@ public sealed class OctopusImportExportSecretStore(IOctopusImportSessionDataProv
     /// <summary>Stored instead of an envelope when a proven password could not be encrypted at rest. Persisted format — pinned.</summary>
     public const string NotRetainedMarker = "octopus-import:export-password-not-retained";
 
-    private const string EnvelopePrefix = VariableEncryptionService.EncryptionPrefixV2;
-
     public async Task StoreAsync(Guid sessionId, int destinationSpaceId, string password, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(password)) return;
@@ -87,7 +85,7 @@ public sealed class OctopusImportExportSecretStore(IOctopusImportSessionDataProv
 
     private string UnprotectOrNull(string stored)
     {
-        if (!stored.StartsWith(EnvelopePrefix, StringComparison.Ordinal))
+        if (!VariableEncryptionService.IsModernEnvelope(stored))
         {
             Log.Warning("Octopus import export password column does not hold an export-password envelope; sensitive values will require manual input");
             return null;

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -29,23 +30,39 @@ public class VariableEncryptionService : IVariableEncryptionService
     public const string EnforcementEnvVar = "SQUID_MASTER_KEY_ENFORCEMENT";
 
     private const int RequiredKeyLengthBytes = 32;
+    private const int NonceSizeBytes = 12;
+    private const int TagSizeBytes = 16;
+    private const int DerivedKeySizeBytes = 32;
 
     private readonly byte[] _masterKey;
     private readonly SecuritySetting _securitySetting;
+    private readonly bool _emitV2Writes;
     private readonly string _encryptionPrefix = "SQUID_ENCRYPTED:";
 
     /// <summary>
-    /// P1-B.10 V2 envelope prefix. Encrypts emitted by post-
-    /// servers carry this prefix; decrypts on either prefix work.
+    /// P1-B.10 V2 envelope prefix (random 16-byte salt + 600k PBKDF2-SHA256).
+    /// Remains readable via dual/multi-format decrypt and selectable via <see cref="SecuritySetting.WriteFormat"/>.
     /// <para>Layout (after the prefix): <c>salt(16) || nonce(12) || tag(16)
     /// || ciphertext(var)</c>, base64-encoded as a whole.</para>
     /// </summary>
     internal const string EncryptionPrefixV2 = "SQUID_ENCRYPTED_V2:";
 
     /// <summary>
+    /// V3 envelope prefix (per-payload random 16-byte salt + HKDF-SHA256 + AES-256-GCM with scope-bound AAD).
+    /// <para>Layout (after the prefix): <c>version(1) || salt(16) || nonce(12) || tag(16)
+    /// || ciphertext(var)</c>, base64-encoded as a whole.</para>
+    /// </summary>
+    internal const string EncryptionPrefixV3 = "SQUID_ENCRYPTED_V3:";
+
+    internal const byte EnvelopeVersionV3 = 1;
+    internal const int SaltSizeBytesV3 = 16;
+
+    private static readonly byte[] HkdfInfoPrefixV3 = Encoding.UTF8.GetBytes("Squid.VariableEncryption.AES-256-GCM.v3\0");
+    private static readonly byte[] AadPrefixV3 = Encoding.UTF8.GetBytes("Squid.VariableEncryption.v3\0");
+
+    /// <summary>
     /// PBKDF2-SHA256 iteration count for V2. OWASP 2023 recommendation.
-    /// 60× the V1 baseline (10_000) — encrypt latency rises ~ms → ~tens-of-ms,
-    /// acceptable for the deploy-step throughput where this runs.
+    /// Kept for reading existing V2 ciphertexts and optional rolling-upgrade V2 writes.
     /// </summary>
     internal const int Pbkdf2IterationsV2 = 600_000;
 
@@ -56,6 +73,19 @@ public class VariableEncryptionService : IVariableEncryptionService
     {
         _securitySetting = securitySetting;
         _masterKey = ValidateMasterKey(_securitySetting.MasterKey, ReadEnforcementMode());
+        _emitV2Writes = ResolveEmitV2Writes(_securitySetting.WriteFormat);
+    }
+
+    private static bool ResolveEmitV2Writes(string writeFormat)
+    {
+        if (string.IsNullOrWhiteSpace(writeFormat) || string.Equals(writeFormat.Trim(), "V3", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (string.Equals(writeFormat.Trim(), "V2", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        throw new InvalidOperationException(
+            $"Unsupported Security:VariableEncryption:WriteFormat '{writeFormat}'. Supported values are 'V3' (default) and 'V2'.");
     }
 
     /// <summary>
@@ -229,31 +259,9 @@ public class VariableEncryptionService : IVariableEncryptionService
 
         try
         {
-            // P1-B.10: always emit V2. Random per-payload salt +
-            // 600k PBKDF2 iters = OWASP-aligned. Existing V1 ciphertexts
-            // remain readable via the dual-format decrypt path; new writes
-            // upgrade naturally as variables are saved.
-            var salt = RandomNumberGenerator.GetBytes(SaltSizeBytesV2);
-            var derivedKey = DeriveKeyV2(_masterKey, salt);
-            byte[] nonce;
-            byte[] tag;
-            byte[] ciphertext;
-            try
-            {
-                (nonce, tag, ciphertext) = EncryptWithAesGcmRaw(plainText, derivedKey);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(derivedKey);
-            }
-
-            var envelope = new byte[salt.Length + nonce.Length + tag.Length + ciphertext.Length];
-            Buffer.BlockCopy(salt, 0, envelope, 0, salt.Length);
-            Buffer.BlockCopy(nonce, 0, envelope, salt.Length, nonce.Length);
-            Buffer.BlockCopy(tag, 0, envelope, salt.Length + nonce.Length, tag.Length);
-            Buffer.BlockCopy(ciphertext, 0, envelope, salt.Length + nonce.Length + tag.Length, ciphertext.Length);
-
-            var result = $"{EncryptionPrefixV2}{Convert.ToBase64String(envelope)}";
+            var result = _emitV2Writes
+                ? EncryptV2(plainText)
+                : EncryptV3(plainText, variableSetId);
 
             // P1-B.5: Debug not Information.
             Log.Debug("Successfully encrypted variable for VariableSet {VariableSetId}", variableSetId);
@@ -263,6 +271,68 @@ public class VariableEncryptionService : IVariableEncryptionService
         {
             throw new InvalidOperationException($"Failed to encrypt variable for VariableSet {variableSetId}", ex);
         }
+    }
+
+    private string EncryptV2(string plainText)
+    {
+        var salt = RandomNumberGenerator.GetBytes(SaltSizeBytesV2);
+        var derivedKey = DeriveKeyV2(_masterKey, salt);
+        byte[] nonce;
+        byte[] tag;
+        byte[] ciphertext;
+        try
+        {
+            (nonce, tag, ciphertext) = EncryptWithAesGcmRaw(plainText, derivedKey);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(derivedKey);
+        }
+
+        var envelope = new byte[salt.Length + nonce.Length + tag.Length + ciphertext.Length];
+        Buffer.BlockCopy(salt, 0, envelope, 0, salt.Length);
+        Buffer.BlockCopy(nonce, 0, envelope, salt.Length, nonce.Length);
+        Buffer.BlockCopy(tag, 0, envelope, salt.Length + nonce.Length, tag.Length);
+        Buffer.BlockCopy(ciphertext, 0, envelope, salt.Length + nonce.Length + tag.Length, ciphertext.Length);
+
+        return $"{EncryptionPrefixV2}{Convert.ToBase64String(envelope)}";
+    }
+
+    private string EncryptV3(string plainText, int variableSetId)
+    {
+        const int saltOffset = 1;
+        const int nonceOffset = saltOffset + SaltSizeBytesV3;
+        const int tagOffset = nonceOffset + NonceSizeBytes;
+        const int ciphertextOffset = tagOffset + TagSizeBytes;
+
+        var plainBytes = Encoding.UTF8.GetBytes(plainText);
+        var envelope = new byte[ciphertextOffset + plainBytes.Length];
+        envelope[0] = EnvelopeVersionV3;
+
+        var salt = envelope.AsSpan(saltOffset, SaltSizeBytesV3);
+        var nonce = envelope.AsSpan(nonceOffset, NonceSizeBytes);
+        var tag = envelope.AsSpan(tagOffset, TagSizeBytes);
+        var ciphertext = envelope.AsSpan(ciphertextOffset);
+
+        RandomNumberGenerator.Fill(salt);
+        RandomNumberGenerator.Fill(nonce);
+
+        Span<byte> associatedData = stackalloc byte[AadPrefixV3.Length + 1 + sizeof(int)];
+        WriteAssociatedDataV3(associatedData, EnvelopeVersionV3, variableSetId);
+
+        var derivedKey = DeriveKeyV3(_masterKey, salt, variableSetId);
+        try
+        {
+            using var aes = new AesGcm(derivedKey, TagSizeBytes);
+            aes.Encrypt(nonce, plainBytes, ciphertext, tag, associatedData);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plainBytes);
+            CryptographicOperations.ZeroMemory(derivedKey);
+        }
+
+        return $"{EncryptionPrefixV3}{Convert.ToBase64String(envelope)}";
     }
 
     // DecryptAsync's work is entirely synchronous CPU (AES-GCM + PBKDF2 — no I/O), so it delegates to
@@ -284,7 +354,11 @@ public class VariableEncryptionService : IVariableEncryptionService
             // 10k iters). Existing ciphertexts remain readable.
             string plainText;
 
-            if (encryptedText.StartsWith(EncryptionPrefixV2, StringComparison.Ordinal))
+            if (encryptedText.StartsWith(EncryptionPrefixV3, StringComparison.Ordinal))
+            {
+                plainText = DecryptV3(encryptedText, variableSetId);
+            }
+            else if (encryptedText.StartsWith(EncryptionPrefixV2, StringComparison.Ordinal))
             {
                 plainText = DecryptV2(encryptedText);
             }
@@ -310,6 +384,82 @@ public class VariableEncryptionService : IVariableEncryptionService
         catch (Exception ex)
         {
             throw new InvalidOperationException($"Failed to decrypt variable for VariableSet {variableSetId}", ex);
+        }
+    }
+
+    private string DecryptV3(string encryptedText, int variableSetId)
+    {
+        var base64Data = encryptedText.Substring(EncryptionPrefixV3.Length);
+        var envelope = Convert.FromBase64String(base64Data);
+
+        // V3 layout: version(1) || salt(16) || nonce(12) || tag(16) || ciphertext(var)
+        const int saltOffset = 1;
+        const int nonceOffset = saltOffset + SaltSizeBytesV3;
+        const int tagOffset = nonceOffset + NonceSizeBytes;
+        const int ciphertextOffset = tagOffset + TagSizeBytes;
+
+        if (envelope.Length < ciphertextOffset)
+            throw new ArgumentException($"V3 envelope too short ({envelope.Length} bytes); expected ≥ {ciphertextOffset}.");
+
+        var version = envelope[0];
+        if (version != EnvelopeVersionV3)
+            throw new NotSupportedException($"Unsupported V3 envelope version: {version}.");
+
+        var salt = envelope.AsSpan(saltOffset, SaltSizeBytesV3);
+        var nonce = envelope.AsSpan(nonceOffset, NonceSizeBytes);
+        var tag = envelope.AsSpan(tagOffset, TagSizeBytes);
+        var ciphertext = envelope.AsSpan(ciphertextOffset);
+
+        Span<byte> associatedData = stackalloc byte[AadPrefixV3.Length + 1 + sizeof(int)];
+        WriteAssociatedDataV3(associatedData, version, variableSetId);
+
+        var derivedKey = DeriveKeyV3(_masterKey, salt, variableSetId);
+        try
+        {
+            var plainBytes = new byte[ciphertext.Length];
+            using var aes = new AesGcm(derivedKey, TagSizeBytes);
+            try
+            {
+                aes.Decrypt(nonce, ciphertext, tag, plainBytes, associatedData);
+                return Encoding.UTF8.GetString(plainBytes);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plainBytes);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(derivedKey);
+        }
+    }
+
+    private static void WriteAssociatedDataV3(Span<byte> destination, byte version, int scopeId)
+    {
+        AadPrefixV3.CopyTo(destination);
+        destination[AadPrefixV3.Length] = version;
+        BinaryPrimitives.WriteInt32BigEndian(destination[(AadPrefixV3.Length + 1)..], scopeId);
+    }
+
+    internal static byte[] DeriveKeyV3(byte[] masterKey, ReadOnlySpan<byte> salt, int scopeId)
+    {
+        Span<byte> prk = stackalloc byte[DerivedKeySizeBytes];
+        Span<byte> info = stackalloc byte[HkdfInfoPrefixV3.Length + sizeof(int)];
+        HkdfInfoPrefixV3.CopyTo(info);
+        BinaryPrimitives.WriteInt32BigEndian(info[HkdfInfoPrefixV3.Length..], scopeId);
+
+        try
+        {
+            // RFC 5869 §2.2 HKDF-Extract(salt, IKM) = HMAC-SHA256(salt, IKM).
+            // Matches HKDF.DeriveKey bit-for-bit for non-empty keys and remains compatible with empty keys under explicit Warn/Off opt-out.
+            HMACSHA256.HashData(salt, masterKey, prk);
+            var derivedKey = new byte[DerivedKeySizeBytes];
+            HKDF.Expand(HashAlgorithmName.SHA256, prk, derivedKey, info);
+            return derivedKey;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(prk);
         }
     }
 
@@ -472,13 +622,17 @@ public class VariableEncryptionService : IVariableEncryptionService
         Value = variable.Value
     };
 
+    /// <summary>Returns true for random-salt authenticated envelopes (V2 or V3), rejecting legacy V1 and unprefixed plaintext.</summary>
+    internal static bool IsModernEnvelope(string encryptedText)
+        => !string.IsNullOrEmpty(encryptedText)
+            && (encryptedText.StartsWith(EncryptionPrefixV3, StringComparison.Ordinal)
+                || encryptedText.StartsWith(EncryptionPrefixV2, StringComparison.Ordinal));
+
     public bool IsValidEncryptedValue(string encryptedText)
     {
         if (string.IsNullOrEmpty(encryptedText)) return false;
-        // V2 must be checked FIRST since "SQUID_ENCRYPTED:" is a prefix of
-        // "SQUID_ENCRYPTED_V2:" — wait, no, it's ":" vs "_V2:" so neither is
-        // a prefix of the other. Order doesn't matter for correctness here.
-        return encryptedText.StartsWith(EncryptionPrefixV2, StringComparison.Ordinal)
+
+        return IsModernEnvelope(encryptedText)
             || encryptedText.StartsWith(_encryptionPrefix, StringComparison.Ordinal);
     }
 

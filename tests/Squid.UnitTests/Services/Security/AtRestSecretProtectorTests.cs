@@ -84,7 +84,7 @@ public sealed class AtRestSecretProtectorTests
 
         var envelope = sut.Protect("plaintext-secret", kdfScope: 0);
 
-        envelope.ShouldStartWith("SQUID_ENCRYPTED_V2:",
+        envelope.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3,
             customMessage: "Protect over the real service must emit the V2 envelope, not the plaintext.");
         envelope.ShouldNotContain("plaintext-secret");
         sut.Protect(envelope, kdfScope: 0).ShouldBe(envelope,

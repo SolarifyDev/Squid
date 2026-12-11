@@ -74,8 +74,8 @@ public class OctopusImportExportSecretStoreTests
         await Store().StoreAsync(session.SessionId, 7, password);
         var secrets = await Store().LoadAsync(session.SessionId, 7);
 
-        session.ProtectedExportPassword.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the export password must never be persisted as typed, whatever it looks like");
-        session.ProtectedExportPassword["SQUID_ENCRYPTED_V2:".Length..].ShouldNotContain(password);
+        session.ProtectedExportPassword.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3, customMessage: "the export password must never be persisted as typed, whatever it looks like");
+        session.ProtectedExportPassword[VariableEncryptionService.EncryptionPrefixV3.Length..].ShouldNotContain(password);
         secrets.IsAvailable.ShouldBeTrue();
         secrets.TryDecrypt(OctopusExportTestCipher.Encrypt("archive-value", password), out var plaintext).ShouldBeTrue("the retained password must derive the exact same Octopus key (byte-exact UTF-8 round trip)");
         plaintext.ShouldBe("archive-value");
@@ -177,7 +177,7 @@ public class OctopusImportExportSecretStoreTests
     {
         // Characterises the audit claim: a V2 envelope encrypted for a variable set decrypts under the
         // export-password scope, so the store must bind its envelopes to their purpose itself.
-        var encryption = RealEncryption();
+        var encryption = RealEncryption(writeFormat: "V2");
 
         var variableEnvelope = encryption.EncryptAsync("variable-value", 5);
 
@@ -262,13 +262,16 @@ public class OctopusImportExportSecretStoreTests
     private static OctopusImportSession Session()
         => new() { Id = 1, SessionId = Guid.NewGuid(), DestinationSpaceId = 7, OwnerUserId = 42, State = "Uploaded", DataVersion = Guid.NewGuid().ToByteArray() };
 
-    private static VariableEncryptionService RealEncryption(byte seed = 1)
+    private static VariableEncryptionService RealEncryption(byte seed = 1, string writeFormat = null)
     {
         var key = new byte[32];
         for (var i = 0; i < key.Length; i++) key[i] = (byte)(i + seed);
 
+        var values = new Dictionary<string, string> { ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(key) };
+        if (writeFormat != null) values["Security:VariableEncryption:WriteFormat"] = writeFormat;
+
         var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string> { ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(key) })
+            .AddInMemoryCollection(values)
             .Build();
 
         return new VariableEncryptionService(new SecuritySetting(config));

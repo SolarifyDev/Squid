@@ -69,7 +69,7 @@ public class PackageStoreIntegrationTests : IntegrationTestBase<PackageStoreInte
 
         var raw = await RawRowAsync(dto.Id);
 
-        raw.Secret.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the persisted secret JSON must be a V2 envelope");
+        raw.Secret.ShouldStartWith("SQUID_ENCRYPTED_V3:", customMessage: "the persisted secret JSON must be a V2 envelope");
         raw.Secret.ShouldNotContain(Token);
         raw.Properties.ShouldNotContain(Token);
 
@@ -104,10 +104,10 @@ public class PackageStoreIntegrationTests : IntegrationTestBase<PackageStoreInte
         var after = await RawRowAsync(dto.Id);
 
         after.Name.ShouldBe("Renamed");
-        after.Secret.ShouldStartWith("SQUID_ENCRYPTED_V2:");
+        after.Secret.ShouldStartWith("SQUID_ENCRYPTED_V3:");
         after.Secret.ShouldNotContain(Token);
         (await DecryptedSecretAsync(dto.Id)).ShouldBe(Token, "the stored secret must survive an update that did not mention it");
-        before.ShouldStartWith("SQUID_ENCRYPTED_V2:");
+        before.ShouldStartWith("SQUID_ENCRYPTED_V3:");
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public class PackageStoreIntegrationTests : IntegrationTestBase<PackageStoreInte
 
         var raw = await RawRowAsync(dto.Id);
 
-        raw.Secret.ShouldStartWith("SQUID_ENCRYPTED_V2:");
+        raw.Secret.ShouldStartWith("SQUID_ENCRYPTED_V3:");
         raw.Secret.ShouldNotContain(Token);
     }
 

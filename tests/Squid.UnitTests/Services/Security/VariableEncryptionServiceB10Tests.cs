@@ -48,6 +48,12 @@ public sealed class VariableEncryptionServiceB10Tests
     }
 
     [Fact]
+    public void EncryptionPrefixV3_PinnedLiteral()
+    {
+        VariableEncryptionService.EncryptionPrefixV3.ShouldBe("SQUID_ENCRYPTED_V3:");
+    }
+
+    [Fact]
     public void Pbkdf2IterationsV2_AtOrAboveOwasp2023Floor()
     {
         VariableEncryptionService.Pbkdf2IterationsV2.ShouldBeGreaterThanOrEqualTo(600_000,
@@ -66,9 +72,33 @@ public sealed class VariableEncryptionServiceB10Tests
     [InlineData("multi-line\nsecret\nwith\nnewlines")]
     [InlineData("unicode: 你好 🔐 deployment")]
     [InlineData("80-char-payload-hits-multiple-aes-blocks-0123456789ABCDEF0123456789ABCDEF")]
-    public async Task EncryptThenDecrypt_V2_RoundtripsExactly(string plaintext)
+    public async Task EncryptThenDecrypt_V3Default_RoundtripsExactly(string plaintext)
     {
         var service = MakeService();
+
+        var encrypted = service.EncryptAsync(plaintext, variableSetId: 42);
+
+        if (string.IsNullOrEmpty(plaintext))
+        {
+            encrypted.ShouldBe(plaintext);
+            return;
+        }
+
+        encrypted.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3,
+            customMessage: "default encrypts emit V3 (per-payload random salt + HKDF-SHA256).");
+
+        var decrypted = await service.DecryptAsync(encrypted, variableSetId: 42);
+
+        decrypted.ShouldBe(plaintext);
+    }
+
+    [Theory]
+    [InlineData("simple-secret")]
+    [InlineData("")]   // empty roundtrip should also be safe
+    [InlineData("unicode: 你好 🔐 deployment")]
+    public async Task EncryptThenDecrypt_V2WriteFormatOptOut_RoundtripsExactly(string plaintext)
+    {
+        var service = MakeService(writeFormat: "V2");
 
         var encrypted = service.EncryptAsync(plaintext, variableSetId: 42);
 
@@ -80,11 +110,75 @@ public sealed class VariableEncryptionServiceB10Tests
         }
 
         encrypted.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2,
-            customMessage: " encrypts MUST emit V2; legacy V1 prefix is read-only.");
+            customMessage: "WriteFormat=V2 must emit V2 for stage-1 rolling upgrades.");
 
-        var decrypted = await service.DecryptAsync(encrypted, variableSetId: 42);
+        var decrypted = await MakeService().DecryptAsync(encrypted, variableSetId: 42);
 
         decrypted.ShouldBe(plaintext);
+    }
+
+    [Fact]
+    public void WriteFormat_UnsupportedValue_FailsFastAtConstruction()
+    {
+        Should.Throw<InvalidOperationException>(() => MakeService(writeFormat: "V99"));
+    }
+
+    [Fact]
+    public void V3EnvelopeLayout_PrefixVersionSaltNonceTagCiphertext_AndAuthenticatesScope()
+    {
+        var service = MakeService();
+        const string plaintext = "v3-layout-pin-test";
+
+        var encrypted = service.EncryptAsync(plaintext, variableSetId: 42);
+        var envelope = Convert.FromBase64String(encrypted[VariableEncryptionService.EncryptionPrefixV3.Length..]);
+
+        // version(1) + salt(16) + nonce(12) + tag(16) + ciphertext(var)
+        var expectedLength = 1 + 16 + 12 + 16 + System.Text.Encoding.UTF8.GetByteCount(plaintext);
+        envelope.Length.ShouldBe(expectedLength);
+        envelope[0].ShouldBe(VariableEncryptionService.EnvelopeVersionV3);
+
+        // Moving ciphertext across variableSetId / scopeId must fail GCM authentication.
+        Should.Throw<InvalidOperationException>(() => service.Decrypt(encrypted, variableSetId: 43));
+
+        // Tampering any byte (version, salt, nonce, tag, ciphertext) must fail.
+        foreach (var position in new[] { 0, 1, 17, 29, 45 })
+        {
+            var tampered = envelope.ToArray();
+            tampered[position] ^= 0x40;
+            var corrupted = $"{VariableEncryptionService.EncryptionPrefixV3}{Convert.ToBase64String(tampered)}";
+
+            Should.Throw<InvalidOperationException>(() => service.Decrypt(corrupted, variableSetId: 42));
+        }
+
+        // Truncated envelope must fail.
+        var truncated = $"{VariableEncryptionService.EncryptionPrefixV3}{Convert.ToBase64String(envelope[..44])}";
+        Should.Throw<InvalidOperationException>(() => service.Decrypt(truncated, variableSetId: 42));
+    }
+
+    [Fact]
+    public async Task V3_WarnOrOffEmptyMasterKey_RemainsNonBreaking()
+    {
+        var envVar = VariableEncryptionService.EnforcementEnvVar;
+        var prior = System.Environment.GetEnvironmentVariable(envVar);
+        System.Environment.SetEnvironmentVariable(envVar, "off");
+        try
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string>
+                {
+                    ["Security:VariableEncryption:MasterKey"] = string.Empty
+                })
+                .Build();
+            var service = new VariableEncryptionService(new SecuritySetting(configuration));
+
+            var encrypted = service.EncryptAsync("dev-secret", variableSetId: 7);
+            encrypted.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
+            (await service.DecryptAsync(encrypted, variableSetId: 7)).ShouldBe("dev-secret");
+        }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable(envVar, prior);
+        }
     }
 
     [Fact]
@@ -127,28 +221,38 @@ public sealed class VariableEncryptionServiceB10Tests
     }
 
     [Fact]
-    public void IsValidEncryptedValue_RecognisesBothV1AndV2()
+    public void IsValidEncryptedValue_RecognisesV1V2AndV3_AndIsModernEnvelopeExcludesV1()
     {
-        var service = MakeService();
+        var v3Service = MakeService();
+        var v2Service = MakeService(writeFormat: "V2");
 
-        var v2 = service.EncryptAsync("test", variableSetId: 1);
+        var v3 = v3Service.EncryptAsync("test", variableSetId: 1);
+        var v2 = v2Service.EncryptAsync("test", variableSetId: 1);
         var v1 = ConstructV1Envelope("test", variableSetId: 1, masterKey: GetTestMasterKey());
 
-        service.IsValidEncryptedValue(v2).ShouldBeTrue();
-        service.IsValidEncryptedValue(v1).ShouldBeTrue();
-        service.IsValidEncryptedValue("plaintext-not-encrypted").ShouldBeFalse();
-        service.IsValidEncryptedValue("").ShouldBeFalse();
-        service.IsValidEncryptedValue(null).ShouldBeFalse();
+        v3Service.IsValidEncryptedValue(v3).ShouldBeTrue();
+        v3Service.IsValidEncryptedValue(v2).ShouldBeTrue();
+        v3Service.IsValidEncryptedValue(v1).ShouldBeTrue();
+        v3Service.IsValidEncryptedValue("plaintext-not-encrypted").ShouldBeFalse();
+        v3Service.IsValidEncryptedValue("").ShouldBeFalse();
+        v3Service.IsValidEncryptedValue(null).ShouldBeFalse();
+
+        VariableEncryptionService.IsModernEnvelope(v3).ShouldBeTrue();
+        VariableEncryptionService.IsModernEnvelope(v2).ShouldBeTrue();
+        VariableEncryptionService.IsModernEnvelope(v1).ShouldBeFalse();
+        VariableEncryptionService.IsModernEnvelope("plaintext-not-encrypted").ShouldBeFalse();
+        VariableEncryptionService.IsModernEnvelope("").ShouldBeFalse();
+        VariableEncryptionService.IsModernEnvelope(null).ShouldBeFalse();
     }
 
     [Fact]
     public void V2EnvelopeLayout_PrefixSaltNonceTagCiphertext()
     {
-        // Pin the byte layout — any future shape change (e.g. moving salt
+        // Pin the V2 byte layout — any future shape change (e.g. moving salt
         // after nonce) would break dual-format decrypt and break in-flight
         // ciphertexts. Layout: V2_prefix || base64(salt(16) || nonce(12)
         // || tag(16) || ciphertext(var)).
-        var service = MakeService();
+        var service = MakeService(writeFormat: "V2");
         const string plaintext = "layout-pin-test";
 
         var encrypted = service.EncryptAsync(plaintext, variableSetId: 1);
@@ -159,6 +263,23 @@ public sealed class VariableEncryptionServiceB10Tests
         var expectedLength = 16 + 12 + 16 + System.Text.Encoding.UTF8.GetByteCount(plaintext);
         envelope.Length.ShouldBe(expectedLength,
             customMessage: $"Envelope must be exactly salt(16) + nonce(12) + tag(16) + ciphertext({System.Text.Encoding.UTF8.GetByteCount(plaintext)}) = {expectedLength}.");
+    }
+
+    [Fact]
+    public async Task BatchEncryptAndDecrypt_HundredSensitiveValues_V3RoundTripsWithIndependentEnvelopes()
+    {
+        var service = MakeService();
+        var variables = Enumerable.Range(0, 100)
+            .Select(i => new Variable { Id = i + 1, VariableSetId = 7, Name = $"Secret.{i}", IsSensitive = true, Value = "identical-secret" })
+            .ToList();
+
+        var encrypted = await service.EncryptSensitiveVariablesAsync(variables, 7);
+
+        encrypted.ShouldAllBe(v => v.Value.StartsWith(VariableEncryptionService.EncryptionPrefixV3, StringComparison.Ordinal));
+        encrypted.Select(v => v.Value).Distinct(StringComparer.Ordinal).Count().ShouldBe(100);
+
+        var decrypted = await service.DecryptSensitiveVariablesAsync(encrypted, 7);
+        decrypted.Select(v => v.Value).ShouldBe(variables.Select(v => v.Value));
     }
 
     [Theory]
@@ -186,24 +307,26 @@ public sealed class VariableEncryptionServiceB10Tests
         variables.Select(v => v.Value).ShouldBe(originalValues, customMessage: "batch encrypt must not mutate caller inputs");
         encrypted[0].CreatedDate.ShouldBe(created);
         encrypted[0].CreatedBy.ShouldBe(5);
-        encrypted[0].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        encrypted[0].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
         encrypted[1].Value.ShouldBe("public-value");
         encrypted[2].Value.ShouldBe("");
-        encrypted[3].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        encrypted[3].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
         encrypted[3].Value.ShouldNotBe(encrypted[0].Value, customMessage: "parallel encrypts must use independent random salts and nonces");
         encrypted[4].Value.ShouldBeNull();
-        encrypted[5].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        encrypted[5].Value.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
 
-        // Also include a legacy V1 ciphertext and legacy plaintext in the same decrypt batch.
+        // Also include legacy V1, legacy V2, and legacy plaintext in the same decrypt batch.
+        var v2Ciphertext = MakeService(writeFormat: "V2").EncryptAsync("v2-secret", 7);
         var decryptInput = new List<Variable>(encrypted)
         {
             new() { Id = 70, VariableSetId = 7, Name = "LegacyV1", IsSensitive = true, Value = ConstructV1Envelope("v1-secret", 7, GetTestMasterKey()) },
+            new() { Id = 75, VariableSetId = 7, Name = "LegacyV2", IsSensitive = true, Value = v2Ciphertext },
             new() { Id = 80, VariableSetId = 7, Name = "LegacyPlain", IsSensitive = true, Value = "legacy-plain" }
         };
 
         var decrypted = await service.DecryptSensitiveVariablesAsync(decryptInput, 7);
 
-        decrypted.Select(v => v.Value).ShouldBe([.. originalValues, "v1-secret", "legacy-plain"]);
+        decrypted.Select(v => v.Value).ShouldBe([.. originalValues, "v1-secret", "v2-secret", "legacy-plain"]);
     }
 
     [Fact]
@@ -224,7 +347,7 @@ public sealed class VariableEncryptionServiceB10Tests
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static VariableEncryptionService MakeService(int? maxBatchParallelism = null)
+    private static VariableEncryptionService MakeService(int? maxBatchParallelism = null, string writeFormat = null)
     {
         var key = GetTestMasterKey();
         var values = new Dictionary<string, string>
@@ -233,6 +356,8 @@ public sealed class VariableEncryptionServiceB10Tests
         };
         if (maxBatchParallelism.HasValue)
             values["Security:VariableEncryption:MaxBatchParallelism"] = maxBatchParallelism.Value.ToString();
+        if (writeFormat != null)
+            values["Security:VariableEncryption:WriteFormat"] = writeFormat;
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(values)
