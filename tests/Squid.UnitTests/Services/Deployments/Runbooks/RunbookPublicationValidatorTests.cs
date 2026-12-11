@@ -264,6 +264,42 @@ public class RunbookPublicationValidatorTests
             .Code.ShouldBe("runbook.unsupported_draft");
     }
 
+    [Theory]
+    [InlineData(SpecialVariables.Action.ScriptSource, "GitRepository")]
+    [InlineData("Squid.Action.Script.ExecutionLocation", "WorkerPool")]
+    [InlineData("Squid.Action.Script.ExecutionLocation", "WorkerPoolForRoles")]
+    public void EnsureSupported_RejectsUnimplementedScriptSourceAndExecutionLocations(string propertyName, string propertyValue)
+    {
+        var draft = new DeploymentProcessSnapshotDataDto
+        {
+            StepSnapshots =
+            [
+                new DeploymentStepSnapshotDataDto
+                {
+                    Id = 1,
+                    Name = "Unsupported",
+                    ActionSnapshots =
+                    [
+                        new DeploymentActionSnapshotDataDto
+                        {
+                            Id = 10,
+                            Name = "Script",
+                            ActionType = SpecialVariables.ActionTypes.Script,
+                            Properties = new Dictionary<string, string>
+                            {
+                                [SpecialVariables.Action.ScriptBody] = "echo ok",
+                                [propertyName] = propertyValue
+                            }
+                        }
+                    ]
+                }
+            ]
+        };
+
+        Should.Throw<RunbookValidationException>(() => RunbookPublicationValidator.EnsureSupported(draft))
+            .Code.ShouldBe("runbook.unsupported_draft");
+    }
+
     private static Mock<IActionHandlerRegistry> MockRegistry(params string[] supportedTypes)
     {
         var set = new HashSet<string>(supportedTypes, StringComparer.OrdinalIgnoreCase);

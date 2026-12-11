@@ -8,6 +8,8 @@ namespace Squid.Core.Services.Deployments.Runbooks;
 
 internal static class RunbookPublicationValidator
 {
+    private const string ExecutionLocationProperty = "Squid.Action.Script.ExecutionLocation";
+
     public static void EnsureSupported(
         DeploymentProcessSnapshotDataDto draft,
         IActionHandlerRegistry actionHandlerRegistry = null)
@@ -32,9 +34,19 @@ internal static class RunbookPublicationValidator
                 if (action.Channels is { Count: > 0 } || action.CanBeUsedForProjectVersioning)
                     throw Invalid($"Action '{action.Name}' uses release-only settings that do not apply to Runbooks.");
 
+                var executionLocation = action.Properties.GetValueOrDefault(ExecutionLocationProperty);
+                if (string.Equals(executionLocation, "WorkerPool", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(executionLocation, "WorkerPoolForRoles", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw Invalid($"Action '{action.Name}' uses unsupported execution location '{executionLocation}'.");
+                }
+
                 if (string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase))
                 {
                     var scriptSource = action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptSource);
+                    if (string.Equals(scriptSource, "GitRepository", StringComparison.OrdinalIgnoreCase))
+                        throw Invalid($"Action '{action.Name}' uses unsupported script source '{scriptSource}'.");
+
                     if ((string.IsNullOrEmpty(scriptSource) || string.Equals(scriptSource, "Inline", StringComparison.OrdinalIgnoreCase))
                         && string.IsNullOrWhiteSpace(action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptBody)))
                     {

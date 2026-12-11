@@ -31,12 +31,6 @@ public sealed partial class ExecuteStepsPhase
         if (IsSyntheticStep(step))
             return await ExecuteSyntheticStepAsync(step, stepSortOrder, ct).ConfigureAwait(false);
 
-        if (_ctx.RequiredTargetsByStepOrder?.TryGetValue(stepSortOrder, out var requiredTargets) == true && requiredTargets.Count == 0)
-        {
-            var name = step.Actions.Count == 1 ? step.Actions[0].Name : step.Name;
-            throw new DeploymentTargetException($"No eligible target was found for '{name}'.");
-        }
-
         var planned = LookupPlannedStep(step);
 
         if (planned != null && IsSkippedByPlanner(planned.Status))
@@ -76,7 +70,7 @@ public sealed partial class ExecuteStepsPhase
                     return stepResult;
                 }
 
-                var maxParallelism = _ctx.TargetParallelismOverride ?? TargetParallelExecutor.ParseMaxParallelism(step);
+                var maxParallelism = TargetParallelExecutor.ParseMaxParallelism(step);
 
                 using var failFastCts = step.IsRequired ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
                 var effectiveCt = failFastCts?.Token ?? ct;
@@ -172,9 +166,6 @@ public sealed partial class ExecuteStepsPhase
 
     private List<DeploymentTargetContext> ResolveMatchingTargets(DeploymentStepDto step, PlannedStep planned)
     {
-        if (_ctx.RequiredTargetsByStepOrder?.TryGetValue(step.StepOrder, out var requiredTargets) == true)
-            return _ctx.AllTargetsContext.Where(tc => requiredTargets.Contains(tc.Machine.Id) && !tc.IsExcluded).ToList();
-
         if (planned == null)
         {
             var legacy = TargetStepMatcher.FindMatchingTargetsForStep(step, _ctx.AllTargetsContext);
@@ -222,9 +213,7 @@ public sealed partial class ExecuteStepsPhase
         var baseScopeContext = BuildTargetScopeContext(tc, targetRoles);
         var stepEffectiveVars = EffectiveVariableBuilder.BuildEffectiveVariables(_ctx.Variables, tc, baseScopeContext);
 
-        // Explicit target IDs already encode the caller's role selection. The shared evaluator still checks the step condition.
-        var eligibilityRoles = _ctx.RequiredTargetsByStepOrder?.ContainsKey(step.StepOrder) == true ? null : targetRoles;
-        var eligibility = StepEligibilityEvaluator.EvaluateStep(step, eligibilityRoles, previousStepSucceeded: !_ctx.FailureEncountered, stepEffectiveVars);
+        var eligibility = StepEligibilityEvaluator.EvaluateStep(step, targetRoles, previousStepSucceeded: !_ctx.FailureEncountered, stepEffectiveVars);
 
         if (!eligibility.ShouldExecute)
         {
@@ -486,7 +475,7 @@ public sealed partial class ExecuteStepsPhase
 
         var intent = await prepared.Handler.DescribeIntentAsync(prepared.Context, ct).ConfigureAwait(false);
 
-        intent = IntentVariableExpander.Expand(intent, prepared.VariableDictionary, _ctx.ExpandScriptBodyVariables);
+        intent = IntentVariableExpander.Expand(intent, prepared.VariableDictionary);
 
         var (expandedIntent, warnings) = IntentStructuredConfigReplacer.ReplaceIfEnabled(intent, prepared.Context.Action, prepared.VariableDictionary);
 

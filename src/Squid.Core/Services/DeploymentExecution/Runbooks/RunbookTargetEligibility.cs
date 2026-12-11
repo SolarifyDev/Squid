@@ -3,6 +3,7 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Machines;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
@@ -152,6 +153,18 @@ internal static class RunbookTargetEligibility
         if (style == CommunicationStyle.Unknown)
             return false;
 
-        return transportRegistry == null || transportRegistry.Resolve(style) != null;
+        if (transportRegistry != null && transportRegistry.Resolve(style) == null)
+            return false;
+
+        return HasValidEndpointConfiguration(style, endpoint);
     }
+
+    private static bool HasValidEndpointConfiguration(CommunicationStyle style, string endpoint) => style switch
+    {
+        CommunicationStyle.TentacleListening => EndpointJsonHelper.ParseTentacleListeningEndpoint(endpoint) != null,
+        CommunicationStyle.TentaclePolling or CommunicationStyle.KubernetesAgent => EndpointJsonHelper.ParseHalibutEndpoint(endpoint) != null,
+        CommunicationStyle.Ssh => !string.IsNullOrWhiteSpace(EndpointJsonHelper.GetField(endpoint, "Host")),
+        CommunicationStyle.KubernetesApi => !string.IsNullOrWhiteSpace(EndpointJsonHelper.GetField(endpoint, "ClusterUrl")),
+        _ => true
+    };
 }

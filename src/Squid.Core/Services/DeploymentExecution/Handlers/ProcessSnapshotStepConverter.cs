@@ -53,7 +53,8 @@ public static class ProcessSnapshotStepConverter
                             }).ToList(),
                         Environments = action.Environments ?? new List<int>(),
                         ExcludedEnvironments = action.ExcludedEnvironments ?? new List<int>(),
-                        Channels = action.Channels ?? new List<int>()
+                        Channels = action.Channels ?? new List<int>(),
+                        MachineRoles = action.MachineRoles ?? new List<string>()
                     }).ToList()
             };
 }

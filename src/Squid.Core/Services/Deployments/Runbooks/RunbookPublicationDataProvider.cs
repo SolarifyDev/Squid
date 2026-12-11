@@ -23,24 +23,18 @@ public sealed record RunbookPublishedSnapshotData(
     RunbookPublishedSnapshotDto Snapshot,
     DeploymentProcessSnapshotDataDto Process);
 
-public interface IRunbookPublicationWriteObserver : IScopedDependency
+public interface IRunbookPublicationWriteObserver
 {
     Task AfterSnapshotSavedBeforePointerUpdateAsync(
         int runbookId, int snapshotId, CancellationToken cancellationToken = default);
-}
-
-public sealed class NoOpRunbookPublicationWriteObserver : IRunbookPublicationWriteObserver
-{
-    public Task AfterSnapshotSavedBeforePointerUpdateAsync(
-        int runbookId, int snapshotId, CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
 
 public sealed class RunbookPublicationDataProvider(
     IRepository repository,
     IUnitOfWork unitOfWork,
     IDeploymentSnapshotService snapshotService,
-    IRunbookPublicationWriteObserver writeObserver,
-    IActionHandlerRegistry actionHandlerRegistry = null) : IRunbookPublicationDataProvider
+    IActionHandlerRegistry actionHandlerRegistry = null,
+    IRunbookPublicationWriteObserver writeObserver = null) : IRunbookPublicationDataProvider
 {
     public async Task<RunbookPublishedSnapshotDto> PublishAsync(
         int id, int projectId, int spaceId, int publishedBy, CancellationToken ct)
@@ -78,8 +72,11 @@ public sealed class RunbookPublicationDataProvider(
             };
             await repository.InsertAsync(snapshot, ct).ConfigureAwait(false);
             await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
-            await writeObserver.AfterSnapshotSavedBeforePointerUpdateAsync(runbook.Id, snapshot.Id, ct)
-                .ConfigureAwait(false);
+            if (writeObserver != null)
+            {
+                await writeObserver.AfterSnapshotSavedBeforePointerUpdateAsync(runbook.Id, snapshot.Id, ct)
+                    .ConfigureAwait(false);
+            }
 
             runbook.PublishedSnapshotId = snapshot.Id;
             await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);

@@ -251,17 +251,21 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Success);
         await fixture.Run<IServerTaskService>(async tasks =>
         {
-            var logs = await tasks.GetTaskLogsAsync(run.TaskId);
-            logs.Items.Where(log => log.MessageText.StartsWith("ordered-output-", StringComparison.Ordinal))
-                .Select(log => (log.MessageText, log.Source)).ShouldBe(new[]
-                {
-                    ("ordered-output-1", "order-a"), ("ordered-output-1", "order-b"),
-                    ("ordered-output-2", "order-a"), ("ordered-output-2", "order-b"),
-                    ("ordered-output-3", "order-b")
-                });
+            var outputs = (await tasks.GetTaskLogsAsync(run.TaskId)).Items
+                .Where(log => log.MessageText.StartsWith("ordered-output-", StringComparison.Ordinal))
+                .Select(log => (log.MessageText, log.Source))
+                .ToList();
+
+            outputs.Where(x => x.Source == "order-a").Select(x => x.MessageText)
+                .ShouldBe(new[] { "ordered-output-1", "ordered-output-2" });
+            outputs.Where(x => x.Source == "order-b").Select(x => x.MessageText)
+                .ShouldBe(new[] { "ordered-output-1", "ordered-output-2", "ordered-output-3" });
+            outputs.Select(x => x.Source).ShouldNotContain("order-c");
+            outputs.Select(x => x.Source).ShouldNotContain("order-disabled");
         });
 
         // The run can be accepted while all actions have targets, then lose one while queued.
+        // Preflight rejects the run before dispatching partial actions when a required action has no targets.
         var (queued, queuedJob) = await QueueAsync(runbook);
         await fixture.Run<SquidDbContext>(db => db.Set<Machine>()
             .Where(machine => machine.Name == "order-b")
@@ -274,10 +278,7 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         await fixture.Run<IServerTaskService>(async tasks =>
             (await tasks.GetTaskLogsAsync(queued.TaskId)).Items
             .Where(log => log.MessageText.StartsWith("ordered-output-", StringComparison.Ordinal))
-            .Select(log => (log.MessageText, log.Source)).ShouldBe(new[]
-            {
-                ("ordered-output-1", "order-a"), ("ordered-output-2", "order-a")
-            }));
+            .ShouldBeEmpty());
     }
 
     [Fact]

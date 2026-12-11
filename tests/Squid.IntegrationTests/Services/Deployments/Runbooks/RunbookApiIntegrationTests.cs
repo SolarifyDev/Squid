@@ -723,7 +723,7 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
                 }
             }));
 
-        await Should.ThrowAsync<InvalidOperationException>(() =>
+        var error = await Should.ThrowAsync<RunbookValidationException>(() =>
             Run<IRunbookService, RunbookRunDto>(service =>
                 service.RunAsync(new RunRunbookCommand
                 {
@@ -733,6 +733,29 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
                     EnvironmentId = 999999
                 }),
                 CurrentUser(RunnerUserId)));
+        error.Code.ShouldBe("runbook.not_published");
+
+        // Also verify transactional rollback inside CreateAsync when snapshot mismatch fails mid-transaction.
+        await Should.ThrowAsync<RunbookConflictException>(() =>
+            Run<IRunbookRunDataProvider, RunbookRun>(provider =>
+                provider.CreateAsync(new RunbookRun
+                {
+                    RunbookId = runbook.Id,
+                    SnapshotId = 999999,
+                    ProjectId = fixture.Project.Id,
+                    SpaceId = fixture.Project.SpaceId,
+                    EnvironmentId = 999999,
+                    InitiatedBy = RunnerUserId,
+                    Task = new ServerTask
+                    {
+                        Name = "Should roll back",
+                        ServerTaskType = RunbookTaskTypes.Runbook,
+                        State = TaskState.Pending,
+                        ProjectId = fixture.Project.Id,
+                        SpaceId = fixture.Project.SpaceId,
+                        EnvironmentId = 999999
+                    }
+                })));
 
         await Run<SquidDbContext>(async db =>
         {

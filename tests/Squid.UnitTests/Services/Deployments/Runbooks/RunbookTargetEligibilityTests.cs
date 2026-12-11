@@ -82,6 +82,33 @@ public class RunbookTargetEligibilityTests
             .ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData("{\"CommunicationStyle\":\"TentaclePolling\",\"Thumbprint\":\"AABB\"}")]
+    [InlineData("{\"CommunicationStyle\":\"TentacleListening\",\"Thumbprint\":\"AABB\"}")]
+    [InlineData("{\"CommunicationStyle\":\"Ssh\"}")]
+    [InlineData("{\"CommunicationStyle\":\"KubernetesApi\"}")]
+    public void FindTargets_ExcludesIncompleteEndpointConfigurations(string incompleteEndpoint)
+    {
+        var style = CommunicationStyleParser.Parse(incompleteEndpoint);
+        var registry = new Mock<ITransportRegistry>();
+        registry.Setup(r => r.Resolve(style)).Returns(Mock.Of<IDeploymentTransport>());
+
+        var machine = new Machine
+        {
+            Id = 99,
+            Name = "incomplete",
+            SpaceId = 1,
+            EnvironmentIds = "[10]",
+            Roles = "[\"web\"]",
+            HealthStatus = MachineHealthStatus.Healthy,
+            Endpoint = incompleteEndpoint
+        };
+        var (step, action) = CreateStepAction(role: "web");
+
+        RunbookTargetEligibility.FindTargets([machine], 1, 10, step, action, registry.Object)
+            .ShouldBeEmpty();
+    }
+
     private static Machine CreateMachine(
         int id, int spaceId, int envId, string role, CommunicationStyle style, MachineHealthStatus health, bool isDisabled = false) => new()
     {
@@ -92,7 +119,17 @@ public class RunbookTargetEligibilityTests
         Roles = $"[\"{role}\"]",
         HealthStatus = health,
         IsDisabled = isDisabled,
-        Endpoint = $"{{\"CommunicationStyle\":\"{style}\"}}"
+        Endpoint = ValidEndpointJson(style)
+    };
+
+    private static string ValidEndpointJson(CommunicationStyle style) => style switch
+    {
+        CommunicationStyle.TentacleListening => "{\"CommunicationStyle\":\"TentacleListening\",\"Uri\":\"https://127.0.0.1:10933/\",\"Thumbprint\":\"AABB\"}",
+        CommunicationStyle.TentaclePolling => "{\"CommunicationStyle\":\"TentaclePolling\",\"SubscriptionId\":\"sub-1\",\"Thumbprint\":\"AABB\"}",
+        CommunicationStyle.KubernetesAgent => "{\"CommunicationStyle\":\"KubernetesAgent\",\"SubscriptionId\":\"agent-1\",\"Thumbprint\":\"AABB\"}",
+        CommunicationStyle.Ssh => "{\"CommunicationStyle\":\"Ssh\",\"Host\":\"10.0.0.5\"}",
+        CommunicationStyle.KubernetesApi => "{\"CommunicationStyle\":\"KubernetesApi\",\"ClusterUrl\":\"https://k8s.local\"}",
+        _ => $"{{\"CommunicationStyle\":\"{style}\"}}"
     };
 
     private static (DeploymentStepSnapshotDataDto Step, DeploymentActionSnapshotDataDto Action) CreateStepAction(

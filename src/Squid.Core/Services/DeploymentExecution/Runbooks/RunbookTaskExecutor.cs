@@ -235,7 +235,7 @@ public sealed class RunbookTaskExecutor(
                     .ToList();
 
                 if (actionTargets.Count == 0)
-                    throw new InvalidOperationException($"No eligible healthy target machines were found for step '{step.Name}' in environment '{environment.Name}'.");
+                    throw new InvalidOperationException($"No eligible target was found for '{action.Name}' in step '{step.Name}' (environment '{environment.Name}').");
 
                 foreach (var machine in actionTargets)
                     targetIds.Add(machine.Id);

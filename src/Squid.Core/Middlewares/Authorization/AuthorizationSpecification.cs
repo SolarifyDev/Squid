@@ -72,11 +72,18 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         if (required.Count == 0) return ResourceScopeFrame.Unrestricted;
 
         var permissions = required.Select(a => a.ForMessage(message)).ToList();
-        if (spaceId == null && message is IRunbookRunReadRequest)
+        if (spaceId == null && message is IRunbookRunReadRequest readRequest)
         {
             var spaces = await _targetResolver.ResolveSpacesAsync(message, cancellationToken).ConfigureAwait(false);
             if (spaces.SpaceIds.Count == 1)
                 spaceId = spaces.SpaceIds.Single();
+            else if (spaces.SpaceIds.Count == 0)
+            {
+                if (await _authorizationService.HoldsPermissionAnywhereAsync(_currentUser.Id.Value, permissions[0], cancellationToken).ConfigureAwait(false))
+                    throw new RunbookEntityNotFoundException("Runbook Run", readRequest.RunId);
+
+                throw new PermissionDeniedException(permissions[0], $"Permission denied: {permissions[0]}.");
+            }
         }
 
         EnsureSpaceContext(permissions, spaceId);
