@@ -450,17 +450,17 @@ public sealed class AtRestRewrapServiceTests
         var spyEncryption = new Mock<IVariableEncryptionService>();
         spyEncryption.Setup(e => e.GetCurrentEnvelopeSqlPrefixes()).Returns(() => v3Service.GetCurrentEnvelopeSqlPrefixes());
         spyEncryption.Setup(e => e.IsCurrentFormatAndKey(It.IsAny<string>())).Returns<string>(v => v3Service.IsCurrentFormatAndKey(v));
-        spyEncryption.Setup(e => e.DecryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Returns((List<Variable> vars, int setId, CancellationToken ct) =>
+        spyEncryption.Setup(e => e.Decrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>()))
+            .Returns((string val, EncryptionContext ctx) =>
             {
                 events.Add("decrypt");
-                return v3Service.DecryptSensitiveVariablesAsync(vars, setId, ct);
+                return v3Service.Decrypt(val, ctx);
             });
-        spyEncryption.Setup(e => e.EncryptSensitiveVariablesAsync(It.IsAny<List<Variable>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Returns((List<Variable> vars, int setId, CancellationToken ct) =>
+        spyEncryption.Setup(e => e.Encrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>()))
+            .Returns((string val, EncryptionContext ctx) =>
             {
                 events.Add("encrypt");
-                return v3Service.EncryptSensitiveVariablesAsync(vars, setId, ct);
+                return v3Service.Encrypt(val, ctx);
             });
 
         var harness = new VariableRewrapHarness(store, spyEncryption.Object,
@@ -471,6 +471,42 @@ public sealed class AtRestRewrapServiceTests
 
         result.RewrappedCount.ShouldBe(1);
         events.ShouldBe(["decrypt", "encrypt", "lock-enter", "cas-update"]);
+    }
+
+    [Fact]
+    public async Task VariableRewrap_CorruptRowInSet_CallsDecryptExactlyOncePerRowWithoutDoubleWork()
+    {
+        var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
+        var lostKey = VariableEncryptionServiceB10Tests.GetTestMasterKey(99);
+        var v2Service = MakeService(key0, writeFormat: "V2");
+        var lostKeyService = MakeService(lostKey, writeFormat: "V2");
+        var v3Service = MakeService(key0, writeFormat: "V3");
+
+        var store = new List<Variable>
+        {
+            new() { Id = 1, VariableSetId = 10, Name = "Corrupt", IsSensitive = true, Value = lostKeyService.Encrypt("bad", new EncryptionContext(EncryptionPurposes.Variable, 10)) },
+            new() { Id = 2, VariableSetId = 10, Name = "Healthy", IsSensitive = true, Value = v2Service.Encrypt("ok", new EncryptionContext(EncryptionPurposes.Variable, 10)) }
+        };
+
+        var decryptCalls = 0;
+        var spyEncryption = new Mock<IVariableEncryptionService>();
+        spyEncryption.Setup(e => e.GetCurrentEnvelopeSqlPrefixes()).Returns(() => v3Service.GetCurrentEnvelopeSqlPrefixes());
+        spyEncryption.Setup(e => e.IsCurrentFormatAndKey(It.IsAny<string>())).Returns<string>(v => v3Service.IsCurrentFormatAndKey(v));
+        spyEncryption.Setup(e => e.Decrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>()))
+            .Returns((string val, EncryptionContext ctx) =>
+            {
+                Interlocked.Increment(ref decryptCalls);
+                return v3Service.Decrypt(val, ctx);
+            });
+        spyEncryption.Setup(e => e.Encrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>()))
+            .Returns((string val, EncryptionContext ctx) => v3Service.Encrypt(val, ctx));
+
+        var harness = new VariableRewrapHarness(store, spyEncryption.Object);
+        var result = await harness.Target.RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero);
+
+        result.RewrappedCount.ShouldBe(1);
+        result.FailedCount.ShouldBe(1);
+        decryptCalls.ShouldBe(2, customMessage: "each row must be decrypted once (no batch + per-row double PBKDF2)");
     }
 
     [Fact]

@@ -7,12 +7,13 @@ namespace Squid.Core.Services.Security.Rewrap;
 
 /// <summary>
 /// Rewraps non-current sensitive <see cref="Variable"/> values in batches per <c>VariableSetId</c>.
-/// Decryption and re-encryption run outside the database lock (so legacy PBKDF2-600k decryption never
-/// blocks concurrent user saves), and compare-and-set updates are applied inside
+/// Decryption and re-encryption run outside the database lock in a single bounded parallel pass with per-row
+/// fault isolation (so legacy PBKDF2-600k decryption never blocks concurrent user saves and a corrupt row never
+/// triggers duplicate PBKDF2 work), and compare-and-set updates are applied inside
 /// <see cref="IVariableDataProvider.ExecuteWithVariableSetLockedAsync{T}"/> so concurrent saves or fills never lose data.
 /// Bounded by both <c>maxBatches</c> (sets) and <see cref="SecuritySetting.RewrapMaxVariablesPerRun"/> (rows, enforced
-/// both across and within individual large sets, counting both successes and failures) so large legacy sets and
-/// unreadable rows never overrun the recurring job window on CPU-limited pods.
+/// both across and within individual large sets, counting all attempted rows including failures and lost CAS races)
+/// so large legacy sets and unreadable rows never overrun the recurring job window on CPU-limited pods.
 /// </summary>
 public sealed class VariableAtRestRewrapTarget(
     IRepository repository,
@@ -21,6 +22,7 @@ public sealed class VariableAtRestRewrapTarget(
     SecuritySetting securitySetting = null) : IAtRestRewrapTarget
 {
     internal const int DefaultMaxVariablesPerRun = 200;
+    private const int DefaultMaxParallelism = 4;
 
     public string Name => "variable";
 
@@ -44,12 +46,12 @@ public sealed class VariableAtRestRewrapTarget(
 
             var setId = candidateSetIds[i];
             var remainingBudget = maxVariables - attemptedVariables;
-            var (setRewrapped, setFailed) = await RewrapSetAsync(setId, remainingBudget, cancellationToken).ConfigureAwait(false);
+            var (setRewrapped, setAttempted, setFailed) = await RewrapSetAsync(setId, remainingBudget, cancellationToken).ConfigureAwait(false);
             rewrapped += setRewrapped;
             failed += setFailed;
-            attemptedVariables += setRewrapped + setFailed;
+            attemptedVariables += setAttempted;
 
-            if (setRewrapped > 0 || setFailed > 0)
+            if (setAttempted > 0)
             {
                 setsAttempted++;
 
@@ -62,7 +64,7 @@ public sealed class VariableAtRestRewrapTarget(
         return new AtRestRewrapTargetResult(Name, rewrapped, remaining, failed);
     }
 
-    private async Task<(int Rewrapped, int Failed)> RewrapSetAsync(int variableSetId, int maxVariablesBudget, CancellationToken cancellationToken)
+    private async Task<(int Rewrapped, int Attempted, int Failed)> RewrapSetAsync(int variableSetId, int maxVariablesBudget, CancellationToken cancellationToken)
     {
         var stored = await variableDataProvider.GetStoredVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
         var stale = stored
@@ -72,13 +74,13 @@ public sealed class VariableAtRestRewrapTarget(
             .ToList();
 
         if (stale.Count == 0)
-            return (0, 0);
+            return (0, 0, 0);
 
         // Perform CPU-heavy decryption (legacy PBKDF2-600k) and re-encryption outside the variable-set row lock
-        // so background rewrap never blocks user saves on the same set.
+        // in a single fault-isolated pass so background rewrap never blocks user saves and never runs PBKDF2 twice.
         var (updates, failed) = await ComputeRewrappedValuesAsync(variableSetId, stale, cancellationToken).ConfigureAwait(false);
         if (updates.Count == 0)
-            return (0, failed);
+            return (0, stale.Count, failed);
 
         var updated = await variableDataProvider.ExecuteWithVariableSetLockedAsync(variableSetId, async ct =>
         {
@@ -96,7 +98,7 @@ public sealed class VariableAtRestRewrapTarget(
             return count;
         }, cancellationToken).ConfigureAwait(false);
 
-        return (updated, failed);
+        return (updated, stale.Count, failed);
     }
 
     private async Task<(List<(int Id, string PreviousCiphertext, string NextCiphertext)> Updates, int Failed)> ComputeRewrappedValuesAsync(
@@ -104,71 +106,76 @@ public sealed class VariableAtRestRewrapTarget(
         List<Variable> stale,
         CancellationToken cancellationToken)
     {
-        try
-        {
-            var decrypted = await encryptionService.DecryptSensitiveVariablesAsync(stale, variableSetId, cancellationToken).ConfigureAwait(false);
-            var reencrypted = await encryptionService.EncryptSensitiveVariablesAsync(decrypted, variableSetId, cancellationToken).ConfigureAwait(false);
+        var context = new EncryptionContext(EncryptionPurposes.Variable, variableSetId);
+        var nextValues = new string[stale.Count];
+        var failed = 0;
+        var parallelism = ResolveParallelism();
 
-            var batchUpdates = new List<(int, string, string)>(stale.Count);
+        if (stale.Count == 1 || parallelism == 1)
+        {
             for (var i = 0; i < stale.Count; i++)
             {
-                var previousCiphertext = stale[i].Value;
-                var nextCiphertext = reencrypted[i].Value;
-
-                if (!string.Equals(previousCiphertext, nextCiphertext, StringComparison.Ordinal))
-                    batchUpdates.Add((stale[i].Id, previousCiphertext, nextCiphertext));
+                cancellationToken.ThrowIfCancellationRequested();
+                RewrapSingleRow(variableSetId, context, stale[i], i, nextValues, ref failed);
             }
+        }
+        else
+        {
+            var options = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = parallelism,
+                CancellationToken = cancellationToken
+            };
 
-            return (batchUpdates, 0);
+            await Parallel.ForEachAsync(Enumerable.Range(0, stale.Count), options, (i, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                RewrapSingleRow(variableSetId, context, stale[i], i, nextValues, ref failed);
+                return ValueTask.CompletedTask;
+            }).ConfigureAwait(false);
+        }
+
+        var updates = new List<(int, string, string)>(stale.Count);
+        for (var i = 0; i < stale.Count; i++)
+        {
+            var nextCiphertext = nextValues[i];
+            if (nextCiphertext != null && !string.Equals(stale[i].Value, nextCiphertext, StringComparison.Ordinal))
+                updates.Add((stale[i].Id, stale[i].Value, nextCiphertext));
+        }
+
+        return (updates, failed);
+    }
+
+    private void RewrapSingleRow(
+        int variableSetId,
+        EncryptionContext context,
+        Variable variable,
+        int index,
+        string[] nextValues,
+        ref int failed)
+    {
+        try
+        {
+            var plain = encryptionService.Decrypt(variable.Value, context);
+            nextValues[index] = encryptionService.Encrypt(plain, context);
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // At least one row in this set failed to decrypt/re-encrypt: fall back to per-row processing so one
-            // unreadable legacy row cannot starve healthy variables in the same set.
-            return ComputeRewrappedValuesPerRow(variableSetId, stale, cancellationToken);
+            Interlocked.Increment(ref failed);
+            Log.Warning(ex,
+                "At-rest rewrap skipped unreadable variable row (VariableSetId={VariableSetId}, VariableId={VariableId})",
+                variableSetId, variable.Id);
         }
     }
 
-    private (List<(int Id, string PreviousCiphertext, string NextCiphertext)> Updates, int Failed) ComputeRewrappedValuesPerRow(
-        int variableSetId,
-        List<Variable> stale,
-        CancellationToken cancellationToken)
-    {
-        var context = new EncryptionContext(EncryptionPurposes.Variable, variableSetId);
-        var updates = new List<(int, string, string)>(stale.Count);
-        var failed = 0;
-
-        foreach (var variable in stale)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            try
-            {
-                var plain = encryptionService.Decrypt(variable.Value, context);
-                var nextCiphertext = encryptionService.Encrypt(plain, context);
-
-                if (!string.Equals(variable.Value, nextCiphertext, StringComparison.Ordinal))
-                    updates.Add((variable.Id, variable.Value, nextCiphertext));
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                failed++;
-                Log.Warning(ex,
-                    "At-rest rewrap skipped unreadable variable row (VariableSetId={VariableSetId}, VariableId={VariableId})",
-                    variableSetId, variable.Id);
-            }
-        }
-
-        return (updates, failed);
-    }
+    private int ResolveParallelism()
+        => securitySetting?.MaxBatchParallelism is > 0 and var configured
+            ? configured
+            : Math.Max(1, Math.Min(System.Environment.ProcessorCount, DefaultMaxParallelism));
 
     private IQueryable<Variable> BuildStaleVariablesQuery()
     {

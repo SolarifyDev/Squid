@@ -358,4 +358,61 @@ public class VariableSetPerformanceIntegrationTests : IntegrationTestBase<Variab
             storedAfter.ShouldBe(existingSealed, customMessage: "a static config typo must abort before touching server_secret");
         }
     }
+
+    [Fact]
+    public async Task DeploymentActionPropertyRewrap_KeysetPaginationAcrossPages_ExecutesCleanlyOnPostgreSql()
+    {
+        var v2Secret = await Run<IConfiguration, string>(cfg =>
+        {
+            var v2Config = new ConfigurationBuilder()
+                .AddConfiguration(cfg)
+                .AddInMemoryCollection(new Dictionary<string, string> { ["Security:VariableEncryption:WriteFormat"] = "V2" })
+                .Build();
+            var v2Service = new VariableEncryptionService(new SecuritySetting(v2Config));
+            return Task.FromResult(v2Service.Encrypt("pg-action-secret", SecretActionProperties.Context));
+        });
+
+        var secretKeys = SecretActionProperties.Keys.Take(2).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        var keyA = secretKeys[0];
+        var keyB = secretKeys.Count > 1 ? secretKeys[1] : secretKeys[0];
+
+        var actionId = await Run<SquidDbContext, int>(async db =>
+        {
+            var process = new DeploymentProcess { ProjectId = 1, SpaceId = 1, Version = 1 };
+            db.Set<DeploymentProcess>().Add(process);
+            await db.SaveChangesAsync();
+
+            var step = new DeploymentStep { ProcessId = process.Id, Name = "Step1", StepOrder = 1, StepType = "Action", Condition = "Success", StartTrigger = "" };
+            db.Set<DeploymentStep>().Add(step);
+            await db.SaveChangesAsync();
+
+            var action = new DeploymentAction { StepId = step.Id, Name = "Act1", ActionOrder = 1, ActionType = "Squid.Script" };
+            db.Set<DeploymentAction>().Add(action);
+            await db.SaveChangesAsync();
+
+            // Add a non-secret row sorting first so page 1 (pageSize=1) skips it and forces page 2 to execute
+            // the composite (ActionId, PropertyName) keyset cursor SQL predicate against PostgreSQL.
+            db.Set<DeploymentActionProperty>().Add(new DeploymentActionProperty { ActionId = action.Id, PropertyName = "000.NonSecret", PropertyValue = v2Secret });
+            db.Set<DeploymentActionProperty>().Add(new DeploymentActionProperty { ActionId = action.Id, PropertyName = keyA, PropertyValue = v2Secret });
+            if (keyB != keyA)
+                db.Set<DeploymentActionProperty>().Add(new DeploymentActionProperty { ActionId = action.Id, PropertyName = keyB, PropertyValue = v2Secret });
+            await db.SaveChangesAsync();
+
+            return action.Id;
+        });
+
+        // maxBatches=1 -> pageSize=1: page 1 skips 000.NonSecret, page 2 exercises keyset (ActionId, PropertyName) on PostgreSQL.
+        var first = await Run<DeploymentActionPropertyAtRestRewrapTarget, AtRestRewrapTargetResult>(
+            t => t.RewrapAsync(maxBatches: 1, batchDelay: TimeSpan.Zero));
+        first.RewrappedCount.ShouldBe(1);
+
+        var second = await Run<DeploymentActionPropertyAtRestRewrapTarget, AtRestRewrapTargetResult>(
+            t => t.RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero));
+        second.RewrappedCount.ShouldBe(keyB != keyA ? 1 : 0);
+
+        var storedProps = await Run<SquidDbContext, List<DeploymentActionProperty>>(db =>
+            db.Set<DeploymentActionProperty>().AsNoTracking().Where(p => p.ActionId == actionId).ToListAsync());
+        storedProps.Single(p => p.PropertyName == "000.NonSecret").PropertyValue.ShouldBe(v2Secret);
+        storedProps.Where(p => p.PropertyName != "000.NonSecret").ShouldAllBe(p => p.PropertyValue.StartsWith("SQUID_ENCRYPTED_V3:", StringComparison.Ordinal));
+    }
 }
