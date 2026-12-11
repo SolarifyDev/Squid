@@ -9,6 +9,7 @@ namespace Squid.UnitTests.Setup;
 /// The protector the host builds for the secrets it keeps in its own database, before any container exists: only ever from a usable master key, so an
 /// install without one keeps starting; and the one key generator behind both the database-held replacement and a data-directory install's own key.
 /// </summary>
+[Collection(Squid.UnitTests.Support.GlobalStateSerialisedCollection.Name)]
 public sealed class ServerSecretProtectionTests
 {
     private const string MasterKeyPath = "Security:VariableEncryption:MasterKey";
