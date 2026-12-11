@@ -25,6 +25,13 @@ public class DeploymentTaskContext
     public Channel Channel { get; set; }
     public DeploymentProcessSnapshotDto ProcessSnapshot { get; set; }
 
+    public int ExecutionEnvironmentId => Deployment?.EnvironmentId ?? Environment?.Id ?? 0;
+    public int? ExecutionChannelId => Deployment?.ChannelId ?? Channel?.Id;
+    public string TaskDisplayName { get; init; }
+
+    public bool RequireDispatchTicket { get; init; }
+    public bool PersistBatchProgress { get; init; } = true;
+
     // Variables — deployment-level only, not polluted by endpoint variables
     public List<VariableDto> Variables { get; set; }
 

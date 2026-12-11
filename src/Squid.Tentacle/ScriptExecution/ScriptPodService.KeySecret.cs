@@ -24,6 +24,17 @@ public partial class ScriptPodService
         _keySecrets.TryUpsert(ticketId, password, new V1OwnerReference { ApiVersion = "v1", Kind = "Pod", Name = podName, Uid = uid });
     }
 
+    private void OwnKeySecretByPod(string ticketId, string? password, V1Pod pod, string? keySecretName)
+    {
+        if (keySecretName == null) return;
+
+        var podName = pod.Metadata?.Name;
+        var uid = pod.Metadata?.Uid;
+        if (string.IsNullOrEmpty(podName) || string.IsNullOrEmpty(uid)) return;
+
+        _keySecrets.TryUpsert(ticketId, password, new V1OwnerReference { ApiVersion = "v1", Kind = "Pod", Name = podName, Uid = uid });
+    }
+
     /// <summary>
     /// The values to mask for a script this agent run did not launch (recovery after a restart). The password comes from the script's key Secret; a script
     /// launched by an older agent still has it in a <c>.key</c> file, which is read and then moved into a Secret so it no longer sits on the shared volume.

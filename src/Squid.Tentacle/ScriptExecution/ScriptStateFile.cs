@@ -14,6 +14,7 @@ public class ScriptStateFile
     public string? Namespace { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTime? LastLogTimestamp { get; set; }
+    public bool LaunchPending { get; set; }
 
     private const string FileName = ".squid-state.json";
 

@@ -8,7 +8,7 @@ using SquidProject = Squid.Core.Persistence.Entities.Deployments.Project;
 
 namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
 
-public class RunbookFoundationMigrationTests : TestBase
+public class RunbookFoundationMigrationTests : IntegrationTestBase<RunbookFoundationMigrationTests>
 {
     public RunbookFoundationMigrationTests()
         : base("_runbook_foundation_", "squid_it_runbook_foundation_20261104")

@@ -22,6 +22,8 @@ public class RunbookDto
 
     public int[] AllowedEnvironmentIds { get; set; } = [];
 
+    public RunbookRunRetentionPolicy RunRetentionPolicy { get; set; }
+
     public RunbookPublishedSnapshotDto PublishedSnapshot { get; set; }
 
     public DateTimeOffset CreatedDate { get; set; }

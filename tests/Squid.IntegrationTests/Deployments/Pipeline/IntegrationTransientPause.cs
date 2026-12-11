@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Halibut;
 using Halibut.Exceptions;
+using Squid.Core.Halibut.Resilience;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
@@ -50,6 +51,7 @@ public class IntegrationTransientPause : DeploymentFixtureBase
     public async Task TransientInfraFailure_PausesDeployment_PreservesCheckpointAndInFlightPointer(bool isRequired)
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired).ConfigureAwait(false);
+        await ResetFixtureBreakerAsync(seeded.DispatchSlot.MachineId).ConfigureAwait(false);
 
         var factory = new FaultInjectingHalibutClientFactory(() => new HalibutClientException("transient: agent dropped mid-script"));
 
@@ -87,19 +89,19 @@ public class IntegrationTransientPause : DeploymentFixtureBase
         }).ConfigureAwait(false);
     }
 
-    [Fact]
-    public async Task PermanentInfraFailure_FailsDeployment_DeletesCheckpoint()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task PermanentObservationFailure_KeepsCheckpointUntilTheAgentConfirmsStop(bool verifiedStop, bool legacyStopConfirmed)
     {
-        // Contrast to the transient rows: a PERMANENT Halibut protocol rejection
-        // (the request reached the agent and was permanently rejected — version
-        // mismatch / missing service) is NOT a resumable blip. It must fail
-        // terminally (runner → OnFailureAsync → Failed + checkpoint deleted),
-        // proving the Paused outcome above is "Paused IFF transient". A regression
-        // that over-broadens the transient predicate to match this would flip THIS
-        // row red while leaving the Paused rows green.
+        // Start succeeds before a permanent GetStatus error. Failing the task
+        // terminally still requires confirmation that the started process exited.
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
+        await ResetFixtureBreakerAsync(seeded.DispatchSlot.MachineId).ConfigureAwait(false);
 
-        var factory = new FaultInjectingHalibutClientFactory(() => new ServiceNotFoundHalibutClientException("permanent: agent exposes no such service"));
+        var factory = new FaultInjectingHalibutClientFactory(
+            () => new ServiceNotFoundHalibutClientException("permanent: agent exposes no such service"), verifiedStop, legacyStopConfirmed);
 
         await Should.ThrowAsync<Exception>(() => Run<IDeploymentTaskExecutor>(
             executor => executor.ProcessAsync(seeded.TaskId, CancellationToken.None),
@@ -110,34 +112,35 @@ public class IntegrationTransientPause : DeploymentFixtureBase
             var task = await taskProvider.GetServerTaskByIdAsync(seeded.TaskId, CancellationToken.None).ConfigureAwait(false);
 
             task.ShouldNotBeNull();
-            task.State.ShouldBe(TaskState.Failed,
-                customMessage: "A PERMANENT (non-transient) Halibut rejection must FAIL the deployment terminally, not pause it. If " +
-                              "Paused, the transient predicate wrongly matched a permanent protocol failure — pausing would pause-loop " +
-                              "on a genuinely broken agent.");
+            task.State.ShouldBe(verifiedStop ? TaskState.Failed : TaskState.Paused);
 
             var checkpoint = await checkpointService.LoadAsync(seeded.TaskId).ConfigureAwait(false);
-            checkpoint.ShouldBeNull(
-                customMessage: "OnFailureAsync MUST delete the checkpoint on a terminal failure. A surviving checkpoint means the " +
-                              "permanent failure was mis-routed to the transient-pause path.");
+            if (verifiedStop) checkpoint.ShouldBeNull();
+            else InFlightScriptMap.TryGet(checkpoint!.InFlightScriptsJson, seeded.DispatchSlot).ShouldBe(factory.DispatchedTicket);
         }).ConfigureAwait(false);
     }
+
+    // TestBase reuses the service container while reseeding the same machine ids.
+    private Task ResetFixtureBreakerAsync(int machineId) => Run<IMachineCircuitBreakerRegistry>(registry =>
+    {
+        registry.GetOrCreate(machineId).RecordSuccess();
+        return Task.CompletedTask;
+    });
 
     // ── Faked Halibut transport: StartScript succeeds (so the real strategy records
     //    the in-flight pointer + we capture the dispatched ticket), then GetStatus
     //    throws the injected fault (transient OR permanent). ──
 
-    private sealed class FaultInjectingHalibutClientFactory : IHalibutClientFactory
+    private sealed class FaultInjectingHalibutClientFactory(
+        Func<Exception> getStatusFault, bool verifiedStop = false, bool legacyStopConfirmed = false) : IHalibutClientFactory
     {
-        private readonly Func<Exception> _getStatusFault;
-
-        public FaultInjectingHalibutClientFactory(Func<Exception> getStatusFault) => _getStatusFault = getStatusFault;
-
         // The server-generated ScriptTicket the strategy ALSO records into the
         // in-flight pointer; the transient test asserts the preserved pointer
         // holds exactly this value.
         public string? DispatchedTicket { get; private set; }
 
-        public IAsyncScriptService CreateClient(ServiceEndPoint endpoint) => new FaultInjectingScriptService(_getStatusFault, t => DispatchedTicket = t);
+        public IAsyncScriptService CreateClient(ServiceEndPoint endpoint) => new FaultInjectingScriptService(
+            getStatusFault, t => DispatchedTicket = t, t => verifiedStop && t == DispatchedTicket, legacyStopConfirmed);
 
         public IAsyncCapabilitiesService CreateCapabilitiesClient(ServiceEndPoint endpoint) => new NoOpCapabilitiesService();
 
@@ -159,30 +162,23 @@ public class IntegrationTransientPause : DeploymentFixtureBase
         }
     }
 
-    private sealed class FaultInjectingScriptService : IAsyncScriptService
+    private sealed class FaultInjectingScriptService(
+        Func<Exception> getStatusFault, Action<string> onDispatched, Func<string, bool> hasStopProof, bool legacyStopConfirmed) : IAsyncScriptService
     {
-        private readonly Func<Exception> _getStatusFault;
-        private readonly Action<string> _onDispatched;
-
-        public FaultInjectingScriptService(Func<Exception> getStatusFault, Action<string> onDispatched)
-        {
-            _getStatusFault = getStatusFault;
-            _onDispatched = onDispatched;
-        }
-
         public Task<ScriptStatusResponse> StartScriptAsync(StartScriptCommand command)
         {
-            _onDispatched(command.ScriptTicket.TaskId);
+            onDispatched(command.ScriptTicket.TaskId);
             return Task.FromResult(Resp(command.ScriptTicket, ProcessState.Running, 0));
         }
 
-        public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request) => throw _getStatusFault();
+        public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request) => throw getStatusFault();
 
         public Task<ScriptStatusResponse> CompleteScriptAsync(CompleteScriptCommand command)
             => Task.FromResult(Resp(command.Ticket, ProcessState.Complete, 0));
 
         public Task<ScriptStatusResponse> CancelScriptAsync(CancelScriptCommand command)
-            => Task.FromResult(Resp(command.Ticket, ProcessState.Complete, 0));
+            => Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), 0)
+                { StopConfirmed = legacyStopConfirmed, KnownTicketStopConfirmed = hasStopProof(command.Ticket.TaskId) });
 
         private static ScriptStatusResponse Resp(ScriptTicket ticket, ProcessState state, int exitCode)
             => new(ticket, state, exitCode, new List<ProcessOutput>(), 0);

@@ -7,7 +7,7 @@ using Squid.Message.Models.Deployments.Runbook;
 
 namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
 
-public class RunbookTransactionIntegrationTests : TestBase
+public class RunbookTransactionIntegrationTests : IntegrationTestBase<RunbookTransactionIntegrationTests>
 {
     private static readonly FailAtStageObserver Observer = new();
 

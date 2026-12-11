@@ -110,14 +110,8 @@ public class IntegrationLeaseFenceRedelivery : DeploymentFixtureBase
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         await CrashedOwnerAsync(seeded.TaskId, leaseAge: TimeSpan.FromMinutes(10)).ConfigureAwait(false);
-        var queued = 0;
 
-        await Run<IServerTaskLeaseReaperService, ISquidBackgroundJobClient>(async (reaper, jobs) =>
-        {
-            await reaper.ReapStaleAsync().ConfigureAwait(false);
-
-            queued = ((MockSquidBackgroundJobClient)jobs).EnqueuedJobs.OfType<Expression<Func<IDeploymentTaskExecutor, Task>>>().Count();
-        }, extraRegistration: b => b.RegisterInstance(new ServerTaskSetting { Lease = new ServerTaskLeaseSettings { MaxAutoResumes = 0 } }).AsSelf().SingleInstance()).ConfigureAwait(false);
+        var queued = await ReapAsync(maxAutoResumes: 0).ConfigureAwait(false);
 
         (await LoadAsync(seeded.TaskId).ConfigureAwait(false)).State.ShouldBe(TaskState.Paused);
         queued.ShouldBe(0, "0 means never resume automatically");
@@ -140,18 +134,20 @@ public class IntegrationLeaseFenceRedelivery : DeploymentFixtureBase
         => Run<ILifetimeScope>(scope => BuildRunner(scope).ProcessAsync(taskId, CancellationToken.None).WaitAsync(Bound), extraRegistration: b => b.RegisterInstance(new FixedClientFactory(agent)).As<IHalibutClientFactory>().SingleInstance());
 
     // The reaper through the container, with the control service it resumes through; returns how many resume jobs it queued for the task executor.
-    private async Task<int> ReapAsync()
+    private async Task<int> ReapAsync(int? maxAutoResumes = null)
     {
-        var queued = 0;
+        var jobs = new MockSquidBackgroundJobClient();
 
-        await Run<IServerTaskLeaseReaperService, ISquidBackgroundJobClient>(async (reaper, jobs) =>
+        await Run<IServerTaskLeaseReaperService>(reaper => reaper.ReapStaleAsync(), extraRegistration: b =>
         {
-            await reaper.ReapStaleAsync().ConfigureAwait(false);
+            // Each recovery resolves the job client from its own child scope.
+            b.RegisterInstance(jobs).As<ISquidBackgroundJobClient>();
 
-            queued = ((MockSquidBackgroundJobClient)jobs).EnqueuedJobs.OfType<Expression<Func<IDeploymentTaskExecutor, Task>>>().Count();
+            if (maxAutoResumes.HasValue)
+                b.RegisterInstance(new ServerTaskSetting { Lease = new ServerTaskLeaseSettings { MaxAutoResumes = maxAutoResumes.Value } });
         }).ConfigureAwait(false);
 
-        return queued;
+        return jobs.EnqueuedJobs.OfType<Expression<Func<IDeploymentTaskExecutor, Task>>>().Count();
     }
 
     // The previous server died: the row is Executing under an owner whose lease stopped renewing.

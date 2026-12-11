@@ -57,7 +57,8 @@ public class ServerTaskControlServiceTests
 
         await _sut.CancelTaskAsync(1);
 
-        _taskService.Verify(s => s.TransitionStateAsync(1, TaskState.Paused, TaskState.Cancelled, It.IsAny<CancellationToken>()), Times.Once);
+        _taskService.Verify(s => s.TransitionStateAsync(1, TaskState.Paused, TaskState.Cancelling, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        _taskService.Verify(s => s.TransitionStateAsync(1, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
         _interruptionService.Verify(s => s.CancelPendingInterruptionsAsync(1, It.IsAny<CancellationToken>()), Times.Once);
         _checkpointService.Verify(s => s.DeleteAsync(1, It.IsAny<CancellationToken>()), Times.Once);
     }

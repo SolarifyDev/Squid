@@ -1,3 +1,4 @@
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.ServerTask;
@@ -17,8 +18,12 @@ public sealed class RunbookRunReadService(
     IRunbookTaskAccessGuard accessGuard,
     IRunbookPublicationDataProvider publications,
     IEnvironmentDataProvider environments,
-    IServerTaskService tasks) : IRunbookRunReadService
+    IServerTaskLogDataProvider logDataProvider,
+    IDeploymentLogWriter logWriter = null) : IRunbookRunReadService
 {
+    private const int DefaultLogTake = 200;
+    private const int MaxLogTake = 1000;
+
     public async Task<RunbookRunStatusDto> GetStatusAsync(int runId, CancellationToken ct = default, int? spaceId = null)
     {
         var run = await GetReadableRunAsync(runId, spaceId, ct).ConfigureAwait(false);
@@ -49,7 +54,25 @@ public sealed class RunbookRunReadService(
     public async Task<ServerTaskLogPageDto> GetLogsAsync(int runId, long? afterSequenceNumber, int? take, CancellationToken ct = default, int? spaceId = null)
     {
         var run = await GetReadableRunAsync(runId, spaceId, ct).ConfigureAwait(false);
-        return await tasks.GetTaskLogsAsync(run.ServerTaskId, afterSequenceNumber, take, ct).ConfigureAwait(false);
+        if (logWriter != null)
+            await logWriter.FlushAsync(ct).ConfigureAwait(false);
+
+        var pageSize = take is > 0 ? Math.Min(take.Value, MaxLogTake) : DefaultLogTake;
+        var logs = await logDataProvider
+            .GetLogsByTaskIdAfterSequenceAsync(run.ServerTaskId, afterSequenceNumber, pageSize + 1, ct)
+            .ConfigureAwait(false);
+
+        var hasMore = logs.Count > pageSize;
+        var pageItems = hasMore ? logs.Take(pageSize).ToList() : logs;
+        var lastSequence = pageItems.Count == 0 ? (long?)null : pageItems[^1].SequenceNumber;
+
+        return new ServerTaskLogPageDto
+        {
+            Items = pageItems.Select(ServerTaskService.MapLog).ToList(),
+            HasMore = hasMore,
+            LastSequenceNumber = lastSequence,
+            NextAfterSequenceNumber = lastSequence
+        };
     }
 
     private async Task<Squid.Core.Persistence.Entities.Deployments.RunbookRun> GetReadableRunAsync(int runId, int? spaceId, CancellationToken ct)

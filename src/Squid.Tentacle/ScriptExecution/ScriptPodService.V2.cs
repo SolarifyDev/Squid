@@ -44,7 +44,8 @@ public partial class ScriptPodService : IScriptServiceV2
 
         ScriptStatusResponseV2? Known() => TryPeekStatusV2(ticket, out var known) ? known : null;
 
-        ScriptStatusResponseV2 Started(ScriptStatusResponse v1) => TryPeekStatusV2(ticket, out var started) ? started! : MapStartAnswerV2(v1);
+        ScriptStatusResponseV2 Started(ScriptStatusResponse v1)
+            => v1.State != ProcessState.Pending && TryPeekStatusV2(ticket, out var started) ? started! : MapStartAnswerV2(v1);
 
         return StartOnce(ScriptV2Mapping.ToV1(command), Known, Started);
     }
@@ -70,52 +71,21 @@ public partial class ScriptPodService : IScriptServiceV2
 
     public ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command)
     {
-        var ticket = command.Ticket;
-
-        // A Cancel that lands while the pod is being launched waits for the launch (bounded) instead of being dropped.
-        AwaitLaunchSettledV2(ticket.TaskId);
-
+        AwaitLaunchSettledV2(command.Ticket.TaskId);
         BeforeCancelLockHookForTests?.Invoke();
 
-        // Stopping the log stream can take seconds; the cancel under the lock then finds it already stopped.
-        if (_scripts.TryGetValue(ticket.TaskId, out var live)) StopLogStream(live);
-
-        var answered = ClaimForCancelV2(command, out var claim, out var ctx);
-
-        return answered ?? CancelClaimedV2(command, claim, ctx);
-    }
-
-    /// <summary>
-    /// Under the ticket lock: answers a finished or unknown ticket, or claims a live one (publishing its Canceled result before it leaves the queue or
-    /// the tracked set). Null when it claimed: deleting the pod or Secret, and freeing the isolation mutex (which launches the next queued script), then
-    /// run in <see cref="CancelClaimedV2"/>, outside the lock, which is shared with unrelated tickets.
-    /// </summary>
-    private ScriptStatusResponseV2? ClaimForCancelV2(CancelScriptCommandV2 command, out CancelClaim claim, out ScriptPodContext? ctx)
-    {
-        var ticket = command.Ticket;
-
-        claim = CancelClaim.None;
-        ctx = null;
-
-        lock (_ticketLocks.For(ticket.TaskId))
-        {
-            var launching = IsQueuedOrLaunching(ticket.TaskId);
-
-            if (_terminalResults.TryGetValue(ticket.TaskId, out var terminal)) return MapTerminalV2(terminal.Response);
-
-            // A launching ticket has no pod yet: the cancel is recorded for its launcher (see TryHandCancelToLauncher), so it is never dropped.
-            if (!_scripts.ContainsKey(ticket.TaskId) && !_pendingScripts.ContainsKey(ticket.TaskId) && !launching) return ReadFinalStatusV2(ticket, command.LastLogSequence);
-
-            claim = ClaimForCancel(ticket, publishCanceled: true, out ctx);
-
-            return null;
-        }
+        var response = CancelPodScript(command.Ticket, command.LastLogSequence);
+        return response.StopConfirmed ? ScriptV2Mapping.FromV1Terminal(response)
+            : ScriptV2Mapping.Pending(command.Ticket, command.LastLogSequence);
     }
 
     public CompleteScriptResponseV2 CompleteScript(CompleteScriptCommandV2 command)
     {
         var ticket = command.Ticket;
         ScriptPodContext? taken = null;
+
+        if (_podStopsRequested.ContainsKey(ticket.TaskId) || _podStopsInProgress.ContainsKey(ticket.TaskId))
+            return ScriptV2Mapping.NotYetComplete(ScriptV2Mapping.Pending(ticket, command.LastLogSequence));
 
         // Waiting for the pod to terminate (up to 30s) and reading its exit code: done before taking the ticket lock, which is shared with unrelated tickets.
         var awaited = AwaitPodTerminationV2(ticket.TaskId);
@@ -125,6 +95,9 @@ public partial class ScriptPodService : IScriptServiceV2
             lock (_ticketLocks.For(ticket.TaskId))
             {
                 var launching = IsQueuedOrLaunching(ticket.TaskId);
+
+                if (_podStopsRequested.ContainsKey(ticket.TaskId) || _podStopsInProgress.ContainsKey(ticket.TaskId))
+                    return ScriptV2Mapping.NotYetComplete(ScriptV2Mapping.Pending(ticket, command.LastLogSequence));
 
                 if (IsUnawaitedPodV2(ticket.TaskId, awaited?.Context)) return ScriptV2Mapping.NotYetComplete(ScriptV2Mapping.Pending(ticket, command.LastLogSequence));
 
@@ -261,7 +234,12 @@ public partial class ScriptPodService : IScriptServiceV2
     }
 
     private ScriptStatusResponseV2 MapLiveV1Status(ScriptStatusResponse v1)
-        => v1.State == ProcessState.Complete ? MapTerminalV2(v1) : ScriptV2Mapping.Running(v1.Ticket, v1.Logs, v1.NextLogSequence);
+        => v1.State switch
+        {
+            ProcessState.Complete => MapTerminalV2(v1),
+            ProcessState.Pending => ScriptV2Mapping.Pending(v1.Ticket, v1.NextLogSequence),
+            _ => ScriptV2Mapping.Running(v1.Ticket, v1.Logs, v1.NextLogSequence)
+        };
 
     private bool TryBuildPersistedStatusV2(ScriptTicket ticket, out ScriptStatusResponseV2? status)
     {
@@ -307,19 +285,6 @@ public partial class ScriptPodService : IScriptServiceV2
         }
     }
 
-    // Outside the ticket lock. A Cancel that took the tracked pod frees its isolation mutex once the pod is deleted (see TakeForComplete).
-    private ScriptStatusResponseV2 CancelClaimedV2(CancelScriptCommandV2 command, CancelClaim claim, ScriptPodContext? ctx)
-    {
-        var ticket = command.Ticket;
-        var v1 = ActOnCancelClaim(ticket, claim, ctx, releaseMutex: true);
-
-        if (claim == CancelClaim.HandedToLauncher) return ScriptV2Mapping.Pending(ticket, command.LastLogSequence);
-
-        // The core published the Canceled result before it stopped tracking the ticket, so a later Cancel/Complete of it still has an answer.
-        _terminalResults.TryAdd(ticket.TaskId, (BuildTerminalResponse(ticket.TaskId, ScriptExitCodes.Canceled, v1.Logs), DateTimeOffset.UtcNow));
-
-        return ScriptV2Mapping.FromV1Terminal(v1);
-    }
 
     private CompleteScriptResponseV2 CompleteLiveV2(CompleteScriptCommandV2 command, int? awaitedExitCode, out ScriptPodContext? taken)
     {
@@ -369,6 +334,12 @@ public partial class ScriptPodService : IScriptServiceV2
 
     private ScriptStatusResponseV2 ReadFinalStatusV2(ScriptTicket ticket, long lastLogSequence)
     {
+        if (_ticketLedger.IsStartFenced(ticket.TaskId))
+            return ScriptV2Mapping.FromV1Terminal(ConfirmedPodStop(ticket, lastLogSequence));
+
+        if (_podStopsRequested.ContainsKey(ticket.TaskId) || _podStopsInProgress.ContainsKey(ticket.TaskId))
+            return ScriptV2Mapping.Pending(ticket, lastLogSequence);
+
         if (TryBuildPersistedStatusV2(ticket, out var persisted)) return persisted!;
 
         var tombstone = Tombstones.TryRead(ticket.TaskId);

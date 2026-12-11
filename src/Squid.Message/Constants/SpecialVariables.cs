@@ -332,4 +332,12 @@ public static class SpecialVariables
         public static string MachineVariable(string stepName, string machineName, string variableName)
             => $"Squid.Action[{stepName}].Output[{machineName}].{variableName}";
     }
+
+    public static class Runbook
+    {
+        public const string Id = "Squid.Runbook.Id";
+        public const string Name = "Squid.Runbook.Name";
+        public const string SnapshotId = "Squid.RunbookSnapshot.Id";
+        public const string SnapshotVersion = "Squid.RunbookSnapshot.Version";
+    }
 }

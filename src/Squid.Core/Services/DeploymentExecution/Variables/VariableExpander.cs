@@ -1,11 +1,12 @@
 using Squid.Core.VariableSubstitution;
+using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 
 namespace Squid.Core.Services.DeploymentExecution.Variables;
 
 public static class VariableExpander
 {
-    public static DeploymentActionDto ExpandActionProperties(DeploymentActionDto action, VariableDictionary variableDictionary)
+    public static DeploymentActionDto ExpandActionProperties(DeploymentActionDto action, VariableDictionary variableDictionary, bool expandScriptBody = true)
     {
         if (action == null)
             return null;
@@ -25,12 +26,15 @@ public static class VariableExpander
             Environments = action.Environments,
             ExcludedEnvironments = action.ExcludedEnvironments,
             Channels = action.Channels,
+            MachineRoles = action.MachineRoles,
             Properties = action.Properties.Select(p => new DeploymentActionPropertyDto
             {
                 Id = p.Id,
                 ActionId = p.ActionId,
                 PropertyName = p.PropertyName,
-                PropertyValue = ExpandString(p.PropertyValue, variableDictionary) ?? p.PropertyValue
+                PropertyValue = !expandScriptBody && string.Equals(p.PropertyName, SpecialVariables.Action.ScriptBody, StringComparison.OrdinalIgnoreCase)
+                    ? p.PropertyValue
+                    : ExpandString(p.PropertyValue, variableDictionary) ?? p.PropertyValue
             }).ToList()
         };
 

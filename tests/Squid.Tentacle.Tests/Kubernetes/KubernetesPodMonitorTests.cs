@@ -8,6 +8,7 @@ using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Kubernetes;
 using Squid.Tentacle.ScriptExecution;
 using Squid.Tentacle.Tests.Health;
+using Squid.Tentacle.Tests.ScriptExecution;
 
 namespace Squid.Tentacle.Tests.Kubernetes;
 
@@ -65,7 +66,7 @@ public class KubernetesPodMonitorTests : IDisposable
 
         InvokeCleanup();
 
-        _ops.Verify(o => o.DeletePod("orphan-pod", "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("orphan-pod", "test-ns", It.IsAny<int?>(), "uid-orphan-pod"), Times.Once);
     }
 
     [Fact]
@@ -100,7 +101,7 @@ public class KubernetesPodMonitorTests : IDisposable
 
         InvokeCleanup();
 
-        _ops.Verify(o => o.DeletePod("stale-running", "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("stale-running", "test-ns", It.IsAny<int?>(), "uid-stale-running"), Times.Once);
     }
 
     [Fact]
@@ -141,53 +142,78 @@ public class KubernetesPodMonitorTests : IDisposable
         var ticket = _scriptPodService.StartScript(MakeCommand("echo test")).Ticket;
         var ticketId = ticket.TaskId;
 
-        var pod = MakePendingPod("squid-script-stuck", ticketId, DateTime.UtcNow.AddMinutes(-10));
+        var podName = _scriptPodService.ActiveScripts[ticketId].PodName;
+        var pod = MakePendingPod(podName, ticketId, DateTime.UtcNow.AddMinutes(-10));
 
         SetupManagedPods(pod);
 
-        _ops.Setup(o => o.ReadPodStatus("squid-script-stuck", "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Pending" } });
+        _ops.SetupPendingUntilDeleted(podName, "test-ns");
 
         _monitor.FailPendingPods();
 
-        _ops.Verify(o => o.DeletePod("squid-script-stuck", "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(podName, "test-ns", 30, pod.Metadata.Uid), Times.Once);
     }
 
-    [Fact]
-    public void FailPendingPods_PodTransitionedToRunning_NotDeleted()
+    [Theory]
+    [InlineData("Running", false)]
+    [InlineData("Succeeded", false)]
+    [InlineData("Pending", true)]
+    public void FailPendingPods_PhaseOrUidChangedBeforeFreshRead_NotDeleted(string phase, bool replaced)
     {
         var ticket = _scriptPodService.StartScript(MakeCommand("echo test")).Ticket;
         var ticketId = ticket.TaskId;
 
-        var pod = MakePendingPod("squid-script-stuck", ticketId, DateTime.UtcNow.AddMinutes(-10));
+        var podName = _scriptPodService.ActiveScripts[ticketId].PodName;
+        var pod = MakePendingPod(podName, ticketId, DateTime.UtcNow.AddMinutes(-10));
 
         SetupManagedPods(pod);
 
-        // Re-check returns Running
-        _ops.Setup(o => o.ReadPodStatus("squid-script-stuck", "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Running" } });
+        var current = MakePendingPod(podName, ticketId, DateTime.UtcNow.AddMinutes(-10));
+        current.Status.Phase = phase;
+        if (replaced) current.Metadata.Uid = "replacement-uid";
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Returns(current);
 
         _monitor.FailPendingPods();
 
-        _ops.Verify(o => o.DeletePod("squid-script-stuck", It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
+        _ops.Verify(o => o.ReadPodStatus(podName, "test-ns"), Times.Once);
+        _ops.Verify(o => o.DeletePod(podName, It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
+        _scriptPodService.ActiveScripts.ContainsKey(ticketId).ShouldBeTrue();
     }
 
     [Fact]
-    public void FailPendingPods_PodTransitionedToSucceeded_NotDeleted()
+    public void FailPendingPods_PodReplacedDuringDelete_RetainsOriginalTicket()
     {
-        var ticket = _scriptPodService.StartScript(MakeCommand("echo test")).Ticket;
-        var ticketId = ticket.TaskId;
+        var command = new StartScriptCommand(new ScriptTicket(Guid.NewGuid().ToString("N")),
+            "echo test", ScriptIsolationLevel.FullIsolation, TimeSpan.FromMinutes(5), "replacement-mutex", [], null, TimeSpan.Zero);
+        _scriptPodService.StartScript(command);
+        var ticket = command.ScriptTicket;
+        var podName = _scriptPodService.ActiveScripts[ticket.TaskId].PodName;
+        var observed = MakePendingPod(podName, ticket.TaskId, DateTime.UtcNow.AddMinutes(-10));
+        SetupManagedPods(observed);
 
-        var pod = MakePendingPod("squid-script-stuck", ticketId, DateTime.UtcNow.AddMinutes(-10));
-
-        SetupManagedPods(pod);
-
-        _ops.Setup(o => o.ReadPodStatus("squid-script-stuck", "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Succeeded" } });
+        var current = observed;
+        var replacement = MakeTerminatedPod(podName, ticket.TaskId, DateTime.UtcNow);
+        replacement.Metadata.Uid = "replacement-uid";
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Returns(() => current);
+        _ops.Setup(o => o.DeletePod(podName, "test-ns", 30, observed.Metadata.Uid)).Callback(() =>
+        {
+            current = replacement;
+            throw new k8s.Autorest.HttpOperationException
+            {
+                Response = new k8s.Autorest.HttpResponseMessageWrapper(
+                    new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.Conflict), "")
+            };
+        });
 
         _monitor.FailPendingPods();
+        _monitor.FailPendingPods();
 
-        _ops.Verify(o => o.DeletePod("squid-script-stuck", It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(podName, "test-ns", 30, observed.Metadata.Uid), Times.Once);
+        _ops.Verify(o => o.DeletePod(podName, "test-ns", It.IsAny<int?>(), "replacement-uid"), Times.Never);
+        _ops.Verify(o => o.RemovePodFinalizer(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _scriptPodService.GetStatus(new ScriptStatusRequest(ticket, 0)).State.ShouldBe(ProcessState.Pending);
+        _scriptPodService.ActiveScripts.ContainsKey(ticket.TaskId).ShouldBeTrue();
+        _scriptPodService.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeTrue();
     }
 
     [Fact]
@@ -248,11 +274,11 @@ public class KubernetesPodMonitorTests : IDisposable
 
         _scriptPodService.MutexLocks.ContainsKey(ticketId).ShouldBeTrue();
 
-        var pod = MakePendingPod("squid-script-stuck", ticketId, DateTime.UtcNow.AddMinutes(-10));
+        var podName = _scriptPodService.ActiveScripts[ticketId].PodName;
+        var pod = MakePendingPod(podName, ticketId, DateTime.UtcNow.AddMinutes(-10));
         SetupManagedPods(pod);
 
-        _ops.Setup(o => o.ReadPodStatus("squid-script-stuck", "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Pending" } });
+        _ops.SetupPendingUntilDeleted(podName, "test-ns");
 
         _monitor.FailPendingPods();
 
@@ -275,11 +301,11 @@ public class KubernetesPodMonitorTests : IDisposable
         _scriptPodService.ActiveScripts.ContainsKey(ticketId1).ShouldBeTrue();
         _scriptPodService.PendingScripts.ContainsKey(command2.ScriptTicket.TaskId).ShouldBeTrue();
 
-        var pod = MakePendingPod("squid-script-stuck", ticketId1, DateTime.UtcNow.AddMinutes(-10));
+        var podName = _scriptPodService.ActiveScripts[ticketId1].PodName;
+        var pod = MakePendingPod(podName, ticketId1, DateTime.UtcNow.AddMinutes(-10));
         SetupManagedPods(pod);
 
-        _ops.Setup(o => o.ReadPodStatus("squid-script-stuck", "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Pending" } });
+        _ops.SetupPendingUntilDeleted(podName, "test-ns");
 
         _monitor.FailPendingPods();
 
@@ -446,6 +472,8 @@ public class KubernetesPodMonitorTests : IDisposable
             Metadata = new V1ObjectMeta
             {
                 Name = name,
+                Uid = "uid-" + name,
+                ResourceVersion = "1",
                 Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId }
             },
             Status = new V1PodStatus
@@ -473,6 +501,8 @@ public class KubernetesPodMonitorTests : IDisposable
             Metadata = new V1ObjectMeta
             {
                 Name = name,
+                Uid = "uid-" + name,
+                ResourceVersion = "1",
                 Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId }
             },
             Status = new V1PodStatus
@@ -490,6 +520,8 @@ public class KubernetesPodMonitorTests : IDisposable
             Metadata = new V1ObjectMeta
             {
                 Name = name,
+                Uid = "uid-" + name,
+                ResourceVersion = "1",
                 Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId },
                 CreationTimestamp = createdAt
             },

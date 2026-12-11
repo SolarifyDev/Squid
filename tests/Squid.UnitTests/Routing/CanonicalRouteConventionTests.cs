@@ -156,6 +156,15 @@ public class CanonicalRouteConventionTests
         Metadata<CanonicalRouteMetadata>(Single(Build(true, typeof(ThingsController)), method, template)).NotFoundWhenNull.ShouldBe(expected);
     }
 
+    [Fact]
+    public void CanonicalOnlyAction_BindsPrimitiveRouteParameterFromPath()
+    {
+        var action = Single(Build(true, typeof(CanonicalOnlyPrimitivesController)), "GET", "api/v2/items/{id:int}");
+
+        action.Parameters.Single(p => p.Name == "id").BindingInfo?.BindingSource?.Id.ShouldBe("Path");
+        action.Parameters.Single(p => p.Name == "filter").BindingInfo?.BindingSource?.Id.ShouldBe("Query");
+    }
+
     private static T Metadata<T>(ControllerActionDescriptor action) where T : class => action.EndpointMetadata.OfType<T>().SingleOrDefault();
 
     private static ControllerActionDescriptor Single(IReadOnlyList<ControllerActionDescriptor> actions, string method, string template) => actions.Single(a => Describe(a) == $"{method} {template}");
@@ -241,6 +250,15 @@ public class CanonicalRouteConventionTests
 
         [CanonicalRoute("GET", "")]
         public IActionResult ListWidgetsAsync([FromQuery] ListWidgetsRequest request) => Ok();
+    }
+
+    [ApiController]
+    [Route("api/items")]
+    [CanonicalRoutes("2026-12-01")]
+    public class CanonicalOnlyPrimitivesController : ControllerBase
+    {
+        [CanonicalRoute("GET", "{id:int}")]
+        public IActionResult GetItemByIdAsync(int id, [FromQuery] string filter) => Ok();
     }
 
     [ApiController]

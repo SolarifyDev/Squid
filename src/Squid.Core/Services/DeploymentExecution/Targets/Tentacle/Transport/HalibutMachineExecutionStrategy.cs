@@ -129,6 +129,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
                 else
                     result = await ExecuteDirectScriptViaHalibutAsync((DirectScriptExecutionPlan)plan, endpoint, ct).ConfigureAwait(false);
 
+                if (MustRetainTicket(request, result)) result.RemoteStopConfirmed = false;
                 breaker?.RecordSuccess();
                 return result;
             }
@@ -139,6 +140,12 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             }
             catch (OperationCanceledException)
             {
+                throw;
+            }
+            catch (RunbookMacOSDispatchRejectedException)
+            {
+                // This deterministic admission decision is not evidence that the Agent
+                // is unreachable. The breaker is shared with normal Deployments.
                 throw;
             }
             catch (Exception)
@@ -226,6 +233,10 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         var context = new ScriptSessionContext(_rpcRetry, spec.Timeout, ct, _observer, new CancelDowngradeFallback(_dispatcherSelector, _capabilitiesRefresher, HalibutInFlightScriptCanceller.DefaultCancelGrace, _time));
         var session = dispatcher.Open(endpoint, context);
         var start = session.PrepareStart(spec);
+        var slot = SlotFor(request);
+        request.OnLegacyStopConfirmed = _inFlightStore == null
+            ? null
+            : confirmedTicket => _inFlightStore.ClearIfCurrentAsync(request.ServerTaskId, slot, confirmedTicket.TaskId, CancellationToken.None);
 
         Log.Debug("[Deploy] Machine {MachineName} dispatching via script service {ProtocolVersion}", request.Machine.Name, session.Version);
 
@@ -233,10 +244,16 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     }
 
     /// <summary>One dispatch: the request, the endpoint, the protocol-neutral spec, the session opened for the chosen version and its prepared start call.</summary>
-    private sealed record DispatchContext(ScriptExecutionRequest Request, ServiceEndPoint Endpoint, ScriptDispatchSpec Spec, ScriptSessionContext Context, IScriptAgentSession Session, Func<Task<AgentScriptStatus>> Start);
+    private sealed record DispatchContext(ScriptExecutionRequest Request, ServiceEndPoint Endpoint, ScriptDispatchSpec Spec, ScriptSessionContext Context, IScriptAgentSession Session, Func<Task<AgentScriptStatus>> Start)
+    {
+        public bool? StopProofRequired { get; init; }
+    }
+
+    private sealed class RunbookMacOSDispatchRejectedException(string message)
+        : Exceptions.DeploymentTargetException(message);
 
     /// <summary>A ticket a prior run recorded, with the protocol version it was dispatched with.</summary>
-    private sealed record RecordedDispatch(string TicketId, ScriptProtocolVersion Version);
+    private sealed record RecordedDispatch(string TicketId, ScriptProtocolVersion Version, ScriptDispatchEndpoint? Endpoint);
 
     /// <summary>
     /// Scope the in-flight slot to the (machine, step, action) dispatch unit, NOT the machine alone: a
@@ -265,6 +282,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         var reattached = await TryReattachAsync(dispatch, slot, ct).ConfigureAwait(false);
         if (reattached != null) return reattached;
 
+        dispatch = await BindFreshDispatchAsync(dispatch, ct).ConfigureAwait(false);
+
         // Record-before-RPC: persist the ticket we are about to dispatch BEFORE
         // firing StartScript. If the server crashes (or the response is lost) in
         // the window where the agent has launched the script but the server has
@@ -286,26 +305,86 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
         var result = await started.Dispatch.Session.ObserveAsync(request, dispatch.Endpoint, dispatch.Spec.Ticket, started.Status).ConfigureAwait(false);
 
-        await ClearObservedTicketAsync(request, slot, result).ConfigureAwait(false);
+        await ClearObservedTicketAsync(request, slot, dispatch.Spec.Ticket.TaskId, result).ConfigureAwait(false);
 
         return result;
     }
 
     private async Task RecordDispatchAsync(DispatchContext dispatch, DispatchSlot slot, CancellationToken ct)
     {
-        if (_inFlightStore != null)
-            await _inFlightStore.RecordDispatchedAsync(dispatch.Request.ServerTaskId, slot, dispatch.Spec.Ticket.TaskId, dispatch.Session.Version, ct).ConfigureAwait(false);
+        var owner = dispatch.Request.RequiredDispatchLeaseOwner;
+        if (owner != null && _inFlightStore == null)
+            throw new InvalidOperationException("Dispatch requires a durable script ticket store.");
+
+        if (_inFlightStore == null) return;
+
+        var endpoint = new ScriptDispatchEndpoint(dispatch.Endpoint.BaseUri.AbsoluteUri, dispatch.Endpoint.RemoteThumbprint)
+        {
+            StopFenceEpoch = dispatch.Spec.StopFenceEpoch,
+            StopProofRequired = dispatch.StopProofRequired
+        };
+        await _inFlightStore.RecordEndpointDispatchAsync(dispatch.Request.ServerTaskId, slot, dispatch.Spec.Ticket.TaskId,
+            dispatch.Session.Version, endpoint, owner, ct).ConfigureAwait(false);
+    }
+
+    private async Task<DispatchContext> BindFreshDispatchAsync(DispatchContext dispatch, CancellationToken ct)
+    {
+        if (!dispatch.Request.IsRunbook && !dispatch.Request.RetainTicketOnTimeout && dispatch.Request.RequiredDispatchLeaseOwner == null) return dispatch;
+        if (dispatch.Request.IsRunbook && (_inFlightStore == null || _capabilitiesRefresher == null))
+            throw new InvalidOperationException("Runbook dispatch requires live Agent capabilities and a durable script ticket store.");
+        if (_inFlightStore == null || _capabilitiesRefresher == null) return dispatch;
+        var machineId = dispatch.Request.Machine.Id;
+        var fresh = await _capabilitiesRefresher.RefreshFromAgentAsync(machineId, dispatch.Endpoint, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (fresh == null)
+            throw new HalibutClientException("Could not confirm the Agent's script dispatch identity.");
+
+        if (dispatch.Request.IsRunbook && fresh.IsMacOS)
+            throw new RunbookMacOSDispatchRejectedException(
+                $"Agent '{dispatch.Request.Machine.Name}' cannot run Runbooks on macOS: it cannot verify that all script descendants stopped. Use a supported Runbook target.");
+
+        var fencedStart = fresh.SupportedServices.Contains(ScriptServiceCapabilities.FencedStart);
+        string epoch = null;
+        if (fencedStart)
+        {
+            var capability = fresh.SupportedServices.FirstOrDefault(
+                service => service.StartsWith(ScriptServiceCapabilities.StopFenceEpochPrefix, StringComparison.Ordinal));
+            epoch = capability?[ScriptServiceCapabilities.StopFenceEpochPrefix.Length..];
+            if (!Guid.TryParseExact(epoch, "N", out _))
+                throw new Exceptions.AgentProtocolViolationException("Agent advertised a fenced Start without a valid epoch.");
+        }
+
+        var spec = dispatch.Spec with { StopFenceEpoch = epoch, LegacyDispatchOnly = !fencedStart };
+        var version = fresh.SupportsScriptServiceV2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1;
+        var session = _dispatcherSelector.ForVersion(version).Open(dispatch.Endpoint, dispatch.Context);
+        dispatch.Request.StopProofRequired = fresh.RequiresScriptStopProof;
+        return dispatch with { Spec = spec, Session = session, Start = session.PrepareStart(spec), StopProofRequired = fresh.RequiresScriptStopProof };
+    }
+
+    private async Task ResolveRecordedStopRequirementAsync(ScriptExecutionRequest request, RecordedDispatch recorded, ServiceEndPoint endpoint, CancellationToken ct)
+    {
+        if (recorded.Endpoint?.StopProofRequired == true || !string.IsNullOrEmpty(recorded.Endpoint?.StopFenceEpoch))
+        {
+            request.StopProofRequired = true;
+            return;
+        }
+
+        if (_capabilitiesRefresher == null)
+        {
+            request.StopProofRequired = true;
+            return;
+        }
+
+        var fresh = await _capabilitiesRefresher.RefreshFromAgentAsync(request.Machine.Id, endpoint, ct).ConfigureAwait(false);
+        request.StopProofRequired = fresh == null || fresh.RequiresScriptStopProof;
     }
 
     private sealed record StartedDispatch(DispatchContext Dispatch, AgentScriptStatus Status);
 
     /// <summary>
-    /// Starts the script over the chosen version. A V2 Start that fails because the agent no longer speaks V2
-    /// (it was downgraded, or this pod's cache is stale — a V1-only agent answers a V2 call with a plain
-    /// transport error the classifier treats as a blip) must not pause the deployment forever: the agent is
-    /// asked what it advertises, and only if it has withdrawn V2 is the script dispatched over V1 instead.
-    /// The V2 Start cannot have reached an agent that does not serve V2, so the fresh dispatch is safe;
-    /// any other failure — including an unreachable agent — propagates unchanged and is charged to the breaker.
+    /// A negotiated dispatch keeps its recorded identity and protocol on failure.
+    /// Older callers that route by cache can still fall back when a live probe
+    /// confirms that the agent withdrew V2.
     /// </summary>
     private async Task<StartedDispatch> StartWithProtocolFallbackAsync(DispatchContext dispatch, DispatchSlot slot, CancellationToken ct)
     {
@@ -314,7 +393,13 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             ct.ThrowIfCancellationRequested();
             return new StartedDispatch(dispatch, await dispatch.Start().ConfigureAwait(false));
         }
-        catch (Exception ex) when (IsPossibleProtocolMismatch(dispatch.Session, ex))
+        catch (HalibutClientException ex) when (HasNegotiatedStart(dispatch) && !TransientFailureClassifier.IsTransient(ex))
+        {
+            // A failed retry may have reached a different Agent from an earlier
+            // delivery. Keep the original checkpoint until that ticket is resolved.
+            throw new HalibutClientException("Could not complete negotiated script dispatch.", ex);
+        }
+        catch (Exception ex) when (!HasNegotiatedStart(dispatch) && IsPossibleProtocolMismatch(dispatch.Session, ex))
         {
             if (!await AgentWithdrewV2Async(dispatch, ct).ConfigureAwait(false)) throw;
 
@@ -328,6 +413,9 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             return new StartedDispatch(v1, await v1.Start().ConfigureAwait(false));
         }
     }
+
+    private static bool HasNegotiatedStart(DispatchContext dispatch)
+        => dispatch.Spec.StopFenceEpoch != null || dispatch.Spec.LegacyDispatchOnly;
 
     /// <summary>A V2 call that failed in a way a V1-only agent would also produce: a transport blip, or the service/method being absent.</summary>
     private static bool IsPossibleProtocolMismatch(IScriptAgentSession session, Exception ex)
@@ -344,21 +432,25 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         return dispatch with { Session = session, Start = session.PrepareStart(dispatch.Spec) };
     }
 
-    private async Task ClearInFlightAsync(int serverTaskId, DispatchSlot slot)
+    private async Task ClearInFlightAsync(int serverTaskId, DispatchSlot slot, string ticket)
     {
         if (_inFlightStore != null)
-            await _inFlightStore.ClearAsync(serverTaskId, slot, CancellationToken.None).ConfigureAwait(false);
+            await _inFlightStore.ClearIfCurrentAsync(serverTaskId, slot, ticket, CancellationToken.None).ConfigureAwait(false);
     }
 
-    private Task ClearObservedTicketAsync(ScriptExecutionRequest request, DispatchSlot slot, ScriptExecutionResult result)
+    private Task ClearObservedTicketAsync(ScriptExecutionRequest request, DispatchSlot slot, string ticket, ScriptExecutionResult result)
     {
-        // A thrown observation leaves the ticket untouched. A timeout returns a result, but its
-        // best-effort cancel does not confirm the script stopped. Let the caller confirm it.
-        if (request.RetainTicketOnTimeout && !result.Success && result.ExitCode == ScriptExitCodes.Timeout)
+        // A thrown observation leaves the ticket untouched. An inconclusive result
+        // likewise leaves the ticket for the caller to confirm that the script stopped.
+        if (MustRetainTicket(request, result))
             return Task.CompletedTask;
 
-        return ClearInFlightAsync(request.ServerTaskId, slot);
+        return ClearInFlightAsync(request.ServerTaskId, slot, ticket);
     }
+
+    private static bool MustRetainTicket(ScriptExecutionRequest request, ScriptExecutionResult result)
+        => request.RetainTicketOnTimeout && !result.Success && result.RemoteStopConfirmed != true
+            && result.ExitCode is ScriptExitCodes.Timeout or ScriptExitCodes.UnknownResult or ScriptExitCodes.PodNotFound;
 
     /// <summary>
     /// If a prior run recorded an in-flight ticket for this dispatch unit and the agent still has a usable
@@ -379,6 +471,18 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         if (recorded == null) return null;
 
         var existingTicket = new ScriptTicket(recorded.TicketId);
+        if (recorded.Endpoint is { } pinned &&
+            (dispatch.Endpoint.BaseUri.AbsoluteUri != pinned.Uri ||
+             !string.Equals(dispatch.Endpoint.RemoteThumbprint, pinned.Thumbprint, StringComparison.OrdinalIgnoreCase)))
+            return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());
+
+        if (request.IsRunbook && _capabilitiesRefresher != null)
+        {
+            var fresh = await _capabilitiesRefresher.RefreshFromAgentAsync(request.Machine.Id, dispatch.Endpoint, ct).ConfigureAwait(false);
+            if (fresh == null || fresh.IsMacOS)
+                return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());
+        }
+
         var session = OpenSessionFor(dispatch, recorded.Version);
         var probed = await ProbeRecordedTicketAsync(dispatch, session, existingTicket, ct).ConfigureAwait(false);
         var probe = probed.Status;
@@ -392,32 +496,59 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
         if (probe == null || session.IsUnknownTicket(probe))
         {
-            await _inFlightStore.ClearAsync(request.ServerTaskId, slot, ct).ConfigureAwait(false);
+            if (recorded.Endpoint == null && request.RequiredDispatchLeaseOwner != null)
+                return await FailLostResultAsync(request, existingTicket, slot).ConfigureAwait(false);
+
+            if (recorded.Endpoint != null)
+            {
+                var stop = await session.CancelAsync(existingTicket).WaitAsync(ct).ConfigureAwait(false);
+                if (!stop.ConfirmsStopFor(existingTicket, recorded.Endpoint.StopFenceEpoch))
+                    return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());
+            }
+            await _inFlightStore.ClearIfCurrentAsync(request.ServerTaskId, slot, existingTicket.TaskId, ct).ConfigureAwait(false);
             return null;
         }
 
         if (probe.State == AgentScriptState.ResultLost)
             return await FailLostResultAsync(request, existingTicket, slot).ConfigureAwait(false);
 
+        await ResolveRecordedStopRequirementAsync(request, recorded, dispatch.Endpoint, ct).ConfigureAwait(false);
+
+        if (request.RetainTicketOnTimeout && probe.ExitCode == ScriptExitCodes.Canceled
+            && !probe.ConfirmsStopFor(existingTicket, recorded.Endpoint?.StopFenceEpoch))
+        {
+            // A replacement may have fenced this ticket after a previous
+            // request to cancel it. Its canceled status alone proves nothing
+            // about the original dispatch.
+            var stop = await session.CancelAsync(existingTicket).WaitAsync(ct).ConfigureAwait(false);
+            if (!stop.ConfirmsStopFor(existingTicket, recorded.Endpoint?.StopFenceEpoch))
+                return await FailLostResultAsync(request, existingTicket, slot).ConfigureAwait(false);
+            probe = stop;
+        }
+
         Log.Information("[Deploy] Re-attaching to in-flight script on agent {MachineName} (ticket {Ticket}, protocol {ProtocolVersion}, state {State}) after resume — skipping duplicate dispatch.",
             request.Machine.Name, recorded.TicketId, session.Version, probe.State);
 
         var result = await session.ObserveAsync(request, dispatch.Endpoint, existingTicket, probe).ConfigureAwait(false);
 
-        await ClearObservedTicketAsync(request, slot, result).ConfigureAwait(false);
+        await ClearObservedTicketAsync(request, slot, existingTicket.TaskId, result).ConfigureAwait(false);
 
         return result;
     }
 
     private async Task<RecordedDispatch> ReadRecordedDispatchAsync(int serverTaskId, DispatchSlot slot, CancellationToken ct)
     {
+        var recorded = await _inFlightStore.TryGetDispatchAsync(serverTaskId, slot, ct).ConfigureAwait(false);
+        if (recorded != null)
+            return new RecordedDispatch(recorded.Ticket, recorded.Protocol ?? throw new Exceptions.UnsupportedScriptProtocolException("unknown"), recorded.Endpoint);
+
         var ticketId = await _inFlightStore.TryGetTicketAsync(serverTaskId, slot, ct).ConfigureAwait(false);
 
         if (string.IsNullOrEmpty(ticketId)) return null;
 
         var version = await _inFlightStore.TryGetProtocolAsync(serverTaskId, slot, ct).ConfigureAwait(false);
 
-        return new RecordedDispatch(ticketId, version ?? ScriptProtocolVersion.V1);
+        return new RecordedDispatch(ticketId, version ?? ScriptProtocolVersion.V1, null);
     }
 
     /// <summary>
@@ -495,7 +626,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
         var lost = LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, ticket, new List<string>());
 
-        await ClearInFlightAsync(request.ServerTaskId, slot).ConfigureAwait(false);
+        if (!request.RetainTicketOnTimeout)
+            await ClearInFlightAsync(request.ServerTaskId, slot, ticket.TaskId).ConfigureAwait(false);
 
         return lost;
     }

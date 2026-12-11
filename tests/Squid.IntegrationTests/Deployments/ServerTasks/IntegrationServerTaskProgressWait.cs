@@ -109,7 +109,7 @@ public class IntegrationServerTaskProgressWait : ServerTaskFixtureBase
     {
         var taskId = await CreateTaskAsync("Executing");
 
-        await WithWriterAsync(async writer =>
+        await Run<IDeploymentLogWriter>(async writer =>
         {
             var paused = RunLogger(writer, taskId);
 
@@ -121,11 +121,8 @@ public class IntegrationServerTaskProgressWait : ServerTaskFixtureBase
         var cursor = (await SequenceNumbersAsync(taskId)).Max();
         await SetStateAsync(taskId, "Executing");
 
-        var (update, _) = await WaitWhileAsync(new WaitServerTaskProgressRequest { TaskId = taskId, AfterSequenceNumber = cursor, WaitSeconds = 20 }, () => WithWriterAsync(async writer =>
-        {
-            await LogTargetsAsync(RunLogger(writer, taskId), "resumed-a", "resumed-b");
-            await writer.FlushAsync();
-        }));
+        var (update, _) = await WaitWhileAsync(new WaitServerTaskProgressRequest { TaskId = taskId, AfterSequenceNumber = cursor, WaitSeconds = 20 },
+            () => Run<IDeploymentLogWriter>(writer => LogTargetsAsync(RunLogger(writer, taskId), "resumed-a", "resumed-b")));
 
         cursor.ShouldBe(3, "two lines and the pause line");
         update.NewLines.Select(l => l.SequenceNumber).ShouldBe([4L, 5L]);
@@ -133,30 +130,21 @@ public class IntegrationServerTaskProgressWait : ServerTaskFixtureBase
         (await SequenceNumbersAsync(taskId)).ShouldBe([1L, 2L, 3L, 4L, 5L]);
     }
 
-    // The runner writes the outcome's state only after DeploymentCompletingEvent returns: by then every buffered line is committed, after a provisional line.
+    // The runner writes the outcome's state only after DeploymentCompletingEvent returns, when the activity and provisional outcome lines are committed.
     [Fact]
-    public async Task Completing_CommitsEveryBufferedLine_BeforeItReturns()
+    public async Task Completing_CommitsTheProvisionalOutcomeLine_BeforeItReturns()
     {
         var taskId = await CreateTaskAsync("Executing");
 
-        await WithWriterAsync(async writer =>
+        await Run<IDeploymentLogWriter>(async writer =>
         {
             var logger = RunLogger(writer, taskId);
 
-            await LogTargetsAsync(logger, "buffered");
+            await LogTargetsAsync(logger, "web");
             await logger.HandleAsync(new DeploymentCompletingEvent(new DeploymentSucceededEvent(new DeploymentEventContext())), CancellationToken.None);
         });
 
-        (await MessagesAsync(taskId)).Select(m => m.Split(" (")[0]).ShouldBe(["Preparing target: buffered", "Recording the deployment outcome: Success"]);
-    }
-
-    // The production writer over this class's database (the container's DbContextOptions name the shared base database, not the isolated one).
-    private async Task WithWriterAsync(Func<IDeploymentLogWriter, Task> use)
-    {
-        var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
-        await using var writer = new DeploymentLogWriter(new DbContextOptionsBuilder<SquidDbContext>().UseNpgsql(connectionString).UseSnakeCaseNamingConvention().Options);
-
-        await use(writer);
+        (await MessagesAsync(taskId)).Select(m => m.Split(" (")[0]).ShouldBe(["Preparing target: web", "Recording the deployment outcome: Success"]);
     }
 
     // The definitive outcome line is written just after the state write, then the task node is marked: a wait that sees the task finished first

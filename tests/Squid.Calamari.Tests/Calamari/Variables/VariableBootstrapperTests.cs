@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using Squid.Calamari.Variables;
 
 namespace Squid.Calamari.Tests.Calamari.Variables;
@@ -17,6 +19,107 @@ namespace Squid.Calamari.Tests.Calamari.Variables;
 /// </summary>
 public class VariableBootstrapperTests
 {
+    [Theory]
+    [InlineData("Squid.Action.Script.ScriptBody", "Squid_Action_Script_ScriptBody")]
+    [InlineData("Octopus.Action.Script.ScriptBody", "Octopus_Action_Script_ScriptBody")]
+    public async Task LongScriptBody_ReplacesInheritedValueWithoutExportingToExternalCommands(string property, string envName)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var body = "#" + new string('x', 140_000) + "\ntest \"$(/bin/echo squid)\" = \"$APP_NAME\"\n";
+        var script = VariableBootstrapper.GenerateScriptPreamble(new Dictionary<string, string>
+        {
+            [property] = body,
+            ["APP_NAME"] = "squid"
+        });
+        script.ShouldNotContain($"export {envName}=");
+
+        var output = await RunBashAsync(script + body + $"! /usr/bin/printenv {envName}\nprintf '%s' \"${envName}\"\n", envName);
+        output.ShouldBe(body);
+    }
+
+    [Theory]
+    [InlineData("Squid.Action.Script.ScriptBody", "Squid_Action_Script_ScriptBody")]
+    [InlineData("Octopus.Action.Script.ScriptBody", "Octopus_Action_Script_ScriptBody")]
+    public async Task SmallScriptBody_RemainsAvailableToExternalCommands(string property, string envName)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        const string body = "echo 'octopus compatibility'";
+        var preamble = VariableBootstrapper.GenerateScriptPreamble(new Dictionary<string, string> { [property] = body });
+        (await RunBashAsync(preamble + $"/usr/bin/printenv {envName}\n", envName)).TrimEnd().ShouldBe(body);
+    }
+
+    [Theory]
+    [InlineData('x', 32768, true)]
+    [InlineData('x', 32769, false)]
+    [InlineData('é', 16384, true)]
+    [InlineData('é', 16385, false)]
+    public async Task ScriptPreamble_ExportsAliasesOnlyThrough32KiBOfUtf8(char character, int count, bool exported)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        const string envName = "Squid_Action_Script_ScriptBody";
+        var body = new string(character, count);
+        var preamble = VariableBootstrapper.GenerateScriptPreamble(new Dictionary<string, string>
+        {
+            ["Squid.Action.Script.ScriptBody"] = body
+        });
+
+        var check = exported
+            ? $"/usr/bin/printenv {envName}\n"
+            : $"! /usr/bin/printenv {envName}\nprintf '%s' \"${envName}\"\n";
+        (await RunBashAsync(preamble + check, envName)).TrimEnd('\n').ShouldBe(body);
+    }
+
+    [Theory]
+    [InlineData("Squid_Action_Script_ScriptBody", "Squid_Action_Script_ScriptBody", true)]
+    [InlineData("Squid-Action/Script.ScriptBody", "Squid_Action_Script_ScriptBody", false)]
+    [InlineData("squid-Action/Script.ScriptBody", "squid_Action_Script_ScriptBody", true)]
+    public async Task ScriptPreamble_PreservesOversizedCustomVariableWithAliasLikeName(string customName, string envName, bool customFirst)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var custom = new KeyValuePair<string, string>(customName, new string('u', 32769));
+        var alias = new KeyValuePair<string, string>("Squid.Action.Script.ScriptBody", new string('s', 140_000));
+        var preamble = VariableBootstrapper.GenerateScriptPreamble(customFirst ? [custom, alias] : [alias, custom]);
+
+        (await RunBashAsync(preamble + $"/usr/bin/printenv {envName}\n", envName)).TrimEnd('\n').ShouldBe(custom.Value);
+    }
+
+    [Theory]
+    [InlineData("Squid.Action.Script.ScriptBody", "Squid_Action_Script_ScriptBody")]
+    [InlineData("Octopus-Action/Script.ScriptBody", "Octopus_Action_Script_ScriptBody")]
+    public void GeneratePreamble_ExportsOversizedValuesWithoutAliasPolicy(string name, string envName)
+    {
+        var value = new string('x', 32769);
+        VariableBootstrapper.GeneratePreamble(new Dictionary<string, string> { [name] = value })
+            .ShouldContain($"export {envName}='{value}'");
+    }
+
+    private static async Task<string> RunBashAsync(string script, string inheritedName)
+    {
+        var start = new ProcessStartInfo("/bin/bash")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardOutputEncoding = Encoding.UTF8,
+            UseShellExecute = false
+        };
+        start.Environment[inheritedName] = "inherited";
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.StandardInput.WriteAsync(script);
+        process.StandardInput.Close();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        process.ExitCode.ShouldBe(0, await stderr);
+        (await stderr).ShouldBeEmpty();
+        return await output;
+    }
+
     [Fact]
     public void GeneratePreamble_ValidVariable_ExportsCorrectly()
     {

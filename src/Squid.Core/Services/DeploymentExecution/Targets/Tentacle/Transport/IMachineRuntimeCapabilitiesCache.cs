@@ -92,6 +92,10 @@ public sealed class MachineRuntimeCapabilities
     public bool SupportsScriptServiceV2 =>
         SupportedServices.Any(s => string.Equals(s, ScriptServiceCapabilities.V2, StringComparison.OrdinalIgnoreCase));
 
+    public bool RequiresScriptStopProof => SupportedServices.Any(s =>
+        string.Equals(s, ScriptServiceCapabilities.FencedStart, StringComparison.OrdinalIgnoreCase)
+        || s.StartsWith(ScriptServiceCapabilities.StopFenceEpochPrefix, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// explicit-claim OS predicates the upgrade-strategy
     /// resolvers + version registry use INSTEAD of inline string comparisons.

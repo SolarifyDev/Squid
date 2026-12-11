@@ -10,6 +10,7 @@ namespace Squid.Message.Commands.Deployments.Runbook;
 [ChangeRisk(ChangeRisk.Medium)]
 public class CopyRunbookCommand : ICommand, ISpaceScoped
 {
+    [ResourceScope(ResourceKind.Runbook)]
     public int SourceRunbookId { get; set; }
 
     [ResourceScope(ResourceKind.Project)]

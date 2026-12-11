@@ -9,7 +9,7 @@ namespace Squid.Message.Requests.Deployments.Runbook;
 [MessageSummary("Get a Runbook in a project.")]
 public class GetRunbookRequest : IRequest, ISpaceScoped
 {
-    [ResourceScopeExempt("The Runbook must belong to the scoped project and space; the handler verifies ownership.")]
+    [ResourceScope(ResourceKind.Runbook)]
     public int Id { get; set; }
 
     [ResourceScope(ResourceKind.Project)]

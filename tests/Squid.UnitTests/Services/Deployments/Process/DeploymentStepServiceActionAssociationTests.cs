@@ -157,12 +157,14 @@ public class DeploymentStepServiceActionAssociationTests
     public async Task InsertStep_WhenContextIsRejected_DoesNotMoveStepOrderOrInsertStep()
     {
         var (service, mocks, processContextGuard) = CreateServiceWithGuard();
+        var command = BuildCreateCommand();
+        command.ProjectId = 7;
         processContextGuard
-            .Setup(guard => guard.ResolveProjectDeploymentAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Setup(guard => guard.ResolveProjectDeploymentAsync(command.ProcessId, 7, null, null, CancellationToken.None))
             .ThrowsAsync(new ProcessContextMismatchException("Process context does not match."));
 
         await Should.ThrowAsync<ProcessContextMismatchException>(() =>
-            service.InsertDeploymentStepAsync(BuildCreateCommand(), 1, CancellationToken.None));
+            service.InsertDeploymentStepAsync(command, 1, CancellationToken.None));
 
         mocks.Step.Verify(p => p.OpenStepOrderGapAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         mocks.Step.Verify(p => p.AddDeploymentStepAsync(It.IsAny<DeploymentStep>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -173,9 +175,9 @@ public class DeploymentStepServiceActionAssociationTests
     {
         var (service, mocks, processContextGuard) = CreateServiceWithGuard();
         mocks.Step.Setup(p => p.GetDeploymentStepByIdAsync(1, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DeploymentStep { Id = 1, ProcessId = 1 });
+            .ReturnsAsync(new DeploymentStep { Id = 1, ProcessId = 2 });
         processContextGuard
-            .Setup(guard => guard.ResolveProjectDeploymentAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Setup(guard => guard.ResolveProjectDeploymentAsync(2, null, null, null, CancellationToken.None))
             .ThrowsAsync(new ProcessContextMismatchException("Process context does not match."));
 
         await Should.ThrowAsync<ProcessContextMismatchException>(() =>

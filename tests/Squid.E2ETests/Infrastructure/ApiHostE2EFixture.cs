@@ -87,7 +87,7 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
     private static bool IsControllerAction(Endpoint endpoint) => endpoint.Metadata.GetMetadata<ControllerActionDescriptor>() != null;
 
     private IHost BuildHost() =>
-        Program.CreateHostBuilder(Array.Empty<string>(), _configuration)
+        Squid.Api.Program.CreateHostBuilder(Array.Empty<string>(), _configuration)
             .UseContentRoot(_contentRoot)
             .UseEnvironment(EnvironmentName)
             .ConfigureAppConfiguration(ConfigureAppConfiguration)

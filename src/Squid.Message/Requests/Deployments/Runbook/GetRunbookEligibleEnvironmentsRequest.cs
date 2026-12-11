@@ -9,7 +9,7 @@ namespace Squid.Message.Requests.Deployments.Runbook;
 [MessageSummary("List the environments where a Runbook can run.")]
 public class GetRunbookEligibleEnvironmentsRequest : IRequest, ISpaceScoped
 {
-    [ResourceScopeExempt("The Runbook must belong to the scoped project and space; the handler verifies ownership.")]
+    [ResourceScope(ResourceKind.Runbook)]
     public int Id { get; set; }
 
     [ResourceScope(ResourceKind.Project)]

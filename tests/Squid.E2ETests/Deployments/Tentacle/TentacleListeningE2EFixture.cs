@@ -9,6 +9,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Settings.Halibut;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Helpers;
+using Squid.Message.Contracts.Tentacle;
 
 namespace Squid.E2ETests.Deployments.Tentacle;
 
@@ -28,6 +29,15 @@ public class TentacleListeningE2EFixture<TTestClass> : E2EFixtureBase<TTestClass
     public string EnvironmentName { get; private set; }
 
     private TentacleStub _stub;
+
+    protected virtual string StubReportedOs => null;
+
+    public TentacleStub StartListeningAgent(IScriptService service, Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null, string reportedOs = null)
+    {
+        var agent = TentacleStub.CreateListening(GetAvailablePort(), service: service, beforeStart: beforeStart, afterStart: afterStart, reportedOs: reportedOs);
+        agent.Trust(GetServerThumbprint());
+        return agent;
+    }
 
     protected override void RegisterOverrides(ContainerBuilder builder, IConfiguration configuration)
     {
@@ -76,7 +86,7 @@ public class TentacleListeningE2EFixture<TTestClass> : E2EFixtureBase<TTestClass
     {
         ListeningPort = GetAvailablePort();
 
-        _stub = TentacleStub.CreateListening(ListeningPort);
+        _stub = TentacleStub.CreateListening(ListeningPort, reportedOs: StubReportedOs);
         TentacleThumbprint = _stub.Thumbprint;
 
         // Listening Tentacle must trust the Server's cert (Server is the TLS client,

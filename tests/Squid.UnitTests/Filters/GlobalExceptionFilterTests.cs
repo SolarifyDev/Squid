@@ -159,13 +159,18 @@ public class GlobalExceptionFilterTests
     }
 
     [Fact]
-    public void OnException_WhenProcessContextDoesNotMatch_ReturnsBadRequestEnvelope()
+    public void OnException_WhenProcessContextDoesNotMatch_ReturnsBadRequestWithoutMissingPermission()
     {
         var exception = new ProcessContextMismatchException("Runbook and process do not match.");
 
         var context = Execute(exception);
 
-        AssertEnvelope(context, HttpStatusCode.BadRequest, exception.Message);
+        context.ExceptionHandled.ShouldBeTrue();
+        var response = context.Result.ShouldBeOfType<OkObjectResult>()
+            .Value.ShouldBeOfType<SquidResponse>();
+        response.Code.ShouldBe(HttpStatusCode.BadRequest);
+        response.Msg.ShouldStartWith(exception.Message);
+        response.MissingPermission.ShouldBeNull();
     }
 
     [Theory]

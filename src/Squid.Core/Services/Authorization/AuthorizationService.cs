@@ -25,6 +25,9 @@ public interface IAuthorizationService : IScopedDependency
     /// rest of the message reuses them.
     /// </summary>
     Task<IReadOnlyList<PermissionGrants>> AuthorizeAsync(MessageAuthorizationRequest request, CancellationToken ct = default);
+
+    /// <summary>Returns true when the caller holds the permission in any space or at system level.</summary>
+    Task<bool> HoldsPermissionAnywhereAsync(int userId, Permission permission, CancellationToken ct = default) => Task.FromResult(false);
 }
 
 public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider) : IAuthorizationService
@@ -75,6 +78,13 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
         EnsureCovered(grants, targets);
 
         return grants;
+    }
+
+    public async Task<bool> HoldsPermissionAnywhereAsync(int userId, Permission permission, CancellationToken ct = default)
+    {
+        var caller = await LoadCallerRolesAsync(userId, ct).ConfigureAwait(false);
+
+        return HasAdministerSystem(caller) || HoldsAnywhere(caller, permission);
     }
 
     private static void EnsureGranted(IReadOnlyList<PermissionGrants> grants)

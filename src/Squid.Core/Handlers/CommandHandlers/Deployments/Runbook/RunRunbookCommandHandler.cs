@@ -1,6 +1,7 @@
 using System.Net;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
 using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Message.Commands.Deployments.Runbook;
 
 namespace Squid.Core.Handlers.CommandHandlers.Deployments.Runbook;
@@ -27,6 +28,10 @@ public class RunRunbookCommandHandler(
             .RunAsync(context.Message, cancellationToken)
             .ConfigureAwait(false);
 
-        return new RunRunbookResponse { Code = HttpStatusCode.Accepted, Data = run };
+        var code = string.Equals(run.State, TaskState.Failed, StringComparison.OrdinalIgnoreCase)
+            ? HttpStatusCode.ServiceUnavailable
+            : HttpStatusCode.Accepted;
+
+        return new RunRunbookResponse { Code = code, Data = run };
     }
 }

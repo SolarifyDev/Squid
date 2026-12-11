@@ -169,6 +169,21 @@ public class HalibutDispatchBehaviourPinningTests
     }
 
     [Fact]
+    public async Task PodNotFoundFromAnOlderAgent_RetainsTheTicketForVerifiedStop()
+    {
+        _agent.CompletionExitCode = ScriptExitCodes.PodNotFound;
+        var request = DirectRequest();
+        request.RetainTicketOnTimeout = true;
+
+        var result = await Strategy().ExecuteScriptAsync(request, CancellationToken.None);
+
+        result.ExitCode.ShouldBe(ScriptExitCodes.PodNotFound);
+        result.RemoteStopConfirmed.ShouldBe(false);
+        var ticket = _agent.StartCommands.ShouldHaveSingleItem().ScriptTicket.TaskId;
+        (await _store.TryGetTicketAsync(ServerTaskId, new DispatchSlot(MachineId, StepId, ActionId))).ShouldBe(ticket);
+    }
+
+    [Fact]
     public async Task FreshDispatch_HandsObserverTheDispatchContext()
     {
         var observer = new Mock<IHalibutScriptObserver>();
@@ -416,6 +431,11 @@ public class HalibutDispatchBehaviourPinningTests
             return Task.CompletedTask;
         }
 
+        public Task ClearIfCurrentAsync(int serverTaskId, DispatchSlot slot, string ticket, CancellationToken ct = default)
+            => _tickets.TryGetValue(slot, out var current) && current == ticket
+                ? ClearAsync(serverTaskId, slot, ct)
+                : Task.CompletedTask;
+
         public Task<string> TryGetTicketAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default)
         {
             serverTaskId.ShouldBe(ServerTaskId);
@@ -441,6 +461,7 @@ public class HalibutDispatchBehaviourPinningTests
         public Exception ProbeFailure { get; set; }
         public Exception StatusFailure { get; set; }
         public Exception CancelFailure { get; set; }
+        public int CompletionExitCode { get; set; }
         public Action OnGetStatus { get; set; }
 
         public void Know(string ticket) => _known.Add(ticket);
@@ -487,7 +508,7 @@ public class HalibutDispatchBehaviourPinningTests
         {
             _events.Add($"Agent.Complete:{command.Ticket.TaskId}:{command.LastLogSequence}");
 
-            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0));
+            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, CompletionExitCode, new List<ProcessOutput>(), 0));
         }
     }
 }

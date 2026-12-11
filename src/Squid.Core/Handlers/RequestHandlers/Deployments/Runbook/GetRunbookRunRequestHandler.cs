@@ -1,13 +1,26 @@
 using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Requests.Deployments.Runbook;
+using Squid.Message.Response;
 
 namespace Squid.Core.Handlers.RequestHandlers.Deployments.Runbook;
 
 public class GetRunbookRunsRequestHandler(IRunbookService runbooks)
     : IRequestHandler<GetRunbookRunsRequest, GetRunbookRunsResponse>
 {
-    public async Task<GetRunbookRunsResponse> Handle(IReceiveContext<GetRunbookRunsRequest> context, CancellationToken cancellationToken) =>
-        new() { Data = await runbooks.GetRunsAsync(context.Message, cancellationToken).ConfigureAwait(false) };
+    public async Task<GetRunbookRunsResponse> Handle(IReceiveContext<GetRunbookRunsRequest> context, CancellationToken cancellationToken)
+    {
+        var runs = await runbooks.GetRunsAsync(context.Message, cancellationToken).ConfigureAwait(false);
+
+        return new GetRunbookRunsResponse
+        {
+            Data = new PagedResult<RunbookRunStatusDto>
+            {
+                Items = runs.Runs,
+                TotalCount = runs.Count
+            }
+        };
+    }
 }
 
 public class GetRunbookRunRequestHandler(IRunbookRunReadService runs)

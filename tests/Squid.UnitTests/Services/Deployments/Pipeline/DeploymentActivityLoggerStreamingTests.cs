@@ -30,6 +30,8 @@ public class DeploymentActivityLoggerStreamingTests
         writer.Setup(w => w.AddLogsAsync(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<ServerTaskLogWriteEntry>>(), It.IsAny<CancellationToken>()))
             .Callback<int, IReadOnlyCollection<ServerTaskLogWriteEntry>, CancellationToken>((_, entries, _) => captured.AddRange(entries))
             .Returns(Task.CompletedTask);
+        writer.Setup(w => w.GetLastLogSequenceAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0);
         writer.Setup(w => w.AddActivityNodeAsync(It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string>(), It.IsAny<DeploymentActivityLogNodeType>(), It.IsAny<DeploymentActivityLogNodeStatus>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActivityLog { Id = 1 });
         writer.Setup(w => w.AddLogAsync(It.IsAny<int>(), It.IsAny<long>(), It.IsAny<ServerTaskLogCategory>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<long?>(), It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>()))
@@ -112,5 +114,6 @@ public class DeploymentActivityLoggerStreamingTests
         }), CancellationToken.None);
 
         captured.Select(e => e.MessageText).ShouldBe(new[] { "a", "b" });
+        captured.Select(e => e.SequenceNumber).ShouldBe(new long[] { 1, 2 });
     }
 }

@@ -5,17 +5,17 @@ namespace Squid.Core.Services.DeploymentExecution.Handlers;
 
 public static class ProcessSnapshotStepConverter
 {
-    public static List<DeploymentStepDto> Convert(DeploymentProcessSnapshotDto processSnapshot)
-    {
-        var steps = new List<DeploymentStepDto>();
+    public static List<DeploymentStepDto> Convert(DeploymentProcessSnapshotDto processSnapshot) =>
+        processSnapshot.Data.StepSnapshots.OrderBy(step => step.StepOrder)
+            .Select(step => ConvertStep(processSnapshot.Id, step, step.StepOrder, step.ActionSnapshots)).ToList();
 
-        foreach (var stepSnap in processSnapshot.Data.StepSnapshots.OrderBy(p => p.StepOrder))
-        {
-            var step = new DeploymentStepDto
+    internal static DeploymentStepDto ConvertStep(int snapshotId, DeploymentStepSnapshotDataDto stepSnap, int stepOrder,
+        IEnumerable<DeploymentActionSnapshotDataDto> actions) =>
+            new()
             {
                 Id = stepSnap.Id,
-                ProcessId = processSnapshot.Id,
-                StepOrder = stepSnap.StepOrder,
+                ProcessId = snapshotId,
+                StepOrder = stepOrder,
                 Name = stepSnap.Name,
                 StepType = stepSnap.StepType,
                 Condition = stepSnap.Condition,
@@ -31,7 +31,7 @@ public static class ProcessSnapshotStepConverter
                         PropertyName = kvp.Key,
                         PropertyValue = kvp.Value
                     }).ToList(),
-                Actions = stepSnap.ActionSnapshots.Select(
+                Actions = actions.Select(
                     action => new DeploymentActionDto
                     {
                         Id = action.Id,
@@ -53,13 +53,8 @@ public static class ProcessSnapshotStepConverter
                             }).ToList(),
                         Environments = action.Environments ?? new List<int>(),
                         ExcludedEnvironments = action.ExcludedEnvironments ?? new List<int>(),
-                        Channels = action.Channels ?? new List<int>()
+                        Channels = action.Channels ?? new List<int>(),
+                        MachineRoles = action.MachineRoles ?? new List<string>()
                     }).ToList()
             };
-
-            steps.Add(step);
-        }
-
-        return steps;
-    }
 }

@@ -1,76 +1,80 @@
+using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Message.Constants;
+using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Snapshots;
 
 namespace Squid.Core.Services.Deployments.Runbooks;
 
 internal static class RunbookPublicationValidator
 {
-    private const string ExecutionLocation = "Squid.Action.Script.ExecutionLocation";
-    private static readonly HashSet<string> SupportedStepProperties = new(StringComparer.OrdinalIgnoreCase)
-    {
-        SpecialVariables.Step.TargetRoles, "TargetRoles", SpecialVariables.Step.RunOnServer
-    };
+    private const string ExecutionLocationProperty = "Squid.Action.Script.ExecutionLocation";
 
-    private static readonly HashSet<string> SupportedActionProperties = new(StringComparer.OrdinalIgnoreCase)
+    public static void EnsureSupported(
+        DeploymentProcessSnapshotDataDto draft,
+        IActionHandlerRegistry actionHandlerRegistry = null)
     {
-        SpecialVariables.Action.ScriptBody, SpecialVariables.Action.ScriptSyntax, SpecialVariables.Action.ScriptSource, ExecutionLocation
-    };
+        if (draft?.StepSnapshots == null)
+            throw Invalid("Runbook process snapshot is missing.");
 
-    public static void EnsureSupported(DeploymentProcessSnapshotDataDto draft)
-    {
         var steps = draft.StepSnapshots.Where(s => !s.IsDisabled).ToList();
         if (steps.Count == 0 || steps.All(s => s.ActionSnapshots.All(a => a.IsDisabled)))
-            throw Invalid("Add at least one enabled inline Bash script.");
+            throw Invalid("Add at least one enabled step with an enabled action before publishing.");
 
         foreach (var step in steps)
         {
-            if (!IsDefaultOr(step.StepType, "Action", SpecialVariables.StepTypes.RunScript)
-                || !IsDefaultOr(step.Condition, "Success")
-                || !IsDefaultOr(step.StartTrigger, SpecialVariables.StartTriggers.StartAfterPrevious)
-                || !IsDefaultOr(step.PackageRequirement, SpecialVariables.PackageRequirements.LetSquidDecide)
-                || !step.IsRequired
-                || !IsDefaultOr(step.Properties.GetValueOrDefault(SpecialVariables.Step.RunOnServer), "false"))
-            {
-                throw Invalid($"Step '{step.Name}' must be a required, sequential script on a deployment target, with no package dependency.");
-            }
-
-            ValidateProperties(step.Properties, SupportedStepProperties, step.Name);
-
             foreach (var action in step.ActionSnapshots.Where(a => !a.IsDisabled))
             {
-                if (!string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
-                    || !IsDefaultOr(action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptSource), "Inline")
-                    || !string.Equals(action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptSyntax),
-                        SpecialVariables.ScriptSyntax.Bash, StringComparison.OrdinalIgnoreCase)
-                    || string.IsNullOrWhiteSpace(action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptBody)))
+                if (string.IsNullOrWhiteSpace(action.ActionType))
+                    throw Invalid($"Action '{action.Name}' must specify an action type.");
+
+                if (actionHandlerRegistry != null && actionHandlerRegistry.Resolve(ToActionDto(step.Id, action)) == null)
+                    throw Invalid($"Action '{action.Name}' uses unsupported action type '{action.ActionType}'.");
+
+                if (action.Channels is { Count: > 0 } || action.CanBeUsedForProjectVersioning)
+                    throw Invalid($"Action '{action.Name}' uses release-only settings that do not apply to Runbooks.");
+
+                var executionLocation = action.Properties.GetValueOrDefault(ExecutionLocationProperty);
+                if (string.Equals(executionLocation, "WorkerPool", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(executionLocation, "WorkerPoolForRoles", StringComparison.OrdinalIgnoreCase))
                 {
-                    throw Invalid($"Action '{action.Name}' must have a non-empty inline Bash script.");
+                    throw Invalid($"Action '{action.Name}' uses unsupported execution location '{executionLocation}'.");
                 }
 
-                if (!IsDefaultOr(action.Properties.GetValueOrDefault(ExecutionLocation), "DeploymentTarget")
-                    || action.WorkerPoolId.HasValue || action.Channels.Count != 0
-                    || !action.IsRequired || action.CanBeUsedForProjectVersioning)
+                if (string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase))
                 {
-                    throw Invalid($"Action '{action.Name}' uses unsupported deployment settings.");
-                }
+                    var scriptSource = action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptSource);
+                    if (string.Equals(scriptSource, "GitRepository", StringComparison.OrdinalIgnoreCase))
+                        throw Invalid($"Action '{action.Name}' uses unsupported script source '{scriptSource}'.");
 
-                ValidateProperties(action.Properties, SupportedActionProperties, action.Name);
+                    if ((string.IsNullOrEmpty(scriptSource) || string.Equals(scriptSource, "Inline", StringComparison.OrdinalIgnoreCase))
+                        && string.IsNullOrWhiteSpace(action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptBody)))
+                    {
+                        throw Invalid($"Action '{action.Name}' must have a non-empty inline script body.");
+                    }
+                }
             }
         }
     }
 
-    private static void ValidateProperties(Dictionary<string, string> properties, HashSet<string> supported, string name)
+    internal static DeploymentActionDto ToActionDto(int stepId, DeploymentActionSnapshotDataDto action) => new()
     {
-        if (properties.Keys.Any(key => !supported.Contains(key)))
-            throw Invalid($"'{name}' uses properties outside the supported inline Bash configuration.");
-
-        if (properties.Values.Any(value => value?.Contains("#{", StringComparison.Ordinal) == true))
-            throw Invalid($"'{name}' uses Squid variable expressions, which are not supported in published Runbooks yet.");
-    }
-
-    private static bool IsDefaultOr(string value, params string[] allowed) =>
-        string.IsNullOrEmpty(value) || allowed.Contains(value, StringComparer.OrdinalIgnoreCase);
+        Id = action.Id,
+        StepId = stepId,
+        ActionOrder = action.ActionOrder,
+        Name = action.Name,
+        ActionType = action.ActionType,
+        WorkerPoolId = action.WorkerPoolId,
+        IsDisabled = action.IsDisabled,
+        IsRequired = action.IsRequired,
+        CanBeUsedForProjectVersioning = action.CanBeUsedForProjectVersioning,
+        Properties = action.Properties?.Select(kvp => new DeploymentActionPropertyDto
+        {
+            ActionId = action.Id,
+            PropertyName = kvp.Key,
+            PropertyValue = kvp.Value
+        }).ToList() ?? []
+    };
 
     private static RunbookValidationException Invalid(string message) =>
         new("runbook.unsupported_draft", "ProcessId", message);

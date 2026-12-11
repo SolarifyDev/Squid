@@ -71,6 +71,8 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
 
         AllowEmptyBody(copy);
 
+        BindRouteParametersFromPath(controller, copy);
+
         EnsureRouteParametersBind(controller, copy);
 
         return copy;
@@ -149,6 +151,26 @@ public sealed class CanonicalRouteConvention : IApplicationModelConvention
     private static void AllowEmptyBody(ActionModel action)
     {
         foreach (var parameter in action.Parameters.Where(p => p.BindingInfo?.BindingSource == BindingSource.Body)) parameter.BindingInfo.EmptyBodyBehavior = EmptyBodyBehavior.Allow;
+    }
+
+    // [ApiController] infers BindingSource.Query for primitive parameters before this convention adds canonical route templates.
+    // Re-bind action parameters whose name matches a canonical route parameter to Path so canonical-only actions bind from the route.
+    private static void BindRouteParametersFromPath(ControllerModel controller, ActionModel action)
+    {
+        var routeNames = action.Selectors
+            .SelectMany(s => RoutePatternFactory.Parse(FullTemplate(controller, s)).Parameters)
+            .Select(p => p.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var parameter in action.Parameters)
+        {
+            if (!routeNames.Contains(parameter.ParameterName)) continue;
+            if (RouteValueBinder.IsMessage(parameter.ParameterType)) continue;
+            if (parameter.BindingInfo?.BindingSource == BindingSource.Body) continue;
+
+            parameter.BindingInfo ??= new BindingInfo();
+            parameter.BindingInfo.BindingSource = BindingSource.Path;
+        }
     }
 
     private static void EnsureRouteParametersBind(ControllerModel controller, ActionModel action)

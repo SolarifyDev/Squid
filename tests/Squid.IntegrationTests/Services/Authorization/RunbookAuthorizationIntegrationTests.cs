@@ -25,7 +25,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// persisted-context authorization, and audit; chapter 5 owns API routing.
 /// </summary>
 [Collection("RunbookAuthorization")]
-public class RunbookAuthorizationIntegrationTests : TestBase
+public class RunbookAuthorizationIntegrationTests : IntegrationTestBase<RunbookAuthorizationIntegrationTests>
 {
     private const int ViewerUserId = 4101;
     private const int EditorUserId = 4102;
@@ -183,6 +183,19 @@ public class RunbookAuthorizationIntegrationTests : TestBase
                         }));
 
                 denied.Message.ShouldContain(nameof(Permission.RunbookView));
+
+                // Forging ProjectId to the caller's own project must still be denied because
+                // ResourceKind.Runbook resolves the persisted Runbook ownership.
+                var forgedDenied = await Should.ThrowAsync<InvalidOperationException>(() =>
+                    mediator.RequestAsync<GetRunbookRequest, GetRunbookResponse>(
+                        new GetRunbookRequest
+                        {
+                            Id = fixture.Runbook.Id,
+                            ProjectId = fixture.OtherProject.Id,
+                            SpaceId = fixture.Project.SpaceId
+                        }));
+
+                forgedDenied.Message.ShouldContain(nameof(Permission.RunbookView));
             },
             CurrentUser(ScopedViewerUserId));
     }

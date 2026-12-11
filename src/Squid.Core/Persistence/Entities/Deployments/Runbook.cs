@@ -1,3 +1,5 @@
+using Squid.Message.Models.Deployments.Runbook;
+
 namespace Squid.Core.Persistence.Entities.Deployments;
 
 public class Runbook : IEntity<int>, IAuditable
@@ -21,6 +23,8 @@ public class Runbook : IEntity<int>, IAuditable
     public int? PublishedSnapshotId { get; set; }
 
     public int[] AllowedEnvironmentIds { get; set; } = [];
+
+    public RunbookRunRetentionPolicy RunRetentionPolicy { get; set; }
 
     public bool AllowsEnvironment(int environmentId) =>
         AllowedEnvironmentIds.Length == 0 || AllowedEnvironmentIds.Contains(environmentId);
