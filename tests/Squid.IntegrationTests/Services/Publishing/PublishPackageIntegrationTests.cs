@@ -545,11 +545,11 @@ public partial class PublishPackageIntegrationTests : IntegrationTestBase<Publis
         (await InputVariablesAsync(first.ProjectId)).Select(v => v.Value).OrderBy(v => v).ShouldBe(["8080", "8081"]);
     }
 
-    private async Task AddHandStepAsync(int spaceId, int processId, string name, int? atOrder = null)
+    private async Task AddHandStepAsync(int processId, string name, int? atOrder = null)
     {
         var script = new CreateOrUpdateDeploymentActionModel { Name = name, ActionType = "Squid.Script", IsRequired = true, Properties = [new ActionPropertyModel { PropertyName = "Squid.Action.Script.ScriptBody", PropertyValue = "echo hand" }] };
         var step = new CreateOrUpdateDeploymentStepModel { Name = name, StepType = "Action", Condition = "Success", StartTrigger = "StartAfterPrevious", PackageRequirement = "LetSquidDecide", IsRequired = true, Properties = [new StepPropertyModel { PropertyName = "Squid.Action.TargetRoles", PropertyValue = Role }], Actions = [script] };
-        var command = new CreateDeploymentStepCommand { SpaceId = spaceId, ProcessId = processId, Step = step };
+        var command = new CreateDeploymentStepCommand { SpaceId = 0, ProcessId = processId, Step = step };
 
         if (atOrder is { } order)
             await Run<IDeploymentStepService, Squid.Message.Events.Deployments.Step.DeploymentStepCreatedEvent>(s => s.InsertDeploymentStepAsync(command, order, CancellationToken.None));
@@ -580,8 +580,8 @@ public partial class PublishPackageIntegrationTests : IntegrationTestBase<Publis
         var first = await PublishAsync(space, "1.0.0");
         var processId = (await ProjectAsync(first.ProjectId)).DeploymentProcessId;
 
-        await AddHandStepAsync(space.SpaceId, processId, "Notify");
-        await AddHandStepAsync(space.SpaceId, processId, "Pre-check", atOrder: 0);
+        await AddHandStepAsync(processId, "Notify");
+        await AddHandStepAsync(processId, "Pre-check", atOrder: 0);
 
         (await StepNamesAsync(first.ProjectId)).ShouldBe(["Pre-check", "Deploy package", "Serve site", "Notify"]);
 

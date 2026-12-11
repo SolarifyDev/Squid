@@ -13,8 +13,6 @@ namespace Squid.Core.Services.DeploymentExecution.Runbooks;
 
 internal static class RunbookTargetEligibility
 {
-    private const string ExecutionLocationProperty = "Squid.Action.Script.ExecutionLocation";
-
     public static IEnumerable<(DeploymentStepSnapshotDataDto Step, DeploymentActionSnapshotDataDto Action)> GetEnabledActions(
         DeploymentProcessSnapshotDataDto process) => process.StepSnapshots
         .Where(step => !step.IsDisabled)
@@ -38,7 +36,7 @@ internal static class RunbookTargetEligibility
         if (string.Equals(step.Properties.GetValueOrDefault(SpecialVariables.Step.RunOnServer), "true", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        if (string.Equals(action.Properties.GetValueOrDefault(ExecutionLocationProperty), "Server", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptExecutionLocation), "Server", StringComparison.OrdinalIgnoreCase))
             return true;
 
         if (actionHandlerRegistry != null)
