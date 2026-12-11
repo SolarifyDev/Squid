@@ -11,13 +11,14 @@ using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Runtime;
+using Squid.IntegrationTests.Base;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Constants;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.IntegrationTests.Services.ProjectTriggers.Runtime;
 
-public class GitRepositoryTriggerIntegrationTests() : TestBase("git-trigger-runtime", "squid_test_git_trigger_runtime")
+public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRepositoryTriggerIntegrationTests>("git-trigger-runtime", "squid_test_git_trigger_runtime")
 {
     private const int Owner = 71;
     private const string Url = "https://example.invalid/team/web.git";

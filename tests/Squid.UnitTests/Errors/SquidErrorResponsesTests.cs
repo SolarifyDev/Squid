@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.Routing;
 using Squid.Api.Errors;
 using Squid.Api.Filters;
 using Squid.Core.Middlewares.DryRun;
-using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
@@ -52,7 +51,6 @@ public class SquidErrorResponsesTests
         { typeof(ValidationException), HttpStatusCode.BadRequest },
         { typeof(UnauthorizedAccessException), HttpStatusCode.Unauthorized },
         { typeof(PermissionDeniedException), HttpStatusCode.Forbidden },
-        { typeof(CrossSpaceAccessDeniedException), HttpStatusCode.Forbidden },
         { typeof(ResourceNotFoundException), HttpStatusCode.NotFound },
         { typeof(RoleAssignmentInAnotherSpaceException), HttpStatusCode.BadRequest },
         { typeof(SystemRoleAssignmentToSpaceTeamException), HttpStatusCode.BadRequest },
