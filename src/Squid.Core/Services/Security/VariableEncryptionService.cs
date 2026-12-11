@@ -146,10 +146,8 @@ public class VariableEncryptionService : IVariableEncryptionService
     ///         <description>All modes return decoded bytes silently.</description></item>
     /// </list>
     /// </summary>
-    internal static byte[] ValidateMasterKey(string? rawBase64, EnforcementMode mode)
+    internal static byte[] ValidateMasterKey(string? rawBase64, EnforcementMode mode, string settingPath = "Security:VariableEncryption:MasterKey")
     {
-        const string settingPath = "Security:VariableEncryption:MasterKey";
-
         if (string.IsNullOrWhiteSpace(rawBase64))
             return EnforceEmpty(mode, settingPath);
 

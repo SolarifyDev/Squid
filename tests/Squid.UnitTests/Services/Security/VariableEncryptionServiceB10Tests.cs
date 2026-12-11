@@ -410,6 +410,21 @@ public sealed class VariableEncryptionServiceB10Tests
     }
 
     [Fact]
+    public void KeyRingActiveKeyValidationError_NamesResolvedKeysConfigPath()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Security:VariableEncryption:Keys:3"] = Convert.ToBase64String(new byte[] { 1, 2, 3, 4 }),
+                ["Security:VariableEncryption:ActiveKeyId"] = "3"
+            })
+            .Build();
+
+        var ex = Should.Throw<InvalidOperationException>(() => new VariableEncryptionService(new SecuritySetting(config)));
+        ex.Message.ShouldContain("Security:VariableEncryption:Keys:3");
+    }
+
+    [Fact]
     public void CustomMasterKeyProviderSeam_IsUsedForEncryptAndDecrypt()
     {
         var provider = new Mock<IMasterKeyProvider>();

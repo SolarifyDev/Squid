@@ -12,6 +12,7 @@ using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Setup.Secrets;
+using Squid.Message.Enums;
 
 namespace Squid.Core.Services.Security.Rewrap;
 
@@ -25,8 +26,8 @@ internal sealed class RewrapColumnRow
 /// <summary>
 /// Shared compare-and-set rewrap helper for protector-backed entity columns (accounts, certificates, feeds, package stores).
 /// Projects only <c>(Id, Value)</c> with SQL prefix exclusion and keyset paging (so large tables and blobs are never loaded
-/// all at once), isolates unreadable rows so one corrupt row never starves subsequent rows, and writes via compare-and-set
-/// so concurrent user edits are never overwritten.
+/// all at once), caps and throttles both successes and unreadable rows, and writes via compare-and-set so concurrent user
+/// edits are never overwritten.
 /// </summary>
 internal static class ProtectorColumnRewrapHelper
 {
@@ -49,9 +50,9 @@ internal static class ProtectorColumnRewrapHelper
         var lastId = int.MinValue;
         var rewrapped = 0;
         var failed = 0;
-        var succeeded = 0;
+        var attempted = 0;
 
-        while (succeeded < maxBatches)
+        while (attempted < maxBatches)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -70,12 +71,13 @@ internal static class ProtectorColumnRewrapHelper
                 cancellationToken.ThrowIfCancellationRequested();
                 lastId = row.Id;
 
-                if (succeeded >= maxBatches)
+                if (attempted >= maxBatches)
                     break;
 
                 if (string.IsNullOrEmpty(row.Value) || encryptionService.IsCurrentFormatAndKey(row.Value))
                     continue;
 
+                var didWork = false;
                 try
                 {
                     var plain = encryptionService.Decrypt(row.Value, context);
@@ -84,10 +86,8 @@ internal static class ProtectorColumnRewrapHelper
                     if (!string.Equals(row.Value, nextValue, StringComparison.Ordinal))
                     {
                         rewrapped += await compareAndSetAsync(row.Id, row.Value, nextValue, cancellationToken).ConfigureAwait(false);
-                        succeeded++;
-
-                        if (batchDelay > TimeSpan.Zero && succeeded < maxBatches)
-                            await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
+                        attempted++;
+                        didWork = true;
                     }
                 }
                 catch (OperationCanceledException)
@@ -97,8 +97,13 @@ internal static class ProtectorColumnRewrapHelper
                 catch (Exception ex)
                 {
                     failed++;
+                    attempted++;
+                    didWork = true;
                     Log.Warning(ex, "At-rest rewrap skipped unreadable row in {TargetName} (Id={EntityId})", targetName, row.Id);
                 }
+
+                if (didWork && batchDelay > TimeSpan.Zero && attempted < maxBatches)
+                    await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
             }
 
             if (page.Count < pageSize)
@@ -255,19 +260,28 @@ public sealed class DeploymentActionPropertyAtRestRewrapTarget(
 
         var staleQuery = BuildStaleQuery();
         var pageSize = Math.Max(1, maxBatches);
-        var skip = 0;
+        int? lastActionId = null;
+        string lastPropertyName = null;
         var rewrapped = 0;
         var failed = 0;
-        var succeeded = 0;
+        var attempted = 0;
 
-        while (succeeded < maxBatches)
+        while (attempted < maxBatches)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var page = await staleQuery
+            var pageQuery = staleQuery;
+            if (lastActionId.HasValue)
+            {
+                var cursorActionId = lastActionId.Value;
+                var cursorPropertyName = lastPropertyName;
+                pageQuery = pageQuery.Where(p => p.ActionId > cursorActionId
+                    || (p.ActionId == cursorActionId && string.Compare(p.PropertyName, cursorPropertyName) > 0));
+            }
+
+            var page = await pageQuery
                 .OrderBy(p => p.ActionId)
                 .ThenBy(p => p.PropertyName)
-                .Skip(skip)
                 .Take(pageSize)
                 .Select(p => new { p.ActionId, p.PropertyName, p.PropertyValue })
                 .ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -275,22 +289,21 @@ public sealed class DeploymentActionPropertyAtRestRewrapTarget(
             if (page.Count == 0)
                 break;
 
-            var unadvancedOnPage = 0;
             foreach (var row in page)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                lastActionId = row.ActionId;
+                lastPropertyName = row.PropertyName;
 
-                if (succeeded >= maxBatches)
+                if (attempted >= maxBatches)
                     break;
 
                 if (!SecretActionProperties.IsSecret(row.PropertyName)
                     || !SecretActionProperties.LooksEncrypted(row.PropertyValue)
                     || encryptionService.IsCurrentFormatAndKey(row.PropertyValue))
-                {
-                    unadvancedOnPage++;
                     continue;
-                }
 
+                var didWork = false;
                 try
                 {
                     var plain = encryptionService.Decrypt(row.PropertyValue, SecretActionProperties.Context);
@@ -298,22 +311,12 @@ public sealed class DeploymentActionPropertyAtRestRewrapTarget(
 
                     if (!string.Equals(row.PropertyValue, nextValue, StringComparison.Ordinal))
                     {
-                        var updated = await repository.ExecuteUpdateAsync<DeploymentActionProperty>(
+                        rewrapped += await repository.ExecuteUpdateAsync<DeploymentActionProperty>(
                             p => p.ActionId == row.ActionId && p.PropertyName == row.PropertyName && p.PropertyValue == row.PropertyValue,
                             s => s.SetProperty(p => p.PropertyValue, nextValue),
                             cancellationToken).ConfigureAwait(false);
-                        rewrapped += updated;
-                        succeeded++;
-
-                        if (updated == 0)
-                            unadvancedOnPage++;
-
-                        if (batchDelay > TimeSpan.Zero && succeeded < maxBatches)
-                            await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        unadvancedOnPage++;
+                        attempted++;
+                        didWork = true;
                     }
                 }
                 catch (OperationCanceledException)
@@ -323,18 +326,19 @@ public sealed class DeploymentActionPropertyAtRestRewrapTarget(
                 catch (Exception ex)
                 {
                     failed++;
-                    unadvancedOnPage++;
+                    attempted++;
+                    didWork = true;
                     Log.Warning(ex,
                         "At-rest rewrap skipped unreadable action property (ActionId={ActionId}, PropertyName={PropertyName})",
                         row.ActionId, row.PropertyName);
                 }
+
+                if (didWork && batchDelay > TimeSpan.Zero && attempted < maxBatches)
+                    await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
             }
 
             if (page.Count < pageSize)
                 break;
-
-            // Rows updated to the current format drop out of staleQuery; only advance skip past rows that remained in staleQuery.
-            skip += unadvancedOnPage;
         }
 
         var remaining = await staleQuery.CountAsync(cancellationToken).ConfigureAwait(false);
@@ -365,49 +369,63 @@ public sealed class MachineEndpointAtRestRewrapTarget(
     IRepository repository,
     IVariableEncryptionService encryptionService) : IAtRestRewrapTarget
 {
+    /// <summary>
+    /// Communication styles whose endpoint DTO defines at least one <c>[SecretField]</c> property, discovered
+    /// dynamically from <see cref="MachineChanges.EndpointType"/> and <see cref="EndpointSecretFields.HasSecretField"/>.
+    /// Pushed into PostgreSQL via <see cref="PostgresFunctions.JsonValue"/> so non-secret targets (Tentacle, K8sAgent)
+    /// are never hydrated or parsed on every recurring tick.
+    /// </summary>
+    internal static readonly string[] SecretCommunicationStyles = DiscoverSecretCommunicationStyles();
+
     public string Name => "machine.endpoint";
 
     public async Task<AtRestRewrapTargetResult> RewrapAsync(int maxBatches, TimeSpan batchDelay, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        if (SecretCommunicationStyles.Length == 0)
+            return new AtRestRewrapTargetResult(Name, RewrappedCount: 0, RemainingCount: 0, FailedCount: 0);
+
+        var secretEndpoints = BuildSecretEndpointsQuery();
         var pageSize = Math.Max(1, maxBatches);
         var lastId = int.MinValue;
         var rewrapped = 0;
         var failed = 0;
-        var remaining = 0;
-        var succeeded = 0;
+        var attempted = 0;
+        var reachedEnd = false;
 
-        while (true)
+        while (attempted < maxBatches)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var cursor = lastId;
-            var page = await repository.QueryNoTracking<Machine>(m => m.Id > cursor && m.Endpoint != null)
+            var page = await secretEndpoints
+                .Where(m => m.Id > cursor)
                 .OrderBy(m => m.Id)
                 .Take(pageSize)
                 .Select(m => new RewrapColumnRow { Id = m.Id, Value = m.Endpoint })
                 .ToListAsync(cancellationToken).ConfigureAwait(false);
 
             if (page.Count == 0)
+            {
+                reachedEnd = true;
                 break;
+            }
 
             foreach (var row in page)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+
+                if (attempted >= maxBatches)
+                    break;
+
                 lastId = row.Id;
 
                 var endpointType = MachineChanges.EndpointType(CommunicationStyleParser.Parse(row.Value));
                 if (endpointType == null)
                     continue;
 
-                if (succeeded >= maxBatches)
-                {
-                    if (EndpointSecretFields.HasNonCurrentSecret(row.Value, endpointType, encryptionService))
-                        remaining++;
-                    continue;
-                }
-
+                var didWork = false;
                 try
                 {
                     if (!EndpointSecretFields.TryRewrap(row.Value, endpointType, encryptionService, out var updatedJson))
@@ -417,10 +435,8 @@ public sealed class MachineEndpointAtRestRewrapTarget(
                         m => m.Id == row.Id && m.Endpoint == row.Value,
                         s => s.SetProperty(m => m.Endpoint, updatedJson),
                         cancellationToken).ConfigureAwait(false);
-                    succeeded++;
-
-                    if (batchDelay > TimeSpan.Zero && succeeded < maxBatches)
-                        await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
+                    attempted++;
+                    didWork = true;
                 }
                 catch (OperationCanceledException)
                 {
@@ -429,17 +445,48 @@ public sealed class MachineEndpointAtRestRewrapTarget(
                 catch (Exception ex)
                 {
                     failed++;
-                    remaining++;
+                    attempted++;
+                    didWork = true;
                     Log.Warning(ex, "At-rest rewrap skipped unreadable machine endpoint (MachineId={MachineId})", row.Id);
                 }
+
+                if (didWork && batchDelay > TimeSpan.Zero && attempted < maxBatches)
+                    await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
             }
 
             if (page.Count < pageSize)
+            {
+                reachedEnd = true;
                 break;
+            }
+        }
+
+        // Stop scanning once maxBatches is hit instead of parsing every remaining machine row; when we stopped early,
+        // report an upper bound via a single SQL count over remaining secret-bearing machine rows past lastId.
+        var remaining = failed;
+        if (!reachedEnd)
+        {
+            var remainingCursor = lastId;
+            remaining += await secretEndpoints.CountAsync(m => m.Id > remainingCursor, cancellationToken).ConfigureAwait(false);
         }
 
         return new AtRestRewrapTargetResult(Name, rewrapped, remaining, failed);
     }
+
+    private IQueryable<Machine> BuildSecretEndpointsQuery()
+    {
+        var styles = SecretCommunicationStyles;
+        return repository.QueryNoTracking<Machine>(m => m.Endpoint != null
+            && (styles.Contains(PostgresFunctions.JsonValue(m.Endpoint, "CommunicationStyle"))
+                || styles.Contains(PostgresFunctions.JsonValue(m.Endpoint, "communicationStyle"))));
+    }
+
+    private static string[] DiscoverSecretCommunicationStyles() =>
+        Enum.GetValues<CommunicationStyle>()
+            .Where(style => EndpointSecretFields.HasSecretField(MachineChanges.EndpointType(style)))
+            .Select(style => style.ToString())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 }
 
 public sealed class ServerSecretAtRestRewrapTarget(
@@ -481,13 +528,14 @@ public sealed class ServerSecretAtRestRewrapTarget(
 
         var rewrapped = 0;
         var failed = 0;
-        var succeeded = 0;
+        var attempted = 0;
 
-        for (var i = 0; i < rows.Count && succeeded < maxBatches; i++)
+        for (var i = 0; i < rows.Count && attempted < maxBatches; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var (secretName, oldValue) = rows[i];
+            var didWork = false;
             try
             {
                 var plain = encryptionService.Decrypt(oldValue, ServerSecretStore.Context);
@@ -501,10 +549,8 @@ public sealed class ServerSecretAtRestRewrapTarget(
                     swapCmd.Parameters.AddWithValue(oldValue);
 
                     rewrapped += await swapCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                    succeeded++;
-
-                    if (batchDelay > TimeSpan.Zero && succeeded < maxBatches && i + 1 < rows.Count)
-                        await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
+                    attempted++;
+                    didWork = true;
                 }
             }
             catch (OperationCanceledException)
@@ -514,11 +560,16 @@ public sealed class ServerSecretAtRestRewrapTarget(
             catch (Exception ex)
             {
                 failed++;
+                attempted++;
+                didWork = true;
                 Log.Warning(ex, "At-rest rewrap skipped unreadable server_secret row (SecretName={SecretName})", secretName);
             }
+
+            if (didWork && batchDelay > TimeSpan.Zero && attempted < maxBatches && i + 1 < rows.Count)
+                await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
         }
 
-        var remaining = Math.Max(0, rows.Count - succeeded);
+        var remaining = Math.Max(0, rows.Count - (attempted - failed));
         return new AtRestRewrapTargetResult(Name, rewrapped, remaining, failed);
     }
 }

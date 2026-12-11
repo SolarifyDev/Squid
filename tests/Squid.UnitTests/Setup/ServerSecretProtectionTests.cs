@@ -69,6 +69,41 @@ public sealed class ServerSecretProtectionTests
         keyRingProtector.Unprotect(sealedUnderKey1, ServerSecretStore.Context).ShouldBe("new-jwt-key");
     }
 
+    [Theory]
+    [InlineData("Security:VariableEncryption:WriteFormat", "V4")]
+    [InlineData("Security:VariableEncryption:MaxBatchParallelism", "0")]
+    [InlineData("Security:VariableEncryption:RewrapBatchSize", "0")]
+    [InlineData("Security:VariableEncryption:ActiveKeyId", "2")]
+    public void InvalidStaticConfiguration_ThrowsInsteadOfReturningNull(string settingPath, string invalidValue)
+    {
+        var validMasterKey = Convert.ToBase64String(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [MasterKeyPath] = validMasterKey,
+                [settingPath] = invalidValue
+            })
+            .Build();
+
+        Should.Throw<InvalidOperationException>(() => ServerSecretProtection.TryCreate(config));
+    }
+
+    [Fact]
+    public void ExplicitKeyRingWithMalformedRetiredKeyBase64_ThrowsInsteadOfReturningNull()
+    {
+        var validActiveKey = Convert.ToBase64String(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Security:VariableEncryption:Keys:0"] = "not-valid-base64!!",
+                ["Security:VariableEncryption:Keys:1"] = validActiveKey,
+                ["Security:VariableEncryption:ActiveKeyId"] = "1"
+            })
+            .Build();
+
+        Should.Throw<InvalidOperationException>(() => ServerSecretProtection.TryCreate(config));
+    }
+
     [Fact]
     public void TheDataDirectoryJwtKey_ComesFromTheSameGeneratorAsTheDatabaseReplacement()
     {

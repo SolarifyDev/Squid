@@ -270,6 +270,7 @@ public class VariableSetPerformanceIntegrationTests : IntegrationTestBase<Variab
         var machineId = await Run<SquidDbContext, int>(async db =>
         {
             var name = $"rewrap-ssh-{Guid.NewGuid():N}";
+            var pollingName = $"rewrap-poll-{Guid.NewGuid():N}";
             var machine = new Machine
             {
                 Name = name,
@@ -280,7 +281,22 @@ public class VariableSetPerformanceIntegrationTests : IntegrationTestBase<Variab
                 EnvironmentIds = "[]",
                 HealthStatus = MachineHealthStatus.Unknown
             };
-            db.Set<Machine>().Add(machine);
+            var pollingMachine = new Machine
+            {
+                Name = pollingName,
+                Slug = pollingName,
+                SpaceId = 1,
+                Endpoint = JsonSerializer.Serialize(new TentaclePollingEndpointDto
+                {
+                    CommunicationStyle = nameof(CommunicationStyle.TentaclePolling),
+                    SubscriptionId = "poll://test",
+                    Thumbprint = "ABCDEF"
+                }),
+                Roles = "[]",
+                EnvironmentIds = "[]",
+                HealthStatus = MachineHealthStatus.Unknown
+            };
+            db.Set<Machine>().AddRange(machine, pollingMachine);
             await db.SaveChangesAsync();
             return machine.Id;
         });
@@ -300,5 +316,46 @@ public class VariableSetPerformanceIntegrationTests : IntegrationTestBase<Variab
 
         var second = await Run<IAtRestRewrapService, AtRestRewrapSummary>(s => s.ExecuteAsync());
         second.Targets.Single(t => t.TargetName == "machine.endpoint").RewrappedCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task PublishedSecretReplacer_WithInvalidWriteFormat_FailsFastWithoutOverwritingExistingServerSecret()
+    {
+        var connStr = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
+        var masterKey = await Run<IConfiguration, string>(cfg => Task.FromResult(cfg["Security:VariableEncryption:MasterKey"]));
+        var validProtector = ServerSecretProtection.TryCreate(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string> { ["Security:VariableEncryption:MasterKey"] = masterKey })
+            .Build());
+        var existingSealed = validProtector.Protect("existing-prod-jwt-signing-key", ServerSecretStore.Context);
+
+        const string jwtPath = "Authentication:Jwt:SymmetricKey";
+        await using (var conn = new NpgsqlConnection(connStr))
+        {
+            await conn.OpenAsync();
+            await using var cmd = new NpgsqlCommand("INSERT INTO server_secret (name, value) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET value = $2", conn);
+            cmd.Parameters.AddWithValue(jwtPath);
+            cmd.Parameters.AddWithValue(existingSealed);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var typoConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Security:VariableEncryption:MasterKey"] = masterKey,
+                ["Security:VariableEncryption:WriteFormat"] = "V4",
+                [jwtPath] = ""
+            })
+            .Build();
+
+        Should.Throw<InvalidOperationException>(() => PublishedSecretReplacer.Resolve(typoConfig, connStr, isDevelopment: false));
+
+        await using (var conn = new NpgsqlConnection(connStr))
+        {
+            await conn.OpenAsync();
+            await using var cmd = new NpgsqlCommand("SELECT value FROM server_secret WHERE name = $1", conn);
+            cmd.Parameters.AddWithValue(jwtPath);
+            var storedAfter = (string)await cmd.ExecuteScalarAsync();
+            storedAfter.ShouldBe(existingSealed, customMessage: "a static config typo must abort before touching server_secret");
+        }
     }
 }

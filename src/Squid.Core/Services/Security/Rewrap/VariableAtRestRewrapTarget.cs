@@ -10,8 +10,9 @@ namespace Squid.Core.Services.Security.Rewrap;
 /// Decryption and re-encryption run outside the database lock (so legacy PBKDF2-600k decryption never
 /// blocks concurrent user saves), and compare-and-set updates are applied inside
 /// <see cref="IVariableDataProvider.ExecuteWithVariableSetLockedAsync{T}"/> so concurrent saves or fills never lose data.
-/// Bounded by both <c>maxBatches</c> (sets) and <see cref="SecuritySetting.RewrapMaxVariablesPerRun"/> (rows)
-/// so large legacy sets never overrun the recurring job window on CPU-limited pods.
+/// Bounded by both <c>maxBatches</c> (sets) and <see cref="SecuritySetting.RewrapMaxVariablesPerRun"/> (rows, enforced
+/// both across and within individual large sets, counting both successes and failures) so large legacy sets and
+/// unreadable rows never overrun the recurring job window on CPU-limited pods.
 /// </summary>
 public sealed class VariableAtRestRewrapTarget(
     IRepository repository,
@@ -34,22 +35,25 @@ public sealed class VariableAtRestRewrapTarget(
         var maxVariables = securitySetting?.RewrapMaxVariablesPerRun ?? DefaultMaxVariablesPerRun;
         var rewrapped = 0;
         var failed = 0;
-        var setsProgressed = 0;
+        var attemptedVariables = 0;
+        var setsAttempted = 0;
 
-        for (var i = 0; i < candidateSetIds.Count && setsProgressed < maxBatches && rewrapped < maxVariables; i++)
+        for (var i = 0; i < candidateSetIds.Count && setsAttempted < maxBatches && attemptedVariables < maxVariables; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var setId = candidateSetIds[i];
-            var (setRewrapped, setFailed) = await RewrapSetAsync(setId, cancellationToken).ConfigureAwait(false);
+            var remainingBudget = maxVariables - attemptedVariables;
+            var (setRewrapped, setFailed) = await RewrapSetAsync(setId, remainingBudget, cancellationToken).ConfigureAwait(false);
             rewrapped += setRewrapped;
             failed += setFailed;
+            attemptedVariables += setRewrapped + setFailed;
 
-            if (setRewrapped > 0)
+            if (setRewrapped > 0 || setFailed > 0)
             {
-                setsProgressed++;
+                setsAttempted++;
 
-                if (batchDelay > TimeSpan.Zero && setsProgressed < maxBatches && rewrapped < maxVariables && i + 1 < candidateSetIds.Count)
+                if (batchDelay > TimeSpan.Zero && setsAttempted < maxBatches && attemptedVariables < maxVariables && i + 1 < candidateSetIds.Count)
                     await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -58,11 +62,13 @@ public sealed class VariableAtRestRewrapTarget(
         return new AtRestRewrapTargetResult(Name, rewrapped, remaining, failed);
     }
 
-    private async Task<(int Rewrapped, int Failed)> RewrapSetAsync(int variableSetId, CancellationToken cancellationToken)
+    private async Task<(int Rewrapped, int Failed)> RewrapSetAsync(int variableSetId, int maxVariablesBudget, CancellationToken cancellationToken)
     {
         var stored = await variableDataProvider.GetStoredVariablesByVariableSetIdAsync(variableSetId, cancellationToken).ConfigureAwait(false);
         var stale = stored
             .Where(v => v.IsSensitive && !string.IsNullOrEmpty(v.Value) && !encryptionService.IsCurrentFormatAndKey(v.Value))
+            .OrderBy(v => v.Id)
+            .Take(maxVariablesBudget)
             .ToList();
 
         if (stale.Count == 0)

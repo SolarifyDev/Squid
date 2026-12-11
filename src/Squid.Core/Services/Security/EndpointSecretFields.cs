@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -231,15 +232,22 @@ public static class EndpointSecretFields
         return changed;
     }
 
-    private static bool HasSecretField(Type type)
-    {
-        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (IsSecret(property)) return true;
-            if (IsNested(property.PropertyType) && HasSecretField(property.PropertyType)) return true;
-        }
+    private static readonly ConcurrentDictionary<Type, bool> SecretFieldPresenceCache = new();
 
-        return false;
+    internal static bool HasSecretField(Type type)
+    {
+        if (type == null) return false;
+
+        return SecretFieldPresenceCache.GetOrAdd(type, static candidate =>
+        {
+            foreach (var property in candidate.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (IsSecret(property)) return true;
+                if (IsNested(property.PropertyType) && HasSecretField(property.PropertyType)) return true;
+            }
+
+            return false;
+        });
     }
 
     private static bool IsSecret(PropertyInfo property) => property.PropertyType == typeof(string) && property.CanWrite && property.IsDefined(typeof(SecretFieldAttribute), true);

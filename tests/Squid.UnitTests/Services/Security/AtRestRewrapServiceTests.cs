@@ -9,6 +9,7 @@ using Moq;
 using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Security;
 using Squid.Core.Services.Security.Rewrap;
@@ -33,6 +34,41 @@ public sealed class AtRestRewrapServiceTests
         summary.Skipped.ShouldBeTrue();
         summary.Targets.ShouldBeEmpty();
         target.Verify(t => t.RewrapAsync(It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenWriteFormatIsV3AndActiveKeyIsWeakUnderWarn_SkipsWithoutTouchingTargets()
+    {
+        var envVar = VariableEncryptionService.EnforcementEnvVar;
+        var prior = System.Environment.GetEnvironmentVariable(envVar);
+        System.Environment.SetEnvironmentVariable(envVar, "warn");
+        try
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string>
+                {
+                    ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }),
+                    ["Security:VariableEncryption:WriteFormat"] = "V3"
+                })
+                .Build();
+            var setting = new SecuritySetting(config);
+            var target = new Mock<IAtRestRewrapTarget>();
+            var service = new AtRestRewrapService(
+                setting,
+                new Lazy<IEnumerable<IAtRestRewrapTarget>>(() => [target.Object]),
+                rewrapLock: null,
+                masterKeyProvider: new Lazy<IMasterKeyProvider>(() => new ConfigurationMasterKeyProvider(setting)));
+
+            var summary = await service.ExecuteAsync();
+
+            summary.Skipped.ShouldBeTrue();
+            summary.Targets.ShouldBeEmpty();
+            target.Verify(t => t.RewrapAsync(It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable(envVar, prior);
+        }
     }
 
     [Fact]
@@ -79,8 +115,146 @@ public sealed class AtRestRewrapServiceTests
     }
 
     [Fact]
-    public async Task MachineEndpointRewrap_UpgradesSshAndOpenClawSecrets_PreservesOtherFieldsAndNonSecretEndpoints()
+    public async Task VariableRewrap_EnforcesRowBudgetInsideSingleLargeVariableSet_ConvergesAcrossRuns()
     {
+        var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
+        var v2Service = MakeService(key0, writeFormat: "V2");
+        var v3Service = MakeService(key0, writeFormat: "V3");
+
+        var store = Enumerable.Range(1, 5)
+            .Select(i => new Variable
+            {
+                Id = i,
+                VariableSetId = 10,
+                Name = $"Secret{i}",
+                IsSensitive = true,
+                Value = v2Service.Encrypt($"val-{i}", new EncryptionContext(EncryptionPurposes.Variable, 10))
+            })
+            .ToList();
+
+        var setting = BuildSetting(writeFormat: "V3", maxVariablesPerRun: 2);
+        var harness = new VariableRewrapHarness(store, v3Service, setting: setting);
+
+        var run1 = await harness.Target.RewrapAsync(maxBatches: 50, batchDelay: TimeSpan.Zero);
+        run1.RewrappedCount.ShouldBe(2);
+        run1.RemainingCount.ShouldBe(3);
+
+        var run2 = await harness.Target.RewrapAsync(maxBatches: 50, batchDelay: TimeSpan.Zero);
+        run2.RewrappedCount.ShouldBe(2);
+        run2.RemainingCount.ShouldBe(1);
+
+        var run3 = await harness.Target.RewrapAsync(maxBatches: 50, batchDelay: TimeSpan.Zero);
+        run3.RewrappedCount.ShouldBe(1);
+        run3.RemainingCount.ShouldBe(0);
+
+        store.ShouldAllBe(v => v3Service.IsCurrentFormatAndKey(v.Value));
+        for (var i = 0; i < 5; i++)
+            v3Service.Decrypt(store[i].Value, new EncryptionContext(EncryptionPurposes.Variable, 10)).ShouldBe($"val-{i + 1}");
+    }
+
+    [Fact]
+    public async Task ProtectorColumnRewrap_CapsUnreadableRowsAtMaxBatches()
+    {
+        var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
+        var lostKey = VariableEncryptionServiceB10Tests.GetTestMasterKey(99);
+        var lostKeyService = MakeService(lostKey, writeFormat: "V2");
+        var v3Service = MakeService(key0, writeFormat: "V3");
+
+        var store = Enumerable.Range(1, 5)
+            .Select(i => new DeploymentAccount
+            {
+                Id = i,
+                Name = $"Acc{i}",
+                Credentials = lostKeyService.Encrypt($"bad-{i}", DeploymentAccountDataProvider.CredentialsContext)
+            })
+            .ToList();
+
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.QueryNoTracking<DeploymentAccount>(It.IsAny<Expression<Func<DeploymentAccount, bool>>>()))
+            .Returns((Expression<Func<DeploymentAccount, bool>> predicate) =>
+            {
+                var compiled = predicate?.Compile();
+                var filtered = compiled == null ? store.ToList() : store.Where(compiled).ToList();
+                return filtered.AsQueryable().BuildMock();
+            });
+
+        var target = new AccountAtRestRewrapTarget(repository.Object, v3Service);
+        var result = await target.RewrapAsync(maxBatches: 2, batchDelay: TimeSpan.Zero);
+
+        result.RewrappedCount.ShouldBe(0);
+        result.FailedCount.ShouldBe(2, customMessage: "unreadable rows must count against the per-run cap so corrupt tables never scan unboundedly");
+        result.RemainingCount.ShouldBe(5);
+    }
+
+    [Fact]
+    public async Task DeploymentActionPropertyRewrap_KeysetPagination_DoesNotSkipNextRowAfterConcurrentUpgrade()
+    {
+        var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
+        var v2Service = MakeService(key0, writeFormat: "V2");
+        var v3Service = MakeService(key0, writeFormat: "V3");
+        var secretKeys = SecretActionProperties.Keys.Take(2).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        var keyA = secretKeys[0];
+        var keyB = secretKeys.Count > 1 ? secretKeys[1] : secretKeys[0];
+
+        var store = new List<DeploymentActionProperty>
+        {
+            new() { ActionId = 1, PropertyName = keyA, PropertyValue = v2Service.Encrypt("p1", SecretActionProperties.Context) },
+            new() { ActionId = 2, PropertyName = keyA, PropertyValue = v2Service.Encrypt("p2", SecretActionProperties.Context) },
+            new() { ActionId = 3, PropertyName = keyB, PropertyValue = v2Service.Encrypt("p3", SecretActionProperties.Context) }
+        };
+        var concurrentV3 = v3Service.Encrypt("p1-concurrent", SecretActionProperties.Context);
+        var simulatedConcurrentUpgrade = false;
+
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.QueryNoTracking<DeploymentActionProperty>(It.IsAny<Expression<Func<DeploymentActionProperty, bool>>>()))
+            .Returns((Expression<Func<DeploymentActionProperty, bool>> predicate) =>
+            {
+                var compiled = predicate?.Compile();
+                var filtered = compiled == null ? store.ToList() : store.Where(compiled).ToList();
+                return filtered.AsQueryable().BuildMock();
+            });
+        repository.Setup(r => r.ExecuteUpdateAsync(
+                It.IsAny<Expression<Func<DeploymentActionProperty, bool>>>(),
+                It.IsAny<Expression<Func<SetPropertyCalls<DeploymentActionProperty>, SetPropertyCalls<DeploymentActionProperty>>>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((
+                Expression<Func<DeploymentActionProperty, bool>> predicate,
+                Expression<Func<SetPropertyCalls<DeploymentActionProperty>, SetPropertyCalls<DeploymentActionProperty>>> setters,
+                CancellationToken _) =>
+            {
+                // On the first row, simulate a concurrent user save upgrading it to V3 right before CAS.
+                if (!simulatedConcurrentUpgrade)
+                {
+                    simulatedConcurrentUpgrade = true;
+                    store[0].PropertyValue = concurrentV3;
+                }
+
+                var matching = store.Where(predicate.Compile()).ToList();
+                var call = (MethodCallExpression)setters.Body;
+                var newValue = Expression.Lambda<Func<string>>(call.Arguments[1]).Compile().Invoke();
+                foreach (var row in matching) row.PropertyValue = newValue;
+                return matching.Count;
+            });
+
+        var target = new DeploymentActionPropertyAtRestRewrapTarget(repository.Object, v3Service);
+        var result = await target.RewrapAsync(maxBatches: 3, batchDelay: TimeSpan.Zero);
+
+        result.RewrappedCount.ShouldBe(2);
+        result.RemainingCount.ShouldBe(0);
+        store[0].PropertyValue.ShouldBe(concurrentV3);
+        v3Service.Decrypt(store[1].PropertyValue, SecretActionProperties.Context).ShouldBe("p2");
+        v3Service.Decrypt(store[2].PropertyValue, SecretActionProperties.Context).ShouldBe("p3");
+    }
+
+    [Fact]
+    public void MachineEndpointRewrap_DiscoversSecretStylesDynamically_AndTryRewrapUpgradesOnlySecrets()
+    {
+        MachineEndpointAtRestRewrapTarget.SecretCommunicationStyles.ShouldContain(nameof(Squid.Message.Enums.CommunicationStyle.Ssh));
+        MachineEndpointAtRestRewrapTarget.SecretCommunicationStyles.ShouldContain(nameof(Squid.Message.Enums.CommunicationStyle.OpenClaw));
+        MachineEndpointAtRestRewrapTarget.SecretCommunicationStyles.ShouldContain(nameof(Squid.Message.Enums.CommunicationStyle.KubernetesApi));
+        MachineEndpointAtRestRewrapTarget.SecretCommunicationStyles.ShouldNotContain(nameof(Squid.Message.Enums.CommunicationStyle.TentaclePolling));
+        MachineEndpointAtRestRewrapTarget.SecretCommunicationStyles.ShouldNotContain(nameof(Squid.Message.Enums.CommunicationStyle.KubernetesAgent));
+
         var key0 = VariableEncryptionServiceB10Tests.GetTestMasterKey(1);
         var v2Service = MakeService(key0, writeFormat: "V2");
         var v3Service = MakeService(key0, writeFormat: "V3");
@@ -106,62 +280,23 @@ public sealed class AtRestRewrapServiceTests
             Thumbprint = "DEADBEEF"
         });
 
-        var store = new List<Machine>
-        {
-            new() { Id = 1, Name = "ssh-1", Endpoint = sshEndpoint },
-            new() { Id = 2, Name = "claw-1", Endpoint = openClawEndpoint },
-            new() { Id = 3, Name = "poll-1", Endpoint = pollingEndpoint }
-        };
-
-        var repository = new Mock<IRepository>();
-        repository.Setup(r => r.QueryNoTracking<Machine>(It.IsAny<Expression<Func<Machine, bool>>>()))
-            .Returns((Expression<Func<Machine, bool>> predicate) =>
-            {
-                var compiled = predicate?.Compile();
-                var filtered = compiled == null ? store.ToList() : store.Where(compiled).ToList();
-                return filtered.AsQueryable().BuildMock();
-            });
-        repository.Setup(r => r.ExecuteUpdateAsync(
-                It.IsAny<Expression<Func<Machine, bool>>>(),
-                It.IsAny<Expression<Func<SetPropertyCalls<Machine>, SetPropertyCalls<Machine>>>>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync((
-                Expression<Func<Machine, bool>> predicate,
-                Expression<Func<SetPropertyCalls<Machine>, SetPropertyCalls<Machine>>> setters,
-                CancellationToken _) =>
-            {
-                var matching = store.Where(predicate.Compile()).ToList();
-                var call = (MethodCallExpression)setters.Body;
-                var newValue = Expression.Lambda<Func<string>>(call.Arguments[1]).Compile().Invoke();
-                foreach (var row in matching) row.Endpoint = newValue;
-                return matching.Count;
-            });
-
-        var target = new MachineEndpointAtRestRewrapTarget(repository.Object, v3Service);
-        var first = await target.RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero);
-
-        first.RewrappedCount.ShouldBe(2);
-        first.RemainingCount.ShouldBe(0);
-        first.FailedCount.ShouldBe(0);
-
-        var updatedSsh = JsonSerializer.Deserialize<SshEndpointDto>(store[0].Endpoint);
+        EndpointSecretFields.TryRewrap(sshEndpoint, typeof(SshEndpointDto), v3Service, out var updatedSshJson).ShouldBeTrue();
+        var updatedSsh = JsonSerializer.Deserialize<SshEndpointDto>(updatedSshJson);
         updatedSsh.Host.ShouldBe("ssh.example.internal");
         updatedSsh.ProxyPassword.ShouldStartWith("SQUID_ENCRYPTED_V3:");
         v3Service.Decrypt(updatedSsh.ProxyPassword, EndpointSecretFields.Context).ShouldBe("ssh-proxy-pw");
+        EndpointSecretFields.TryRewrap(updatedSshJson, typeof(SshEndpointDto), v3Service, out _).ShouldBeFalse();
 
-        var updatedClaw = JsonSerializer.Deserialize<OpenClawEndpointDto>(store[1].Endpoint);
+        EndpointSecretFields.TryRewrap(openClawEndpoint, typeof(OpenClawEndpointDto), v3Service, out var updatedClawJson).ShouldBeTrue();
+        var updatedClaw = JsonSerializer.Deserialize<OpenClawEndpointDto>(updatedClawJson);
         updatedClaw.BaseUrl.ShouldBe("https://claw.example.internal");
         updatedClaw.InlineGatewayToken.ShouldStartWith("SQUID_ENCRYPTED_V3:");
         updatedClaw.InlineHooksToken.ShouldStartWith("SQUID_ENCRYPTED_V3:");
         v3Service.Decrypt(updatedClaw.InlineGatewayToken, EndpointSecretFields.Context).ShouldBe("gw-token");
         v3Service.Decrypt(updatedClaw.InlineHooksToken, EndpointSecretFields.Context).ShouldBe("hooks-token");
 
-        store[2].Endpoint.ShouldBe(pollingEndpoint);
-
-        // Second run is a no-op.
-        var second = await target.RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero);
-        second.RewrappedCount.ShouldBe(0);
-        second.RemainingCount.ShouldBe(0);
+        EndpointSecretFields.TryRewrap(pollingEndpoint, typeof(TentaclePollingEndpointDto), v3Service, out var untouchedPolling).ShouldBeFalse();
+        untouchedPolling.ShouldBe(pollingEndpoint);
     }
 
     [Fact]

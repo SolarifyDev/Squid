@@ -73,7 +73,10 @@ public sealed class ConfigurationMasterKeyProvider : IMasterKeyProvider
         if (!rawKeys.TryGetValue(activeKeyId, out var activeRawKey))
             throw new InvalidOperationException($"Security:VariableEncryption:ActiveKeyId '{activeKeyId}' does not match any configured key.");
 
-        var activeBytes = VariableEncryptionService.ValidateMasterKey(activeRawKey, enforcementMode);
+        var activeSettingPath = configuredKeys is { Count: > 0 }
+            ? $"Security:VariableEncryption:Keys:{activeKeyId}"
+            : "Security:VariableEncryption:MasterKey";
+        var activeBytes = VariableEncryptionService.ValidateMasterKey(activeRawKey, enforcementMode, activeSettingPath);
         var activeEntry = new MasterKeyEntry(activeKeyId, activeBytes, VariableEncryptionService.IsStrongMasterKey(activeBytes));
 
         var byId = new Dictionary<int, MasterKeyEntry> { [activeKeyId] = activeEntry };
