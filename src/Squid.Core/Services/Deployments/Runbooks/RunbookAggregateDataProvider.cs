@@ -63,7 +63,7 @@ public enum RunbookAggregateCopyStage
     RunbookInserted
 }
 
-public interface IRunbookAggregateWriteObserver : IScopedDependency
+public interface IRunbookAggregateWriteObserver
 {
     Task AfterCreateStageAsync(
         RunbookAggregateCreateStage stage,
@@ -82,38 +82,6 @@ public interface IRunbookAggregateWriteObserver : IScopedDependency
     Task BeforeBusinessSaveAsync(
         RunbookAggregateCreateStage stage,
         CancellationToken cancellationToken = default);
-
-}
-
-public sealed class NoOpRunbookAggregateWriteObserver : IRunbookAggregateWriteObserver
-{
-    public Task AfterCreateStageAsync(
-        RunbookAggregateCreateStage stage,
-        int runbookId,
-        int processId,
-        int variableSetId,
-        CancellationToken cancellationToken = default)
-    {
-        return Task.CompletedTask;
-    }
-
-    public Task AfterCopyStageAsync(
-        RunbookAggregateCopyStage stage,
-        int runbookId,
-        int processId,
-        int variableSetId,
-        CancellationToken cancellationToken = default)
-    {
-        return Task.CompletedTask;
-    }
-
-    public Task BeforeBusinessSaveAsync(
-        RunbookAggregateCreateStage stage,
-        CancellationToken cancellationToken = default)
-    {
-        return Task.CompletedTask;
-    }
-
 }
 
 public class RunbookAggregateDataProvider(
@@ -121,9 +89,9 @@ public class RunbookAggregateDataProvider(
     IRepository repository,
     IUnitOfWork unitOfWork,
     IGenericDataProvider genericDataProvider,
-    IRunbookAggregateWriteObserver writeObserver,
     Lazy<IVariableEncryptionService> encryption,
-    RunbookHistoryDataProvider history) : IRunbookAggregateDataProvider
+    RunbookHistoryDataProvider history,
+    IRunbookAggregateWriteObserver writeObserver = null) : IRunbookAggregateDataProvider
 {
     public async Task<Runbook> CreateAsync(
         int projectId,
@@ -171,34 +139,43 @@ public class RunbookAggregateDataProvider(
             };
 
             await repository.InsertAsync(process, ct).ConfigureAwait(false);
-            await writeObserver.AfterCreateStageAsync(
-                RunbookAggregateCreateStage.ProcessInserted,
-                runbookId,
-                processId,
-                variableSetId,
-                ct).ConfigureAwait(false);
+            if (writeObserver != null)
+            {
+                await writeObserver.AfterCreateStageAsync(
+                    RunbookAggregateCreateStage.ProcessInserted,
+                    runbookId,
+                    processId,
+                    variableSetId,
+                    ct).ConfigureAwait(false);
+            }
 
             await repository.InsertAsync(variableSet, ct).ConfigureAwait(false);
-            await writeObserver.AfterCreateStageAsync(
-                RunbookAggregateCreateStage.VariableSetInserted,
-                runbookId,
-                processId,
-                variableSetId,
-                ct).ConfigureAwait(false);
+            if (writeObserver != null)
+            {
+                await writeObserver.AfterCreateStageAsync(
+                    RunbookAggregateCreateStage.VariableSetInserted,
+                    runbookId,
+                    processId,
+                    variableSetId,
+                    ct).ConfigureAwait(false);
+            }
 
             await repository.InsertAsync(runbook, ct).ConfigureAwait(false);
-            await writeObserver.AfterCreateStageAsync(
-                RunbookAggregateCreateStage.RunbookInserted,
-                runbookId,
-                processId,
-                variableSetId,
-                ct).ConfigureAwait(false);
+            if (writeObserver != null)
+            {
+                await writeObserver.AfterCreateStageAsync(
+                    RunbookAggregateCreateStage.RunbookInserted,
+                    runbookId,
+                    processId,
+                    variableSetId,
+                    ct).ConfigureAwait(false);
+            }
 
             return runbook;
         },
-        ct => writeObserver.BeforeBusinessSaveAsync(
+        ct => writeObserver?.BeforeBusinessSaveAsync(
             RunbookAggregateCreateStage.RunbookInserted,
-            ct),
+            ct) ?? Task.CompletedTask,
         cancellationToken).ConfigureAwait(false);
     }
 
@@ -643,12 +620,12 @@ public class RunbookAggregateDataProvider(
         int variableSetId,
         CancellationToken cancellationToken)
     {
-        return writeObserver.AfterCopyStageAsync(
+        return writeObserver?.AfterCopyStageAsync(
             stage,
             runbookId,
             processId,
             variableSetId,
-            cancellationToken);
+            cancellationToken) ?? Task.CompletedTask;
     }
 
     private async Task DeleteIfAnyAsync<TEntity>(List<TEntity> entities, CancellationToken cancellationToken)

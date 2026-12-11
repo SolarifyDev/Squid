@@ -37,9 +37,14 @@ public sealed partial class ExecuteStepsPhase
         var stepResults = new List<PreparedAction>();
         var planned = LookupPlannedStep(step);
 
+        var targetRoles = DeploymentTargetFinder.ParseRoles(tc.Machine.Roles);
+
         foreach (var action in eligibleActions)
         {
             if (actionHandlerRegistry.ResolveScope(action) == ExecutionScope.StepLevel)
+                continue;
+
+            if (action.MachineRoles is { Count: > 0 } && !targetRoles.Overlaps(action.MachineRoles))
                 continue;
 
             if (IsDispatchBlockedByCapability(planned, action.Id, tc.Machine.Id))
@@ -79,7 +84,7 @@ public sealed partial class ExecuteStepsPhase
             // ($SquidVariables). If those values still contain #{tokens}, whole-script
             // assertions and agent-side rewriters see unresolved templates.
             var expansionDictionary = VariableDictionaryFactory.Create(actionEffective);
-            var expandedAction = VariableExpander.ExpandActionProperties(action, expansionDictionary, _ctx.ExpandScriptBodyVariables);
+            var expandedAction = VariableExpander.ExpandActionProperties(action, expansionDictionary);
 
             // Now promote expanded properties + package version for Calamari / agent consumers.
             var actionVariables = EffectiveVariableBuilder.BuildActionVariables(actionEffective, expandedAction, _ctx.SelectedPackages);

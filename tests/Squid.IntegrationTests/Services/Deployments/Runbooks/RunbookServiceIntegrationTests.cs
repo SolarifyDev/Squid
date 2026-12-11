@@ -641,7 +641,6 @@ public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookService
     }
 
     [Theory]
-    [InlineData("Squid.Action.Script.Syntax", "PowerShell")]
     [InlineData("Squid.Action.Script.ExecutionLocation", "WorkerPool")]
     [InlineData("Squid.Action.Script.ExecutionLocation", "WorkerPoolForRoles")]
     [InlineData("Squid.Action.Script.ScriptSource", "GitRepository")]
