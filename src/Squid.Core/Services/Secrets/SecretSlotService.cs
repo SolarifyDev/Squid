@@ -82,12 +82,14 @@ public sealed class SecretSlotService(IRepository repository, SquidDbContext db,
     }
 
     // One conditional update, never a save of a row read earlier: a plan that took the slot meanwhile is never undone, its value never replaced.
+    private static readonly EncryptionContext SlotContext = new(EncryptionPurposes.SecretSlot, KdfScope);
+
     // The value lives a full lifetime from when it was entered, so a person who fills it late still leaves the agent time to use it.
     public async Task<SecretSlotDto> SaveValueAsync(string slotId, int userId, string value, CancellationToken ct)
     {
         await LoadOwnedAsync(slotId, userId, ct).ConfigureAwait(false);
 
-        var (now, encrypted) = (DateTimeOffset.UtcNow, protector.Protect(value, KdfScope));
+        var (now, encrypted) = (DateTimeOffset.UtcNow, protector.Protect(value, SlotContext));
         var expiresAt = now + setting.Lifetime;
         var saved = await repository.ExecuteUpdateAsync<SecretSlot>(s => s.Id == slotId && s.UserId == userId && s.Kind == SecretSlotKind.Fill && s.State != SecretSlotState.Consumed && s.ExpiresAt > now, set => set.SetProperty(s => s.EncryptedValue, encrypted).SetProperty(s => s.State, SecretSlotState.Filled).SetProperty(s => s.FilledDate, now).SetProperty(s => s.ExpiresAt, expiresAt), ct).ConfigureAwait(false);
 
@@ -103,7 +105,7 @@ public sealed class SecretSlotService(IRepository repository, SquidDbContext db,
 
         var taken = await repository.QueryNoTracking<SecretSlot>(s => s.Id == use.SlotId).FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
-        return taken?.EncryptedValue == null ? null : protector.Unprotect(taken.EncryptedValue, KdfScope);
+        return taken?.EncryptedValue == null ? null : protector.Unprotect(taken.EncryptedValue, SlotContext);
     }
 
     // Insert-if-absent under the plan's own id: the first use makes the value, every later one (a resumed plan) reads the same one back.
@@ -113,7 +115,7 @@ public sealed class SecretSlotService(IRepository repository, SquidDbContext db,
 
         var slot = await repository.QueryNoTracking<SecretSlot>(s => s.Id == use.SlotId).FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
-        return slot != null && IsFor(slot, use) && IsTakenBy(slot, use.PlanId) && slot.EncryptedValue != null ? protector.Unprotect(slot.EncryptedValue, KdfScope) : null;
+        return slot != null && IsFor(slot, use) && IsTakenBy(slot, use.PlanId) && slot.EncryptedValue != null ? protector.Unprotect(slot.EncryptedValue, SlotContext) : null;
     }
 
     public Task<int> ReleaseValuesAsync(string planId, CancellationToken ct) => repository.ExecuteUpdateAsync<SecretSlot>(s => s.ConsumedByPlanId == planId && s.EncryptedValue != null, set => set.SetProperty(s => s.EncryptedValue, (string)null), ct);
@@ -140,7 +142,7 @@ public sealed class SecretSlotService(IRepository repository, SquidDbContext db,
         slot.Kind = SecretSlotKind.Reveal;
         slot.State = SecretSlotState.Filled;
         slot.FilledDate = slot.CreatedDate;
-        slot.EncryptedValue = protector.Protect(value, KdfScope);
+        slot.EncryptedValue = protector.Protect(value, SlotContext);
 
         await repository.InsertAsync(slot, ct).ConfigureAwait(false);
 
@@ -165,7 +167,7 @@ public sealed class SecretSlotService(IRepository repository, SquidDbContext db,
 
         await events.RecordAsync(new RecordEventRequest { Category = EventCategory.SecretRevealedToPerson, SpaceId = shown.SpaceId, References = new DocumentEventReferences { DocumentType = "SecretSlot", Name = $"{shown.Label} ({shown.Target})" } }, ct).ConfigureAwait(false);
 
-        return new RevealedSecretDto { Slot = shown, Value = protector.Unprotect(encrypted, KdfScope) };
+        return new RevealedSecretDto { Slot = shown, Value = protector.Unprotect(encrypted, SlotContext) };
     }
 
     // ── Steps ───────────────────────────────────────────────────────────────
@@ -259,7 +261,7 @@ public sealed class SecretSlotService(IRepository repository, SquidDbContext db,
     private async Task InsertGeneratedAsync(SecretSlotUse use, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        var value = protector.Protect(WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32)), KdfScope);
+        var value = protector.Protect(WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32)), SlotContext);
         var target = use.Target;
 
         await db.Database.ExecuteSqlRawAsync(InsertGeneratedSql, [use.SlotId, use.SpaceId, use.Caller.UserId, use.Caller.ApiKeyId, "generated", (short)SecretSlotState.Consumed, value, now, now + setting.Lifetime, use.PlanId, target.Message, target.Field, target.RouteValues, target.BodyDigest, Clip(target.Description, MaxTargetLength)], ct).ConfigureAwait(false);

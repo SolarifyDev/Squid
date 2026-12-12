@@ -108,12 +108,20 @@ internal static class CheckpointPhaseHarness
                     encryptCalls?.Add(v);
                     return EncryptedPrefix + scope + ":" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(v ?? string.Empty));
                 });
+            encryption.Setup(e => e.Encrypt(It.IsAny<string>(), It.IsAny<Squid.Core.Services.Security.EncryptionContext>()))
+                .Returns<string, Squid.Core.Services.Security.EncryptionContext>((v, ctx) =>
+                {
+                    encryptCalls?.Add(v);
+                    return EncryptedPrefix + ctx.ScopeId + ":" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(v ?? string.Empty));
+                });
         }
         else
         {
             encryption.Setup(e => e.IsValidEncryptedValue(It.IsAny<string>())).Returns(false);
             encryption.Setup(e => e.EncryptAsync(It.IsAny<string>(), It.IsAny<int>()))
                 .Returns<string, int>((v, _) => { encryptCalls?.Add(v); return v; });
+            encryption.Setup(e => e.Encrypt(It.IsAny<string>(), It.IsAny<Squid.Core.Services.Security.EncryptionContext>()))
+                .Returns<string, Squid.Core.Services.Security.EncryptionContext>((v, _) => { encryptCalls?.Add(v); return v; });
         }
 
         var phase = new ExecuteStepsPhase(

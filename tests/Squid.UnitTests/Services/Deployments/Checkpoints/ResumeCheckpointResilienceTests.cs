@@ -162,14 +162,14 @@ public sealed class ResumeCheckpointResilienceTests
             .Returns<string>(v => v != null && v.StartsWith("SQUID_ENCRYPTED", StringComparison.Ordinal));
 
         if (cancelDuringDecrypt)
-            encryption.Setup(e => e.DecryptAsync(It.IsAny<string>(), It.IsAny<int>()))
+            encryption.Setup(e => e.DecryptAsync(It.IsAny<string>(), It.IsAny<EncryptionContext>()))
                 .ThrowsAsync(new OperationCanceledException());
         else if (decryptThrows)
-            encryption.Setup(e => e.DecryptAsync(It.IsAny<string>(), It.IsAny<int>()))
+            encryption.Setup(e => e.DecryptAsync(It.IsAny<string>(), It.IsAny<EncryptionContext>()))
                 .ThrowsAsync(new CryptographicException("master key rotated since the checkpoint was written"));
         else
-            encryption.Setup(e => e.DecryptAsync(It.IsAny<string>(), It.IsAny<int>()))
-                .ReturnsAsync<string, int, IVariableEncryptionService, string>((v, _) => v);
+            encryption.Setup(e => e.DecryptAsync(It.IsAny<string>(), It.IsAny<EncryptionContext>()))
+                .ReturnsAsync<string, EncryptionContext, IVariableEncryptionService, string>((v, _) => v);
 
         return new ResumeCheckpointPhase(checkpointService.Object, encryption.Object);
     }

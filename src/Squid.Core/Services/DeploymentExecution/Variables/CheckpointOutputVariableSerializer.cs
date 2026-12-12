@@ -68,6 +68,6 @@ public static class CheckpointOutputVariableSerializer
         // Clone via the copy-constructor: a manual field-by-field copy is fragile against
         // future VariableDto fields (silent loss, no compiler warning). The copy-ctor is
         // pinned by VariableDtoCopyConstructorTests.
-        return new VariableDto(variable) { Value = encryption.EncryptAsync(variable.Value, kdfScope) };
+        return new VariableDto(variable) { Value = encryption.Encrypt(variable.Value, new EncryptionContext(EncryptionPurposes.CheckpointOutput, kdfScope)) };
     }
 }

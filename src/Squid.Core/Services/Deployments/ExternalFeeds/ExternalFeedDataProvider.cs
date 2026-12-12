@@ -40,9 +40,9 @@ public interface IExternalFeedDataProvider : IScopedDependency
 /// feed service), so encrypting here covers every consumer transparently — same pattern as
 /// <c>DeploymentAccountDataProvider</c> / <c>VariableDataProvider</c>.
 ///
-/// <para>Read-both / non-breaking: <see cref="IVariableEncryptionService.EncryptAsync"/> always
-/// emits the <c>SQUID_ENCRYPTED_V2:</c> envelope; <c>DecryptAsync</c> returns any value lacking
-/// that prefix verbatim, so pre-existing plaintext rows still load and upgrade lazily on next save.
+/// <para>Read-both / non-breaking: <see cref="IVariableEncryptionService.Encrypt"/> always
+/// emits the configured modern envelope (V2 by default, V3 when enabled); <c>Decrypt</c> returns any value lacking
+/// an envelope prefix verbatim, so pre-existing plaintext rows still load and upgrade lazily on next save.
 /// Reads use the repository's AsNoTracking query (<c>QueryNoTracking</c>) so decrypting the
 /// in-memory entity can never be flushed back to the DB as plaintext by a later shared-scope
 /// SaveChanges.</para>
@@ -52,8 +52,7 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
     // Parallel steps read feeds through this scope's shared DbContext, so the reads below go through the gate.
     private readonly IScopedDbGate _dbGate = dbGate ?? new ScopedDbGate();
 
-    // The V2 envelope derives its key from a random per-payload salt, so the legacy KDF-scope
-    // argument (a V1-only deterministic-salt input) is irrelevant for feeds, which only write V2.
+    // Scope 0 with a domain-specific Purpose: V2 ignores scope, while V3 binds (Purpose, ScopeId) into HKDF info and AAD.
     private const int PasswordKdfScope = 0;
 
     public async Task AddExternalFeedAsync(Persistence.Entities.Deployments.ExternalFeed externalFeed, bool forceSave = true, CancellationToken cancellationToken = default)
@@ -146,9 +145,11 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
             .ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    internal static readonly EncryptionContext PasswordContext = new(EncryptionPurposes.FeedPassword, PasswordKdfScope);
+
     public Task<int> SetCredentialsIfEmptyAsync(int feedId, string username, string password, CancellationToken cancellationToken = default)
     {
-        var protectedPassword = protector.Protect(password, PasswordKdfScope);
+        var protectedPassword = protector.Protect(password, PasswordContext);
         var fileUsername = string.IsNullOrEmpty(username) ? null : username;
 
         return repository.Database.ExecuteSqlInterpolatedAsync($"UPDATE external_feed SET username = COALESCE({fileUsername}, username), password = {protectedPassword}, last_modified_date = now() WHERE id = {feedId} AND (password IS NULL OR password = '') AND (username IS NULL OR username = '' OR username = {fileUsername})", cancellationToken);
@@ -159,7 +160,7 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
     {
         if (feed == null) return;
 
-        feed.Password = protector.Protect(feed.Password, PasswordKdfScope);
+        feed.Password = protector.Protect(feed.Password, PasswordContext);
     }
 
     private async Task<Persistence.Entities.Deployments.ExternalFeed> DecryptPasswordAsync(Persistence.Entities.Deployments.ExternalFeed feed)
@@ -167,7 +168,7 @@ public class ExternalFeedDataProvider(IUnitOfWork unitOfWork, IRepository reposi
         if (feed == null || string.IsNullOrEmpty(feed.Password)) return feed;
 
         // Read-both: a plaintext (unprefixed) value is returned verbatim by Unprotect.
-        feed.Password = await protector.UnprotectAsync(feed.Password, PasswordKdfScope).ConfigureAwait(false);
+        feed.Password = await protector.UnprotectAsync(feed.Password, PasswordContext).ConfigureAwait(false);
 
         return feed;
     }
