@@ -68,7 +68,7 @@ public partial class PublishPackageIntegrationTests
 
         var first = await PublishAsync(space, "1.0.0");
 
-        await AddHandStepAsync((await ProjectAsync(first.ProjectId)).DeploymentProcessId, "Smoke test");
+        await AddHandStepAsync(space.SpaceId, (await ProjectAsync(first.ProjectId)).DeploymentProcessId, "Smoke test");
 
         var preview = await PreviewAsync(space, "1.0.1");
         var published = await PublishAsync(space, "1.0.1");

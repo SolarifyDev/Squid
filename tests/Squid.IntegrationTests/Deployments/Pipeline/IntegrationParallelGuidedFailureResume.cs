@@ -152,7 +152,7 @@ public class IntegrationParallelGuidedFailureResume : DeploymentFixtureBase
 
                 await service.CreateInterruptionAsync(new CreateInterruptionRequest
                 {
-                    ServerTaskId = taskId, DeploymentId = deploymentId, InterruptionType = InterruptionType.GuidedFailure,
+                    ServerTaskId = taskId, DeploymentId = deploymentId.Value, InterruptionType = InterruptionType.GuidedFailure,
                     StepName = step, ActionName = action, MachineName = targetMachine, ErrorMessage = "scripted failure", SpaceId = 1,
                     Form = InterruptionFormBuilder.BuildGuidedFailureForm(step, action, targetMachine, "scripted failure")
                 }, CancellationToken.None).ConfigureAwait(false);

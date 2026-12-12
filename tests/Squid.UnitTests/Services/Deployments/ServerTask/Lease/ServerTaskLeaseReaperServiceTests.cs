@@ -3,6 +3,7 @@ using Squid.Core.Handlers.CommandHandlers.Deployments.ServerTask;
 using Squid.Core.Jobs.RecurringJobs;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Message.Commands.Deployments.ServerTask;
@@ -64,6 +65,31 @@ public class ServerTaskLeaseReaperServiceTests
         _interruptions.Verify(i => i.CancelPendingInterruptionsAsync(8, It.IsAny<CancellationToken>()), Times.Once);
         _checkpoints.Verify(c => c.DeleteAsync(8, It.IsAny<CancellationToken>()), Times.Once);
         _taskService.Verify(s => s.AddLogAsync(8, It.IsAny<long>(), ServerTaskLogCategory.Warning, It.Is<string>(m => m.Contains("Cancelled")), It.IsAny<string>(), null, null, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StaleRunbookCancellation_OnlyReleasesSlotAfterTentacleConfirms(bool confirmed)
+    {
+        var task = new StaleServerTask(8, TaskState.Cancelling, "old-worker") { ServerTaskType = RunbookTaskTypes.Runbook };
+        Stale(task);
+        var keeper = new Mock<IServerTaskLeaseKeeper>();
+        keeper.Setup(k => k.Start(8, It.IsAny<string>())).Returns(Mock.Of<IServerTaskLease>());
+        _leases.Setup(l => l.ClaimRunningAsync(8, It.IsAny<string>(), StaleAfter, It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        var order = new List<string>();
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>()))
+            .Callback(() => order.Add("agent")).ReturnsAsync(confirmed);
+        _taskService.Setup(s => s.TransitionStateAsync(8, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => order.Add("state")).Returns(Task.CompletedTask);
+        _checkpoints.Setup(c => c.DeleteAsync(8, It.IsAny<CancellationToken>()))
+            .Callback(() => order.Add("checkpoint")).Returns(Task.CompletedTask);
+        var service = new ServerTaskLeaseReaperService(_leases.Object, _taskService.Object, _checkpoints.Object,
+            _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object, keeper: keeper.Object,
+            runs: Mock.Of<IRunbookRunDataProvider>());
+
+        (await service.ReapStaleAsync()).ShouldBe(confirmed ? 1 : 0);
+        order.ShouldBe(confirmed ? ["agent", "state", "checkpoint"] : ["agent"]);
     }
 
     // Paused/other rows are never recovered even if one slipped into the candidate list.

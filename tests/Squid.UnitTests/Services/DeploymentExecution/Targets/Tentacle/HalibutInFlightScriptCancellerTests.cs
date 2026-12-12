@@ -13,6 +13,7 @@ using Squid.Core.Services.DeploymentExecution.Tentacle.Dispatchers;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Machines;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Message.Models.Deployments.Execution;
@@ -42,6 +43,25 @@ public class HalibutInFlightScriptCancellerTests
         await Canceller(new FakeV1Agent(_events), new FakeV2Agent(_events)).CancelAllAsync(TaskId);
 
         _events.ShouldBe(["V1.Cancel:v1-ticket", "V2.Cancel:v2-ticket"], ignoreOrder: true);
+    }
+
+    [Theory]
+    [InlineData(ProcessState.Pending, false)]
+    [InlineData(ProcessState.Running, false)]
+    [InlineData(ProcessState.Complete, true)]
+    public async Task ConfirmedV1Cancellation_UsesActualTicketStatusAfterCancel(ProcessState state, bool stopped)
+    {
+        Recorded(new InFlightScript(new DispatchSlot(1, 10, 100), "v1-ticket", ScriptProtocolVersion.V1));
+        Machines(1);
+        var agent = new Mock<IAsyncScriptService>(MockBehavior.Strict);
+        var sequence = new MockSequence();
+        agent.InSequence(sequence).Setup(a => a.CancelScriptAsync(It.Is<CancelScriptCommand>(c => c.Ticket.TaskId == "v1-ticket")))
+            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0));
+        agent.Setup(a => a.GetStatusAsync(It.Is<ScriptStatusRequest>(q => q.Ticket.TaskId == "v1-ticket")))
+            .ReturnsAsync((ScriptStatusRequest q) => new ScriptStatusResponse(q.Ticket, state, 0, [], 0));
+
+        (await Canceller(agent.Object, new FakeV2Agent(_events)).TryCancelAllAsync(TaskId)).ShouldBe(stopped);
+        agent.Verify(a => a.GetStatusAsync(It.IsAny<ScriptStatusRequest>()), stopped ? Times.Once() : Times.AtLeast(2));
     }
 
     // The recorded version wins over what the agent advertises now: a V2-recorded script is only addressable through V2.

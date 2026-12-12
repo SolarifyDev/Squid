@@ -66,6 +66,9 @@ public class ScriptExecutionRequest
     /// </summary>
     public RemoteScriptCancelDecision ShouldCancelRemoteScript { get; set; }
 
+    // The caller owns remote cleanup after an observer timeout and needs the recorded ticket to confirm it.
+    public bool RetainTicketOnTimeout { get; set; }
+
     public ExecutionMode ResolveExecutionMode()
     {
         if (ExecutionMode == ExecutionMode.Unspecified)

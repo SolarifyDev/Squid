@@ -10,8 +10,7 @@ using Squid.Message.Models.Authorization;
 namespace Squid.IntegrationTests.Services.Deployments.Process;
 
 /// <summary>
-/// The deployment process list queries against real Postgres: the legacy paging query's SQL, captured from the unmodified data provider on
-/// main and pinned here with and without a role-scope frame, so a canonical list built beside it can never change what the legacy list sends.
+/// Pins the legacy paging SQL after excluding Runbook drafts, and verifies canonical paging and role scope against Postgres.
 /// </summary>
 public class DeploymentProcessDataProviderListTests : IntegrationTestBase<DeploymentProcessDataProviderListTests>
 {
@@ -26,13 +25,13 @@ public class DeploymentProcessDataProviderListTests : IntegrationTestBase<Deploy
             """
             SELECT count(*)::int
             FROM deployment_process AS d
-            WHERE d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1
+            WHERE d.process_kind = 0 AND d.owner_id IS NULL AND d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1
             ---
-            SELECT d0.id, d0.created_by, d0.created_date, d0.last_modified_by, d0.last_modified_date, d0.project_id, d0.space_id, d0.version
+            SELECT d0.id, d0.created_by, d0.created_date, d0.last_modified_by, d0.last_modified_date, d0.owner_id, d0.process_kind, d0.project_id, d0.space_id, d0.version
             FROM (
-                SELECT d.id, d.created_by, d.created_date, d.last_modified_by, d.last_modified_date, d.project_id, d.space_id, d.version
+                SELECT d.id, d.created_by, d.created_date, d.last_modified_by, d.last_modified_date, d.owner_id, d.process_kind, d.project_id, d.space_id, d.version
                 FROM deployment_process AS d
-                WHERE d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1
+                WHERE d.process_kind = 0 AND d.owner_id IS NULL AND d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1
                 LIMIT @__p_2 OFFSET @__p_2
             ) AS d0
             ORDER BY d0.version DESC, d0.last_modified_date DESC
@@ -49,13 +48,13 @@ public class DeploymentProcessDataProviderListTests : IntegrationTestBase<Deploy
             ---
             SELECT count(*)::int
             FROM deployment_process AS d
-            WHERE d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = 301)
+            WHERE d.process_kind = 0 AND d.owner_id IS NULL AND d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = 301)
             ---
-            SELECT d0.id, d0.created_by, d0.created_date, d0.last_modified_by, d0.last_modified_date, d0.project_id, d0.space_id, d0.version
+            SELECT d0.id, d0.created_by, d0.created_date, d0.last_modified_by, d0.last_modified_date, d0.owner_id, d0.process_kind, d0.project_id, d0.space_id, d0.version
             FROM (
-                SELECT d.id, d.created_by, d.created_date, d.last_modified_by, d.last_modified_date, d.project_id, d.space_id, d.version
+                SELECT d.id, d.created_by, d.created_date, d.last_modified_by, d.last_modified_date, d.owner_id, d.process_kind, d.project_id, d.space_id, d.version
                 FROM deployment_process AS d
-                WHERE d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = 301)
+                WHERE d.process_kind = 0 AND d.owner_id IS NULL AND d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = 301)
                 LIMIT @__p_2 OFFSET @__p_2
             ) AS d0
             ORDER BY d0.version DESC, d0.last_modified_date DESC
@@ -65,7 +64,7 @@ public class DeploymentProcessDataProviderListTests : IntegrationTestBase<Deploy
 
     [Theory]
     [MemberData(nameof(LegacySql))]
-    public async Task LegacyPagingQuery_SendsExactlyTheSqlMainSent(bool scoped, string expected)
+    public async Task LegacyPagingQuery_PreservesMainPagingWithTheRunbookExclusion(bool scoped, string expected)
     {
         var capture = new SqlCapture();
         var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
@@ -86,6 +85,8 @@ public class DeploymentProcessDataProviderListTests : IntegrationTestBase<Deploy
     public async Task CanonicalPage_IsTheSpacesProcesses_FilteredByProjectAndRoleScope_NewestVersionFirst_AndCountedWholly(int spaceId, int? projectId, int skip, int take, bool scopedToProject11, int[] expectedProjects, int expectedTotal)
     {
         await SeedAsync((11, 1, 2), (12, 1, 3), (13, 1, 1), (14, 2, 1));
+        await Run<IDeploymentProcessDataProvider>(provider => provider.AddDeploymentProcessAsync(
+            new DeploymentProcess { ProjectId = 11, SpaceId = 1, Version = 99, ProcessKind = DeploymentProcessKind.Runbook, OwnerId = 1 }));
         var frame = scopedToProject11 ? SqlCapture.Restricted(Permission.ProcessView, new RoleScopeGrant(new HashSet<int> { 11 }, new HashSet<int>(), new HashSet<int>())) : null;
 
         await Run<IDeploymentProcessDataProvider, IResourceScopeContext>(async (provider, context) =>

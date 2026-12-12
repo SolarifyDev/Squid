@@ -1,6 +1,7 @@
 using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Settings.ServerTask;
@@ -116,7 +117,7 @@ public class ServerTaskStepStatusesTests
         logs.Setup(l => l.GetLastLogPerNodeAsync(TaskId, It.IsAny<IReadOnlyCollection<long>>(), ServerTaskLogCategory.Error, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         activities.Setup(a => a.GetTreeByTaskIdAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([Node(2, DeploymentActivityLogNodeType.Step, "Step 1: Ship", 1, DeploymentActivityLogNodeStatus.Running), Node(3, DeploymentActivityLogNodeType.Action, ActivityNodeNames.ForAction("web-1"), 1, DeploymentActivityLogNodeStatus.Running, 2)]);
 
-        var update = await new ServerTaskProgressWaiter(tasks.Object, logs.Object, activities.Object, new ServerTaskStepReader(logs.Object), new ServerTaskProgressWaitSetting(), new McpSetting()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 1 });
+        var update = await new ServerTaskProgressWaiter(tasks.Object, logs.Object, activities.Object, new ServerTaskStepReader(logs.Object), new ServerTaskProgressWaitSetting(), new McpSetting(), Mock.Of<IRunbookTaskAccessGuard>()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 1 });
 
         update.Steps.ShouldHaveSingleItem().Targets.ShouldBe(["web-1"]);
         update.EarlierStepsOmitted.ShouldBe(0);

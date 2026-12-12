@@ -39,7 +39,8 @@ public sealed class ResourceStateStamps(IRepository repository) : IResourceState
         [ResourceKind.Team] = (s, ids, ct) => s.ModifiedAsync<Team>(ids, ct),
         [ResourceKind.ScopedUserRole] = (s, ids, ct) => s.ModifiedAsync<ScopedUserRole>(ids, ct),
         [ResourceKind.LibraryVariableSet] = (s, ids, ct) => s.SelectAsync<LibraryVariableSet>(ids, e => new StampRow(e.Id, "v" + e.Version), ct),
-        [ResourceKind.DeploymentAction] = (s, ids, ct) => s.ModifiedAsync<DeploymentAction>(ids, ct)
+        [ResourceKind.DeploymentAction] = (s, ids, ct) => s.ModifiedAsync<DeploymentAction>(ids, ct),
+        [ResourceKind.RunbookRun] = (s, ids, ct) => s.ModifiedAsync<RunbookRun>(ids, ct)
     };
 
     public IReadOnlyCollection<ResourceKind> Kinds => (IReadOnlyCollection<ResourceKind>)Queries.Keys;

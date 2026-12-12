@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Squid.Api.Filters;
+using Squid.Core.Services.Deployments.Process;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Message.Enums.OctopusImport;
@@ -122,6 +124,19 @@ public class GlobalExceptionFilterTests
         AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
     }
 
+    [Fact]
+    public void OnException_WhenRunbookNameConflicts_ReturnsConflictWithValidationCode()
+    {
+        var exception = new RunbookNameConflictException("Recovery");
+
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
+        var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunbookValidationResponse>();
+        response.ValidationCode.ShouldBe("runbook.name_conflict");
+        response.ValidationField.ShouldBe("name");
+    }
+
     // A session past its maximum age conflicts with the request like any other closed session: start a new one.
     [Fact]
     public void OnException_ImportSessionPastMaxAge_ReturnsConflictEnvelope()
@@ -131,6 +146,26 @@ public class GlobalExceptionFilterTests
         var context = Execute(exception);
 
         AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
+    }
+
+    [Fact]
+    public void OnException_WhenRunbookEntityIsMissing_ReturnsNotFoundEnvelope()
+    {
+        var exception = new RunbookEntityNotFoundException("Runbook", 21);
+
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.NotFound, exception.Message);
+    }
+
+    [Fact]
+    public void OnException_WhenProcessContextDoesNotMatch_ReturnsBadRequestEnvelope()
+    {
+        var exception = new ProcessContextMismatchException("Runbook and process do not match.");
+
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.BadRequest, exception.Message);
     }
 
     [Theory]
@@ -205,6 +240,21 @@ public class GlobalExceptionFilterTests
         json.ShouldContain("\"errorKind\":\"Unreachable\"", Case.Sensitive);
     }
 
+    [Fact]
+    public void ValidationFields_SerializedAlongsideErrorKind()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new RunbookValidationResponse
+        {
+            ValidationCode = "runbook.name_conflict",
+            ValidationField = "name",
+            ErrorKind = "Unreachable"
+        });
+
+        json.ShouldContain("\"validationCode\":\"runbook.name_conflict\"", Case.Sensitive);
+        json.ShouldContain("\"validationField\":\"name\"", Case.Sensitive);
+        json.ShouldContain("\"errorKind\":\"Unreachable\"", Case.Sensitive);
+    }
+
     private static SquidResponse Response(ExceptionContext context) => context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
 
     private static ExceptionContext Execute(Exception exception, CancellationToken requestAborted = default, bool responseStarted = false)
@@ -236,7 +286,7 @@ public class GlobalExceptionFilterTests
         context.ExceptionHandled.ShouldBeTrue();
         var result = context.Result.ShouldBeOfType<OkObjectResult>();
         result.StatusCode.ShouldBe(StatusCodes.Status200OK);
-        var response = result.Value.ShouldBeOfType<SquidResponse>();
+        var response = result.Value.ShouldBeAssignableTo<SquidResponse>();
         response.Code.ShouldBe(expectedCode);
         response.Msg.ShouldBe(expectedMessage);
     }

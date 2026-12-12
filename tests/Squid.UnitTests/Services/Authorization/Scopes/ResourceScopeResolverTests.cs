@@ -23,7 +23,7 @@ public class ResourceScopeResolverTests
     public ResourceScopeResolverTests()
     {
         Seed(new ProjectGroup { Id = 10 }, new ProjectGroup { Id = 20 });
-        Seed(new Project { Id = 1, ProjectGroupId = 10 }, new Project { Id = 2, ProjectGroupId = 20 });
+        Seed(new Project { Id = 1, ProjectGroupId = 10 }, new Project { Id = 2, ProjectGroupId = 20, SpaceId = 2 });
         Seed(new DeploymentEnvironment { Id = 100 }, new DeploymentEnvironment { Id = 200 });
         Seed(new Release { Id = 31, ProjectId = 1 }, new Release { Id = 32, ProjectId = 2 });
         Seed(new Channel { Id = 41, ProjectId = 1 });
@@ -45,6 +45,8 @@ public class ResourceScopeResolverTests
         Seed(new ScopedUserRole { Id = 191, TeamId = 182, SpaceId = 2 }, new ScopedUserRole { Id = 192, TeamId = 181, SpaceId = null }, new ScopedUserRole { Id = 193, TeamId = 182, SpaceId = null }, new ScopedUserRole { Id = 194, TeamId = 183, SpaceId = 2 }, new ScopedUserRole { Id = 195, TeamId = 184, SpaceId = null });
         Seed(new Space { Id = 2, OwnerTeamId = 183 }, new Space { Id = 3, OwnerTeamId = 184 }, new Space { Id = 4, OwnerTeamId = 185 }, new Space { Id = 5, OwnerTeamId = 185 }, new Space { Id = 6 });
         Seed(new LibraryVariableSet { Id = 201, SpaceId = 2 });
+        Seed(new RunbookRun { Id = 211, ProjectId = 2, EnvironmentId = 200, SpaceId = 2 },
+            new RunbookRun { Id = 212, ProjectId = 2, EnvironmentId = 100, SpaceId = 1 });
     }
 
     // Kinds that only belong to a space: each found resource carries its space (none when shared by every space) and no placement. A team of
@@ -98,7 +100,8 @@ public class ResourceScopeResolverTests
         { ResourceKind.ServerTask, [81, 82], [new(1, 10, 100)] },
         { ResourceKind.VariableSet, [91, 92, 93], [new(1, 10), new(EnvironmentId: 200)] },
         { ResourceKind.Machine, [101, 102], [new(EnvironmentId: 100), new(EnvironmentId: 200)] },
-        { ResourceKind.Interruption, [111, 999], [new(2, 20, 200)] }
+        { ResourceKind.Interruption, [111, 999], [new(2, 20, 200)] },
+        { ResourceKind.RunbookRun, [211, 212, 999], [new(2, 20, 200)] }
     };
 
     [Theory]

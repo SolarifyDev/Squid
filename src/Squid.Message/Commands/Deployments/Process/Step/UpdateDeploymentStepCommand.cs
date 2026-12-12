@@ -6,15 +6,18 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Commands.Deployments.Process.Step;
 
-[RequiresPermission(Permission.ProcessEdit)]
+[RequiresPermission(Permission.ProcessEdit, InRunbookContext = Permission.RunbookEdit)]
 [MessageSummary("Update a step of a deployment process.")]
 [ChangeRisk(ChangeRisk.Medium)]
 [SeeAlso(StepTypeHints.DescribeActions)]
-public class UpdateDeploymentStepCommand : ICommand, ISpaceScoped
+public class UpdateDeploymentStepCommand : ICommand, IRunbookProcessScoped
 {
     public int? SpaceId { get; set; }
     [ResourceScope(ResourceKind.DeploymentStep)]
     public int Id { get; set; }
+    [ResourceScope(ResourceKind.Project)]
+    public int? ProjectId { get; set; }
+    public int? RunbookId { get; set; }
 
     /// <summary>
     /// The process the step is replaced under, which only the canonical route's <c>{processId}</c> sets (it is not read from JSON, so the
@@ -35,4 +38,3 @@ public class UpdateDeploymentStepResponse : SquidResponse<DeploymentStepDto>, IH
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<SquidWarning> Warnings { get; set; }
 }
-

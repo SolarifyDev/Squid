@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
-using System.Text;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Logging;
 
 namespace Squid.E2ETests.Routing.Feeds;
 
@@ -9,7 +12,7 @@ namespace Squid.E2ETests.Routing.Feeds;
 /// A package feed on a loopback port that records every request it receives (method, path and query, Authorization header). It answers a Helm
 /// <c>index.yaml</c> listing one chart, and 404 to anything else (so a NuGet client falls back from its V3 service index to the V2 search URL).
 /// </summary>
-public sealed class RecordingFeedServer : IDisposable
+public sealed class RecordingFeedServer : IAsyncDisposable
 {
     public const string Chart = "acme-web";
 
@@ -25,19 +28,35 @@ public sealed class RecordingFeedServer : IDisposable
               created: "2026-01-01T00:00:00Z"
         """;
 
-    private readonly HttpListener _listener = new();
+    private readonly WebApplication _app;
     private readonly ConcurrentQueue<string> _requests = new();
 
-    public RecordingFeedServer()
+    private RecordingFeedServer(WebApplication app)
     {
-        BaseUri = $"http://127.0.0.1:{FreePort()}/";
-
-        _listener.Prefixes.Add(BaseUri);
-        _listener.Start();
-        _ = Task.Run(ServeAsync);
+        _app = app;
+        _app.Run(AnswerAsync);
     }
 
-    public string BaseUri { get; }
+    public static async Task<RecordingFeedServer> StartAsync()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        var server = new RecordingFeedServer(builder.Build());
+
+        try
+        {
+            await server._app.StartAsync();
+            return server;
+        }
+        catch
+        {
+            await server._app.DisposeAsync();
+            throw;
+        }
+    }
+
+    public string BaseUri => _app.Urls.Single().TrimEnd('/') + "/";
 
     /// <summary>The requests received since the last call, in arrival order, and forgets them.</summary>
     public List<string> TakeRequests()
@@ -49,53 +68,18 @@ public sealed class RecordingFeedServer : IDisposable
         return taken;
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
-        // Close() alone: on Linux a Close() after Stop() binds the port again to release it, and throws if another test took the port meanwhile.
-        _listener.Close();
+        await using var app = _app;
+        await app.StopAsync();
     }
 
-    private async Task ServeAsync()
+    private Task AnswerAsync(HttpContext context)
     {
-        while (_listener.IsListening)
-        {
-            HttpListenerContext context;
-
-            try
-            {
-                context = await _listener.GetContextAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException)
-            {
-                return;
-            }
-
-            Answer(context);
-        }
-    }
-
-    private void Answer(HttpListenerContext context)
-    {
-        _requests.Enqueue($"{context.Request.HttpMethod} {context.Request.RawUrl} auth={context.Request.Headers["Authorization"]}");
-
-        var found = context.Request.Url!.AbsolutePath.EndsWith("/index.yaml", StringComparison.Ordinal);
-        var body = Encoding.UTF8.GetBytes(found ? IndexYaml : "not found");
-
+        var target = context.Features.Get<IHttpRequestFeature>()!.RawTarget;
+        _requests.Enqueue($"{context.Request.Method} {target} auth={context.Request.Headers.Authorization}");
+        var found = context.Request.Path.Value?.EndsWith("/index.yaml", StringComparison.Ordinal) == true;
         context.Response.StatusCode = found ? 200 : 404;
-        context.Response.OutputStream.Write(body);
-        context.Response.Close();
-    }
-
-    private static int FreePort()
-    {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-
-        probe.Start();
-
-        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-
-        probe.Stop();
-
-        return port;
+        return context.Response.WriteAsync(found ? IndexYaml : "not found");
     }
 }

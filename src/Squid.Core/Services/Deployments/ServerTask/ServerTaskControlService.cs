@@ -4,12 +4,19 @@ using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Identity;
+using Squid.Message.Enums;
 
 namespace Squid.Core.Services.Deployments.ServerTask;
 
 public interface IServerTaskControlService : IScopedDependency
 {
     Task CancelTaskAsync(int serverTaskId, CancellationToken ct = default);
+    Task CancelRunbookTaskAsync(int serverTaskId, CancellationToken ct = default);
     Task ForceCancelStuckTaskAsync(int serverTaskId, CancellationToken ct = default);
     Task ResumeTaskAsync(int serverTaskId, CancellationToken ct = default);
     Task TryAutoResumeAsync(int serverTaskId, CancellationToken ct = default);
@@ -22,9 +29,47 @@ public class ServerTaskControlService(
     IDeploymentInterruptionService interruptionService,
     IDeploymentCheckpointService checkpointService,
     ISquidBackgroundJobClient backgroundJobClient,
-    IInFlightScriptCanceller inFlightScriptCanceller = null) : IServerTaskControlService
+    IInFlightScriptCanceller inFlightScriptCanceller = null,
+    IAuthorizationService authorization = null,
+    ICurrentUser currentUser = null) : IServerTaskControlService
 {
     internal static readonly TimeSpan ForceCancelStuckGracePeriod = TimeSpan.FromSeconds(60);
+
+    // The Runbook command resolves ownership and authorizes against the persisted run before calling here.
+    public async Task CancelRunbookTaskAsync(int serverTaskId, CancellationToken ct = default)
+    {
+        while (true)
+        {
+            var task = await serverTaskDataProvider.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
+            if (task == null || task.ServerTaskType != RunbookTaskTypes.Runbook)
+                throw new ServerTaskNotFoundException(serverTaskId);
+
+            if (task.State is TaskState.Cancelling or TaskState.Cancelled) return;
+
+            try
+            {
+                switch (task.State)
+                {
+                    case TaskState.Pending:
+                        await CancelPendingTaskAsync(task, ct).ConfigureAwait(false);
+                        return;
+                    case TaskState.Executing:
+                        if (task.LeaseOwner == null)
+                            throw new RunbookConflictException("runbook.legacy_execution",
+                                "This Runbook was started by an older worker and cannot be cancelled safely through Squid.");
+                        await CancelExecutingTaskAsync(task, ct).ConfigureAwait(false);
+                        return;
+                }
+            }
+            catch (ServerTaskStateTransitionException ex) when (ex.FromState != task.State)
+            {
+                // Claim, completion and another cancel can win between the read and CAS.
+                continue;
+            }
+
+            throw new ServerTaskStateTransitionException(task.State, TaskState.Cancelled);
+        }
+    }
 
     public async Task CancelTaskAsync(int serverTaskId, CancellationToken ct = default)
     {
@@ -34,6 +79,8 @@ public class ServerTaskControlService(
 
         if (task == null)
             throw new ServerTaskNotFoundException(serverTaskId);
+
+        EnsureSupportedTaskType(task);
 
         if (TaskState.IsTerminal(task.State))
             throw new ServerTaskStateTransitionException(task.State, TaskState.Cancelled);
@@ -68,12 +115,32 @@ public class ServerTaskControlService(
     /// </summary>
     public async Task ForceCancelStuckTaskAsync(int serverTaskId, CancellationToken ct = default)
     {
-        await EnsureNotImportedAsync(serverTaskId, ct).ConfigureAwait(false);
+        if (await serverTaskDataProvider.IsImportedAsync(serverTaskId, ct).ConfigureAwait(false))
+            throw new ImportedServerTaskReadOnlyException(serverTaskId);
 
         var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct).ConfigureAwait(false);
 
         if (task == null)
             throw new ServerTaskNotFoundException(serverTaskId);
+
+        var isRunbook = task.ServerTaskType == RunbookTaskTypes.Runbook;
+        if (isRunbook)
+        {
+            if (task.State != TaskState.Cancelling)
+                EnsureSupportedTaskType(task);
+
+            if (currentUser?.IsInternal != true)
+            {
+                if (currentUser?.Id is not int userId || authorization == null)
+                    throw new PermissionDeniedException(Permission.AdministerSystem, "Force-cancelling a Runbook requires a system administrator.");
+
+                await authorization.EnsurePermissionAsync(new PermissionCheckRequest
+                {
+                    UserId = userId,
+                    Permission = Permission.AdministerSystem
+                }, ct).ConfigureAwait(false);
+            }
+        }
 
         if (!string.Equals(task.State, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase))
             throw new ServerTaskStateTransitionException(task.State, TaskState.Cancelled);
@@ -89,6 +156,16 @@ public class ServerTaskControlService(
             TaskState.Cancelling,
             TaskState.Cancelled,
             ct).ConfigureAwait(false);
+
+        if (isRunbook)
+        {
+            // Retain the checkpoint so operators can identify the outstanding agent tickets.
+            Log.Warning("User {UserId} force-cancelled Runbook task {TaskId} after {AgeSeconds}s; the remote script outcome is unknown",
+                currentUser?.Id, task.Id, (long)age.TotalSeconds);
+            await serverTaskDataProvider.SetErrorMessageAsync(task.Id, "The Runbook was force-cancelled. The remote script outcome is unknown.",
+                CancellationToken.None).ConfigureAwait(false);
+            return;
+        }
 
         await interruptionService.CancelPendingInterruptionsAsync(task.Id, ct).ConfigureAwait(false);
         await CancelInFlightScriptsAsync(task.Id, ct).ConfigureAwait(false);
@@ -121,6 +198,8 @@ public class ServerTaskControlService(
         if (task == null)
             throw new ServerTaskNotFoundException(serverTaskId);
 
+        EnsureSupportedTaskType(task);
+
         if (!string.Equals(task.State, TaskState.Paused, StringComparison.OrdinalIgnoreCase))
             throw new ServerTaskStateTransitionException(task.State, TaskState.Executing);
 
@@ -139,6 +218,7 @@ public class ServerTaskControlService(
         var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct).ConfigureAwait(false);
 
         if (task == null) return;
+        if (string.Equals(task.ServerTaskType, Squid.Core.Services.Deployments.Runbooks.RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase)) return;
         if (!string.Equals(task.State, TaskState.Paused, StringComparison.OrdinalIgnoreCase)) return;
         if (task.HasPendingInterruptions) return;
 
@@ -153,6 +233,16 @@ public class ServerTaskControlService(
     {
         if (await serverTaskDataProvider.IsImportedAsync(serverTaskId, ct).ConfigureAwait(false))
             throw new ImportedServerTaskReadOnlyException(serverTaskId);
+
+        var task = await serverTaskDataProvider.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
+        if (task != null)
+            EnsureSupportedTaskType(task);
+    }
+
+    private static void EnsureSupportedTaskType(Persistence.Entities.Deployments.ServerTask task)
+    {
+        if (string.Equals(task.ServerTaskType, Squid.Core.Services.Deployments.Runbooks.RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase))
+            throw new RunbookTaskOperationNotSupportedException(task.Id, "Task mutation");
     }
 
     private async Task<string> EnqueueResumeAsync(Persistence.Entities.Deployments.ServerTask task, CancellationToken ct)

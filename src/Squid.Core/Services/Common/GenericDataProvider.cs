@@ -6,8 +6,15 @@ namespace Squid.Core.Services.Common;
 public interface IGenericDataProvider : IScopedDependency
 {
     Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
+
+    Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> action, System.Data.IsolationLevel isolationLevel, CancellationToken cancellationToken = default);
     
     Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken = default);
+
+    Task<T> ExecuteInTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> action,
+        Func<CancellationToken, Task> beforeSave,
+        CancellationToken cancellationToken = default);
 }
 
 public class GenericDataProvider : IGenericDataProvider
@@ -21,9 +28,14 @@ public class GenericDataProvider : IGenericDataProvider
         _unitOfWork = unitOfWork;
     }
 
-    public async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
+    public Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
+        => ExecuteInTransactionAsync(action, System.Data.IsolationLevel.Unspecified, cancellationToken);
+
+    public async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> action, System.Data.IsolationLevel isolationLevel, CancellationToken cancellationToken = default)
     {
-        using var transaction = await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = isolationLevel == System.Data.IsolationLevel.Unspecified
+            ? await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
+            : await _repository.Database.BeginTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
         try
         {
             T result = await action(cancellationToken).ConfigureAwait(false);
@@ -46,6 +58,27 @@ public class GenericDataProvider : IGenericDataProvider
             await action(cancellationToken).ConfigureAwait(false);
             await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await RollbackQuietlyAsync(transaction, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async Task<T> ExecuteInTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> action,
+        Func<CancellationToken, Task> beforeSave,
+        CancellationToken cancellationToken = default)
+    {
+        using var transaction = await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            T result = await action(cancellationToken).ConfigureAwait(false);
+            await beforeSave(cancellationToken).ConfigureAwait(false);
+            await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return result;
         }
         catch
         {

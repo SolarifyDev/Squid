@@ -5,13 +5,16 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Requests.Deployments.Process.Step;
 
-[RequiresPermission(Permission.ProcessView)]
+[RequiresPermission(Permission.ProcessView, InRunbookContext = Permission.RunbookView)]
 [MessageSummary("List the steps of a deployment process.")]
-public class GetDeploymentStepsRequest : IPaginatedRequest, ISpaceScoped
+public class GetDeploymentStepsRequest : IPaginatedRequest, IRunbookProcessScoped
 {
     public int? SpaceId { get; set; }
     [ResourceScope(ResourceKind.DeploymentProcess)]
     public int ProcessId { get; set; }
+    [ResourceScope(ResourceKind.Project)]
+    public int? ProjectId { get; set; }
+    public int? RunbookId { get; set; }
 
     public int PageIndex { get; set; } = 1;
 
@@ -30,4 +33,3 @@ public class GetDeploymentStepsResponseData
 
     public List<DeploymentStepDto> Steps { get; set; }
 }
-

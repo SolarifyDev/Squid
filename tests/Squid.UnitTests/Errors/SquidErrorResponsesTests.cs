@@ -19,6 +19,8 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
+using Squid.Core.Services.Deployments.Process;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
@@ -48,6 +50,11 @@ public class SquidErrorResponsesTests
     public static TheoryData<Type, HttpStatusCode> MappedStatuses => new()
     {
         { typeof(ValidationException), HttpStatusCode.BadRequest },
+        { typeof(RunbookNameConflictException), HttpStatusCode.Conflict },
+        { typeof(RunbookConflictException), HttpStatusCode.Conflict },
+        { typeof(RunbookValidationException), HttpStatusCode.BadRequest },
+        { typeof(RunbookEntityNotFoundException), HttpStatusCode.NotFound },
+        { typeof(ProcessContextMismatchException), HttpStatusCode.BadRequest },
         { typeof(UnauthorizedAccessException), HttpStatusCode.Unauthorized },
         { typeof(PermissionDeniedException), HttpStatusCode.Forbidden },
         { typeof(ResourceNotFoundException), HttpStatusCode.NotFound },
@@ -68,6 +75,7 @@ public class SquidErrorResponsesTests
         { typeof(OctopusImportSessionConcurrencyException), HttpStatusCode.Conflict },
         { typeof(OctopusImportSessionExpiredException), HttpStatusCode.Conflict },
         { typeof(ImportedServerTaskReadOnlyException), HttpStatusCode.Conflict },
+        { typeof(RunbookTaskOperationNotSupportedException), HttpStatusCode.Conflict },
         { typeof(VariableSetVersionConflictException), HttpStatusCode.Conflict },
         { typeof(OctopusRestException), HttpStatusCode.BadRequest },
         { typeof(OctopusImportSessionNotServerSourceException), HttpStatusCode.BadRequest },

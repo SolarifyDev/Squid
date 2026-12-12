@@ -92,6 +92,7 @@ public class TentaclePollingE2EFixture<TTestClass> : E2EFixtureBase<TTestClass>
                 MachineName = $"tentacle-polling-{TentacleSubscriptionId[..8]}",
                 Thumbprint = TentacleThumbprint,
                 SubscriptionId = TentacleSubscriptionId,
+                SpaceId = 1,
                 Roles = "linux-server",
                 Environments = EnvironmentName,
                 AgentVersion = "1.0.0-test"

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Process.Action;
+using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Process.Step;
 using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process.Step;
@@ -87,7 +88,13 @@ public class DeploymentStepServiceActionAssociationTests
         mocks.ActionEnvironment.Setup(p => p.GetActionEnvironmentsByActionIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionEnvironment> { new() { ActionId = 1, EnvironmentId = 5 }, new() { ActionId = 1, EnvironmentId = 10 } });
 
-        var result = await service.GetDeploymentStepByIdAsync(1, CancellationToken.None);
+        var result = await service.GetDeploymentStepAsync(
+            new Squid.Message.Requests.Deployments.Process.Step.GetDeploymentStepRequest
+            {
+                Id = 1,
+                ProcessId = 1
+            },
+            CancellationToken.None);
 
         result.Data.Actions[0].Environments.ShouldBe(new List<int> { 5, 10 });
     }
@@ -100,7 +107,13 @@ public class DeploymentStepServiceActionAssociationTests
         mocks.ActionExcludedEnvironment.Setup(p => p.GetActionExcludedEnvironmentsByActionIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionExcludedEnvironment> { new() { ActionId = 1, EnvironmentId = 99 } });
 
-        var result = await service.GetDeploymentStepByIdAsync(1, CancellationToken.None);
+        var result = await service.GetDeploymentStepAsync(
+            new Squid.Message.Requests.Deployments.Process.Step.GetDeploymentStepRequest
+            {
+                Id = 1,
+                ProcessId = 1
+            },
+            CancellationToken.None);
 
         result.Data.Actions[0].ExcludedEnvironments.ShouldBe(new List<int> { 99 });
     }
@@ -113,7 +126,13 @@ public class DeploymentStepServiceActionAssociationTests
         mocks.ActionChannel.Setup(p => p.GetActionChannelsByActionIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionChannel> { new() { ActionId = 1, ChannelId = 20 } });
 
-        var result = await service.GetDeploymentStepByIdAsync(1, CancellationToken.None);
+        var result = await service.GetDeploymentStepAsync(
+            new Squid.Message.Requests.Deployments.Process.Step.GetDeploymentStepRequest
+            {
+                Id = 1,
+                ProcessId = 1
+            },
+            CancellationToken.None);
 
         result.Data.Actions[0].Channels.ShouldBe(new List<int> { 20 });
     }
@@ -134,6 +153,38 @@ public class DeploymentStepServiceActionAssociationTests
         mocks.ActionChannel.Verify(p => p.AddActionChannelsAsync(It.Is<List<ActionChannel>>(list => list.Count == 1), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task InsertStep_WhenContextIsRejected_DoesNotMoveStepOrderOrInsertStep()
+    {
+        var (service, mocks, processContextGuard) = CreateServiceWithGuard();
+        processContextGuard
+            .Setup(guard => guard.ResolveProjectDeploymentAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ProcessContextMismatchException("Process context does not match."));
+
+        await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            service.InsertDeploymentStepAsync(BuildCreateCommand(), 1, CancellationToken.None));
+
+        mocks.Step.Verify(p => p.OpenStepOrderGapAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        mocks.Step.Verify(p => p.AddDeploymentStepAsync(It.IsAny<DeploymentStep>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task InsertAction_WhenContextIsRejected_DoesNotMoveActionOrderOrInsertAction()
+    {
+        var (service, mocks, processContextGuard) = CreateServiceWithGuard();
+        mocks.Step.Setup(p => p.GetDeploymentStepByIdAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DeploymentStep { Id = 1, ProcessId = 1 });
+        processContextGuard
+            .Setup(guard => guard.ResolveProjectDeploymentAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ProcessContextMismatchException("Process context does not match."));
+
+        await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            service.InsertActionAsync(1, new CreateOrUpdateDeploymentActionModel { Name = "Action" }, 1, CancellationToken.None));
+
+        mocks.Action.Verify(p => p.OpenActionOrderGapAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        mocks.Action.Verify(p => p.AddDeploymentActionAsync(It.IsAny<DeploymentAction>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // ========== Test Infrastructure ==========
 
     private record MockProviders(
@@ -148,6 +199,12 @@ public class DeploymentStepServiceActionAssociationTests
 
     private static (DeploymentStepService Service, MockProviders Mocks) CreateServiceWithMocks()
     {
+        var (service, mocks, _) = CreateServiceWithGuard();
+        return (service, mocks);
+    }
+
+    private static (DeploymentStepService Service, MockProviders Mocks, Mock<IProcessContextGuard> Guard) CreateServiceWithGuard()
+    {
         var mapper = new MapperConfiguration(cfg => cfg.AddProfile<DeploymentProcessMapping>()).CreateMapper();
 
         var stepProvider = new Mock<IDeploymentStepDataProvider>();
@@ -158,6 +215,30 @@ public class DeploymentStepServiceActionAssociationTests
         var actionExEnvProvider = new Mock<IActionExcludedEnvironmentDataProvider>();
         var actionChannelProvider = new Mock<IActionChannelDataProvider>();
         var actionMachineRoleProvider = new Mock<IActionMachineRoleDataProvider>();
+        var processContextGuard = new Mock<IProcessContextGuard>();
+
+        processContextGuard
+            .Setup(guard => guard.ResolveForWriteAsync(It.IsAny<ProcessContextRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessContext(
+                1,
+                1,
+                1,
+                ProcessContextKind.ProjectDeployment,
+                null));
+        processContextGuard
+            .Setup(guard => guard.ResolveForReadAsync(It.IsAny<ProcessContextRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessContext(
+                1,
+                1,
+                1,
+                ProcessContextKind.ProjectDeployment,
+                null));
+        actionProvider
+            .Setup(provider => provider.AllBelongToStepAsync(
+                It.IsAny<List<int>>(),
+                It.IsAny<int>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
 
         // Default: step insert assigns Id = 1
         stepProvider.Setup(p => p.AddDeploymentStepAsync(It.IsAny<DeploymentStep>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
@@ -173,7 +254,7 @@ public class DeploymentStepServiceActionAssociationTests
 
         // Default: GetStepById returns step with one action (for read tests)
         stepProvider.Setup(p => p.GetDeploymentStepByIdAsync(1, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DeploymentStep { Id = 1, Name = "Step 1", StepType = "Action", Condition = "Success" });
+            .ReturnsAsync(new DeploymentStep { Id = 1, ProcessId = 1, Name = "Step 1", StepType = "Action", Condition = "Success" });
         actionProvider.Setup(p => p.GetDeploymentActionsByStepIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentAction> { new() { Id = 1, StepId = 1, Name = "Action 1", ActionType = "Squid.Script" } });
         actionPropertyProvider.Setup(p => p.GetDeploymentActionPropertiesByActionIdAsync(1, It.IsAny<CancellationToken>()))
@@ -189,10 +270,24 @@ public class DeploymentStepServiceActionAssociationTests
         actionChannelProvider.Setup(p => p.GetActionChannelsByActionIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionChannel>());
 
-        var service = new DeploymentStepService(mapper, stepProvider.Object, stepPropertyProvider.Object, actionProvider.Object, actionPropertyProvider.Object, actionEnvProvider.Object, actionExEnvProvider.Object, actionChannelProvider.Object, actionMachineRoleProvider.Object, Mock.Of<IDeploymentStepSpaceReferences>(), Mock.Of<IDeploymentActionSpecCheck>(), new Lazy<IAtRestSecretProtector>(Mock.Of<IAtRestSecretProtector>));
+        var service = new DeploymentStepService(
+            mapper,
+            stepProvider.Object,
+            stepPropertyProvider.Object,
+            actionProvider.Object,
+            actionPropertyProvider.Object,
+            actionEnvProvider.Object,
+            actionExEnvProvider.Object,
+            actionChannelProvider.Object,
+            actionMachineRoleProvider.Object,
+            Mock.Of<IDeploymentStepSpaceReferences>(),
+            Mock.Of<IDeploymentActionSpecCheck>(),
+            new Lazy<IAtRestSecretProtector>(Mock.Of<IAtRestSecretProtector>),
+            processContextGuard.Object,
+            Mock.Of<Squid.Core.Services.Common.IGenericDataProvider>());
         var mocks = new MockProviders(stepProvider, stepPropertyProvider, actionProvider, actionPropertyProvider, actionEnvProvider, actionExEnvProvider, actionChannelProvider, actionMachineRoleProvider);
 
-        return (service, mocks);
+        return (service, mocks, processContextGuard);
     }
 
     private static CreateDeploymentStepCommand BuildCreateCommand(List<int> environments = null, List<int> excludedEnvironments = null, List<int> channels = null)

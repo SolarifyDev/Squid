@@ -90,7 +90,14 @@ public partial class SquidDbContext : IDocumentChangeAnnotator
         EnvironmentId = keys.EnvironmentId,
         MachineId = keys.MachineId,
         DocumentId = keys.DocumentId,
-        References = new DocumentEventReferences { DocumentType = documentType, Name = keys.Name, DocumentId = keys.DocumentId, Changes = changes }
+        References = new DocumentEventReferences
+        {
+            DocumentType = documentType,
+            DocumentId = keys.DocumentId,
+            ProjectId = documentType == "Runbook" ? keys.ProjectId : null,
+            Name = keys.Name,
+            Changes = changes
+        }
     };
 
     private void DetachAll(IEnumerable<Event> events)

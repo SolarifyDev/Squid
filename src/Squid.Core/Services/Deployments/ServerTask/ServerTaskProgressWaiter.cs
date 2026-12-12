@@ -3,6 +3,7 @@ using System.Text.Json;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
@@ -40,8 +41,9 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     private readonly ServerTaskProgressWaitSetting _setting;
     private readonly McpSetting _mcpSetting;
     private readonly IServerTaskStepReader _stepReader;
+    private readonly IRunbookTaskAccessGuard _runbookTaskAccessGuard;
 
-    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting)
+    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, IRunbookTaskAccessGuard runbookTaskAccessGuard)
     {
         _stepReader = stepReader;
         _mcpSetting = mcpSetting;
@@ -49,6 +51,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         _logDataProvider = logDataProvider;
         _activityLogDataProvider = activityLogDataProvider;
         _setting = setting;
+        _runbookTaskAccessGuard = runbookTaskAccessGuard;
     }
 
     public async Task<ServerTaskProgressUpdateDto> WaitAsync(WaitServerTaskProgressRequest request, CancellationToken ct = default)
@@ -118,6 +121,8 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         var task = await _taskDataProvider.GetServerTaskByIdNoTrackingAsync(request.TaskId, ct).ConfigureAwait(false);
 
         if (task == null) return null;
+
+        await _runbookTaskAccessGuard.EnsureCanViewAsync(task, ct).ConfigureAwait(false);
 
         var lines = await _logDataProvider.GetLogsByTaskIdAfterSequenceAsync(request.TaskId, request.AfterSequenceNumber, take + 1, ct).ConfigureAwait(false);
 

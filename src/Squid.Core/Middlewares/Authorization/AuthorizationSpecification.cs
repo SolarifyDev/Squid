@@ -3,12 +3,14 @@ using Mediator.Net.Pipeline;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Message.Attributes;
 using Squid.Message.Constants;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
+using Squid.Message.Requests.Deployments.Runbook;
 
 namespace Squid.Core.Middlewares.Authorization;
 
@@ -61,7 +63,7 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         // rejected.
         if (_currentUser.Id == null)
             throw new PermissionDeniedException(
-                attributes[0].Permission,
+                attributes[0].ForMessage(message),
                 "Authorization rejected: user identity not resolved. Either no valid auth token, " +
                 "or the request is in a non-HTTP scope without InternalUser. Fail-closed safety check (P1-D.6).");
 
@@ -69,9 +71,22 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
 
         if (required.Count == 0) return ResourceScopeFrame.Unrestricted;
 
-        EnsureSpaceContext(required, spaceId);
+        var permissions = required.Select(a => a.ForMessage(message)).ToList();
+        if (spaceId == null && message is IRunbookRunReadRequest runRead)
+        {
+            var spaces = await _targetResolver.ResolveSpacesAsync(message, cancellationToken).ConfigureAwait(false);
+            if (spaces.SpaceIds.Count != 1)
+                throw new RunbookEntityNotFoundException("Runbook Run", runRead.RunId);
+            spaceId = spaces.SpaceIds.Single();
+        }
 
-        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, required.Select(a => a.Permission).ToList(), ct => _targetResolver.ResolveAsync(message, ct)) { ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct), ChangesResources = message is ICommand };
+        EnsureSpaceContext(permissions, spaceId);
+
+        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, permissions, ct => _targetResolver.ResolveAsync(message, ct))
+        {
+            ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct),
+            ChangesResources = message is ICommand
+        };
 
         var grants = await _authorizationService.AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);
 
@@ -101,12 +116,12 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         return Task.CompletedTask;
     }
 
-    private static void EnsureSpaceContext(List<RequiresPermissionAttribute> attributes, int? spaceId)
+    private static void EnsureSpaceContext(List<Permission> permissions, int? spaceId)
     {
-        foreach (var attr in attributes)
+        foreach (var permission in permissions)
         {
-            if (attr.Permission.GetScope() == PermissionScope.SpaceOnly && spaceId == null)
-                throw new PermissionDeniedException(attr.Permission, "SpaceOnly permission requires SpaceId context. Command must implement ISpaceScoped.");
+            if (permission.GetScope() == PermissionScope.SpaceOnly && spaceId == null)
+                throw new PermissionDeniedException(permission, "SpaceOnly permission requires SpaceId context. Command must implement ISpaceScoped.");
         }
     }
 }

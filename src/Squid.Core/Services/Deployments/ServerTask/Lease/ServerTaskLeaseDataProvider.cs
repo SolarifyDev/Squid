@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Message.Models.Deployments.ServerTask;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 using ServerTaskLogEntity = Squid.Core.Persistence.Entities.Deployments.ServerTaskLog;
@@ -59,12 +60,13 @@ public class ServerTaskLeaseDataProvider(IRepository repository) : IServerTaskLe
     public async Task<List<StaleServerTask>> GetStaleAsync(TimeSpan staleAfter, int take, CancellationToken ct = default)
     {
         var stale = await repository.QueryNoTracking<ServerTaskEntity>(IsStale(staleAfter))
-            .OrderBy(t => t.LeaseRenewedAt)
+            .OrderBy(t => t.ServerTaskType == RunbookTaskTypes.Runbook ? 1 : 0)
+            .ThenBy(t => t.LeaseRenewedAt ?? t.LastModifiedDate)
             .Take(take)
-            .Select(t => new { t.Id, t.State, t.LeaseOwner })
+            .Select(t => new { t.Id, t.State, t.LeaseOwner, t.ServerTaskType })
             .ToListAsync(ct).ConfigureAwait(false);
 
-        return stale.Select(t => new StaleServerTask(t.Id, t.State, t.LeaseOwner)).ToList();
+        return stale.Select(t => new StaleServerTask(t.Id, t.State, t.LeaseOwner) { ServerTaskType = t.ServerTaskType }).ToList();
     }
 
     public Task<int> RecoverAsync(StaleServerTask task, string toState, TimeSpan staleAfter, CancellationToken ct = default)
@@ -109,7 +111,9 @@ public class ServerTaskLeaseDataProvider(IRepository repository) : IServerTaskLe
     private static Expression<Func<ServerTaskEntity, bool>> Running()
         => t => t.State == TaskState.Executing || t.State == TaskState.Cancelling;
 
-    private static Expression<Func<ServerTaskEntity, bool>> IsStale(TimeSpan staleAfter) => Both(Running(), StaleLease(staleAfter));
+    private static Expression<Func<ServerTaskEntity, bool>> IsStale(TimeSpan staleAfter)
+        => Both(Running(), Either(StaleLease(staleAfter),
+            Both(t => t.ServerTaskType == RunbookTaskTypes.Runbook, UnleasedAndLongUntouched(staleAfter))));
 
     // The candidate as it was read: the same state, the same owner, still silent for the threshold. A renewal or a takeover in between makes this false.
     private static Expression<Func<ServerTaskEntity, bool>> StillStale(StaleServerTask task, TimeSpan staleAfter)

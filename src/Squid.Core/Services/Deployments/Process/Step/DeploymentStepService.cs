@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Common;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Security;
@@ -34,8 +35,10 @@ public interface IDeploymentStepService : IScopedDependency
 
     Task<GetDeploymentStepResponse> GetDeploymentStepByIdAsync(int id, CancellationToken cancellationToken);
 
-    /// <summary>The step, when it belongs to <paramref name="processId"/> (any process when null); otherwise not found.</summary>
+    /// <summary>The step, when it belongs to <paramref name="processId"/> (any project deployment process when null).</summary>
     Task<GetDeploymentStepResponse> GetDeploymentStepAsync(int id, int? processId, CancellationToken cancellationToken);
+
+    Task<GetDeploymentStepResponse> GetDeploymentStepAsync(GetDeploymentStepRequest request, CancellationToken cancellationToken);
 
     Task<GetDeploymentStepsResponse> GetDeploymentStepsAsync(GetDeploymentStepsRequest request, CancellationToken cancellationToken);
 
@@ -59,6 +62,8 @@ public class DeploymentStepService : IDeploymentStepService
     private readonly IDeploymentStepSpaceReferences _spaceReferences;
     private readonly IDeploymentActionSpecCheck _actionSpecCheck;
     private readonly Lazy<IAtRestSecretProtector> _protector;
+    private readonly IProcessContextGuard _processContextGuard;
+    private readonly IGenericDataProvider _transactions;
 
     public DeploymentStepService(
         IMapper mapper,
@@ -72,7 +77,9 @@ public class DeploymentStepService : IDeploymentStepService
         IActionMachineRoleDataProvider actionMachineRoleDataProvider,
         IDeploymentStepSpaceReferences spaceReferences,
         IDeploymentActionSpecCheck actionSpecCheck,
-        Lazy<IAtRestSecretProtector> protector)
+        Lazy<IAtRestSecretProtector> protector,
+        IProcessContextGuard processContextGuard,
+        IGenericDataProvider transactions)
     {
         _mapper = mapper;
         _stepDataProvider = stepDataProvider;
@@ -86,10 +93,22 @@ public class DeploymentStepService : IDeploymentStepService
         _spaceReferences = spaceReferences;
         _actionSpecCheck = actionSpecCheck;
         _protector = protector;
+        _processContextGuard = processContextGuard;
+        _transactions = transactions;
     }
 
-    public async Task<DeploymentStepCreatedEvent> CreateDeploymentStepAsync(CreateDeploymentStepCommand command, CancellationToken cancellationToken)
+    public Task<DeploymentStepCreatedEvent> CreateDeploymentStepAsync(CreateDeploymentStepCommand command, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => CreateStepCoreAsync(command, ct), cancellationToken);
+
+    private async Task<DeploymentStepCreatedEvent> CreateStepCoreAsync(CreateDeploymentStepCommand command, CancellationToken cancellationToken)
     {
+        await ResolveWriteContextAsync(
+            command.ProcessId,
+            command.ProjectId,
+            command.RunbookId,
+            command.SpaceId,
+            cancellationToken).ConfigureAwait(false);
+
         await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
 
         var stepOrder = await ResolveNextStepOrderAsync(command.ProcessId, cancellationToken).ConfigureAwait(false);
@@ -97,8 +116,15 @@ public class DeploymentStepService : IDeploymentStepService
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<DeploymentStepCreatedEvent> InsertDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
+    public Task<DeploymentStepCreatedEvent> InsertDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => InsertStepCoreAsync(command, stepOrder, ct), cancellationToken);
+
+    private async Task<DeploymentStepCreatedEvent> InsertStepCoreAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
     {
+        // The importer and deployment-plan applier have already authorized the parent operation.
+        await _processContextGuard.ResolveProjectDeploymentAsync(command.ProcessId, command.ProjectId, runbookId: command.RunbookId,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
         await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
 
         await _stepDataProvider.OpenStepOrderGapAsync(command.ProcessId, stepOrder, cancellationToken).ConfigureAwait(false);
@@ -108,6 +134,14 @@ public class DeploymentStepService : IDeploymentStepService
 
     public async Task<int> InsertActionAsync(int stepId, CreateOrUpdateDeploymentActionModel action, int actionOrder, CancellationToken cancellationToken)
     {
+        var step = await _stepDataProvider.GetDeploymentStepByIdAsync(stepId, cancellationToken).ConfigureAwait(false);
+        if (step == null)
+        {
+            throw new DeploymentEntityNotFoundException("DeploymentStep", stepId);
+        }
+
+        await _processContextGuard.ResolveProjectDeploymentAsync(step.ProcessId, cancellationToken: cancellationToken).ConfigureAwait(false);
+
         await _spaceReferences.EnsureInStepSpaceAsync(stepId, [action], cancellationToken).ConfigureAwait(false);
 
         _actionSpecCheck.PrepareForSave([action], "Actions", agentCall: false);
@@ -147,11 +181,27 @@ public class DeploymentStepService : IDeploymentStepService
         return new DeploymentStepCreatedEvent { Data = stepWithRelatedData, Warnings = warnings };
     }
 
-    public async Task<DeploymentStepUpdatedEvent> UpdateDeploymentStepAsync(UpdateDeploymentStepCommand command, CancellationToken cancellationToken)
+    public Task<DeploymentStepUpdatedEvent> UpdateDeploymentStepAsync(UpdateDeploymentStepCommand command, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => UpdateStepCoreAsync(command, ct), cancellationToken);
+
+    private async Task<DeploymentStepUpdatedEvent> UpdateStepCoreAsync(UpdateDeploymentStepCommand command, CancellationToken cancellationToken)
     {
         var step = await _stepDataProvider.GetDeploymentStepByIdAsync(command.Id, cancellationToken).ConfigureAwait(false);
         
         if (step == null || !BelongsToProcess(step.ProcessId, command.ProcessId)) throw new DeploymentEntityNotFoundException("DeploymentStep", command.Id);
+
+        await ResolveWriteContextAsync(
+            step.ProcessId,
+            command.ProjectId,
+            command.RunbookId,
+            command.SpaceId,
+            cancellationToken).ConfigureAwait(false);
+
+        await ValidateSubmittedActionIdsAsync(
+            step.Id,
+            command.Step.Actions,
+            command.RunbookId.HasValue,
+            cancellationToken).ConfigureAwait(false);
 
         await _spaceReferences.EnsureInStepSpaceAsync(step.Id, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
 
@@ -194,10 +244,38 @@ public class DeploymentStepService : IDeploymentStepService
             throw new FluentValidation.ValidationException(errors.Select(e => new FluentValidation.Results.ValidationFailure(e.Field, e.Message)));
     }
 
-    public async Task<DeploymentStepDeletedEvent> DeleteDeploymentStepsAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken)
+    public Task<DeploymentStepDeletedEvent> DeleteDeploymentStepsAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => DeleteStepsCoreAsync(command, ct), cancellationToken);
+
+    private async Task<DeploymentStepDeletedEvent> DeleteStepsCoreAsync(DeleteDeploymentStepCommand command, CancellationToken cancellationToken)
     {
-        var steps = (await _stepDataProvider.GetDeploymentStepsByIdsAsync(command.Ids, cancellationToken).ConfigureAwait(false)).Where(s => BelongsToProcess(s.ProcessId, command.ProcessId)).ToList();
+        if (command.RunbookId.HasValue && (command.Ids == null
+            || command.Ids.Count == 0
+            || command.Ids.Any(id => id <= 0)
+            || command.Ids.Distinct().Count() != command.Ids.Count))
+        {
+            throw new ProcessContextMismatchException(
+                "Every submitted deployment step ID must be positive and unique.");
+        }
+
+        var steps = (await _stepDataProvider.GetDeploymentStepsByIdsAsync(command.Ids, cancellationToken).ConfigureAwait(false))
+            .Where(s => BelongsToProcess(s.ProcessId, command.ProcessId)).ToList();
         var processIds = steps.Select(s => s.ProcessId).Distinct().ToList();
+
+        if (command.RunbookId.HasValue)
+        {
+            await ResolveSubmittedStepsAsync(
+                command.Ids, steps, command.ProcessId, command.ProjectId, command.RunbookId, command.SpaceId,
+                cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            // Preserve the deployment API's batch delete and FailIds response, but do
+            // not let any part of a mixed batch target a Runbook without its context.
+            var projectSpaceId = command.ProjectId.HasValue ? command.SpaceId : null;
+            foreach (var processId in processIds)
+                await ResolveWriteContextAsync(processId, command.ProjectId, null, projectSpaceId, cancellationToken).ConfigureAwait(false);
+        }
 
         await _stepDataProvider.DeleteDeploymentStepsAsync(steps, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -213,13 +291,34 @@ public class DeploymentStepService : IDeploymentStepService
         };
     }
 
-    public Task<DeploymentStepsReorderedEvent> ReorderDeploymentStepsAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken) => ReorderAsync(command.ProcessId, command.StepOrders, cancellationToken);
+    public Task<DeploymentStepsReorderedEvent> ReorderDeploymentStepsAsync(ReorderDeploymentStepsCommand command, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => ReorderAsync(
+            command.ProcessId, command.StepOrders, command.SpaceId, command.ProjectId, command.RunbookId, ct), cancellationToken);
 
-    public Task<DeploymentStepsReorderedEvent> UpdateDeploymentStepOrderAsync(UpdateDeploymentStepOrderCommand command, CancellationToken cancellationToken) => ReorderAsync(command.ProcessId, command.StepOrders, cancellationToken);
+    public Task<DeploymentStepsReorderedEvent> UpdateDeploymentStepOrderAsync(UpdateDeploymentStepOrderCommand command, CancellationToken cancellationToken) =>
+        SaveDraftEditAsync(command.RunbookId, ct => ReorderAsync(
+            command.ProcessId, command.StepOrders, command.SpaceId, null, command.RunbookId, ct), cancellationToken);
 
-    private async Task<DeploymentStepsReorderedEvent> ReorderAsync(int processId, List<StepOrderItem> stepOrders, CancellationToken cancellationToken)
+    // Publishing may read the draft at any time. All writes for one edit must become visible together.
+    private Task<T> SaveDraftEditAsync<T>(int? runbookId, Func<CancellationToken, Task<T>> edit, CancellationToken ct) =>
+        runbookId.HasValue ? _transactions.ExecuteInTransactionAsync(edit, ct) : edit(ct);
+
+    private async Task<DeploymentStepsReorderedEvent> ReorderAsync(
+        int processId, List<StepOrderItem> stepOrders, int? spaceId, int? projectId, int? runbookId,
+        CancellationToken cancellationToken)
     {
+        await ResolveWriteContextAsync(processId, projectId, runbookId, spaceId, cancellationToken).ConfigureAwait(false);
+
         var existingSteps = await _stepDataProvider.GetDeploymentStepsByProcessIdAsync(processId, cancellationToken).ConfigureAwait(false);
+        if (runbookId.HasValue)
+        {
+            if (stepOrders.Select(o => o.StepId).Distinct().Count() != stepOrders.Count)
+                throw new ProcessContextMismatchException("Every submitted deployment step must be unique.");
+
+            await ResolveSubmittedStepsAsync(
+                stepOrders.Select(o => o.StepId).ToList(),
+                existingSteps, processId, projectId, runbookId, spaceId, cancellationToken).ConfigureAwait(false);
+        }
 
         var existingStepIds = existingSteps.Select(s => s.Id).ToHashSet();
         var submittedStepIds = stepOrders.Select(o => o.StepId).ToHashSet();
@@ -261,24 +360,22 @@ public class DeploymentStepService : IDeploymentStepService
         return new DeploymentStepsReorderedEvent { Data = reorderedSteps };
     }
 
-    public Task<GetDeploymentStepResponse> GetDeploymentStepByIdAsync(int id, CancellationToken cancellationToken) => GetDeploymentStepAsync(id, null, cancellationToken);
-
-    public async Task<GetDeploymentStepResponse> GetDeploymentStepAsync(int id, int? processId, CancellationToken cancellationToken)
-    {
-        var step = await GetStepWithRelatedDataAsync(id, cancellationToken).ConfigureAwait(false);
-        
-        if (step == null || !BelongsToProcess(step.ProcessId, processId)) throw new DeploymentEntityNotFoundException("DeploymentStep", id);
-        
-        return new GetDeploymentStepResponse { Data = step };
-    }
-
     public async Task<ListDeploymentStepsResponse> ListDeploymentStepsAsync(ListDeploymentStepsRequest request, CancellationToken cancellationToken)
     {
-        var page = await _stepDataProvider.GetDeploymentStepPageAsync(request.ProcessId, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+        PagedResult<DeploymentStep> page;
+        if (request.RunbookId is int runbookId)
+        {
+            await ResolveReadContextAsync(request.ProcessId, null, runbookId, request.SpaceId, cancellationToken).ConfigureAwait(false);
+            page = await _stepDataProvider.GetRunbookStepPageAsync(request.ProcessId, runbookId, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            page = await _stepDataProvider.GetDeploymentStepPageAsync(request.ProcessId, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
+        }
         var items = new List<DeploymentStepDto>();
 
         foreach (var step in page.Items)
-            items.Add(await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false));
+            items.Add(await BuildStepDtoAsync(step, cancellationToken).ConfigureAwait(false));
 
         return new ListDeploymentStepsResponse { Data = new PagedResult<DeploymentStepDto> { Items = items, TotalCount = page.TotalCount } };
     }
@@ -288,6 +385,13 @@ public class DeploymentStepService : IDeploymentStepService
 
     public async Task<GetDeploymentStepsResponse> GetDeploymentStepsAsync(GetDeploymentStepsRequest request, CancellationToken cancellationToken)
     {
+        await ResolveReadContextAsync(
+            request.ProcessId,
+            request.ProjectId,
+            request.RunbookId,
+            request.SpaceId,
+            cancellationToken).ConfigureAwait(false);
+
         var (count, data) = await _stepDataProvider.GetDeploymentStepPagingAsync(
             request.ProcessId, request.PageIndex, request.PageSize, cancellationToken).ConfigureAwait(false);
 
@@ -306,12 +410,158 @@ public class DeploymentStepService : IDeploymentStepService
         };
     }
 
+    public Task<GetDeploymentStepResponse> GetDeploymentStepByIdAsync(int id, CancellationToken cancellationToken) =>
+        GetDeploymentStepAsync(id, null, cancellationToken);
+
+    public Task<GetDeploymentStepResponse> GetDeploymentStepAsync(int id, int? processId, CancellationToken cancellationToken) =>
+        GetDeploymentStepAsync(new GetDeploymentStepRequest { Id = id, ProcessId = processId }, cancellationToken);
+
+    public async Task<GetDeploymentStepResponse> GetDeploymentStepAsync(
+        GetDeploymentStepRequest request,
+        CancellationToken cancellationToken)
+    {
+        var step = await _stepDataProvider.GetDeploymentStepByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
+        if (step == null || !BelongsToProcess(step.ProcessId, request.ProcessId))
+        {
+            throw new DeploymentEntityNotFoundException("DeploymentStep", request.Id);
+        }
+
+        // A legacy by-id read relies on the mediator for the named space. Explicit
+        // process, project, or Runbook context must match the persisted step.
+        var hasExplicitContext = request.ProcessId.HasValue || request.ProjectId.HasValue || request.RunbookId.HasValue;
+
+        await ResolveReadContextAsync(
+            step.ProcessId,
+            request.ProjectId,
+            request.RunbookId,
+            hasExplicitContext ? request.SpaceId : null,
+            cancellationToken,
+            explicitProcessId: request.ProcessId.HasValue).ConfigureAwait(false);
+
+        var stepWithRelatedData = await BuildStepDtoAsync(step, cancellationToken).ConfigureAwait(false);
+        return new GetDeploymentStepResponse { Data = stepWithRelatedData };
+    }
+
+    private async Task<ProcessContext> ResolveReadContextAsync(
+        int processId,
+        int? projectId,
+        int? runbookId,
+        int? spaceId,
+        CancellationToken cancellationToken,
+        bool explicitProcessId = true)
+    {
+        if (!explicitProcessId && processId <= 0)
+        {
+            throw new ProcessContextMismatchException(
+                "ProcessId context is required when a step has no persisted process.");
+        }
+
+        return await _processContextGuard.ResolveForReadAsync(
+            new ProcessContextRequest(processId, runbookId.HasValue ? spaceId : null, projectId, runbookId),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ProcessContext> ResolveWriteContextAsync(
+        int processId,
+        int? projectId,
+        int? runbookId,
+        int? spaceId,
+        CancellationToken cancellationToken)
+    {
+        return await _processContextGuard.ResolveForWriteAsync(
+            new ProcessContextRequest(processId, runbookId.HasValue ? spaceId : null, projectId, runbookId),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ResolveSubmittedStepsAsync(
+        IReadOnlyCollection<int> submittedStepIds,
+        List<DeploymentStep> persistedSteps,
+        int? expectedProcessId,
+        int? projectId,
+        int? runbookId,
+        int? spaceId,
+        CancellationToken cancellationToken)
+    {
+        var distinctStepIds = submittedStepIds?.Where(id => id > 0).Distinct().ToList()
+            ?? new List<int>();
+        var distinctPersistedSteps = persistedSteps
+            .Where(step => distinctStepIds.Contains(step.Id))
+            .ToList();
+
+        if (distinctStepIds.Count == 0 || distinctPersistedSteps.Count != distinctStepIds.Count)
+        {
+            throw new ProcessContextMismatchException(
+                "Every submitted deployment step must exist in the resolved process.");
+        }
+
+        var processIds = distinctPersistedSteps.Select(step => step.ProcessId).Distinct().ToList();
+        if (processIds.Count != 1)
+        {
+            throw new ProcessContextMismatchException(
+                "Every submitted deployment step must belong to the same process.");
+        }
+
+        var resolvedProcessId = processIds[0];
+        if (expectedProcessId.HasValue && resolvedProcessId != expectedProcessId.Value)
+        {
+            throw new ProcessContextMismatchException(
+                $"Submitted deployment steps do not belong to process {expectedProcessId.Value}.");
+        }
+
+        var request = new ProcessContextRequest(resolvedProcessId, spaceId, projectId, runbookId);
+        await _processContextGuard.ResolveForWriteAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ValidateSubmittedActionIdsAsync(
+        int stepId,
+        List<CreateOrUpdateDeploymentActionModel> actions,
+        bool isRunbook,
+        CancellationToken cancellationToken)
+    {
+        if (actions == null || actions.Count == 0)
+        {
+            return;
+        }
+
+        var submittedActionIds = actions
+            .Where(action => action.Id is > 0)
+            .Select(action => action.Id.Value)
+            .ToList();
+
+        if (submittedActionIds.Count != submittedActionIds.Distinct().Count())
+        {
+            if (isRunbook)
+                throw new ProcessContextMismatchException("A deployment action cannot be submitted more than once.");
+
+            var duplicateId = submittedActionIds.GroupBy(id => id).First(group => group.Count() > 1).Key;
+            throw new InvalidOperationException($"DeploymentAction {duplicateId} was submitted more than once.");
+        }
+
+        if (submittedActionIds.Count == 0)
+        {
+            return;
+        }
+
+        var allBelongToStep = await _actionDataProvider
+            .AllBelongToStepAsync(submittedActionIds, stepId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!allBelongToStep)
+        {
+            throw new ProcessContextMismatchException(
+                "Every submitted deployment action must belong to the resolved deployment step.");
+        }
+    }
+
     private async Task<DeploymentStepDto> GetStepWithRelatedDataAsync(int stepId, CancellationToken cancellationToken)
     {
         var step = await _stepDataProvider.GetDeploymentStepByIdAsync(stepId, cancellationToken).ConfigureAwait(false);
-        
-        if (step == null) return null;
 
+        return step == null ? null : await BuildStepDtoAsync(step, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<DeploymentStepDto> BuildStepDtoAsync(DeploymentStep step, CancellationToken cancellationToken)
+    {
         var mappedStep = _mapper.Map<DeploymentStepDto>(step);
 
         var stepProperties = await _stepPropertyDataProvider.GetDeploymentStepPropertiesByStepIdAsync(step.Id, cancellationToken).ConfigureAwait(false);

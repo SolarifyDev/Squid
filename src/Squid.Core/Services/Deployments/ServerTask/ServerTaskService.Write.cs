@@ -1,3 +1,4 @@
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Message.Enums.Deployments;
@@ -14,6 +15,9 @@ public partial class ServerTaskService
 
         if (task == null)
             throw new ServerTaskNotFoundException(taskId);
+
+        if (string.Equals(task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase))
+            throw new RunbookTaskOperationNotSupportedException(taskId, "Deployment execution");
 
         var wasPaused = string.Equals(task.State, TaskState.Paused, StringComparison.OrdinalIgnoreCase);
         var tookOver = false;
