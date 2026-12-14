@@ -62,12 +62,12 @@ public partial class PlanService
 
     private async Task AskForSecretsAsync(OperationContext op, CancellationToken ct)
     {
-        var readOnly = await AsksNothingAsync(op, ct).ConfigureAwait(false);
+        var asksNothing = await AsksNothingAsync(op, ct).ConfigureAwait(false);
 
-        foreach (var site in op.Secrets.Where(s => s.Source != PlanSecrets.Generate)) await AskForSecretAsync(op, site, readOnly, ct).ConfigureAwait(false);
+        foreach (var site in op.Secrets.Where(s => s.Source != PlanSecrets.Generate)) await AskForSecretAsync(op, site, asksNothing, ct).ConfigureAwait(false);
     }
 
-    // Asking opens a slot and invites a person to type a real secret: not for a change an AI agent's ReadOnly space will refuse. Only a marker that
+    // Asking opens a slot and invites a person to type a real secret: not for a change an AI agent's space will refuse (ReadOnly or Disabled: only Enabled lets one through). Only a marker that
     // asks makes this look at the policy, so a plan without one reads nothing more. A message in no space is refused by the dry run, which says so.
     private async Task<bool> AsksNothingAsync(OperationContext op, CancellationToken ct)
     {
@@ -75,7 +75,7 @@ public partial class PlanService
 
         try
         {
-            return await agentGate.AccessOfAsync(op.Bound.Message, ct).ConfigureAwait(false) == AgentAccess.ReadOnly;
+            return await agentGate.AccessOfAsync(op.Bound.Message, ct).ConfigureAwait(false) != AgentAccess.Enabled;
         }
         catch (AiAgentSpaceUnresolvedException)
         {
@@ -83,11 +83,11 @@ public partial class PlanService
         }
     }
 
-    private async Task AskForSecretAsync(OperationContext op, PlanSecretSite site, bool readOnly, CancellationToken ct)
+    private async Task AskForSecretAsync(OperationContext op, PlanSecretSite site, bool asksNothing, CancellationToken ct)
     {
-        if (readOnly && site.Source == PlanSecrets.New)
+        if (asksNothing && site.Source == PlanSecrets.New)
         {
-            op.Preview.Blockers.Add(new PlanIssueDto { Code = PlanIssueCodes.AiAgentWritesDisabled, Field = site.Field, Message = $"This space is read-only for AI agents, so the plan cannot be applied and nobody is asked to enter '{site.Label ?? site.Field}'; an owner has to allow agent changes in the space first" });
+            op.Preview.Blockers.Add(new PlanIssueDto { Code = PlanIssueCodes.AiAgentWritesDisabled, Field = site.Field, Message = $"This space does not allow AI agents to make changes (it is read-only or disabled for them), so the plan cannot be applied and nobody is asked to enter '{LabelOf(site)}'; an owner has to allow agent changes in the space first" });
             return;
         }
 
@@ -104,9 +104,11 @@ public partial class PlanService
         else _ctx.SecretsExpireAt = _ctx.SecretsExpireAt is { } earliest && earliest < slot.ExpiresAt ? earliest : slot.ExpiresAt;
     }
 
+    private static string LabelOf(PlanSecretSite site) => string.IsNullOrWhiteSpace(site.Label) ? site.Field.Split('/').Last() : site.Label.Trim();
+
     private async Task<SecretSlotDto> TryAskAsync(OperationContext op, PlanSecretSite site, SecretSlotTarget target, CancellationToken ct)
     {
-        var label = string.IsNullOrWhiteSpace(site.Label) ? site.Field.Split('/').Last() : site.Label.Trim();
+        var label = LabelOf(site);
 
         try
         {

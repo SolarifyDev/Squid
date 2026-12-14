@@ -47,9 +47,9 @@ public class PlanReadOnlySecretPreviewTests
     [Theory]
     [InlineData(true, AgentAccess.Enabled, 1, false)]   // agent, Enabled: asked as before
     [InlineData(true, AgentAccess.ReadOnly, 0, true)]   // agent, ReadOnly: no slot, a blocker says why
-    [InlineData(true, AgentAccess.Disabled, 1, false)]  // agent, Disabled: refused by the pipe's own gate, not here
+    [InlineData(true, AgentAccess.Disabled, 0, true)]   // agent, Disabled: no slot either
     [InlineData(false, AgentAccess.ReadOnly, 1, false)] // a person: the policy is none of their business
-    public async Task ANewSecret_IsAskedFor_UnlessAnAiAgentPreviewsInAReadOnlySpace(bool aiAgent, AgentAccess access, int asked, bool refusedHere)
+    public async Task ANewSecret_IsAskedFor_UnlessAnAiAgentPreviewsInASpaceThatIsNotEnabled(bool aiAgent, AgentAccess access, int asked, bool refusedHere)
     {
         _origin.SetupGet(o => o.IsAiAgent).Returns(aiAgent);
         _gate.Setup(g => g.AccessOfAsync(It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync(access);

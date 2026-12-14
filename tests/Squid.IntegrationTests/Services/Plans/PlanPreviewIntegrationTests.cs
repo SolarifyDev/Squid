@@ -67,7 +67,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 
     public enum Credential { Session, UserKey, AiAgentKey }
 
-    public enum AgentAccessSetting { Enabled = 1, ReadOnly = 2 }
+    public enum AgentAccessSetting { Enabled = 1, ReadOnly = 2, Disabled = 3 }
 
     [Fact]
     public async Task PreviewOfACreateUpdateDeleteAndDeployment_WritesNothing_ReservesNoKey_AndIssuesAToken()
@@ -178,7 +178,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
     [InlineData(Credential.AiAgentKey, AgentAccessSetting.ReadOnly, 0)]
     [InlineData(Credential.AiAgentKey, AgentAccessSetting.Enabled, 1)]
     [InlineData(Credential.UserKey, AgentAccessSetting.ReadOnly, 1)]
-    public async Task ANewSecret_OpensNoSlot_WhenAnAiAgentPreviewsInAReadOnlySpace(Credential credential, AgentAccessSetting access, int slots)
+    public async Task ANewSecret_OpensNoSlot_WhenAnAiAgentPreviewsInASpaceThatIsNotEnabled(Credential credential, AgentAccessSetting access, int slots)
     {
         var world = await SeedAsync();
         await ExecuteSqlAsync($"INSERT INTO space_agent_policy (space_id, agent_access, medium_risk_mode, created_date, created_by, last_modified_date, last_modified_by) VALUES (1, {(int)access}, 1, now(), 1, now(), 1) ON CONFLICT (space_id) DO UPDATE SET agent_access = EXCLUDED.agent_access");
@@ -190,12 +190,31 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 
             (await ScalarAsync<long>("SELECT count(*) FROM secret_slot")).ShouldBe(slots);
             plan.SecretsNeeded.Count.ShouldBe(slots);
-            // In a ReadOnly space the dry run's own gate refuses the change too, so the plan is blocked twice over: once for the secret, once for the message.
-            plan.Operations.Single().Blockers.Select(b => b.Code).ShouldBe(slots == 0 ? [PlanIssueCodes.AiAgentWritesDisabled, PlanIssueCodes.AiAgentWritesDisabled] : [PlanIssueCodes.SecretNeeded]);
+            // The dry run's own gate refuses the change too (ReadOnly), so the plan is blocked twice over: once for the secret, once for the message.
+            plan.Operations.Single().Blockers.Select(b => b.Code).ShouldBe(slots == 0 ? [PlanIssueCodes.AiAgentWritesDisabled, access == AgentAccessSetting.Disabled ? PlanIssueCodes.AiAgentAccessDisabled : PlanIssueCodes.AiAgentWritesDisabled] : [PlanIssueCodes.SecretNeeded]);
             plan.Operations.Single().Blockers.Count(b => b.Code == PlanIssueCodes.AiAgentWritesDisabled && b.Field == "/body/variables/0/value").ShouldBe(slots == 0 ? 1 : 0);
             plan.Token.ShouldBeNull();
 
-            if (slots == 0) (await SnapshotAsync()).ShouldBe(before, "a ReadOnly preview must not write a single row, a secret slot included");
+            if (slots == 0) (await SnapshotAsync()).ShouldBe(before, "a preview in a space that is not Enabled must not write a single row, a secret slot included");
+        }
+        finally
+        {
+            await ExecuteSqlAsync("DELETE FROM space_agent_policy WHERE space_id = 1; DELETE FROM secret_slot");
+        }
+    }
+
+    // A Disabled space refuses the plan request itself before any operation is previewed, so no slot can be asked for there either.
+    [Fact]
+    public async Task APlanPreview_ByAnAiAgentInADisabledSpace_IsRefusedWholesale_AndOpensNoSlot()
+    {
+        var world = await SeedAsync();
+        await ExecuteSqlAsync($"INSERT INTO space_agent_policy (space_id, agent_access, medium_risk_mode, created_date, created_by, last_modified_date, last_modified_by) VALUES (1, {(int)AgentAccessSetting.Disabled}, 1, now(), 1, now(), 1) ON CONFLICT (space_id) DO UPDATE SET agent_access = EXCLUDED.agent_access");
+
+        try
+        {
+            await Should.ThrowAsync<Squid.Core.Services.AiAgents.Exceptions.AiAgentAccessDisabledException>(() => PreviewAsync(Credential.AiAgentKey, Allowed, Binder(world), null, "secret-ask"));
+
+            (await ScalarAsync<long>("SELECT count(*) FROM secret_slot")).ShouldBe(0L);
         }
         finally
         {
