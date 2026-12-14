@@ -169,6 +169,32 @@ public class SecretStepPropertiesE2ETests : IClassFixture<ApiHostE2EFixture<Secr
         (await ScalarAsync($"SELECT count(*)::text FROM idempotency_record r WHERE position('{password}' in r::text) > 0")).ShouldBe("0");
     }
 
+    // A slot is a row and a link that invites a person to type a real secret: not for a plan an agent can never apply in a ReadOnly space.
+    [Fact]
+    public async Task AgentPlan_AskingForASecret_InAReadOnlySpace_OpensNoSlot_AndSaysWhy()
+    {
+        var before = await ScalarAsync("SELECT count(*)::text FROM secret_slot");
+
+        await SetAgentAccessAsync(2);
+
+        try
+        {
+            var preview = await PlanAsync(CreateIis(new JsonObject { ["$secret"] = "new", ["label"] = "IIS pool password" }));
+            var blockers = preview.Data!["operations"]![0]!["blockers"]!.AsArray();
+
+            preview.Data["secretsNeeded"]!.AsArray().ShouldBeEmpty(preview.Raw);
+            preview.Data["token"].ShouldBeNull();
+            blockers.Any(b => b!["code"]!.GetValue<string>() == "AiAgentWritesDisabled" && b["field"]!.GetValue<string>().EndsWith("/propertyValue")).ShouldBeTrue(preview.Raw);
+            (await ScalarAsync("SELECT count(*)::text FROM secret_slot")).ShouldBe(before);
+        }
+        finally
+        {
+            await SetAgentAccessAsync(1);
+        }
+    }
+
+    private Task<string> SetAgentAccessAsync(int access) => ScalarAsync($"UPDATE space_agent_policy SET agent_access = {access} WHERE space_id = 1 RETURNING space_id::text");
+
     [Theory]
     [InlineData("written-out-pw", true)]
     [InlineData("#{IisPoolPassword}", false)]

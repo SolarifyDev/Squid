@@ -1,7 +1,10 @@
+using Squid.Core.Services.AiAgents;
+using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Secrets.Exceptions;
 using Squid.Core.Services.Security;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Enums.Secrets;
 using Squid.Message.Models.Plans;
@@ -59,11 +62,35 @@ public partial class PlanService
 
     private async Task AskForSecretsAsync(OperationContext op, CancellationToken ct)
     {
-        foreach (var site in op.Secrets.Where(s => s.Source != PlanSecrets.Generate)) await AskForSecretAsync(op, site, ct).ConfigureAwait(false);
+        var readOnly = await AsksNothingAsync(op, ct).ConfigureAwait(false);
+
+        foreach (var site in op.Secrets.Where(s => s.Source != PlanSecrets.Generate)) await AskForSecretAsync(op, site, readOnly, ct).ConfigureAwait(false);
     }
 
-    private async Task AskForSecretAsync(OperationContext op, PlanSecretSite site, CancellationToken ct)
+    // Asking opens a slot and invites a person to type a real secret: not for a change an AI agent's ReadOnly space will refuse. Only a marker that
+    // asks makes this look at the policy, so a plan without one reads nothing more. A message in no space is refused by the dry run, which says so.
+    private async Task<bool> AsksNothingAsync(OperationContext op, CancellationToken ct)
     {
+        if (!origin.IsAiAgent || op.Secrets.All(s => s.Source != PlanSecrets.New)) return false;
+
+        try
+        {
+            return await agentGate.AccessOfAsync(op.Bound.Message, ct).ConfigureAwait(false) == AgentAccess.ReadOnly;
+        }
+        catch (AiAgentSpaceUnresolvedException)
+        {
+            return true;
+        }
+    }
+
+    private async Task AskForSecretAsync(OperationContext op, PlanSecretSite site, bool readOnly, CancellationToken ct)
+    {
+        if (readOnly && site.Source == PlanSecrets.New)
+        {
+            op.Preview.Blockers.Add(new PlanIssueDto { Code = PlanIssueCodes.AiAgentWritesDisabled, Field = site.Field, Message = $"This space is read-only for AI agents, so the plan cannot be applied and nobody is asked to enter '{site.Label ?? site.Field}'; an owner has to allow agent changes in the space first" });
+            return;
+        }
+
         var target = PlanSecrets.TargetOf(op.Operation, site, op.Bound.Message.GetType());
         var slot = site.Source == PlanSecrets.New ? await TryAskAsync(op, site, target, ct).ConfigureAwait(false) : await secrets.FindAsync(site.Source, _ctx.SpaceId, target, ct).ConfigureAwait(false);
 

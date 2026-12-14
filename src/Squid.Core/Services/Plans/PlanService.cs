@@ -20,7 +20,7 @@ namespace Squid.Core.Services.Plans;
 /// A plan without blockers gets a token binding the caller, the request and the current state. Applying checks that token and runs the same
 /// operations for real, each as a submitted call of its own (PlanService.Apply.cs).
 /// </summary>
-public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting, IEnumerable<IOperationPreviewer> previewers, IProtectedEnvironmentReasons protectedEnvironments, IAppliedPlans appliedPlans, IRepository repository, IUnitOfWork unitOfWork, IEventService events, IPlanSecretResolver secrets) : IPlanService
+public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting, IEnumerable<IOperationPreviewer> previewers, IProtectedEnvironmentReasons protectedEnvironments, IAppliedPlans appliedPlans, IRepository repository, IUnitOfWork unitOfWork, IEventService events, IPlanSecretResolver secrets, IAgentRiskGate agentGate) : IPlanService
 {
     public async Task<PlanDto> PreviewAsync(CreatePlanRequest request, CancellationToken ct)
     {
