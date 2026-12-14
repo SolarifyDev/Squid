@@ -133,6 +133,33 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
             return result;
         }
 
+        async Task TryFlushUnacknowledgedAsync()
+        {
+            if (outputSink == null || unacknowledged == null || unacknowledged.Count == 0) return;
+
+            var pending = unacknowledged;
+            if (truncatedUnacknowledged)
+            {
+                pending = new List<ScriptOutputLine>(unacknowledged.Count + 1)
+                {
+                    new(BuildTruncationMessage(maxLogEntries), IsStdErr: false)
+                };
+                pending.AddRange(unacknowledged);
+            }
+
+            try
+            {
+                using var flushCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await outputSink(pending, flushCts.Token).ConfigureAwait(false);
+                unacknowledged.Clear();
+                truncatedUnacknowledged = false;
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "[Deploy] Best-effort flush of {Count} unacknowledged log line(s) failed for agent {MachineName}", pending.Count, machine.Name);
+            }
+        }
+
         Task StreamBatchAsync(List<ProcessOutput> batch)
         {
             if (outputSink == null || batch == null || batch.Count == 0) return Task.CompletedTask;
@@ -312,6 +339,11 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
                 StartLiveness();
                 await DelayBeforeNextPollAsync().ConfigureAwait(false);
             }
+        }
+        catch
+        {
+            await TryFlushUnacknowledgedAsync().ConfigureAwait(false);
+            throw;
         }
         finally
         {

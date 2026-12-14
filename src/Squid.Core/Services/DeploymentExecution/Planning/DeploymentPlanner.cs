@@ -122,7 +122,8 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
         if (AllActionsStepLevel(runnableActions))
             return BuildStepLevelStep(step, runnableActions);
 
-        if (RunOnServerEvaluator.IsRunOnServer(step))
+        if (RunOnServerEvaluator.IsRunOnServer(step)
+            || runnableActions.All(a => RunOnServerEvaluator.IsRunOnServer(a) || _actionHandlerRegistry.ResolveScope(a) == ExecutionScope.StepLevel))
             return BuildRunOnServerStep(step, runnableActions);
 
         var requiredRoles = ExtractRequiredRoles(step);
@@ -263,7 +264,10 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
 
         foreach (var action in runnableActions)
         {
-            var dispatches = BuildDispatchesForAction(action, matchedTargets, contextsByMachineId, request, step, blockers);
+            var isStepLevel = _actionHandlerRegistry.ResolveScope(action) == ExecutionScope.StepLevel;
+            var dispatches = isStepLevel || RunOnServerEvaluator.IsRunOnServer(action)
+                ? new List<PlannedTargetDispatch>()
+                : BuildDispatchesForAction(action, matchedTargets, contextsByMachineId, request, step, blockers);
 
             result.Add(new PlannedAction
             {
@@ -271,7 +275,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
                 ActionName = action.Name,
                 ActionType = action.ActionType,
                 ActionOrder = action.ActionOrder,
-                IsStepLevel = false,
+                IsStepLevel = isStepLevel,
                 Dispatches = dispatches
             });
         }
@@ -410,6 +414,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
             StepName = step.Name,
             ActionName = action.Name,
             ScriptBody = string.Empty,
+            Syntax = Infrastructure.ScriptSyntaxHelper.ResolveSyntax(action),
             InjectRuntimeBundle = false
         };
     }

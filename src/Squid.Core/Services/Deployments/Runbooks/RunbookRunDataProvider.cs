@@ -206,6 +206,10 @@ public sealed class RunbookRunDataProvider(
                 .SetProperty(task => task.ErrorMessage, message)
                 .SetProperty(task => task.HasWarningsOrErrors, true)
                 .SetProperty(task => task.CompletedTime, now)
+                .SetProperty(task => task.DurationSeconds,
+                    task => task.StartTime.HasValue
+                        ? (now > task.StartTime.Value ? (int)(now - task.StartTime.Value).TotalSeconds : 0)
+                        : task.DurationSeconds)
                 .SetProperty(task => task.BusinessProcessState, TaskState.Failed)
                 .SetProperty(task => task.LeaseOwner, (string)null)
                 .SetProperty(task => task.LeaseRenewedAt, (DateTimeOffset?)null)

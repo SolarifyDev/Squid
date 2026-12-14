@@ -45,7 +45,7 @@ public class ServerTaskControlService(
         while (true)
         {
             var task = await serverTaskDataProvider.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
-            if (task == null || task.ServerTaskType != RunbookTaskTypes.Runbook)
+            if (task == null || !string.Equals(task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase))
                 throw new ServerTaskNotFoundException(serverTaskId);
 
             if (task.State is TaskState.Cancelling or TaskState.Cancelled) return;
@@ -127,12 +127,9 @@ public class ServerTaskControlService(
         if (task == null)
             throw new ServerTaskNotFoundException(serverTaskId);
 
-        var isRunbook = task.ServerTaskType == RunbookTaskTypes.Runbook;
+        var isRunbook = string.Equals(task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase);
         if (isRunbook)
         {
-            if (task.State != TaskState.Cancelling)
-                EnsureSupportedTaskType(task);
-
             if (currentUser?.IsInternal != true)
             {
                 if (currentUser?.Id is not int userId || authorization == null)
@@ -146,14 +143,32 @@ public class ServerTaskControlService(
             }
         }
 
-        if (!string.Equals(task.State, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase))
+        var isLegacyUnleasedRunbook = isRunbook
+            && string.Equals(task.State, TaskState.Executing, StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrEmpty(task.LeaseOwner);
+
+        if (!string.Equals(task.State, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase) && !isLegacyUnleasedRunbook)
+        {
+            if (isRunbook)
+                EnsureSupportedTaskType(task);
+
             throw new ServerTaskStateTransitionException(task.State, TaskState.Cancelled);
+        }
 
         var age = DateTimeOffset.UtcNow - task.LastModifiedDate;
         if (age < ForceCancelStuckGracePeriod)
             throw new InvalidOperationException(
-                $"Task {serverTaskId} has been Cancelling for only {Math.Max(0, (int)age.TotalSeconds)}s; " +
+                $"Task {serverTaskId} has been {task.State} for only {Math.Max(0, (int)age.TotalSeconds)}s; " +
                 $"wait at least {ForceCancelStuckGracePeriod.TotalSeconds:F0}s before forcing completion.");
+
+        if (isLegacyUnleasedRunbook)
+        {
+            await serverTaskService.TransitionStateAsync(
+                task.Id,
+                TaskState.Executing,
+                TaskState.Cancelling,
+                ct).ConfigureAwait(false);
+        }
 
         await serverTaskService.TransitionStateAsync(
             task.Id,
@@ -163,6 +178,10 @@ public class ServerTaskControlService(
 
         if (isRunbook)
         {
+            cancellationRegistry.TryCancel(task.Id);
+            if (!string.IsNullOrEmpty(task.JobId))
+                backgroundJobClient.DeleteJob(task.JobId);
+
             var checkpoint = await checkpointService.LoadAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
             var inFlight = checkpoint?.InFlightScriptsJson;
             Log.Warning("User {UserId} force-cancelled Runbook task {TaskId} after {AgeSeconds}s; the remote script outcome is unknown (inFlightScripts={InFlightScripts})",

@@ -94,6 +94,7 @@ public class TaskStateTests
 
     [Theory]
     [InlineData("Pending", "Executing")]
+    [InlineData("Pending", "Failed")]
     [InlineData("Pending", "Cancelled")]
     [InlineData("Pending", "TimedOut")]
     [InlineData("Executing", "Success")]
@@ -110,7 +111,6 @@ public class TaskStateTests
 
     [Theory]
     [InlineData("Pending", "Success")]
-    [InlineData("Pending", "Failed")]
     [InlineData("Pending", "Cancelling")]
     [InlineData("Executing", "Pending")]
     [InlineData("Executing", "Cancelled")]
@@ -264,8 +264,8 @@ public class TaskStateTests
     }
 
     [Fact]
-    public void CannotSkipStates_PendingToFailed()
+    public void FailureBeforeStartPath_PendingToFailed()
     {
-        TaskState.IsValidTransition("Pending", "Failed").ShouldBeFalse();
+        TaskState.IsValidTransition("Pending", "Failed").ShouldBeTrue();
     }
 }

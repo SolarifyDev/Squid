@@ -1,11 +1,14 @@
 using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
+using Squid.Core.Services.DeploymentExecution.OpenClaw;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
+using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Snapshots;
 
 namespace Squid.UnitTests.Services.Deployments.Runbooks;
@@ -87,6 +90,7 @@ public class RunbookTargetEligibilityTests
     [InlineData("{\"CommunicationStyle\":\"TentacleListening\",\"Thumbprint\":\"AABB\"}")]
     [InlineData("{\"CommunicationStyle\":\"Ssh\"}")]
     [InlineData("{\"CommunicationStyle\":\"KubernetesApi\"}")]
+    [InlineData("{\"CommunicationStyle\":\"OpenClaw\"}")]
     public void FindTargets_ExcludesIncompleteEndpointConfigurations(string incompleteEndpoint)
     {
         var style = CommunicationStyleParser.Parse(incompleteEndpoint);
@@ -109,6 +113,59 @@ public class RunbookTargetEligibilityTests
             .ShouldBeEmpty();
     }
 
+    [Fact]
+    public void FindTargets_RespectsTransportSupportedActionTypes_RejectsOpenClawForScript()
+    {
+        var openClawTransport = new Mock<IDeploymentTransport>();
+        openClawTransport.SetupGet(t => t.Capabilities).Returns(OpenClawTransport.Capability);
+        var registry = new Mock<ITransportRegistry>();
+        registry.Setup(r => r.Resolve(CommunicationStyle.OpenClaw)).Returns(openClawTransport.Object);
+
+        var machine = CreateMachine(1, spaceId: 1, envId: 10, role: "web", style: CommunicationStyle.OpenClaw, MachineHealthStatus.Healthy);
+        var (scriptStep, scriptAction) = CreateStepAction(role: "web");
+
+        RunbookTargetEligibility.FindTargets([machine], 1, 10, scriptStep, scriptAction, registry.Object)
+            .ShouldBeEmpty();
+
+        scriptAction.ActionType = SpecialVariables.ActionTypes.OpenClawInvokeTool;
+        RunbookTargetEligibility.FindTargets([machine], 1, 10, scriptStep, scriptAction, registry.Object)
+            .ShouldHaveSingleItem().Id.ShouldBe(1);
+    }
+
+    [Fact]
+    public void IsEnvironmentEligible_AllowsScriptExecutionLocationServerWithZeroTargets()
+    {
+        var (step, action) = CreateStepAction(role: "web", runOnServer: false);
+        action.Properties[SpecialVariables.Action.ScriptExecutionLocation] = "Server";
+        var process = new DeploymentProcessSnapshotDataDto { StepSnapshots = [step] };
+
+        RunbookTargetEligibility.IsEnvironmentEligible(process, spaceId: 1, environmentId: 10, machines: [])
+            .ShouldBeTrue();
+    }
+
+    [Fact]
+    public void LegacyTargetRolesProperty_AlignsBetweenEligibilityMatcherAndEvaluator()
+    {
+        var machine = CreateMachine(1, 1, 10, "ops", CommunicationStyle.Ssh, MachineHealthStatus.Healthy);
+        var (step, action) = CreateStepAction(role: "ops");
+        step.Properties.Remove(SpecialVariables.Step.TargetRoles);
+        step.Properties["TargetRoles"] = "ops";
+
+        RunbookTargetEligibility.FindTargets([machine], 1, 10, step, action).ShouldHaveSingleItem().Id.ShouldBe(1);
+
+        var stepDto = new DeploymentStepDto
+        {
+            Id = 10,
+            Name = "Step",
+            Condition = "Success",
+            Properties = [new DeploymentStepPropertyDto { StepId = 10, PropertyName = "TargetRoles", PropertyValue = "ops" }]
+        };
+
+        StepRoleMatcher.RequiredRoles(stepDto).ShouldBe(["ops"]);
+        StepEligibilityEvaluator.ShouldExecuteStep(stepDto, new HashSet<string>(["ops"]), previousStepSucceeded: true).ShouldBeTrue();
+        StepEligibilityEvaluator.ShouldExecuteStep(stepDto, new HashSet<string>(["web"]), previousStepSucceeded: true).ShouldBeFalse();
+    }
+
     private static Machine CreateMachine(
         int id, int spaceId, int envId, string role, CommunicationStyle style, MachineHealthStatus health, bool isDisabled = false) => new()
     {
@@ -129,6 +186,7 @@ public class RunbookTargetEligibilityTests
         CommunicationStyle.KubernetesAgent => "{\"CommunicationStyle\":\"KubernetesAgent\",\"SubscriptionId\":\"agent-1\",\"Thumbprint\":\"AABB\"}",
         CommunicationStyle.Ssh => "{\"CommunicationStyle\":\"Ssh\",\"Host\":\"10.0.0.5\"}",
         CommunicationStyle.KubernetesApi => "{\"CommunicationStyle\":\"KubernetesApi\",\"ClusterUrl\":\"https://k8s.local\"}",
+        CommunicationStyle.OpenClaw => "{\"CommunicationStyle\":\"OpenClaw\",\"BaseUrl\":\"https://openclaw.local\"}",
         _ => $"{{\"CommunicationStyle\":\"{style}\"}}"
     };
 

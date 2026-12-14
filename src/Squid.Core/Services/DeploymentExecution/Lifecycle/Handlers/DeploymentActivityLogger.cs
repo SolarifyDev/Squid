@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Security;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
 using Squid.Core.Services.DeploymentExecution.Filtering;
@@ -19,7 +21,9 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
     private readonly SemaphoreSlim _logWrites = new(1, 1);
     private readonly ConcurrentDictionary<int, long?> _stepNodes = new();
     private readonly ConcurrentDictionary<(int StepDisplayOrder, string MachineName, int ActionSortOrder), long?> _actionNodes = new();
-    private SensitiveValueMasker _masker;
+    private readonly object _maskerLock = new();
+    private readonly HashSet<string> _additionalSensitiveValues = new(StringComparer.Ordinal);
+    private volatile SensitiveValueMasker _masker;
 
     private long? _committedSequence;
     private PendingLogWrite _pendingWrite;
@@ -236,6 +240,8 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     protected override async Task OnStepStartingAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
+        RefreshSensitiveMasker();
+
         if (_stepNodes.TryGetValue(ctx.StepDisplayOrder, out var existingId) && existingId != null)
         {
             await UpdateActivityNodeStatusAsync(existingId, DeploymentActivityLogNodeStatus.Running, ct).ConfigureAwait(false);
@@ -398,6 +404,8 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     protected override async Task OnOutputVariablesCapturedAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
+        RefreshSensitiveMasker(ctx.SensitiveOutputValues);
+
         if (ctx.OutputVariableNames == null || ctx.OutputVariableNames.Count == 0) return;
 
         var actionNodeId = LookupActionNode(ctx.StepDisplayOrder, ctx.MachineName, ctx.ActionSortOrder);
@@ -427,6 +435,9 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     protected override Task OnScriptOutputReceivedAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
+        if (ctx.SensitiveOutputValues is { Count: > 0 })
+            RefreshSensitiveMasker(ctx.SensitiveOutputValues);
+
         var actionNodeId = LookupActionNode(ctx.StepDisplayOrder, ctx.MachineName, ctx.ActionSortOrder);
 
         return PersistScriptOutputAsync(ctx.ScriptResult, ctx.MachineName, actionNodeId, ct);
@@ -508,11 +519,27 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     private void InitializeSensitiveMasker()
     {
-        var sensitiveValues = CollectSensitiveValues();
-        _masker = new SensitiveValueMasker(sensitiveValues);
+        RefreshSensitiveMasker();
 
         if (_masker.ValueCount > 0)
             Log.Debug("[Deploy] Initialized sensitive value masker with {Count} values for task {TaskId}", _masker.ValueCount, Ctx.ServerTaskId);
+    }
+
+    internal void RefreshSensitiveMasker(IEnumerable<string> additionalSensitiveValues = null)
+    {
+        lock (_maskerLock)
+        {
+            if (additionalSensitiveValues != null)
+            {
+                foreach (var value in additionalSensitiveValues)
+                {
+                    if (!string.IsNullOrWhiteSpace(value))
+                        _additionalSensitiveValues.Add(value);
+                }
+            }
+
+            _masker = new SensitiveValueMasker(CollectSensitiveValues().Concat(_additionalSensitiveValues));
+        }
     }
 
     private IEnumerable<string> CollectSensitiveValues()
@@ -525,15 +552,73 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
             }
         }
 
-        if (Ctx.AllTargetsContext == null) yield break;
-
-        foreach (var tc in Ctx.AllTargetsContext)
+        if (Ctx.AllTargetsContext != null)
         {
-            if (tc.EndpointVariables == null) continue;
-
-            foreach (var v in tc.EndpointVariables)
+            foreach (var tc in Ctx.AllTargetsContext)
             {
-                if (v.IsSensitive) yield return v.Value;
+                if (tc.EndpointVariables == null) continue;
+
+                foreach (var v in tc.EndpointVariables)
+                {
+                    if (v.IsSensitive) yield return v.Value;
+                }
+            }
+        }
+
+        if (Ctx.Steps == null) yield break;
+
+        foreach (var step in Ctx.Steps)
+        {
+            if (step?.Actions == null) continue;
+
+            foreach (var action in step.Actions)
+            {
+                if (action?.Properties == null) continue;
+
+                foreach (var prop in action.Properties)
+                {
+                    if (prop == null
+                        || !SecretActionProperties.IsSecret(prop.PropertyName)
+                        || string.IsNullOrWhiteSpace(prop.PropertyValue)
+                        || SecretActionProperties.LooksEncrypted(prop.PropertyValue)
+                        || SecretActionProperties.HoldsNoSecret(prop.PropertyValue))
+                    {
+                        continue;
+                    }
+
+                    foreach (var secret in ExtractActionPropertySecrets(prop.PropertyValue))
+                        yield return secret;
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<string> ExtractActionPropertySecrets(string value)
+    {
+        yield return value;
+
+        if (!value.TrimStart().StartsWith('{') && !value.TrimStart().StartsWith('['))
+            yield break;
+
+        JsonNode root;
+        try { root = JsonNode.Parse(value); }
+        catch { yield break; }
+
+        if (root is JsonObject obj)
+        {
+            foreach (var kvp in obj)
+            {
+                if (kvp.Value is JsonValue jv && jv.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+                    yield return text;
+            }
+        }
+        else if (root is JsonArray arr)
+        {
+            foreach (var item in arr.OfType<JsonObject>())
+            {
+                var entry = item.FirstOrDefault(p => string.Equals(p.Key, "Value", StringComparison.OrdinalIgnoreCase));
+                if (entry.Value is JsonValue jv && jv.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+                    yield return text;
             }
         }
     }
@@ -608,10 +693,11 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         var chunk = execResult.UnacknowledgedOutput;
         if (chunk == null)
         {
-            if (execResult.LogLines == null || execResult.LogLines.Count == 0) return;
+            var hasLogs = execResult.LogLines is { Count: > 0 };
+            var hasStderr = execResult.StderrLines is { Count: > 0 };
+            if (!hasLogs && !hasStderr) return;
 
-            var stderrSet = execResult.StderrLines?.Count > 0 ? new HashSet<string>(execResult.StderrLines, StringComparer.Ordinal) : null;
-            chunk = execResult.LogLines.Select(line => new ScriptOutputLine(line, stderrSet?.Contains(line) == true)).ToList();
+            chunk = BuildFallbackOutputChunk(execResult.LogLines, execResult.StderrLines);
         }
 
         try
@@ -622,6 +708,51 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         {
             Log.Warning(ex, "[Deploy] Failed to persist script output for task {TaskId}", Ctx.ServerTaskId);
         }
+    }
+
+    private static List<ScriptOutputLine> BuildFallbackOutputChunk(List<string> logLines, List<string> stderrLines)
+    {
+        var logs = logLines ?? new List<string>();
+        var stderr = stderrLines ?? new List<string>();
+
+        if (stderr.Count == 0)
+            return logs.Select(line => new ScriptOutputLine(line, IsStdErr: false)).ToList();
+
+        if (logs.Count == 0)
+            return stderr.Select(line => new ScriptOutputLine(line, IsStdErr: true)).ToList();
+
+        var stderrRemaining = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var errLine in stderr)
+            stderrRemaining[errLine] = stderrRemaining.GetValueOrDefault(errLine) + 1;
+
+        // Match from the end so identical lines appearing in both stdout and stderr (e.g. blank lines)
+        // classify only the trailing stderr occurrence(s) as Error rather than misclassifying stdout.
+        var isStdErr = new bool[logs.Count];
+        for (var i = logs.Count - 1; i >= 0; i--)
+        {
+            var line = logs[i];
+            if (stderrRemaining.TryGetValue(line, out var remaining) && remaining > 0)
+            {
+                isStdErr[i] = true;
+                stderrRemaining[line] = remaining - 1;
+            }
+        }
+
+        var result = new List<ScriptOutputLine>(logs.Count + stderr.Count);
+        for (var i = 0; i < logs.Count; i++)
+            result.Add(new ScriptOutputLine(logs[i], isStdErr[i]));
+
+        // Append any stderr lines not present in LogLines (e.g. strategies returning disjoint stdout/stderr).
+        foreach (var errLine in stderr)
+        {
+            if (stderrRemaining.TryGetValue(errLine, out var remaining) && remaining > 0)
+            {
+                result.Add(new ScriptOutputLine(errLine, IsStdErr: true));
+                stderrRemaining[errLine] = remaining - 1;
+            }
+        }
+
+        return result;
     }
 
     // A log tail advances by sequence number. Allocate and commit in the
