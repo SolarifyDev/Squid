@@ -8,8 +8,6 @@ namespace Squid.Core.Services.Deployments.Runbooks;
 
 internal static class RunbookPublicationValidator
 {
-    private const string ExecutionLocationProperty = "Squid.Action.Script.ExecutionLocation";
-
     public static void EnsureSupported(
         DeploymentProcessSnapshotDataDto draft,
         IActionHandlerRegistry actionHandlerRegistry = null)
@@ -34,7 +32,7 @@ internal static class RunbookPublicationValidator
                 if (action.Channels is { Count: > 0 } || action.CanBeUsedForProjectVersioning)
                     throw Invalid($"Action '{action.Name}' uses release-only settings that do not apply to Runbooks.");
 
-                var executionLocation = action.Properties.GetValueOrDefault(ExecutionLocationProperty);
+                var executionLocation = action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptExecutionLocation);
                 if (string.Equals(executionLocation, "WorkerPool", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(executionLocation, "WorkerPoolForRoles", StringComparison.OrdinalIgnoreCase))
                 {

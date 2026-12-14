@@ -61,6 +61,13 @@ public class GenericDataProvider : IGenericDataProvider
 
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken = default)
     {
+        if (_repository.Database.CurrentTransaction != null)
+        {
+            await action(cancellationToken).ConfigureAwait(false);
+            await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         using var transaction = await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {

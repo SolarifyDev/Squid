@@ -106,6 +106,7 @@ public static class SpecialVariables
         public const string ScriptBody = "Squid.Action.Script.ScriptBody";
         public const string ScriptSyntax = "Squid.Action.Script.Syntax";
         public const string ScriptSource = "Squid.Action.Script.ScriptSource";
+        public const string ScriptExecutionLocation = "Squid.Action.Script.ExecutionLocation";
         public const string PackageFeedId = "Squid.Action.Package.FeedId";
         public const string PackageId = "Squid.Action.Package.PackageId";
         public const string PackageVersion = "Squid.Action.Package.PackageVersion";
