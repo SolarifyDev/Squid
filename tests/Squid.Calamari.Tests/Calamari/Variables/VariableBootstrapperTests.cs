@@ -88,6 +88,23 @@ public class VariableBootstrapperTests
     }
 
     [Theory]
+    [InlineData("Squid_Action_Script_ScriptBody", "Squid.Action.Script.ScriptBody", "Squid_Action_Script_ScriptBody", true)]
+    [InlineData("Squid_Action_Script_ScriptBody", "Squid.Action.Script.ScriptBody", "Squid_Action_Script_ScriptBody", false)]
+    [InlineData("Squid-Action/Script.ScriptBody", "Squid.Action.Script.ScriptBody", "Squid_Action_Script_ScriptBody", true)]
+    [InlineData("Octopus-Action/Script.ScriptBody", "Octopus.Action.Script.ScriptBody", "Octopus_Action_Script_ScriptBody", true)]
+    public async Task ScriptPreamble_PreservesOrdinaryVariableWhenShortScriptBodyCollides(
+        string customName, string aliasName, string envName, bool customFirst)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var custom = new KeyValuePair<string, string>(customName, "custom-user-value");
+        var alias = new KeyValuePair<string, string>(aliasName, "echo 'short script body'");
+        var preamble = VariableBootstrapper.GenerateScriptPreamble(customFirst ? [custom, alias] : [alias, custom]);
+
+        (await RunBashAsync(preamble + $"/usr/bin/printenv {envName}\n", envName)).TrimEnd('\n').ShouldBe(custom.Value);
+    }
+
+    [Theory]
     [InlineData("Squid.Action.Script.ScriptBody", "Squid_Action_Script_ScriptBody")]
     [InlineData("Octopus-Action/Script.ScriptBody", "Octopus_Action_Script_ScriptBody")]
     public void GeneratePreamble_ExportsOversizedValuesWithoutAliasPolicy(string name, string envName)

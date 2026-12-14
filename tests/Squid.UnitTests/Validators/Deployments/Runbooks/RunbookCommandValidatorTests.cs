@@ -247,4 +247,84 @@ public class RunbookCommandValidatorTests
             ProjectId = 0
         }).IsValid.ShouldBeFalse();
     }
+
+    [Fact]
+    public void GetRunbooks_ValidatesProjectAndOptionalSpaceId()
+    {
+        new GetRunbooksRequestValidator().Validate(new GetRunbooksRequest { ProjectId = 10 }).IsValid.ShouldBeTrue();
+        new GetRunbooksRequestValidator().Validate(new GetRunbooksRequest { ProjectId = 10, SpaceId = 1 }).IsValid.ShouldBeTrue();
+        new GetRunbooksRequestValidator().Validate(new GetRunbooksRequest { ProjectId = 0 }).IsValid.ShouldBeFalse();
+        new GetRunbooksRequestValidator().Validate(new GetRunbooksRequest { ProjectId = 10, SpaceId = 0 }).IsValid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GetRunbookRuns_ValidatesRunbookProjectAndOptionalSpaceId()
+    {
+        new GetRunbookRunsRequestValidator().Validate(new GetRunbookRunsRequest { Id = 30, ProjectId = 10 }).IsValid.ShouldBeTrue();
+        new GetRunbookRunsRequestValidator().Validate(new GetRunbookRunsRequest { Id = 0, ProjectId = 10 }).IsValid.ShouldBeFalse();
+        new GetRunbookRunsRequestValidator().Validate(new GetRunbookRunsRequest { Id = 30, ProjectId = 0 }).IsValid.ShouldBeFalse();
+        new GetRunbookRunsRequestValidator().Validate(new GetRunbookRunsRequest { Id = 30, ProjectId = 10, SpaceId = 0 }).IsValid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GetRunbookRun_ValidatesRunIdAndOptionalSpaceId()
+    {
+        new GetRunbookRunRequestValidator().Validate(new GetRunbookRunRequest { RunId = 47 }).IsValid.ShouldBeTrue();
+        new GetRunbookRunRequestValidator().Validate(new GetRunbookRunRequest { RunId = 47, SpaceId = 1 }).IsValid.ShouldBeTrue();
+        new GetRunbookRunRequestValidator().Validate(new GetRunbookRunRequest { RunId = 0 }).IsValid.ShouldBeFalse();
+        new GetRunbookRunRequestValidator().Validate(new GetRunbookRunRequest { RunId = 47, SpaceId = 0 }).IsValid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GetRunbookRunLogs_ValidatesRunIdCursorTakeAndSpaceId()
+    {
+        new GetRunbookRunLogsRequestValidator().Validate(new GetRunbookRunLogsRequest { RunId = 47, AfterSequenceNumber = 0, Take = 10, SpaceId = 1 }).IsValid.ShouldBeTrue();
+        new GetRunbookRunLogsRequestValidator().Validate(new GetRunbookRunLogsRequest { RunId = 0 }).IsValid.ShouldBeFalse();
+        new GetRunbookRunLogsRequestValidator().Validate(new GetRunbookRunLogsRequest { RunId = 47, SpaceId = 0 }).IsValid.ShouldBeFalse();
+        new GetRunbookRunLogsRequestValidator().Validate(new GetRunbookRunLogsRequest { RunId = 47, AfterSequenceNumber = -1 }).IsValid.ShouldBeFalse();
+        new GetRunbookRunLogsRequestValidator().Validate(new GetRunbookRunLogsRequest { RunId = 47, Take = 0 }).IsValid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void CancelRunbookRun_ValidatesRunIdAndOptionalSpaceId()
+    {
+        new CancelRunbookRunCommandValidator().Validate(new CancelRunbookRunCommand { RunId = 47 }).IsValid.ShouldBeTrue();
+        new CancelRunbookRunCommandValidator().Validate(new CancelRunbookRunCommand { RunId = 47, SpaceId = 2 }).IsValid.ShouldBeTrue();
+        new CancelRunbookRunCommandValidator().Validate(new CancelRunbookRunCommand { RunId = 0 }).IsValid.ShouldBeFalse();
+        new CancelRunbookRunCommandValidator().Validate(new CancelRunbookRunCommand { RunId = 47, SpaceId = 0 }).IsValid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Update_ValidatesAllowedEnvironmentIdsAndRetentionPolicy()
+    {
+        UpdateRunbookCommand Build(int[] envIds = null, RunbookRunRetentionPolicy policy = null) => new()
+        {
+            Id = 30,
+            ProjectId = 10,
+            Runbook = new UpdateRunbookModel
+            {
+                Name = "Updated",
+                AllowedEnvironmentIds = envIds,
+                RunRetentionPolicy = policy
+            }
+        };
+
+        var validator = new UpdateRunbookCommandValidator();
+
+        validator.Validate(Build(envIds: [])).IsValid.ShouldBeTrue();
+        validator.Validate(Build(envIds: [1, 2])).IsValid.ShouldBeTrue();
+        validator.Validate(Build(envIds: [1, 0])).IsValid.ShouldBeFalse();
+        validator.Validate(Build(envIds: [-1])).IsValid.ShouldBeFalse();
+
+        validator.Validate(Build(policy: new(RunbookRunRetentionMode.Default))).IsValid.ShouldBeTrue();
+        validator.Validate(Build(policy: new(RunbookRunRetentionMode.Forever))).IsValid.ShouldBeTrue();
+        validator.Validate(Build(policy: new(RunbookRunRetentionMode.Runs, 10))).IsValid.ShouldBeTrue();
+        validator.Validate(Build(policy: new(RunbookRunRetentionMode.Days, 30))).IsValid.ShouldBeTrue();
+
+        validator.Validate(Build(policy: new(RunbookRunRetentionMode.Default, 5))).IsValid.ShouldBeFalse();
+        validator.Validate(Build(policy: new(RunbookRunRetentionMode.Forever, 5))).IsValid.ShouldBeFalse();
+        validator.Validate(Build(policy: new(RunbookRunRetentionMode.Runs, 0))).IsValid.ShouldBeFalse();
+        validator.Validate(Build(policy: new(RunbookRunRetentionMode.Runs, null))).IsValid.ShouldBeFalse();
+        validator.Validate(Build(policy: new(RunbookRunRetentionMode.Days, -1))).IsValid.ShouldBeFalse();
+    }
 }

@@ -28,18 +28,29 @@ internal static class ConventionBootstrap
         RunScriptCommandContext context,
         string conventionName,
         ResolvedConvention resolved)
+        => WriteBootstrappedConventionScript(
+            context.WorkingDirectory!,
+            context.Variables!,
+            conventionName,
+            resolved);
+
+    public static string WriteBootstrappedConventionScript(
+        string workingDirectory,
+        VariableSet variables,
+        string conventionName,
+        ResolvedConvention resolved)
     {
         var originalScript = File.ReadAllText(resolved.Path);
         var preamble = resolved.Syntax switch
         {
-            ScriptSyntax.PowerShell => PowerShellVariableBootstrapper.GeneratePreamble(context.Variables!),
-            _ => VariableBootstrapper.GenerateScriptPreamble(context.Variables!)
+            ScriptSyntax.PowerShell => PowerShellVariableBootstrapper.GeneratePreamble(variables),
+            _ => VariableBootstrapper.GenerateScriptPreamble(variables)
         };
         var bootstrappedScript = preamble + originalScript;
 
         var extension = resolved.Syntax == ScriptSyntax.PowerShell ? ".ps1" : ".sh";
         var bootstrappedPath = Path.Combine(
-            context.WorkingDirectory!,
+            workingDirectory,
             $".squid-{conventionName.ToLowerInvariant()}-{Guid.NewGuid():N}{extension}");
         File.WriteAllText(bootstrappedPath, bootstrappedScript);
 

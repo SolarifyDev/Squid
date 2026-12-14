@@ -239,6 +239,24 @@ public class SquidErrorResponsesTests
     }
 
     [Fact]
+    public void From_RunbookValidationAndNameConflict_PopulatesBothValidationFieldsAndFieldErrors()
+    {
+        var validation = new RunbookValidationException("runbook.environment_not_allowed", "EnvironmentId", "Environment not allowed.");
+        var validationResponse = SquidErrorResponses.From(validation).ShouldBeOfType<RunbookValidationResponse>();
+        validationResponse.Code.ShouldBe(HttpStatusCode.BadRequest);
+        validationResponse.ValidationCode.ShouldBe("runbook.environment_not_allowed");
+        validationResponse.ValidationField.ShouldBe("EnvironmentId");
+        validationResponse.FieldErrors.ShouldBe([new SquidFieldError("EnvironmentId", "Environment not allowed.")]);
+
+        var conflict = new RunbookNameConflictException("Recovery");
+        var conflictResponse = SquidErrorResponses.From(conflict).ShouldBeOfType<RunbookValidationResponse>();
+        conflictResponse.Code.ShouldBe(HttpStatusCode.Conflict);
+        conflictResponse.ValidationCode.ShouldBe("runbook.name_conflict");
+        conflictResponse.ValidationField.ShouldBe("Name");
+        conflictResponse.FieldErrors.ShouldBe([new SquidFieldError("Name", conflict.Message)]);
+    }
+
+    [Fact]
     public void From_PermissionDenied_NamesThePermission_AndTheRolesThatGrantIt()
     {
         var response = SquidErrorResponses.From(new PermissionDeniedException(Permission.ProjectView, "denied"));

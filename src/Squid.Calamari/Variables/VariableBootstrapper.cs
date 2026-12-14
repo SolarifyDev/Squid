@@ -48,11 +48,15 @@ public static class VariableBootstrapper
             var envName = SanitizeName(name);
             var escapedValue = EscapeValue(value ?? string.Empty);
 
-            if (ordinaryEnvironmentNames != null && IsScriptBodyAlias(name)
-                && Encoding.UTF8.GetByteCount(value ?? string.Empty) > MaxExportedScriptBodyBytes)
+            if (ordinaryEnvironmentNames != null && IsScriptBodyAlias(name))
             {
-                if (!ordinaryEnvironmentNames.Contains(envName))
+                if (ordinaryEnvironmentNames.Contains(envName))
+                    continue;
+
+                if (Encoding.UTF8.GetByteCount(value ?? string.Empty) > MaxExportedScriptBodyBytes)
                     sb.AppendLine($"export -n {envName}={escapedValue}");
+                else
+                    sb.AppendLine($"export {envName}={escapedValue}");
             }
             else
             {
