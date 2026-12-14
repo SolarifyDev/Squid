@@ -2,6 +2,8 @@ using System.Linq;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Common.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Identity;
 using Squid.Message.Enums;
@@ -151,6 +153,60 @@ public class ProcessContextGuardTests
 
         await Should.ThrowAsync<ProcessContextMismatchException>(() =>
             _guard.ResolveProjectDeploymentAsync(40, 10, 20));
+    }
+
+    [Fact]
+    public async Task ResolveForReadAsync_MissingProcess_ThrowsDeploymentEntityNotFoundException()
+    {
+        SetupQuery(process: null);
+
+        var ex = await Should.ThrowAsync<DeploymentEntityNotFoundException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(404, 20, 10)));
+
+        ex.ShouldBeAssignableTo<IResourceNotFoundException>();
+    }
+
+    [Fact]
+    public async Task ResolveForReadAsync_MissingRunbook_ThrowsDeploymentEntityNotFoundException()
+    {
+        var project = Project(10, 20, 40);
+        var process = Process(40, 10, 20, DeploymentProcessKind.Runbook, 30);
+
+        SetupQuery(process, project, runbook: null);
+
+        var ex = await Should.ThrowAsync<DeploymentEntityNotFoundException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(40, 20, 10, 999)));
+
+        ex.ShouldBeAssignableTo<IResourceNotFoundException>();
+    }
+
+    [Fact]
+    public async Task ResolveForReadAsync_ProjectProcessWithRunbookId_ThrowsMismatchWithoutLeakingProcessId()
+    {
+        var project = Project(10, 20, 4242);
+        var process = Process(4242, 10, 20, DeploymentProcessKind.ProjectDeployment, null);
+
+        SetupQuery(process, project);
+
+        var ex = await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(4242, 20, 10, 999)));
+
+        ex.Message.ShouldNotContain("4242");
+        ex.Message.ShouldNotContain("999");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public async Task ResolveForWriteAsync_RunbookProcessWithNonPositiveRunbookId_ThrowsMismatch(int runbookId)
+    {
+        var project = Project(10, 20, 40);
+        var process = Process(40, 10, 20, DeploymentProcessKind.Runbook, 30);
+
+        SetupQuery(process, project);
+
+        await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            _guard.ResolveForWriteAsync(new ProcessContextRequest(40, 20, 10, runbookId)));
     }
 
     [Fact]

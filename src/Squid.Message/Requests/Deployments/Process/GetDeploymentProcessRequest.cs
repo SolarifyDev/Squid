@@ -14,6 +14,7 @@ public class GetDeploymentProcessRequest : IRequest, IRunbookProcessScoped
     public int Id { get; set; }
     [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
+    [ResourceScope(ResourceKind.Runbook)]
     public int? RunbookId { get; set; }
 }
 

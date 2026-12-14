@@ -16,6 +16,7 @@ public class UpdateDeploymentStepOrderCommand : ICommand, IRunbookProcessScoped
     [ResourceScope(ResourceKind.DeploymentProcess)]
     public int ProcessId { get; set; }
 
+    [ResourceScope(ResourceKind.Runbook)]
     public int? RunbookId { get; set; }
 
     public List<StepOrderItem> StepOrders { get; set; } = new();

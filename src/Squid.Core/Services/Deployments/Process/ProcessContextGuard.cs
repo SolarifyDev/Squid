@@ -2,6 +2,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Message.Enums;
 
@@ -105,7 +106,7 @@ public class ProcessContextGuard(
         if (context.Kind != ProcessContextKind.ProjectDeployment)
         {
             throw new ProcessContextMismatchException(
-                $"Process {processId} is not a project deployment process.");
+                "The requested process is not a project deployment process.");
         }
 
         return context;
@@ -162,13 +163,13 @@ public class ProcessContextGuard(
 
         if (process == null)
         {
-            throw new ProcessContextMismatchException($"DeploymentProcess {request.ProcessId} not found.");
+            throw new DeploymentEntityNotFoundException("DeploymentProcess", request.ProcessId);
         }
 
         if (request.SpaceId.HasValue && request.SpaceId.Value != process.SpaceId)
         {
             throw new ProcessContextMismatchException(
-                $"Process {process.Id} does not belong to requested space {request.SpaceId.Value}.");
+                "The requested deployment process does not belong to the requested space.");
         }
 
         var project = await repository.QueryNoTracking<Persistence.Entities.Deployments.Project>(
@@ -179,7 +180,7 @@ public class ProcessContextGuard(
         if (project == null || project.SpaceId != process.SpaceId)
         {
             throw new ProcessContextMismatchException(
-                $"Process {process.Id} does not resolve to a project in its persisted space.");
+                "The requested deployment process does not resolve to a project in its persisted space.");
         }
 
         return process.ProcessKind switch
@@ -188,9 +189,9 @@ public class ProcessContextGuard(
             DeploymentProcessKind.Runbook => allowRunbook
                 ? await ResolveRunbookContextAsync(process, project, request, cancellationToken).ConfigureAwait(false)
                 : throw new ProcessContextMismatchException(
-                    $"Process {process.Id} is a Runbook process and cannot be used in the project deployment context."),
+                    "The requested process cannot be used in the project deployment context."),
             _ => throw new ProcessContextMismatchException(
-                $"Process {process.Id} has unsupported process kind '{process.ProcessKind}'.")
+                $"Unsupported deployment process kind '{process.ProcessKind}'.")
         };
     }
 
@@ -202,19 +203,19 @@ public class ProcessContextGuard(
         if (request.RunbookId.HasValue)
         {
             throw new ProcessContextMismatchException(
-                $"Process {process.Id} is a project deployment process and cannot be used with Runbook {request.RunbookId.Value}.");
+                "The requested deployment process does not match the specified Runbook context.");
         }
 
         if (process.OwnerId.HasValue)
         {
             throw new ProcessContextMismatchException(
-                $"Project deployment process {process.Id} must not have an owner.");
+                "A project deployment process must not have an owner.");
         }
 
         if (request.ProjectId.HasValue && request.ProjectId.Value != process.ProjectId)
         {
             throw new ProcessContextMismatchException(
-                $"Process {process.Id} does not belong to requested project {request.ProjectId.Value}.");
+                "The requested deployment process does not belong to the requested project.");
         }
 
         return new ProcessContext(
@@ -231,16 +232,16 @@ public class ProcessContextGuard(
         ProcessContextRequest request,
         CancellationToken cancellationToken)
     {
-        if (!request.RunbookId.HasValue)
+        if (!request.RunbookId.HasValue || request.RunbookId.Value <= 0)
         {
             throw new ProcessContextMismatchException(
-                $"Runbook process {process.Id} requires an explicit RunbookId context.");
+                "A Runbook process requires a positive RunbookId context.");
         }
 
         if (!process.OwnerId.HasValue)
         {
             throw new ProcessContextMismatchException(
-                $"Runbook process {process.Id} must have an owner.");
+                "A Runbook process must have an owner.");
         }
 
         var runbook = await repository.QueryNoTracking<Runbook>(
@@ -250,7 +251,7 @@ public class ProcessContextGuard(
 
         if (runbook == null)
         {
-            throw new ProcessContextMismatchException($"Runbook {request.RunbookId.Value} not found.");
+            throw new DeploymentEntityNotFoundException("Runbook", request.RunbookId.Value);
         }
 
         if (runbook.ProcessId != process.Id
@@ -259,13 +260,13 @@ public class ProcessContextGuard(
             || runbook.SpaceId != process.SpaceId)
         {
             throw new ProcessContextMismatchException(
-                $"Runbook {runbook.Id} and process {process.Id} do not share the same persisted ownership.");
+                "The requested deployment process does not match the specified Runbook context.");
         }
 
         if (request.ProjectId.HasValue && request.ProjectId.Value != runbook.ProjectId)
         {
             throw new ProcessContextMismatchException(
-                $"Runbook {runbook.Id} does not belong to requested project {request.ProjectId.Value}.");
+                "The requested Runbook does not belong to the requested project.");
         }
 
         return new ProcessContext(

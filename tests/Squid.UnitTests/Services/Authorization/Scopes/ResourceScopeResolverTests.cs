@@ -32,7 +32,7 @@ public class ResourceScopeResolverTests
         Seed(new DeploymentAction { Id = 66, StepId = 61 });
         Seed(new Deployment { Id = 71, ProjectId = 1, EnvironmentId = 100 }, new Deployment { Id = 72, ProjectId = 2, EnvironmentId = 200 });
         Seed(new ServerTask { Id = 81, ProjectId = 1, EnvironmentId = 100 }, new ServerTask { Id = 82, ProjectId = 0, EnvironmentId = 0 });
-        Seed(new VariableSet { Id = 91, OwnerType = VariableSetOwnerType.Project, OwnerId = 1 }, new VariableSet { Id = 92, OwnerType = VariableSetOwnerType.LibraryVariableSet, OwnerId = 5 }, new VariableSet { Id = 93, OwnerType = VariableSetOwnerType.Environment, OwnerId = 200 });
+        Seed(new VariableSet { Id = 91, OwnerType = VariableSetOwnerType.Project, OwnerId = 1 }, new VariableSet { Id = 92, OwnerType = VariableSetOwnerType.LibraryVariableSet, OwnerId = 5 }, new VariableSet { Id = 93, OwnerType = VariableSetOwnerType.Environment, OwnerId = 200 }, new VariableSet { Id = 94, OwnerType = VariableSetOwnerType.Runbook, OwnerId = 221, SpaceId = 2 });
         Seed(new Machine { Id = 101, EnvironmentIds = "[100,200]" }, new Machine { Id = 102, EnvironmentIds = "" });
         Seed(new DeploymentInterruption { Id = 111, DeploymentId = 72 });
         Seed(new Lifecycle { Id = 121, SpaceId = 2 });
@@ -100,7 +100,7 @@ public class ResourceScopeResolverTests
         { ResourceKind.DeploymentAction, [66, 999], [new(1, 10)] },
         { ResourceKind.Deployment, [71, 72], [new(1, 10, 100), new(2, 20, 200)] },
         { ResourceKind.ServerTask, [81, 82], [new(1, 10, 100)] },
-        { ResourceKind.VariableSet, [91, 92, 93], [new(1, 10), new(EnvironmentId: 200)] },
+        { ResourceKind.VariableSet, [91, 92, 93, 94], [new(1, 10), new(EnvironmentId: 200)] },
         { ResourceKind.Machine, [101, 102], [new(EnvironmentId: 100), new(EnvironmentId: 200)] },
         { ResourceKind.Interruption, [111, 999], [new(2, 20, 200)] },
         // A historical run keeps its stored placement without inheriting a project group from another space.
@@ -115,6 +115,28 @@ public class ResourceScopeResolverTests
         var targets = await Registry().Get(kind).ResolveAsync(ids, CancellationToken.None);
 
         targets.ShouldBe(expected, ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task VariableSetScopeResolver_ExcludesRunbookOwnedVariableSets()
+    {
+        var resolver = Registry().Get(ResourceKind.VariableSet);
+
+        (await resolver.LocateAsync([94], CancellationToken.None)).ShouldBeEmpty();
+        (await resolver.ResolveAsync([94], CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void VariableSetScopeColumns_FailClosedForRunbookOwnedVariableSets()
+    {
+        var runbookSet = new VariableSet { Id = 94, OwnerType = VariableSetOwnerType.Runbook, OwnerId = 221, SpaceId = 2 };
+        var columns = ResourceScopeColumnMap.ColumnsOf<VariableSet>();
+
+        var projectRestricted = ResourceScopePredicates.Build([new RoleScopeGrant(new HashSet<int> { 1 }, new HashSet<int>(), new HashSet<int>())], columns).Compile();
+        var environmentRestricted = ResourceScopePredicates.Build([new RoleScopeGrant(new HashSet<int>(), new HashSet<int>(), new HashSet<int> { 100 })], columns).Compile();
+
+        projectRestricted(runbookSet).ShouldBeFalse();
+        environmentRestricted(runbookSet).ShouldBeFalse();
     }
 
     [Theory]
