@@ -8,6 +8,7 @@ using k8s.Models;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
+using Squid.Message.Models.Deployments.Execution;
 using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Health;
 using Squid.Tentacle.Kubernetes;
@@ -450,6 +451,53 @@ public class ScriptPodServiceV2Tests : IDisposable
         status.ExitCode.ShouldBe(ScriptExitCodes.Fatal);
         service.StartScript(command).ExitCode.ShouldBe(ScriptExitCodes.Fatal, "a repeated Start returns the same result without another launch attempt");
         _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public void Cancel_RejectedPreLaunchTicketInTerminalResults_PreservesStartFenceEpochAndSatisfiesConfirmsStopFor()
+    {
+        _kubernetesSettings.MaxPendingScripts = 0;
+        var service = NewService();
+        var holder = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "full-queue-mutex");
+        service.StartScript(holder).State.ShouldBe(ScriptStateV2.Running);
+
+        // Second isolated script is rejected pre-launch (queue full) -> placed in _terminalResults with no pod launched.
+        var rejected = NewCommand("echo rejected", ScriptIsolationLevel.FullIsolation, "full-queue-mutex");
+        var startResponse = service.StartScript(rejected);
+        startResponse.State.ShouldBe(ScriptStateV2.Completed);
+        startResponse.ExitCode.ShouldBe(ScriptExitCodes.Fatal);
+
+        var cancel = service.CancelScript(new CancelScriptCommandV2(rejected.ScriptTicket, 0));
+
+        cancel.State.ShouldBe(ScriptStateV2.Completed);
+        cancel.ExitCode.ShouldBe(ScriptExitCodes.Fatal);
+        cancel.StopConfirmed.ShouldBeTrue();
+        cancel.KnownTicketStopConfirmed.ShouldBeFalse();
+        cancel.StartFenceEpoch.ShouldBe(ScriptTombstoneStore.StopFenceEpoch);
+        cancel.Logs.ShouldContain(l => l.Text.Contains("pending queue full"));
+
+        var status = new AgentScriptStatus(cancel.Ticket, AgentScriptState.Completed, cancel.ExitCode, cancel.Logs, cancel.NextLogSequence)
+        {
+            StopConfirmed = cancel.StopConfirmed,
+            KnownTicketStopConfirmed = cancel.KnownTicketStopConfirmed,
+            StartFenceEpoch = cancel.StartFenceEpoch
+        };
+        status.ConfirmsStopFor(rejected.ScriptTicket, ScriptTombstoneStore.StopFenceEpoch).ShouldBeTrue();
+        status.ConfirmsStopFor(rejected.ScriptTicket).ShouldBeFalse();
+        status.ConfirmsStopFor(rejected.ScriptTicket, Guid.NewGuid().ToString("N")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Cancel_LostResultTicketInTerminalResults_StaysPendingWithoutStopConfirmation()
+    {
+        var service = NewService();
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        service.InjectLostResult(ticket.TaskId, [new ProcessOutput(ProcessOutputSource.StdErr, "Pod not found after agent restart")]);
+
+        var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+
+        cancel.State.ShouldBe(ScriptStateV2.Pending);
+        cancel.StopConfirmed.ShouldBeFalse();
     }
 
     [Fact]

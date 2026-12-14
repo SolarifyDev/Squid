@@ -861,7 +861,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             // the API directly, even if today's workspace and status cache are empty.
             var mayHaveLaunched = legacyFence || _ticketLedger.HasLaunchIntent(ticketId)
                 || _ticketLedger.HasPodActivationIntent(ticketId)
-                || Tombstones.TryRead(ticketId) != null || _terminalResults.ContainsKey(ticketId)
+                || Tombstones.TryRead(ticketId) != null || _lostResults.ContainsKey(ticketId)
                 || _stateStoreFactory.Create(Path.Combine(_tentacleSettings.WorkspacePath, ticketId)).Exists();
             var timeout = pod?.PendingTimeout;
             var gracePeriod = timeout == null ? _kubernetesSettings.ScriptPodGracePeriodSeconds
@@ -892,7 +892,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 {
                     var previous = terminal.Response;
                     stopped = new ScriptStatusResponse(ticket, previous.State, previous.ExitCode,
-                        previous.Logs, previous.NextLogSequence) { StopConfirmed = true, KnownTicketStopConfirmed = knownTicket };
+                        previous.Logs, previous.NextLogSequence)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = knownTicket,
+                        StartFenceEpoch = knownTicket ? null : ScriptTombstoneStore.StopFenceEpoch
+                    };
                 }
 
                 _terminalResults[ticketId] = (stopped, DateTimeOffset.UtcNow);
