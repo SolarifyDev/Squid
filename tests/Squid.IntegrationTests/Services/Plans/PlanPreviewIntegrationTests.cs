@@ -347,8 +347,89 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         [typeof(DeleteVariableSetCommand)] = world => new DeleteVariableSetCommand { Id = world.VariableSet },
         [typeof(UpdateDeploymentStepCommand)] = world => new UpdateDeploymentStepCommand { Id = world.Step, ProcessId = world.Process, Step = new CreateOrUpdateDeploymentStepModel { Name = "guard", Actions = [new CreateOrUpdateDeploymentActionModel { Name = "guard", ActionType = SpecialVariables.ActionTypes.Script, Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.ScriptBody, PropertyValue = "echo" }] }] } },
         [typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand)] = world => new Squid.Message.Commands.Deployments.Release.CreateReleaseCommand { ProjectId = world.Project, Version = "9.9.9-guard" },
-        [typeof(Squid.Message.Commands.Publishing.PublishPackageCommand)] = world => new Squid.Message.Commands.Publishing.PublishPackageCommand { PackageId = "guard", Version = "1.0.0", EnvironmentId = world.Environment, TargetRoles = ["web"], Inputs = new() { ["hostPort"] = "8080" } }
+        [typeof(Squid.Message.Commands.Publishing.PublishPackageCommand)] = world => new Squid.Message.Commands.Publishing.PublishPackageCommand { PackageId = "guard", Version = "1.0.0", EnvironmentId = world.Environment, TargetRoles = ["web"], Inputs = new() { ["hostPort"] = "8080" } },
+        [typeof(Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            Name = "guard-trigger",
+            TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.DeploymentTarget,
+            ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.AutoDeploy,
+            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new { schemaVersion = 1, environmentIds = new[] { world.Environment } })
+        },
+        [typeof(Squid.Message.Commands.ProjectTriggers.UpdateProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.UpdateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            TriggerId = 1,
+            ExpectedRevision = 1,
+            Name = "guard-trigger",
+            TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.DeploymentTarget,
+            ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.AutoDeploy,
+            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new { schemaVersion = 1, environmentIds = new[] { world.Environment } })
+        },
+        [typeof(Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand { ProjectId = world.Project, TriggerId = 1, ExpectedRevision = 1 },
+        [typeof(Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand { ProjectId = world.Project, TriggerId = 1, ExpectedRevision = 1 },
+        [typeof(Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand { ProjectId = world.Project, TriggerId = 1, ExpectedRevision = 1 }
     };
+
+    [Fact]
+    public async Task AProjectTrigger_ReportsProtectedEnvironmentsInItsConfiguration()
+    {
+        var world = await SeedAsync();
+        await Run<SquidDbContext>(async db =>
+        {
+            if (!await db.Set<UserAccount>().AnyAsync(u => u.Id == Allowed))
+            {
+                db.Set<UserAccount>().Add(new UserAccount
+                {
+                    Id = Allowed,
+                    UserName = $"plan-caller-{Allowed}",
+                    NormalizedUserName = $"PLAN-CALLER-{Allowed}",
+                    DisplayName = "Plan Caller",
+                    PasswordHash = "x"
+                });
+                await db.SaveChangesAsync();
+            }
+        });
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id = {world.Doomed}");
+
+        var scheduled = new Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            Name = "scheduled-protected",
+            TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.Scheduled,
+            ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.DeployLatestRelease,
+            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                schemaVersion = 1,
+                sourceEnvironmentId = world.Environment,
+                destinationEnvironmentId = world.Doomed,
+                timeZoneId = "UTC",
+                schedule = new { type = "CronExpression", expression = "0 0 12 * * *" }
+            })
+        };
+
+        var autoDeployAll = new Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            Name = "autodeploy-all",
+            TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.DeploymentTarget,
+            ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.AutoDeploy,
+            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new { schemaVersion = 1 })
+        };
+
+        var binder = new FixtureBinder(new()
+        {
+            ["sched"] = () => new BoundOperation(scheduled, "POST", null, [], []),
+            ["auto"] = () => new BoundOperation(autoDeployAll, "POST", null, [], [])
+        });
+
+        var plan = await PreviewAsync(Allowed, binder, null, "sched", "auto");
+
+        plan.Operations[0].Outcome.ShouldBe(PlanOperationOutcome.Ready);
+        plan.Operations[0].RiskReasons.Select(r => r.EnvironmentId).ShouldContain(world.Doomed);
+        plan.Operations[1].Outcome.ShouldBe(PlanOperationOutcome.Ready);
+        plan.Operations[1].RiskReasons.Select(r => r.EnvironmentId).ShouldContain(world.Doomed);
+    }
 
     private static string MethodOf(Type commandType) => commandType.Name.StartsWith("Create") ? "POST" : commandType.Name.StartsWith("Delete") ? "DELETE" : "PUT";
 

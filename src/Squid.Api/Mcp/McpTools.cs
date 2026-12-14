@@ -13,6 +13,7 @@ using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
 using Squid.Message.Requests.Machines;
 using Squid.Message.Requests.Plans;
+using Squid.Message.Requests.ProjectTriggers;
 using Squid.Message.Requests.Publishing;
 
 namespace Squid.Api.Mcp;
@@ -54,6 +55,10 @@ public static class McpTools
 
     public const string DescribeStepType = "squid_describe_step_type";
 
+    public const string ListProjectTriggerTypes = "squid_list_project_trigger_types";
+
+    public const string DescribeProjectTriggerType = "squid_describe_project_trigger_type";
+
     public const string PlanCreateProject = "squid_plan_create_project";
 
     public const string PlanCreateRelease = "squid_plan_create_release";
@@ -67,6 +72,8 @@ public static class McpTools
     public const string PlanPublish = "squid_plan_publish";
 
     private const string StepFlow = "To add or change a step: squid_list_step_types, then squid_describe_step_type for the chosen type; put the type in the action's actionType and its required properties in properties (requiredWhen: required when that other key has that value; a key left out takes its default); commonProperties are the settings every step has, each written where its location says (the step's properties, a step field or an action field); then preview the create or update step operation with squid_preview_plan.";
+
+    private const string TriggerFlow = "To add or change a project trigger: squid_list_project_trigger_types, then squid_describe_project_trigger_type for the chosen triggerType and actionType; fill triggerType, actionType and configuration per its fields and constraints, preview ProjectTrigger_CreateProjectTrigger or ProjectTrigger_UpdateProjectTrigger with squid_preview_plan, present the preview's details clearly to the user, and call squid_apply_plan to confirm and apply.";
 
     private const string PublishFlow = "To publish an app: squid_prepare_package_upload and its curl, squid_recommend_recipes, squid_plan_publish (show its details to the user), squid_apply_plan once they confirm, then follow the taskId with squid_wait_task.";
 
@@ -93,7 +100,9 @@ public static class McpTools
         McpToolDefinition.Plans<CreateDeploymentCommand>(PlanDeploy, "Plan a deployment", $"{PreviewsOnly} A deployment is High risk: a person confirms it before it runs; follow it with squid_wait_task."),
         McpToolDefinition.Changes<CreatePackageUploadTicketCommand>(PreparePackageUpload, "Prepare a package upload", $"Give the .zip or .tar.gz file's exact sizeBytes (wc -c) and sha256 (sha256sum); answers a one-time uploadUrl, a curl command and a pageUrl. If you can run a shell, run the curl with <file> replaced by the file's path, before expiresAt; its answer is the stored package version. Otherwise ask the person to open pageUrl and choose the file. Then publish it with {RecommendRecipes} and {PlanPublish}. Calling again with the same arguments answers the same URL while it lives; pass a new idempotencyKey for a new one once it was used.", PackageUploadTicketCodec.Lifetime),
         McpToolDefinition.Sends<GetRecipeRecommendationsRequest>(RecommendRecipes, "Recommend recipes", $"Takes the packageId and version of an uploaded package; answers what was detected in it (facts) and the recipes that fit, best first, each with its reasons and the inputs publishing with it asks for. {PublishFlow}"),
-        McpToolDefinition.Plans<PublishPackageCommand>(PlanPublish, "Plan a publish", $"{PreviewsOnly} Give the packageId and version, the environmentId, the targetRoles to run on and the recipe's inputs (recipeKind picks a recipe other than the best). The preview's details say what it creates: the project, its steps, the release and the deployment. A publish is High risk: a person confirms it before it runs. {PublishFlow}")
+        McpToolDefinition.Plans<PublishPackageCommand>(PlanPublish, "Plan a publish", $"{PreviewsOnly} Give the packageId and version, the environmentId, the targetRoles to run on and the recipe's inputs (recipeKind picks a recipe other than the best). The preview's details say what it creates: the project, its steps, the release and the deployment. A publish is High risk: a person confirms it before it runs. {PublishFlow}"),
+        McpToolDefinition.Sends<ListProjectTriggerTypesRequest>(ListProjectTriggerTypes, "List project trigger types", $"One line per supported triggerType and actionType; triggerType narrows it. {TriggerFlow}"),
+        McpToolDefinition.Sends<GetProjectTriggerTypeRequest>(DescribeProjectTriggerType, "Describe a project trigger type", $"Takes triggerType and actionType as squid_list_project_trigger_types answers them. {TriggerFlow}")
     ];
 
     public static McpToolDefinition Find(string name) => All.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.Ordinal));

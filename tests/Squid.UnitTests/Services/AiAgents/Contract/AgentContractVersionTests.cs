@@ -13,7 +13,7 @@ public class AgentContractVersionTests
     [Fact]
     public void TheCurrentVersion_IsTheNewestInTheChangelog()
     {
-        AgentContextDto.CurrentContractVersion.ShouldBe(3);
+        AgentContextDto.CurrentContractVersion.ShouldBe(4);
         AgentContextDto.ContractChanges.Keys.Max().ShouldBe(AgentContextDto.CurrentContractVersion);
         AgentContextDto.ContractChanges.Keys.Order().ShouldBe(Enumerable.Range(1, AgentContextDto.CurrentContractVersion));
     }
@@ -34,5 +34,6 @@ public class AgentContractVersionTests
         AgentContextDto.ContractChanges[2].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_prepare_package_upload", "squid_wait_task", "squid_list_step_types", "squid_describe_step_type", "squid_recommend_recipes", "squid_plan_publish"]);
         AgentContextDto.ContractChanges[2].Count(e => !e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(4, "secret slots, commonProperties, field paths and the upload page");
         AgentContextDto.ContractChanges[3].Count(e => e.StartsWith("releases from a projectId alone", StringComparison.Ordinal)).ShouldBe(1, "server-resolved releases");
+        AgentContextDto.ContractChanges[4].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_list_project_trigger_types", "squid_describe_project_trigger_type"]);
     }
 }

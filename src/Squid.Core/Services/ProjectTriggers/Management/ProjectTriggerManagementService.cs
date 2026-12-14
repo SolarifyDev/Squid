@@ -143,50 +143,10 @@ public sealed partial class ProjectTriggerManagementService : IProjectTriggerMan
         return _access.EnsureProjectAsync(UserId, request.ProjectId, request.SpaceId, permission, ct);
     }
 
-    private bool IsAvailable(string triggerType, string actionType)
-    {
-        return _registry.Capabilities.Contains(new ProjectTriggerCapability(triggerType, actionType));
-    }
+    private bool IsAvailable(string triggerType, string actionType) =>
+        ProjectTriggerDefinitionValidator.IsAvailable(_registry, triggerType, actionType);
 
-    private async Task<TriggerResourceScope> ValidatedScopeAsync(
-        ProjectTriggerDefinition definition, CancellationToken ct)
-    {
-        if (!IsAvailable(definition.TriggerType, definition.ActionType))
-            throw new ValidationException("This trigger type and action are not available.");
-
-        ValidateConfiguration(definition.ConfigurationJson);
-
-        return await ValidateHandlerScopeAsync(definition, ct).ConfigureAwait(false);
-    }
-
-    private static void ValidateConfiguration(string configurationJson)
-    {
-        try
-        {
-            ProjectTriggerConfiguration.Validate(configurationJson);
-        }
-        catch (ArgumentException ex)
-        {
-            // The common schema guard emits fixed public messages, including the expected schema version.
-            throw new ValidationException(ex.Message);
-        }
-    }
-
-    private async Task<TriggerResourceScope> ValidateHandlerScopeAsync(
-        ProjectTriggerDefinition definition, CancellationToken ct)
-    {
-        try
-        {
-            var handler = _registry.Resolve(definition.TriggerType, definition.ActionType);
-
-            return await handler.ValidateAsync(definition, ct).ConfigureAwait(false)
-                ?? throw new ValidationException("No resource scope was provided.");
-        }
-        catch (Exception ex) when (ex is ArgumentException or ValidationException or JsonException
-            or KeyNotFoundException or FormatException)
-        {
-            // Handler errors may contain input or backend details. Do not expose either in responses or logs.
-            throw new ValidationException("The configuration is invalid for the selected trigger and action.");
-        }
-    }
+    private Task<TriggerResourceScope> ValidatedScopeAsync(
+        ProjectTriggerDefinition definition, CancellationToken ct) =>
+        ProjectTriggerDefinitionValidator.ValidateScopeAsync(_registry, definition, ct);
 }

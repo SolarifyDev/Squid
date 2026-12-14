@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.ProjectTriggers.Actions;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -36,7 +37,7 @@ public sealed class ScheduledDeploymentTriggerHandler(
         _ = new ScheduledDeploymentClock(config);
 
         if (config.DestinationEnvironmentId <= 0 || config.ChannelId is <= 0)
-            throw new ArgumentException("Select a destination environment and a valid channel.");
+            throw new ProjectTriggerConfigurationException("Select a destination environment and a valid channel.");
 
         switch (definition.ActionType)
         {
@@ -48,10 +49,10 @@ public sealed class ScheduledDeploymentTriggerHandler(
             case ProjectTriggerActions.DeployLatestReleaseToEnvironment when config.ChannelId.HasValue && config.SourceEnvironmentId == null:
                 if (!await data.IsFirstPhaseEnvironmentAsync(definition.SpaceId, definition.ProjectId,
                         config.ChannelId.Value, config.DestinationEnvironmentId, ct).ConfigureAwait(false))
-                    throw new ArgumentException("Select an environment in the first phase of the channel lifecycle.");
+                    throw new ProjectTriggerConfigurationException("Select an environment in the first phase of the channel lifecycle.");
                 break;
             default:
-                throw new ArgumentException("Invalid parameters for this scheduled deployment action.");
+                throw new ProjectTriggerConfigurationException("Invalid parameters for this scheduled deployment action.");
         }
 
         return new TriggerResourceScope(
@@ -133,7 +134,7 @@ public sealed class ScheduledDeploymentTriggerHandler(
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
-            throw new ArgumentException("Invalid scheduled deployment configuration.");
+            throw new ProjectTriggerConfigurationException("Invalid scheduled deployment configuration.");
         }
     }
 

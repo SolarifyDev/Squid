@@ -6,6 +6,7 @@ using Squid.Api.Routing;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Exceptions;
+using Squid.Message.Attributes;
 using Squid.Message.Models.Plans;
 
 namespace Squid.Api.Plans;
@@ -28,7 +29,7 @@ public sealed class OperationBinder(CanonicalOperations operations, MediatorMess
         var routeValues = RouteValues(operation, target);
         var routeProperties = MergeRouteValues(message, routeValues, references);
 
-        return new BoundOperation(message, target.HttpMethod, catalog.ResponseOf(target.MessageType), routeProperties, references, BindRead(target, routeValues));
+        return new BoundOperation(message, target.HttpMethod, catalog.ResponseOf(target.MessageType), routeProperties, references, BindRead(target, routeValues, message, references));
     }
 
     private CanonicalOperation Find(string operationId)
@@ -125,7 +126,7 @@ public sealed class OperationBinder(CanonicalOperations operations, MediatorMess
         _ => value.GetRawText()
     };
 
-    private BoundOperation BindRead(CanonicalOperation target, IReadOnlyDictionary<string, JsonElement> routeValues)
+    private BoundOperation BindRead(CanonicalOperation target, IReadOnlyDictionary<string, JsonElement> routeValues, object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences)
     {
         if (target.HttpMethod == HttpMethods.Post || operations.ReadOf(target) is not { } read) return null;
 
@@ -133,6 +134,34 @@ public sealed class OperationBinder(CanonicalOperations operations, MediatorMess
         var references = new List<PlanReferenceSite>();
         var routeProperties = MergeRouteValues(message, routeValues, references);
 
+        CopyScopeProperties(writeMessage, writeReferences, message, routeProperties, references);
+
         return new BoundOperation(message, read.HttpMethod, catalog.ResponseOf(read.MessageType), routeProperties, references);
+    }
+
+    // Some read counterparts (such as GetProjectTriggerRequest) also require a non-route [ResourceScope] identifier like ProjectId.
+    private static void CopyScopeProperties(object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences, object readMessage, IReadOnlyCollection<string> routeProperties, List<PlanReferenceSite> readReferences)
+    {
+        var routeSet = new HashSet<string>(routeProperties, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var targetProperty in readMessage.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (!targetProperty.CanWrite || routeSet.Contains(targetProperty.Name) || !targetProperty.IsDefined(typeof(ResourceScopeAttribute), inherit: true))
+                continue;
+
+            var sourceProperty = writeMessage.GetType().GetProperty(targetProperty.Name, BindingFlags.Public | BindingFlags.Instance);
+
+            if (sourceProperty is not { CanRead: true } || !targetProperty.PropertyType.IsAssignableFrom(sourceProperty.PropertyType))
+                continue;
+
+            targetProperty.SetValue(readMessage, sourceProperty.GetValue(writeMessage));
+
+            if (PlanReferences.IsAbout(writeReferences, targetProperty.Name))
+            {
+                var match = writeReferences.FirstOrDefault(r => PlanReferences.IsAbout([r], targetProperty.Name));
+
+                readReferences.Add(new PlanReferenceSite("/" + JsonNamingPolicy.CamelCase.ConvertName(targetProperty.Name), match?.Ref, match?.Path));
+            }
+        }
     }
 }

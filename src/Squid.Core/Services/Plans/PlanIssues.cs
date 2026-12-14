@@ -117,7 +117,12 @@ public static class PlanIssues
     {
         if (exception is not ValidationException validation) return ([Single(exception)], []);
 
-        var issues = validation.Errors.Select(e => (Issue: new PlanIssueDto { Code = PlanIssueCodes.ValidationFailed, Field = e.PropertyName, Message = e.ErrorMessage }, Deferred: PlanReferences.IsAbout(references, e.PropertyName))).ToList();
+        var errors = validation.Errors?.ToList() ?? [];
+
+        if (errors.Count == 0)
+            return ([new PlanIssueDto { Code = PlanIssueCodes.ValidationFailed, Message = validation.Message }], []);
+
+        var issues = errors.Select(e => (Issue: new PlanIssueDto { Code = PlanIssueCodes.ValidationFailed, Field = e.PropertyName, Message = e.ErrorMessage }, Deferred: PlanReferences.IsAbout(references, e.PropertyName))).ToList();
 
         return (issues.Where(i => !i.Deferred).Select(i => i.Issue).ToList(), issues.Where(i => i.Deferred).Select(i => i.Issue).ToList());
     }
@@ -138,7 +143,7 @@ public static class PlanIssues
         AiAgentWritesDisabledException => PlanIssueCodes.AiAgentWritesDisabled,
         AiAgentSpaceUnresolvedException => PlanIssueCodes.AiAgentSpaceUnresolved,
         ReferencesOutsideSpaceException => PlanIssueCodes.ReferencesOutsideSpace,
-        ResourceNotFoundException => PlanIssueCodes.NotFound,
+        ResourceNotFoundException or IResourceNotFoundException => PlanIssueCodes.NotFound,
         IResourceConflictException => PlanIssueCodes.Conflict,
         _ => PlanIssueCodes.Rejected
     };

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Cronos;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Scheduled;
@@ -19,7 +20,7 @@ internal sealed class ScheduledDeploymentClock
     {
         if (string.IsNullOrWhiteSpace(configuration.TimeZoneId)
             || !TimeZoneInfo.TryFindSystemTimeZoneById(configuration.TimeZoneId, out _zone))
-            throw new ArgumentException("A recognized time zone is required.");
+            throw new ProjectTriggerConfigurationException("A recognized time zone is required.");
 
         string expression;
         switch (configuration.Schedule)
@@ -27,7 +28,7 @@ internal sealed class ScheduledDeploymentClock
             case DailyDeploymentSchedule daily:
                 if (daily.DaysOfWeek is not { Length: > 0 } || daily.DaysOfWeek.Any(day => !Enum.IsDefined(day))
                     || daily.DaysOfWeek.Distinct().Count() != daily.DaysOfWeek.Length)
-                    throw new ArgumentException("Select distinct weekdays for the daily schedule.");
+                    throw new ProjectTriggerConfigurationException("Select distinct weekdays for the daily schedule.");
 
                 var weekdays = string.Join(",", daily.DaysOfWeek.Select(day => (int)day));
                 if (daily.Interval == "Once" && daily.Every == null && daily.RunAfter == null && daily.RunUntil == null)
@@ -39,11 +40,11 @@ internal sealed class ScheduledDeploymentClock
                     _end = ReadTime(daily.RunUntil);
                     var every = daily.Every ?? 1;
                     if (every < 1 || _end < _start)
-                        throw new ArgumentException("Select an interval and window within one day.");
+                        throw new ProjectTriggerConfigurationException("Select an interval and window within one day.");
                     var minutes = daily.Interval == "Hours" ? 60L * every : every;
                     _step = TimeSpan.FromMinutes(Math.Min(minutes, 1440));
                 }
-                else throw new ArgumentException("Select a daily interval and its corresponding time fields.");
+                else throw new ProjectTriggerConfigurationException("Select a daily interval and its corresponding time fields.");
 
                 expression = FormattableString.Invariant($"{_start.Seconds} {_start.Minutes} {_start.Hours} * * {weekdays}");
                 break;
@@ -58,26 +59,26 @@ internal sealed class ScheduledDeploymentClock
                     weekday = ((int)day).ToString(CultureInfo.InvariantCulture) + (monthly.DayOfWeekOrdinal switch
                     {
                         "First" => "#1", "Second" => "#2", "Third" => "#3", "Fourth" => "#4", "Last" => "L",
-                        _ => throw new ArgumentException("Select a weekday ordinal.")
+                        _ => throw new ProjectTriggerConfigurationException("Select a weekday ordinal.")
                     });
-                else throw new ArgumentException("Select a monthly date or an ordinal weekday.");
+                else throw new ProjectTriggerConfigurationException("Select a monthly date or an ordinal weekday.");
 
                 expression = FormattableString.Invariant($"{time.Seconds} {time.Minutes} {time.Hours} {date} * {weekday}");
                 break;
             case CronDeploymentSchedule cron:
                 var fields = cron.Expression?.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                 if (fields?.Length is not (6 or 7))
-                    throw new ArgumentException("Cron requires six fields and accepts an optional year field.");
+                    throw new ProjectTriggerConfigurationException("Cron requires six fields and accepts an optional year field.");
 
                 expression = string.Join(" ", fields, 0, 6);
                 if (fields.Length == 7 && fields[6] != "*") _years = ParseYears(fields[6]);
                 break;
             default:
-                throw new ArgumentException("Select a deployment schedule.");
+                throw new ProjectTriggerConfigurationException("Select a deployment schedule.");
         }
 
         if (!CronExpression.TryParse(expression, CronFormat.IncludeSeconds, out _cron))
-            throw new ArgumentException("Invalid deployment cron expression.");
+            throw new ProjectTriggerConfigurationException("Invalid deployment cron expression.");
     }
 
     public DateTimeOffset? Next(DateTimeOffset after)
@@ -135,14 +136,14 @@ internal sealed class ScheduledDeploymentClock
     private static TimeSpan ReadTime(string value)
     {
         if (!TimeOnly.TryParseExact(value, ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
-            throw new ArgumentException("Enter the local time as HH:mm or HH:mm:ss.");
+            throw new ProjectTriggerConfigurationException("Enter the local time as HH:mm or HH:mm:ss.");
         return time.ToTimeSpan();
     }
 
     private static int ReadNumber(string text, int min, int max)
     {
         if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < min || number > max)
-            throw new ArgumentException("A schedule value is outside its allowed range.");
+            throw new ProjectTriggerConfigurationException("A schedule value is outside its allowed range.");
         return number;
     }
 
@@ -153,7 +154,7 @@ internal sealed class ScheduledDeploymentClock
         {
             var parts = item.Split('/');
             var range = parts[0].Split('-');
-            if (parts.Length > 2 || range.Length > 2) throw new ArgumentException("Invalid cron year.");
+            if (parts.Length > 2 || range.Length > 2) throw new ProjectTriggerConfigurationException("Invalid cron year.");
             var step = parts.Length == 2 ? ReadNumber(parts[1], 1, 9999) : 1;
             var first = parts[0] == "*" ? 1 : ReadNumber(range[0], 1, 9999);
             var last = range.Length == 2 ? ReadNumber(range[1], first, 9999)

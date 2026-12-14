@@ -30,6 +30,14 @@ public interface IProjectTriggerDataProvider : IScopedDependency
 
     Task<Project> GetProjectAsync(int projectId, CancellationToken ct);
 
+    Task<ProjectTrigger> GetNoTrackingAsync(Project project, int triggerId, CancellationToken ct);
+
+    Task<string> GetChannelNameAsync(int channelId, int projectId, int spaceId, CancellationToken ct);
+
+    Task<Dictionary<int, string>> GetEnvironmentNamesAsync(IReadOnlyCollection<int> environmentIds, int spaceId, CancellationToken ct);
+
+    Task<List<int>> GetSpaceEnvironmentIdsAsync(int spaceId, CancellationToken ct);
+
     Task<bool> HasChannelAsync(int channelId, int projectId, int spaceId, CancellationToken ct);
 
     Task<int> CountEnvironmentsAsync(int[] environmentIds, int spaceId, CancellationToken ct);
@@ -182,6 +190,44 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
     public async Task<Project> GetProjectAsync(int projectId, CancellationToken ct)
     {
         return await _repository.QueryNoTracking<Project>().SingleOrDefaultAsync(p => p.Id == projectId, ct)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<ProjectTrigger> GetNoTrackingAsync(Project project, int triggerId, CancellationToken ct)
+    {
+        return await _repository.QueryNoTracking<ProjectTrigger>().SingleOrDefaultAsync(t =>
+            t.Id == triggerId && t.ProjectId == project.Id && t.SpaceId == project.SpaceId && !t.IsDeleted, ct)
+            .ConfigureAwait(false) ?? throw new ProjectTriggerNotFoundException();
+    }
+
+    public async Task<string> GetChannelNameAsync(int channelId, int projectId, int spaceId, CancellationToken ct)
+    {
+        return await _repository.QueryNoTracking<Channel>()
+            .Where(c => c.Id == channelId && c.ProjectId == projectId && c.SpaceId == spaceId)
+            .Select(c => c.Name)
+            .SingleOrDefaultAsync(ct)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<Dictionary<int, string>> GetEnvironmentNamesAsync(IReadOnlyCollection<int> environmentIds, int spaceId, CancellationToken ct)
+    {
+        var distinct = environmentIds.Where(id => id > 0).Distinct().ToArray();
+
+        if (distinct.Length == 0) return [];
+
+        return await _repository.QueryNoTracking<Persistence.Entities.Deployments.Environment>()
+            .Where(e => distinct.Contains(e.Id) && e.SpaceId == spaceId)
+            .ToDictionaryAsync(e => e.Id, e => e.Name, ct)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<List<int>> GetSpaceEnvironmentIdsAsync(int spaceId, CancellationToken ct)
+    {
+        return await _repository.QueryNoTracking<Persistence.Entities.Deployments.Environment>()
+            .Where(e => e.SpaceId == spaceId)
+            .OrderBy(e => e.Id)
+            .Select(e => e.Id)
+            .ToListAsync(ct)
             .ConfigureAwait(false);
     }
 

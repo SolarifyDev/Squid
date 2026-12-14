@@ -15,6 +15,7 @@ using Squid.Message.Requests.Deployments.ActionTypes;
 using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.Message.Requests.ProjectTriggers;
 
 namespace Squid.UnitTests.Mcp;
 
@@ -272,6 +273,32 @@ public class McpToolInvokerTests
     }
 
     [Fact]
+    public async Task TheProjectTriggerTypeTools_BindTheirArguments_AndAnswerEnumsAsNames()
+    {
+        await _host.CallAsync(McpTools.ListProjectTriggerTypes, new { triggerType = "Scheduled" });
+        await _host.CallAsync(McpTools.DescribeProjectTriggerType, new { triggerType = "Scheduled", actionType = "DeployNewRelease" });
+
+        var list = (ListProjectTriggerTypesRequest)_host.Mediator.Sent[0];
+        var describe = (GetProjectTriggerTypeRequest)_host.Mediator.Sent[1];
+
+        list.TriggerType.ShouldBe("Scheduled");
+        describe.TriggerType.ShouldBe("Scheduled");
+        describe.ActionType.ShouldBe("DeployNewRelease");
+
+        _host.Mediator.Answer = _ => new Squid.Message.Models.ProjectTriggers.ProjectTriggerTypeSpec
+        {
+            TriggerType = "Scheduled",
+            ActionType = "DeployNewRelease",
+            DisplayName = "Scheduled: Deploy New Release",
+            Fields = [new Squid.Message.Models.ProjectTriggers.ProjectTriggerConfigFieldSpec { Path = "schemaVersion", Type = "integer", Required = Squid.Message.Models.ProjectTriggers.ProjectTriggerFieldRequirement.Always }]
+        };
+
+        var described = Structured(await _host.CallAsync(McpTools.DescribeProjectTriggerType, new { triggerType = "Scheduled", actionType = "DeployNewRelease" }))["data"]!;
+
+        described["fields"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");
+    }
+
+    [Fact]
     public async Task TheWaitTool_BindsTheCursorAndWait_AndDefaultsTakeToTheLogTail()
     {
         await _host.CallAsync(McpTools.WaitTask, new { taskId = 42, afterSequenceNumber = 7, waitSeconds = 5 });
@@ -407,6 +434,7 @@ public class McpToolInvokerTests
         McpTools.PreparePackageUpload => UploadArguments(),
         McpTools.RecommendRecipes => new { packageId = "Acme.Web", version = "1.2.3", spaceId = 3 },
         McpTools.PlanPublish => new { packageId = "Acme.Web", version = "1.2.3", environmentId = 8, targetRoles = new[] { "web" }, inputs = new { hostPort = "8080" }, spaceId = 3 },
+        McpTools.DescribeProjectTriggerType => new { triggerType = "Scheduled", actionType = "DeployNewRelease" },
         _ => null
     };
 

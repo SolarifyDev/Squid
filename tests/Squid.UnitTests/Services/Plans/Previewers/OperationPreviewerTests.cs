@@ -112,7 +112,21 @@ public class OperationPreviewerTests
     {
         var messageTypes = PreviewerMessageTypes().ToList();
 
-        messageTypes.ShouldBe([typeof(CreateDeploymentCommand), typeof(CreateVariableSetCommand), typeof(UpdateVariableSetCommand), typeof(DeleteVariableSetCommand), typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand)], ignoreOrder: true);
+        messageTypes.ShouldBe(
+        [
+            typeof(CreateDeploymentCommand),
+            typeof(CreateVariableSetCommand),
+            typeof(UpdateVariableSetCommand),
+            typeof(DeleteVariableSetCommand),
+            typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand),
+            typeof(Squid.Message.Commands.Publishing.PublishPackageCommand),
+            typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.UpdateProjectTriggerCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand)
+        ], ignoreOrder: true);
         messageTypes.Distinct().Count().ShouldBe(messageTypes.Count, "a command has one previewer; the plan service looks it up by message type");
     }
 
