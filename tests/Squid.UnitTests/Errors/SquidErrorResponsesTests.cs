@@ -19,6 +19,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
+using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
@@ -143,6 +144,7 @@ public class SquidErrorResponsesTests
         { typeof(PlanOperationRejectedException), HttpStatusCode.BadRequest },
         { typeof(Squid.Api.Mcp.Exceptions.OperationChangesStateException), HttpStatusCode.BadRequest },
         { typeof(McpRequestStateInvalidException), HttpStatusCode.BadRequest },
+        { typeof(ReleaseHasDeploymentsException), HttpStatusCode.Conflict },
         { typeof(PackageUploadTicketInvalidException), HttpStatusCode.Forbidden },
         { typeof(PackageUploadTicketExpiredException), HttpStatusCode.Gone },
         { typeof(PackageUploadTicketUsedException), HttpStatusCode.Conflict },

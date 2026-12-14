@@ -230,8 +230,26 @@ public partial class ReleaseService : IReleaseService
 
         if (release == null)
             throw new ReleaseNotFoundException(command.ReleaseId);
+
+        if (await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
+            throw new ReleaseHasDeploymentsException(release.Id);
         
-        await _releaseDataProvider.DeleteReleaseAsync(release, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var releaseIdsWithDeployments = _repository.QueryNoTracking<Deployment>().Select(d => d.ReleaseId);
+
+        await using var transaction = await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        await _repository.ExecuteDeleteAsync<ReleaseSelectedPackage>(p => p.ReleaseId == release.Id && !releaseIdsWithDeployments.Contains(p.ReleaseId), cancellationToken).ConfigureAwait(false);
+        var deleted = await _repository.ExecuteDeleteAsync<ReleaseEntity>(r => r.Id == release.Id && !releaseIdsWithDeployments.Contains(r.Id), cancellationToken).ConfigureAwait(false);
+
+        if (deleted == 0)
+        {
+            if (await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
+                throw new ReleaseHasDeploymentsException(release.Id);
+
+            throw new ReleaseNotFoundException(release.Id);
+        }
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<GetReleasesResponse> GetReleasesAsync(GetReleasesRequest request, CancellationToken cancellationToken = default)
