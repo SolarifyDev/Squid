@@ -1,5 +1,7 @@
+using Squid.Core.Services.Packages.Storage.Providers.Database;
 using Squid.Core.Services.Packages.Storage.Providers.FileSystem;
 using Squid.Core.Settings.Setup;
+using Squid.Core.Settings.System;
 
 namespace Squid.Core.Services.Packages.Storage;
 
@@ -11,6 +13,6 @@ public static class PackageStoreProviderCatalog
 {
     public static IReadOnlyList<IPackageBlobStoreProvider> Create(IConfiguration configuration)
     {
-        return new IPackageBlobStoreProvider[] { new FileSystemPackageBlobStoreProvider(new DataDirectorySetting(configuration)) };
+        return new IPackageBlobStoreProvider[] { new FileSystemPackageBlobStoreProvider(new DataDirectorySetting(configuration)), new DatabasePackageBlobStoreProvider(new SquidConnectionString(configuration)) };
     }
 }

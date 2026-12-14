@@ -36,6 +36,7 @@ public class BuiltInContainerWiringTests
         // The database edges are mocked: these tests are about what the container can build, not about reading rows.
         builder.RegisterInstance<IConfiguration>(new ConfigurationBuilder().Build());
         builder.RegisterInstance(new Squid.Core.Settings.Setup.DataDirectorySetting(new ConfigurationBuilder().Build()));
+        builder.RegisterInstance(new Squid.Core.Settings.System.SquidConnectionString(new ConfigurationBuilder().Build()));
         builder.RegisterInstance(new Mock<IRepository>().Object).As<IRepository>();
         builder.RegisterInstance(new Mock<IUnitOfWork>().Object).As<IUnitOfWork>();
         builder.RegisterInstance(new Mock<IAtRestSecretProtector>().Object).As<IAtRestSecretProtector>();
