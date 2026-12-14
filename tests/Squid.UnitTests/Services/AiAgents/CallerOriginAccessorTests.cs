@@ -10,8 +10,7 @@ namespace Squid.UnitTests.Services.AiAgents;
 
 public sealed class CallerOriginAccessorTests
 {
-    // What JwtBearer stamps on the identities it creates when TokenValidationParameters.AuthenticationType is not set.
-    private const string JwtAuthenticationType = "AuthenticationTypes.Federation";
+    private const string JwtAuthenticationType = AuthenticationSchemeConstants.JwtSessionAuthenticationType;
 
     public enum Caller
     {
@@ -30,7 +29,9 @@ public sealed class CallerOriginAccessorTests
         McpEntryWithUserKey,
         AssistantEntryWithJwt,
         NoneEntryWithAiAgentKey,
-        PackageUploadTicket
+        PackageUploadTicket,
+        TargetEnrollmentTicket,
+        UnknownFutureScheme
     }
 
     [Theory]
@@ -50,6 +51,8 @@ public sealed class CallerOriginAccessorTests
     [InlineData(Caller.AssistantEntryWithJwt, CallerOrigin.Assistant)]
     [InlineData(Caller.NoneEntryWithAiAgentKey, CallerOrigin.AiAgentKey)]
     [InlineData(Caller.PackageUploadTicket, CallerOrigin.None)]
+    [InlineData(Caller.TargetEnrollmentTicket, CallerOrigin.None)]
+    [InlineData(Caller.UnknownFutureScheme, CallerOrigin.None)]
     public void Current_EntryFeatureFirst_ThenTheKindOfThePrimaryApiKey_ElseNone(Caller caller, CallerOrigin expected)
     {
         var accessor = new HttpCallerOriginAccessor(AccessorFor(caller));
@@ -75,9 +78,18 @@ public sealed class CallerOriginAccessorTests
     [InlineData(Caller.AssistantEntryWithJwt, false)]
     [InlineData(Caller.NoneEntryWithAiAgentKey, false)]
     [InlineData(Caller.PackageUploadTicket, false)]
+    [InlineData(Caller.TargetEnrollmentTicket, false)]
+    [InlineData(Caller.UnknownFutureScheme, false)]
     public void IsInteractiveSession_OnlyForAJwtSession_WithNoApiKeyAnywhere_AndNoAiAgentEntry(Caller caller, bool expected)
     {
         new HttpCallerOriginAccessor(AccessorFor(caller)).IsInteractiveSession.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void InteractiveSessionAuthenticationType_IsPinned()
+    {
+        // The allowlisted value, also set on the bearer validation parameters: renaming it silently demotes every signed-in person to "not interactive".
+        AuthenticationSchemeConstants.JwtSessionAuthenticationType.ShouldBe("AuthenticationTypes.Federation");
     }
 
     [Theory]
@@ -109,6 +121,9 @@ public sealed class CallerOriginAccessorTests
         Caller.NoneEntryWithAiAgentKey => Accessor(WithEntry(Request(KeyIdentity(nameof(ApiKeyKind.AiAgent))), CallerOrigin.None)),
         // A one-time upload URL authenticates the caller it was issued to for one upload: never a session, and not an AI agent's key (the gate decided at issue).
         Caller.PackageUploadTicket => Accessor(Request(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "11")], AuthenticationSchemeConstants.PackageUploadTicketScheme))),
+        Caller.TargetEnrollmentTicket => Accessor(Request(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "11")], AuthenticationSchemeConstants.TargetEnrollmentTicketScheme))),
+        // The regression the allowlist exists for: a scheme added tomorrow must not inherit what only a person's sign-in may do.
+        Caller.UnknownFutureScheme => Accessor(Request(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "11")], "SomeFutureScheme"))),
         _ => throw new ArgumentOutOfRangeException(nameof(caller))
     };
 

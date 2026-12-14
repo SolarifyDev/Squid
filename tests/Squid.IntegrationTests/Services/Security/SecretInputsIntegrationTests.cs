@@ -23,6 +23,7 @@ using Squid.Message.Enums;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Deployments.ExternalFeed;
 using Squid.Message.Requests.Plans;
+using Squid.Message.Constants;
 
 namespace Squid.IntegrationTests.Services.Security;
 
@@ -111,7 +112,7 @@ public class SecretInputsIntegrationTests : IntegrationTestBase<SecretInputsInte
     private async Task<T> AsCallerAsync<T>(string idempotencyKey, FixtureBinder binder, Func<Task<T>> action)
     {
         var accessor = CurrentScope.Resolve<IHttpContextAccessor>();
-        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, UserId.ToString())], "Bearer")) };
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, UserId.ToString())], AuthenticationSchemeConstants.JwtSessionAuthenticationType)) };
 
         if (idempotencyKey != null) http.Request.Headers["Idempotency-Key"] = idempotencyKey;
 
