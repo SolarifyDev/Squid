@@ -18,24 +18,28 @@ public partial class TentacleStub : IAsyncDisposable
     private readonly HalibutRuntime _agentRuntime;
 
     /// <summary>Creates a Polling-mode TentacleStub that connects outbound to the Server's polling listener.</summary>
-    public static TentacleStub CreatePolling(string serverThumbprint, int serverPollingPort, string kubeconfigPath = null)
-        => new(serverThumbprint, serverPollingPort, kubeconfigPath);
+    public static TentacleStub CreatePolling(string serverThumbprint, int serverPollingPort, string kubeconfigPath = null,
+        IScriptService service = null, IScriptServiceV2 scriptServiceV2 = null,
+        Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null, string reportedOs = null)
+        => new(serverThumbprint, serverPollingPort, kubeconfigPath, service, scriptServiceV2, beforeStart, afterStart, reportedOs);
 
     /// <summary>Creates a Listening-mode TentacleStub that accepts inbound connections from the Server.</summary>
     public static TentacleStub CreateListening(int listeningPort, string kubeconfigPath = null,
         IScriptService service = null, Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null,
-        string reportedOs = null)
-        => new(listeningPort, kubeconfigPath, service, beforeStart, afterStart, reportedOs);
+        string reportedOs = null, IScriptServiceV2 scriptServiceV2 = null)
+        => new(listeningPort, kubeconfigPath, service, scriptServiceV2, beforeStart, afterStart, reportedOs);
 
     // Polling mode constructor
-    private TentacleStub(string serverThumbprint, int serverPollingPort, string kubeconfigPath)
+    private TentacleStub(string serverThumbprint, int serverPollingPort, string kubeconfigPath,
+        IScriptService service, IScriptServiceV2 scriptServiceV2,
+        Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart, string reportedOs)
     {
         SubscriptionId = Guid.NewGuid().ToString("N");
 
         var agentCert = CreateSelfSignedCert();
         Thumbprint = agentCert.Thumbprint;
 
-        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath);
+        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath, service, scriptServiceV2, beforeStart, afterStart, reportedOs);
         _agentRuntime.Trust(serverThumbprint);
 
         var timeouts = HalibutTimeoutsAndLimits.RecommendedValues();
@@ -50,7 +54,8 @@ public partial class TentacleStub : IAsyncDisposable
     }
 
     // Listening mode constructor
-    private TentacleStub(int listeningPort, string kubeconfigPath, IScriptService service, Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart, string reportedOs)
+    private TentacleStub(int listeningPort, string kubeconfigPath, IScriptService service, IScriptServiceV2 scriptServiceV2,
+        Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart, string reportedOs)
     {
         SubscriptionId = Guid.NewGuid().ToString("N");
         ListeningPort = listeningPort;
@@ -58,7 +63,7 @@ public partial class TentacleStub : IAsyncDisposable
         var agentCert = CreateSelfSignedCert();
         Thumbprint = agentCert.Thumbprint;
 
-        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath, service, beforeStart, afterStart, reportedOs);
+        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath, service, scriptServiceV2, beforeStart, afterStart, reportedOs);
         _agentRuntime.Listen(listeningPort);
     }
 
@@ -74,19 +79,21 @@ public partial class TentacleStub : IAsyncDisposable
     }
 
     private static HalibutRuntime BuildRuntime(X509Certificate2 agentCert, string kubeconfigPath,
-        IScriptService service = null, Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null,
+        IScriptService service = null, IScriptServiceV2 scriptServiceV2 = null,
+        Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null,
         string reportedOs = null)
     {
         service ??= new ScriptRunner(kubeconfigPath);
+        var v2 = scriptServiceV2 ?? service as IScriptServiceV2;
         var asyncAdapter = new AsyncScriptServiceAdapter(service, beforeStart, afterStart);
 
         var metadata = reportedOs == null ? null : new Dictionary<string, string> { [RuntimeCapabilitiesInspector.MetaOs] = reportedOs };
-        var capsService = new CapabilitiesService(metadata, advertiseScriptServiceV2: service is IScriptServiceV2);
+        var capsService = new CapabilitiesService(metadata, advertiseScriptServiceV2: v2 != null);
         var asyncCapsAdapter = new AsyncCapabilitiesServiceAdapter(capsService);
 
         var serviceFactory = new DelegateServiceFactory();
         serviceFactory.Register<IScriptService, IScriptServiceAsync>(() => asyncAdapter);
-        if (service is IScriptServiceV2 v2)
+        if (v2 != null)
             serviceFactory.Register<IScriptServiceV2, IScriptServiceV2Async>(() => new AsyncScriptServiceV2Adapter(v2, beforeStart, afterStart));
         serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => asyncCapsAdapter);
 

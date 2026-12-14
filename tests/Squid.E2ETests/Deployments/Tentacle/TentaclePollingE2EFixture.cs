@@ -10,6 +10,8 @@ using Squid.Core.Settings.Halibut;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Contracts.Tentacle.V2;
 namespace Squid.E2ETests.Deployments.Tentacle;
 
 /// <summary>
@@ -28,6 +30,10 @@ public class TentaclePollingE2EFixture<TTestClass> : E2EFixtureBase<TTestClass>
 
     private TentacleStub _stub;
     private int _pollingPort;
+
+    protected virtual string StubReportedOs => null;
+    protected virtual IScriptService StubScriptService => null;
+    protected virtual IScriptServiceV2 StubScriptServiceV2 => null;
 
     protected override void RegisterOverrides(ContainerBuilder builder, IConfiguration configuration)
     {
@@ -109,7 +115,12 @@ public class TentaclePollingE2EFixture<TTestClass> : E2EFixtureBase<TTestClass>
     {
         var serverThumbprint = GetServerThumbprint();
 
-        _stub = TentacleStub.CreatePolling(serverThumbprint, _pollingPort);
+        _stub = TentacleStub.CreatePolling(
+            serverThumbprint,
+            _pollingPort,
+            service: StubScriptService,
+            scriptServiceV2: StubScriptServiceV2,
+            reportedOs: StubReportedOs);
 
         TentacleSubscriptionId = _stub.SubscriptionId;
         TentacleThumbprint = _stub.Thumbprint;

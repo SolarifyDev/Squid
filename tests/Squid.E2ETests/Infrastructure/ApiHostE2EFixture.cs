@@ -108,7 +108,11 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
     {
         builder.RegisterInstance(LifetimeScope.Resolve<SelfCertSetting>()).AsSelf().SingleInstance();
         builder.RegisterType<NoOpBackgroundJobClient>().As<ISquidBackgroundJobClient>().InstancePerLifetimeScope();
+        ConfigureHostContainer(builder);
     }
+
+    /// <summary>Override to register additional container overrides on the hosted ASP.NET Core application.</summary>
+    protected virtual void ConfigureHostContainer(ContainerBuilder builder) { }
 
     /// <summary>The host's services after the production registrations; a fixture that needs more (a test-only convention) adds it after calling this.</summary>
     protected virtual void ConfigureTestServices(IServiceCollection services) => RemoveHangfireJobServer(services);
