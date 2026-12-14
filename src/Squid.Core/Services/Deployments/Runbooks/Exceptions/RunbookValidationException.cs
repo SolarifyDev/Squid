@@ -19,7 +19,7 @@ public sealed class RunbookNameConflictException : RunbookValidationException
     public RunbookNameConflictException(string name)
         : base(
             "runbook.name_conflict",
-            nameof(name),
+            "Name",
             $"A Runbook named '{name}' already exists in this project.")
     {
     }

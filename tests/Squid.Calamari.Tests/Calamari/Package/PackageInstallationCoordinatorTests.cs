@@ -68,6 +68,36 @@ public class PackageInstallationCoordinatorTests : IDisposable
 
     [Fact]
     [Trait("Category", DeployPackageE2ECategories.Smoke)]
+    public async Task Install_PreDeployOutputVariableIsPropagatedToPostDeploy()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var archive = TestPackageBuilder.CreateZip(_root, new Dictionary<string, string>
+        {
+            ["PreDeploy.sh"] = """
+                echo "##squid[setVariable name='PreDeploy.Greeting' value='hello-from-predeploy']"
+                """,
+            ["PostDeploy.sh"] = """
+                printf '%s' "$PreDeploy_Greeting" > propagated.txt
+                """
+        });
+        var finalDir = Path.Combine(_root, "final-output-vars");
+
+        await PackageInstallationCoordinator.InstallAsync(new PackageInstallRequest
+        {
+            ArchivePath = archive,
+            ExpectedSha256 = Sha256(archive),
+            Mode = "Versioned",
+            FinalInstallationDirectory = finalDir,
+            PreferredSyntax = ScriptSyntax.Bash,
+            Variables = new VariableSet()
+        }, CancellationToken.None);
+
+        File.ReadAllText(Path.Combine(finalDir, "propagated.txt")).ShouldBe("hello-from-predeploy");
+    }
+
+    [Fact]
+    [Trait("Category", DeployPackageE2ECategories.Smoke)]
     public async Task Install_VersionedFirstDeploy_ExtractsAndCommits()
     {
         if (OperatingSystem.IsWindows())

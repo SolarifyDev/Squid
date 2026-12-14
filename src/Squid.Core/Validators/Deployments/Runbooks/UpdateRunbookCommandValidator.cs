@@ -1,6 +1,7 @@
 using FluentValidation;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Message.Commands.Deployments.Runbook;
+using Squid.Message.Models.Deployments.Runbook;
 
 namespace Squid.Core.Validators.Deployments.Runbooks;
 
@@ -28,5 +29,20 @@ public class UpdateRunbookCommandValidator : FluentMessageValidator<UpdateRunboo
             .Must(tag => tag == null || tag.Trim().Length <= RunbookInputNormalizer.TagMaxLength)
             .WithMessage($"Runbook tags must be at most {RunbookInputNormalizer.TagMaxLength} characters.")
             .When(c => c.Runbook != null && c.Runbook.Tags != null);
+
+        RuleForEach(c => c.Runbook.AllowedEnvironmentIds)
+            .GreaterThan(0)
+            .WithMessage("Allowed environment IDs must be positive integers.")
+            .When(c => c.Runbook != null && c.Runbook.AllowedEnvironmentIds != null);
+
+        RuleFor(c => c.Runbook.RunRetentionPolicy)
+            .Must(policy => policy.Mode switch
+            {
+                RunbookRunRetentionMode.Default or RunbookRunRetentionMode.Forever => policy.Quantity == null,
+                RunbookRunRetentionMode.Runs or RunbookRunRetentionMode.Days => policy.Quantity > 0,
+                _ => false
+            })
+            .WithMessage("Choose the default policy, keep runs forever, or enter a positive number of runs or days.")
+            .When(c => c.Runbook != null && c.Runbook.RunRetentionPolicy != null);
     }
 }

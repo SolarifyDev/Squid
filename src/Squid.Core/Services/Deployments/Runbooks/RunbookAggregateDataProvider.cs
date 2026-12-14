@@ -206,7 +206,7 @@ public class RunbookAggregateDataProvider(
     {
         return await genericDataProvider.ExecuteInTransactionAsync(async ct =>
         {
-            var source = await GetOwnedAggregateAsync(sourceRunbookId, projectId, spaceId, ct)
+            var source = await GetOwnedAggregateAsync(sourceRunbookId, projectId, spaceId, ct, asNoTracking: true)
                 .ConfigureAwait(false);
 
             var sourceSteps = await repository.QueryNoTracking<DeploymentStep>()
@@ -457,46 +457,62 @@ public class RunbookAggregateDataProvider(
                 .ToListAsync(ct)
                 .ConfigureAwait(false);
             var variableIds = variables.Select(v => v.Id).ToList();
-            var variableScopes = await repository.Query<VariableScope>()
-                .Where(s => variableIds.Contains(s.VariableId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
+            var variableScopes = variableIds.Count == 0
+                ? []
+                : await repository.Query<VariableScope>()
+                    .Where(s => variableIds.Contains(s.VariableId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
 
             var steps = await repository.Query<DeploymentStep>()
                 .Where(s => s.ProcessId == aggregate.Process.Id)
                 .ToListAsync(ct)
                 .ConfigureAwait(false);
             var stepIds = steps.Select(s => s.Id).ToList();
-            var stepProperties = await repository.Query<DeploymentStepProperty>()
-                .Where(p => stepIds.Contains(p.StepId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
+            var stepProperties = stepIds.Count == 0
+                ? []
+                : await repository.Query<DeploymentStepProperty>()
+                    .Where(p => stepIds.Contains(p.StepId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
 
-            var actions = await repository.Query<DeploymentAction>()
-                .Where(a => stepIds.Contains(a.StepId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
+            var actions = stepIds.Count == 0
+                ? []
+                : await repository.Query<DeploymentAction>()
+                    .Where(a => stepIds.Contains(a.StepId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
             var actionIds = actions.Select(a => a.Id).ToList();
-            var actionProperties = await repository.Query<DeploymentActionProperty>()
-                .Where(p => actionIds.Contains(p.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
-            var actionEnvironments = await repository.Query<ActionEnvironment>()
-                .Where(s => actionIds.Contains(s.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
-            var actionExcludedEnvironments = await repository.Query<ActionExcludedEnvironment>()
-                .Where(s => actionIds.Contains(s.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
-            var actionChannels = await repository.Query<ActionChannel>()
-                .Where(s => actionIds.Contains(s.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
-            var actionMachineRoles = await repository.Query<ActionMachineRole>()
-                .Where(s => actionIds.Contains(s.ActionId))
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
+            var actionProperties = actionIds.Count == 0
+                ? []
+                : await repository.Query<DeploymentActionProperty>()
+                    .Where(p => actionIds.Contains(p.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
+            var actionEnvironments = actionIds.Count == 0
+                ? []
+                : await repository.Query<ActionEnvironment>()
+                    .Where(s => actionIds.Contains(s.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
+            var actionExcludedEnvironments = actionIds.Count == 0
+                ? []
+                : await repository.Query<ActionExcludedEnvironment>()
+                    .Where(s => actionIds.Contains(s.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
+            var actionChannels = actionIds.Count == 0
+                ? []
+                : await repository.Query<ActionChannel>()
+                    .Where(s => actionIds.Contains(s.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
+            var actionMachineRoles = actionIds.Count == 0
+                ? []
+                : await repository.Query<ActionMachineRole>()
+                    .Where(s => actionIds.Contains(s.ActionId))
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
 
             await DeleteIfAnyAsync(variableScopes, ct).ConfigureAwait(false);
             await DeleteIfAnyAsync(variables, ct).ConfigureAwait(false);
@@ -521,9 +537,11 @@ public class RunbookAggregateDataProvider(
         int runbookId,
         int projectId,
         int spaceId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool asNoTracking = false)
     {
-        var runbook = await repository.Query<Runbook>()
+        var runbookQuery = asNoTracking ? repository.QueryNoTracking<Runbook>() : repository.Query<Runbook>();
+        var runbook = await runbookQuery
             .FirstOrDefaultAsync(
                 r => r.Id == runbookId && r.ProjectId == projectId && r.SpaceId == spaceId,
                 cancellationToken)
@@ -534,7 +552,8 @@ public class RunbookAggregateDataProvider(
             throw new RunbookEntityNotFoundException("Runbook", runbookId);
         }
 
-        var process = await repository.Query<DeploymentProcess>()
+        var processQuery = asNoTracking ? repository.QueryNoTracking<DeploymentProcess>() : repository.Query<DeploymentProcess>();
+        var process = await processQuery
             .FirstOrDefaultAsync(
                 p => p.Id == runbook.ProcessId
                      && p.ProjectId == projectId
@@ -552,7 +571,8 @@ public class RunbookAggregateDataProvider(
                 "The process does not match the Runbook ownership chain.");
         }
 
-        var variableSet = await repository.Query<VariableSet>()
+        var variableSetQuery = asNoTracking ? repository.QueryNoTracking<VariableSet>() : repository.Query<VariableSet>();
+        var variableSet = await variableSetQuery
             .FirstOrDefaultAsync(
                 v => v.Id == runbook.VariableSetId
                      && v.SpaceId == spaceId

@@ -81,6 +81,7 @@ public sealed class RunbookPublicationDataProvider(
             runbook.PublishedSnapshotId = snapshot.Id;
             await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
             await transaction.CommitAsync(ct).ConfigureAwait(false);
+            unitOfWork.ShouldSaveChanges = false;
 
             return new RunbookPublishedSnapshotDto
             {
@@ -93,8 +94,14 @@ public sealed class RunbookPublicationDataProvider(
         }
         catch (Exception ex) when (RunbookDbExceptionMapper.IsPublicationRace(ex))
         {
+            unitOfWork.ShouldSaveChanges = false;
             throw new RunbookConflictException(
                 "runbook.publish_conflict", "The Runbook changed while publishing. Refresh and try again.");
+        }
+        catch
+        {
+            unitOfWork.ShouldSaveChanges = false;
+            throw;
         }
     }
 

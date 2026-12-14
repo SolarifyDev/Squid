@@ -55,16 +55,29 @@ public sealed class RunbookHistoryDataProvider(SquidDbContext dbContext, IReposi
             .Select(run => run.ServerTaskId).ToListAsync(ct);
     }
 
+    private const int DeleteBatchSize = 500;
+
     public async Task DeleteAllHistoryAsync(Runbook runbook, CancellationToken ct)
     {
-        var taskIds = await DeletableRuns(runbook).Select(run => run.ServerTaskId).ToListAsync(ct).ConfigureAwait(false);
+        var deletableTaskIds = DeletableRuns(runbook).Select(run => run.ServerTaskId);
         var hasProtectedRuns = await repository.QueryNoTracking<RunbookRun>(run => run.RunbookId == runbook.Id)
-            .AnyAsync(run => !taskIds.Contains(run.ServerTaskId), ct).ConfigureAwait(false);
+            .AnyAsync(run => !deletableTaskIds.Contains(run.ServerTaskId), ct).ConfigureAwait(false);
         if (hasProtectedRuns)
             throw new RunbookConflictException("runbook.active_history",
                 "Every run must have a recognized terminal state, matching task ownership, and no execution checkpoint before deletion.");
 
-        await DeleteRunsAsync(runbook.Id, taskIds, ct).ConfigureAwait(false);
+        while (true)
+        {
+            var batch = await DeletableRuns(runbook)
+                .OrderBy(run => run.Id)
+                .Select(run => run.ServerTaskId)
+                .Take(DeleteBatchSize)
+                .ToListAsync(ct)
+                .ConfigureAwait(false);
+            if (batch.Count == 0) break;
+
+            await DeleteRunsAsync(runbook.Id, batch, ct).ConfigureAwait(false);
+        }
 
         await repository.ExecuteUpdateAsync<Runbook>(r => r.Id == runbook.Id && r.PublishedSnapshotId != null,
             update => update.SetProperty(r => r.PublishedSnapshotId, (int?)null), ct).ConfigureAwait(false);
@@ -76,11 +89,14 @@ public sealed class RunbookHistoryDataProvider(SquidDbContext dbContext, IReposi
     {
         if (taskIds.Count == 0) return;
 
-        await repository.ExecuteDeleteAsync<ServerTaskLog>(log => taskIds.Contains(log.ServerTaskId), ct).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<Squid.Core.Persistence.Entities.Deployments.ActivityLog>(log => taskIds.Contains(log.ServerTaskId), ct).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<DeploymentInterruption>(item => taskIds.Contains(item.ServerTaskId), ct).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<RunbookRun>(run => run.RunbookId == runbookId && taskIds.Contains(run.ServerTaskId), ct).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<ServerTaskEntity>(task => taskIds.Contains(task.Id), ct).ConfigureAwait(false);
+        foreach (var batch in taskIds.Chunk(DeleteBatchSize))
+        {
+            await repository.ExecuteDeleteAsync<ServerTaskLog>(log => batch.Contains(log.ServerTaskId), ct).ConfigureAwait(false);
+            await repository.ExecuteDeleteAsync<Squid.Core.Persistence.Entities.Deployments.ActivityLog>(log => batch.Contains(log.ServerTaskId), ct).ConfigureAwait(false);
+            await repository.ExecuteDeleteAsync<DeploymentInterruption>(item => batch.Contains(item.ServerTaskId), ct).ConfigureAwait(false);
+            await repository.ExecuteDeleteAsync<RunbookRun>(run => run.RunbookId == runbookId && batch.Contains(run.ServerTaskId), ct).ConfigureAwait(false);
+            await repository.ExecuteDeleteAsync<ServerTaskEntity>(task => batch.Contains(task.Id), ct).ConfigureAwait(false);
+        }
     }
 
     public Task DeleteUnreferencedSnapshotsAsync(Runbook runbook, CancellationToken ct)

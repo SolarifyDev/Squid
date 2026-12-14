@@ -134,7 +134,8 @@ public class GlobalExceptionFilterTests
         AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
         var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunbookValidationResponse>();
         response.ValidationCode.ShouldBe("runbook.name_conflict");
-        response.ValidationField.ShouldBe("name");
+        response.ValidationField.ShouldBe("Name");
+        response.FieldErrors.ShouldBe([new SquidFieldError("Name", exception.Message)]);
     }
 
     // A session past its maximum age conflicts with the request like any other closed session: start a new one.
