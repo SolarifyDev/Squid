@@ -329,7 +329,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
     private async Task<DispatchContext> BindFreshDispatchAsync(DispatchContext dispatch, CancellationToken ct)
     {
-        if (!dispatch.Request.IsRunbook && !dispatch.Request.RetainTicketOnTimeout && dispatch.Request.RequiredDispatchLeaseOwner == null) return dispatch;
+        if (!dispatch.Request.IsRunbook && !dispatch.Request.RetainTicketOnTimeout) return dispatch;
         if (dispatch.Request.IsRunbook && (_inFlightStore == null || _capabilitiesRefresher == null))
             throw new InvalidOperationException("Runbook dispatch requires live Agent capabilities and a durable script ticket store.");
         if (_inFlightStore == null || _capabilitiesRefresher == null) return dispatch;
@@ -496,10 +496,15 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
         if (probe == null || session.IsUnknownTicket(probe))
         {
-            if (recorded.Endpoint == null && request.RequiredDispatchLeaseOwner != null)
+            var requireStopProof = request.IsRunbook
+                || request.RetainTicketOnTimeout
+                || recorded.Endpoint?.StopProofRequired == true
+                || !string.IsNullOrEmpty(recorded.Endpoint?.StopFenceEpoch);
+
+            if (recorded.Endpoint == null && requireStopProof)
                 return await FailLostResultAsync(request, existingTicket, slot).ConfigureAwait(false);
 
-            if (recorded.Endpoint != null)
+            if (recorded.Endpoint != null && requireStopProof)
             {
                 var stop = await session.CancelAsync(existingTicket).WaitAsync(ct).ConfigureAwait(false);
                 if (!stop.ConfirmsStopFor(existingTicket, recorded.Endpoint.StopFenceEpoch))
@@ -626,7 +631,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
         var lost = LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, ticket, new List<string>());
 
-        if (!request.RetainTicketOnTimeout)
+        if (!request.RetainTicketOnTimeout && request.RequiredDispatchLeaseOwner == null)
             await ClearInFlightAsync(request.ServerTaskId, slot, ticket.TaskId).ConfigureAwait(false);
 
         return lost;

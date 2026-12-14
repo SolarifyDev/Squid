@@ -6,7 +6,7 @@ namespace Squid.Core.Services.DeploymentExecution.Variables;
 
 public static class VariableExpander
 {
-    public static DeploymentActionDto ExpandActionProperties(DeploymentActionDto action, VariableDictionary variableDictionary, bool expandScriptBody = true)
+    public static DeploymentActionDto ExpandActionProperties(DeploymentActionDto action, VariableDictionary variableDictionary)
     {
         if (action == null)
             return null;
@@ -32,9 +32,7 @@ public static class VariableExpander
                 Id = p.Id,
                 ActionId = p.ActionId,
                 PropertyName = p.PropertyName,
-                PropertyValue = !expandScriptBody && string.Equals(p.PropertyName, SpecialVariables.Action.ScriptBody, StringComparison.OrdinalIgnoreCase)
-                    ? p.PropertyValue
-                    : ExpandString(p.PropertyValue, variableDictionary) ?? p.PropertyValue
+                PropertyValue = ExpandString(p.PropertyValue, variableDictionary) ?? p.PropertyValue
             }).ToList()
         };
 

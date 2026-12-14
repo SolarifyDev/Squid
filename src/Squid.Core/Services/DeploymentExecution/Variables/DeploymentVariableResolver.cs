@@ -45,6 +45,10 @@ public class DeploymentVariableResolver : IDeploymentVariableResolver
         return variables;
     }
 
+    /// <summary>
+    /// Resolves variables for a Runbook run. In Phase 1, Runbooks load live Library, Project,
+    /// and Runbook variable sets at run time (variables are not snapshotted at publish time).
+    /// </summary>
     public async Task<List<VariableDto>> ResolveRunbookVariablesAsync(
         Persistence.Entities.Deployments.Project project,
         Persistence.Entities.Deployments.Runbook runbook,

@@ -355,6 +355,92 @@ public class DeploymentTaskExecutorPhase4AcceptanceTests
         ctx.FailureEncountered.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task ExecuteDeploymentSteps_NormalLeasedDeployment_NonRequiredStepTimeout_RetriesAndDoesNotSuspend()
+    {
+        var attempts = 0;
+        var strategy = new Mock<IExecutionStrategy>();
+        strategy.Setup(s => s.ExecuteScriptAsync(It.IsAny<ScriptExecutionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ScriptExecutionRequest req, CancellationToken _) =>
+            {
+                req.RetainTicketOnTimeout.ShouldBeFalse("normal leased deployments must not enable RetainTicketOnTimeout");
+                attempts++;
+                return new ScriptExecutionResult
+                {
+                    Success = false,
+                    ExitCode = ScriptExitCodes.Timeout,
+                    RemoteStopConfirmed = false,
+                    LogLines = ["timed out"]
+                };
+            });
+
+        var handler = new SimpleRunScriptHandler();
+        var registry = Mock.Of<IActionHandlerRegistry>(r => r.Resolve(It.IsAny<DeploymentActionDto>()) == handler);
+        var transport = new TestTransport(strategy.Object);
+        var (lifecycle, _) = CreateLifecycle();
+        var phase = new ExecuteStepsPhase(registry, lifecycle, new Mock<Squid.Core.Services.Deployments.Interruptions.IDeploymentInterruptionService>().Object, new Mock<Squid.Core.Services.Deployments.Checkpoints.IDeploymentCheckpointService>().Object, new Mock<IServerTaskService>().Object, new Mock<ITransportRegistry>().Object, new Mock<Squid.Core.Services.Deployments.ExternalFeeds.IExternalFeedDataProvider>().Object, new Mock<Squid.Core.Services.DeploymentExecution.Packages.IPackageAcquisitionService>().Object, new Squid.Core.Services.DeploymentExecution.Script.ServiceMessages.ServiceMessageParser(), Squid.UnitTests.Services.Deployments.Execution.Rendering.TestIntentRendererRegistry.Create(), new Mock<Squid.Core.Services.Security.IVariableEncryptionService>().Object);
+        var ctx = CreateBaseContext();
+        ctx.Lease = Mock.Of<Squid.Core.Services.Deployments.ServerTask.Lease.IServerTaskLease>();
+        lifecycle.Initialize(ctx);
+
+        ctx.AllTargetsContext = [MakeTarget("target-1", "web", transport, endpointJson: "endpoint-a")];
+        var step = MakeStep("OptionalStep", 1, null, "web", MakeAction("TimedOutAction"));
+        step.IsRequired = false;
+        step.Properties.Add(new DeploymentStepPropertyDto { StepId = 1, PropertyName = SpecialVariables.Step.RetriesEnabled, PropertyValue = "true" });
+        step.Properties.Add(new DeploymentStepPropertyDto { StepId = 1, PropertyName = SpecialVariables.Step.RetriesCount, PropertyValue = "1" });
+        ctx.Steps = [step];
+
+        await Should.NotThrowAsync(() => phase.ExecuteAsync(ctx, CancellationToken.None));
+
+        attempts.ShouldBe(2, "non-required timeout on normal deployment should retry instead of suspending");
+        ctx.FailureEncountered.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task DeploymentPlanner_BuildStubIntent_ResolvesScriptSyntax_AndPlansScriptExecutionLocationServer()
+    {
+        var actionRegistry = new Mock<IActionHandlerRegistry>();
+        actionRegistry.Setup(r => r.ResolveScope(It.IsAny<DeploymentActionDto>())).Returns(ExecutionScope.TargetLevel);
+        var planner = new Squid.Core.Services.DeploymentExecution.Planning.DeploymentPlanner(
+            actionRegistry.Object,
+            new Squid.Core.Services.DeploymentExecution.Validation.CapabilityValidator(),
+            new Squid.Core.Services.DeploymentExecution.Tentacle.InMemoryMachineRuntimeCapabilitiesCache());
+
+        var targetStep = MakeStep("PowerShellStep", 1, null, "web", MakeAction("PsAction"));
+        targetStep.Actions[0].Properties.Add(new DeploymentActionPropertyDto
+        {
+            PropertyName = SpecialVariables.Action.ScriptSyntax,
+            PropertyValue = SpecialVariables.ScriptSyntax.PowerShell
+        });
+
+        var serverStep = MakeStep("ServerLocationStep", 2, null, "web", MakeAction("ServerAction"));
+        serverStep.Actions[0].Properties.Add(new DeploymentActionPropertyDto
+        {
+            PropertyName = SpecialVariables.Action.ScriptExecutionLocation,
+            PropertyValue = "Server"
+        });
+
+        var transport = new TestTransport(new RecordingStrategy());
+        var target = MakeTarget("target-1", "web", transport, "endpoint-a");
+        target.Machine.Id = 1;
+
+        var plan = await planner.PlanAsync(new Squid.Core.Services.DeploymentExecution.Planning.DeploymentPlanRequest
+        {
+            Mode = Squid.Core.Services.DeploymentExecution.Planning.PlanMode.Preview,
+            ReleaseId = 1,
+            DeploymentProcessSnapshotId = 1,
+            EnvironmentId = 1,
+            ChannelId = 1,
+            Variables = [],
+            Steps = [targetStep, serverStep],
+            TargetContexts = [target]
+        }, CancellationToken.None);
+
+        var psIntent = plan.Steps[0].Actions[0].Dispatches[0].Intent.ShouldBeOfType<RunScriptIntent>();
+        psIntent.Syntax.ShouldBe(ScriptSyntax.PowerShell);
+        plan.Steps[1].Status.ShouldBe(Squid.Core.Services.DeploymentExecution.Planning.PlannedStepStatus.RunOnServer);
+    }
+
     private static (IDeploymentLifecycle Lifecycle, Mock<IDeploymentLogWriter> LogWriterMock) CreateLifecycle(Action<DeploymentActivityLogNodeType, string> onAddActivityNode = null)
     {
         var nextNodeId = 0L;

@@ -78,9 +78,7 @@ internal static class RunbookTargetEligibility
         if (!AppliesToEnvironment(action, environmentId))
             return [];
 
-        var stepRoles = DeploymentTargetFinder.ParseCsvRoles(
-            step.Properties.GetValueOrDefault(SpecialVariables.Step.TargetRoles)
-            ?? step.Properties.GetValueOrDefault("TargetRoles"));
+        var stepRoles = StepRoleMatcher.RequiredRolesSet(step.Properties);
         var actionRoles = action.MachineRoles.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         return machines.Where(machine =>
@@ -89,7 +87,7 @@ internal static class RunbookTargetEligibility
             && IsHealthyForRun(machine)
             && DeploymentTargetFinder.ParseIds(machine.EnvironmentIds).Contains(environmentId)
             && MatchesRoles(machine, stepRoles, actionRoles)
-            && HasSupportedTransport(machine.Endpoint, transportRegistry));
+            && HasSupportedTransport(machine.Endpoint, action, transportRegistry));
     }
 
     public static List<Machine> FindExcludedByHealth(
@@ -108,9 +106,7 @@ internal static class RunbookTargetEligibility
             if (!AppliesToEnvironment(action, environmentId) || IsServerOrStepLevel(step, action, actionHandlerRegistry))
                 continue;
 
-            var stepRoles = DeploymentTargetFinder.ParseCsvRoles(
-                step.Properties.GetValueOrDefault(SpecialVariables.Step.TargetRoles)
-                ?? step.Properties.GetValueOrDefault("TargetRoles"));
+            var stepRoles = StepRoleMatcher.RequiredRolesSet(step.Properties);
             var actionRoles = action.MachineRoles.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             foreach (var machine in machineList)
@@ -120,7 +116,7 @@ internal static class RunbookTargetEligibility
                     && !IsHealthyForRun(machine)
                     && DeploymentTargetFinder.ParseIds(machine.EnvironmentIds).Contains(environmentId)
                     && MatchesRoles(machine, stepRoles, actionRoles)
-                    && HasSupportedTransport(machine.Endpoint, transportRegistry))
+                    && HasSupportedTransport(machine.Endpoint, action, transportRegistry))
                 {
                     excludedIds.Add(machine.Id);
                 }
@@ -145,14 +141,26 @@ internal static class RunbookTargetEligibility
             && (actionRoles.Count == 0 || machineRoles.Overlaps(actionRoles));
     }
 
-    private static bool HasSupportedTransport(string endpoint, ITransportRegistry transportRegistry)
+    private static bool HasSupportedTransport(string endpoint, DeploymentActionSnapshotDataDto action, ITransportRegistry transportRegistry)
     {
         var style = CommunicationStyleParser.Parse(endpoint);
         if (style == CommunicationStyle.Unknown)
             return false;
 
-        if (transportRegistry != null && transportRegistry.Resolve(style) == null)
-            return false;
+        if (transportRegistry != null)
+        {
+            var transport = transportRegistry.Resolve(style);
+            if (transport == null)
+                return false;
+
+            var supportedActions = transport.Capabilities?.SupportedActionTypes;
+            if (supportedActions is { Count: > 0 }
+                && !string.IsNullOrWhiteSpace(action?.ActionType)
+                && !supportedActions.Contains(action.ActionType))
+            {
+                return false;
+            }
+        }
 
         return HasValidEndpointConfiguration(style, endpoint);
     }
@@ -163,6 +171,7 @@ internal static class RunbookTargetEligibility
         CommunicationStyle.TentaclePolling or CommunicationStyle.KubernetesAgent => EndpointJsonHelper.ParseHalibutEndpoint(endpoint) != null,
         CommunicationStyle.Ssh => !string.IsNullOrWhiteSpace(EndpointJsonHelper.GetField(endpoint, "Host")),
         CommunicationStyle.KubernetesApi => !string.IsNullOrWhiteSpace(EndpointJsonHelper.GetField(endpoint, "ClusterUrl")),
+        CommunicationStyle.OpenClaw => !string.IsNullOrWhiteSpace(EndpointJsonHelper.GetField(endpoint, "BaseUrl")),
         _ => true
     };
 }

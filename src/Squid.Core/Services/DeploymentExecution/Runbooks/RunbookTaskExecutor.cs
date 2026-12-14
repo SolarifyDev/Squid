@@ -18,7 +18,9 @@ using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Security;
+using Squid.Core.Services.Spaces;
 using Squid.Message.Constants;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Models.Deployments.Variable;
 
@@ -27,6 +29,9 @@ namespace Squid.Core.Services.DeploymentExecution.Runbooks;
 /// <summary>
 /// Owns Runbook task delivery and completion. Published actions execute through the shared
 /// target preparation, setup announcement, planning, and step execution phases.
+///
+/// <para><b>Variable resolution (Phase 1)</b>: Runbooks resolve live Library, Project, and
+/// Runbook variable sets at run time rather than snapshotting variable values at publish time.</para>
 /// </summary>
 public sealed class RunbookTaskExecutor(
     IRunbookRunDataProvider runbookRunDataProvider,
@@ -52,8 +57,11 @@ public sealed class RunbookTaskExecutor(
     IServerTaskCancelWatcher cancelWatcher,
     IDeploymentCheckpointService checkpoints,
     IInFlightScriptCanceller scripts,
-    ISquidBackgroundJobClient jobs) : IRunbookTaskExecutor
+    ISquidBackgroundJobClient jobs,
+    ISpaceDataProvider spaces) : IRunbookTaskExecutor
 {
+    internal TimeSpan ExecutionTimeout { get; init; } = DeploymentPipelineRunner.ResolveDeploymentTimeout();
+
     public async Task ProcessAsync(int serverTaskId, CancellationToken cancellationToken)
     {
         var run = await runbookRunDataProvider
@@ -85,7 +93,7 @@ public sealed class RunbookTaskExecutor(
             registry.Promote(serverTaskId, userCancel);
             await using var lease = leases.Start(serverTaskId, owner);
             await using var watch = cancelWatcher.Start(serverTaskId, () => registry.TryCancel(serverTaskId));
-            using var timeoutCts = new CancellationTokenSource(DeploymentPipelineRunner.ResolveDeploymentTimeout());
+            using var timeoutCts = new CancellationTokenSource(ExecutionTimeout);
             using var execution = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, userCancel.Token, lease.LostToken, timeoutCts.Token);
             await ExecuteClaimedAsync(run, owner, lease, timeoutCts.Token, execution.Token).ConfigureAwait(false);
         }
@@ -175,6 +183,10 @@ public sealed class RunbookTaskExecutor(
                 await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
                 await logWriter.TryCloseRunningNodesAsync(serverTaskId).ConfigureAwait(false);
             }
+            else
+            {
+                await PersistPreSetupFailureLogAsync(serverTaskId, outcome, message).ConfigureAwait(false);
+            }
         }
 
         await checkpoints.DeleteAsync(serverTaskId, CancellationToken.None).ConfigureAwait(false);
@@ -182,6 +194,10 @@ public sealed class RunbookTaskExecutor(
 
     private async Task<DeploymentTaskContext> LoadExecutionContextAsync(RunbookRun run, string owner, CancellationToken ct)
     {
+        var space = await spaces.GetByIdAsync(run.SpaceId, ct).ConfigureAwait(false);
+        if (space == null)
+            throw new InvalidOperationException("The Runbook space no longer exists.");
+
         var runbook = await runbooks.GetRunbookByIdAndProjectAsync(run.RunbookId, run.ProjectId, ct).ConfigureAwait(false);
         if (runbook == null || runbook.SpaceId != run.SpaceId || !runbook.AllowsEnvironment(run.EnvironmentId))
             throw new InvalidOperationException("This environment is no longer allowed by the Runbook settings.");
@@ -299,5 +315,36 @@ public sealed class RunbookTaskExecutor(
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await lifecycle.EmitAsync(outcome, timeout.Token).ConfigureAwait(false);
+    }
+
+    private async Task PersistPreSetupFailureLogAsync(int serverTaskId, DeploymentLifecycleEvent outcome, string message)
+    {
+        try
+        {
+            using var logTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var logCt = logTimeout.Token;
+            var lastSeq = await logWriter.GetLastLogSequenceAsync(serverTaskId, logCt).ConfigureAwait(false);
+            var isCancelled = outcome is DeploymentCancelledEvent;
+            var category = isCancelled ? ServerTaskLogCategory.Warning : ServerTaskLogCategory.Error;
+            var text = isCancelled
+                ? "Task was cancelled"
+                : string.IsNullOrWhiteSpace(message) ? "Runbook execution failed before setup completed." : message;
+
+            await logWriter.AddLogAsync(
+                serverTaskId,
+                lastSeq + 1,
+                category,
+                text,
+                CurrentUsers.InternalUser.DisplayName,
+                null,
+                DateTimeOffset.UtcNow,
+                logCt).ConfigureAwait(false);
+            await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            await logWriter.TryCloseRunningNodesAsync(serverTaskId).ConfigureAwait(false);
+        }
+        catch (Exception logEx)
+        {
+            Log.Warning(logEx, "[Runbook] Failed to persist pre-setup failure log for task {TaskId}", serverTaskId);
+        }
     }
 }

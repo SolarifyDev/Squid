@@ -18,21 +18,50 @@ namespace Squid.Core.Services.DeploymentExecution.Filtering;
 /// </summary>
 public static class StepRoleMatcher
 {
+    internal const string LegacyTargetRolesPropertyName = "TargetRoles";
+
     /// <summary>
     /// The roles a step requires of a target, ordered + case-insensitive.
     /// Empty means "unscoped — matches all targets".
     /// </summary>
     public static IReadOnlyList<string> RequiredRoles(DeploymentStepDto step)
     {
-        var rolesProperty = step.Properties?
-            .FirstOrDefault(p => p.PropertyName == SpecialVariables.Step.TargetRoles);
+        var rawValue = GetTargetRolesValue(step);
 
-        if (rolesProperty == null || string.IsNullOrWhiteSpace(rolesProperty.PropertyValue))
+        if (string.IsNullOrWhiteSpace(rawValue))
             return Array.Empty<string>();
 
-        return DeploymentTargetFinder.ParseCsvRoles(rolesProperty.PropertyValue)
+        return DeploymentTargetFinder.ParseCsvRoles(rawValue)
             .OrderBy(role => role, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    internal static HashSet<string> RequiredRolesSet(IReadOnlyDictionary<string, string> properties)
+    {
+        if (properties == null)
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var rawValue = properties.GetValueOrDefault(SpecialVariables.Step.TargetRoles);
+        if (string.IsNullOrWhiteSpace(rawValue))
+            rawValue = properties.GetValueOrDefault(LegacyTargetRolesPropertyName);
+
+        return string.IsNullOrWhiteSpace(rawValue)
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : DeploymentTargetFinder.ParseCsvRoles(rawValue);
+    }
+
+    private static string GetTargetRolesValue(DeploymentStepDto step)
+    {
+        var primary = step?.Properties?
+            .FirstOrDefault(p => p.PropertyName == SpecialVariables.Step.TargetRoles)
+            ?.PropertyValue;
+
+        if (!string.IsNullOrWhiteSpace(primary))
+            return primary;
+
+        return step?.Properties?
+            .FirstOrDefault(p => p.PropertyName == LegacyTargetRolesPropertyName)
+            ?.PropertyValue;
     }
 
     /// <summary>

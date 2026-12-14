@@ -149,7 +149,7 @@ public class RunbookPublicationValidatorTests
     }
 
     [Fact]
-    public void EnsureSupported_RejectsEmptyInlineScriptBody_ButAllowsPackageScript()
+    public void EnsureSupported_RejectsEmptyInlineScriptBody_AndRejectsPackageScript()
     {
         var emptyInline = new DeploymentProcessSnapshotDataDto
         {
@@ -205,7 +205,79 @@ public class RunbookPublicationValidatorTests
             ]
         };
 
-        Should.NotThrow(() => RunbookPublicationValidator.EnsureSupported(packageScript));
+        Should.Throw<RunbookValidationException>(() => RunbookPublicationValidator.EnsureSupported(packageScript))
+            .Code.ShouldBe("runbook.unsupported_draft");
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ActionTypes.Manual)]
+    [InlineData(SpecialVariables.ActionTypeAliases.ManualIntervention)]
+    [InlineData(SpecialVariables.ActionTypes.HealthCheck)]
+    [InlineData(SpecialVariables.ActionTypes.TentaclePackage)]
+    [InlineData(SpecialVariables.ActionTypes.DeployToIISWebSite)]
+    [InlineData(SpecialVariables.ActionTypeAliases.IIS)]
+    [InlineData(SpecialVariables.ActionTypes.DeployWindowsService)]
+    [InlineData(SpecialVariables.ActionTypeAliases.WindowsService)]
+    [InlineData(SpecialVariables.ActionTypes.HelmChartUpgrade)]
+    public void EnsureSupported_RejectsManualHealthCheckAndPackageRequiringActionTypes(string actionType)
+    {
+        var registry = MockRegistry(actionType);
+        var draft = new DeploymentProcessSnapshotDataDto
+        {
+            StepSnapshots =
+            [
+                new DeploymentStepSnapshotDataDto
+                {
+                    Id = 1,
+                    Name = "Unsupported Action",
+                    ActionSnapshots =
+                    [
+                        new DeploymentActionSnapshotDataDto
+                        {
+                            Id = 10,
+                            Name = "Blocked",
+                            ActionType = actionType
+                        }
+                    ]
+                }
+            ]
+        };
+
+        Should.Throw<RunbookValidationException>(() => RunbookPublicationValidator.EnsureSupported(draft, registry.Object))
+            .Code.ShouldBe("runbook.unsupported_draft");
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ActionTypes.KubernetesDeployRawYaml, SpecialVariables.Action.PackageId, "my-manifests")]
+    [InlineData(SpecialVariables.ActionTypes.KubernetesDeployRawYaml, SpecialVariables.Action.PackageFeedId, "1")]
+    [InlineData(SpecialVariables.ActionTypes.KubernetesDeployContainers, "Squid.Action.KubernetesContainers.Containers", "[{\"Name\":\"web\",\"PackageId\":\"my-app\",\"FeedId\":\"1\"}]")]
+    public void EnsureSupported_RejectsPackageBackedActions(string actionType, string propKey, string propVal)
+    {
+        var registry = MockRegistry(actionType);
+        var draft = new DeploymentProcessSnapshotDataDto
+        {
+            StepSnapshots =
+            [
+                new DeploymentStepSnapshotDataDto
+                {
+                    Id = 1,
+                    Name = "Packaged",
+                    ActionSnapshots =
+                    [
+                        new DeploymentActionSnapshotDataDto
+                        {
+                            Id = 10,
+                            Name = "WithPackage",
+                            ActionType = actionType,
+                            Properties = new Dictionary<string, string> { [propKey] = propVal }
+                        }
+                    ]
+                }
+            ]
+        };
+
+        Should.Throw<RunbookValidationException>(() => RunbookPublicationValidator.EnsureSupported(draft, registry.Object))
+            .Code.ShouldBe("runbook.unsupported_draft");
     }
 
     [Fact]
