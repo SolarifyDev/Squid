@@ -164,16 +164,16 @@ public class CapabilitiesServiceTests
         };
         var runtime = new TentacleFlavor().CreateRuntime(context);
 
-        runtime.Metadata.ShouldNotContainKey(RuntimeCapabilitiesInspector.MetaOs);
-        runtime.Metadata.ShouldContainKeyAndValue(RuntimeCapabilitiesInspector.MetaOsVersion, Environment.OSVersion.ToString());
-
-        var service = new CapabilitiesService(runtime.Metadata);
-        var response = service.GetCapabilities(new CapabilitiesRequest());
-
         var expectedOs = OperatingSystem.IsWindows() ? AgentOperatingSystems.Windows
             : OperatingSystem.IsMacOS() ? AgentOperatingSystems.MacOS
             : OperatingSystem.IsLinux() ? AgentOperatingSystems.Linux
             : AgentOperatingSystems.Unknown;
+
+        runtime.Metadata.ShouldContainKeyAndValue(RuntimeCapabilitiesInspector.MetaOs, expectedOs);
+        runtime.Metadata.ShouldContainKeyAndValue(RuntimeCapabilitiesInspector.MetaOsVersion, Environment.OSVersion.ToString());
+
+        var service = new CapabilitiesService(runtime.Metadata);
+        var response = service.GetCapabilities(new CapabilitiesRequest());
 
         response.Metadata[RuntimeCapabilitiesInspector.MetaOs].ShouldBe(expectedOs);
         response.Metadata[RuntimeCapabilitiesInspector.MetaOs].StartsWith("Unix", StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
