@@ -11,6 +11,8 @@ public sealed record ScriptTombstone(string TicketId, ScriptStateV2 State, int E
 
 internal sealed record PodStopObservation(string Name, string Uid, string ResourceVersion);
 
+internal sealed record WindowsJobOwner(string Epoch, int ProcessId, DateTimeOffset? ProcessStartedAt);
+
 /// <summary>
 /// Durable, bounded memory of tickets that <c>CompleteScript</c> already released, so a repeated V2
 /// Complete answers <c>AlreadyCompleted</c> instead of looking like an unknown ticket.
@@ -31,6 +33,7 @@ public sealed class ScriptTombstoneStore
     public const string WorkspaceDirectoryName = ".squid-script-tombstones";
 
     public static readonly TimeSpan DefaultRetention = TimeSpan.FromHours(24);
+    public static readonly TimeSpan DefaultMarkerRetention = TimeSpan.FromDays(7);
     public const int DefaultMaxEntries = 10_000;
     public static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(5);
     internal static readonly TimeSpan PodStopRetention = TimeSpan.FromHours(24);
@@ -38,17 +41,41 @@ public sealed class ScriptTombstoneStore
     private static readonly Regex TicketIdWhitelist = new(@"\A[a-zA-Z0-9_-]{1,64}\z", RegexOptions.Compiled);
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
+    private static readonly HashSet<string> LocalMarkerSuffixes = new(StringComparer.Ordinal)
+    {
+        LocalExitReceiptSuffix,
+        ".local-exited",
+        ".stopped",
+        ".stopped-known",
+        ".local-tree-stopped",
+        ".local-group-stopped",
+        ".start-fenced",
+        WindowsJobOwnerSuffix
+    };
+
+    private static readonly HashSet<string> PodMarkerSuffixes = new(StringComparer.Ordinal)
+    {
+        ".pod-activation-name",
+        ".pod-activate",
+        ".pod-blocked",
+        ".stopped",
+        ".stopped-known",
+        ".start-fenced"
+    };
+
     private readonly string _directory;
     private readonly TimeSpan _retention;
+    private readonly TimeSpan _markerRetention;
     private readonly int _maxEntries;
     private readonly Func<DateTimeOffset> _clock;
     private readonly object _pruneLock = new();
     private DateTimeOffset _lastPrune = DateTimeOffset.MinValue;
 
-    public ScriptTombstoneStore(string directory, TimeSpan? retention = null, int? maxEntries = null, Func<DateTimeOffset>? clock = null)
+    public ScriptTombstoneStore(string directory, TimeSpan? retention = null, int? maxEntries = null, Func<DateTimeOffset>? clock = null, TimeSpan? markerRetention = null)
     {
         _directory = directory ?? throw new ArgumentNullException(nameof(directory));
         _retention = retention is { } r && r > TimeSpan.Zero ? r : DefaultRetention;
+        _markerRetention = markerRetention is { } mr && mr > TimeSpan.Zero ? mr : DefaultMarkerRetention;
         _maxEntries = maxEntries is { } m && m > 0 ? m : DefaultMaxEntries;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
@@ -71,10 +98,14 @@ public sealed class ScriptTombstoneStore
         => HasMarker(ticketId, ".local-tree-stopped")
             || (OperatingSystem.IsWindows() && HasKnownTicketStop(ticketId));
 
-    internal void FenceLocalStart(string ticketId, bool knownStop)
+    internal bool HasUnverifiedLocalGroupStop(string ticketId)
+        => HasMarker(ticketId, ".local-group-stopped");
+
+    internal void FenceLocalStart(string ticketId, bool knownStop, bool unverifiedGroupStop = false)
     {
         FenceStart(ticketId);
         if (knownStop) WriteMarker(ticketId, ".local-tree-stopped");
+        else if (unverifiedGroupStop) WriteMarker(ticketId, ".local-group-stopped");
     }
 
     // Process-scoped: a fresh Agent after an upgrade/replacement cannot attest
@@ -136,6 +167,7 @@ public sealed class ScriptTombstoneStore
         => File.Delete(Path.Combine(_directory, ticketId + ".pod-timeout"));
 
     private const string LocalExitReceiptSuffix = ".local-tree-exited";
+    private const string WindowsJobOwnerSuffix = ".windows-job-owner";
 
     internal string LocalExitReceiptPath(string ticketId) => IsValidTicketId(ticketId)
         ? Path.Combine(_directory, ticketId + LocalExitReceiptSuffix)
@@ -156,11 +188,41 @@ public sealed class ScriptTombstoneStore
         }
     }
 
+    internal void RecordWindowsJobOwner(string ticketId, string epoch, int processId, DateTimeOffset? processStartedAt)
+    {
+        if (!IsValidTicketId(ticketId)) throw new ArgumentException("Invalid script ticket.", nameof(ticketId));
+        var path = Path.Combine(_directory, ticketId + WindowsJobOwnerSuffix);
+        AtomicFileWriter.WriteAllText(path, JsonSerializer.Serialize(new WindowsJobOwner(epoch, processId, processStartedAt), JsonOptions));
+    }
+
+    internal WindowsJobOwner? ReadWindowsJobOwner(string ticketId)
+    {
+        if (!HasMarker(ticketId, WindowsJobOwnerSuffix)) return null;
+
+        try
+        {
+            var owner = JsonSerializer.Deserialize<WindowsJobOwner>(
+                File.ReadAllText(Path.Combine(_directory, ticketId + WindowsJobOwnerSuffix)), JsonOptions);
+            return owner != null && Guid.TryParseExact(owner.Epoch, "N", out _) && owner.ProcessId > 0 ? owner : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    internal void ClearWindowsJobOwner(string ticketId)
+    {
+        if (IsValidTicketId(ticketId) && Directory.Exists(_directory))
+            File.Delete(Path.Combine(_directory, ticketId + WindowsJobOwnerSuffix));
+    }
+
     public void ClearLaunchIntent(string ticketId, bool preserveLocalExitProof = false)
     {
         if (TicketIdWhitelist.IsMatch(ticketId) && Directory.Exists(_directory))
         {
             File.Delete(Path.Combine(_directory, ticketId + ".active"));
+            ClearWindowsJobOwner(ticketId);
             if (!preserveLocalExitProof) ClearLocalProcessGroupExit(ticketId);
         }
     }
@@ -242,6 +304,8 @@ public sealed class ScriptTombstoneStore
                 Log.Warning(ex, "Could not prune Pod stop evidence for ticket {TicketId}", ticketId);
             }
         }
+
+        removed += PruneSettledMarkers(PodMarkerSuffixes, protectedTickets);
 
         return removed;
     }
@@ -339,8 +403,11 @@ public sealed class ScriptTombstoneStore
         }
     }
 
-    /// <summary>Removes expired entries, then the oldest beyond the cap. Returns how many files were deleted.</summary>
-    public int Prune()
+    /// <summary>Removes expired entries, then the oldest beyond the cap, plus expired settled local markers. Returns how many files were deleted.</summary>
+    public int Prune() => Prune(protectedTickets: null);
+
+    /// <summary>Removes expired entries, the oldest beyond the cap, and expired settled local markers for tickets not in <paramref name="protectedTickets"/>.</summary>
+    public int Prune(IReadOnlySet<string>? protectedTickets)
     {
         if (!Directory.Exists(_directory)) return 0;
 
@@ -351,7 +418,76 @@ public sealed class ScriptTombstoneStore
 
         doomed.AddRange(survivors.Take(Math.Max(0, survivors.Count - _maxEntries)));
 
-        return doomed.Count(TryDelete);
+        var removed = doomed.Count(TryDelete);
+        removed += PruneSettledMarkers(LocalMarkerSuffixes, protectedTickets);
+
+        return removed;
+    }
+
+    private int PruneSettledMarkers(HashSet<string> targetSuffixes, IReadOnlySet<string>? protectedTickets)
+    {
+        if (!Directory.Exists(_directory)) return 0;
+
+        var cutoff = (_clock() - _markerRetention).UtcDateTime;
+        var allFiles = new DirectoryInfo(_directory).EnumerateFiles().ToList();
+
+        var ticketsWithPodEvidence = new HashSet<string>(StringComparer.Ordinal);
+        var candidateGroups = new Dictionary<string, List<FileInfo>>(StringComparer.Ordinal);
+
+        foreach (var file in allFiles)
+        {
+            if (!TryParseMarkerFile(file.Name, out var ticketId, out var suffix)) continue;
+
+            if (IsPodEvidenceFile(file.Name))
+            {
+                ticketsWithPodEvidence.Add(ticketId);
+                continue;
+            }
+
+            if (!targetSuffixes.Contains(suffix)) continue;
+
+            if (!candidateGroups.TryGetValue(ticketId, out var list))
+            {
+                list = new List<FileInfo>();
+                candidateGroups[ticketId] = list;
+            }
+
+            list.Add(file);
+        }
+
+        var removed = 0;
+        foreach (var (ticketId, files) in candidateGroups)
+        {
+            if ((protectedTickets != null && protectedTickets.Contains(ticketId))
+                || HasLaunchIntent(ticketId)
+                || HasMarker(ticketId, ".pod-timeout")
+                || ticketsWithPodEvidence.Contains(ticketId)
+                || files.Any(file => file.LastWriteTimeUtc >= cutoff))
+                continue;
+
+            foreach (var file in files)
+            {
+                if (TryDelete(file)) removed++;
+            }
+        }
+
+        return removed;
+    }
+
+    private static bool TryParseMarkerFile(string fileName, out string ticketId, out string suffix)
+    {
+        ticketId = string.Empty;
+        suffix = string.Empty;
+
+        var separator = fileName.IndexOf('.');
+        if (separator <= 0) return false;
+
+        var candidate = fileName[..separator];
+        if (!IsValidTicketId(candidate)) return false;
+
+        ticketId = candidate;
+        suffix = fileName[separator..];
+        return true;
     }
 
     private void WriteAtomically(ScriptTombstone tombstone)

@@ -60,21 +60,27 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
             cancelStarted.Set();
             releaseCancel.Wait(WaitLimit).ShouldBeTrue();
         };
-        var first = Task.Run(() => ConfirmedStop(service, ticket, protocol));
+        var first = Task.Run(() => CancelOutcome(service, ticket, protocol));
         try
         {
             cancelStarted.Wait(WaitLimit).ShouldBeTrue();
-            ConfirmedStop(service, ticket, protocol).ShouldBeFalse();
+            var concurrent = CancelOutcome(service, ticket, protocol);
+            concurrent.IsComplete.ShouldBeFalse();
+            concurrent.StopConfirmed.ShouldBeFalse();
             ProcessIsAlive(pidFile).ShouldBeTrue();
         }
         finally
         {
             releaseCancel.Set();
-            (await first.WaitAsync(WaitLimit)).ShouldBeTrue();
+            var result = await first.WaitAsync(WaitLimit);
+            result.IsComplete.ShouldBeTrue();
+            result.StopConfirmed.ShouldBe(OperatingSystem.IsLinux());
         }
 
         ProcessIsAlive(pidFile).ShouldBeFalse();
-        ConfirmedStop(service, ticket, protocol).ShouldBeTrue();
+        var afterStop = CancelOutcome(service, ticket, protocol);
+        afterStop.IsComplete.ShouldBeTrue();
+        afterStop.StopConfirmed.ShouldBe(OperatingSystem.IsLinux());
     }
 
     [Theory]
@@ -89,18 +95,32 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
         StartIsTerminal(service, protocol, ticket, "exec sleep 300").ShouldBeFalse();
         service.StopProcessForTests = _ => throw new IOException("Injected process stop failure");
 
-        ConfirmedStop(service, ticket, protocol).ShouldBeFalse();
+        var failed = CancelOutcome(service, ticket, protocol);
+        failed.IsComplete.ShouldBeFalse();
+        failed.StopConfirmed.ShouldBeFalse();
         service.IsRunningScript(ticket.TaskId).ShouldBeTrue();
 
         service.StopProcessForTests = null;
-        ConfirmedStop(service, ticket, protocol).ShouldBeTrue();
+        var retried = CancelOutcome(service, ticket, protocol);
+        retried.IsComplete.ShouldBeTrue();
+        retried.StopConfirmed.ShouldBe(OperatingSystem.IsLinux());
         service.IsRunningScript(ticket.TaskId).ShouldBeFalse();
     }
 
-    private static bool ConfirmedStop(LocalScriptService service, ScriptTicket ticket, StartProtocol protocol) =>
-        protocol == StartProtocol.V1
-            ? service.CancelScript(new CancelScriptCommand(ticket, 0)).StopConfirmed
-            : service.CancelScript(new CancelScriptCommandV2(ticket, 0)).StopConfirmed;
+    private static bool ConfirmedStop(LocalScriptService service, ScriptTicket ticket, StartProtocol protocol)
+        => CancelOutcome(service, ticket, protocol).StopConfirmed;
+
+    private static (bool IsComplete, bool StopConfirmed) CancelOutcome(LocalScriptService service, ScriptTicket ticket, StartProtocol protocol)
+    {
+        if (protocol == StartProtocol.V1)
+        {
+            var response = service.CancelScript(new CancelScriptCommand(ticket, 0));
+            return (response.State == ProcessState.Complete, response.StopConfirmed);
+        }
+
+        var v2 = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+        return (v2.State == ScriptStateV2.Completed, v2.StopConfirmed);
+    }
 
     [Fact]
     public void V1Cancel_LandingBetweenFilesWrittenAndTracking_KillsTheProcess_AndKeepsTheStartersState()

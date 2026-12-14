@@ -70,14 +70,29 @@ internal sealed class UnixScriptProcessGroup(int id)
         catch
         {
             try { group?.Kill(); }
-            finally { process?.Dispose(); }
+            catch { /* Best-effort cleanup of process group before killing outer launcher */ }
+
+            try
+            {
+                if (process is { HasExited: false })
+                    process.Kill(entireProcessTree: true);
+            }
+            catch { /* Best-effort cleanup if process already exited */ }
+            finally
+            {
+                process?.Dispose();
+            }
+
             throw;
         }
         finally
         {
-            File.Delete(runPath);
-            File.Delete(pidPath);
-            Directory.Delete(control);
+            try
+            {
+                if (Directory.Exists(control))
+                    Directory.Delete(control, recursive: true);
+            }
+            catch { /* Best-effort cleanup of temporary control directory */ }
         }
     }
 

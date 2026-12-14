@@ -71,6 +71,16 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// <summary>Test-only — runs in a Cancel that saw the ticket being started, before it records its cancel request.</summary>
     internal Action? BeforeCancelRequestRecordedHookForTests { get; set; }
 
+    /// <summary>Test-only — overrides the process epoch used for Windows KillOnJobClose crash-recovery checks.</summary>
+    internal string? ProcessEpochOverrideForTests { get; set; }
+
+    /// <summary>Test-only — overrides Windows platform detection for Windows KillOnJobClose crash-recovery checks.</summary>
+    internal Func<bool>? IsWindowsForTests { get; set; }
+
+    private static readonly DateTimeOffset? CurrentProcessStartedAt = TryGetProcessStartTime(Process.GetCurrentProcess());
+    private string CurrentProcessEpoch => ProcessEpochOverrideForTests ?? ScriptTombstoneStore.StopFenceEpoch;
+    private bool IsWindowsPlatform => IsWindowsForTests?.Invoke() ?? OperatingSystem.IsWindows();
+
     private readonly IScriptStateStoreFactory _stateStoreFactory;
     private readonly IAdmissionPolicySource? _admissionPolicySource;
     private volatile bool _draining;
@@ -342,6 +352,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 var startInfo = BuildScriptStartInfo(workDir, command);
                 if (OperatingSystem.IsWindows() && IsServerTaskDispatch(command))
                 {
+                    _ticketLedger.RecordWindowsJobOwner(ticketId, CurrentProcessEpoch, Environment.ProcessId, CurrentProcessStartedAt);
                     ConfigureWindowsStartInfoForTests?.Invoke(startInfo);
                     (process, windowsJob) = WindowsScriptJob.Start(startInfo);
                 }
@@ -859,7 +870,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         var workDir = ResolveWorkDir(command.Ticket.TaskId);
         var recovered = RecoverPersistedCompletion(command, workDir);
-        if (NeedsLocalExitProof(command.Ticket) || (recovered != null && IsPosix && !_ticketLedger.HasLocalProcessGroupExit(command.Ticket.TaskId)))
+        if (NeedsLocalExitProof(command.Ticket) || (recovered != null && UsesLinuxSupervisor && !_ticketLedger.HasLocalProcessGroupExit(command.Ticket.TaskId)))
             return PendingStop(command.Ticket, command.LastLogSequence);
         if (recovered != null) _ticketLedger.ClearLaunchIntent(command.Ticket.TaskId, preserveLocalExitProof: true);
         else if (_ticketLedger.HasLaunchIntent(command.Ticket.TaskId)) return PendingStop(command.Ticket, command.LastLogSequence);
@@ -986,8 +997,10 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 var knownStop = _ticketLedger.HasKnownLocalTicketStop(ticket.TaskId);
                 var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticket.TaskId);
                 if (knownStop || fenceEpoch != null) return Stopped(ticket, lastLogSequence, knownStop, fenceEpoch);
+                if (_ticketLedger.HasUnverifiedLocalGroupStop(ticket.TaskId))
+                    return Stopped(ticket, lastLogSequence, knownTicket: false, fenceEpoch: null);
 
-                if (!_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId))
+                if (!HasKnownLocalTreeExit(ticket.TaskId))
                     return PendingStop(ticket, lastLogSequence);
             }
 
@@ -996,7 +1009,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 // A previous agent process may have started it. Its recorded
                 // exit code only describes the main process.
                 var store = _stateStoreFactory.Create(ResolveWorkDir(ticket.TaskId));
-                var known = _ticketLedger.HasLocalProcessGroupExit(ticket.TaskId);
+                var known = HasKnownLocalTreeExit(ticket.TaskId);
                 if (!known && (store.Exists() || _ticketLedger.HasLaunchIntent(ticket.TaskId) || _tombstones.TryRead(ticket.TaskId) != null))
                     return PendingStop(ticket, lastLogSequence);
 
@@ -1024,7 +1037,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             lock (_ticketLocks.For(ticket.TaskId))
             {
                 var verifiedStop = running.TracksProcessTree;
-                _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: verifiedStop);
+                _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: verifiedStop, unverifiedGroupStop: !verifiedStop && running.ProcessGroup != null);
                 _ticketLedger.ClearLaunchIntent(ticket.TaskId);
                 var (logs, next) = ReadLogsAndCursor(running, lastLogSequence - 1);
                 var exitCode = naturalExitCode ?? ScriptExitCodes.Canceled;
@@ -1082,11 +1095,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 if (wait.Elapsed >= TimeSpan.FromSeconds(5)) return false;
                 Thread.Sleep(50);
             }
-            // macOS process groups do not account for children that called setsid.
-            if (running.ProcessGroup != null && IsServerTaskDispatch(running.Command!)) return false;
             if (!drainOutput) return true;
             AwaitOutputDrained(running);
-            return running.TracksProcessTree || running.OutputEof.Task.IsCompletedSuccessfully;
+            return running.TracksProcessTree || running.ProcessGroup != null || running.OutputEof.Task.IsCompletedSuccessfully;
         }
         catch (Exception ex)
         {
@@ -2065,10 +2076,31 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             running.RecordGroupExit?.Invoke();
     }
 
-    private static bool IsPosix => OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
+    // Only Linux runs LinuxScriptSupervisor, which writes .local-tree-exited out-of-process.
+    // macOS uses UnixScriptProcessGroup and never writes .local-tree-exited, so requiring it
+    // after an agent restart would wedge GetStatus/CompleteScript forever.
+    private static bool UsesLinuxSupervisor => OperatingSystem.IsLinux();
 
     private bool NeedsLocalExitProof(ScriptTicket ticket)
-        => IsPosix && _ticketLedger.HasLaunchIntent(ticket.TaskId) && !_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId);
+        => UsesLinuxSupervisor && _ticketLedger.HasLaunchIntent(ticket.TaskId) && !_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId);
+
+    private bool HasKnownLocalTreeExit(string ticketId)
+        => _ticketLedger.HasLocalProcessGroupExit(ticketId) || HasWindowsJobOwnerExited(ticketId);
+
+    private bool HasWindowsJobOwnerExited(string ticketId)
+    {
+        if (!IsWindowsPlatform) return false;
+
+        var owner = _ticketLedger.ReadWindowsJobOwner(ticketId);
+        if (owner == null) return false;
+        if (string.Equals(owner.Epoch, CurrentProcessEpoch, StringComparison.Ordinal)) return false;
+
+        // Different agent process epoch: if the OS already recycled the old PID to this process,
+        // or the previous owner process is no longer alive, Windows closed its KillOnJobClose
+        // job handle and terminated the entire script process tree.
+        return owner.ProcessId == Environment.ProcessId
+            || !IsSameProcessAlive(owner.ProcessId, owner.ProcessStartedAt);
+    }
 
     private static void FinalizeState(RunningScript running, int exitCode)
     {
@@ -2156,6 +2188,25 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         if (count > 0)
             Log.Information("Cleaned up {Count} orphaned workspace(s)", count);
+
+        PruneTicketStoresBestEffort();
+    }
+
+    private void PruneTicketStoresBestEffort()
+    {
+        try
+        {
+            var liveTickets = new HashSet<string>(_startsInFlight.Keys, StringComparer.OrdinalIgnoreCase);
+            foreach (var key in _scripts.Keys) liveTickets.Add(key);
+
+            _tombstones.Prune(liveTickets);
+            if (!ReferenceEquals(_ticketLedger, _tombstones))
+                _ticketLedger.Prune(liveTickets);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Failed to prune expired script tombstones and ledger markers");
+        }
     }
 
     internal static int CleanupOrphanedWorkspaces(TimeSpan maxAge)

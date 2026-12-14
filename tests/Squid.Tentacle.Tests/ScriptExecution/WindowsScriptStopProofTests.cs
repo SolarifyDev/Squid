@@ -240,6 +240,25 @@ public sealed class WindowsScriptStopProofTests : IDisposable
         }
     }
 
+    [WindowsStopTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CrashedWindowsTentacle_CancelRecoversFromDeadJobOwnerEpoch(bool v2)
+    {
+        var ledger = new ScriptTombstoneStore(_ledgerPath);
+        ledger.RecordLaunchIntent(_ticket.TaskId);
+        ledger.RecordWindowsJobOwner(_ticket.TaskId, Guid.NewGuid().ToString("N"), int.MaxValue, DateTimeOffset.UtcNow - TimeSpan.FromHours(1));
+
+        var restarted = NewService();
+        restarted.ProcessEpochOverrideForTests = Guid.NewGuid().ToString("N");
+
+        var stop = Cancel(restarted, v2);
+        stop.ConfirmsStopFor(_ticket).ShouldBeTrue();
+        stop.KnownTicketStopConfirmed.ShouldBeTrue();
+        ledger.HasLaunchIntent(_ticket.TaskId).ShouldBeFalse();
+        ledger.ReadWindowsJobOwner(_ticket.TaskId).ShouldBeNull();
+    }
+
     private LocalScriptService NewService(TimeSpan? drainTimeout = null)
         => new(new ScriptStateStoreFactory(), null, new ScriptTombstoneStore(_ledgerPath))
         {

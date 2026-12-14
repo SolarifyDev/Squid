@@ -164,6 +164,101 @@ public class ScriptTombstoneStoreTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Prune_RemovesExpiredLocalMarkers_AndPreservesFreshActiveAndProtectedTickets()
+    {
+        var store = NewStore();
+        WriteAllLocalMarkers(store, "expired");
+        WriteAllLocalMarkers(store, "active");
+        store.RecordLaunchIntent("active");
+        WriteAllLocalMarkers(store, "protected");
+
+        _now += ScriptTombstoneStore.DefaultMarkerRetention + TimeSpan.FromMinutes(1);
+
+        WriteAllLocalMarkers(store, "fresh");
+        SetLastWriteTimeUtcForTicket("fresh", _now.UtcDateTime);
+
+        var removed = store.Prune(new HashSet<string> { "protected" });
+
+        removed.ShouldBe(8);
+        foreach (var suffix in new[] { ".local-tree-exited", ".local-exited", ".stopped", ".stopped-known", ".local-tree-stopped", ".local-group-stopped", ".start-fenced", ".windows-job-owner" })
+        {
+            File.Exists(Path.Combine(_dir, "expired" + suffix)).ShouldBeFalse($"expired{suffix} must be pruned after TTL");
+            File.Exists(Path.Combine(_dir, "active" + suffix)).ShouldBeTrue($"active{suffix} must be preserved while .active exists");
+            File.Exists(Path.Combine(_dir, "protected" + suffix)).ShouldBeTrue($"protected{suffix} must be preserved while ticket is live");
+            File.Exists(Path.Combine(_dir, "fresh" + suffix)).ShouldBeTrue($"fresh{suffix} must be preserved before TTL");
+        }
+
+        File.Exists(Path.Combine(_dir, "active.active")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void PrunePodStopEvidence_RemovesExpiredPodLifecycleAndFenceMarkers_AndPreservesLiveActiveTimeoutUnprovenAndFresh()
+    {
+        var store = NewStore();
+        WriteAllPodMarkers(store, "expired", includeSettledEvidence: true);
+        WriteAllPodMarkers(store, "live", includeSettledEvidence: true);
+        WriteAllPodMarkers(store, "active", includeSettledEvidence: true);
+        store.RecordLaunchIntent("active");
+        WriteAllPodMarkers(store, "timeout", includeSettledEvidence: true);
+        store.RecordPendingPodTimeout("timeout", new PendingPodTimeout("uid-timeout", -1, "pending"));
+        WriteAllPodMarkers(store, "unproven", includeSettledEvidence: false);
+        store.RecordPodObservation("unproven", new PodStopObservation("pod-unproven", "uid-unproven", "1"));
+        File.Delete(Path.Combine(_dir, "unproven.stopped-known"));
+
+        _now += ScriptTombstoneStore.DefaultMarkerRetention + TimeSpan.FromMinutes(1);
+
+        WriteAllPodMarkers(store, "fresh", includeSettledEvidence: true);
+        SetLastWriteTimeUtcForTicket("fresh", _now.UtcDateTime);
+
+        var removed = store.PrunePodStopEvidence(new HashSet<string> { "live" });
+
+        // expired had 2 pod stop evidence files + 6 lifecycle/fence markers = 8 files.
+        removed.ShouldBe(8);
+        foreach (var suffix in new[] { ".pod-activation-name", ".pod-activate", ".pod-blocked", ".stopped", ".stopped-known", ".start-fenced" })
+        {
+            File.Exists(Path.Combine(_dir, "expired" + suffix)).ShouldBeFalse($"expired{suffix} must be pruned after marker TTL");
+            File.Exists(Path.Combine(_dir, "live" + suffix)).ShouldBeTrue($"live{suffix} must be preserved for live tickets");
+            File.Exists(Path.Combine(_dir, "active" + suffix)).ShouldBeTrue($"active{suffix} must be preserved while .active exists");
+            File.Exists(Path.Combine(_dir, "timeout" + suffix)).ShouldBeTrue($"timeout{suffix} must be preserved while .pod-timeout exists");
+            File.Exists(Path.Combine(_dir, "fresh" + suffix)).ShouldBeTrue($"fresh{suffix} must be preserved before marker TTL");
+        }
+
+        File.Exists(Path.Combine(_dir, "unproven.pod-activation-name")).ShouldBeTrue("tickets with unproven pod observations must keep their markers");
+        File.Exists(Path.Combine(_dir, "unproven.stopped")).ShouldBeTrue();
+    }
+
+    private void WriteAllLocalMarkers(ScriptTombstoneStore store, string ticketId)
+    {
+        store.RecordLocalProcessGroupExit(ticketId);
+        File.WriteAllText(Path.Combine(_dir, ticketId + ".local-exited"), string.Empty);
+        store.FenceLocalStart(ticketId, knownStop: true);
+        store.FenceLocalStart(ticketId, knownStop: false, unverifiedGroupStop: true);
+        store.FenceStart(ticketId, knownTicket: true);
+        store.ConfirmStartFence(ticketId);
+        store.RecordWindowsJobOwner(ticketId, Guid.NewGuid().ToString("N"), 12345, _now);
+    }
+
+    private void WriteAllPodMarkers(ScriptTombstoneStore store, string ticketId, bool includeSettledEvidence)
+    {
+        store.RecordPodActivationName(ticketId, $"pod-{ticketId}");
+        store.RecordPodActivationIntent(ticketId);
+        store.BlockPodActivation(ticketId);
+        store.FenceStart(ticketId, knownTicket: true);
+        store.ConfirmStartFence(ticketId);
+        if (includeSettledEvidence)
+        {
+            store.RecordPodObservation(ticketId, new PodStopObservation($"pod-{ticketId}", $"uid-{ticketId}", "1"));
+            store.RecordPodExit(ticketId, $"uid-{ticketId}");
+        }
+    }
+
+    private void SetLastWriteTimeUtcForTicket(string ticketId, DateTime utc)
+    {
+        foreach (var path in Directory.GetFiles(_dir, ticketId + ".*"))
+            File.SetLastWriteTimeUtc(path, utc);
+    }
+
     [Theory]
     [InlineData(0, 0)]
     [InlineData(-5, -1)]
