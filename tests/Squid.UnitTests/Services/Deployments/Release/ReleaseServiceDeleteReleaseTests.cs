@@ -13,7 +13,7 @@ using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Message.Commands.Deployments.Release;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
-namespace Squid.UnitTests.Services.Deployments.ReleaseServices;
+namespace Squid.UnitTests.Services.Deployments.Release;
 
 public class ReleaseServiceDeleteReleaseTests
 {
