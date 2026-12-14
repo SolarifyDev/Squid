@@ -99,6 +99,11 @@ public class PlanApprovalE2ETests : IClassFixture<ApiHostE2EFixture<PlanApproval
         rejected.Status.ShouldBe(HttpStatusCode.OK, rejected.Raw);
         rejected.Data!["status"]!.GetValue<int>().ShouldBe(3);
         (await ApplyAsync(operations, token)).Status.ShouldBe(HttpStatusCode.Conflict);
+
+        var selfConfirmed = await ApplyAsync(operations, token, confirmedPlanId: planId, confirmationMethod: "harness-prompt");
+
+        selfConfirmed.Status.ShouldBe(HttpStatusCode.Conflict, selfConfirmed.Raw);
+        selfConfirmed.Body!["errorKind"]!.GetValue<string>().ShouldBe("PlanRejected");
         (await ScalarAsync($"SELECT count(*)::text FROM environment WHERE id = {doomed}")).ShouldBe("1");
     }
 
@@ -113,9 +118,9 @@ public class PlanApprovalE2ETests : IClassFixture<ApiHostE2EFixture<PlanApproval
         return plan.Data!["token"]?.GetValue<string>() ?? throw new InvalidOperationException($"The preview issued no token: {plan.Raw}");
     }
 
-    private async Task<RoutingAnswer> ApplyAsync(object[] operations, string token, string confirmedPlanId = null)
+    private async Task<RoutingAnswer> ApplyAsync(object[] operations, string token, string confirmedPlanId = null, string confirmationMethod = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, ApplyPath) { Content = new StringContent(JsonSerializer.Serialize(new { operations, token, confirmedPlanId }), Encoding.UTF8, "application/json") };
+        using var request = new HttpRequestMessage(HttpMethod.Post, ApplyPath) { Content = new StringContent(JsonSerializer.Serialize(new { operations, token, confirmedPlanId, confirmationMethod }), Encoding.UTF8, "application/json") };
 
         request.Headers.Add("X-API-KEY", _agent.ApiKey);
         request.Headers.Add("X-Space-Id", "1");

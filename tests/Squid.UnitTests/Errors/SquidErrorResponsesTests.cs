@@ -140,6 +140,7 @@ public class SquidErrorResponsesTests
         { typeof(PlanDriftedException), HttpStatusCode.Conflict },
         { typeof(PlanConfirmationRequiredException), HttpStatusCode.Conflict },
         { typeof(PlanApplyInProgressException), HttpStatusCode.Conflict },
+        { typeof(PlanRejectedException), HttpStatusCode.Conflict },
         { typeof(PlanApprovalNotFoundException), HttpStatusCode.NotFound },
         { typeof(PlanApprovalExpiredException), HttpStatusCode.Gone },
         { typeof(PlanApprovalAlreadyDecidedException), HttpStatusCode.Conflict },

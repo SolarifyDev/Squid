@@ -26,17 +26,20 @@ public static class PlanConfirmationDecision
     public const string ApprovalMethod = "approval";
 
     /// <summary>
-    /// The caller's own fields confirm unless the in-product assistant calls (it could set them itself); otherwise only a person's approval does: an
-    /// approved one on a first take, an approved or already consumed one when the plan is resumed (the same execution continuing).
+    /// A rejection beats everything: the person's no cannot be overridden by the caller's own fields. Otherwise the caller's own fields confirm unless the
+    /// in-product assistant calls (it could set them itself); otherwise only a person's approval does: an approved one on a first take, and on a resume
+    /// only the consumed one (an approval confirms the one execution that consumed it, never another).
     /// </summary>
     public static PlanConfirmedBy Decide(CallerOrigin origin, bool legacyConfirmed, PlanApprovalStatus? approval, bool resuming)
     {
+        if (approval == PlanApprovalStatus.Rejected) return PlanConfirmedBy.Nobody;
+
         if (legacyConfirmed && origin != CallerOrigin.Assistant) return PlanConfirmedBy.Legacy;
 
         return (approval, resuming) switch
         {
             (PlanApprovalStatus.Approved, false) => PlanConfirmedBy.ApprovalToConsume,
-            (PlanApprovalStatus.Approved or PlanApprovalStatus.Consumed, true) => PlanConfirmedBy.ApprovalAlreadyTaken,
+            (PlanApprovalStatus.Consumed, true) => PlanConfirmedBy.ApprovalAlreadyTaken,
             _ => PlanConfirmedBy.Nobody
         };
     }

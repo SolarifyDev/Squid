@@ -77,7 +77,7 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
 
         var again = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
 
-        again.ShouldBeOfType<PlanConfirmationRequiredException>("a rejected plan is still unconfirmed");
+        again.ShouldBeOfType<PlanRejectedException>("a rejected plan says so");
         (await ScalarAsync<long>($"SELECT count(*) FROM plan_approval WHERE plan_id = '{planId}' AND status = 3 AND decided_by = {Allowed}")).ShouldBe(1, "refusing again must not turn a rejected approval back into a pending one");
     }
 
@@ -150,6 +150,42 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
     // ── Applying on an approval ─────────────────────────────────────────────
 
     [Fact]
+    public async Task ARejectedPlan_CannotBeSelfConfirmedByTheCaller_AndNothingRuns()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        var target = Target(operations);
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        await RejectAsync(planId);
+
+        foreach (var entry in new CallerOrigin?[] { CallerOrigin.Mcp, CallerOrigin.Assistant, null })
+            (await TryApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: entry)).ShouldBeOfType<PlanRejectedException>($"entry {entry}");
+
+        (await ScalarAsync<long>($"SELECT count(*) FROM environment WHERE id = {target}")).ShouldBe(1);
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{planId}'")).ShouldBe(0, "the token was never taken");
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)3);
+    }
+
+    [Fact]
+    public async Task ResumingWithOnlyAnApprovedRow_IsRefusedForTheAssistant()
+    {
+        await SeedAsync();
+        var (doomed, renamed) = (await InsertEnvironmentAsync(), await InsertEnvironmentAsync());
+        var operations = new List<PlanOperationDto> { Op("drop", "Environment_Delete", new { ids = new[] { doomed }, spaceId = 1 }), Op("rename", "Environment_Update", new { name = $"renamed-{Guid.NewGuid():N}", slug = $"renamed-{Guid.NewGuid():N}", spaceId = 1 }, new { id = renamed }) };
+        var plan = await PreviewAsync(operations);
+        var planId = Payload(plan).Id;
+        await FailNextUpdateOnceAsync(renamed);
+        // The plan was taken (by the caller's own confirmation) and stopped; a person's approval that was never spent arrives afterwards.
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        (await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: CallerOrigin.Mcp)).Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
+        await ApproveAsync(planId);
+
+        var resumed = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Assistant, idempotencyKey: $"resume-{Guid.NewGuid():N}");
+
+        resumed.ShouldBeOfType<PlanConfirmationRequiredException>("an approval that was never spent confirms no execution");
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)2);
+    }
+
+    [Fact]
     public async Task AnApprovedPlan_AppliesWithoutAnyConfirmationOfTheCallers_SpendsTheApproval_AndRunsOnce()
     {
         var (plan, operations, planId) = await PreviewDeleteAsync();
@@ -175,7 +211,7 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
 
         (await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp)).ShouldBeOfType<PlanConfirmationRequiredException>("pending is not approved");
         await RejectAsync(planId);
-        (await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp)).ShouldBeOfType<PlanConfirmationRequiredException>("rejected is not approved");
+        (await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp)).ShouldBeOfType<PlanRejectedException>("rejected is not approved");
 
         (await ScalarAsync<long>($"SELECT count(*) FROM environment WHERE id = {target}")).ShouldBe(1);
         (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{planId}'")).ShouldBe(0, "the token was never taken");

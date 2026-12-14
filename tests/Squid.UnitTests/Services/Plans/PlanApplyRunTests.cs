@@ -188,6 +188,17 @@ public class PlanApplyRunTests
     }
 
     [Fact]
+    public async Task ARejectedPlan_IsRefusedAsRejected_EvenWithTheCallersOwnConfirmation_AndNothingIsTaken()
+    {
+        _approvals.Setup(a => a.FindAsync("plan-1", UserId, It.IsAny<CancellationToken>())).ReturnsAsync(PlanApprovalStatus.Rejected);
+
+        await Should.ThrowAsync<PlanRejectedException>(() => _service.ApplyAsync(Command(ChangeRisk.High, confirmed: true), CancellationToken.None));
+
+        _applied.Verify(a => a.TryTakeAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mediator.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task ALegacyConfirmation_KeepsTakingTheTokenAsBefore_AndNeverTouchesAnApproval()
     {
         Sends(_ => Created());

@@ -234,6 +234,7 @@ public static class McpNextSteps
         [OperationChangesStateException.ErrorKind] = PreviewFirst,
         [PlanDriftedException.ErrorKind] = PreviewAgain,
         [PlanExpiredException.ErrorKind] = PreviewAgain,
+        [PlanRejectedException.ErrorKind] = "The person rejected this plan, so it cannot be applied. Tell the user; only if they still want it, preview the plan again.",
         [PlanRequestMismatchException.ErrorKind] = PreviewAgain,
         [PlanTokenInvalidException.ErrorKind] = PreviewAgain,
         [PlanApprovalNotFoundException.ErrorKind] = TellTheUser,

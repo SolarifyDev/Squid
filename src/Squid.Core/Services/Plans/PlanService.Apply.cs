@@ -186,8 +186,12 @@ public partial class PlanService
 
         _ctx.ConfirmedBy = PlanConfirmationDecision.Decide(origin.Current, IsConfirmed(command), approval, _ctx.Resuming);
 
-        if (_ctx.ConfirmedBy == PlanConfirmedBy.Nobody)
-            await RefuseUnconfirmedAsync(ct).ConfigureAwait(false);
+        if (_ctx.ConfirmedBy != PlanConfirmedBy.Nobody) return;
+
+        if (approval == PlanApprovalStatus.Rejected)
+            throw new PlanRejectedException(_ctx.Token.Id);
+
+        await RefuseUnconfirmedAsync(ct).ConfigureAwait(false);
     }
 
     private async Task RefuseUnconfirmedAsync(CancellationToken ct)
