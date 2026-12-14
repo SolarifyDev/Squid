@@ -171,7 +171,9 @@ public class KubernetesPodMonitor
 
             var phase = pod.Status?.Phase;
 
-            if (phase is "Succeeded" or "Failed")
+            if (phase is "Succeeded" or "Failed"
+                || (ticketId != null && pod.Metadata?.DeletionTimestamp != null
+                    && pod.Metadata.Finalizers?.Contains(KubernetesPodManager.ScriptStopEvidenceFinalizer) == true))
             {
                 CleanupTerminatedPod(pod, podName, ticketId, activeTickets);
                 continue;
@@ -186,8 +188,7 @@ public class KubernetesPodMonitor
     private void CleanupTerminatedPod(k8s.Models.V1Pod pod, string podName, string ticketId,
         System.Collections.Concurrent.ConcurrentDictionary<string, ScriptPodContext> activeTickets)
     {
-        var finishedAt = pod.Status?.ContainerStatuses?
-            .FirstOrDefault()?.State?.Terminated?.FinishedAt;
+        var finishedAt = GetTerminationTimestamp(pod);
 
         if (finishedAt == null)
             return;
@@ -208,6 +209,34 @@ public class KubernetesPodMonitor
         else
             _podManager.DeleteObservedPod(pod, 0);
         TentacleMetrics.OrphanedPodCleaned();
+    }
+
+    private static DateTime? GetTerminationTimestamp(k8s.Models.V1Pod pod)
+    {
+        var scriptStatus = pod.Status?.ContainerStatuses?
+            .FirstOrDefault(c => string.Equals(c.Name, "script", StringComparison.Ordinal))
+            ?? pod.Status?.ContainerStatuses?.FirstOrDefault();
+
+        if (scriptStatus?.State?.Terminated?.FinishedAt is { } scriptFinishedAt)
+            return scriptFinishedAt;
+
+        DateTime? maxInitFinishedAt = null;
+        if (pod.Status?.InitContainerStatuses != null)
+        {
+            foreach (var init in pod.Status.InitContainerStatuses)
+            {
+                var t = init.State?.Terminated?.FinishedAt;
+                if (t.HasValue && (!maxInitFinishedAt.HasValue || t.Value > maxInitFinishedAt.Value))
+                    maxInitFinishedAt = t.Value;
+            }
+        }
+
+        if (maxInitFinishedAt.HasValue)
+            return maxInitFinishedAt.Value;
+
+        return pod.Status?.StartTime
+            ?? pod.Metadata?.DeletionTimestamp
+            ?? pod.Metadata?.CreationTimestamp;
     }
 
     private void CleanupStaleRunningPod(k8s.Models.V1Pod pod, string podName, string ticketId,

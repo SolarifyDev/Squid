@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using k8s.Models;
 using Squid.Message.Constants;
 using Squid.Tentacle.Configuration;
@@ -12,12 +11,28 @@ public partial class KubernetesPodManager
     public const string PhaseNotFound = "NotFound";
     public const string ScriptStopEvidenceFinalizer = "squid.io/script-stop-evidence";
 
+    private sealed class RefCountedLock
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int RefCount;
+    }
+
     private readonly IKubernetesPodOperations _ops;
     private readonly KubernetesSettings _settings;
     private readonly ScriptPodTemplateProvider _templateProvider;
     private readonly ImagePullSecretManager _pullSecretManager;
     private readonly PodStateCache _cache;
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _createLocks = new();
+    private readonly object _createLocksGate = new();
+    private readonly Dictionary<string, RefCountedLock> _createLocks = new(StringComparer.Ordinal);
+    internal TimeSpan CreateLockTimeoutForTests { get; set; } = TimeSpan.FromSeconds(60);
+
+    internal int ActiveCreateLockCountForTests
+    {
+        get
+        {
+            lock (_createLocksGate) return _createLocks.Count;
+        }
+    }
 
     public KubernetesPodManager(IKubernetesPodOperations ops, KubernetesSettings settings, ScriptPodTemplateProvider templateProvider = null, ImagePullSecretManager pullSecretManager = null, PodStateCache cache = null)
     {
@@ -51,13 +66,15 @@ public partial class KubernetesPodManager
         string? keySecretName,
         Action<V1Pod>? onPodAvailable)
     {
-        var semaphore = _createLocks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
-
-        if (!semaphore.Wait(TimeSpan.FromSeconds(60)))
-            throw new TimeoutException($"Timed out waiting 60s for pod creation lock for ticket {ticketId}");
+        var lockEntry = AcquireCreateLockEntry(ticketId);
+        var acquired = false;
 
         try
         {
+            if (!lockEntry.Semaphore.Wait(CreateLockTimeoutForTests))
+                throw new TimeoutException($"Timed out waiting {CreateLockTimeoutForTests.TotalSeconds:0}s for pod creation lock for ticket {ticketId}");
+            acquired = true;
+
             var ns = ResolveNamespace(targetNamespace);
             var podName = GetScriptPodName(ticketId);
 
@@ -116,8 +133,41 @@ public partial class KubernetesPodManager
         }
         finally
         {
-            semaphore.Release();
+            if (acquired)
+                lockEntry.Semaphore.Release();
+            ReleaseCreateLockEntry(ticketId, lockEntry);
         }
+    }
+
+    private RefCountedLock AcquireCreateLockEntry(string ticketId)
+    {
+        lock (_createLocksGate)
+        {
+            if (!_createLocks.TryGetValue(ticketId, out var entry))
+            {
+                entry = new RefCountedLock();
+                _createLocks[ticketId] = entry;
+            }
+
+            entry.RefCount++;
+            return entry;
+        }
+    }
+
+    private void ReleaseCreateLockEntry(string ticketId, RefCountedLock entry)
+    {
+        var dispose = false;
+        lock (_createLocksGate)
+        {
+            if (--entry.RefCount == 0)
+            {
+                _createLocks.Remove(ticketId);
+                dispose = true;
+            }
+        }
+
+        if (dispose)
+            entry.Semaphore.Dispose();
     }
 
     private static void RequireActivation(V1Pod pod, string activationName)
@@ -514,7 +564,21 @@ public partial class KubernetesPodManager
             || (pod.Status?.Phase == "Pending" && pod.Metadata?.DeletionTimestamp != null
                 && pod.Spec is { NodeName: null or "" })
             || (pod.Spec?.RestartPolicy == "Never" && pod.Status?.ContainerStatuses?.Any(
-                container => container.Name == "script" && container.State?.Terminated is { Reason: not "ContainerStatusUnknown" }) == true);
+                container => container.Name == "script" && container.State?.Terminated is { Reason: not "ContainerStatusUnknown" }) == true)
+            || (pod.Status?.Phase == "Failed" && pod.Spec?.RestartPolicy == "Never" && (
+                pod.Status.InitContainerStatuses?.Any(
+                    init => init.State?.Terminated is { ExitCode: not 0, Reason: not "ContainerStatusUnknown" }) == true
+                || (pod.Status.Reason is "Evicted" or "DeadlineExceeded" && HasNeverStartedScriptContainer(pod))));
+
+    private static bool HasNeverStartedScriptContainer(V1Pod pod)
+    {
+        var script = pod.Status?.ContainerStatuses?.FirstOrDefault(c => string.Equals(c.Name, "script", StringComparison.Ordinal));
+        if (script == null) return true;
+        return script.State?.Running == null
+            && script.Started != true
+            && script.State?.Terminated?.Reason != "ContainerStatusUnknown"
+            && script.LastState?.Terminated == null;
+    }
 
     public async Task WaitForPodTerminationAsync(string podName, TimeSpan timeout, string? targetNamespace = null, CancellationToken ct = default)
     {

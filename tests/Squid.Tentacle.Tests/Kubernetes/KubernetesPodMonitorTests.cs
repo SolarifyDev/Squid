@@ -92,6 +92,212 @@ public class KubernetesPodMonitorTests : IDisposable
         _ops.Verify(o => o.DeletePod("active-pod", It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
     }
 
+    [Fact]
+    public void CleanupOrphanedPods_NfsWatchdogListedBeforeScript_UsesScriptContainerFinishedAt()
+    {
+        var pod = new V1Pod
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = "watchdog-first-pod",
+                Uid = "uid-watchdog-first-pod",
+                ResourceVersion = "10",
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = "ticket-watchdog-1" },
+                Finalizers = new List<string> { KubernetesPodManager.ScriptStopEvidenceFinalizer }
+            },
+            Spec = new V1PodSpec { RestartPolicy = "Never", NodeName = "worker-1" },
+            Status = new V1PodStatus
+            {
+                Phase = "Succeeded",
+                ContainerStatuses = new List<V1ContainerStatus>
+                {
+                    new()
+                    {
+                        Name = "nfs-watchdog",
+                        State = new V1ContainerState { Running = new V1ContainerStateRunning() }
+                    },
+                    new()
+                    {
+                        Name = "script",
+                        State = new V1ContainerState
+                        {
+                            Terminated = new V1ContainerStateTerminated { ExitCode = 0, FinishedAt = DateTime.UtcNow.AddMinutes(-15) }
+                        }
+                    }
+                }
+            }
+        };
+
+        _ops.Setup(o => o.RemovePodFinalizer("watchdog-first-pod", "test-ns", "uid-watchdog-first-pod", KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Returns(true);
+        SetupManagedPods(pod);
+
+        InvokeCleanup();
+
+        _ops.Verify(o => o.RemovePodFinalizer("watchdog-first-pod", "test-ns", "uid-watchdog-first-pod", KubernetesPodManager.ScriptStopEvidenceFinalizer), Times.Once);
+        _ops.Verify(o => o.DeletePod("watchdog-first-pod", "test-ns", 0, "uid-watchdog-first-pod"), Times.Once);
+    }
+
+    [Fact]
+    public void CleanupOrphanedPods_NfsWatchdogFinishedEarlierThanScript_DoesNotDeletePrematurely()
+    {
+        var pod = new V1Pod
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = "watchdog-old-script-young",
+                Uid = "uid-watchdog-old-script-young",
+                ResourceVersion = "11",
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = "ticket-watchdog-2" },
+                Finalizers = new List<string> { KubernetesPodManager.ScriptStopEvidenceFinalizer }
+            },
+            Spec = new V1PodSpec { RestartPolicy = "Never", NodeName = "worker-1" },
+            Status = new V1PodStatus
+            {
+                Phase = "Succeeded",
+                ContainerStatuses = new List<V1ContainerStatus>
+                {
+                    new()
+                    {
+                        Name = "nfs-watchdog",
+                        State = new V1ContainerState
+                        {
+                            Terminated = new V1ContainerStateTerminated { ExitCode = 0, FinishedAt = DateTime.UtcNow.AddMinutes(-20) }
+                        }
+                    },
+                    new()
+                    {
+                        Name = "script",
+                        State = new V1ContainerState
+                        {
+                            Terminated = new V1ContainerStateTerminated { ExitCode = 0, FinishedAt = DateTime.UtcNow.AddMinutes(-2) }
+                        }
+                    }
+                }
+            }
+        };
+
+        SetupManagedPods(pod);
+
+        InvokeCleanup();
+
+        _ops.Verify(o => o.RemovePodFinalizer(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _ops.Verify(o => o.DeletePod("watchdog-old-script-young", It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public void CleanupOrphanedPods_FailedPodWithInitFailureAndNullScriptFinishedAt_RemovesFinalizer()
+    {
+        var pod = new V1Pod
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = "init-failed-pod",
+                Uid = "uid-init-failed-pod",
+                ResourceVersion = "12",
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = "ticket-init-fail" },
+                Finalizers = new List<string> { KubernetesPodManager.ScriptStopEvidenceFinalizer },
+                CreationTimestamp = DateTime.UtcNow.AddMinutes(-25)
+            },
+            Spec = new V1PodSpec { RestartPolicy = "Never", NodeName = "worker-1" },
+            Status = new V1PodStatus
+            {
+                Phase = "Failed",
+                InitContainerStatuses = new List<V1ContainerStatus>
+                {
+                    new()
+                    {
+                        Name = "copy-calamari",
+                        State = new V1ContainerState
+                        {
+                            Terminated = new V1ContainerStateTerminated { ExitCode = 1, Reason = "Error", FinishedAt = DateTime.UtcNow.AddMinutes(-15) }
+                        }
+                    }
+                },
+                ContainerStatuses = new List<V1ContainerStatus>
+                {
+                    new()
+                    {
+                        Name = "script",
+                        State = new V1ContainerState { Waiting = new V1ContainerStateWaiting { Reason = "PodInitializing" } }
+                    }
+                }
+            }
+        };
+
+        _ops.Setup(o => o.RemovePodFinalizer("init-failed-pod", "test-ns", "uid-init-failed-pod", KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Returns(true);
+        SetupManagedPods(pod);
+
+        InvokeCleanup();
+
+        _ops.Verify(o => o.RemovePodFinalizer("init-failed-pod", "test-ns", "uid-init-failed-pod", KubernetesPodManager.ScriptStopEvidenceFinalizer), Times.Once);
+        _ops.Verify(o => o.DeletePod("init-failed-pod", "test-ns", 0, "uid-init-failed-pod"), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("DeadlineExceeded", null)]
+    [InlineData("Evicted", "worker-1")]
+    public void CleanupOrphanedPods_FailedPodWithNullContainerFinishedAt_FallsBackToPodTimestampAndRemovesFinalizer(string reason, string? nodeName)
+    {
+        var pod = new V1Pod
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = $"failed-{reason.ToLowerInvariant()}",
+                Uid = $"uid-{reason.ToLowerInvariant()}",
+                ResourceVersion = "13",
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = $"ticket-{reason.ToLowerInvariant()}" },
+                Finalizers = new List<string> { KubernetesPodManager.ScriptStopEvidenceFinalizer },
+                CreationTimestamp = DateTime.UtcNow.AddMinutes(-20)
+            },
+            Spec = new V1PodSpec { RestartPolicy = "Never", NodeName = nodeName },
+            Status = new V1PodStatus
+            {
+                Phase = "Failed",
+                Reason = reason,
+                StartTime = nodeName != null ? DateTime.UtcNow.AddMinutes(-15) : null
+            }
+        };
+
+        _ops.Setup(o => o.RemovePodFinalizer(pod.Metadata.Name, "test-ns", pod.Metadata.Uid, KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Returns(true);
+        SetupManagedPods(pod);
+
+        InvokeCleanup();
+
+        _ops.Verify(o => o.RemovePodFinalizer(pod.Metadata.Name, "test-ns", pod.Metadata.Uid, KubernetesPodManager.ScriptStopEvidenceFinalizer), Times.Once);
+        _ops.Verify(o => o.DeletePod(pod.Metadata.Name, "test-ns", 0, pod.Metadata.Uid), Times.Once);
+    }
+
+    [Fact]
+    public void CleanupOrphanedPods_UnassignedPendingPodWithDeletionTimestampAndFinalizer_RemovesFinalizer()
+    {
+        var pod = new V1Pod
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = "terminating-pending-pod",
+                Uid = "uid-terminating-pending-pod",
+                ResourceVersion = "14",
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = "ticket-term-pending" },
+                Finalizers = new List<string> { KubernetesPodManager.ScriptStopEvidenceFinalizer },
+                DeletionTimestamp = DateTime.UtcNow.AddMinutes(-15),
+                CreationTimestamp = DateTime.UtcNow.AddMinutes(-20)
+            },
+            Spec = new V1PodSpec { RestartPolicy = "Never", NodeName = null },
+            Status = new V1PodStatus { Phase = "Pending" }
+        };
+
+        _ops.Setup(o => o.RemovePodFinalizer("terminating-pending-pod", "test-ns", "uid-terminating-pending-pod", KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Returns(true);
+        SetupManagedPods(pod);
+
+        InvokeCleanup();
+
+        _ops.Verify(o => o.RemovePodFinalizer("terminating-pending-pod", "test-ns", "uid-terminating-pending-pod", KubernetesPodManager.ScriptStopEvidenceFinalizer), Times.Once);
+    }
+
     // ========== CleanupOrphanedPods — Stale Running ==========
 
     [Fact]

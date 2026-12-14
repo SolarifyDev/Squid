@@ -81,25 +81,57 @@ public class KubernetesPodOperations : IKubernetesPodOperations
         });
     }
 
+    internal const int FinalizerPatchMaxAttempts = 5;
+
     public bool RemovePodFinalizer(string name, string namespaceParameter, string uid, string finalizer)
     {
-        var pod = _client.CoreV1.ReadNamespacedPod(name, namespaceParameter);
-        if (pod.Metadata?.Uid != uid) return false;
-
-        var finalizers = pod.Metadata.Finalizers ?? [];
-        var index = finalizers.IndexOf(finalizer);
-        if (index < 0) return true;
-        if (string.IsNullOrEmpty(pod.Metadata.ResourceVersion)) return false;
-
-        var patch = new object[]
+        for (var attempt = 1; attempt <= FinalizerPatchMaxAttempts; attempt++)
         {
-            new { op = "test", path = "/metadata/uid", value = uid },
-            new { op = "test", path = "/metadata/resourceVersion", value = pod.Metadata.ResourceVersion },
-            new { op = "remove", path = $"/metadata/finalizers/{index}" }
-        };
-        var patched = _client.CoreV1.PatchNamespacedPod(new V1Patch(patch, V1Patch.PatchType.JsonPatch), name, namespaceParameter);
-        return patched.Metadata?.Uid == uid && patched.Metadata.Finalizers?.Contains(finalizer) != true;
+            V1Pod pod;
+            try
+            {
+                pod = _client.CoreV1.ReadNamespacedPod(name, namespaceParameter);
+            }
+            catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                return true;
+            }
+
+            if (pod.Metadata?.Uid != uid) return false;
+
+            var finalizers = pod.Metadata.Finalizers ?? [];
+            var index = finalizers.IndexOf(finalizer);
+            if (index < 0) return true;
+            if (string.IsNullOrEmpty(pod.Metadata.ResourceVersion)) return false;
+
+            var patch = new object[]
+            {
+                new { op = "test", path = "/metadata/uid", value = uid },
+                new { op = "test", path = "/metadata/resourceVersion", value = pod.Metadata.ResourceVersion },
+                new { op = "remove", path = $"/metadata/finalizers/{index}" }
+            };
+
+            try
+            {
+                var patched = _client.CoreV1.PatchNamespacedPod(new V1Patch(patch, V1Patch.PatchType.JsonPatch), name, namespaceParameter);
+                return patched.Metadata?.Uid == uid && patched.Metadata.Finalizers?.Contains(finalizer) != true;
+            }
+            catch (k8s.Autorest.HttpOperationException ex) when (ex.Response?.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                return true;
+            }
+            catch (k8s.Autorest.HttpOperationException ex) when (IsFinalizerPatchConflict(ex.Response?.StatusCode) && attempt < FinalizerPatchMaxAttempts)
+            {
+                Log.Debug("Retrying finalizer removal for pod {PodName} after HTTP {StatusCode} (attempt {Attempt}/{MaxAttempts})",
+                    name, (int)ex.Response!.StatusCode, attempt, FinalizerPatchMaxAttempts);
+            }
+        }
+
+        return false;
     }
+
+    private static bool IsFinalizerPatchConflict(System.Net.HttpStatusCode? statusCode)
+        => statusCode is System.Net.HttpStatusCode.Conflict or System.Net.HttpStatusCode.UnprocessableEntity;
 
     public V1PodList ListPods(string namespaceParameter, string labelSelector)
         => _client.CoreV1.ListNamespacedPod(namespaceParameter, labelSelector: labelSelector);
