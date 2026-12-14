@@ -69,10 +69,10 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
 
         var versionB = await PublishAsync(runbook);
         versionB.Id.ShouldNotBe(versionA.Id);
-        await DeliverAsync(jobA);
+        await DeliverAsync(jobA).WaitAsync(TimeSpan.FromSeconds(60));
 
         var (runB, jobB) = await QueueAsync(runbook);
-        await DeliverAsync(jobB);
+        await DeliverAsync(jobB).WaitAsync(TimeSpan.FromSeconds(60));
 
         runA.SnapshotId.ShouldBe(versionA.Id);
         runA.SnapshotVersion.ShouldBe(versionA.Version);
@@ -141,7 +141,8 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
             var responses = await Task.WhenAll(SubmitAsync(), SubmitAsync());
             var run = responses[0].Data;
             responses[1].Data.TaskId.ShouldBe(run.TaskId);
-            await DeliverAsync((Expression<Func<IRunbookTaskExecutor, Task>>)jobs.EnqueuedJobs.Single());
+            await DeliverAsync((Expression<Func<IRunbookTaskExecutor, Task>>)jobs.EnqueuedJobs.Single())
+                .WaitAsync(TimeSpan.FromSeconds(60));
             (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Success);
 
             var (newer, _) = await QueueAsync(runbook);
@@ -168,7 +169,7 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         }
         finally
         {
-            File.Delete(marker);
+            TryDeleteFile(marker);
         }
     }
 
@@ -246,7 +247,7 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
 
         await PublishAsync(runbook);
         var (run, job) = await QueueAsync(runbook);
-        await DeliverAsync(job);
+        await DeliverAsync(job).WaitAsync(TimeSpan.FromSeconds(60));
 
         (await ReadTaskAsync(run.TaskId)).State.ShouldBe(TaskState.Success);
         await fixture.Run<IServerTaskService>(async tasks =>
@@ -270,7 +271,7 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         await fixture.Run<SquidDbContext>(db => db.Set<Machine>()
             .Where(machine => machine.Name == "order-b")
             .ExecuteUpdateAsync(setters => setters.SetProperty(machine => machine.IsDisabled, true)));
-        await DeliverAsync(queuedJob);
+        await DeliverAsync(queuedJob).WaitAsync(TimeSpan.FromSeconds(60));
 
         var rejected = await ReadTaskAsync(queued.TaskId);
         rejected.State.ShouldBe(TaskState.Failed);
@@ -307,7 +308,7 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         }
         finally
         {
-            File.Delete(marker);
+            TryDeleteFile(marker);
         }
     }
 
@@ -339,11 +340,26 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         }
         finally
         {
-            await stopWorker.CancelAsync();
-            await firstDelivery;
+            try
+            {
+                await stopWorker.CancelAsync();
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed cancelling worker for task {TaskId}", run.TaskId);
+            }
+
+            try
+            {
+                await firstDelivery.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed awaiting first delivery for task {TaskId}", run.TaskId);
+            }
         }
 
-        await DeliverAsync(job);
+        await DeliverAsync(job).WaitAsync(TimeSpan.FromSeconds(60));
         strategy.ReceivedCalls().Count().ShouldBe(1);
         var failed = await ReadTaskAsync(run.TaskId);
         failed.State.ShouldBe(TaskState.Failed);
@@ -391,7 +407,14 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         }
         finally
         {
-            await SwitchEndpointAsync(originalEndpoint);
+            try
+            {
+                await SwitchEndpointAsync(originalEndpoint);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed restoring endpoint after macOS rejection test");
+            }
         }
     }
 
@@ -495,7 +518,7 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
                     Id = runbook.Id, ProjectId = runbook.ProjectId, SpaceId = runbook.SpaceId,
                     Runbook = new UpdateRunbookModel { Name = runbook.Name, AllowedEnvironmentIds = [otherEnvironment] }
                 }));
-            await DeliverAsync(withdrawnJob);
+            await DeliverAsync(withdrawnJob).WaitAsync(TimeSpan.FromSeconds(60));
             var rejected = await ReadTaskAsync(withdrawn.TaskId);
             rejected.State.ShouldBe(TaskState.Failed);
             rejected.ErrorMessage.ShouldContain("environment is no longer allowed");
@@ -504,13 +527,29 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         {
             if (!delivery.IsCompleted)
             {
-                var task = await ReadTaskAsync(running.TaskId);
-                if (!TaskState.IsTerminal(task.State))
-                    await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(running.TaskId));
-                await delivery.WaitAsync(TimeSpan.FromSeconds(30));
+                try
+                {
+                    var task = await ReadTaskAsync(running.TaskId);
+                    if (!TaskState.IsTerminal(task.State))
+                        await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(running.TaskId));
+                    await delivery.WaitAsync(TimeSpan.FromSeconds(30));
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Warning(ex, "Runbook E2E cleanup failed cancelling delivery for task {TaskId}", running.TaskId);
+                }
             }
-            await SwitchEndpointAsync(originalEndpoint);
-            File.Delete(marker);
+
+            try
+            {
+                await SwitchEndpointAsync(originalEndpoint);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed restoring endpoint after remote cancellation test");
+            }
+
+            TryDeleteFile(marker);
         }
     }
 
@@ -606,23 +645,54 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         finally
         {
             backend.StopProcessForTests = null;
-            await lost.CancelAsync();
-            await delivery.WaitAsync(TimeSpan.FromSeconds(15));
-            if ((await ReadTaskAsync(run.TaskId)).State == TaskState.Executing)
+            try
             {
-                await AgeLeaseAsync(run.TaskId);
-                await fixture.Run<IServerTaskLeaseReaperService>(reaper => reaper.ReapStaleAsync());
+                await lost.CancelAsync();
+                await delivery.WaitAsync(TimeSpan.FromSeconds(15));
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed stopping delivery for task {TaskId}", run.TaskId);
             }
 
-            var waitingTask = await ReadTaskAsync(waiting.TaskId);
-            if (!TaskState.IsTerminal(waitingTask.State))
+            try
             {
-                await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(waiting.TaskId));
-                if ((await ReadTaskAsync(waiting.TaskId)).State == TaskState.Cancelling)
-                    await fixture.Run<IServerTaskDataProvider>(tasks => tasks.TransitionStateAsync(waiting.TaskId, TaskState.Cancelling, TaskState.Cancelled));
+                if ((await ReadTaskAsync(run.TaskId)).State == TaskState.Executing)
+                {
+                    await AgeLeaseAsync(run.TaskId);
+                    await fixture.Run<IServerTaskLeaseReaperService>(reaper => reaper.ReapStaleAsync());
+                }
             }
-            await SwitchEndpointAsync(initialEndpoint);
-            File.Delete(marker);
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed reaping task {TaskId}", run.TaskId);
+            }
+
+            try
+            {
+                var waitingTask = await ReadTaskAsync(waiting.TaskId);
+                if (!TaskState.IsTerminal(waitingTask.State))
+                {
+                    await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(waiting.TaskId));
+                    if ((await ReadTaskAsync(waiting.TaskId)).State == TaskState.Cancelling)
+                        await fixture.Run<IServerTaskDataProvider>(tasks => tasks.TransitionStateAsync(waiting.TaskId, TaskState.Cancelling, TaskState.Cancelled));
+                }
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed cancelling waiting task {TaskId}", waiting.TaskId);
+            }
+
+            try
+            {
+                await SwitchEndpointAsync(initialEndpoint);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed restoring endpoint after lease loss test");
+            }
+
+            TryDeleteFile(marker);
         }
     }
 
@@ -695,11 +765,27 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         }
         finally
         {
-            await lost.CancelAsync();
-            release.TrySetResult();
-            await delivery.WaitAsync(TimeSpan.FromSeconds(20));
-            await SwitchEndpointAsync(initialEndpoint);
-            File.Delete(marker);
+            try
+            {
+                await lost.CancelAsync();
+                release.TrySetResult();
+                await delivery.WaitAsync(TimeSpan.FromSeconds(20));
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed stopping delayed start delivery");
+            }
+
+            try
+            {
+                await SwitchEndpointAsync(initialEndpoint);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed restoring endpoint after delayed start test");
+            }
+
+            TryDeleteFile(marker);
         }
     }
 
@@ -753,15 +839,30 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
             {
                 if (!delivery.IsCompleted)
                 {
-                    await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
-                    await delivery.WaitAsync(TimeSpan.FromSeconds(25));
+                    try
+                    {
+                        await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(run.TaskId));
+                        await delivery.WaitAsync(TimeSpan.FromSeconds(25));
+                    }
+                    catch (Exception ex)
+                    {
+                        Serilog.Log.Warning(ex, "Runbook E2E cleanup failed cancelling legacy checkpoint task {TaskId}", run.TaskId);
+                    }
                 }
             }
         }
         finally
         {
-            await SwitchEndpointAsync(originalEndpoint);
-            File.Delete(marker);
+            try
+            {
+                await SwitchEndpointAsync(originalEndpoint);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Runbook E2E cleanup failed restoring endpoint after legacy checkpoint test");
+            }
+
+            TryDeleteFile(marker);
         }
     }
 
@@ -805,51 +906,78 @@ public class RunbookExecutionE2ETests(RunbookListeningE2EFixture fixture)
         var (recent, _) = await QueueAsync(runbook);
         var old = DateTimeOffset.UtcNow.AddHours(-1);
 
-        // A crash leaves committed rows behind and never executes the worker's finally block.
-        await fixture.Run<IServerTaskDataProvider, SquidDbContext>(async (tasks, db) =>
+        try
         {
-            await tasks.TransitionStateAsync(abandoned.TaskId, TaskState.Pending, TaskState.Executing);
-            await db.Set<ServerTask>().Where(task => task.Id == abandoned.TaskId)
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(task => task.LeaseRenewedAt, (DateTimeOffset?)null)
-                    .SetProperty(task => task.LastModifiedDate, old));
+            // A crash leaves committed rows behind and never executes the worker's finally block.
+            await fixture.Run<IServerTaskDataProvider, SquidDbContext>(async (tasks, db) =>
+            {
+                await tasks.TransitionStateAsync(abandoned.TaskId, TaskState.Pending, TaskState.Executing);
+                await db.Set<ServerTask>().Where(task => task.Id == abandoned.TaskId)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(task => task.LeaseRenewedAt, (DateTimeOffset?)null)
+                        .SetProperty(task => task.LastModifiedDate, old));
 
-            await db.Set<ServerTask>().Where(task => task.Id == queued.TaskId || task.Id == unconfirmed.TaskId)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.QueueTime, old));
-            await db.Set<ServerTask>().Where(task => task.Id == unconfirmed.TaskId || task.Id == recent.TaskId)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.JobId, (string)null));
-        });
+                await db.Set<ServerTask>().Where(task => task.Id == queued.TaskId || task.Id == unconfirmed.TaskId)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.QueueTime, old));
+                await db.Set<ServerTask>().Where(task => task.Id == unconfirmed.TaskId || task.Id == recent.TaskId)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.JobId, (string)null));
+            });
 
-        await fixture.Run<RunbookInterruptedExecutionRecurringJob>(job => job.Execute());
-        (await ReadTaskAsync(abandoned.TaskId)).State.ShouldBe(TaskState.Executing);
-        await fixture.Run<IServerTaskLeaseReaperService>(async reaper => (await reaper.ReapStaleAsync()).ShouldBe(1));
-        await fixture.Run<IServerTaskDataProvider>(tasks => tasks.TransitionStateAsync(live.TaskId, TaskState.Pending, TaskState.Executing));
-        await DeliverAsync(abandonedJob);
-        await DeliverAsync(unconfirmedJob);
+            await fixture.Run<RunbookInterruptedExecutionRecurringJob>(job => job.Execute());
+            (await ReadTaskAsync(abandoned.TaskId)).State.ShouldBe(TaskState.Executing);
+            await fixture.Run<IServerTaskLeaseReaperService>(async reaper => (await reaper.ReapStaleAsync()).ShouldBe(1));
+            await fixture.Run<IServerTaskDataProvider>(tasks => tasks.TransitionStateAsync(live.TaskId, TaskState.Pending, TaskState.Executing));
+            await DeliverAsync(abandonedJob).WaitAsync(TimeSpan.FromSeconds(60));
+            await DeliverAsync(unconfirmedJob).WaitAsync(TimeSpan.FromSeconds(60));
 
-        var failed = await ReadTaskAsync(abandoned.TaskId);
-        failed.State.ShouldBe(TaskState.Failed);
-        failed.CompletedTime.ShouldNotBeNull();
-        failed.ErrorMessage.ShouldContain("outcome is unknown");
-        var dispatchFailed = await ReadTaskAsync(unconfirmed.TaskId);
-        dispatchFailed.State.ShouldBe(TaskState.Failed);
-        dispatchFailed.ErrorMessage.ShouldContain("dispatch was not confirmed");
-        (await ReadTaskAsync(live.TaskId)).State.ShouldBe(TaskState.Executing);
-        (await ReadTaskAsync(queued.TaskId)).State.ShouldBe(TaskState.Pending);
-        (await ReadTaskAsync(recent.TaskId)).State.ShouldBe(TaskState.Pending);
-        await fixture.Run<IServerTaskService>(async tasks =>
+            var failed = await ReadTaskAsync(abandoned.TaskId);
+            failed.State.ShouldBe(TaskState.Failed);
+            failed.CompletedTime.ShouldNotBeNull();
+            failed.ErrorMessage.ShouldContain("outcome is unknown");
+            var dispatchFailed = await ReadTaskAsync(unconfirmed.TaskId);
+            dispatchFailed.State.ShouldBe(TaskState.Failed);
+            dispatchFailed.ErrorMessage.ShouldContain("dispatch was not confirmed");
+            (await ReadTaskAsync(live.TaskId)).State.ShouldBe(TaskState.Executing);
+            (await ReadTaskAsync(queued.TaskId)).State.ShouldBe(TaskState.Pending);
+            (await ReadTaskAsync(recent.TaskId)).State.ShouldBe(TaskState.Pending);
+            await fixture.Run<IServerTaskService>(async tasks =>
+            {
+                (await tasks.GetTaskLogsAsync(abandoned.TaskId)).Items.ShouldBeEmpty();
+                (await tasks.GetTaskLogsAsync(unconfirmed.TaskId)).Items.ShouldBeEmpty();
+            });
+        }
+        finally
         {
-            (await tasks.GetTaskLogsAsync(abandoned.TaskId)).Items.ShouldBeEmpty();
-            (await tasks.GetTaskLogsAsync(unconfirmed.TaskId)).Items.ShouldBeEmpty();
-        });
-        await fixture.Run<IServerTaskControlService>(async control =>
+            foreach (var taskId in new[] { abandoned.TaskId, unconfirmed.TaskId, live.TaskId, queued.TaskId, recent.TaskId })
+            {
+                try
+                {
+                    var current = await ReadTaskAsync(taskId);
+                    if (current != null && !TaskState.IsTerminal(current.State))
+                    {
+                        await fixture.Run<IServerTaskControlService>(control => control.CancelRunbookTaskAsync(taskId));
+                        if ((await ReadTaskAsync(taskId))?.State == TaskState.Cancelling)
+                            await fixture.Run<IServerTaskDataProvider>(tasks => tasks.TransitionStateAsync(taskId, TaskState.Cancelling, TaskState.Cancelled));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Warning(ex, "Runbook E2E cleanup failed terminating recovery test task {TaskId}", taskId);
+                }
+            }
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
         {
-            await control.CancelRunbookTaskAsync(live.TaskId);
-            await control.CancelRunbookTaskAsync(queued.TaskId);
-            await control.CancelRunbookTaskAsync(recent.TaskId);
-        });
-        await fixture.Run<IServerTaskDataProvider>(tasks =>
-            tasks.TransitionStateAsync(live.TaskId, TaskState.Cancelling, TaskState.Cancelled));
+            File.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Runbook E2E cleanup failed deleting temp file {Path}", path);
+        }
     }
 
     private Task<ServerTask> ReadTaskAsync(int taskId) => fixture.Run<IServerTaskDataProvider, ServerTask>(

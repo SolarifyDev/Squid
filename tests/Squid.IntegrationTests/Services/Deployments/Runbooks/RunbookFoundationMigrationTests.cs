@@ -54,13 +54,15 @@ public class RunbookFoundationMigrationTests : IntegrationTestBase<RunbookFounda
     {
         await Run<SquidDbContext>(async db =>
         {
+            var project = await SeedProjectAsync(db, "Unique Owner Project", $"unique-owner-{Guid.NewGuid():N}");
+            var ownerId = await GetNextIdentityAsync(db, "runbook_id_seq");
             await AssertPostgresErrorAsync(
                 db,
-                """
+                $"""
                 INSERT INTO deployment_process (project_id, space_id, process_kind, owner_id)
                 VALUES
-                    (1, 1, 1, 1001),
-                    (1, 1, 1, 1001)
+                    ({project.Id}, {project.SpaceId}, 1, {ownerId}),
+                    ({project.Id}, {project.SpaceId}, 1, {ownerId})
                 """,
                 "23505",
                 "ux_deployment_process_runbook_owner");
@@ -72,14 +74,17 @@ public class RunbookFoundationMigrationTests : IntegrationTestBase<RunbookFounda
     {
         await Run<SquidDbContext>(async db =>
         {
-            var projectId = await GetNextIdentityAsync(db, "project_id_seq");
+            var project = await SeedProjectAsync(db, "Unique Name Project", $"unique-name-{Guid.NewGuid():N}");
+            var (process1, variableSet1, _) = await ReserveRunbookOwnershipAsync(db, project);
+            var (process2, variableSet2, _) = await ReserveRunbookOwnershipAsync(db, project);
+
             await AssertPostgresErrorAsync(
                 db,
                 $"""
                 INSERT INTO runbook (project_id, space_id, name, process_id, variable_set_id)
                 VALUES
-                    ({projectId}, 1, 'Emergency Restore', 1, 1),
-                    ({projectId}, 1, '  emergency restore  ', 2, 2)
+                    ({project.Id}, {project.SpaceId}, 'Emergency Restore', {process1.Id}, {variableSet1.Id}),
+                    ({project.Id}, {project.SpaceId}, '  emergency restore  ', {process2.Id}, {variableSet2.Id})
                 """,
                 "23505",
                 "ux_runbook_project_normalized_name");
@@ -91,14 +96,17 @@ public class RunbookFoundationMigrationTests : IntegrationTestBase<RunbookFounda
     {
         await Run<SquidDbContext>(async db =>
         {
-            var projectId = await GetNextIdentityAsync(db, "project_id_seq");
+            var project = await SeedProjectAsync(db, "Unique Process Project", $"unique-proc-{Guid.NewGuid():N}");
+            var (process1, variableSet1, _) = await ReserveRunbookOwnershipAsync(db, project);
+            var (_, variableSet2, _) = await ReserveRunbookOwnershipAsync(db, project);
+
             await AssertPostgresErrorAsync(
                 db,
                 $"""
                 INSERT INTO runbook (project_id, space_id, name, process_id, variable_set_id)
                 VALUES
-                    ({projectId}, 1, 'First Name', 1, 1),
-                    ({projectId}, 1, 'Second Name', 1, 2)
+                    ({project.Id}, {project.SpaceId}, 'First Name', {process1.Id}, {variableSet1.Id}),
+                    ({project.Id}, {project.SpaceId}, 'Second Name', {process1.Id}, {variableSet2.Id})
                 """,
                 "23505",
                 "ux_runbook_process_id");
@@ -110,14 +118,17 @@ public class RunbookFoundationMigrationTests : IntegrationTestBase<RunbookFounda
     {
         await Run<SquidDbContext>(async db =>
         {
-            var projectId = await GetNextIdentityAsync(db, "project_id_seq");
+            var project = await SeedProjectAsync(db, "Unique VarSet Project", $"unique-varset-{Guid.NewGuid():N}");
+            var (process1, variableSet1, _) = await ReserveRunbookOwnershipAsync(db, project);
+            var (process2, _, _) = await ReserveRunbookOwnershipAsync(db, project);
+
             await AssertPostgresErrorAsync(
                 db,
                 $"""
                 INSERT INTO runbook (project_id, space_id, name, process_id, variable_set_id)
                 VALUES
-                    ({projectId}, 1, 'First Name', 1, 1),
-                    ({projectId}, 1, 'Second Name', 2, 1)
+                    ({project.Id}, {project.SpaceId}, 'First Name', {process1.Id}, {variableSet1.Id}),
+                    ({project.Id}, {project.SpaceId}, 'Second Name', {process2.Id}, {variableSet1.Id})
                 """,
                 "23505",
                 "ux_runbook_variable_set_id");

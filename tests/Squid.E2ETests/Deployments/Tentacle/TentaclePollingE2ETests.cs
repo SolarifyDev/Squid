@@ -25,13 +25,18 @@ using Xunit;
 
 namespace Squid.E2ETests.Deployments.Tentacle;
 
+public sealed class RunbookPollingE2EFixture : TentaclePollingE2EFixture<TentaclePollingE2ETests>
+{
+    protected override string StubReportedOs => AgentOperatingSystems.Linux;
+}
+
 [Trait("Category", "E2E")]
 public class TentaclePollingE2ETests
-    : IClassFixture<TentaclePollingE2EFixture<TentaclePollingE2ETests>>
+    : IClassFixture<RunbookPollingE2EFixture>
 {
-    private readonly TentaclePollingE2EFixture<TentaclePollingE2ETests> _fixture;
+    private readonly RunbookPollingE2EFixture _fixture;
 
-    public TentaclePollingE2ETests(TentaclePollingE2EFixture<TentaclePollingE2ETests> fixture)
+    public TentaclePollingE2ETests(RunbookPollingE2EFixture fixture)
     {
         _fixture = fixture;
     }

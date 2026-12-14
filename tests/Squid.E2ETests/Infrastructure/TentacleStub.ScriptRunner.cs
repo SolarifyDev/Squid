@@ -194,10 +194,18 @@ public partial class TentacleStub
 
                     File.Move(tempPath, filePath, overwrite: true);
                 }
-                catch
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
-                    if (File.Exists(tempPath))
-                        File.Delete(tempPath);
+                    Serilog.Log.Warning(ex, "TentacleStub failed writing additional file {FileName} into {WorkDir}", file.Name, workDir);
+                    try
+                    {
+                        if (File.Exists(tempPath))
+                            File.Delete(tempPath);
+                    }
+                    catch (IOException deleteEx)
+                    {
+                        Serilog.Log.Warning(deleteEx, "TentacleStub failed cleaning up temp file {TempPath}", tempPath);
+                    }
                 }
             }
         }
@@ -287,7 +295,10 @@ public partial class TentacleStub
                 if (Directory.Exists(workDir))
                     Directory.Delete(workDir, recursive: true);
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Serilog.Log.Warning(ex, "TentacleStub failed cleaning up work directory {WorkDir}", workDir);
+            }
         }
 
         private sealed class RunningScript
