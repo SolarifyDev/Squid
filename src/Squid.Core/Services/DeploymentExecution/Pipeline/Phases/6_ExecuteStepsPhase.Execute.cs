@@ -74,7 +74,7 @@ public sealed partial class ExecuteStepsPhase
                     stepResult.Absorb(serverResult);
                 }
 
-                if (remoteActions.Count > 0)
+                if (remoteActions.Count > 0 || serverActions.Count == 0)
                 {
                     var matchingTargets = ResolveMatchingTargets(step, planned);
                     matchingTargets = FilterAlreadyCompletedTargets(step, matchingTargets);

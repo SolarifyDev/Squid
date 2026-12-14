@@ -53,6 +53,7 @@ public sealed class TentacleFlavor : ITentacleFlavor
             Metadata = new Dictionary<string, string>
             {
                 ["flavor"] = Id,
+                ["os"] = Core.RuntimeCapabilitiesInspector.DetectOs(),
                 ["osVersion"] = Environment.OSVersion.ToString(),
                 ["communicationMode"] = communicationMode.ToString(),
                 ["workspacePath"] = settings.WorkspacePath
