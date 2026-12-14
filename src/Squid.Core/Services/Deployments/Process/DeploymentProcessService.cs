@@ -148,7 +148,7 @@ public class DeploymentProcessService : IDeploymentProcessService
         var context = await _processContextGuard.ResolveProjectDeploymentAsync(
             request.Id,
             request.ProjectId,
-            request.SpaceId,
+            NormalizeSpaceId(request.SpaceId),
             request.RunbookId,
             cancellationToken).ConfigureAwait(false);
 
@@ -184,19 +184,17 @@ public class DeploymentProcessService : IDeploymentProcessService
             await _processContextGuard.ResolveForReadAsync(
                 new ProcessContextRequest(
                     request.Id,
-                    request.SpaceId,
+                    NormalizeSpaceId(request.SpaceId),
                     request.ProjectId,
                     request.RunbookId),
                 cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            // The legacy by-id read uses the named space for authorization in the mediator.
-            // When a project context is supplied, also validate that context against the process.
             var context = await _processContextGuard.ResolveProjectDeploymentAsync(
                 request.Id,
                 request.ProjectId,
-                request.ProjectId.HasValue ? request.SpaceId : null,
+                NormalizeSpaceId(request.SpaceId),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             await _processContextGuard.EnsurePermissionAsync(
@@ -295,4 +293,6 @@ public class DeploymentProcessService : IDeploymentProcessService
 
         return actionDto;
     }
+
+    private static int? NormalizeSpaceId(int? spaceId) => spaceId is > 0 ? spaceId : null;
 }

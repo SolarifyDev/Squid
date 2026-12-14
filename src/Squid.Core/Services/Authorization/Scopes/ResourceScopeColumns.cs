@@ -30,8 +30,8 @@ public static class ResourceScopeColumnMap
         [typeof(ServerTask)] = new ResourceScopeColumns<ServerTask>(Project: t => t.ProjectId, Environment: t => t.EnvironmentId),
         [typeof(Event)] = new ResourceScopeColumns<Event>(Project: e => e.ProjectId, Environment: e => e.EnvironmentId),
         [typeof(VariableSet)] = new ResourceScopeColumns<VariableSet>(
-            Project: v => v.OwnerType == VariableSetOwnerType.Project ? v.OwnerId : null,
-            Environment: v => v.OwnerType == VariableSetOwnerType.Environment ? v.OwnerId : null),
+            Project: v => v.OwnerType == VariableSetOwnerType.Project ? v.OwnerId : v.OwnerType == VariableSetOwnerType.Runbook ? int.MaxValue : null,
+            Environment: v => v.OwnerType == VariableSetOwnerType.Environment ? v.OwnerId : v.OwnerType == VariableSetOwnerType.Runbook ? int.MaxValue : null),
         [typeof(ResourceScopeTarget)] = new ResourceScopeColumns<ResourceScopeTarget>(Project: t => t.ProjectId, ProjectGroup: t => t.ProjectId == null ? t.ProjectGroupId : null, Environment: t => t.EnvironmentId)
     };
 

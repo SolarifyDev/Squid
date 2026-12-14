@@ -14,6 +14,7 @@ public class GetDeploymentStepsRequest : IPaginatedRequest, IRunbookProcessScope
     public int ProcessId { get; set; }
     [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
+    [ResourceScope(ResourceKind.Runbook)]
     public int? RunbookId { get; set; }
 
     public int PageIndex { get; set; } = 1;

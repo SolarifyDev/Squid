@@ -15,6 +15,7 @@ public class ReorderDeploymentStepsCommand : ICommand, IRunbookProcessScoped
     public int ProcessId { get; set; }
     [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
+    [ResourceScope(ResourceKind.Runbook)]
     public int? RunbookId { get; set; }
 
     public List<StepOrderItem> StepOrders { get; set; } = new();
