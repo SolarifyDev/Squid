@@ -37,6 +37,7 @@ public class PlanApplyRunTests
     private readonly Mock<IEventService> _events = new();
     private readonly Mock<IUnitOfWork> _unitOfWork = new();
     private readonly Mock<IPlanSecretResolver> _secrets = new();
+    private readonly Mock<IAgentRiskGate> _gate = new();
     private readonly Mock<IResourceStateStamps> _stamps = new();
     private readonly PlanRequestHash _requestHash = new(JwtKey());
     private readonly PlanTokenCodec _tokens = new(JwtKey());
@@ -285,7 +286,7 @@ public class PlanApplyRunTests
         user.Setup(u => u.Id).Returns(UserId);
         provenance.Setup(p => p.Current).Returns(new RequestProvenance(Squid.Message.Enums.Events.EventIdentityEstablishedWith.SessionCookie, null, null));
 
-        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), _stamps.Object, _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object, _secrets.Object);
+        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), _stamps.Object, _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object, _secrets.Object, _gate.Object);
     }
 
     private static JwtSymmetricKeySetting JwtKey() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "plan-apply-run-tests" }).Build());
