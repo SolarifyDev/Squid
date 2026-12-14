@@ -2,7 +2,9 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
+using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.Environments;
@@ -60,7 +62,13 @@ public interface IRunbookService : IScopedDependency
     Task<RunbookRunDto> RunAsync(
         RunRunbookCommand command,
         CancellationToken cancellationToken = default);
+
+    Task<RunbookRunSubmission> SubmitRunAsync(
+        RunRunbookCommand command,
+        CancellationToken cancellationToken = default);
 }
+
+public sealed record RunbookRunSubmission(RunbookRunDto Run, bool DispatchFailed = false);
 
 public class RunbookService(
     IRunbookDataProvider runbookDataProvider,
@@ -73,7 +81,9 @@ public class RunbookService(
     IMachineDataProvider machineDataProvider,
     IRunbookRunDataProvider runbookRunDataProvider,
     IServerTaskDataProvider serverTaskDataProvider,
-    ISquidBackgroundJobClient backgroundJobClient) : IRunbookService
+    ISquidBackgroundJobClient backgroundJobClient,
+    ITransportRegistry transportRegistry = null,
+    IActionHandlerRegistry actionHandlerRegistry = null) : IRunbookService
 {
     public async Task<RunbookDto> CreateRunbookAsync(
         CreateRunbookCommand command,
@@ -92,9 +102,8 @@ public class RunbookService(
                 nameof(model.SpaceId),
                 "Runbook space is required.");
         }
-        var project = await ResolveProjectAsync(model.ProjectId, spaceId, cancellationToken)
+        var project = await ResolveAuthorizedProjectAsync(model.ProjectId, spaceId, Permission.RunbookEdit, cancellationToken)
             .ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookEdit, cancellationToken).ConfigureAwait(false);
         var name = RunbookInputNormalizer.NormalizeName(model.Name);
         var description = RunbookInputNormalizer.NormalizeDescription(model.Description);
         var tags = RunbookInputNormalizer.NormalizeTags(model.Tags);
@@ -132,9 +141,8 @@ public class RunbookService(
                 "runbook.space_required",
                 nameof(command.SpaceId),
                 "Runbook space is required.");
-        var project = await ResolveProjectAsync(command.ProjectId, spaceId, cancellationToken)
+        var project = await ResolveAuthorizedProjectAsync(command.ProjectId, spaceId, Permission.RunbookEdit, cancellationToken)
             .ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookEdit, cancellationToken).ConfigureAwait(false);
         var runbook = await GetOwnedRunbookAsync(
             command.Id,
             command.ProjectId,
@@ -147,9 +155,20 @@ public class RunbookService(
 
         try
         {
+            var currentPolicy = runbook.RunRetentionPolicy ?? new(RunbookRunRetentionMode.Default);
+            if (model.RunRetentionPolicy is { } policy && currentPolicy != policy)
+            {
+                RunbookRetentionService.EnsureValid(policy, nameof(model.RunRetentionPolicy));
+                await EnsureCanManageRunHistoryAsync(project, cancellationToken).ConfigureAwait(false);
+                runbook.RunRetentionPolicy = policy;
+            }
+
             if (model.AllowedEnvironmentIds != null)
             {
                 var ids = model.AllowedEnvironmentIds.Distinct().Order().ToArray();
+                await EnsureCanChangeAllowedEnvironmentsAsync(project, runbook.AllowedEnvironmentIds, ids, cancellationToken)
+                    .ConfigureAwait(false);
+
                 var environments = ids.Length == 0
                     ? []
                     : await environmentDataProvider.GetEnvironmentsByIdsAsync(ids.ToList(), cancellationToken).ConfigureAwait(false);
@@ -157,8 +176,6 @@ public class RunbookService(
                     throw new RunbookValidationException("runbook.invalid_allowed_environments",
                         nameof(model.AllowedEnvironmentIds), "All allowed environments must belong to the Runbook space.");
 
-                await EnsureCanChangeAllowedEnvironmentsAsync(project, runbook.AllowedEnvironmentIds, ids, cancellationToken)
-                    .ConfigureAwait(false);
                 runbook.AllowedEnvironmentIds = ids;
             }
 
@@ -186,9 +203,8 @@ public class RunbookService(
                 "runbook.space_required",
                 nameof(command.SpaceId),
                 "Runbook space is required.");
-        var project = await ResolveProjectAsync(command.ProjectId, spaceId, cancellationToken)
+        var project = await ResolveAuthorizedProjectAsync(command.ProjectId, spaceId, Permission.RunbookEdit, cancellationToken)
             .ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookEdit, cancellationToken).ConfigureAwait(false);
         var source = await GetOwnedRunbookAsync(
             command.SourceRunbookId,
             command.ProjectId,
@@ -222,23 +238,11 @@ public class RunbookService(
                 "runbook.space_required",
                 nameof(command.SpaceId),
                 "Runbook space is required.");
-        var project = await ResolveProjectAsync(command.ProjectId, spaceId, cancellationToken)
+        var project = await ResolveAuthorizedProjectAsync(command.ProjectId, spaceId, Permission.RunbookEdit, cancellationToken)
             .ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookEdit, cancellationToken).ConfigureAwait(false);
-        await GetOwnedRunbookAsync(
-            command.Id,
-            command.ProjectId,
-            spaceId,
-            cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await aggregateDataProvider.DeleteAsync(
-                command.Id, command.ProjectId, spaceId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (RunbookDbExceptionMapper.IsPublishedDeleteConflict(ex))
-        {
-            throw RunbookConflictException.PublishedDelete(command.Id);
-        }
+        await EnsureCanManageRunHistoryAsync(project, cancellationToken).ConfigureAwait(false);
+        await aggregateDataProvider.DeleteAsync(
+            command.Id, command.ProjectId, spaceId, cancellationToken).ConfigureAwait(false);
 
         return new DeleteRunbookResponseData { Id = command.Id };
     }
@@ -249,8 +253,7 @@ public class RunbookService(
         var spaceId = command.SpaceId
             ?? throw new RunbookValidationException(
                 "runbook.space_required", nameof(command.SpaceId), "Runbook space is required.");
-        var project = await ResolveProjectAsync(command.ProjectId, spaceId, cancellationToken).ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookPublish, cancellationToken).ConfigureAwait(false);
+        var project = await ResolveAuthorizedProjectAsync(command.ProjectId, spaceId, Permission.RunbookPublish, cancellationToken).ConfigureAwait(false);
 
         return await publicationDataProvider.PublishAsync(
             command.Id, project.Id, project.SpaceId,
@@ -266,14 +269,13 @@ public class RunbookService(
                 "runbook.space_required",
                 nameof(request.SpaceId),
                 "Runbook space is required.");
-        var project = await ResolveProjectAsync(request.ProjectId, spaceId, cancellationToken)
+        var project = await ResolveAuthorizedProjectAsync(request.ProjectId, spaceId, Permission.RunbookView, cancellationToken)
             .ConfigureAwait(false);
         var runbook = await GetOwnedRunbookAsync(
             request.Id,
             request.ProjectId,
             spaceId,
             cancellationToken).ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
 
         var dto = ToDto(runbook);
         if (runbook.PublishedSnapshotId is int snapshotId)
@@ -292,9 +294,8 @@ public class RunbookService(
                 "runbook.space_required",
                 nameof(request.SpaceId),
                 "Runbook space is required.");
-        var project = await ResolveProjectAsync(request.ProjectId, spaceId, cancellationToken)
+        var project = await ResolveAuthorizedProjectAsync(request.ProjectId, spaceId, Permission.RunbookView, cancellationToken)
             .ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
         var (pageIndex, pageSize) = RunbookInputNormalizer.NormalizePaging(
             request.PageIndex,
             request.PageSize);
@@ -318,8 +319,7 @@ public class RunbookService(
         var spaceId = request.SpaceId
             ?? throw new RunbookValidationException(
                 "runbook.space_required", nameof(request.SpaceId), "Runbook space is required.");
-        var project = await ResolveProjectAsync(request.ProjectId, spaceId, cancellationToken).ConfigureAwait(false);
-        await EnsurePermissionAsync(project, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
+        var project = await ResolveAuthorizedProjectAsync(request.ProjectId, spaceId, Permission.RunbookView, cancellationToken).ConfigureAwait(false);
         var runbook = await GetOwnedRunbookAsync(request.Id, project.Id, spaceId, cancellationToken).ConfigureAwait(false);
 
         HashSet<int> allowedEnvironments = null;
@@ -352,10 +352,7 @@ public class RunbookService(
                 nameof(request.SpaceId),
                 "Runbook space is required.");
 
-        var project = await ResolveProjectAsync(request.ProjectId, spaceId, cancellationToken)
-            .ConfigureAwait(false);
-        await EnsurePermissionAsync(project.Id, project.SpaceId, Permission.RunbookRun, cancellationToken,
-                projectGroupId: project.ProjectGroupId)
+        var project = await ResolveAuthorizedProjectAsync(request.ProjectId, spaceId, Permission.RunbookRun, cancellationToken)
             .ConfigureAwait(false);
 
         var runbook = await GetOwnedRunbookAsync(
@@ -411,6 +408,11 @@ public class RunbookService(
 
     public async Task<RunbookRunDto> RunAsync(
         RunRunbookCommand command,
+        CancellationToken cancellationToken = default) =>
+        (await SubmitRunAsync(command, cancellationToken).ConfigureAwait(false)).Run;
+
+    public async Task<RunbookRunSubmission> SubmitRunAsync(
+        RunRunbookCommand command,
         CancellationToken cancellationToken = default)
     {
         var spaceId = command.SpaceId
@@ -419,10 +421,8 @@ public class RunbookService(
                 nameof(command.SpaceId),
                 "Runbook space is required.");
 
-        var project = await ResolveProjectAsync(command.ProjectId, spaceId, cancellationToken)
-            .ConfigureAwait(false);
-        await EnsurePermissionAsync(project.Id, project.SpaceId, Permission.RunbookRun, cancellationToken,
-                environmentId: command.EnvironmentId, projectGroupId: project.ProjectGroupId)
+        var project = await ResolveAuthorizedProjectAsync(command.ProjectId, spaceId, Permission.RunbookRun, cancellationToken,
+                environmentId: command.EnvironmentId)
             .ConfigureAwait(false);
 
         var runbook = await GetOwnedRunbookAsync(
@@ -466,7 +466,7 @@ public class RunbookService(
 
         // Revalidate the immutable payload at acceptance. This keeps the API
         // fail-closed if a snapshot was imported or altered outside the publish path.
-        RunbookPublicationValidator.EnsureSupported(published.Process);
+        RunbookPublicationValidator.EnsureSupported(published.Process, actionHandlerRegistry);
 
         var environment = await environmentDataProvider
             .GetEnvironmentByIdAsync(command.EnvironmentId, cancellationToken)
@@ -530,9 +530,11 @@ public class RunbookService(
         }
 
         var responseState = task.State;
+        var dispatchFailed = false;
+        string jobId = null;
         try
         {
-            var jobId = backgroundJobClient.Enqueue<IRunbookTaskExecutor>(
+            jobId = backgroundJobClient.Enqueue<IRunbookTaskExecutor>(
                 executor => executor.ProcessAsync(task.Id, CancellationToken.None));
             if (string.IsNullOrEmpty(jobId))
                 throw new InvalidOperationException("The Runbook execution job was not accepted by the background queue.");
@@ -543,7 +545,7 @@ public class RunbookService(
         }
         catch (Exception exception)
         {
-            await serverTaskDataProvider.FailPendingRunbookDispatchAsync(task.Id,
+            var markedFailed = await serverTaskDataProvider.FailPendingRunbookDispatchAsync(task.Id,
                     $"Runbook execution could not be dispatched: {exception.Message}", CancellationToken.None)
                 .ConfigureAwait(false);
             var currentTask = await serverTaskDataProvider
@@ -551,12 +553,13 @@ public class RunbookService(
                 .ConfigureAwait(false);
             // The bulk update bypasses EF tracking. Do not modify the tracked task.
             responseState = currentTask?.State ?? TaskState.Failed;
+            dispatchFailed = markedFailed || string.IsNullOrEmpty(jobId);
         }
 
-        return ToRunDto(run, published.Snapshot.Version, responseState);
+        return new RunbookRunSubmission(ToRunDto(run, published.Snapshot.Version, responseState), dispatchFailed);
     }
 
-    private async Task<RunbookRunDto> ReadIdempotentRunAsync(RunbookRun run, RunRunbookCommand command, CancellationToken ct)
+    private async Task<RunbookRunSubmission> ReadIdempotentRunAsync(RunbookRun run, RunRunbookCommand command, CancellationToken ct)
     {
         if (run.EnvironmentId != command.EnvironmentId
             || (command.ExpectedSnapshotId is int expected && run.SnapshotId != expected))
@@ -565,7 +568,7 @@ public class RunbookService(
 
         var snapshot = await publicationDataProvider.GetPublishedAsync(run.RunbookId, run.SnapshotId, ct).ConfigureAwait(false)
             ?? throw new RunbookEntityNotFoundException("Runbook Snapshot", run.SnapshotId);
-        return ToRunDto(run, snapshot.Version, run.Task.State);
+        return new RunbookRunSubmission(ToRunDto(run, snapshot.Version, run.Task.State), DispatchFailed: false);
     }
 
     private static RunbookRunDto ToRunDto(RunbookRun run, int version, string state) =>
@@ -584,20 +587,11 @@ public class RunbookService(
             CreatedDate = run.CreatedDate
         };
 
-    private static bool IsEnvironmentEligible(DeploymentProcessSnapshotDataDto process,
+    private bool IsEnvironmentEligible(DeploymentProcessSnapshotDataDto process,
         Persistence.Entities.Deployments.Environment environment,
-        List<Machine> machines)
-    {
-        var actions = process.StepSnapshots
-            .Where(step => !step.IsDisabled)
-            .SelectMany(step => step.ActionSnapshots.Where(action => !action.IsDisabled)
-                .Select(action => (Step: step, Action: action)))
-            .ToList();
-
-        return actions.Count > 0 && actions.All(pair => RunbookTargetEligibility
-            .FindTargets(machines, environment.SpaceId, environment.Id, pair.Step, pair.Action)
-            .Any());
-    }
+        List<Machine> machines) =>
+        RunbookTargetEligibility.IsEnvironmentEligible(
+            process, environment.SpaceId, environment.Id, machines, transportRegistry, actionHandlerRegistry);
 
     private static EnvironmentDto ToEnvironmentDto(Persistence.Entities.Deployments.Environment environment) =>
         new()
@@ -614,13 +608,19 @@ public class RunbookService(
             LastModifiedBy = environment.LastModifiedBy
         };
 
-    private async Task<Persistence.Entities.Deployments.Project> ResolveProjectAsync(
+    private async Task<Persistence.Entities.Deployments.Project> ResolveAuthorizedProjectAsync(
         int projectId,
         int spaceId,
-        CancellationToken cancellationToken)
+        Permission permission,
+        CancellationToken cancellationToken,
+        int? environmentId = null)
     {
         var project = await projectDataProvider.GetProjectByIdAsync(projectId, cancellationToken)
             .ConfigureAwait(false);
+        var projectGroupId = project != null && project.SpaceId == spaceId ? project.ProjectGroupId : (int?)null;
+
+        await EnsurePermissionAsync(projectId, spaceId, permission, cancellationToken,
+            environmentId: environmentId, projectGroupId: projectGroupId).ConfigureAwait(false);
 
         if (project == null)
         {
@@ -679,6 +679,23 @@ public class RunbookService(
             throw new PermissionDeniedException(Permission.RunbookEdit, "Runbook edit permission does not cover the requested environment changes.");
     }
 
+    private async Task EnsureCanManageRunHistoryAsync(Persistence.Entities.Deployments.Project project, CancellationToken ct)
+    {
+        if (currentUser.IsInternal) return;
+
+        await EnsurePermissionAsync(project, Permission.RunbookEdit, ct).ConfigureAwait(false);
+        var grants = await authorizationService.GetScopeGrantsAsync(new ResourceScopeRequest
+        {
+            UserId = currentUser.Id.Value,
+            Permission = Permission.RunbookEdit,
+            SpaceId = project.SpaceId
+        }, ct).ConfigureAwait(false);
+
+        var target = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
+        if (!grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, target)))
+            throw new PermissionDeniedException(Permission.RunbookEdit, "Runbook history management requires edit access across the project's environments.");
+    }
+
     private async Task EnsurePermissionAsync(
         Persistence.Entities.Deployments.Project project,
         Permission permission,
@@ -733,6 +750,7 @@ public class RunbookService(
             VariableSetId = runbook.VariableSetId,
             PublishedSnapshotId = runbook.PublishedSnapshotId,
             AllowedEnvironmentIds = runbook.AllowedEnvironmentIds,
+            RunRetentionPolicy = runbook.RunRetentionPolicy ?? new(RunbookRunRetentionMode.Default),
             CreatedDate = runbook.CreatedDate,
             CreatedBy = runbook.CreatedBy,
             LastModifiedDate = runbook.LastModifiedDate,

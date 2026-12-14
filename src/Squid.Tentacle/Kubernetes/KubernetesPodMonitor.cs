@@ -1,5 +1,3 @@
-using Squid.Message.Constants;
-using Squid.Message.Contracts.Tentacle;
 using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Health;
 using Squid.Tentacle.ScriptExecution;
@@ -125,6 +123,7 @@ public class KubernetesPodMonitor
 
     internal void FailPendingPods()
     {
+        _scriptPodService.RetryPendingPodStops();
         var pods = _podManager.ListManagedPods();
         var activeTickets = _scriptPodService.ActiveScripts;
 
@@ -143,36 +142,9 @@ public class KubernetesPodMonitor
 
             if (ticketId == null) continue;
 
-            var podName = pod.Metadata.Name;
+            if (!activeTickets.TryGetValue(ticketId, out var ctx) || ctx.PodName != pod.Metadata.Name) continue;
 
-            // Re-check phase — pod may have transitioned since list snapshot
-            var currentPhase = _podManager.GetPodPhase(podName);
-            if (currentPhase != "Pending")
-            {
-                Log.Debug("Pod {PodName} transitioned to {Phase} since list, skipping", podName, currentPhase);
-                continue;
-            }
-
-            if (!activeTickets.TryGetValue(ticketId, out var ctx)) continue;
-
-            Log.Warning("Pod {PodName} stuck in Pending for {AgeMinutes:F0}m, marking as failed (ticket {TicketId})",
-                podName, age.TotalMinutes, ticketId);
-
-            _podManager.DeletePod(podName, 0);
-
-            var startupDiag = _podManager.GetPodStartupDiagnostics(podName);
-            var errorMessage = startupDiag != null
-                ? $"Script pod {podName} stuck in Pending for {age.TotalMinutes:F0} minutes — {startupDiag.Message}"
-                : $"Script pod {podName} stuck in Pending state for {age.TotalMinutes:F0} minutes. Likely cause: insufficient cluster resources, image pull failure, or unschedulable node.";
-            var exitCode = startupDiag is { IsPermanent: true } ? ScriptExitCodes.PodStartupFailed : ScriptExitCodes.Timeout;
-
-            var errorLog = new ProcessOutput(ProcessOutputSource.StdErr, errorMessage);
-
-            // The terminal result is published BEFORE the ticket stops being tracked (and the arbiter: false = someone finished it first),
-            // so a status read in between never sees it as neither running nor finished.
-            if (!_scriptPodService.TryFailTracked(ticketId, ctx, exitCode, new List<ProcessOutput> { errorLog })) continue;
-
-            _scriptPodService.ReleaseMutexForTicket(ticketId);
+            _scriptPodService.TryTimeOutPendingPod(ctx, pod, age);
         }
     }
 
@@ -182,6 +154,7 @@ public class KubernetesPodMonitor
         TentacleMetrics.SetManagedPods(pods.Count);
 
         var activeTickets = _scriptPodService.ActiveScripts;
+        var liveTickets = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var pod in pods)
         {
@@ -189,9 +162,18 @@ public class KubernetesPodMonitor
             string ticketId = null;
             pod.Metadata.Labels?.TryGetValue("squid.io/ticket-id", out ticketId);
 
+            if (ticketId != null)
+            {
+                liveTickets.Add(ticketId);
+                if (_scriptPodService.RetireBlockedScriptPod(pod, ticketId)
+                    || _scriptPodService.RetryVerifiedPodRetirement(pod, ticketId)) continue;
+            }
+
             var phase = pod.Status?.Phase;
 
-            if (phase is "Succeeded" or "Failed")
+            if (phase is "Succeeded" or "Failed"
+                || (ticketId != null && pod.Metadata?.DeletionTimestamp != null
+                    && pod.Metadata.Finalizers?.Contains(KubernetesPodManager.ScriptStopEvidenceFinalizer) == true))
             {
                 CleanupTerminatedPod(pod, podName, ticketId, activeTickets);
                 continue;
@@ -199,13 +181,14 @@ public class KubernetesPodMonitor
 
             CleanupStaleRunningPod(pod, podName, ticketId, activeTickets);
         }
+
+        _scriptPodService.PrunePodStopEvidence(liveTickets);
     }
 
     private void CleanupTerminatedPod(k8s.Models.V1Pod pod, string podName, string ticketId,
         System.Collections.Concurrent.ConcurrentDictionary<string, ScriptPodContext> activeTickets)
     {
-        var finishedAt = pod.Status?.ContainerStatuses?
-            .FirstOrDefault()?.State?.Terminated?.FinishedAt;
+        var finishedAt = GetTerminationTimestamp(pod);
 
         if (finishedAt == null)
             return;
@@ -219,8 +202,41 @@ public class KubernetesPodMonitor
             return;
 
         Log.Information("Cleaning up orphaned pod {PodName} (phase={Phase}, age={AgeMinutes:F0}m)", podName, pod.Status?.Phase, age.TotalMinutes);
-        _podManager.DeletePod(podName, 0);
+        if (ticketId != null)
+        {
+            if (!_scriptPodService.RetireTerminatedPod(pod)) return;
+        }
+        else
+            _podManager.DeleteObservedPod(pod, 0);
         TentacleMetrics.OrphanedPodCleaned();
+    }
+
+    private static DateTime? GetTerminationTimestamp(k8s.Models.V1Pod pod)
+    {
+        var scriptStatus = pod.Status?.ContainerStatuses?
+            .FirstOrDefault(c => string.Equals(c.Name, "script", StringComparison.Ordinal))
+            ?? pod.Status?.ContainerStatuses?.FirstOrDefault();
+
+        if (scriptStatus?.State?.Terminated?.FinishedAt is { } scriptFinishedAt)
+            return scriptFinishedAt;
+
+        DateTime? maxInitFinishedAt = null;
+        if (pod.Status?.InitContainerStatuses != null)
+        {
+            foreach (var init in pod.Status.InitContainerStatuses)
+            {
+                var t = init.State?.Terminated?.FinishedAt;
+                if (t.HasValue && (!maxInitFinishedAt.HasValue || t.Value > maxInitFinishedAt.Value))
+                    maxInitFinishedAt = t.Value;
+            }
+        }
+
+        if (maxInitFinishedAt.HasValue)
+            return maxInitFinishedAt.Value;
+
+        return pod.Status?.StartTime
+            ?? pod.Metadata?.DeletionTimestamp
+            ?? pod.Metadata?.CreationTimestamp;
     }
 
     private void CleanupStaleRunningPod(k8s.Models.V1Pod pod, string podName, string ticketId,
@@ -241,7 +257,7 @@ public class KubernetesPodMonitor
 
         Log.Information("Cleaning up stale running pod {PodName} (phase={Phase}, age={AgeMinutes:F0}m, no active ticket)",
             podName, pod.Status?.Phase, age.TotalMinutes);
-        _podManager.DeletePod(podName, _orphanGracePeriod);
+        _podManager.DeleteObservedPod(pod, _orphanGracePeriod);
         TentacleMetrics.OrphanedPodCleaned();
     }
 

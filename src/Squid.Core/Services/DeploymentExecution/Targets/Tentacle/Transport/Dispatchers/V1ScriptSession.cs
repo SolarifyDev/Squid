@@ -49,5 +49,21 @@ internal sealed class V1ScriptSession : IScriptAgentSession
         => _dispatcher.IsUnknownTicket(probe == null ? null : V1ScriptAgentClient.ToV1(probe));
 
     public Task<ScriptExecutionResult> ObserveAsync(ScriptExecutionRequest request, ServiceEndPoint endpoint, ScriptTicket ticket, AgentScriptStatus initial)
-        => _context.Observer.ObserveAndCompleteAsync(request.Machine, _retrying, ticket, _context.ScriptTimeout, _context.Ct, request.Masker, V1ScriptAgentClient.ToV1(initial), endpoint, request.OutputSink, request.ShouldCancelRemoteScript);
+        => request.StopProofRequired == false
+            ? _context.Observer.ObserveAgentScriptAsync(request.Machine, ObservedClient(request, endpoint), ticket, _context.ScriptTimeout, _context.Ct,
+                request.Masker, initial, endpoint, request.OutputSink, request.ShouldCancelRemoteScript)
+            : _context.Observer.ObserveAndCompleteAsync(request.Machine, _retrying, ticket, _context.ScriptTimeout, _context.Ct,
+                request.Masker, V1ScriptAgentClient.ToV1(initial), endpoint, request.OutputSink, request.ShouldCancelRemoteScript);
+
+    private IScriptAgentClient ObservedClient(ScriptExecutionRequest request, ServiceEndPoint endpoint)
+    {
+        var client = V1ScriptAgentClient.Wrap(_retrying);
+        if (_context.Downgrade == null) return client;
+
+        var verifyLegacy = request.StopProofRequired == false;
+        return new V1FallbackCancelClient(client,
+            cancelTicket => ProtocolDowngrade.CancelObservedAsync(this, _context,
+                new CancelTarget(request.Machine.Id, endpoint, cancelTicket), CancellationToken.None, allowLegacyStopConfirmation: verifyLegacy),
+            verifyLegacy ? request.OnLegacyStopConfirmed : null);
+    }
 }

@@ -56,6 +56,8 @@ public static class SquidErrorResponses
         if (exception is PermissionDeniedException permissionEx) EnrichForPermissionDenial(response, permissionEx);
 
         if (exception is ValidationException validationEx) response.FieldErrors = FieldErrorsOf(validationEx);
+        else if (exception is RunbookValidationException runbookValidationEx && !string.IsNullOrWhiteSpace(runbookValidationEx.Field))
+            response.FieldErrors = [new SquidFieldError(runbookValidationEx.Field, response.Msg)];
 
         return response;
     }

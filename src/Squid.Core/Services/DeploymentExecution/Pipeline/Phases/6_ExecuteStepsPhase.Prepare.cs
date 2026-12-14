@@ -37,9 +37,14 @@ public sealed partial class ExecuteStepsPhase
         var stepResults = new List<PreparedAction>();
         var planned = LookupPlannedStep(step);
 
+        var targetRoles = DeploymentTargetFinder.ParseRoles(tc.Machine.Roles);
+
         foreach (var action in eligibleActions)
         {
             if (actionHandlerRegistry.ResolveScope(action) == ExecutionScope.StepLevel)
+                continue;
+
+            if (action.MachineRoles is { Count: > 0 } && !targetRoles.Overlaps(action.MachineRoles))
                 continue;
 
             if (IsDispatchBlockedByCapability(planned, action.Id, tc.Machine.Id))
@@ -161,14 +166,7 @@ public sealed partial class ExecuteStepsPhase
     }
 
     private static HashSet<string> ExtractStepRoles(DeploymentStepDto step)
-    {
-        var rolesProp = step.Properties?.FirstOrDefault(p => p.PropertyName == SpecialVariables.Step.TargetRoles);
-
-        if (rolesProp == null || string.IsNullOrEmpty(rolesProp.PropertyValue))
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        return DeploymentTargetFinder.ParseCsvRoles(rolesProp.PropertyValue);
-    }
+        => StepRoleMatcher.RequiredRoles(step).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static bool IsDispatchBlockedByCapability(PlannedStep? planned, int actionId, int machineId)
     {

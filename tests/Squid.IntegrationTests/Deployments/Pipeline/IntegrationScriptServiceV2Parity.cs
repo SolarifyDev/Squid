@@ -101,7 +101,7 @@ public class IntegrationScriptServiceV2Parity : DeploymentFixtureBase
         public Task<bool> ProbeAsync(ServiceEndPoint endpoint, TimeSpan timeout, CancellationToken ct) => Task.FromResult(false);
     }
 
-    private sealed class Factories : IHalibutClientFactory, IScriptServiceV2ClientFactory
+    private sealed class Factories : IHalibutClientFactory, IScriptServiceV2ClientFactory, IAsyncCapabilitiesService
     {
         private readonly ScriptedV2Agent _agent;
 
@@ -111,7 +111,10 @@ public class IntegrationScriptServiceV2Parity : DeploymentFixtureBase
 
         public IAsyncScriptServiceV2 CreateScriptServiceV2Client(ServiceEndPoint endpoint) => _agent;
 
-        public IAsyncCapabilitiesService CreateCapabilitiesClient(ServiceEndPoint endpoint) => throw new NotSupportedException();
+        public IAsyncCapabilitiesService CreateCapabilitiesClient(ServiceEndPoint endpoint) => this;
+
+        public Task<CapabilitiesResponse> GetCapabilitiesAsync(CapabilitiesRequest request)
+            => Task.FromResult(new CapabilitiesResponse { SupportedServices = ["IScriptService/v1", ScriptServiceCapabilities.V2] });
 
         public IAsyncClientFileTransferService CreateFileTransferClient(ServiceEndPoint endpoint) => throw new NotSupportedException();
     }

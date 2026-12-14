@@ -3894,6 +3894,20 @@
           }
         ],
         "help": "Choose the script language; Python runs only on the Server and SSH targets; empty or unknown runs as Bash."
+      },
+      {
+        "key": "Squid.Action.Script.ExecutionLocation",
+        "type": "Enum",
+        "default": "Target",
+        "allowedValues": [
+          {
+            "value": "Target"
+          },
+          {
+            "value": "Server"
+          }
+        ],
+        "help": "Where the script runs: Target (default) or Server (runs once on the Squid server)."
       }
     ],
     "example": {

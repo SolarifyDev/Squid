@@ -56,7 +56,7 @@ public class DeploymentCompletionHandlerTests
     {
         var order = new List<string>();
         var canceller = new Mock<IInFlightScriptCanceller>();
-        canceller.Setup(c => c.CancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).Returns(Task.CompletedTask);
+        canceller.Setup(c => c.TryCancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
         _serverTaskService.Setup(s => s.GetTaskAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskSummaryDto { Id = 1, State = TaskState.Cancelling });
         _serverTaskService.Setup(s => s.TransitionStateAsync(1, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback<int, string, string, string, CancellationToken>((_, from, to, _, _) => order.Add($"{from}->{to}")).Returns(Task.CompletedTask);
         _checkpointService.Setup(c => c.DeleteAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("delete-checkpoint")).Returns(Task.CompletedTask);
@@ -99,7 +99,7 @@ public class DeploymentCompletionHandlerTests
     {
         var order = new List<string>();
         var canceller = new Mock<IInFlightScriptCanceller>();
-        canceller.Setup(c => c.CancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).Returns(Task.CompletedTask);
+        canceller.Setup(c => c.TryCancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
         _serverTaskService.Setup(s => s.TransitionStateAsync(1, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback(() => order.Add("transition")).Returns(Task.CompletedTask);
         _checkpointService.Setup(c => c.DeleteAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("delete-checkpoint")).Returns(Task.CompletedTask);
         var sut = new DeploymentCompletionHandler(_genericDataProvider.Object, _serverTaskService.Object, _deploymentDataProvider.Object, _completionDataProvider.Object, _autoDeployService.Object, _checkpointService.Object, canceller.Object);
@@ -246,14 +246,16 @@ public class DeploymentCompletionHandlerTests
     {
         var order = new List<string>();
         var canceller = new Mock<IInFlightScriptCanceller>();
-        canceller.Setup(c => c.CancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).Returns(Task.CompletedTask);
+        canceller.Setup(c => c.TryCancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
         CancelLandsBeforeTheWrite(TargetOf(outcome));
         _serverTaskService.Setup(s => s.TransitionStateAsync(1, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback(() => order.Add("Cancelling->Cancelled")).Returns(Task.CompletedTask);
         var sut = new DeploymentCompletionHandler(_genericDataProvider.Object, _serverTaskService.Object, _deploymentDataProvider.Object, _completionDataProvider.Object, _autoDeployService.Object, _checkpointService.Object, canceller.Object);
 
         (await Invoke(sut, outcome, CreateContext())).ShouldBe(DeploymentOutcome.Cancelled);
 
-        order.ShouldBe(["cancel-scripts", "Cancelling->Cancelled"]);
+        order.ShouldBe(outcome == AnyOutcome.Failure
+            ? ["cancel-scripts", "cancel-scripts", "Cancelling->Cancelled"]
+            : ["cancel-scripts", "Cancelling->Cancelled"]);
         _completionDataProvider.Verify(c => c.AddDeploymentCompletionAsync(It.IsAny<DeploymentCompletion>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once, "exactly one completion record: the cancel's");
         _autoDeployService.Verify(a => a.TriggerAutoDeploymentsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }

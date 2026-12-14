@@ -1,7 +1,9 @@
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.Runbooks;
@@ -31,7 +33,9 @@ public class ServerTaskControlService(
     ISquidBackgroundJobClient backgroundJobClient,
     IInFlightScriptCanceller inFlightScriptCanceller = null,
     IAuthorizationService authorization = null,
-    ICurrentUser currentUser = null) : IServerTaskControlService
+    ICurrentUser currentUser = null,
+    IDeploymentLogWriter logWriter = null,
+    IServerTaskLeaseKeeper leaseKeeper = null) : IServerTaskControlService
 {
     internal static readonly TimeSpan ForceCancelStuckGracePeriod = TimeSpan.FromSeconds(60);
 
@@ -41,7 +45,7 @@ public class ServerTaskControlService(
         while (true)
         {
             var task = await serverTaskDataProvider.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
-            if (task == null || task.ServerTaskType != RunbookTaskTypes.Runbook)
+            if (task == null || !string.Equals(task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase))
                 throw new ServerTaskNotFoundException(serverTaskId);
 
             if (task.State is TaskState.Cancelling or TaskState.Cancelled) return;
@@ -123,12 +127,9 @@ public class ServerTaskControlService(
         if (task == null)
             throw new ServerTaskNotFoundException(serverTaskId);
 
-        var isRunbook = task.ServerTaskType == RunbookTaskTypes.Runbook;
+        var isRunbook = string.Equals(task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase);
         if (isRunbook)
         {
-            if (task.State != TaskState.Cancelling)
-                EnsureSupportedTaskType(task);
-
             if (currentUser?.IsInternal != true)
             {
                 if (currentUser?.Id is not int userId || authorization == null)
@@ -142,14 +143,32 @@ public class ServerTaskControlService(
             }
         }
 
-        if (!string.Equals(task.State, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase))
+        var isLegacyUnleasedRunbook = isRunbook
+            && string.Equals(task.State, TaskState.Executing, StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrEmpty(task.LeaseOwner);
+
+        if (!string.Equals(task.State, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase) && !isLegacyUnleasedRunbook)
+        {
+            if (isRunbook)
+                EnsureSupportedTaskType(task);
+
             throw new ServerTaskStateTransitionException(task.State, TaskState.Cancelled);
+        }
 
         var age = DateTimeOffset.UtcNow - task.LastModifiedDate;
         if (age < ForceCancelStuckGracePeriod)
             throw new InvalidOperationException(
-                $"Task {serverTaskId} has been Cancelling for only {Math.Max(0, (int)age.TotalSeconds)}s; " +
+                $"Task {serverTaskId} has been {task.State} for only {Math.Max(0, (int)age.TotalSeconds)}s; " +
                 $"wait at least {ForceCancelStuckGracePeriod.TotalSeconds:F0}s before forcing completion.");
+
+        if (isLegacyUnleasedRunbook)
+        {
+            await serverTaskService.TransitionStateAsync(
+                task.Id,
+                TaskState.Executing,
+                TaskState.Cancelling,
+                ct).ConfigureAwait(false);
+        }
 
         await serverTaskService.TransitionStateAsync(
             task.Id,
@@ -159,11 +178,18 @@ public class ServerTaskControlService(
 
         if (isRunbook)
         {
-            // Retain the checkpoint so operators can identify the outstanding agent tickets.
-            Log.Warning("User {UserId} force-cancelled Runbook task {TaskId} after {AgeSeconds}s; the remote script outcome is unknown",
-                currentUser?.Id, task.Id, (long)age.TotalSeconds);
+            cancellationRegistry.TryCancel(task.Id);
+            if (!string.IsNullOrEmpty(task.JobId))
+                backgroundJobClient.DeleteJob(task.JobId);
+
+            var checkpoint = await checkpointService.LoadAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
+            var inFlight = checkpoint?.InFlightScriptsJson;
+            Log.Warning("User {UserId} force-cancelled Runbook task {TaskId} after {AgeSeconds}s; the remote script outcome is unknown (inFlightScripts={InFlightScripts})",
+                currentUser?.Id, task.Id, (long)age.TotalSeconds, string.IsNullOrWhiteSpace(inFlight) ? "[]" : inFlight);
             await serverTaskDataProvider.SetErrorMessageAsync(task.Id, "The Runbook was force-cancelled. The remote script outcome is unknown.",
                 CancellationToken.None).ConfigureAwait(false);
+            if (logWriter != null) await logWriter.TryCloseRunningNodesAsync(task.Id).ConfigureAwait(false);
+            await checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
             return;
         }
 
@@ -282,11 +308,18 @@ public class ServerTaskControlService(
 
     private async Task CancelPausedTaskAsync(Persistence.Entities.Deployments.ServerTask task, CancellationToken ct)
     {
-        await serverTaskService.TransitionStateAsync(task.Id, TaskState.Paused, TaskState.Cancelled, ct).ConfigureAwait(false);
+        var owner = ServerTaskLeaseOwner.NewRun();
+        await serverTaskService.TransitionStateAsync(task.Id, TaskState.Paused, TaskState.Cancelling, owner, ct).ConfigureAwait(false);
+        await using var lease = leaseKeeper?.Start(task.Id, owner);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, lease?.LostToken ?? CancellationToken.None);
+        var leaseToken = cancellation.Token;
 
-        await interruptionService.CancelPendingInterruptionsAsync(task.Id, ct).ConfigureAwait(false);
-        await CancelInFlightScriptsAsync(task.Id, ct).ConfigureAwait(false);
-        await checkpointService.DeleteAsync(task.Id, ct).ConfigureAwait(false);
+        await interruptionService.CancelPendingInterruptionsAsync(task.Id, leaseToken).ConfigureAwait(false);
+        if (inFlightScriptCanceller != null && !await inFlightScriptCanceller.TryCancelAllAsync(task.Id, leaseToken).ConfigureAwait(false))
+            return;
+
+        await serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, leaseToken).ConfigureAwait(false);
+        await checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
 
         Log.Information("Cancelled paused task {TaskId}", task.Id);
     }

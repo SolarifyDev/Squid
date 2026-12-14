@@ -24,6 +24,11 @@ public class CreateVariableSetCommand : ICommand, ISpaceScoped
     [ResourceScope(ResourceKind.Project)]
     public int? OwnerProjectId => OwnerType == VariableSetOwnerType.Project ? OwnerId : null;
 
+    /// <summary>The owning environment when the set belongs to an environment; the scope the authorization pipeline checks.</summary>
+    [JsonIgnore]
+    [ResourceScope(ResourceKind.Environment)]
+    public int? OwnerEnvironmentId => OwnerType == VariableSetOwnerType.Environment ? OwnerId : null;
+
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
 

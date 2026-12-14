@@ -34,7 +34,7 @@ public sealed class TentacleFlavor : ITentacleFlavor
 
         var registrar = ResolveRegistrar(communicationMode, tentacleSettings, context.ForceRegistration);
 
-        var backend = new LocalScriptService();
+        var backend = LocalScriptService.ForWorkspace(tentacleSettings.WorkspacePath);
 
         return new TentacleFlavorRuntime
         {
@@ -53,7 +53,8 @@ public sealed class TentacleFlavor : ITentacleFlavor
             Metadata = new Dictionary<string, string>
             {
                 ["flavor"] = Id,
-                ["os"] = Environment.OSVersion.ToString(),
+                ["os"] = Core.RuntimeCapabilitiesInspector.DetectOs(),
+                ["osVersion"] = Environment.OSVersion.ToString(),
                 ["communicationMode"] = communicationMode.ToString(),
                 ["workspacePath"] = settings.WorkspacePath
             }

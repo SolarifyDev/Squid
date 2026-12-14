@@ -9,6 +9,10 @@ using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.ProjectGroup;
 using Squid.Core.Services.Deployments.Variables;
+using Squid.Core.Services.Common;
+using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Spaces;
 using Squid.Core.Utils;
 using Squid.Message.Commands.Deployments.Project;
@@ -55,6 +59,8 @@ public partial class ProjectService : IProjectService
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IResourceScopeFilter _scopeFilter;
     private readonly ISpaceReferenceValidator _spaceReferences;
+    private readonly IRunbookAggregateDataProvider _runbookAggregateDataProvider;
+    private readonly IGenericDataProvider _genericDataProvider;
 
     public ProjectService(
         IMapper mapper,
@@ -70,10 +76,14 @@ public partial class ProjectService : IProjectService
         ILifecycleResolver lifecycleResolver,
         IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
         IResourceScopeFilter scopeFilter,
-        ISpaceReferenceValidator spaceReferences)
+        ISpaceReferenceValidator spaceReferences,
+        IRunbookAggregateDataProvider runbookAggregateDataProvider = null,
+        IGenericDataProvider genericDataProvider = null)
     {
         _scopeFilter = scopeFilter;
         _spaceReferences = spaceReferences;
+        _runbookAggregateDataProvider = runbookAggregateDataProvider;
+        _genericDataProvider = genericDataProvider;
         _mapper = mapper;
         _repository = repository;
         _projectDataProvider = projectDataProvider;
@@ -143,6 +153,57 @@ public partial class ProjectService : IProjectService
     public async Task<ProjectDeletedEvent> DeleteProjectsAsync(DeleteProjectsCommand command, CancellationToken cancellationToken)
     {
         var projects = await _projectDataProvider.GetProjectsAsync(command.Ids, cancellationToken).ConfigureAwait(false);
+
+        if (projects.Count > 0 && _runbookAggregateDataProvider != null)
+        {
+            var projectIds = projects.Select(p => p.Id).ToList();
+            var ownedRunbooks = await _repository.QueryNoTracking<Runbook>(r => projectIds.Contains(r.ProjectId))
+                .Select(r => new { r.Id, r.ProjectId, r.SpaceId })
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+
+            if (ownedRunbooks.Count > 0)
+            {
+                var runbookIds = ownedRunbooks.Select(r => r.Id).ToList();
+                var hasActiveRun = await (
+                    from run in _repository.QueryNoTracking<RunbookRun>(r => runbookIds.Contains(r.RunbookId))
+                    join task in _repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>()
+                        on run.ServerTaskId equals task.Id
+                    where TaskState.NonTerminalStates.Contains(task.State)
+                    select run.Id).AnyAsync(cancellationToken).ConfigureAwait(false);
+
+                if (hasActiveRun)
+                {
+                    throw new RunbookConflictException(
+                        "runbook.active_run_exists",
+                        "Cannot delete a project while one of its Runbooks has an active run.");
+                }
+
+                async Task DeleteOwnedRunbooksAndProjectsAsync(CancellationToken ct)
+                {
+                    foreach (var runbook in ownedRunbooks)
+                    {
+                        await _runbookAggregateDataProvider
+                            .DeleteAsync(runbook.Id, runbook.ProjectId, runbook.SpaceId, ct)
+                            .ConfigureAwait(false);
+                    }
+
+                    await _projectDataProvider.DeleteProjectsAsync(projects, cancellationToken: ct).ConfigureAwait(false);
+                }
+
+                if (_genericDataProvider != null)
+                    await _genericDataProvider.ExecuteInTransactionAsync(DeleteOwnedRunbooksAndProjectsAsync, cancellationToken).ConfigureAwait(false);
+                else
+                    await DeleteOwnedRunbooksAndProjectsAsync(cancellationToken).ConfigureAwait(false);
+
+                return new ProjectDeletedEvent
+                {
+                    Data = new DeleteProjectsResponseData
+                    {
+                        FailIds = command.Ids.Except(projects.Select(p => p.Id)).ToList()
+                    }
+                };
+            }
+        }
 
         await _projectDataProvider.DeleteProjectsAsync(projects, cancellationToken: cancellationToken).ConfigureAwait(false);
 

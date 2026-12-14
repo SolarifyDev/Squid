@@ -55,6 +55,7 @@ public class ScriptPodServiceTests : IDisposable
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new V1PodList { Items = new List<V1Pod>() });
 
+        _ops.SetupTermination();
     }
 
     [Fact]
@@ -124,7 +125,7 @@ public class ScriptPodServiceTests : IDisposable
     }
 
     [Fact]
-    public void GetStatus_PodNotFound_ReturnsComplete()
+    public void GetStatus_TrackedPodNotFound_RetainsTheTicketForVerifiedStop()
     {
         var service = CreateService();
         var ticket = service.StartScript(MakeCommand("echo test")).Ticket;
@@ -139,7 +140,9 @@ public class ScriptPodServiceTests : IDisposable
 
         var status = service.GetStatus(new ScriptStatusRequest(ticket, 0));
 
-        status.State.ShouldBe(ProcessState.Complete);
+        status.State.ShouldBe(ProcessState.Pending);
+        status.StopConfirmed.ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(ticket.TaskId).ShouldBeTrue();
     }
 
     [Fact]
@@ -165,7 +168,7 @@ public class ScriptPodServiceTests : IDisposable
 
         service.CompleteScript(new CompleteScriptCommand(ticket, 0));
 
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -197,7 +200,7 @@ public class ScriptPodServiceTests : IDisposable
         status.State.ShouldBe(ProcessState.Complete);
         status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
 
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -488,7 +491,10 @@ public class ScriptPodServiceTests : IDisposable
         if (viaComplete)
             service.CompleteScript(new CompleteScriptCommand(ticket1, 0));
         else
+        {
+            _ops.SetupTermination();
             service.CancelScript(new CancelScriptCommand(ticket1, 0));
+        }
 
         service.PendingScripts.ShouldBeEmpty();
         service.ActiveScripts.ContainsKey(ticket2.TaskId).ShouldBeTrue();
@@ -510,7 +516,7 @@ public class ScriptPodServiceTests : IDisposable
 
         status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         service.PendingScripts.ShouldBeEmpty();
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -1884,12 +1890,10 @@ public class ScriptPodServiceTests : IDisposable
     private void SetupPodExitCode(int exitCode)
     {
         _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
-            .Returns(new V1Pod
+            .Returns((string name, string _) =>
             {
-                Status = new V1PodStatus
-                {
-                    Phase = "Succeeded",
-                    ContainerStatuses = new List<V1ContainerStatus>
+                var pod = _ops.ReadScriptPod(name, "Succeeded");
+                pod.Status.ContainerStatuses = new List<V1ContainerStatus>
                     {
                         new()
                         {
@@ -1899,8 +1903,8 @@ public class ScriptPodServiceTests : IDisposable
                                 Terminated = new V1ContainerStateTerminated { ExitCode = exitCode }
                             }
                         }
-                    }
-                }
+                    };
+                return pod;
             });
     }
 

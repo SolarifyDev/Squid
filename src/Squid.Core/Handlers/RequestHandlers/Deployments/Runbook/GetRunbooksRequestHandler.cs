@@ -1,5 +1,7 @@
 using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Requests.Deployments.Runbook;
+using Squid.Message.Response;
 
 namespace Squid.Core.Handlers.RequestHandlers.Deployments.Runbook;
 
@@ -20,6 +22,13 @@ public class GetRunbooksRequestHandler : IRequestHandler<GetRunbooksRequest, Get
             .GetRunbooksAsync(context.Message, cancellationToken)
             .ConfigureAwait(false);
 
-        return new GetRunbooksResponse { Data = runbooks };
+        return new GetRunbooksResponse
+        {
+            Data = new PagedResult<RunbookDto>
+            {
+                Items = runbooks.Runbooks,
+                TotalCount = runbooks.Count
+            }
+        };
     }
 }

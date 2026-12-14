@@ -2,26 +2,30 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Squid.Core.Persistence;
+using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Lifecycle.Handlers;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Settings.Halibut;
+using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.UnitTests.Services.Deployments.Pipeline;
 
 /// <summary>
 /// Integration tests: real DeploymentLogWriter (InMemory DB) + real DeploymentActivityLogger +
-/// real lifecycle publisher. Verifies eventual consistency — all buffered logs are persisted
-/// to DB after flush on deployment completion.
+/// real lifecycle publisher. Verifies persisted task logs and activity node associations.
 ///
 /// Note: ActivityLog status update assertions are excluded because InMemory provider
 /// does not reliably support ExecuteUpdateAsync. Status updates are covered by mock-based tests.
 /// </summary>
-public class DeploymentLogWriterIntegrationTests : IAsyncDisposable
+public class DeploymentLogWriterIntegrationTests
 {
     private readonly DbContextOptions<SquidDbContext> _dbOptions;
     private readonly DeploymentLogWriter _logWriter;
@@ -39,7 +43,87 @@ public class DeploymentLogWriterIntegrationTests : IAsyncDisposable
         _lifecycle = new DeploymentLifecyclePublisher(new IDeploymentLifecycleHandler[] { logger });
     }
 
-    public async ValueTask DisposeAsync() => await _logWriter.DisposeAsync();
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("Run Runbook Backup", false)]
+    [InlineData("Run Runbook Backup", true)]
+    public async Task StreamFailure_BackfillsInOrderWithoutReplayingCommittedLines(string displayName, bool loseAcknowledgement)
+    {
+        var failure = new FailSecondScriptBatch(loseAcknowledgement);
+        var options = new DbContextOptionsBuilder<SquidDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .AddInterceptors(failure).Options;
+        var writer = new DeploymentLogWriter(options);
+        var lifecycle = new DeploymentLifecyclePublisher(new[] { new DeploymentActivityLogger(writer) });
+        lifecycle.Initialize(CreateContext(taskId: 42, displayName: displayName));
+        await lifecycle.EmitAsync(new DeploymentStartingEvent(new DeploymentEventContext()), default);
+
+        var ticket = new ScriptTicket("ticket");
+        var client = new Mock<IAsyncScriptService>();
+        var timestamp = DateTimeOffset.UtcNow;
+        var initial = new ScriptStatusResponse(ticket, ProcessState.Running, 0,
+            new List<ProcessOutput> { new(ProcessOutputSource.StdOut, "identical", timestamp) }, 1);
+        client.SetupSequence(c => c.GetStatusAsync(It.IsAny<ScriptStatusRequest>()))
+            .ReturnsAsync(new ScriptStatusResponse(ticket, ProcessState.Running, 0,
+                new List<ProcessOutput> { new(ProcessOutputSource.StdErr, "identical", timestamp.AddSeconds(-1)) }, 2))
+            .ReturnsAsync(new ScriptStatusResponse(ticket, ProcessState.Complete, 0,
+                new List<ProcessOutput> { new(ProcessOutputSource.StdOut, "later", timestamp) }, 3));
+        client.Setup(c => c.CompleteScriptAsync(It.IsAny<CompleteScriptCommand>()))
+            .ReturnsAsync(new ScriptStatusResponse(ticket, ProcessState.Complete, 0,
+                new List<ProcessOutput> { new(ProcessOutputSource.StdErr, "final", timestamp) }, 4));
+
+        var observer = new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 1 });
+        var result = await observer.ObserveAndCompleteAsync(new Machine { Name = "agent" }, client.Object, ticket,
+            TimeSpan.FromSeconds(30), default, initialStartResponse: initial, outputSink: (chunk, ct) => lifecycle.EmitAsync(
+                new ScriptProgressReceivedEvent(new DeploymentEventContext { MachineName = "agent", ScriptOutputChunk = chunk }), ct));
+
+        result.Success.ShouldBeTrue();
+        result.OutputStreamed.ShouldBeFalse();
+        failure.Attempts.ShouldBe(2);
+        client.Verify(c => c.GetStatusAsync(It.Is<ScriptStatusRequest>(request => request.LastLogSequence == 2)), Times.Once);
+
+        var cursor = await writer.GetLastLogSequenceAsync(42);
+        cursor.ShouldBe(loseAcknowledgement ? 3 : 2);
+        var completed = new ScriptOutputReceivedEvent(new DeploymentEventContext { MachineName = "agent", ScriptResult = result });
+        await lifecycle.EmitAsync(completed, default);
+        await lifecycle.EmitAsync(completed, default);
+
+        await using var db = new SquidDbContext(options);
+        var all = await db.Set<ServerTaskLog>().OrderBy(log => log.SequenceNumber).ToListAsync();
+        all.Select(log => log.SequenceNumber).ShouldBe(new long[] { 1, 2, 3, 4, 5 });
+        all.Skip(1).Select(log => log.MessageText).ShouldBe(new[] { "identical", "identical", "later", "final" });
+        all.Skip(1).Select(log => log.Category).ShouldBe(new[]
+        {
+            ServerTaskLogCategory.Info, ServerTaskLogCategory.Error, ServerTaskLogCategory.Info, ServerTaskLogCategory.Error
+        });
+        var provider = new ServerTaskLogDataProvider(new EfRepository(db), db);
+        var tail = await provider.GetLogsByTaskIdAfterSequenceAsync(42, cursor, take: 10);
+        tail.Select(log => log.MessageText)
+            .ShouldBe(loseAcknowledgement ? new[] { "later", "final" } : new[] { "identical", "later", "final" });
+        failure.Attempts.ShouldBe(3);
+    }
+
+    private sealed class FailSecondScriptBatch(bool loseAcknowledgement) : SaveChangesInterceptor
+    {
+        public int Attempts { get; private set; }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<ServerTaskLog>().Any(entry => entry.Entity.Source == "agent")
+                && ++Attempts == 2 && !loseAcknowledgement)
+                throw new DbUpdateException("Temporary write failure");
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result,
+            CancellationToken cancellationToken = default)
+        {
+            if (loseAcknowledgement && Attempts == 2) throw new DbUpdateException("Commit acknowledgement lost");
+
+            return base.SavedChangesAsync(eventData, result, cancellationToken);
+        }
+    }
 
     // === Successful deployment: full lifecycle → all logs flushed ===
 
@@ -338,11 +422,12 @@ public class DeploymentLogWriterIntegrationTests : IAsyncDisposable
     private Task EmitAsync(DeploymentLifecycleEvent @event)
         => _lifecycle.EmitAsync(@event, CancellationToken.None);
 
-    private static DeploymentTaskContext CreateContext(int taskId)
+    private static DeploymentTaskContext CreateContext(int taskId, string displayName = null)
     {
         return new DeploymentTaskContext
         {
             ServerTaskId = taskId,
+            TaskDisplayName = displayName,
             Project = new Project { Name = "WebApp" },
             Release = new Squid.Core.Persistence.Entities.Deployments.Release { Version = "1.0.0" },
             Environment = new Squid.Core.Persistence.Entities.Deployments.Environment { Name = "Production" },

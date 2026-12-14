@@ -6,6 +6,9 @@ namespace Squid.Core.Services.Machines;
 
 public static class EndpointJsonHelper
 {
+    internal static ServiceEndPoint CreateHalibutEndpoint(string uri, string thumbprint)
+        => new ServiceEndPoint(new Uri(uri), thumbprint, HalibutModule.BuildTimeoutsAndLimits());
+
     public static string GetField(string endpointJson, string fieldName)
     {
         if (string.IsNullOrWhiteSpace(endpointJson)) return null;
@@ -53,7 +56,7 @@ public static class EndpointJsonHelper
 
             var uri = $"poll://{subscriptionId}/";
 
-            return new ServiceEndPoint(uri, thumbprint, HalibutModule.BuildTimeoutsAndLimits());
+            return CreateHalibutEndpoint(uri, thumbprint);
         }
         catch
         {
@@ -73,7 +76,7 @@ public static class EndpointJsonHelper
             if (string.IsNullOrEmpty(uri) || string.IsNullOrEmpty(thumbprint))
                 return null;
 
-            return new ServiceEndPoint(new Uri(uri), thumbprint, HalibutModule.BuildTimeoutsAndLimits());
+            return CreateHalibutEndpoint(uri, thumbprint);
         }
         catch
         {

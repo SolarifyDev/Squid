@@ -1,3 +1,5 @@
+using Squid.Message.Models.Deployments.Runbook;
+
 namespace Squid.Core.Persistence.Entities.Deployments;
 
 public class Space : IEntity<int>, IAuditable
@@ -19,6 +21,8 @@ public class Space : IEntity<int>, IAuditable
     public bool IsPrivate { get; set; }
 
     public int? OwnerTeamId { get; set; }
+
+    public RunbookRunRetentionPolicy DefaultRunbookRunRetentionPolicy { get; set; }
 
     // IAuditable
     public DateTimeOffset CreatedDate { get; set; }

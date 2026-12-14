@@ -19,4 +19,7 @@ public sealed record AuditDocumentKeys
     public int? DocumentId { get; init; }
 
     public string Name { get; init; }
+
+    /// <summary>When true, <see cref="ProjectId"/> is also mirrored into <see cref="Squid.Message.Models.Events.DocumentEventReferences.ProjectId"/>.</summary>
+    public bool IncludeProjectIdInReferences { get; init; }
 }

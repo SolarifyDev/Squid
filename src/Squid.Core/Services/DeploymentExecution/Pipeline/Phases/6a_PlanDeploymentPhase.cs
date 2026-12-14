@@ -92,8 +92,8 @@ public sealed class PlanDeploymentPhase(IDeploymentPlanner planner) : IDeploymen
     {
         Mode = PlanMode.Preview,
         ReleaseId = ctx.Release?.Id ?? 0,
-        EnvironmentId = ctx.Deployment?.EnvironmentId ?? 0,
-        ChannelId = ctx.Deployment?.ChannelId ?? 0,
+        EnvironmentId = ctx.ExecutionEnvironmentId,
+        ChannelId = ctx.ExecutionChannelId ?? 0,
         DeploymentProcessSnapshotId = ctx.ProcessSnapshot?.Id ?? 0,
         Steps = ctx.Steps,
         Variables = ctx.Variables ?? new List<Message.Models.Deployments.Variable.VariableDto>(),

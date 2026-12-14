@@ -25,6 +25,13 @@ public class DeploymentTaskContext
     public Channel Channel { get; set; }
     public DeploymentProcessSnapshotDto ProcessSnapshot { get; set; }
 
+    public int ExecutionEnvironmentId => Deployment?.EnvironmentId ?? Environment?.Id ?? 0;
+    public int? ExecutionChannelId => Deployment?.ChannelId ?? Channel?.Id;
+    public string TaskDisplayName { get; init; }
+
+    public bool RequireDispatchTicket { get; init; }
+    public bool PersistBatchProgress { get; init; } = true;
+
     // Variables — deployment-level only, not polluted by endpoint variables
     public List<VariableDto> Variables { get; set; }
 
@@ -111,19 +118,6 @@ public class DeploymentTaskContext
         _suspended ??= suspended;
 
         _suspend.Cancel();
-    }
-
-    // Logging
-    private long _logSequence;
-    public long NextLogSequence() => Interlocked.Increment(ref _logSequence);
-
-    /// <summary>Continues numbering after <paramref name="last"/>, the highest number the task already has (a resumed run starts a new context).</summary>
-    public void SeedLogSequence(long last)
-    {
-        long current;
-
-        do current = Interlocked.Read(ref _logSequence);
-        while (last > current && Interlocked.CompareExchange(ref _logSequence, last, current) != current);
     }
 }
 

@@ -2,6 +2,8 @@ using System.Linq;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Common.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Identity;
 using Squid.Message.Enums;
@@ -154,6 +156,60 @@ public class ProcessContextGuardTests
     }
 
     [Fact]
+    public async Task ResolveForReadAsync_MissingProcess_ThrowsDeploymentEntityNotFoundException()
+    {
+        SetupQuery(process: null);
+
+        var ex = await Should.ThrowAsync<DeploymentEntityNotFoundException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(404, 20, 10)));
+
+        ex.ShouldBeAssignableTo<IResourceNotFoundException>();
+    }
+
+    [Fact]
+    public async Task ResolveForReadAsync_MissingRunbook_ThrowsDeploymentEntityNotFoundException()
+    {
+        var project = Project(10, 20, 40);
+        var process = Process(40, 10, 20, DeploymentProcessKind.Runbook, 30);
+
+        SetupQuery(process, project, runbook: null);
+
+        var ex = await Should.ThrowAsync<DeploymentEntityNotFoundException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(40, 20, 10, 999)));
+
+        ex.ShouldBeAssignableTo<IResourceNotFoundException>();
+    }
+
+    [Fact]
+    public async Task ResolveForReadAsync_ProjectProcessWithRunbookId_ThrowsMismatchWithoutLeakingProcessId()
+    {
+        var project = Project(10, 20, 4242);
+        var process = Process(4242, 10, 20, DeploymentProcessKind.ProjectDeployment, null);
+
+        SetupQuery(process, project);
+
+        var ex = await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(4242, 20, 10, 999)));
+
+        ex.Message.ShouldNotContain("4242");
+        ex.Message.ShouldNotContain("999");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public async Task ResolveForWriteAsync_RunbookProcessWithNonPositiveRunbookId_ThrowsMismatch(int runbookId)
+    {
+        var project = Project(10, 20, 40);
+        var process = Process(40, 10, 20, DeploymentProcessKind.Runbook, 30);
+
+        SetupQuery(process, project);
+
+        await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            _guard.ResolveForWriteAsync(new ProcessContextRequest(40, 20, 10, runbookId)));
+    }
+
+    [Fact]
     public async Task EnsurePermissionAsync_InternalUser_UsesNoPermissionLookup()
     {
         _currentUser.Setup(user => user.IsInternal).Returns(true);
@@ -176,21 +232,24 @@ public class ProcessContextGuardTests
         SquidProject project = null,
         Runbook runbook = null)
     {
+        var processes = process == null ? Array.Empty<DeploymentProcess>() : [process];
+        var projects = project == null ? Array.Empty<SquidProject>() : [project];
+        var runbooks = runbook == null ? Array.Empty<Runbook>() : [runbook];
+
         _repository.Setup(repository => repository.QueryNoTracking<DeploymentProcess>(
                 It.IsAny<System.Linq.Expressions.Expression<Func<DeploymentProcess, bool>>>()))
-            .Returns(new[] { process }.AsQueryable().BuildMock());
+            .Returns((System.Linq.Expressions.Expression<Func<DeploymentProcess, bool>> predicate) =>
+                (predicate == null ? processes.AsQueryable() : processes.AsQueryable().Where(predicate)).BuildMock());
 
         _repository.Setup(repository => repository.QueryNoTracking<SquidProject>(
                 It.IsAny<System.Linq.Expressions.Expression<Func<SquidProject, bool>>>()))
-            .Returns(project == null
-                ? Array.Empty<SquidProject>().AsQueryable().BuildMock()
-                : new[] { project }.AsQueryable().BuildMock());
+            .Returns((System.Linq.Expressions.Expression<Func<SquidProject, bool>> predicate) =>
+                (predicate == null ? projects.AsQueryable() : projects.AsQueryable().Where(predicate)).BuildMock());
 
         _repository.Setup(repository => repository.QueryNoTracking<Runbook>(
                 It.IsAny<System.Linq.Expressions.Expression<Func<Runbook, bool>>>()))
-            .Returns(runbook == null
-                ? Array.Empty<Runbook>().AsQueryable().BuildMock()
-                : new[] { runbook }.AsQueryable().BuildMock());
+            .Returns((System.Linq.Expressions.Expression<Func<Runbook, bool>> predicate) =>
+                (predicate == null ? runbooks.AsQueryable() : runbooks.AsQueryable().Where(predicate)).BuildMock());
     }
 
     private static SquidProject Project(int id, int spaceId, int deploymentProcessId)

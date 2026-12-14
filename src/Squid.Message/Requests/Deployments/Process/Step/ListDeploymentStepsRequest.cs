@@ -15,6 +15,7 @@ public class ListDeploymentStepsRequest : PagedRequest, IRequest, IRunbookProces
     [ResourceScope(ResourceKind.DeploymentProcess)]
     public int ProcessId { get; set; }
 
+    [ResourceScope(ResourceKind.Runbook)]
     public int? RunbookId { get; set; }
 }
 

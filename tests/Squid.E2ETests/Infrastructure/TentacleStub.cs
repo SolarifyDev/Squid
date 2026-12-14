@@ -4,6 +4,7 @@ using Halibut;
 using Halibut.Diagnostics;
 using Halibut.ServiceModel;
 using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Tentacle.Core;
 
 namespace Squid.E2ETests.Infrastructure;
@@ -17,22 +18,28 @@ public partial class TentacleStub : IAsyncDisposable
     private readonly HalibutRuntime _agentRuntime;
 
     /// <summary>Creates a Polling-mode TentacleStub that connects outbound to the Server's polling listener.</summary>
-    public static TentacleStub CreatePolling(string serverThumbprint, int serverPollingPort, string kubeconfigPath = null)
-        => new(serverThumbprint, serverPollingPort, kubeconfigPath);
+    public static TentacleStub CreatePolling(string serverThumbprint, int serverPollingPort, string kubeconfigPath = null,
+        IScriptService service = null, IScriptServiceV2 scriptServiceV2 = null,
+        Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null, string reportedOs = null)
+        => new(serverThumbprint, serverPollingPort, kubeconfigPath, service, scriptServiceV2, beforeStart, afterStart, reportedOs);
 
     /// <summary>Creates a Listening-mode TentacleStub that accepts inbound connections from the Server.</summary>
-    public static TentacleStub CreateListening(int listeningPort, string kubeconfigPath = null)
-        => new(listeningPort, kubeconfigPath);
+    public static TentacleStub CreateListening(int listeningPort, string kubeconfigPath = null,
+        IScriptService service = null, Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null,
+        string reportedOs = null, IScriptServiceV2 scriptServiceV2 = null)
+        => new(listeningPort, kubeconfigPath, service, scriptServiceV2, beforeStart, afterStart, reportedOs);
 
     // Polling mode constructor
-    private TentacleStub(string serverThumbprint, int serverPollingPort, string kubeconfigPath)
+    private TentacleStub(string serverThumbprint, int serverPollingPort, string kubeconfigPath,
+        IScriptService service, IScriptServiceV2 scriptServiceV2,
+        Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart, string reportedOs)
     {
         SubscriptionId = Guid.NewGuid().ToString("N");
 
         var agentCert = CreateSelfSignedCert();
         Thumbprint = agentCert.Thumbprint;
 
-        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath);
+        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath, service, scriptServiceV2, beforeStart, afterStart, reportedOs);
         _agentRuntime.Trust(serverThumbprint);
 
         var timeouts = HalibutTimeoutsAndLimits.RecommendedValues();
@@ -47,7 +54,8 @@ public partial class TentacleStub : IAsyncDisposable
     }
 
     // Listening mode constructor
-    private TentacleStub(int listeningPort, string kubeconfigPath)
+    private TentacleStub(int listeningPort, string kubeconfigPath, IScriptService service, IScriptServiceV2 scriptServiceV2,
+        Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart, string reportedOs)
     {
         SubscriptionId = Guid.NewGuid().ToString("N");
         ListeningPort = listeningPort;
@@ -55,7 +63,7 @@ public partial class TentacleStub : IAsyncDisposable
         var agentCert = CreateSelfSignedCert();
         Thumbprint = agentCert.Thumbprint;
 
-        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath);
+        _agentRuntime = BuildRuntime(agentCert, kubeconfigPath, service, scriptServiceV2, beforeStart, afterStart, reportedOs);
         _agentRuntime.Listen(listeningPort);
     }
 
@@ -70,16 +78,23 @@ public partial class TentacleStub : IAsyncDisposable
         await _agentRuntime.DisposeAsync().ConfigureAwait(false);
     }
 
-    private static HalibutRuntime BuildRuntime(X509Certificate2 agentCert, string kubeconfigPath)
+    private static HalibutRuntime BuildRuntime(X509Certificate2 agentCert, string kubeconfigPath,
+        IScriptService service = null, IScriptServiceV2 scriptServiceV2 = null,
+        Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null,
+        string reportedOs = null)
     {
-        var scriptRunner = new ScriptRunner(kubeconfigPath);
-        var asyncAdapter = new AsyncScriptServiceAdapter(scriptRunner);
+        service ??= new ScriptRunner(kubeconfigPath);
+        var v2 = scriptServiceV2 ?? service as IScriptServiceV2;
+        var asyncAdapter = new AsyncScriptServiceAdapter(service, beforeStart, afterStart);
 
-        var capsService = new CapabilitiesService();
+        var metadata = reportedOs == null ? null : new Dictionary<string, string> { [RuntimeCapabilitiesInspector.MetaOs] = reportedOs };
+        var capsService = new CapabilitiesService(metadata, advertiseScriptServiceV2: v2 != null);
         var asyncCapsAdapter = new AsyncCapabilitiesServiceAdapter(capsService);
 
         var serviceFactory = new DelegateServiceFactory();
         serviceFactory.Register<IScriptService, IScriptServiceAsync>(() => asyncAdapter);
+        if (v2 != null)
+            serviceFactory.Register<IScriptServiceV2, IScriptServiceV2Async>(() => new AsyncScriptServiceV2Adapter(v2, beforeStart, afterStart));
         serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => asyncCapsAdapter);
 
         return new HalibutRuntimeBuilder()
@@ -119,22 +134,53 @@ public partial class TentacleStub : IAsyncDisposable
             => Task.FromResult(_inner.GetCapabilities(request));
     }
 
-    private sealed class AsyncScriptServiceAdapter : IScriptServiceAsync
+    private sealed class AsyncScriptServiceAdapter(IScriptService inner, Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart) : IScriptServiceAsync
     {
-        private readonly IScriptService _inner;
+        public async Task<ScriptStatusResponse> StartScriptAsync(StartScriptCommand command, CancellationToken ct)
+        {
+            if (beforeStart != null) await beforeStart(command.ScriptTicket);
+            var response = inner.StartScript(command);
+            afterStart?.Invoke(response.StopConfirmed);
+            return response;
+        }
 
-        public AsyncScriptServiceAdapter(IScriptService inner) => _inner = inner;
-
-        public Task<ScriptStatusResponse> StartScriptAsync(StartScriptCommand command, CancellationToken ct)
-            => Task.FromResult(_inner.StartScript(command));
+        public Task<ScriptStatusResponse> StartScriptWithFenceAsync(StartScriptCommand command, string epoch, CancellationToken ct)
+            => epoch == Squid.Tentacle.ScriptExecution.V2.ScriptTombstoneStore.StopFenceEpoch
+                ? StartScriptAsync(command, ct)
+                : throw new InvalidOperationException("Agent changed before script dispatch.");
 
         public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request, CancellationToken ct)
-            => Task.FromResult(_inner.GetStatus(request));
+            => Task.FromResult(inner.GetStatus(request));
 
         public Task<ScriptStatusResponse> CompleteScriptAsync(CompleteScriptCommand command, CancellationToken ct)
-            => Task.FromResult(_inner.CompleteScript(command));
+            => Task.FromResult(inner.CompleteScript(command));
 
         public Task<ScriptStatusResponse> CancelScriptAsync(CancelScriptCommand command, CancellationToken ct)
-            => Task.FromResult(_inner.CancelScript(command));
+            => Task.FromResult(inner.CancelScript(command));
+    }
+
+    private sealed class AsyncScriptServiceV2Adapter(IScriptServiceV2 inner, Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart) : IScriptServiceV2Async
+    {
+        public async Task<ScriptStatusResponseV2> StartScriptAsync(StartScriptCommandV2 command, CancellationToken ct)
+        {
+            if (beforeStart != null) await beforeStart(command.ScriptTicket);
+            var response = inner.StartScript(command);
+            afterStart?.Invoke(response.StopConfirmed);
+            return response;
+        }
+
+        public Task<ScriptStatusResponseV2> StartScriptWithFenceAsync(StartScriptCommandV2 command, string epoch, CancellationToken ct)
+            => epoch == Squid.Tentacle.ScriptExecution.V2.ScriptTombstoneStore.StopFenceEpoch
+                ? StartScriptAsync(command, ct)
+                : throw new InvalidOperationException("Agent changed before script dispatch.");
+
+        public Task<ScriptStatusResponseV2> GetStatusAsync(ScriptStatusRequestV2 request, CancellationToken ct)
+            => Task.FromResult(inner.GetStatus(request));
+
+        public Task<ScriptStatusResponseV2> CancelScriptAsync(CancelScriptCommandV2 command, CancellationToken ct)
+            => Task.FromResult(inner.CancelScript(command));
+
+        public Task<CompleteScriptResponseV2> CompleteScriptAsync(CompleteScriptCommandV2 command, CancellationToken ct)
+            => Task.FromResult(inner.CompleteScript(command));
     }
 }

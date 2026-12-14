@@ -1,4 +1,5 @@
 using Squid.Core.VariableSubstitution;
+using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 
 namespace Squid.Core.Services.DeploymentExecution.Variables;
@@ -25,6 +26,7 @@ public static class VariableExpander
             Environments = action.Environments,
             ExcludedEnvironments = action.ExcludedEnvironments,
             Channels = action.Channels,
+            MachineRoles = action.MachineRoles,
             Properties = action.Properties.Select(p => new DeploymentActionPropertyDto
             {
                 Id = p.Id,

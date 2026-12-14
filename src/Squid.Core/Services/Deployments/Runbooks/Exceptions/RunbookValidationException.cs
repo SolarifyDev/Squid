@@ -19,15 +19,11 @@ public sealed class RunbookNameConflictException : RunbookValidationException
     public RunbookNameConflictException(string name)
         : base(
             "runbook.name_conflict",
-            nameof(name),
+            "Name",
             $"A Runbook named '{name}' already exists in this project.")
     {
     }
 }
 
 public sealed class RunbookConflictException(string code, string message)
-    : RunbookValidationException(code, "Id", message)
-{
-    public static RunbookConflictException PublishedDelete(int id) =>
-        new("runbook.published_delete", $"Runbook {id} has published snapshots and cannot be deleted.");
-}
+    : RunbookValidationException(code, "Id", message);

@@ -10,7 +10,7 @@ public class RequiresPermissionAttribute(Permission permission) : Attribute
     /// <summary>The permission used by a shared process message when it carries an explicit Runbook context.</summary>
     public Permission InRunbookContext { get; set; } = permission;
 
-    public Permission ForMessage(object message) => message is Contracts.IRunbookProcessScoped { RunbookId: not null }
+    public Permission ForMessage(object message) => message is Contracts.IRunbookProcessScoped { RunbookId: > 0 }
         ? InRunbookContext
         : Permission;
 

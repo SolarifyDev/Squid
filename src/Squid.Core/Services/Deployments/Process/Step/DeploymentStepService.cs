@@ -122,7 +122,7 @@ public class DeploymentStepService : IDeploymentStepService
     private async Task<DeploymentStepCreatedEvent> InsertStepCoreAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
     {
         // The importer and deployment-plan applier have already authorized the parent operation.
-        await _processContextGuard.ResolveProjectDeploymentAsync(command.ProcessId, command.ProjectId, runbookId: command.RunbookId,
+        await _processContextGuard.ResolveProjectDeploymentAsync(command.ProcessId, command.ProjectId, NormalizeSpaceId(command.SpaceId), command.RunbookId,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
@@ -200,7 +200,6 @@ public class DeploymentStepService : IDeploymentStepService
         await ValidateSubmittedActionIdsAsync(
             step.Id,
             command.Step.Actions,
-            command.RunbookId.HasValue,
             cancellationToken).ConfigureAwait(false);
 
         await _spaceReferences.EnsureInStepSpaceAsync(step.Id, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
@@ -272,9 +271,9 @@ public class DeploymentStepService : IDeploymentStepService
         {
             // Preserve the deployment API's batch delete and FailIds response, but do
             // not let any part of a mixed batch target a Runbook without its context.
-            var projectSpaceId = command.ProjectId.HasValue ? command.SpaceId : null;
+            var normalizedSpaceId = NormalizeSpaceId(command.SpaceId);
             foreach (var processId in processIds)
-                await ResolveWriteContextAsync(processId, command.ProjectId, null, projectSpaceId, cancellationToken).ConfigureAwait(false);
+                await ResolveWriteContextAsync(processId, command.ProjectId, null, normalizedSpaceId, cancellationToken).ConfigureAwait(false);
         }
 
         await _stepDataProvider.DeleteDeploymentStepsAsync(steps, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -370,6 +369,7 @@ public class DeploymentStepService : IDeploymentStepService
         }
         else
         {
+            await ResolveReadContextAsync(request.ProcessId, null, null, request.SpaceId, cancellationToken).ConfigureAwait(false);
             page = await _stepDataProvider.GetDeploymentStepPageAsync(request.ProcessId, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
         }
         var items = new List<DeploymentStepDto>();
@@ -426,15 +426,11 @@ public class DeploymentStepService : IDeploymentStepService
             throw new DeploymentEntityNotFoundException("DeploymentStep", request.Id);
         }
 
-        // A legacy by-id read relies on the mediator for the named space. Explicit
-        // process, project, or Runbook context must match the persisted step.
-        var hasExplicitContext = request.ProcessId.HasValue || request.ProjectId.HasValue || request.RunbookId.HasValue;
-
         await ResolveReadContextAsync(
             step.ProcessId,
             request.ProjectId,
             request.RunbookId,
-            hasExplicitContext ? request.SpaceId : null,
+            request.SpaceId,
             cancellationToken,
             explicitProcessId: request.ProcessId.HasValue).ConfigureAwait(false);
 
@@ -457,7 +453,7 @@ public class DeploymentStepService : IDeploymentStepService
         }
 
         return await _processContextGuard.ResolveForReadAsync(
-            new ProcessContextRequest(processId, runbookId.HasValue ? spaceId : null, projectId, runbookId),
+            new ProcessContextRequest(processId, NormalizeSpaceId(spaceId), projectId, runbookId),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -469,9 +465,11 @@ public class DeploymentStepService : IDeploymentStepService
         CancellationToken cancellationToken)
     {
         return await _processContextGuard.ResolveForWriteAsync(
-            new ProcessContextRequest(processId, runbookId.HasValue ? spaceId : null, projectId, runbookId),
+            new ProcessContextRequest(processId, NormalizeSpaceId(spaceId), projectId, runbookId),
             cancellationToken).ConfigureAwait(false);
     }
+
+    private static int? NormalizeSpaceId(int? spaceId) => spaceId is > 0 ? spaceId : null;
 
     private async Task ResolveSubmittedStepsAsync(
         IReadOnlyCollection<int> submittedStepIds,
@@ -508,14 +506,12 @@ public class DeploymentStepService : IDeploymentStepService
                 $"Submitted deployment steps do not belong to process {expectedProcessId.Value}.");
         }
 
-        var request = new ProcessContextRequest(resolvedProcessId, spaceId, projectId, runbookId);
-        await _processContextGuard.ResolveForWriteAsync(request, cancellationToken).ConfigureAwait(false);
+        await ResolveWriteContextAsync(resolvedProcessId, projectId, runbookId, spaceId, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ValidateSubmittedActionIdsAsync(
         int stepId,
         List<CreateOrUpdateDeploymentActionModel> actions,
-        bool isRunbook,
         CancellationToken cancellationToken)
     {
         if (actions == null || actions.Count == 0)
@@ -530,11 +526,7 @@ public class DeploymentStepService : IDeploymentStepService
 
         if (submittedActionIds.Count != submittedActionIds.Distinct().Count())
         {
-            if (isRunbook)
-                throw new ProcessContextMismatchException("A deployment action cannot be submitted more than once.");
-
-            var duplicateId = submittedActionIds.GroupBy(id => id).First(group => group.Count() > 1).Key;
-            throw new InvalidOperationException($"DeploymentAction {duplicateId} was submitted more than once.");
+            throw new ProcessContextMismatchException("A deployment action cannot be submitted more than once.");
         }
 
         if (submittedActionIds.Count == 0)
@@ -707,7 +699,7 @@ public class DeploymentStepService : IDeploymentStepService
                 throw new InvalidOperationException($"DeploymentAction {action.Id.Value} does not belong to DeploymentStep {stepId}.");
 
             if (!retainedActionIds.Add(existingAction.Id))
-                throw new InvalidOperationException($"DeploymentAction {action.Id.Value} was submitted more than once.");
+                throw new ProcessContextMismatchException("A deployment action cannot be submitted more than once.");
 
             return existingAction;
         }

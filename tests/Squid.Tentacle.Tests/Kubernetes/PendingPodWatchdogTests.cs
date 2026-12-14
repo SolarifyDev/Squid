@@ -8,6 +8,7 @@ using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Kubernetes;
 using Squid.Tentacle.ScriptExecution;
 using Squid.Tentacle.Tests.Health;
+using Squid.Tentacle.Tests.ScriptExecution;
 
 namespace Squid.Tentacle.Tests.Kubernetes;
 
@@ -67,14 +68,14 @@ public class PendingPodWatchdogTests : IDisposable
             Metadata = new V1ObjectMeta
             {
                 Name = podName,
+                Uid = "uid-" + podName,
                 CreationTimestamp = DateTime.UtcNow.AddMinutes(-10),
                 Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId }
             },
             Status = new V1PodStatus { Phase = "Pending" }
         });
 
-        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Pending" } });
+        _ops.SetupPendingUntilDeleted(podName, "test-ns");
 
         _monitor.FailPendingPods();
 
@@ -150,7 +151,7 @@ public class PendingPodWatchdogTests : IDisposable
 
         _monitor.FailPendingPods();
 
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -165,14 +166,14 @@ public class PendingPodWatchdogTests : IDisposable
             Metadata = new V1ObjectMeta
             {
                 Name = podName,
+                Uid = "uid-" + podName,
                 CreationTimestamp = DateTime.UtcNow.AddMinutes(-10),
                 Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId }
             },
             Status = new V1PodStatus { Phase = "Pending" }
         });
 
-        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Pending" } });
+        _ops.SetupPendingUntilDeleted(podName, "test-ns");
 
         _monitor.FailPendingPods();
 
@@ -183,7 +184,7 @@ public class PendingPodWatchdogTests : IDisposable
 
         var resultAfter = _scriptPodService.GetStatus(new ScriptStatusRequest(ticket, 0));
 
-        resultAfter.ExitCode.ShouldBe(ScriptExitCodes.UnknownResult);
+        resultAfter.ExitCode.ShouldBe(ScriptExitCodes.Canceled, "the timeout result was consumed but the old ticket remains fenced");
     }
 
     [Fact]
@@ -217,14 +218,14 @@ public class PendingPodWatchdogTests : IDisposable
             Metadata = new V1ObjectMeta
             {
                 Name = podName,
+                Uid = "uid-" + podName,
                 CreationTimestamp = DateTime.UtcNow.AddMinutes(-2),
                 Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId }
             },
             Status = new V1PodStatus { Phase = "Pending" }
         });
 
-        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = "Pending" } });
+        _ops.SetupPendingUntilDeleted(podName, "test-ns");
 
         monitor.FailPendingPods();
 

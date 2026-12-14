@@ -90,6 +90,32 @@ public sealed class TentacleHalibutHostScriptServiceV2Tests : IAsyncLifetime
         unknown.State.ShouldBe(ScriptStateV2.UnknownTicket);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FencedStartForAnotherAgentEpoch_DoesNotReachTheBackend(bool v2)
+    {
+        var ticket = NewTicket();
+        var endpoint = Endpoint(_bothHost);
+        var wrongEpoch = Guid.NewGuid().ToString("N");
+        if (v2)
+        {
+            var client = _server.CreateAsyncClient<IScriptServiceV2, IAsyncScriptServiceV2>(endpoint);
+            var command = new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = "exit 0" };
+            await Should.ThrowAsync<HalibutClientException>(() => client.StartScriptWithFenceAsync(command, wrongEpoch));
+            (await client.GetStatusAsync(new ScriptStatusRequestV2(ticket, 0))).State.ShouldBe(ScriptStateV2.UnknownTicket);
+        }
+        else
+        {
+            var client = _server.CreateAsyncClient<IScriptService, IAsyncScriptService>(endpoint);
+            var command = new StartScriptCommand(ticket, "exit 0", ScriptIsolationLevel.NoIsolation,
+                TimeSpan.FromSeconds(5), null, [], null, TimeSpan.Zero);
+            await Should.ThrowAsync<HalibutClientException>(() => client.StartScriptWithFenceAsync(command, wrongEpoch));
+            (await client.GetStatusAsync(new ScriptStatusRequest(ticket, 0))).ExitCode.ShouldBe(Squid.Message.Constants.ScriptExitCodes.UnknownResult);
+        }
+        new ScriptTombstoneStore(_tombstoneDir).HasLaunchIntent(ticket.TaskId).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task V2_CompleteOfAScriptStillRunning_ReturnsNotYetCompleteOverHalibut_NotAServiceException()
     {

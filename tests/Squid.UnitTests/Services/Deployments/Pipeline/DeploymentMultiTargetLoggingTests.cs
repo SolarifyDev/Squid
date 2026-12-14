@@ -516,8 +516,6 @@ public class DeploymentMultiTargetLoggingTests
             })
             .Returns(Task.CompletedTask);
 
-        mock.Setup(x => x.FlushAsync(It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
 
         mock.Setup(x => x.GetTreeByTaskIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActivityLog>());

@@ -25,6 +25,7 @@ public class DeleteDeploymentStepCommand : ICommand, IRunbookProcessScoped
 
     [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
+    [ResourceScope(ResourceKind.Runbook)]
     public int? RunbookId { get; set; }
 }
 

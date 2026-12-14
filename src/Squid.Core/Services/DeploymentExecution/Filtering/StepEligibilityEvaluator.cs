@@ -126,14 +126,7 @@ public static class StepEligibilityEvaluator
         if (targetRoles == null)
             return true;
 
-        var stepRolesProperty = step.Properties?
-            .FirstOrDefault(p => p.PropertyName == SpecialVariables.Step.TargetRoles);
-
-        if (stepRolesProperty == null || string.IsNullOrEmpty(stepRolesProperty.PropertyValue))
-            return true;
-
-        var stepRoles = DeploymentTargetFinder.ParseCsvRoles(stepRolesProperty.PropertyValue);
-
-        return stepRoles.Overlaps(targetRoles);
+        var requiredRoles = StepRoleMatcher.RequiredRoles(step);
+        return StepRoleMatcher.Matches(requiredRoles, targetRoles);
     }
 }

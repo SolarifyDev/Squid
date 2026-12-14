@@ -11,7 +11,7 @@ using Squid.Message.Requests.Deployments.Process.Step;
 
 namespace Squid.IntegrationTests.Services.Deployments.Process;
 
-public class RunbookProcessEditingIntegrationTests : TestBase
+public class RunbookProcessEditingIntegrationTests : IntegrationTestBase<RunbookProcessEditingIntegrationTests>
 {
     private static readonly Guid TestTopic = Guid.NewGuid();
 

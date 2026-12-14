@@ -6,7 +6,9 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
+using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
@@ -32,7 +34,7 @@ using SquidProject = Squid.Core.Persistence.Entities.Deployments.Project;
 namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
 
 [Collection("RunbookApi")]
-public class RunbookApiIntegrationTests : TestBase
+public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrationTests>
 {
     private const int ViewerUserId = 5101;
     private const int EditorUserId = 5102;
@@ -87,8 +89,8 @@ public class RunbookApiIntegrationTests : TestBase
                         PageIndex = 1,
                         PageSize = 1
                     });
-                listed.Data.Count.ShouldBe(1);
-                listed.Data.Runbooks.Single().Id.ShouldBe(created.Data.Id);
+                listed.Data.TotalCount.ShouldBe(1);
+                listed.Data.Items.Single().Id.ShouldBe(created.Data.Id);
 
                 var detail = await mediator.RequestAsync<GetRunbookRequest, GetRunbookResponse>(
                     new GetRunbookRequest
@@ -274,8 +276,8 @@ public class RunbookApiIntegrationTests : TestBase
                         PageIndex = 1,
                         PageSize = 20
                     });
-                allowed.Data.Count.ShouldBe(1);
-                allowed.Data.Runbooks.Single().ProjectId.ShouldBe(fixture.OtherProject.Id);
+                allowed.Data.TotalCount.ShouldBe(1);
+                allowed.Data.Items.Single().ProjectId.ShouldBe(fixture.OtherProject.Id);
             },
             CurrentUser(OtherProjectViewerUserId));
     }
@@ -584,7 +586,7 @@ public class RunbookApiIntegrationTests : TestBase
         {
             var rejected = await mediator.SendAsync<RunRunbookCommand, RunRunbookResponse>(command);
 
-            rejected.Code.ShouldBe(HttpStatusCode.Accepted);
+            rejected.Code.ShouldBe(HttpStatusCode.ServiceUnavailable);
             rejected.Data.State.ShouldBe(TaskState.Failed);
             jobs.ShouldBeOfType<MockSquidBackgroundJobClient>().EnqueuedJobs.ShouldHaveSingleItem();
 
@@ -721,7 +723,7 @@ public class RunbookApiIntegrationTests : TestBase
                 }
             }));
 
-        await Should.ThrowAsync<InvalidOperationException>(() =>
+        var error = await Should.ThrowAsync<RunbookValidationException>(() =>
             Run<IRunbookService, RunbookRunDto>(service =>
                 service.RunAsync(new RunRunbookCommand
                 {
@@ -731,6 +733,29 @@ public class RunbookApiIntegrationTests : TestBase
                     EnvironmentId = 999999
                 }),
                 CurrentUser(RunnerUserId)));
+        error.Code.ShouldBe("runbook.not_published");
+
+        // Also verify transactional rollback inside CreateAsync when snapshot mismatch fails mid-transaction.
+        await Should.ThrowAsync<RunbookConflictException>(() =>
+            Run<IRunbookRunDataProvider, RunbookRun>(provider =>
+                provider.CreateAsync(new RunbookRun
+                {
+                    RunbookId = runbook.Id,
+                    SnapshotId = 999999,
+                    ProjectId = fixture.Project.Id,
+                    SpaceId = fixture.Project.SpaceId,
+                    EnvironmentId = 999999,
+                    InitiatedBy = RunnerUserId,
+                    Task = new ServerTask
+                    {
+                        Name = "Should roll back",
+                        ServerTaskType = RunbookTaskTypes.Runbook,
+                        State = TaskState.Pending,
+                        ProjectId = fixture.Project.Id,
+                        SpaceId = fixture.Project.SpaceId,
+                        EnvironmentId = 999999
+                    }
+                })));
 
         await Run<SquidDbContext>(async db =>
         {
@@ -860,8 +885,12 @@ public class RunbookApiIntegrationTests : TestBase
         }
     }
 
-    [Fact]
-    public async Task RunHistory_UsesRunbookOwnershipAndFiltersBeforePaging()
+    [Theory]
+    [InlineData(TaskState.Pending)]
+    [InlineData(TaskState.Executing)]
+    [InlineData(TaskState.Cancelling)]
+    [InlineData(TaskState.Paused)]
+    public async Task RunHistory_IncludesActiveRunsAndFiltersByOwnershipBeforePaging(string state)
     {
         var fixture = await SeedProjectAsync();
         var original = await SeedRunAsync(fixture.Project, TaskState.Success);
@@ -877,7 +906,7 @@ public class RunbookApiIntegrationTests : TestBase
         {
             var builder = new TestDataBuilder(repository, unitOfWork);
             var environment = await builder.CreateEnvironmentAsync("Restricted history environment");
-            var task = await builder.CreateServerTaskAsync(TaskState.Failed);
+            var task = await builder.CreateServerTaskAsync(state);
             task.ServerTaskType = RunbookTaskTypes.Runbook;
             task.ProjectId = original.ProjectId;
             task.SpaceId = original.SpaceId;
@@ -909,16 +938,17 @@ public class RunbookApiIntegrationTests : TestBase
                 mediator.RequestAsync<GetRunbookRunsRequest, GetRunbookRunsResponse>(request), CurrentUser(userId));
 
         var restricted = (await Read(ViewerUserId, Page(original.RunbookId, 1))).Data;
-        restricted.Count.ShouldBe(1);
-        restricted.Runs.Single().Id.ShouldBe(original.Id);
-        restricted.Runs.Single().EnvironmentName.ShouldBe("Execution environment");
-        restricted.Runs.Single().SnapshotVersion.ShouldBe(1);
+        restricted.TotalCount.ShouldBe(1);
+        restricted.Items.Single().Id.ShouldBe(original.Id);
+        restricted.Items.Single().EnvironmentName.ShouldBe("Execution environment");
+        restricted.Items.Single().SnapshotVersion.ShouldBe(1);
 
         var first = (await Read(RunnerUserId, Page(original.RunbookId, 1))).Data;
-        first.Count.ShouldBe(2);
-        first.Runs.Single().Id.ShouldBe(newer.Id);
-        (await Read(RunnerUserId, Page(original.RunbookId, 2))).Data.Runs.Single().Id.ShouldBe(original.Id);
-        (await Read(RunnerUserId, Page(otherRunbook.Id, 1))).Data.Count.ShouldBe(0);
+        first.TotalCount.ShouldBe(2);
+        first.Items.Single().Id.ShouldBe(newer.Id);
+        first.Items.Single().State.ShouldBe(state);
+        (await Read(RunnerUserId, Page(original.RunbookId, 2))).Data.Items.Single().Id.ShouldBe(original.Id);
+        (await Read(RunnerUserId, Page(otherRunbook.Id, 1))).Data.TotalCount.ShouldBe(0);
     }
 
     [Fact]
@@ -952,6 +982,13 @@ public class RunbookApiIntegrationTests : TestBase
         var old = DateTimeOffset.UtcNow.AddMinutes(-5);
         await Run<SquidDbContext>(db => db.Set<ServerTask>().Where(task => task.Id == run.ServerTaskId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(task => task.LastModifiedDate, old)));
+        await Run<IDeploymentLogWriter, IDeploymentCheckpointService, IInFlightScriptStore>(async (logs, checkpoints, scripts) =>
+        {
+            await logs.AddActivityNodeAsync(run.ServerTaskId, null, "Runbook", DeploymentActivityLogNodeType.Task,
+                DeploymentActivityLogNodeStatus.Running, 0);
+            await checkpoints.EnsureExistsAsync(run.ServerTaskId, deploymentId: null);
+            await scripts.RecordDispatchedAsync(run.ServerTaskId, new DispatchSlot(1, 2, 3), "force-cancel-ticket");
+        });
 
         await AssignPermissionsInScopeAsync(ViewerUserId, null, null, null, [Permission.TaskCancel]);
         await AssignPermissionsInScopeAsync(EditorUserId, null, null, null, [Permission.AdministerSystem]);
@@ -974,6 +1011,13 @@ public class RunbookApiIntegrationTests : TestBase
             task.State.ShouldBe(TaskState.Cancelled);
             task.ErrorMessage.ShouldContain("remote script outcome is unknown");
         });
+        await Run<IDeploymentLogWriter, IInFlightScriptStore>(async (logs, scripts) =>
+        {
+            var root = (await logs.GetTreeByTaskIdAsync(run.ServerTaskId)).ShouldHaveSingleItem();
+            root.Status.ShouldBe(DeploymentActivityLogNodeStatus.Failed);
+            root.EndedAt.ShouldNotBeNull();
+            (await scripts.ListAsync(run.ServerTaskId)).ShouldBeEmpty();
+        });
     }
 
     [Fact]
@@ -987,6 +1031,7 @@ public class RunbookApiIntegrationTests : TestBase
         {
             await using var transaction = await db.Database.BeginTransactionAsync();
             await db.Database.ExecuteSqlRawAsync("""
+                DROP TRIGGER tr_record_runbook_run_request ON runbook_run;
                 ALTER TABLE runbook DROP COLUMN allowed_environment_ids;
                 ALTER TABLE runbook_run DROP COLUMN idempotency_key;
                 ALTER TABLE deployment_execution_checkpoint ALTER COLUMN deployment_id SET NOT NULL;

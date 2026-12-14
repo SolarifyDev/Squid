@@ -90,19 +90,25 @@ public sealed class NfsWatchdog : ITentacleBackgroundTask
 
     private void ForceDeleteSelf()
     {
-        var hostname = Environment.GetEnvironmentVariable("HOSTNAME") ?? System.Net.Dns.GetHostName();
+        var podName = _settings.TentaclePodName;
+        var podUid = _settings.TentaclePodUid;
+        if (string.IsNullOrWhiteSpace(podName) || string.IsNullOrWhiteSpace(podUid))
+        {
+            Log.Error("NFS watchdog cannot delete its pod without its Downward API pod name and UID");
+            return;
+        }
 
-        Log.Fatal("NFS watchdog: {N} consecutive failures, force-deleting agent pod {PodName}", _consecutiveFailures, hostname);
+        Log.Fatal("NFS watchdog: {N} consecutive failures, force-deleting agent pod {PodName}", _consecutiveFailures, podName);
 
         TentacleMetrics.NfsForceKill();
 
         try
         {
-            _podOps.DeletePod(hostname, _settings.TentacleNamespace, _settings.NfsForceKillGracePeriodSeconds);
+            _podOps.DeletePod(podName, _settings.TentacleNamespace, _settings.NfsForceKillGracePeriodSeconds, podUid);
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Failed to force-delete agent pod {PodName}", hostname);
+            Log.Error(ex, "Failed to force-delete agent pod {PodName}", podName);
         }
     }
 }

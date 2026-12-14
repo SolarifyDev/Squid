@@ -43,8 +43,8 @@ public class SquidTentacleE2ETests
     {
         await _fixture.Run<IMachineDataProvider>(async dataProvider =>
         {
-            var machine = await dataProvider.GetMachineBySubscriptionIdAsync(
-                _fixture.TentacleSubscriptionId, CancellationToken.None).ConfigureAwait(false);
+            var machine = await dataProvider.GetMachinesByIdAsync(
+                _fixture.TentacleMachineId, CancellationToken.None).ConfigureAwait(false);
 
             machine.ShouldNotBeNull();
             machine.Id.ShouldBe(_fixture.TentacleMachineId);

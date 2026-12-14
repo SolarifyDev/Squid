@@ -17,6 +17,7 @@ public class CreateDeploymentStepCommand : ICommand, IRunbookProcessScoped
     public int ProcessId { get; set; }
     [ResourceScope(ResourceKind.Project)]
     public int? ProjectId { get; set; }
+    [ResourceScope(ResourceKind.Runbook)]
     public int? RunbookId { get; set; }
 
     public CreateOrUpdateDeploymentStepModel Step { get; set; }

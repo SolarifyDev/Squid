@@ -21,7 +21,7 @@ namespace Squid.E2ETests.Deployments.Kubernetes.Agent;
 /// claims (the cluster is the oracle); the script container itself cannot run <c>bash</c> from the preloaded busybox image, so the password
 /// reaching a container's environment is proved with a probe pod built from the same <c>BuildKeyEnvVars</c> object the script pod uses.
 /// Asserts the real side effects: the Secret holds the password, the pod only references it, no <c>.key</c> (and no file holding the password)
-/// exists on the workspace, and the Secret is gone after Cancel, after the pod is deleted behind the agent's back, and when orphaned.
+/// exists on the workspace, and the Secret is gone after Cancel, after an external pod deletion is confirmed stopped, and when orphaned.
 /// </summary>
 [Collection("KindCluster")]
 [Trait("Category", "E2E")]
@@ -115,17 +115,35 @@ public sealed class KubernetesScriptPodKeySecretE2ETests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task DeletingThePodBehindTheAgentsBack_LetsKubernetesGarbageCollectTheSecret()
+    public async Task ExternalPodDeletion_RemainsFinalizedUntilStopIsConfirmed_ThenGarbageCollectsTheSecret()
     {
         var service = NewService();
         var ticket = NewTicket();
+        var podName = $"squid-script-{ticket[..12]}";
         service.StartScript(Command(ticket));
         var secretName = ScriptKeySecrets.NameFor(ticket);
         (await ExistsAsync($"secret {secretName}")).ShouldBeTrue();
 
-        await _cluster.KubectlAsync($"delete pod squid-script-{ticket[..12]} -n {_ns} --wait=true --grace-period=0 --force");
+        // Simulate a graceful deletion outside the agent. The stop-evidence
+        // finalizer must keep the Pod (and its owned Secret) until the agent
+        // confirms the kubelet stopped the container. Do not force-delete: that
+        // intentionally provides no process-stop evidence.
+        await _cluster.KubectlAsync($"delete pod {podName} -n {_ns} --wait=false --grace-period=5");
+
+        var deletingPod = _ops.ReadPodStatus(podName, _ns);
+        deletingPod.Metadata.DeletionTimestamp.ShouldNotBeNull();
+        deletingPod.Metadata.Finalizers.ShouldContain(KubernetesPodManager.ScriptStopEvidenceFinalizer);
+        (await ExistsAsync($"secret {secretName}")).ShouldBeTrue("the Secret must remain while the Pod stop is unconfirmed");
+
+        await WaitUntilAsync(() =>
+        {
+            var stop = service.CancelScript(new CancelScriptCommand(new ScriptTicket(ticket), 0));
+
+            return Task.FromResult(stop.StopConfirmed);
+        }, "the agent must confirm the Pod stop before releasing its finalizer", 120);
 
         await WaitUntilAsync(async () => !await ExistsAsync($"secret {secretName}"), "the ownerReference must make Kubernetes delete the Secret with its pod", 120);
+        await WaitUntilAsync(async () => !await ExistsAsync($"pod {podName}"), "the Pod should be deleted after the stop-evidence finalizer is released", 120);
     }
 
     [Fact]

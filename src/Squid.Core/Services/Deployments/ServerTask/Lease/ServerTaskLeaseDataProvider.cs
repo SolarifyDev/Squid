@@ -60,8 +60,8 @@ public class ServerTaskLeaseDataProvider(IRepository repository) : IServerTaskLe
     public async Task<List<StaleServerTask>> GetStaleAsync(TimeSpan staleAfter, int take, CancellationToken ct = default)
     {
         var stale = await repository.QueryNoTracking<ServerTaskEntity>(IsStale(staleAfter))
-            .OrderBy(t => t.ServerTaskType == RunbookTaskTypes.Runbook ? 1 : 0)
-            .ThenBy(t => t.LeaseRenewedAt ?? t.LastModifiedDate)
+            .OrderBy(t => t.LeaseRenewedAt ?? t.LastModifiedDate)
+            .ThenBy(t => t.Id)
             .Take(take)
             .Select(t => new { t.Id, t.State, t.LeaseOwner, t.ServerTaskType })
             .ToListAsync(ct).ConfigureAwait(false);

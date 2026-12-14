@@ -5,6 +5,7 @@ using Squid.Api.Controllers;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Requests.Deployments.Runbook;
+using Squid.Message.Response;
 
 namespace Squid.UnitTests.Controllers;
 
@@ -98,30 +99,30 @@ public class RunbookControllerTests
     }
 
     [Fact]
-    public async Task GetRunStatusAsync_ForwardsRunId()
+    public async Task GetRunStatusAsync_ForwardsRunIdAndOptionalSpaceId()
     {
         var mediator = new Mock<IMediator>();
         var response = new GetRunbookRunResponse();
         mediator.Setup(m => m.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
-                It.Is<GetRunbookRunRequest>(r => r.RunId == 47), CancellationToken.None))
+                It.Is<GetRunbookRunRequest>(r => r.RunId == 47 && r.SpaceId == 7), CancellationToken.None))
             .ReturnsAsync(response);
 
-        var result = await new RunbookController(mediator.Object).GetRunStatusAsync(47, CancellationToken.None);
+        var result = await new RunbookController(mediator.Object).GetRunStatusAsync(47, 7, CancellationToken.None);
 
         result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeSameAs(response);
     }
 
     [Fact]
-    public async Task GetRunLogsAsync_ForwardsRunIdAndCursor()
+    public async Task GetRunLogsAsync_ForwardsRunIdCursorAndOptionalSpaceId()
     {
         var mediator = new Mock<IMediator>();
         var response = new GetRunbookRunLogsResponse();
         mediator.Setup(m => m.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
-                It.Is<GetRunbookRunLogsRequest>(r => r.RunId == 47 && r.AfterSequenceNumber == 32 && r.Take == 10),
+                It.Is<GetRunbookRunLogsRequest>(r => r.RunId == 47 && r.AfterSequenceNumber == 32 && r.Take == 10 && r.SpaceId == 7),
                 CancellationToken.None))
             .ReturnsAsync(response);
 
-        var result = await new RunbookController(mediator.Object).GetRunLogsAsync(47, 32, 10, CancellationToken.None);
+        var result = await new RunbookController(mediator.Object).GetRunLogsAsync(47, 32, 10, 7, CancellationToken.None);
 
         result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeSameAs(response);
     }
@@ -139,10 +140,10 @@ public class RunbookControllerTests
         };
         var response = new GetRunbooksResponse
         {
-            Data = new GetRunbooksResponseData
+            Data = new PagedResult<RunbookDto>
             {
-                Count = 6,
-                Runbooks = [new RunbookDto { Id = 21, ProjectId = 11, SpaceId = 7 }]
+                TotalCount = 6,
+                Items = [new RunbookDto { Id = 21, ProjectId = 11, SpaceId = 7 }]
             }
         };
 
@@ -154,6 +155,47 @@ public class RunbookControllerTests
 
         var controller = new RunbookController(mediator.Object);
         var result = await controller.ListAsync(request, CancellationToken.None);
+
+        result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeSameAs(response);
+    }
+
+    [Fact]
+    public async Task ListRunsAsync_SetsRouteRunbookIdAndReturnsPagedEnvelope()
+    {
+        var mediator = new Mock<IMediator>();
+        var request = new GetRunbookRunsRequest { ProjectId = 11, SpaceId = 7, PageIndex = 1, PageSize = 10 };
+        var response = new GetRunbookRunsResponse
+        {
+            Data = new PagedResult<RunbookRunStatusDto>
+            {
+                TotalCount = 1,
+                Items = [new RunbookRunStatusDto { Id = 99, RunbookId = 21 }]
+            }
+        };
+
+        mediator
+            .Setup(m => m.RequestAsync<GetRunbookRunsRequest, GetRunbookRunsResponse>(
+                It.Is<GetRunbookRunsRequest>(r => r.Id == 21 && r.ProjectId == 11 && r.SpaceId == 7),
+                CancellationToken.None))
+            .ReturnsAsync(response);
+
+        var result = await new RunbookController(mediator.Object).ListRunsAsync(21, request, CancellationToken.None);
+
+        result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeSameAs(response);
+    }
+
+    [Fact]
+    public async Task CancelRunAsync_ForwardsRunIdAndOptionalSpaceId()
+    {
+        var mediator = new Mock<IMediator>();
+        var response = new CancelRunbookRunResponse();
+        mediator
+            .Setup(m => m.SendAsync<CancelRunbookRunCommand, CancelRunbookRunResponse>(
+                It.Is<CancelRunbookRunCommand>(c => c.RunId == 47 && c.SpaceId == 7),
+                CancellationToken.None))
+            .ReturnsAsync(response);
+
+        var result = await new RunbookController(mediator.Object).CancelRunAsync(47, 7, CancellationToken.None);
 
         result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeSameAs(response);
     }

@@ -43,7 +43,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     private readonly IServerTaskStepReader _stepReader;
     private readonly IRunbookTaskAccessGuard _runbookTaskAccessGuard;
 
-    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, IRunbookTaskAccessGuard runbookTaskAccessGuard)
+    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, IRunbookTaskAccessGuard runbookTaskAccessGuard = null)
     {
         _stepReader = stepReader;
         _mcpSetting = mcpSetting;
@@ -122,7 +122,8 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
 
         if (task == null) return null;
 
-        await _runbookTaskAccessGuard.EnsureCanViewAsync(task, ct).ConfigureAwait(false);
+        if (_runbookTaskAccessGuard != null)
+            await _runbookTaskAccessGuard.EnsureCanViewAsync(task, ct).ConfigureAwait(false);
 
         var lines = await _logDataProvider.GetLogsByTaskIdAfterSequenceAsync(request.TaskId, request.AfterSequenceNumber, take + 1, ct).ConfigureAwait(false);
 

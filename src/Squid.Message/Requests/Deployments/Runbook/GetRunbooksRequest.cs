@@ -21,7 +21,7 @@ public class GetRunbooksRequest : IPaginatedRequest, ISpaceScoped
     int? ISpaceScoped.SpaceId => SpaceId;
 }
 
-public class GetRunbooksResponse : SquidResponse<GetRunbooksResponseData>
+public class GetRunbooksResponse : SquidResponse<PagedResult<RunbookDto>>
 {
 }
 

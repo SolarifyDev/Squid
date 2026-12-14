@@ -23,10 +23,14 @@ public class RunRunbookCommandHandler(
             };
         }
 
-        var run = await runbookService
-            .RunAsync(context.Message, cancellationToken)
+        var submission = await runbookService
+            .SubmitRunAsync(context.Message, cancellationToken)
             .ConfigureAwait(false);
 
-        return new RunRunbookResponse { Code = HttpStatusCode.Accepted, Data = run };
+        var code = submission.DispatchFailed
+            ? HttpStatusCode.ServiceUnavailable
+            : HttpStatusCode.Accepted;
+
+        return new RunRunbookResponse { Code = code, Data = submission.Run };
     }
 }

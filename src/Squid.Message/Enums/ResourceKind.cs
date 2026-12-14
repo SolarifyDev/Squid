@@ -30,5 +30,6 @@ public enum ResourceKind
     ScopedUserRole = 20,
     LibraryVariableSet = 21,
     DeploymentAction = 22,
-    RunbookRun = 23
+    RunbookRun = 23,
+    Runbook = 24
 }

@@ -46,7 +46,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         "POST api/releases/update-variables",
     ];
 
-    // Bound actions whose bound message does not answer their success response type through the map (a handler without a response type).
+    // Bound actions whose message cannot be derived from the action's declared success response type.
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] BoundButNotDerivable =
     [

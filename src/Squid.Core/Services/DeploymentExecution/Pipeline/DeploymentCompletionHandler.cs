@@ -48,6 +48,9 @@ public sealed class DeploymentCompletionHandler(
         // writing Cancelling -> Failed would end the cancel Failed and leave the agent scripts running. Complete the cancel the way a cancelled run does.
         if (IsCancelling(fromState)) return await CompleteRacingCancelAsync(ctx, TaskState.Failed, ct).ConfigureAwait(false);
 
+        if (!await ConfirmRemoteStopAsync(ctx.ServerTaskId, ct).ConfigureAwait(false))
+            return await PauseIfStillExecutingAsync(ctx, ct).ConfigureAwait(false);
+
         var outcome = await TransitionOrYieldToCancelAsync(ctx, fromState, TaskState.Failed, false, ct).ConfigureAwait(false);
 
         if (outcome != DeploymentOutcome.Failed) return outcome;
@@ -63,7 +66,8 @@ public sealed class DeploymentCompletionHandler(
 
         // Scripts first, so a task that reaches Cancelled never has an agent script left running (a crash between the two would otherwise orphan it).
         // Safe even from a run that lost the lease: the task is Cancelling, and whichever run owns it cancels the same scripts.
-        await CancelInFlightScriptsAsync(ctx, ct).ConfigureAwait(false);
+        if (!await ConfirmRemoteStopAsync(ctx.ServerTaskId, ct).ConfigureAwait(false))
+            return DeploymentOutcome.NotRecorded;
 
         if (!await TransitionOwnedAsync(ctx, TaskState.Cancelling, TaskState.Cancelled, false, ct).ConfigureAwait(false)) return DeploymentOutcome.NotRecorded;
 
@@ -105,15 +109,8 @@ public sealed class DeploymentCompletionHandler(
         _ => DeploymentOutcome.NotRecorded
     };
 
-    // The one place that guarantees "a task that reaches Cancelled has no agent script left running": whichever path led here, and whatever the
-    // observer decided when its token fired (it may have chosen "pausing" and left the script alone), every ticket still recorded in flight is
-    // cancelled before the checkpoint that holds them is deleted. Idempotent on the agent; best effort and bounded inside the canceller.
-    private async Task CancelInFlightScriptsAsync(DeploymentTaskContext ctx, CancellationToken ct)
-    {
-        if (inFlightScriptCanceller == null) return;
-
-        await inFlightScriptCanceller.CancelAllAsync(ctx.ServerTaskId, ct).ConfigureAwait(false);
-    }
+    private Task<bool> ConfirmRemoteStopAsync(int taskId, CancellationToken ct)
+        => inFlightScriptCanceller?.TryCancelAllAsync(taskId, ct) ?? Task.FromResult(true);
 
     /// <summary>
     /// Terminal handling for <see cref="Exceptions.DeploymentSuspendedException"/>: leave the task

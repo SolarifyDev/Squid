@@ -70,7 +70,7 @@ public sealed class KubernetesAgentFlavor : ITentacleFlavor
         {
             Log.Information("Using local script execution mode");
 
-            var localBackend = new LocalScriptService();
+            var localBackend = LocalScriptService.ForWorkspace(tentacleSettings.WorkspacePath);
             backend = localBackend;
 
             // Local-exec mode (the default K8s-agent mode) creates the identical
