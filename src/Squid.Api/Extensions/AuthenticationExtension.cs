@@ -24,6 +24,7 @@ public static class AuthenticationExtension
             {
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
+                    AuthenticationType = AuthenticationSchemeConstants.JwtSessionAuthenticationType,
                     ValidateLifetime = true,
                     ValidateAudience = false,
                     ValidateIssuer = false,

@@ -505,7 +505,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
     }
 
     private static ClaimsIdentity Identity(Credential credential, int userId) => credential == Credential.Session
-        ? new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Bearer")
+        ? new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], AuthenticationSchemeConstants.JwtSessionAuthenticationType)
         : new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString()), new Claim(SquidClaimTypes.ApiKeyId, "801"), new Claim(SquidClaimTypes.ApiKeyKind, (credential == Credential.AiAgentKey ? ApiKeyKind.AiAgent : ApiKeyKind.User).ToString())], AuthenticationSchemeConstants.ApiKeyAuthenticationScheme);
 
     private static void AsCaller(ContainerBuilder builder, int userId, FixtureBinder binder)
