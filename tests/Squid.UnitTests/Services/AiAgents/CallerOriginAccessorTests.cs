@@ -31,7 +31,8 @@ public sealed class CallerOriginAccessorTests
         NoneEntryWithAiAgentKey,
         PackageUploadTicket,
         TargetEnrollmentTicket,
-        UnknownFutureScheme
+        UnknownFutureScheme,
+        SecondJwtBearerSchemeWithDefaults
     }
 
     [Theory]
@@ -80,6 +81,7 @@ public sealed class CallerOriginAccessorTests
     [InlineData(Caller.PackageUploadTicket, false)]
     [InlineData(Caller.TargetEnrollmentTicket, false)]
     [InlineData(Caller.UnknownFutureScheme, false)]
+    [InlineData(Caller.SecondJwtBearerSchemeWithDefaults, false)]
     public void IsInteractiveSession_OnlyForAJwtSession_WithNoApiKeyAnywhere_AndNoAiAgentEntry(Caller caller, bool expected)
     {
         new HttpCallerOriginAccessor(AccessorFor(caller)).IsInteractiveSession.ShouldBe(expected);
@@ -89,7 +91,7 @@ public sealed class CallerOriginAccessorTests
     public void InteractiveSessionAuthenticationType_IsPinned()
     {
         // The allowlisted value, also set on the bearer validation parameters: renaming it silently demotes every signed-in person to "not interactive".
-        AuthenticationSchemeConstants.JwtSessionAuthenticationType.ShouldBe("AuthenticationTypes.Federation");
+        AuthenticationSchemeConstants.JwtSessionAuthenticationType.ShouldBe("SquidJwtSession");
     }
 
     [Theory]
@@ -124,6 +126,8 @@ public sealed class CallerOriginAccessorTests
         Caller.TargetEnrollmentTicket => Accessor(Request(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "11")], AuthenticationSchemeConstants.TargetEnrollmentTicketScheme))),
         // The regression the allowlist exists for: a scheme added tomorrow must not inherit what only a person's sign-in may do.
         Caller.UnknownFutureScheme => Accessor(Request(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "11")], "SomeFutureScheme"))),
+        // Another JwtBearer scheme with default parameters stamps the library default, which must not read as the interactive login.
+        Caller.SecondJwtBearerSchemeWithDefaults => Accessor(Request(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "11")], "AuthenticationTypes.Federation"))),
         _ => throw new ArgumentOutOfRangeException(nameof(caller))
     };
 
