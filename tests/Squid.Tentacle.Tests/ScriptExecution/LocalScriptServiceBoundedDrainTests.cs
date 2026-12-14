@@ -32,6 +32,11 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     private readonly List<string> _tickets = new();
     private readonly List<LocalScriptService> _services = new();
 
+    public LocalScriptServiceBoundedDrainTests()
+    {
+        DiskSpaceChecker.Enabled = false;
+    }
+
     [Fact]
     public void RestartWithLaunchIntentButNoTreeReceipt_DoesNotConfirmStopInEitherProtocol()
     {
@@ -449,7 +454,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     [InlineData(true)]
     public void CancelAfterNaturalCompleteAndRestart_UsesGroupReceiptForTheKnownTicket(bool v2)
     {
-        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsLinux()) return;
 
         var service = NewService();
         var ticket = NewTicket();
@@ -469,6 +474,173 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
 
         Directory.Exists(WorkDir(ticket)).ShouldBeFalse();
         Cancel(NewService(), ticket, v2).ShouldBe((true, true));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MacOS_NormalDeploymentCancel_ReleasesIsolationMutexWithoutClaimingStopProof(bool v2)
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+
+        var service = NewService();
+        var ticket = NewTicket();
+        var followUp = NewTicket();
+        var mutexName = $"macos-cancel-mutex-{Guid.NewGuid():N}";
+
+        if (v2)
+        {
+            service.StartScript(new StartScriptCommandV2
+            {
+                ScriptTicket = ticket,
+                ScriptBody = "echo running; sleep 60",
+                TaskId = "42",
+                Isolation = ScriptIsolationLevel.FullIsolation,
+                IsolationMutexName = mutexName,
+                ScriptIsolationMutexTimeout = TimeSpan.FromSeconds(5)
+            });
+
+            var cancelled = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+            cancelled.State.ShouldBe(ScriptStateV2.Completed);
+            cancelled.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+            cancelled.StopConfirmed.ShouldBeFalse();
+            cancelled.KnownTicketStopConfirmed.ShouldBeFalse();
+        }
+        else
+        {
+            service.StartScript(new StartScriptCommand(
+                ticket, "echo running; sleep 60", ScriptIsolationLevel.FullIsolation,
+                TimeSpan.FromSeconds(5), mutexName, [], "42", TimeSpan.Zero));
+
+            var cancelled = service.CancelScript(new CancelScriptCommand(ticket, 0));
+            cancelled.State.ShouldBe(ProcessState.Complete);
+            cancelled.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+            cancelled.StopConfirmed.ShouldBeFalse();
+            cancelled.KnownTicketStopConfirmed.ShouldBeFalse();
+        }
+
+        // The cancelled script must have released ScriptIsolationMutex so the next deployment does not deadlock.
+        var next = service.StartScript(new StartScriptCommand(
+            followUp, "echo after-cancel; exit 0", ScriptIsolationLevel.FullIsolation,
+            TimeSpan.FromSeconds(2), mutexName, [], "43", TimeSpan.FromSeconds(5)));
+        next.State.ShouldBe(ProcessState.Complete);
+        next.ExitCode.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MacOS_AfterRestartWithLaunchIntentAndPersistedCompletion_DoesNotWedgeGetStatusOrComplete(bool v2)
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+
+        var ticket = NewTicket();
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        ledger.RecordLaunchIntent(ticket.TaskId);
+
+        var workDir = WorkDir(ticket);
+        Directory.CreateDirectory(workDir);
+        new ScriptStateStore(workDir).Save(new ScriptState
+        {
+            TicketId = ticket.TaskId,
+            Progress = ScriptProgress.Complete,
+            ExitCode = 7,
+            CreatedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow
+        });
+
+        var restarted = NewService();
+        if (v2)
+        {
+            var status = restarted.GetStatus(new ScriptStatusRequestV2(ticket, 0));
+            status.State.ShouldBe(ScriptStateV2.Completed);
+            status.ExitCode.ShouldBe(7);
+
+            var complete = restarted.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
+            complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+            complete.FinalStatus!.ExitCode.ShouldBe(7);
+        }
+        else
+        {
+            var status = restarted.GetStatus(new ScriptStatusRequest(ticket, 0));
+            status.State.ShouldBe(ProcessState.Complete);
+            status.ExitCode.ShouldBe(7);
+
+            var complete = restarted.CompleteScript(new CompleteScriptCommand(ticket, 0));
+            complete.State.ShouldBe(ProcessState.Complete);
+            complete.ExitCode.ShouldBe(7);
+        }
+
+        ledger.HasLaunchIntent(ticket.TaskId).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WindowsCrashRecovery_CancelAfterPreviousOwnerDied_ConfirmsKnownTicketStop(bool v2)
+    {
+        var ticket = NewTicket();
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        var crashedEpoch = Guid.NewGuid().ToString("N");
+        var restartedEpoch = Guid.NewGuid().ToString("N");
+
+        ledger.RecordLaunchIntent(ticket.TaskId);
+        ledger.RecordWindowsJobOwner(ticket.TaskId, crashedEpoch, int.MaxValue, DateTimeOffset.UtcNow - TimeSpan.FromHours(1));
+
+        var restarted = NewService();
+        restarted.IsWindowsForTests = () => true;
+        restarted.ProcessEpochOverrideForTests = restartedEpoch;
+
+        Cancel(restarted, ticket, v2).ShouldBe((true, true));
+        ledger.HasLaunchIntent(ticket.TaskId).ShouldBeFalse();
+        ledger.ReadWindowsJobOwner(ticket.TaskId).ShouldBeNull();
+        ledger.HasKnownLocalTicketStop(ticket.TaskId).ShouldBeTrue();
+
+        var secondRestart = NewService();
+        secondRestart.IsWindowsForTests = () => true;
+        secondRestart.ProcessEpochOverrideForTests = Guid.NewGuid().ToString("N");
+        Cancel(secondRestart, ticket, !v2).ShouldBe((true, true));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WindowsCrashRecovery_CancelWhileSameEpochOrLiveOwnerHoldsJob_RemainsPendingUntilOwnerExits(bool v2)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var ticket = NewTicket();
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        var ownerEpoch = Guid.NewGuid().ToString("N");
+
+        using var liveOwner = Process.Start(new ProcessStartInfo("/bin/sleep", "30") { UseShellExecute = false })!;
+        try
+        {
+            ledger.RecordLaunchIntent(ticket.TaskId);
+            ledger.RecordWindowsJobOwner(ticket.TaskId, ownerEpoch, liveOwner.Id, liveOwner.StartTime.ToUniversalTime());
+
+            // Same process epoch (e.g. second service instance in same process) cannot claim KillOnJobClose.
+            var sameProcess = NewService();
+            sameProcess.IsWindowsForTests = () => true;
+            sameProcess.ProcessEpochOverrideForTests = ownerEpoch;
+            Cancel(sameProcess, ticket, v2).ShouldBe((false, false));
+
+            // Different epoch while previous owner process is still alive also cannot claim KillOnJobClose yet.
+            var overlappingRestart = NewService();
+            overlappingRestart.IsWindowsForTests = () => true;
+            overlappingRestart.ProcessEpochOverrideForTests = Guid.NewGuid().ToString("N");
+            Cancel(overlappingRestart, ticket, v2).ShouldBe((false, false));
+
+            // Once the previous owner dies, Windows closes its KillOnJobClose job handle -> confirmed stop.
+            liveOwner.Kill();
+            liveOwner.WaitForExit(5000).ShouldBeTrue();
+
+            Cancel(overlappingRestart, ticket, v2).ShouldBe((true, true));
+        }
+        finally
+        {
+            if (!liveOwner.HasExited) liveOwner.Kill();
+        }
     }
 
     private static void AssertCompletePending(LocalScriptService service, ScriptTicket ticket, bool v2)

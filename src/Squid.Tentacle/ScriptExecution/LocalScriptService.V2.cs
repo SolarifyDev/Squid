@@ -68,7 +68,7 @@ public partial class LocalScriptService
     public ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command)
     {
         var status = CancelLocal(command.Ticket, command.LastLogSequence, reportNaturalExit: true);
-        return status.StopConfirmed
+        return status.State == ProcessState.Complete
             ? ScriptV2Mapping.FromV1Terminal(status)
             : ScriptV2Mapping.Pending(command.Ticket, command.LastLogSequence);
     }
@@ -262,7 +262,7 @@ public partial class LocalScriptService
     private CompleteScriptResponseV2 ReleasePersistedV2(ScriptTicket ticket, ScriptStatusResponseV2 persisted)
     {
         if (persisted.State is ScriptStateV2.Running or ScriptStateV2.Pending) return ScriptV2Mapping.NotYetComplete(persisted);
-        if (IsPosix && persisted.State == ScriptStateV2.Completed && !_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId))
+        if (UsesLinuxSupervisor && persisted.State == ScriptStateV2.Completed && !_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId))
             return ScriptV2Mapping.NotYetComplete(ScriptV2Mapping.Pending(ticket, persisted.NextLogSequence));
 
         // Without a durable tombstone the persisted state is the only record of the result: keep it (a repeated Complete retries).
