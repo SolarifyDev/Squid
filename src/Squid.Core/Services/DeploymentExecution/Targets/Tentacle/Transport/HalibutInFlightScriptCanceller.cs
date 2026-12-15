@@ -65,14 +65,29 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         var endpoints = await ResolveEndpointsAsync(scripts, ct).ConfigureAwait(false);
 
         var confirmed = await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, waitForStop, ct))).ConfigureAwait(false);
-        if (confirmed.Any(stopped => !stopped)) return false;
 
-        // The store shares the scoped DbContext. Persist confirmations serially.
+        // The store shares the scoped DbContext. Persist each confirmed stop serially even on partial failure,
+        // so already-stopped targets are cleared and cannot wedge future sweeps if they restart with a new epoch.
+        var allCleared = true;
         if (clearConfirmed)
-            foreach (var script in scripts)
-                await _store.ClearIfCurrentAsync(serverTaskId, script.Slot, script.Ticket, ct).ConfigureAwait(false);
+        {
+            for (var i = 0; i < scripts.Count; i++)
+            {
+                if (!confirmed[i]) continue;
 
-        return true;
+                try
+                {
+                    await _store.ClearIfCurrentAsync(serverTaskId, scripts[i].Slot, scripts[i].Ticket, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    Log.Warning(ex, "[Cancel] Could not clear confirmed script {Ticket} on machine {MachineId} for task {TaskId}", scripts[i].Ticket, scripts[i].Slot.MachineId, serverTaskId);
+                    allCleared = false;
+                }
+            }
+        }
+
+        return allCleared && confirmed.All(stopped => stopped);
     }
 
     private async Task<IReadOnlyList<InFlightScript>> ListScriptsAsync(int serverTaskId, CancellationToken ct)

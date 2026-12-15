@@ -25,6 +25,12 @@ public interface IServerTaskLeaseDataProvider : IScopedDependency
     /// <summary>Renews the lease only while <paramref name="owner"/> still holds it on a running task; returns 0 when it does not.</summary>
     Task<int> RenewAsync(int taskId, string owner, CancellationToken ct = default);
 
+    /// <summary>
+    /// Marks a reaper's running claim immediately stale again so the next sweep can retry promptly instead of waiting a full stale window,
+    /// while matching <paramref name="owner"/> and running state so another node's active lease is never modified.
+    /// </summary>
+    Task<int> ReleaseStaleClaimAsync(int taskId, string owner, TimeSpan staleAfter, CancellationToken ct = default);
+
     Task<List<StaleServerTask>> GetStaleAsync(TimeSpan staleAfter, int take, CancellationToken ct = default);
 
     /// <summary>Moves a stale task to <paramref name="toState"/> only if it is still in that state, held by the same owner and as stale as when it was read; returns 0 when it lost the race.</summary>
@@ -55,6 +61,12 @@ public class ServerTaskLeaseDataProvider(IRepository repository) : IServerTaskLe
         => repository.ExecuteUpdateAsync<ServerTaskEntity>(
             t => t.Id == taskId && t.LeaseOwner == owner && (t.State == TaskState.Executing || t.State == TaskState.Cancelling),
             s => s.SetProperty(t => t.LeaseRenewedAt, t => DateTimeOffset.UtcNow),
+            ct);
+
+    public Task<int> ReleaseStaleClaimAsync(int taskId, string owner, TimeSpan staleAfter, CancellationToken ct = default)
+        => repository.ExecuteUpdateAsync<ServerTaskEntity>(
+            t => t.Id == taskId && t.LeaseOwner == owner && (t.State == TaskState.Executing || t.State == TaskState.Cancelling),
+            s => s.SetProperty(t => t.LeaseRenewedAt, t => DateTimeOffset.UtcNow - staleAfter),
             ct);
 
     public async Task<List<StaleServerTask>> GetStaleAsync(TimeSpan staleAfter, int take, CancellationToken ct = default)

@@ -144,6 +144,112 @@ public class ServerTaskLeaseReaperServiceTests
         order.ShouldBe(confirmed ? ["agent", "state", "checkpoint"] : ["agent"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConfirmAndRecover_TransientCancelFailure_DisposesLeaseThenReleasesStaleClaim(bool isRunbook)
+    {
+        var task = new StaleServerTask(8, isRunbook ? TaskState.Executing : TaskState.Cancelling, "old-worker")
+        {
+            ServerTaskType = isRunbook ? RunbookTaskTypes.Runbook : null
+        };
+        Stale(task);
+
+        string claimedOwner = null;
+        var order = new List<string>();
+        _leases.Setup(l => l.ClaimRunningAsync(8, It.IsAny<string>(), StaleAfter, It.IsAny<CancellationToken>()))
+            .Callback<int, string, TimeSpan, CancellationToken>((_, owner, _, _) => claimedOwner = owner)
+            .ReturnsAsync(1);
+        _leases.Setup(l => l.ReleaseStaleClaimAsync(8, It.IsAny<string>(), StaleAfter, It.IsAny<CancellationToken>()))
+            .Callback<int, string, TimeSpan, CancellationToken>((_, owner, _, _) => order.Add($"release:{owner}"))
+            .ReturnsAsync(1);
+
+        var lease = new Mock<IServerTaskLease>();
+        lease.SetupGet(l => l.IsLost).Returns(false);
+        lease.SetupGet(l => l.LostToken).Returns(CancellationToken.None);
+        lease.Setup(l => l.DisposeAsync())
+            .Callback(() => order.Add("dispose-lease"))
+            .Returns(ValueTask.CompletedTask);
+        _keeper.Setup(k => k.Start(8, It.IsAny<string>())).Returns(lease.Object);
+
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>()))
+            .Callback(() => order.Add("cancel"))
+            .ReturnsAsync(false);
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>()))
+            .Callback(() => order.Add("cancel"))
+            .ReturnsAsync(false);
+
+        var service = new ServerTaskLeaseReaperService(_leases.Object, _taskService.Object, _checkpoints.Object,
+            _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object,
+            keeper: _keeper.Object, runs: isRunbook ? Mock.Of<IRunbookRunDataProvider>() : null);
+
+        (await service.ReapStaleAsync()).ShouldBe(0);
+
+        claimedOwner.ShouldNotBeNullOrWhiteSpace();
+        order.ShouldBe(["cancel", "dispose-lease", $"release:{claimedOwner}"]);
+    }
+
+    [Fact]
+    public async Task ConfirmAndRecover_WhenLeaseWasLost_DoesNotReleaseStaleClaim()
+    {
+        var task = new StaleServerTask(8, TaskState.Cancelling, "old-worker");
+        Stale(task);
+        ClaimCancelling(task.Id);
+
+        var lease = new Mock<IServerTaskLease>();
+        lease.SetupGet(l => l.IsLost).Returns(true);
+        lease.SetupGet(l => l.LostToken).Returns(CancellationToken.None);
+        _keeper.Setup(k => k.Start(8, It.IsAny<string>())).Returns(lease.Object);
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        (await Service().ReapStaleAsync()).ShouldBe(0);
+
+        _leases.Verify(l => l.ReleaseStaleClaimAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ConfirmAndRecover_WhenRecoverySucceeds_DoesNotReleaseStaleClaim()
+    {
+        var task = new StaleServerTask(8, TaskState.Cancelling, "old-worker");
+        Stale(task);
+        ClaimCancelling(task.Id);
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        (await Service().ReapStaleAsync()).ShouldBe(1);
+
+        _leases.Verify(l => l.ReleaseStaleClaimAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ConfirmAndRecover_TransientCancelFailure_NextSweepRetriesPromptlyWithoutWaitingStaleWindow()
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var provider = new InMemoryLeaseProvider(
+            id: 42,
+            state: TaskState.Cancelling,
+            owner: "dead-pod:1",
+            renewedAt: now - StaleAfter - TimeSpan.FromMinutes(1),
+            clock: () => now);
+        var attempt = 0;
+        _scriptCanceller.Setup(c => c.TryCancelAllAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++attempt >= 2);
+
+        var service = new ServerTaskLeaseReaperService(provider, _taskService.Object, _checkpoints.Object,
+            _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object,
+            keeper: _keeper.Object);
+
+        // Sweep 1: transient cancel failure claims then releases the lease back to stale.
+        (await service.ReapStaleAsync()).ShouldBe(0);
+
+        // Sweep 2: only 1 minute later (well inside the 5-minute stale window), the task is immediately retried and recovered.
+        now += TimeSpan.FromMinutes(1);
+        (await service.ReapStaleAsync()).ShouldBe(1);
+
+        attempt.ShouldBe(2);
+        _taskService.Verify(s => s.TransitionStateAsync(42, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        _checkpoints.Verify(c => c.DeleteAsync(42, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // Paused/other rows are never recovered even if one slipped into the candidate list.
     [Theory]
     [InlineData(TaskState.Paused)]
@@ -286,4 +392,56 @@ public class ServerTaskLeaseReaperServiceTests
 
     private void ClaimCancelling(int taskId)
         => _leases.Setup(l => l.ClaimRunningAsync(taskId, It.IsAny<string>(), StaleAfter, It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+    private sealed class InMemoryLeaseProvider(int id, string state, string owner, DateTimeOffset? renewedAt, Func<DateTimeOffset> clock)
+        : IServerTaskLeaseDataProvider
+    {
+        private string _state = state;
+        private string _owner = owner;
+        private DateTimeOffset? _renewedAt = renewedAt;
+
+        public Task<int> AcquireAsync(int taskId, string newOwner, TimeSpan staleAfter, CancellationToken ct = default)
+            => ClaimRunningAsync(taskId, newOwner, staleAfter, ct);
+
+        public Task<int> ClaimRunningAsync(int taskId, string newOwner, TimeSpan staleAfter, CancellationToken ct = default)
+        {
+            if (taskId != id || !IsRunning() || !IsStale(staleAfter)) return Task.FromResult(0);
+            _owner = newOwner;
+            _renewedAt = clock();
+            return Task.FromResult(1);
+        }
+
+        public Task<int> RenewAsync(int taskId, string currentOwner, CancellationToken ct = default)
+        {
+            if (taskId != id || _owner != currentOwner || !IsRunning()) return Task.FromResult(0);
+            _renewedAt = clock();
+            return Task.FromResult(1);
+        }
+
+        public Task<int> ReleaseStaleClaimAsync(int taskId, string currentOwner, TimeSpan staleAfter, CancellationToken ct = default)
+        {
+            if (taskId != id || _owner != currentOwner || !IsRunning()) return Task.FromResult(0);
+            _renewedAt = clock() - staleAfter;
+            return Task.FromResult(1);
+        }
+
+        public Task<List<StaleServerTask>> GetStaleAsync(TimeSpan staleAfter, int take, CancellationToken ct = default)
+        {
+            var result = new List<StaleServerTask>();
+            if (IsRunning() && IsStale(staleAfter))
+                result.Add(new StaleServerTask(id, _state, _owner));
+            return Task.FromResult(result);
+        }
+
+        public Task<int> RecoverAsync(StaleServerTask task, string toState, TimeSpan staleAfter, CancellationToken ct = default)
+            => Task.FromResult(0);
+
+        public Task<long> GetMaxLogSequenceAsync(int taskId, CancellationToken ct = default) => Task.FromResult(0L);
+
+        public Task<int> CountLogsFromSourceAsync(int taskId, string source, CancellationToken ct = default) => Task.FromResult(0);
+
+        private bool IsRunning() => _state == TaskState.Executing || _state == TaskState.Cancelling;
+
+        private bool IsStale(TimeSpan staleAfter) => _renewedAt != null && _renewedAt <= clock() - staleAfter;
+    }
 }

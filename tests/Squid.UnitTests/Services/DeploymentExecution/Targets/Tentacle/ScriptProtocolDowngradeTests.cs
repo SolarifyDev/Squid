@@ -359,19 +359,24 @@ public class ScriptProtocolDowngradeTests
         recorded.StopFenceEpoch.ShouldBe(epoch);
     }
 
-    [Fact]
-    public async Task NormalLeasedDeployment_ColdCacheAgainstMacOSFencedAgent_DisablesStopProofAndOmitsEpoch()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NormalLeasedDeployment_ColdCacheAgainstMacOSFencedAgent_DisablesStopProofOmitsEpochAndDoesNotSetLegacyDispatchOnly(bool v2)
     {
         _cache.Invalidate(MachineId);
         var epoch = Guid.NewGuid().ToString("N");
+        var services = new List<string> { "IScriptService/v1", ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + epoch };
+        if (v2) services.Add(ScriptServiceCapabilities.V2);
         _refresher.AgentAnswer = new MachineRuntimeCapabilities
         {
             Os = AgentOperatingSystems.MacOS,
-            SupportedServices = ["IScriptService/v1", ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + epoch]
+            SupportedServices = services
         };
         var store = new Moq.Mock<IInFlightScriptStore>();
         ScriptDispatchEndpoint recorded = null;
-        store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(), ScriptProtocolVersion.V1, Moq.It.IsAny<ScriptDispatchEndpoint>(), "pod-1:run-1", CancellationToken.None))
+        store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(),
+                v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1, Moq.It.IsAny<ScriptDispatchEndpoint>(), "pod-1:run-1", CancellationToken.None))
             .Callback<int, DispatchSlot, string, ScriptProtocolVersion, ScriptDispatchEndpoint, string, CancellationToken>((_, _, _, _, ep, _, _) => recorded = ep)
             .Returns(Task.CompletedTask);
         store.Setup(s => s.ClearIfCurrentAsync(777, Slot, Moq.It.IsAny<string>(), CancellationToken.None)).Returns(Task.CompletedTask);
@@ -387,6 +392,123 @@ public class ScriptProtocolDowngradeTests
         recorded.ShouldNotBeNull();
         recorded.StopProofRequired.ShouldBe(false);
         recorded.StopFenceEpoch.ShouldBeNull();
+        if (v2)
+            _v2.StartCommands.ShouldHaveSingleItem().LegacyDispatchOnly.ShouldBeFalse();
+        else
+            _v1.StartCommands.ShouldHaveSingleItem().LegacyDispatchOnly.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NormalLeasedDeployment_AgainstRealMacOSTentacleHalibutHost_SucceedsWhileRunbookIsRejected(bool v2)
+    {
+        using var agentCert = CreateSelfSignedCert("CN=macos-fenced-agent");
+        using var serverCert = CreateSelfSignedCert("CN=macos-fenced-server");
+        var limits = global::Halibut.Diagnostics.HalibutTimeoutsAndLimits.RecommendedValues();
+        var scriptService = new StubTentacleScriptService(v2);
+        var capabilities = new Squid.Tentacle.Core.CapabilitiesService(
+            new Dictionary<string, string> { ["os"] = AgentOperatingSystems.MacOS },
+            advertiseScriptServiceV2: v2);
+        await using var host = new Squid.Tentacle.Halibut.TentacleHalibutHost(
+            agentCert, scriptService, new Squid.Tentacle.Configuration.TentacleSettings(), capabilities);
+        host.StartListening(0, serverCert.Thumbprint);
+        await using var server = new HalibutRuntimeBuilder()
+            .WithServerCertificate(serverCert)
+            .WithHalibutTimeoutsAndLimits(limits)
+            .Build();
+
+        var endpoint = new ServiceEndPoint(new Uri($"https://localhost:{host.ListeningPort}/"), agentCert.Thumbprint, limits);
+        var capsResponse = await server.CreateAsyncClient<ICapabilitiesService, IAsyncCapabilitiesService>(endpoint)
+            .GetCapabilitiesAsync(new CapabilitiesRequest());
+        capsResponse.SupportedServices.ShouldContain(ScriptServiceCapabilities.FencedStart);
+
+        _cache.Invalidate(MachineId);
+        _refresher.AgentAnswer = new MachineRuntimeCapabilities
+        {
+            Os = capsResponse.Metadata["os"],
+            SupportedServices = capsResponse.SupportedServices
+        };
+
+        var realV1 = server.CreateAsyncClient<IScriptService, IAsyncScriptService>(endpoint);
+        var realV2 = server.CreateAsyncClient<IScriptServiceV2, IAsyncScriptServiceV2>(endpoint);
+        var realFactories = new FakeClientFactories(realV1, realV2);
+        var machine = new Machine
+        {
+            Id = MachineId,
+            Name = "macos-tentacle",
+            Endpoint = $$"""{"CommunicationStyle":"TentacleListening","Uri":"https://localhost:{{host.ListeningPort}}/","Thumbprint":"{{agentCert.Thumbprint}}"}"""
+        };
+
+        // Runbook dispatch to the same real macOS Tentacle must still be rejected before reaching the host.
+        var runbookRequest = Request();
+        runbookRequest.Machine = machine;
+        runbookRequest.RequiredDispatchLeaseOwner = "pod-1:run-rb";
+        runbookRequest.IsRunbook = true;
+        runbookRequest.RetainTicketOnTimeout = true;
+
+        var error = await Assert.ThrowsAnyAsync<DeploymentTargetException>(() =>
+            Strategy(realFactories).ExecuteScriptAsync(runbookRequest, CancellationToken.None));
+        error.Message.ShouldContain("cannot verify that all script descendants stopped");
+        scriptService.StartCalls.ShouldBe(0);
+
+        // Normal leased deployment to the same real macOS Tentacle must succeed (LegacyDispatchOnly = false).
+        var store = new Moq.Mock<IInFlightScriptStore>();
+        ScriptDispatchEndpoint recorded = null;
+        store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(),
+                v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1, Moq.It.IsAny<ScriptDispatchEndpoint>(), "pod-1:run-deploy", CancellationToken.None))
+            .Callback<int, DispatchSlot, string, ScriptProtocolVersion, ScriptDispatchEndpoint, string, CancellationToken>((_, _, _, _, ep, _, _) => recorded = ep)
+            .Returns(Task.CompletedTask);
+        store.Setup(s => s.ClearIfCurrentAsync(777, Slot, Moq.It.IsAny<string>(), CancellationToken.None)).Returns(Task.CompletedTask);
+
+        var deployRequest = Request();
+        deployRequest.Machine = machine;
+        deployRequest.RequiredDispatchLeaseOwner = "pod-1:run-deploy";
+        deployRequest.IsRunbook = false;
+        deployRequest.RetainTicketOnTimeout = false;
+
+        var result = await Strategy(realFactories, store: store.Object).ExecuteScriptAsync(deployRequest, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        scriptService.StartCalls.ShouldBe(1);
+        recorded.ShouldNotBeNull();
+        recorded.StopProofRequired.ShouldBe(false);
+        recorded.StopFenceEpoch.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task NormalLeasedDeployment_ResumeOnMacOSFencedAgent_KeepsStopProofDisabled()
+    {
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        var endpoint = HalibutMachineExecutionStrategy.ParseMachineEndpoint(_machine);
+        var epoch = Guid.NewGuid().ToString("N");
+        var record = new InFlightScript(Slot, ticket.TaskId, ScriptProtocolVersion.V2)
+        {
+            Endpoint = new ScriptDispatchEndpoint(endpoint.BaseUri.AbsoluteUri, endpoint.RemoteThumbprint)
+            {
+                StopProofRequired = false,
+                StopFenceEpoch = null
+            }
+        };
+        var store = new Moq.Mock<IInFlightScriptStore>();
+        store.Setup(s => s.TryGetDispatchAsync(777, Slot, CancellationToken.None)).ReturnsAsync(record);
+        store.Setup(s => s.ClearIfCurrentAsync(777, Slot, ticket.TaskId, CancellationToken.None)).Returns(Task.CompletedTask);
+        _refresher.AgentAnswer = new MachineRuntimeCapabilities
+        {
+            Os = AgentOperatingSystems.MacOS,
+            SupportedServices = ["IScriptService/v1", ScriptServiceCapabilities.V2, ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + epoch]
+        };
+        _v2.Know(ticket.TaskId);
+
+        var request = Request();
+        request.RequiredDispatchLeaseOwner = "pod-1:run-1";
+        request.IsRunbook = false;
+        request.RetainTicketOnTimeout = false;
+
+        var result = await Strategy(store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        request.StopProofRequired.ShouldBe(false);
     }
 
     [Fact]
@@ -832,5 +954,54 @@ public class ScriptProtocolDowngradeTests
         public Task<ScriptStatusResponse> CancelScriptAsync(CancelScriptCommand command) => throw _failure;
 
         public Task<ScriptStatusResponse> CompleteScriptAsync(CompleteScriptCommand command) => throw _failure;
+    }
+
+    private static System.Security.Cryptography.X509Certificates.X509Certificate2 CreateSelfSignedCert(string subject)
+    {
+        using var rsa = System.Security.Cryptography.RSA.Create(2048);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+            subject, rsa, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+        using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+        return System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(cert.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx), null);
+    }
+
+    private sealed class StubTentacleScriptService : IScriptService, IScriptServiceV2
+    {
+        private readonly bool _enableV2;
+
+        public StubTentacleScriptService(bool enableV2) => _enableV2 = enableV2;
+
+        public int StartCalls { get; private set; }
+
+        public ScriptStatusResponse StartScript(StartScriptCommand command)
+        {
+            StartCalls++;
+            return new ScriptStatusResponse(command.ScriptTicket, ProcessState.Complete, 0, [], 0);
+        }
+
+        public ScriptStatusResponse GetStatus(ScriptStatusRequest request)
+            => new(request.Ticket, ProcessState.Complete, 0, [], 0);
+
+        public ScriptStatusResponse CompleteScript(CompleteScriptCommand command)
+            => new(command.Ticket, ProcessState.Complete, 0, [], 0);
+
+        public ScriptStatusResponse CancelScript(CancelScriptCommand command)
+            => new(command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0);
+
+        public ScriptStatusResponseV2 StartScript(StartScriptCommandV2 command)
+        {
+            if (!_enableV2) throw new InvalidOperationException("V2 unexpectedly invoked");
+            StartCalls++;
+            return new ScriptStatusResponseV2(command.ScriptTicket, ScriptStateV2.Completed, 0, [], 0);
+        }
+
+        public ScriptStatusResponseV2 GetStatus(ScriptStatusRequestV2 request)
+            => new(request.Ticket, ScriptStateV2.Completed, 0, [], 0);
+
+        public ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command)
+            => new(command.Ticket, ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0);
+
+        public CompleteScriptResponseV2 CompleteScript(CompleteScriptCommandV2 command)
+            => new(command.Ticket, CompleteScriptOutcomeV2.Completed, new ScriptStatusResponseV2(command.Ticket, ScriptStateV2.Completed, 0, [], 0));
     }
 }

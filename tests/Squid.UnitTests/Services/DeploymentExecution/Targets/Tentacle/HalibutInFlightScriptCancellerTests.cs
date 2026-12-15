@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Halibut;
@@ -497,9 +498,92 @@ public class HalibutInFlightScriptCancellerTests
             Times.Never);
 
         (await canceller.TryCancelAllAndClearAsync(TaskId)).ShouldBe(lastStopConfirmed);
-        var expected = lastStopConfirmed ? Times.Once() : Times.Never();
-        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, first.Slot, first.Ticket, It.IsAny<CancellationToken>()), expected);
-        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, last.Slot, last.Ticket, It.IsAny<CancellationToken>()), expected);
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, first.Slot, first.Ticket, It.IsAny<CancellationToken>()), Times.Once());
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, last.Slot, last.Ticket, It.IsAny<CancellationToken>()), lastStopConfirmed ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task TryCancelAllAndClear_PartialMultiTargetFailure_ClearsConfirmedTargetAndPreventsEpochWedgeOnRetry()
+    {
+        var slotA = new DispatchSlot(1, 10, 100);
+        var slotB = new DispatchSlot(2, 10, 100);
+        var scriptA = new InFlightScript(slotA, "ticket-a", ScriptProtocolVersion.V2)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://agent-a.test:10933/", "AAAA1111")
+            {
+                StopProofRequired = true,
+                StopFenceEpoch = "epoch-a-1"
+            }
+        };
+        var scriptB = new InFlightScript(slotB, "ticket-b", ScriptProtocolVersion.V2)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://agent-b.test:10933/", "BBBB2222")
+            {
+                StopProofRequired = true,
+                StopFenceEpoch = "epoch-b-1"
+            }
+        };
+
+        var ledger = new List<InFlightScript> { scriptA, scriptB };
+        _store.Setup(s => s.ListAsync(TaskId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ledger.ToList());
+        _store.Setup(s => s.ClearIfCurrentAsync(TaskId, It.IsAny<DispatchSlot>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<int, DispatchSlot, string, CancellationToken>((_, slot, ticket, _) =>
+                ledger.RemoveAll(s => s.Slot == slot && s.Ticket == ticket))
+            .Returns(Task.CompletedTask);
+
+        var agentARestarted = false;
+        var agentBReachable = false;
+        var v2 = new Mock<IAsyncScriptServiceV2>();
+        v2.Setup(a => a.CancelScriptAsync(It.IsAny<CancelScriptCommandV2>()))
+            .ReturnsAsync((CancelScriptCommandV2 cmd) =>
+            {
+                if (cmd.Ticket.TaskId == scriptA.Ticket)
+                {
+                    if (agentARestarted)
+                    {
+                        return new ScriptStatusResponseV2(cmd.Ticket, ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
+                        {
+                            StopConfirmed = true,
+                            KnownTicketStopConfirmed = false,
+                            StartFenceEpoch = "epoch-a-restarted"
+                        };
+                    }
+
+                    return new ScriptStatusResponseV2(cmd.Ticket, ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = true,
+                        StartFenceEpoch = "epoch-a-1"
+                    };
+                }
+
+                if (!agentBReachable)
+                    throw new HalibutClientException("agent-b unreachable");
+
+                return new ScriptStatusResponseV2(cmd.Ticket, ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
+                {
+                    StopConfirmed = true,
+                    KnownTicketStopConfirmed = true,
+                    StartFenceEpoch = "epoch-b-1"
+                };
+            });
+
+        var canceller = Canceller(new FakeV1Agent(_events), v2.Object);
+
+        // Sweep 1: target A confirms stop while target B fails. Target A must be cleared immediately.
+        (await canceller.TryCancelAllAndClearAsync(TaskId)).ShouldBeFalse();
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, slotA, scriptA.Ticket, It.IsAny<CancellationToken>()), Times.Once);
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, slotB, scriptB.Ticket, It.IsAny<CancellationToken>()), Times.Never);
+        ledger.ShouldHaveSingleItem().Ticket.ShouldBe(scriptB.Ticket);
+
+        // Target A restarts with a new epoch (would fail confirmation if still recorded), while target B recovers.
+        agentARestarted = true;
+        agentBReachable = true;
+
+        (await canceller.TryCancelAllAndClearAsync(TaskId)).ShouldBeTrue();
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, slotB, scriptB.Ticket, It.IsAny<CancellationToken>()), Times.Once);
+        ledger.ShouldBeEmpty();
     }
 
     [Theory]
