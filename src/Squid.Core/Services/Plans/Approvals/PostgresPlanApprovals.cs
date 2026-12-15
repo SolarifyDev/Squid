@@ -22,10 +22,10 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
 
     private const string FindSql = "SELECT status FROM plan_approval WHERE plan_id = $1 AND user_id = $2";
 
-    private const string DecideSql = "UPDATE plan_approval SET status = $3, decided_by = $2, decided_at = now() WHERE plan_id = $1 AND user_id = $2 AND status = $4 AND expires_at > now() RETURNING run_id";
+    public const string DecideSql = "UPDATE plan_approval SET status = $3, decided_by = $2, decided_at = now() WHERE plan_id = $1 AND user_id = $2 AND status = $4 AND expires_at > now() RETURNING run_id";
 
     // The assistant run that asked, if it waits for this plan, is queued again in the decision's own transaction (no row: no run waits, nothing to do). A second decision cannot get here (the row is no longer pending), and a run already woken no longer matches.
-    private const string WakeRunSql = "UPDATE assistant_run SET status = 'Queued' WHERE id = $1 AND status = 'AwaitingApproval' AND awaiting_plan_id = $2";
+    public const string WakeRunSql = "UPDATE assistant_run SET status = 'Queued' WHERE id = $1 AND status = 'AwaitingApproval' AND awaiting_plan_id = $2";
 
     private const string GetSql = "SELECT a.plan_id, a.space_id, a.status, a.confirmation_json::text, a.expires_at, a.created_date, a.run_id, a.requester_origin, a.requester_label, r.conversation_id FROM plan_approval a LEFT JOIN assistant_run r ON r.id = a.run_id WHERE a.plan_id = $1 AND a.user_id = $2";
 
