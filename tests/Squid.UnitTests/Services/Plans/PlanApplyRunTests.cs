@@ -312,6 +312,26 @@ public class PlanApplyRunTests
         _applied.Verify(a => a.TryTakeApprovedAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // The plan was previewed (and approved) with the second operation's environment unknown: it comes from the first operation's result. Once resolved it is protected, and
+    // the assistant may never apply in a protected environment, approval or not: the operation fails with the assistant's own error kind and the plan stops there.
+    [Fact]
+    public async Task AnAssistantsAllowedOperation_ReachingAProtectedEnvironmentOnlyThroughAResolvedReference_IsRefusedAtRunTime()
+    {
+        _operations.Clear();
+        _operations.Add(new PlanOperationDto { Ref = "a", OperationId = "Deployment_CreateDeployment" });
+        _operations.Add(new PlanOperationDto { Ref = "b", OperationId = "Deployment_CreateDeployment" });
+        _approvals.Setup(a => a.FindAsync("plan-1", UserId, It.IsAny<CancellationToken>())).ReturnsAsync(PlanApprovalStatus.Approved);
+        _applied.Setup(a => a.TryTakeApprovedAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ApprovedTakeResult(ApprovedTake.Taken, Lock));
+        _service = SummarizingService(AssistantOrigin(), new Squid.Core.Services.Assistant.Writes.AssistantWritePolicy(), messageReasons: [new PlanRiskReasonDto { Code = PlanRiskReasonDto.ProtectedEnvironment, EnvironmentId = 3, EnvironmentName = "Production" }], binder: new FixedBinder(o => o.Ref == "b" ? Bound([new PlanReferenceSite("Name", "a", "/name")]) : Bound()));
+
+        var result = await _service.ApplyAsync(Command(ChangeRisk.High), CancellationToken.None);
+
+        result.Operations[0].Status.ShouldBe(PlanOperationStatus.Applied);
+        result.Operations[1].Status.ShouldBe(PlanOperationStatus.Failed);
+        result.Operations[1].Errors.ShouldHaveSingleItem().Code.ShouldBe(Squid.Core.Services.Assistant.Writes.Exceptions.AssistantProtectedEnvironmentException.ErrorKind);
+        _mediator.Verify(m => m.SendAsync<CreateEnvironmentCommand, CreateEnvironmentResponse>(It.IsAny<CreateEnvironmentCommand>(), It.IsAny<CancellationToken>()), Times.Exactly(3), "the two dry runs and the first operation reach the pipe; the refused operation does not");
+    }
+
     [Fact]
     public async Task AResumedPlan_WhoseApprovalWasConsumed_IsConfirmed_AndTheApprovalIsNotConsumedAgain()
     {
@@ -393,14 +413,15 @@ public class PlanApplyRunTests
     }
 
     // A service that can build the summary a refused High plan shows: the operation is dry-run through the pipe and halted before its handler.
-    private PlanService SummarizingService(ICallerOriginAccessor origin = null, Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy assistantWrites = null, IReadOnlyList<PlanRiskReasonDto> reasons = null, Squid.Core.Services.AiAgents.IAssistantRunAccessor assistantRun = null)
+    private PlanService SummarizingService(ICallerOriginAccessor origin = null, Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy assistantWrites = null, IReadOnlyList<PlanRiskReasonDto> reasons = null, Squid.Core.Services.AiAgents.IAssistantRunAccessor assistantRun = null, IReadOnlyList<PlanRiskReasonDto> messageReasons = null, IOperationBinder binder = null)
     {
         var dryRun = new DryRunScope();
         var protectedEnvironments = new Mock<IProtectedEnvironmentReasons>();
         protectedEnvironments.Setup(p => p.OfOperationAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<IReadOnlyCollection<PlanTargetDto>>(), It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(reasons?.ToList() ?? []);
+        protectedEnvironments.Setup(p => p.OfMessageAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync(messageReasons?.ToList() ?? []);
         Sends(command => dryRun.IsMarked(command) ? throw new Squid.Core.Middlewares.DryRun.DryRunHaltException(command.GetType()) : Created());
 
-        return Service(origin: origin, protectedEnvironments: protectedEnvironments.Object, dryRun: dryRun, assistantWrites: assistantWrites, assistantRun: assistantRun);
+        return Service(binder, origin, protectedEnvironments.Object, dryRun, assistantWrites, assistantRun);
     }
 
     private void UsesSecretVariable(bool usable = true)

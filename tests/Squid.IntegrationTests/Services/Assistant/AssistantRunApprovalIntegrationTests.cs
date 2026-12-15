@@ -125,6 +125,31 @@ public class AssistantRunApprovalIntegrationTests : IntegrationTestBase<Assistan
         (await StatusOfRunAsync(claim.RunId)).ShouldBe("Queued");
     }
 
+    // The interleaving that lost the wake: the decision has updated the approval and tried to wake the run (still Running, so nothing), and commits only after the pause has read the approval.
+    // The pause must wait for the decision on the approval row, so that its own check, or the decision's wake, sees the other.
+    [Fact]
+    public async Task ADecisionInFlightAcrossAPause_NeverLeavesTheRunAwaitingAnApprovalAlreadyDecided()
+    {
+        var (_, claim) = await RunningAsync();
+        var planId = $"it-asst-{Guid.NewGuid():N}";
+
+        await ApprovalAsync(planId, claim.RunId);
+
+        await using var connection = await Run<AssistantDb, Npgsql.NpgsqlConnection>(db => db.OpenAsync(CancellationToken.None));
+        await using var decision = await connection.BeginTransactionAsync();
+
+        (await AssistantDb.ExecuteAsync(connection, decision, Squid.Core.Services.Plans.Approvals.PostgresPlanApprovals.DecideSql, planId, Alice, (short)PlanApprovalStatus.Approved, (short)PlanApprovalStatus.Pending)).ShouldBe(1);
+        (await AssistantDb.ExecuteAsync(connection, decision, Squid.Core.Services.Plans.Approvals.PostgresPlanApprovals.WakeRunSql, claim.RunId, planId)).ShouldBe(0, "the run is not yet waiting, so the decision's own wake finds nothing");
+
+        var pausing = Task.Run(() => Runs(r => r.PauseAsync(claim.RunId, claim.Attempt, PauseOf(planId), CancellationToken.None)));
+
+        await Task.WhenAny(pausing, Task.Delay(TimeSpan.FromSeconds(1)));
+        await decision.CommitAsync();
+
+        (await pausing).ShouldBeTrue();
+        (await StatusOfRunAsync(claim.RunId)).ShouldBe("Queued", "the decision was made while the pause was in flight: the run must not wait for it");
+    }
+
     // ── Wake ────────────────────────────────────────────────────────────────
 
     [Theory]

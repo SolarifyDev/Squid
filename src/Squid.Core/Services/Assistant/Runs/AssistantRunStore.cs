@@ -31,6 +31,13 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
     /// <summary>The pause: the run (still Running, held by the attempt) waits for the approval, holding no lease.</summary>
     public const string PauseSql = "UPDATE assistant_run SET status = 'AwaitingApproval', awaiting_plan_id = $2, awaiting_tool_call_id = $3, awaiting_arguments_json = $4, awaiting_until = $5, lease_owner = NULL, lease_until = NULL WHERE id = $1 AND status = 'Running'";
 
+    /// <summary>
+    /// First statement of the pause, before the run is locked: the pause and a person's decision (the approval row, then the run) serialise on the approval row, in the order the decision takes its locks. A decision then either
+    /// commits before the pause looks (and <see cref="WakeIfDecidedSql"/> sees it) or waits for the pause to commit (and its own wake sees the run waiting). Without it a decision that had already tried to wake the still-running
+    /// run, and commits after the pause read the approval, would wake nothing.
+    /// </summary>
+    public const string LockApprovalSql = "SELECT 1 FROM plan_approval WHERE plan_id = $1 FOR SHARE";
+
     /// <summary>Run in the pause's own transaction, under the run's row lock: an approval decided before the run was visibly waiting could not wake it (the wake needs the status), so the pause wakes it itself.</summary>
     public const string WakeIfDecidedSql = "UPDATE assistant_run SET status = 'Queued' WHERE id = $1 AND status = 'AwaitingApproval' AND EXISTS (SELECT 1 FROM plan_approval WHERE plan_id = $2 AND status <> 1)";
 
@@ -142,6 +149,8 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        await AssistantDb.ExecuteAsync(connection, transaction, LockApprovalSql, pause.Awaiting.PlanId).ConfigureAwait(false);
 
         var conversationId = await FenceAsync(connection, transaction, runId, attempt, ct).ConfigureAwait(false);
 
