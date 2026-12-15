@@ -58,6 +58,24 @@ public class AssistantModelSettingsIntegrationTests : IntegrationTestBase<Assist
     }
 
     [Fact]
+    public async Task Availability_FollowsTheSettingsThroughTheMediator_ForAnyCallerWithoutAdministerSystem()
+    {
+        (await AvailableAsync()).ShouldBeFalse("nothing saved");
+
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Update(), CancellationToken.None));
+        (await AvailableAsync()).ShouldBeFalse("saved but off");
+
+        await Run<IAssistantModelSettingsService>(s => s.TestAsync(Test(), CancellationToken.None));
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Update(enabled: true), CancellationToken.None));
+        (await AvailableAsync()).ShouldBeTrue("on and tested");
+
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Update(), CancellationToken.None));
+        (await AvailableAsync()).ShouldBeFalse("switched off again");
+    }
+
+    private Task<bool> AvailableAsync() => Run<IMediator, bool>(async m => (await m.RequestAsync<GetAssistantAvailabilityRequest, GetAssistantAvailabilityResponse>(new GetAssistantAvailabilityRequest(), CancellationToken.None)).Data.Available);
+
+    [Fact]
     public async Task StatusReader_AnEnabledRowWithoutATestedFingerprint_IsNotAvailable()
     {
         await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Update(), CancellationToken.None));
