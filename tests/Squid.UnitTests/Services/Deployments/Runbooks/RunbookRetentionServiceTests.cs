@@ -165,4 +165,50 @@ public class RunbookRetentionServiceTests
         history.Verify(h => h.LockRunbookAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         history.Verify(h => h.DeleteRunsAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Fact]
+    public async Task EnforceAsync_WhenDefaultSpaceRowMissing_FallsBackToServerDefaultAndEnforcesRetention()
+    {
+        var runbook = new Runbook
+        {
+            Id = 43,
+            ProjectId = 10,
+            SpaceId = 1,
+            Name = "Default Space Cleanup",
+            RunRetentionPolicy = new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Default)
+        };
+
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.QueryNoTracking<Runbook>(It.IsAny<Expression<Func<Runbook, bool>>>()))
+            .Returns(new[] { runbook }.AsQueryable().BuildMock());
+
+        var transactions = new Mock<IGenericDataProvider>();
+        transactions.Setup(t => t.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
+            .Returns((Func<CancellationToken, Task> action, CancellationToken ct) => action(ct));
+
+        var history = new Mock<IRunbookHistoryDataProvider>();
+        history.SetupSequence(h => h.GetRunbookIdsBatchAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new RunbookRetentionTarget(runbook.Id, runbook.SpaceId)])
+            .ReturnsAsync([]);
+        history.Setup(h => h.ReadSpaceForRetentionAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Space)null);
+        history.Setup(h => h.LockRunbookAsync(runbook.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        history.Setup(h => h.GetExpiredTaskIdsAsync(runbook, 100, DateTimeOffset.MaxValue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([201]);
+        history.Setup(h => h.DeleteRunsAsync(runbook.Id, It.Is<List<int>>(ids => ids.SequenceEqual(new[] { 201 })), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        history.Setup(h => h.DeleteUnreferencedSnapshotsAsync(runbook, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var sut = new RunbookRetentionService(repository.Object, transactions.Object, history.Object);
+
+        await sut.EnforceAsync(CancellationToken.None);
+
+        history.Verify(h => h.ReadSpaceForRetentionAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+        history.Verify(h => h.LockRunbookAsync(runbook.Id, It.IsAny<CancellationToken>()), Times.Once);
+        history.Verify(h => h.GetExpiredTaskIdsAsync(runbook, 100, DateTimeOffset.MaxValue, It.IsAny<CancellationToken>()), Times.Once);
+        history.Verify(h => h.DeleteRunsAsync(runbook.Id, It.Is<List<int>>(ids => ids.SequenceEqual(new[] { 201 })), It.IsAny<CancellationToken>()), Times.Once);
+        history.Verify(h => h.DeleteUnreferencedSnapshotsAsync(runbook, It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

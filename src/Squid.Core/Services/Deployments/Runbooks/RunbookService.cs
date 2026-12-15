@@ -169,7 +169,7 @@ public class RunbookService(
                     throw new RunbookEntityNotFoundException("Runbook", command.Id);
             }
 
-            var runbook = await GetOwnedRunbookAsync(
+            var runbook = await GetOwnedRunbookForUpdateAsync(
                 command.Id,
                 command.ProjectId,
                 spaceId,
@@ -690,6 +690,25 @@ public class RunbookService(
         CancellationToken cancellationToken)
     {
         var runbook = await runbookDataProvider.GetRunbookByIdAndProjectAsync(
+            runbookId,
+            projectId,
+            cancellationToken).ConfigureAwait(false);
+
+        if (runbook == null || runbook.SpaceId != spaceId)
+        {
+            throw new RunbookEntityNotFoundException("Runbook", runbookId);
+        }
+
+        return runbook;
+    }
+
+    private async Task<Runbook> GetOwnedRunbookForUpdateAsync(
+        int runbookId,
+        int projectId,
+        int spaceId,
+        CancellationToken cancellationToken)
+    {
+        var runbook = await runbookDataProvider.GetRunbookByIdAndProjectForUpdateAsync(
             runbookId,
             projectId,
             cancellationToken).ConfigureAwait(false);

@@ -61,6 +61,7 @@ public sealed class RunbookTaskExecutor(
     ISpaceDataProvider spaces) : IRunbookTaskExecutor
 {
     internal TimeSpan ExecutionTimeout { get; init; } = DeploymentPipelineRunner.ResolveDeploymentTimeout();
+    internal TimeSpan CleanupTimeout { get; init; } = TimeSpan.FromSeconds(90);
 
     public async Task ProcessAsync(int serverTaskId, CancellationToken cancellationToken)
     {
@@ -153,7 +154,7 @@ public sealed class RunbookTaskExecutor(
             if (lease.IsLost || lease.LostToken.IsCancellationRequested) return; // The lease reaper owns recovery and any outstanding tickets.
 
             using var completion = CancellationTokenSource.CreateLinkedTokenSource(lease.LostToken);
-            completion.CancelAfter(TimeSpan.FromSeconds(90));
+            completion.CancelAfter(CleanupTimeout);
             var ct = completion.Token;
             try
             {
@@ -196,6 +197,11 @@ public sealed class RunbookTaskExecutor(
             catch (OperationCanceledException) when (lease.IsLost || lease.LostToken.IsCancellationRequested)
             {
                 return; // The lease was lost during cleanup; the reaper owns recovery.
+            }
+            catch (OperationCanceledException) when (completion.IsCancellationRequested)
+            {
+                Log.Warning("[Runbook] Task {TaskId} cleanup timed out after 90s; leaving active for lease reaper recovery", serverTaskId);
+                return;
             }
         }
 

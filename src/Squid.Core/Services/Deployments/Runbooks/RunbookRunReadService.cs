@@ -85,6 +85,9 @@ public sealed class RunbookRunReadService(
         if (row == null || !string.Equals(row.TaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase))
             throw new RunbookEntityNotFoundException("Runbook Run", runId);
 
+        if (spaceId.HasValue && row.SpaceId != spaceId.Value)
+            throw new RunbookEntityNotFoundException("Runbook Run", runId);
+
         if (row.ProjectSpaceId == null)
         {
             // Keep surviving task records manageable after their project is deleted.
@@ -122,9 +125,6 @@ public sealed class RunbookRunReadService(
                 }, ct).ConfigureAwait(false);
             }
         }
-
-        if (spaceId.HasValue && row.SpaceId != spaceId.Value)
-            throw new RunbookEntityNotFoundException("Runbook Run", runId);
 
         if (row.SnapshotVersion == null)
             throw new RunbookEntityNotFoundException("Runbook Run", runId);
@@ -175,6 +175,16 @@ public sealed class RunbookRunReadService(
 
     private async Task<Squid.Core.Persistence.Entities.Deployments.RunbookRun> GetReadableRunAsync(int runId, int? spaceId, CancellationToken ct)
     {
+        if (spaceId.HasValue)
+        {
+            var runSpaceId = await repository.QueryNoTracking<RunbookRun>(r => r.Id == runId)
+                .Select(r => (int?)r.SpaceId)
+                .SingleOrDefaultAsync(ct)
+                .ConfigureAwait(false);
+            if (runSpaceId != spaceId.Value)
+                throw new RunbookEntityNotFoundException("Runbook Run", runId);
+        }
+
         var run = await accessGuard.GetReadableRunAsync(runId, ct).ConfigureAwait(false);
         if (spaceId.HasValue && run.SpaceId != spaceId.Value)
             throw new RunbookEntityNotFoundException("Runbook Run", runId);

@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
+using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -489,7 +490,7 @@ public class RunbookConcurrencyAndTxTests
         var runbook = new Runbook { Id = 42, ProjectId = 10, SpaceId = 1, Name = "Deploy", AllowedEnvironmentIds = [100] };
 
         var runbookDataProvider = new Mock<IRunbookDataProvider>();
-        runbookDataProvider.Setup(r => r.GetRunbookByIdAndProjectAsync(42, 10, It.IsAny<CancellationToken>()))
+        runbookDataProvider.Setup(r => r.GetRunbookByIdAndProjectForUpdateAsync(42, 10, It.IsAny<CancellationToken>()))
             .Callback(() => callOrder.Add("load_runbook"))
             .ReturnsAsync(runbook);
 
@@ -560,7 +561,7 @@ public class RunbookConcurrencyAndTxTests
         var runbook = new Runbook { Id = 42, ProjectId = 10, SpaceId = 1, Name = "Deploy", AllowedEnvironmentIds = [100] };
 
         var runbookDataProvider = new Mock<IRunbookDataProvider>();
-        runbookDataProvider.Setup(r => r.GetRunbookByIdAndProjectAsync(42, 10, It.IsAny<CancellationToken>()))
+        runbookDataProvider.Setup(r => r.GetRunbookByIdAndProjectForUpdateAsync(42, 10, It.IsAny<CancellationToken>()))
             .ReturnsAsync(runbook);
 
         var aggregateDataProvider = new Mock<IRunbookAggregateDataProvider>();
@@ -620,7 +621,7 @@ public class RunbookConcurrencyAndTxTests
         var runbook = new Runbook { Id = 42, ProjectId = 10, SpaceId = 1, Name = "Deploy", AllowedEnvironmentIds = [100] };
 
         var runbookDataProvider = new Mock<IRunbookDataProvider>();
-        runbookDataProvider.Setup(r => r.GetRunbookByIdAndProjectAsync(42, 10, It.IsAny<CancellationToken>()))
+        runbookDataProvider.Setup(r => r.GetRunbookByIdAndProjectForUpdateAsync(42, 10, It.IsAny<CancellationToken>()))
             .ReturnsAsync(runbook);
 
         var aggregateDataProvider = new Mock<IRunbookAggregateDataProvider>();
@@ -676,5 +677,69 @@ public class RunbookConcurrencyAndTxTests
         aggregateDataProvider.Verify(
             a => a.UpdateMetadataAsync(It.IsAny<Runbook>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Fact]
+    public async Task RunbookDataProvider_GetRunbookByIdAndProjectForUpdateAsync_DetachesStaleTrackedEntityAndReadsFreshDbState()
+    {
+        var dbName = Guid.NewGuid().ToString();
+        var options = new DbContextOptionsBuilder<SquidDbContext>()
+            .UseInMemoryDatabase(dbName)
+            .Options;
+
+        await using (var seedDb = new SquidDbContext(options))
+        {
+            seedDb.Set<Runbook>().Add(new Runbook
+            {
+                Id = 42,
+                ProjectId = 10,
+                SpaceId = 1,
+                Name = "Initial",
+                AllowedEnvironmentIds = [100],
+                RunRetentionPolicy = new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Default),
+                PublishedSnapshotId = 1
+            });
+            await seedDb.SaveChangesAsync();
+        }
+
+        await using var scopedDb = new SquidDbContext(options);
+        var repository = new EfRepository(scopedDb);
+        var provider = new RunbookDataProvider(repository, scopedDb);
+
+        // Simulate a prior operation in the same DI scope (e.g. PlanService.Apply) tracking Runbook #42.
+        var staleTracked = await provider.GetRunbookByIdAndProjectAsync(42, 10, CancellationToken.None);
+        staleTracked.ShouldNotBeNull();
+        staleTracked.AllowedEnvironmentIds.ShouldBe([100]);
+        staleTracked.PublishedSnapshotId.ShouldBe(1);
+
+        // Another transaction commits updates to Runbook #42 before our FOR UPDATE lock is acquired.
+        await using (var concurrentDb = new SquidDbContext(options))
+        {
+            var concurrentRow = await concurrentDb.Set<Runbook>().SingleAsync(r => r.Id == 42);
+            concurrentRow.AllowedEnvironmentIds = [100, 200];
+            concurrentRow.RunRetentionPolicy = new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Forever);
+            concurrentRow.PublishedSnapshotId = 9;
+            await concurrentDb.SaveChangesAsync();
+        }
+
+        // Loading for update must discard the stale ChangeTracker entry and materialize fresh DB state.
+        var fresh = await provider.GetRunbookByIdAndProjectForUpdateAsync(42, 10, CancellationToken.None);
+
+        fresh.ShouldNotBeNull();
+        fresh.ShouldNotBeSameAs(staleTracked);
+        fresh.AllowedEnvironmentIds.ShouldBe([100, 200]);
+        fresh.RunRetentionPolicy.ShouldBe(new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Forever));
+        fresh.PublishedSnapshotId.ShouldBe(9);
+
+        // Updating metadata on the refreshed tracked entity must persist cleanly and preserve concurrent changes.
+        fresh.Name = "Renamed";
+        await scopedDb.SaveChangesAsync();
+
+        await using var verifyDb = new SquidDbContext(options);
+        var persisted = await verifyDb.Set<Runbook>().AsNoTracking().SingleAsync(r => r.Id == 42);
+        persisted.Name.ShouldBe("Renamed");
+        persisted.AllowedEnvironmentIds.ShouldBe([100, 200]);
+        persisted.RunRetentionPolicy.ShouldBe(new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Forever));
+        persisted.PublishedSnapshotId.ShouldBe(9);
     }
 }

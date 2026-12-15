@@ -418,6 +418,9 @@ public class RunbookServiceTests
         _runbookDataProvider
             .Setup(r => r.GetRunbookByIdAndProjectAsync(runbook.Id, runbook.ProjectId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(runbook);
+        _runbookDataProvider
+            .Setup(r => r.GetRunbookByIdAndProjectForUpdateAsync(runbook.Id, runbook.ProjectId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(runbook);
     }
 
     private void SetupEditScopeGrants(params RoleScopeGrant[] grants)

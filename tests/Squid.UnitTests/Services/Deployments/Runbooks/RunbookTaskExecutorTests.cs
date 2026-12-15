@@ -454,7 +454,35 @@ public class RunbookTaskExecutorTests
         _checkpoints.Verify(c => c.DeleteAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    private RunbookTaskExecutor CreateExecutor(bool useRealRenderer = false, TimeSpan? executionTimeout = null)
+    [Fact]
+    public async Task ProcessAsync_WhenCleanupTimesOutWithLeaseHeld_ReturnsCleanlyWithoutDeletingCheckpoints()
+    {
+        var run = CreatePendingRun(taskId: 77);
+        _runs.Setup(r => r.GetByServerTaskIdAsync(77, It.IsAny<CancellationToken>())).ReturnsAsync(run);
+        _spaces.Setup(s => s.GetByIdAsync(1, It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("boom"));
+
+        var observedCancelToken = CancellationToken.None;
+        _scripts.Setup(s => s.TryCancelAllAndClearAsync(77, It.IsAny<CancellationToken>()))
+            .Returns<int, CancellationToken>(async (_, ct) =>
+            {
+                observedCancelToken = ct;
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return false;
+            });
+
+        await CreateExecutor(cleanupTimeout: TimeSpan.FromMilliseconds(30))
+            .ProcessAsync(77, CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        observedCancelToken.IsCancellationRequested.ShouldBeTrue();
+        _runs.Verify(r => r.FailExecutionAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _serverTaskService.Verify(
+            s => s.TransitionStateAsync(77, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _checkpoints.Verify(c => c.DeleteAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private RunbookTaskExecutor CreateExecutor(bool useRealRenderer = false, TimeSpan? executionTimeout = null, TimeSpan? cleanupTimeout = null)
     {
         var endpointBuilder = new Mock<IEndpointContextBuilder>();
         endpointBuilder.Setup(b => b.BuildAsync(It.IsAny<Machine>(), It.IsAny<IEndpointVariableContributor>(), It.IsAny<CancellationToken>()))
@@ -509,7 +537,8 @@ public class RunbookTaskExecutorTests
             _jobs.Object,
             _spaces.Object)
         {
-            ExecutionTimeout = executionTimeout ?? DeploymentPipelineRunner.ResolveDeploymentTimeout()
+            ExecutionTimeout = executionTimeout ?? DeploymentPipelineRunner.ResolveDeploymentTimeout(),
+            CleanupTimeout = cleanupTimeout ?? TimeSpan.FromSeconds(90)
         };
     }
 

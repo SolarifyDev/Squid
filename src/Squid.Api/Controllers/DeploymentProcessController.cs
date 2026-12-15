@@ -35,6 +35,16 @@ public class DeploymentProcessController : ControllerBase
     }
 
     [HttpGet("detail/{id:int}")]
+    [SucceededBy(nameof(GetDeploymentProcessAsync))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetDeploymentProcessResponse))]
+    public async Task<IActionResult> GetLegacyDeploymentProcessAsync(int id, CancellationToken cancellationToken = default)
+    {
+        var request = new GetDeploymentProcessRequest { Id = id };
+        var response = await _mediator.RequestAsync<GetDeploymentProcessRequest, GetDeploymentProcessResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [CanonicalRoute("GET", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetDeploymentProcessResponse))]
     public async Task<IActionResult> GetDeploymentProcessAsync(

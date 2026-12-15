@@ -6,9 +6,12 @@ namespace Squid.Core.Services.Deployments.Runbooks;
 
 public interface IRunbookDataProvider : IScopedDependency
 {
-    Task<Runbook> GetRunbookByIdAsync(int id, CancellationToken cancellationToken = default);
-
     Task<Runbook> GetRunbookByIdAndProjectAsync(
+        int id,
+        int projectId,
+        CancellationToken cancellationToken = default);
+
+    Task<Runbook> GetRunbookByIdAndProjectForUpdateAsync(
         int id,
         int projectId,
         CancellationToken cancellationToken = default);
@@ -33,22 +36,28 @@ public interface IRunbookDataProvider : IScopedDependency
         CancellationToken cancellationToken = default);
 }
 
-public class RunbookDataProvider(IRepository repository) : IRunbookDataProvider
+public class RunbookDataProvider(IRepository repository, SquidDbContext dbContext) : IRunbookDataProvider
 {
-    public async Task<Runbook> GetRunbookByIdAsync(
-        int id,
-        CancellationToken cancellationToken = default)
-    {
-        return await repository.Query<Runbook>(r => r.Id == id)
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
-    }
-
     public async Task<Runbook> GetRunbookByIdAndProjectAsync(
         int id,
         int projectId,
         CancellationToken cancellationToken = default)
     {
+        return await repository.Query<Runbook>(r => r.Id == id && r.ProjectId == projectId)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<Runbook> GetRunbookByIdAndProjectForUpdateAsync(
+        int id,
+        int projectId,
+        CancellationToken cancellationToken = default)
+    {
+        var tracked = dbContext.ChangeTracker.Entries<Runbook>()
+            .FirstOrDefault(entry => entry.Entity.Id == id);
+        if (tracked != null)
+            tracked.State = EntityState.Detached;
+
         return await repository.Query<Runbook>(r => r.Id == id && r.ProjectId == projectId)
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
