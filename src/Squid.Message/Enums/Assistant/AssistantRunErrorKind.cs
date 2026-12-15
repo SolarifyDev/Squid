@@ -14,5 +14,6 @@ public enum AssistantRunErrorKind
     LimitReached = 5,
     ToolRefused = 6,
     AssistantDisabled = 7,
-    Internal = 8
+    Internal = 8,
+    AttemptsExhausted = 9
 }
