@@ -81,18 +81,34 @@ public class SpaceService(
 
     public async Task DeleteAsync(int id, CancellationToken ct = default)
     {
-        var space = await spaceDataProvider.GetByIdAsync(id, ct).ConfigureAwait(false);
-
-        if (space == null)
-            throw new SpaceNotFoundException(id);
-
-        if (space.IsDefault)
-            throw new DefaultSpaceDeletionException();
-
         async Task DeleteSpaceCoreAsync(CancellationToken token)
         {
+            var isRelational = repository.Database != null && repository.Database.IsRelational();
+
+            if (isRelational)
+            {
+                await repository.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM space WHERE id = {id} FOR UPDATE",
+                    token).ConfigureAwait(false);
+            }
+
+            var space = await spaceDataProvider.GetByIdAsync(id, token).ConfigureAwait(false);
+
+            if (space == null)
+                throw new SpaceNotFoundException(id);
+
+            if (space.IsDefault)
+                throw new DefaultSpaceDeletionException();
+
             if (runbookAggregateDataProvider != null)
             {
+                if (isRelational)
+                {
+                    await repository.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM runbook WHERE space_id = {space.Id} ORDER BY id FOR UPDATE",
+                        token).ConfigureAwait(false);
+                }
+
                 var hasActiveRun = await (
                     from run in repository.QueryNoTracking<RunbookRun>(r => r.SpaceId == space.Id)
                     join task in repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>()
@@ -108,6 +124,7 @@ public class SpaceService(
                 }
 
                 var ownedRunbooks = await repository.QueryNoTracking<Runbook>(r => r.SpaceId == space.Id)
+                    .OrderBy(r => r.Id)
                     .Select(r => new { r.Id, r.ProjectId, r.SpaceId })
                     .ToListAsync(token).ConfigureAwait(false);
 

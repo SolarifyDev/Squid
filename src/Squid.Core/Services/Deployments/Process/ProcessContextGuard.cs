@@ -63,6 +63,8 @@ public class ProcessContextGuard(
     IAuthorizationService authorizationService,
     ICurrentUser currentUser) : IProcessContextGuard
 {
+    private const string ContextMismatchMessage =
+        "The requested deployment process does not match the requested context.";
     public Task<ProcessContext> ResolveAsync(
         ProcessContextRequest request,
         bool allowRunbook,
@@ -168,8 +170,7 @@ public class ProcessContextGuard(
 
         if (request.SpaceId.HasValue && request.SpaceId.Value != process.SpaceId)
         {
-            throw new ProcessContextMismatchException(
-                "The requested deployment process does not belong to the requested space.");
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
         var project = await repository.QueryNoTracking<Persistence.Entities.Deployments.Project>(
@@ -179,8 +180,7 @@ public class ProcessContextGuard(
 
         if (project == null || project.SpaceId != process.SpaceId)
         {
-            throw new ProcessContextMismatchException(
-                "The requested deployment process does not resolve to a project in its persisted space.");
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
         return process.ProcessKind switch
@@ -188,8 +188,7 @@ public class ProcessContextGuard(
             DeploymentProcessKind.ProjectDeployment => ResolveProjectContext(process, project, request),
             DeploymentProcessKind.Runbook => allowRunbook
                 ? await ResolveRunbookContextAsync(process, project, request, cancellationToken).ConfigureAwait(false)
-                : throw new ProcessContextMismatchException(
-                    "The requested process cannot be used in the project deployment context."),
+                : throw new ProcessContextMismatchException(ContextMismatchMessage),
             _ => throw new ProcessContextMismatchException(
                 $"Unsupported deployment process kind '{process.ProcessKind}'.")
         };
@@ -202,20 +201,17 @@ public class ProcessContextGuard(
     {
         if (request.RunbookId.HasValue)
         {
-            throw new ProcessContextMismatchException(
-                "The requested deployment process does not match the specified Runbook context.");
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
         if (process.OwnerId.HasValue)
         {
-            throw new ProcessContextMismatchException(
-                "A project deployment process must not have an owner.");
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
         if (request.ProjectId.HasValue && request.ProjectId.Value != process.ProjectId)
         {
-            throw new ProcessContextMismatchException(
-                "The requested deployment process does not belong to the requested project.");
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
         return new ProcessContext(
@@ -234,14 +230,17 @@ public class ProcessContextGuard(
     {
         if (!request.RunbookId.HasValue || request.RunbookId.Value <= 0)
         {
-            throw new ProcessContextMismatchException(
-                "A Runbook process requires a positive RunbookId context.");
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
         if (!process.OwnerId.HasValue)
         {
-            throw new ProcessContextMismatchException(
-                "A Runbook process must have an owner.");
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
+        }
+
+        if (request.ProjectId.HasValue && request.ProjectId.Value != process.ProjectId)
+        {
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
         var runbook = await repository.QueryNoTracking<Runbook>(
@@ -254,14 +253,7 @@ public class ProcessContextGuard(
 
         if (runbook == null || process.OwnerId != runbook.Id)
         {
-            throw new ProcessContextMismatchException(
-                "The requested deployment process does not match the specified Runbook context.");
-        }
-
-        if (request.ProjectId.HasValue && request.ProjectId.Value != runbook.ProjectId)
-        {
-            throw new ProcessContextMismatchException(
-                "The requested Runbook does not belong to the requested project.");
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
         return new ProcessContext(

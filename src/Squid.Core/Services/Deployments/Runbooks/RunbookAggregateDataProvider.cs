@@ -103,6 +103,8 @@ public class RunbookAggregateDataProvider(
     {
         return await genericDataProvider.ExecuteInTransactionAsync(async ct =>
         {
+            await LockParentProjectAndSpaceAsync(projectId, spaceId, ct).ConfigureAwait(false);
+
             var (runbookId, processId, variableSetId) = await ReserveAggregateIdsAsync(ct).ConfigureAwait(false);
 
             var process = new DeploymentProcess
@@ -206,6 +208,8 @@ public class RunbookAggregateDataProvider(
     {
         return await genericDataProvider.ExecuteInTransactionAsync(async ct =>
         {
+            await LockParentProjectAndSpaceAsync(projectId, spaceId, ct).ConfigureAwait(false);
+
             var source = await GetOwnedAggregateAsync(sourceRunbookId, projectId, spaceId, ct, asNoTracking: true)
                 .ConfigureAwait(false);
 
@@ -531,6 +535,26 @@ public class RunbookAggregateDataProvider(
             await repository.DeleteAsync(aggregate.Process, ct).ConfigureAwait(false);
             await repository.DeleteAsync(aggregate.VariableSet, ct).ConfigureAwait(false);
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task LockParentProjectAndSpaceAsync(int projectId, int spaceId, CancellationToken cancellationToken)
+    {
+        if (!dbContext.Database.IsRelational())
+            return;
+
+        var spaceRows = await dbContext.Database
+            .SqlQuery<int>($"""SELECT id AS "Value" FROM space WHERE id = {spaceId} FOR SHARE""")
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (spaceRows.Count == 0 && spaceId != 1)
+            throw new RunbookEntityNotFoundException("Space", spaceId);
+
+        var projectRows = await dbContext.Database
+            .SqlQuery<int>($"""SELECT id AS "Value" FROM project WHERE id = {projectId} AND space_id = {spaceId} FOR SHARE""")
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (projectRows.Count == 0)
+            throw new RunbookEntityNotFoundException("Project", projectId);
     }
 
     private async Task<OwnedAggregate> GetOwnedAggregateAsync(
