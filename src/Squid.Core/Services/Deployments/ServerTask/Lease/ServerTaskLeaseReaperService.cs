@@ -120,7 +120,7 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
 
         try
         {
-            if (task.ServerTaskType == RunbookTaskTypes.Runbook)
+            if (string.Equals(task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase))
                 return await ConfirmAndRecoverAsync(task, isRunbook: true, ct).ConfigureAwait(false);
 
             if (task.State == TaskState.Cancelling)

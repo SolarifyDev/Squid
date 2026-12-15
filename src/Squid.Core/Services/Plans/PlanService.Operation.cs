@@ -175,7 +175,7 @@ public partial class PlanService
     private async Task CheckPermissionsAsync(OperationContext op, CancellationToken ct)
     {
         var message = op.Bound.Message;
-        var permissions = message.GetType().GetCustomAttributes<RequiresPermissionAttribute>(true).Where(a => currentUser.Id is not { } id || !AuthorizationSpecification<IReceiveContext<IMessage>>.IsWaivedForSelf(a, message, id)).Select(a => a.Permission).Distinct();
+        var permissions = message.GetType().GetCustomAttributes<RequiresPermissionAttribute>(true).Where(a => currentUser.Id is not { } id || !AuthorizationSpecification<IReceiveContext<IMessage>>.IsWaivedForSelf(a, message, id)).Select(a => a.ForMessage(message)).Distinct();
         var placements = op.Preview.Targets.SelectMany(t => t.Placements).Distinct().ToList();
 
         foreach (var permission in permissions)

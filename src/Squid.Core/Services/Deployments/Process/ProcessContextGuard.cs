@@ -245,19 +245,14 @@ public class ProcessContextGuard(
         }
 
         var runbook = await repository.QueryNoTracking<Runbook>(
-                r => r.Id == request.RunbookId.Value)
+                r => r.Id == request.RunbookId.Value
+                     && r.ProcessId == process.Id
+                     && r.ProjectId == process.ProjectId
+                     && r.SpaceId == process.SpaceId)
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        if (runbook == null)
-        {
-            throw new DeploymentEntityNotFoundException("Runbook", request.RunbookId.Value);
-        }
-
-        if (runbook.ProcessId != process.Id
-            || process.OwnerId != runbook.Id
-            || runbook.ProjectId != process.ProjectId
-            || runbook.SpaceId != process.SpaceId)
+        if (runbook == null || process.OwnerId != runbook.Id)
         {
             throw new ProcessContextMismatchException(
                 "The requested deployment process does not match the specified Runbook context.");

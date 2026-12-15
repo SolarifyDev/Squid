@@ -270,6 +270,29 @@ public class InFlightScriptStoreTests : IntegrationTestBase<InFlightScriptStoreT
     }
 
     [Fact]
+    public async Task IsMachineBusy_IgnoresCheckpointsForTerminalServerTasks()
+    {
+        const int machineId = 9108;
+        int terminalTaskId = 0;
+
+        await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
+        {
+            var builder = new Squid.IntegrationTests.Helpers.TestDataBuilder(repo, uow);
+            var task = await builder.CreateServerTaskAsync(Squid.Core.Services.Deployments.ServerTask.TaskState.Cancelled).ConfigureAwait(false);
+            task.ServerTaskType = "Runbook";
+            await repo.UpdateAsync(task).ConfigureAwait(false);
+            await uow.SaveChangesAsync().ConfigureAwait(false);
+            terminalTaskId = task.Id;
+        }).ConfigureAwait(false);
+
+        await EnsureRowAsync(terminalTaskId).ConfigureAwait(false);
+        await Run<IInFlightScriptStore>(s => s.RecordDispatchedAsync(terminalTaskId, Slot(machineId), "ticket-terminal")).ConfigureAwait(false);
+
+        (await IsBusyAsync(machineId).ConfigureAwait(false)).ShouldBeFalse(
+            customMessage: "A leftover checkpoint on a terminal (Cancelled/Failed/Success) task must never block Tentacle upgrades.");
+    }
+
+    [Fact]
     public async Task IsMachineBusy_NoCheckpointForMachine_ReturnsFalse()
         // A machine no deployment has ever touched in this DB → not busy → upgrade proceeds.
         => (await IsBusyAsync(9104).ConfigureAwait(false)).ShouldBeFalse();

@@ -966,12 +966,20 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
             await Should.ThrowAsync<RunbookTaskOperationNotSupportedException>(() =>
                 mediator.SendAsync<CancelServerTaskCommand, CancelServerTaskResponse>(
                     new CancelServerTaskCommand { TaskId = run.ServerTaskId }));
-            await Should.ThrowAsync<RunbookTaskOperationNotSupportedException>(() =>
+            var forceCancelDenied = await Should.ThrowAsync<PermissionDeniedException>(() =>
                 mediator.SendAsync<ForceCancelServerTaskCommand, ForceCancelServerTaskResponse>(
                     new ForceCancelServerTaskCommand { TaskId = run.ServerTaskId }));
+            forceCancelDenied.Permission.ShouldBe(Permission.AdministerSystem);
             await control.TryAutoResumeAsync(run.ServerTaskId);
             jobs.ShouldBeOfType<MockSquidBackgroundJobClient>().EnqueuedJobs.ShouldBeEmpty();
         }, CurrentUser(ViewerUserId));
+
+        await Run<IMediator>(async mediator =>
+        {
+            await Should.ThrowAsync<RunbookTaskOperationNotSupportedException>(() =>
+                mediator.SendAsync<ForceCancelServerTaskCommand, ForceCancelServerTaskResponse>(
+                    new ForceCancelServerTaskCommand { TaskId = run.ServerTaskId }));
+        });
     }
 
     [Fact]

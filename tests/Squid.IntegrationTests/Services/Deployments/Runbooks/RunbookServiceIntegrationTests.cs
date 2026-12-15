@@ -172,7 +172,7 @@ public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookService
                     () => service.CreateRunbookAsync(CreateCommand(project, "  emergency restore  ")));
 
                 exception.Code.ShouldBe("runbook.name_conflict");
-                exception.Field.ShouldBe("name");
+                exception.Field.ShouldBe("Name");
             });
 
             db.ChangeTracker.Clear();

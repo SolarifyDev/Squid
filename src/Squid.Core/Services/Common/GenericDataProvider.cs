@@ -40,6 +40,13 @@ public class GenericDataProvider : IGenericDataProvider
 
     public async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> action, System.Data.IsolationLevel isolationLevel, CancellationToken cancellationToken = default)
     {
+        if (_repository.Database.CurrentTransaction != null)
+        {
+            T nestedResult = await action(cancellationToken).ConfigureAwait(false);
+            await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return nestedResult;
+        }
+
         using var transaction = isolationLevel == System.Data.IsolationLevel.Unspecified
             ? await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
             : await _repository.Database.BeginTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
@@ -54,7 +61,7 @@ public class GenericDataProvider : IGenericDataProvider
         catch
         {
             _unitOfWork.ShouldSaveChanges = false;
-            await RollbackQuietlyAsync(transaction, cancellationToken).ConfigureAwait(false);
+            await RollbackQuietlyAsync(transaction).ConfigureAwait(false);
             throw;
         }
     }
@@ -79,7 +86,7 @@ public class GenericDataProvider : IGenericDataProvider
         catch
         {
             _unitOfWork.ShouldSaveChanges = false;
-            await RollbackQuietlyAsync(transaction, cancellationToken).ConfigureAwait(false);
+            await RollbackQuietlyAsync(transaction).ConfigureAwait(false);
             throw;
         }
     }
@@ -89,6 +96,14 @@ public class GenericDataProvider : IGenericDataProvider
         Func<CancellationToken, Task> beforeSave,
         CancellationToken cancellationToken = default)
     {
+        if (_repository.Database.CurrentTransaction != null)
+        {
+            T nestedResult = await action(cancellationToken).ConfigureAwait(false);
+            await beforeSave(cancellationToken).ConfigureAwait(false);
+            await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return nestedResult;
+        }
+
         using var transaction = await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -102,18 +117,19 @@ public class GenericDataProvider : IGenericDataProvider
         catch
         {
             _unitOfWork.ShouldSaveChanges = false;
-            await RollbackQuietlyAsync(transaction, cancellationToken).ConfigureAwait(false);
+            await RollbackQuietlyAsync(transaction).ConfigureAwait(false);
             throw;
         }
     }
 
     // The rollback is best effort: when the commit itself failed (a connection dropped mid-commit, so the outcome on the server is unknown) the rollback
     // usually fails too, and its error must not replace the original one — callers classify that original failure (a transient one is retried).
-    private static async Task RollbackQuietlyAsync(IDbContextTransaction transaction, CancellationToken ct)
+    // Always pass CancellationToken.None so an already-cancelled caller token does not abort async rollback.
+    private static async Task RollbackQuietlyAsync(IDbContextTransaction transaction)
     {
         try
         {
-            await transaction.RollbackAsync(ct).ConfigureAwait(false);
+            await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

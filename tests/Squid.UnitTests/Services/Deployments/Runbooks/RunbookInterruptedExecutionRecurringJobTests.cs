@@ -1,27 +1,51 @@
+using System.Linq;
+using Mediator.Net;
+using Mediator.Net.Context;
+using Squid.Core.Handlers.CommandHandlers.Deployments.Runbook;
 using Squid.Core.Jobs.RecurringJobs;
 using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Message.Commands.Deployments.Runbook;
 
 namespace Squid.UnitTests.Services.Deployments.Runbooks;
 
 public class RunbookInterruptedExecutionRecurringJobTests
 {
     [Fact]
-    public async Task Execute_OnlyRecoversUndispatchedPendingRunsPastFiveMinuteGracePeriod()
+    public void Constructor_DependsOnlyOnIMediator_AvoidingCaptiveScopedDbContext()
+    {
+        var ctor = typeof(RunbookInterruptedExecutionRecurringJob).GetConstructors().Single();
+        ctor.GetParameters().Select(p => p.ParameterType).ShouldBe([typeof(IMediator)]);
+    }
+
+    [Fact]
+    public async Task Execute_DispatchesRecoverUndispatchedRunbooksCommandWithFiveMinuteGracePeriod()
+    {
+        var mediator = new Mock<IMediator>();
+        RecoverUndispatchedRunbooksCommand captured = null;
+        mediator.Setup(m => m.SendAsync<RecoverUndispatchedRunbooksCommand, RecoverUndispatchedRunbooksResponse>(
+                It.IsAny<RecoverUndispatchedRunbooksCommand>(), It.IsAny<CancellationToken>()))
+            .Callback<RecoverUndispatchedRunbooksCommand, CancellationToken>((cmd, _) => captured = cmd)
+            .ReturnsAsync(new RecoverUndispatchedRunbooksResponse());
+
+        var job = new RunbookInterruptedExecutionRecurringJob(mediator.Object);
+        await job.Execute();
+
+        captured.ShouldNotBeNull();
+        captured.DispatchGracePeriod.ShouldBe(TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
+    public async Task Handler_DelegatesGracePeriodToRunbookRunDataProviderUsingDatabaseClockOverload()
     {
         var runs = new Mock<IRunbookRunDataProvider>();
-        DateTimeOffset capturedCutoff = default;
-        runs.Setup(r => r.RecoverUndispatchedAsync(It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
-            .Callback<DateTimeOffset, CancellationToken>((cutoff, _) => capturedCutoff = cutoff)
-            .Returns(Task.CompletedTask);
+        var command = new RecoverUndispatchedRunbooksCommand { DispatchGracePeriod = TimeSpan.FromMinutes(7) };
+        var context = new Mock<IReceiveContext<RecoverUndispatchedRunbooksCommand>>();
+        context.SetupGet(c => c.Message).Returns(command);
 
-        var before = DateTimeOffset.UtcNow;
-        var job = new RunbookInterruptedExecutionRecurringJob(runs.Object);
-        await job.Execute();
-        var after = DateTimeOffset.UtcNow;
+        var handler = new RecoverUndispatchedRunbooksCommandHandler(runs.Object);
+        var response = await handler.Handle(context.Object, CancellationToken.None);
 
-        runs.Verify(r => r.RecoverUndispatchedAsync(It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Once);
-        capturedCutoff.ShouldBeInRange(
-            before - TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1),
-            after - TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
+        response.ShouldNotBeNull();
+        runs.Verify(r => r.RecoverUndispatchedAsync(TimeSpan.FromMinutes(7), CancellationToken.None), Times.Once);
     }
 }

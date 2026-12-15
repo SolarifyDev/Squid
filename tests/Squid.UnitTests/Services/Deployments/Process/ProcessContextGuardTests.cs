@@ -167,17 +167,21 @@ public class ProcessContextGuardTests
     }
 
     [Fact]
-    public async Task ResolveForReadAsync_MissingRunbook_ThrowsDeploymentEntityNotFoundException()
+    public async Task ResolveForReadAsync_MissingAndCrossSpaceRunbook_ThrowIdenticalMismatchToPreventExistenceOracle()
     {
         var project = Project(10, 20, 40);
         var process = Process(40, 10, 20, DeploymentProcessKind.Runbook, 30);
 
         SetupQuery(process, project, runbook: null);
-
-        var ex = await Should.ThrowAsync<DeploymentEntityNotFoundException>(() =>
+        var missingEx = await Should.ThrowAsync<ProcessContextMismatchException>(() =>
             _guard.ResolveForReadAsync(new ProcessContextRequest(40, 20, 10, 999)));
 
-        ex.ShouldBeAssignableTo<IResourceNotFoundException>();
+        var foreignRunbook = Runbook(999, projectId: 88, spaceId: 99, processId: 777);
+        SetupQuery(process, project, runbook: foreignRunbook);
+        var foreignEx = await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(40, 20, 10, 999)));
+
+        missingEx.Message.ShouldBe(foreignEx.Message);
     }
 
     [Fact]

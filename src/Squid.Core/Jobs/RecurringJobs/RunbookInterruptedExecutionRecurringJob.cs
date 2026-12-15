@@ -1,18 +1,17 @@
-using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Message.Commands.Deployments.Runbook;
 
 namespace Squid.Core.Jobs.RecurringJobs;
 
-public sealed class RunbookInterruptedExecutionRecurringJob(IRunbookRunDataProvider runs) : IRecurringJob
+public sealed class RunbookInterruptedExecutionRecurringJob(IMediator mediator) : IRecurringJob
 {
-    private static readonly TimeSpan DispatchGracePeriod = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan DispatchGracePeriod = TimeSpan.FromMinutes(5);
 
     public string JobId => "runbook-interrupted-execution-recovery";
 
     public string CronExpression => "* * * * *";
 
-    public Task Execute()
-    {
-        var now = DateTimeOffset.UtcNow;
-        return runs.RecoverUndispatchedAsync(now - DispatchGracePeriod);
-    }
+    public async Task Execute() =>
+        await mediator.SendAsync<RecoverUndispatchedRunbooksCommand, RecoverUndispatchedRunbooksResponse>(
+            new RecoverUndispatchedRunbooksCommand { DispatchGracePeriod = DispatchGracePeriod })
+            .ConfigureAwait(false);
 }
