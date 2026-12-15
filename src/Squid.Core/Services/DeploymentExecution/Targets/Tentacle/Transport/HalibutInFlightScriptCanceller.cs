@@ -143,7 +143,7 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
                 && status.ExitCode != Squid.Message.Constants.ScriptExitCodes.UnknownResult
                 && !status.StopConfirmed && !status.KnownTicketStopConfirmed && string.IsNullOrEmpty(status.StartFenceEpoch))
             || (stopProofExplicitlyNotRequired && matchingTicket
-                && ((status.State == AgentScriptState.Completed && status.StopConfirmed)
+                && ((status.State == AgentScriptState.Completed && status.StopConfirmed && !string.IsNullOrEmpty(status.StartFenceEpoch))
                     || (capabilities?.IsMacOS == true && status.IsTerminal)));
 
         if (waitForStop && !stopped && outcome.Status.IsTerminal)

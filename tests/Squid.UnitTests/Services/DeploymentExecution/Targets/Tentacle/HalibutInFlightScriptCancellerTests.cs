@@ -281,6 +281,8 @@ public class HalibutInFlightScriptCancellerTests
     [InlineData(true, "wrong-ticket")]
     [InlineData(false, "unconfirmed-linux")]
     [InlineData(true, "unconfirmed-linux")]
+    [InlineData(false, "bare-stop-without-epoch")]
+    [InlineData(true, "bare-stop-without-epoch")]
     public async Task NormalDeployment_StillRejectsWrongTicketOrUnconfirmedNonMacOSFencedReply(bool v2, string scenario)
     {
         var slot = new DispatchSlot(1, 10, 100);
@@ -294,7 +296,12 @@ public class HalibutInFlightScriptCancellerTests
             }
         });
         var agentEpoch = Guid.NewGuid().ToString("N");
-        var services = new List<string> { "IScriptService/v1", ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + agentEpoch };
+        var services = new List<string> { "IScriptService/v1" };
+        if (scenario != "bare-stop-without-epoch")
+        {
+            services.Add(ScriptServiceCapabilities.FencedStart);
+            services.Add(ScriptServiceCapabilities.StopFenceEpochPrefix + agentEpoch);
+        }
         if (v2) services.Add(ScriptServiceCapabilities.V2);
         var refresher = new FakeCapabilitiesRefresher(_events)
         {
@@ -305,19 +312,24 @@ public class HalibutInFlightScriptCancellerTests
             }
         };
         var replyTicket = new ScriptTicket(scenario == "wrong-ticket" ? "other-ticket" : ticketId);
+        var stopConfirmed = scenario == "bare-stop-without-epoch";
         var v1 = new Mock<IAsyncScriptService>(MockBehavior.Strict);
+        v1.Setup(a => a.GetStatusAsync(It.IsAny<ScriptStatusRequest>()))
+            .ReturnsAsync(new ScriptStatusResponse(new ScriptTicket(ticketId), ProcessState.Complete, ScriptExitCodes.UnknownResult, [], 0));
         v1.Setup(a => a.CancelScriptAsync(It.IsAny<CancelScriptCommand>()))
             .ReturnsAsync(new ScriptStatusResponse(replyTicket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0)
             {
-                StopConfirmed = false,
-                KnownTicketStopConfirmed = false
+                StopConfirmed = stopConfirmed,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = null
             });
         var v2Agent = new FakeV2Agent(_events)
         {
             CancelAnswer = Task.FromResult(new ScriptStatusResponseV2(replyTicket, ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
             {
-                StopConfirmed = false,
-                KnownTicketStopConfirmed = false
+                StopConfirmed = stopConfirmed,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = null
             })
         };
 

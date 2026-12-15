@@ -324,6 +324,72 @@ public class ScriptProtocolDowngradeTests
     }
 
     [Fact]
+    public async Task NormalLeasedDeployment_ColdCacheAgainstFencedAgent_BindsStopProofAndEpoch()
+    {
+        _cache.Invalidate(MachineId);
+        var epoch = Guid.NewGuid().ToString("N");
+        _refresher.AgentAnswer = new MachineRuntimeCapabilities
+        {
+            Os = AgentOperatingSystems.Linux,
+            SupportedServices = ["IScriptService/v1", ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + epoch]
+        };
+        var fencedV1 = new Moq.Mock<IAsyncScriptService>();
+        fencedV1.Setup(c => c.StartScriptWithFenceAsync(Moq.It.IsAny<StartScriptCommand>(), epoch))
+            .ReturnsAsync((StartScriptCommand cmd, string _) => new ScriptStatusResponse(cmd.ScriptTicket, ProcessState.Complete, 0, [], 0));
+        fencedV1.Setup(c => c.CompleteScriptAsync(Moq.It.IsAny<CompleteScriptCommand>()))
+            .ReturnsAsync((CompleteScriptCommand cmd) => new ScriptStatusResponse(cmd.Ticket, ProcessState.Complete, 0, [], 0));
+        var store = new Moq.Mock<IInFlightScriptStore>();
+        ScriptDispatchEndpoint recorded = null;
+        store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(), ScriptProtocolVersion.V1, Moq.It.IsAny<ScriptDispatchEndpoint>(), "pod-1:run-1", CancellationToken.None))
+            .Callback<int, DispatchSlot, string, ScriptProtocolVersion, ScriptDispatchEndpoint, string, CancellationToken>((_, _, _, _, ep, _, _) => recorded = ep)
+            .Returns(Task.CompletedTask);
+        store.Setup(s => s.ClearIfCurrentAsync(777, Slot, Moq.It.IsAny<string>(), CancellationToken.None)).Returns(Task.CompletedTask);
+
+        var request = Request();
+        request.RequiredDispatchLeaseOwner = "pod-1:run-1";
+        request.IsRunbook = false;
+        request.RetainTicketOnTimeout = false;
+
+        var result = await Strategy(new FakeClientFactories(fencedV1.Object, _v2), store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        fencedV1.Verify(c => c.StartScriptWithFenceAsync(Moq.It.IsAny<StartScriptCommand>(), epoch), Moq.Times.Once);
+        recorded.ShouldNotBeNull();
+        recorded.StopProofRequired.ShouldBe(true);
+        recorded.StopFenceEpoch.ShouldBe(epoch);
+    }
+
+    [Fact]
+    public async Task NormalLeasedDeployment_ColdCacheAgainstMacOSFencedAgent_DisablesStopProofAndOmitsEpoch()
+    {
+        _cache.Invalidate(MachineId);
+        var epoch = Guid.NewGuid().ToString("N");
+        _refresher.AgentAnswer = new MachineRuntimeCapabilities
+        {
+            Os = AgentOperatingSystems.MacOS,
+            SupportedServices = ["IScriptService/v1", ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + epoch]
+        };
+        var store = new Moq.Mock<IInFlightScriptStore>();
+        ScriptDispatchEndpoint recorded = null;
+        store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(), ScriptProtocolVersion.V1, Moq.It.IsAny<ScriptDispatchEndpoint>(), "pod-1:run-1", CancellationToken.None))
+            .Callback<int, DispatchSlot, string, ScriptProtocolVersion, ScriptDispatchEndpoint, string, CancellationToken>((_, _, _, _, ep, _, _) => recorded = ep)
+            .Returns(Task.CompletedTask);
+        store.Setup(s => s.ClearIfCurrentAsync(777, Slot, Moq.It.IsAny<string>(), CancellationToken.None)).Returns(Task.CompletedTask);
+
+        var request = Request();
+        request.RequiredDispatchLeaseOwner = "pod-1:run-1";
+        request.IsRunbook = false;
+        request.RetainTicketOnTimeout = false;
+
+        var result = await Strategy(store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        recorded.ShouldNotBeNull();
+        recorded.StopProofRequired.ShouldBe(false);
+        recorded.StopFenceEpoch.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task NormalLeasedDeployment_LegacyAgentUnknownTicketOnResume_ClearsAndDispatchesFresh()
     {
         var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
@@ -727,7 +793,7 @@ public class ScriptProtocolDowngradeTests
         var observer = new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 1, MaxPollIntervalMs = 2 });
         var selector = new ScriptDispatcherSelector(new IScriptDispatcher[] { new V1ScriptDispatcher(factories), new V2ScriptDispatcher(factories) }, _cache);
 
-        return new HalibutMachineExecutionStrategy(factories, new CalamariPayloadBuilder(new Moq.Mock<IYamlNuGetPacker>().Object), observer, new HalibutSetting(), _breakers, inFlightStore: store ?? _store, rpcRetry: retry, dispatcherSelector: selector, capabilitiesRefresher: _refresher, time: time);
+        return new HalibutMachineExecutionStrategy(factories, new CalamariPayloadBuilder(new Moq.Mock<IYamlNuGetPacker>().Object), observer, new HalibutSetting(), _breakers, capabilitiesCache: _cache, inFlightStore: store ?? _store, rpcRetry: retry, dispatcherSelector: selector, capabilitiesRefresher: _refresher, time: time);
     }
 
     private ScriptExecutionRequest Request() => new()
