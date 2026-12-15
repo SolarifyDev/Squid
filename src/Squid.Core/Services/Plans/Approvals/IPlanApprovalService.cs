@@ -1,4 +1,6 @@
 using Squid.Message.Models.Plans;
+using Squid.Message.Requests;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Plans.Approvals;
 
@@ -9,7 +11,7 @@ namespace Squid.Core.Services.Plans.Approvals;
 /// </summary>
 public interface IPlanApprovalService : IScopedDependency
 {
-    Task<List<PlanApprovalDto>> ListPendingAsync(int spaceId, CancellationToken ct);
+    Task<PagedResult<PlanApprovalDto>> ListPendingAsync(int spaceId, PagedRequest page, CancellationToken ct);
 
     Task<PlanApprovalDto> ApproveAsync(string planId, CancellationToken ct);
 

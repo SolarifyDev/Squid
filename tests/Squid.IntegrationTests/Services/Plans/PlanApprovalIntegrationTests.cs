@@ -29,6 +29,7 @@ using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Plans;
+using Squid.Message.Response;
 
 namespace Squid.IntegrationTests.Services.Plans;
 
@@ -343,6 +344,32 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         (await ScalarAsync<long>($"SELECT count(*) FROM plan_approval WHERE plan_id = '{payload.Id}' AND consumed_at IS NULL AND status <> 4")).ShouldBe(1);
     }
 
+    [Fact]
+    public async Task ThePendingList_PagesInSql_NewestFirst_AndCountsEveryPendingRow()
+    {
+        var tokens = Enumerable.Range(0, 5).Select(_ => Token()).ToList();
+
+        foreach (var payload in tokens) await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).RecordPendingAsync(payload, new PlanConfirmationDto { PlanId = payload.Id }, CancellationToken.None));
+
+        for (var i = 0; i < tokens.Count; i++) await ExecuteSqlAsync($"UPDATE plan_approval SET created_date = now() - interval '{tokens.Count - i} minutes' WHERE plan_id = '{tokens[i].Id}'");
+
+        var ids = tokens.Select(t => t.Id).Reverse().ToList();
+        var first = await ListPendingPageAsync(new ListPendingPlanApprovalsRequest { Skip = 0, Take = 2 });
+        var last = await ListPendingPageAsync(new ListPendingPlanApprovalsRequest { Skip = 4, Take = 2 });
+
+        first.TotalCount.ShouldBe(5);
+        first.Items.Select(i => i.PlanId).ShouldBe(ids.Take(2));
+        last.TotalCount.ShouldBe(5);
+        last.Items.Select(i => i.PlanId).ShouldBe(ids.Skip(4));
+    }
+
+    private Task<PagedResult<PlanApprovalDto>> ListPendingPageAsync(ListPendingPlanApprovalsRequest request)
+    {
+        request.SpaceId = 1;
+
+        return AsCallerAsync(new CallerSetup(Allowed, Credential.Session, null, null), async () => (await Run<IMediator, ListPendingPlanApprovalsResponse>(m => m.RequestAsync<ListPendingPlanApprovalsRequest, ListPendingPlanApprovalsResponse>(request), builder => AsCaller(builder, Allowed))).Data);
+    }
+
     // ── Purge ───────────────────────────────────────────────────────────────
 
     [Fact]
@@ -462,7 +489,7 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
 
     private Task<PlanApprovalDto> RejectAsync(string planId, int userId = Allowed, Credential credential = Credential.Session, CallerOrigin? entry = null) => AsCallerAsync(new CallerSetup(userId, credential, null, entry), async () => (await Run<IMediator, RejectPlanResponse>(m => m.SendAsync<RejectPlanCommand, RejectPlanResponse>(new RejectPlanCommand { PlanId = planId }), builder => AsCaller(builder, userId))).Data);
 
-    private Task<List<PlanApprovalDto>> ListPendingAsync(int userId, Credential credential = Credential.Session, CallerOrigin? entry = null) => AsCallerAsync(new CallerSetup(userId, credential, null, entry), async () => (await Run<IMediator, ListPendingPlanApprovalsResponse>(m => m.RequestAsync<ListPendingPlanApprovalsRequest, ListPendingPlanApprovalsResponse>(new ListPendingPlanApprovalsRequest { SpaceId = 1 }), builder => AsCaller(builder, userId))).Data);
+    private Task<List<PlanApprovalDto>> ListPendingAsync(int userId, Credential credential = Credential.Session, CallerOrigin? entry = null) => AsCallerAsync(new CallerSetup(userId, credential, null, entry), async () => (await Run<IMediator, ListPendingPlanApprovalsResponse>(m => m.RequestAsync<ListPendingPlanApprovalsRequest, ListPendingPlanApprovalsResponse>(new ListPendingPlanApprovalsRequest { SpaceId = 1 }), builder => AsCaller(builder, userId))).Data.Items);
 
     private async Task<object> TryApproveAsync(string planId, int userId = Allowed, Credential credential = Credential.Session, CallerOrigin? entry = null) => await TryAsync(() => ApproveAsync(planId, userId, credential, entry));
 

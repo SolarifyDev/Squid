@@ -7,6 +7,8 @@ using Squid.Core.Validators.Plans;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
+using Squid.Message.Requests.Plans;
+using Squid.Message.Response;
 
 namespace Squid.UnitTests.Services.Plans;
 
@@ -46,7 +48,7 @@ public class PlanApprovalServiceTests
 
         await Should.ThrowAsync<InteractiveSessionRequiredException>(() => Service().ApproveAsync("plan-1", CancellationToken.None));
         await Should.ThrowAsync<InteractiveSessionRequiredException>(() => Service().RejectAsync("plan-1", CancellationToken.None));
-        await Should.ThrowAsync<InteractiveSessionRequiredException>(() => Service().ListPendingAsync(1, CancellationToken.None));
+        await Should.ThrowAsync<InteractiveSessionRequiredException>(() => Service().ListPendingAsync(1, new ListPendingPlanApprovalsRequest(), CancellationToken.None));
 
         _store.VerifyNoOtherCalls();
     }
@@ -76,11 +78,16 @@ public class PlanApprovalServiceTests
     }
 
     [Fact]
-    public async Task ListPending_AsksForTheCallersOwnPlansInTheSpace()
+    public async Task ListPending_AsksForTheCallersOwnPlansInTheSpace_AndKeepsThePageAndTotal()
     {
-        _store.Setup(s => s.ListPendingAsync(UserId, 3, It.IsAny<CancellationToken>())).ReturnsAsync([new PlanApprovalDto { PlanId = "plan-1" }]);
+        var page = new ListPendingPlanApprovalsRequest { Skip = 10, Take = 5 };
 
-        (await Service().ListPendingAsync(3, CancellationToken.None)).ShouldHaveSingleItem().PlanId.ShouldBe("plan-1");
+        _store.Setup(s => s.ListPendingAsync(UserId, 3, page, It.IsAny<CancellationToken>())).ReturnsAsync(new PagedResult<PlanApprovalDto> { Items = [new PlanApprovalDto { PlanId = "plan-1" }], TotalCount = 11 });
+
+        var result = await Service().ListPendingAsync(3, page, CancellationToken.None);
+
+        result.Items.ShouldHaveSingleItem().PlanId.ShouldBe("plan-1");
+        result.TotalCount.ShouldBe(11);
     }
 
     [Fact]
