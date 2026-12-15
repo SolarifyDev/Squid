@@ -184,6 +184,209 @@ public class HalibutInFlightScriptCancellerTests
         refresher.RefreshCalls.ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NormalDeployment_OnFencedStartAgent_UnreachedOrEvictedTicket_SucceedsAndClearsCheckpoint(bool v2)
+    {
+        var slot = new DispatchSlot(1, 10, 100);
+        const string ticketId = "normal-deploy-unreached";
+        Recorded(new InFlightScript(slot, ticketId, v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD")
+            {
+                StopProofRequired = false,
+                StopFenceEpoch = null
+            }
+        });
+        var agentEpoch = Guid.NewGuid().ToString("N");
+        var services = new List<string> { "IScriptService/v1", ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + agentEpoch };
+        if (v2) services.Add(ScriptServiceCapabilities.V2);
+        var refresher = new FakeCapabilitiesRefresher(_events)
+        {
+            AgentAnswer = new MachineRuntimeCapabilities { Os = AgentOperatingSystems.Linux, SupportedServices = services }
+        };
+        var v1 = new Mock<IAsyncScriptService>(MockBehavior.Strict);
+        v1.Setup(a => a.CancelScriptAsync(It.Is<CancelScriptCommand>(c => c.Ticket.TaskId == ticketId)))
+            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = true,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = agentEpoch
+            });
+        var v2Agent = new FakeV2Agent(_events)
+        {
+            CancelAnswer = Task.FromResult(new ScriptStatusResponseV2(new ScriptTicket(ticketId), ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = true,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = agentEpoch
+            })
+        };
+
+        var canceller = Canceller(v1.Object, v2Agent, refresher: refresher);
+        (await canceller.TryCancelAllAsync(TaskId)).ShouldBeTrue();
+        (await canceller.TryCancelAllAndClearAsync(TaskId)).ShouldBeTrue();
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, slot, ticketId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NormalDeployment_OnMacOSAgent_UnverifiedCompletedStop_SucceedsAndClearsCheckpoint(bool v2)
+    {
+        var slot = new DispatchSlot(1, 10, 100);
+        const string ticketId = "normal-deploy-macos";
+        Recorded(new InFlightScript(slot, ticketId, v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD")
+            {
+                StopProofRequired = false,
+                StopFenceEpoch = null
+            }
+        });
+        var agentEpoch = Guid.NewGuid().ToString("N");
+        var services = new List<string> { "IScriptService/v1", ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + agentEpoch };
+        if (v2) services.Add(ScriptServiceCapabilities.V2);
+        var refresher = new FakeCapabilitiesRefresher(_events)
+        {
+            AgentAnswer = new MachineRuntimeCapabilities { Os = AgentOperatingSystems.MacOS, SupportedServices = services }
+        };
+        var v1 = new Mock<IAsyncScriptService>(MockBehavior.Strict);
+        v1.Setup(a => a.CancelScriptAsync(It.Is<CancelScriptCommand>(c => c.Ticket.TaskId == ticketId)))
+            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = false,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = null
+            });
+        var v2Agent = new FakeV2Agent(_events)
+        {
+            CancelAnswer = Task.FromResult(new ScriptStatusResponseV2(new ScriptTicket(ticketId), ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = false,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = null
+            })
+        };
+
+        var canceller = Canceller(v1.Object, v2Agent, refresher: refresher);
+        (await canceller.TryCancelAllAsync(TaskId)).ShouldBeTrue();
+        (await canceller.TryCancelAllAndClearAsync(TaskId)).ShouldBeTrue();
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, slot, ticketId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false, "wrong-ticket")]
+    [InlineData(true, "wrong-ticket")]
+    [InlineData(false, "unconfirmed-linux")]
+    [InlineData(true, "unconfirmed-linux")]
+    [InlineData(false, "bare-stop-without-epoch")]
+    [InlineData(true, "bare-stop-without-epoch")]
+    public async Task NormalDeployment_StillRejectsWrongTicketOrUnconfirmedNonMacOSFencedReply(bool v2, string scenario)
+    {
+        var slot = new DispatchSlot(1, 10, 100);
+        const string ticketId = "normal-deploy-ticket";
+        Recorded(new InFlightScript(slot, ticketId, v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD")
+            {
+                StopProofRequired = false,
+                StopFenceEpoch = null
+            }
+        });
+        var agentEpoch = Guid.NewGuid().ToString("N");
+        var services = new List<string> { "IScriptService/v1" };
+        if (scenario != "bare-stop-without-epoch")
+        {
+            services.Add(ScriptServiceCapabilities.FencedStart);
+            services.Add(ScriptServiceCapabilities.StopFenceEpochPrefix + agentEpoch);
+        }
+        if (v2) services.Add(ScriptServiceCapabilities.V2);
+        var refresher = new FakeCapabilitiesRefresher(_events)
+        {
+            AgentAnswer = new MachineRuntimeCapabilities
+            {
+                Os = scenario == "wrong-ticket" ? AgentOperatingSystems.MacOS : AgentOperatingSystems.Linux,
+                SupportedServices = services
+            }
+        };
+        var replyTicket = new ScriptTicket(scenario == "wrong-ticket" ? "other-ticket" : ticketId);
+        var stopConfirmed = scenario == "bare-stop-without-epoch";
+        var v1 = new Mock<IAsyncScriptService>(MockBehavior.Strict);
+        v1.Setup(a => a.GetStatusAsync(It.IsAny<ScriptStatusRequest>()))
+            .ReturnsAsync(new ScriptStatusResponse(new ScriptTicket(ticketId), ProcessState.Complete, ScriptExitCodes.UnknownResult, [], 0));
+        v1.Setup(a => a.CancelScriptAsync(It.IsAny<CancelScriptCommand>()))
+            .ReturnsAsync(new ScriptStatusResponse(replyTicket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = stopConfirmed,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = null
+            });
+        var v2Agent = new FakeV2Agent(_events)
+        {
+            CancelAnswer = Task.FromResult(new ScriptStatusResponseV2(replyTicket, ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = stopConfirmed,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = null
+            })
+        };
+
+        (await Canceller(v1.Object, v2Agent, refresher: refresher).TryCancelAllAndClearAsync(TaskId)).ShouldBeFalse();
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, It.IsAny<DispatchSlot>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false, "unconfirmed-macos")]
+    [InlineData(true, "unconfirmed-macos")]
+    [InlineData(false, "mismatched-epoch")]
+    [InlineData(true, "mismatched-epoch")]
+    public async Task Runbook_WithStopProofRequired_StillRejectsUnconfirmedOrMismatchedEpochAndRetainsCheckpoint(bool v2, string scenario)
+    {
+        var slot = new DispatchSlot(1, 10, 100);
+        const string ticketId = "runbook-strict-ticket";
+        Recorded(new InFlightScript(slot, ticketId, v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD")
+            {
+                StopProofRequired = true,
+                StopFenceEpoch = "runbook-dispatch-epoch"
+            }
+        });
+        var refresher = new FakeCapabilitiesRefresher(_events)
+        {
+            AgentAnswer = new MachineRuntimeCapabilities
+            {
+                Os = scenario == "unconfirmed-macos" ? AgentOperatingSystems.MacOS : AgentOperatingSystems.Linux,
+                SupportedServices = ["IScriptService/v1", ScriptServiceCapabilities.V2, ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + "other-epoch"]
+            }
+        };
+        var stopConfirmed = scenario == "mismatched-epoch";
+        var fenceEpoch = scenario == "mismatched-epoch" ? "other-epoch" : null;
+        var v1 = new Mock<IAsyncScriptService>(MockBehavior.Strict);
+        v1.Setup(a => a.CancelScriptAsync(It.IsAny<CancelScriptCommand>()))
+            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = stopConfirmed,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = fenceEpoch
+            });
+        var v2Agent = new FakeV2Agent(_events)
+        {
+            CancelAnswer = Task.FromResult(new ScriptStatusResponseV2(new ScriptTicket(ticketId), ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0)
+            {
+                StopConfirmed = stopConfirmed,
+                KnownTicketStopConfirmed = false,
+                StartFenceEpoch = fenceEpoch
+            })
+        };
+
+        (await Canceller(v1.Object, v2Agent, refresher: refresher).TryCancelAllAndClearAsync(TaskId)).ShouldBeFalse();
+        refresher.RefreshCalls.ShouldBe(0);
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, It.IsAny<DispatchSlot>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task EachRecordedTicket_GetsACancel_InTheDialectItWasStartedWith()
     {

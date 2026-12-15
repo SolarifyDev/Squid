@@ -122,18 +122,29 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(_retry.CancelBudget + _grace);
-        var legacy = waitForStop && await AllowsLegacyStopAsync(script, endpoint, deadline.Token).ConfigureAwait(false);
+        var requiresStrictStopProof = script.Endpoint?.StopProofRequired == true
+            || !string.IsNullOrEmpty(script.Endpoint?.StopFenceEpoch);
+        var stopProofExplicitlyNotRequired = script.Endpoint?.StopProofRequired == false
+            && string.IsNullOrEmpty(script.Endpoint?.StopFenceEpoch);
+        var capabilities = waitForStop && !requiresStrictStopProof
+            ? await RefreshCapabilitiesAsync(script.Slot.MachineId, endpoint, deadline.Token).ConfigureAwait(false)
+            : null;
+        var legacy = waitForStop && !requiresStrictStopProof && ProtocolDowngrade.CapabilitiesAllowLegacyStopConfirmation(capabilities);
         var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time));
         var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
         var ticket = new ScriptTicket(script.Ticket);
         var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, ticket), deadline.Token, waitForStop, verifyLegacyTicket: legacy).ConfigureAwait(false);
 
         var status = outcome.Status;
+        var matchingTicket = status.Ticket?.TaskId == ticket.TaskId;
+        var matchingCompleted = status.State == AgentScriptState.Completed && matchingTicket;
         var stopped = status.ConfirmsStopFor(ticket, script.Endpoint?.StopFenceEpoch)
-            || (legacy && outcome.LegacyTicketKnown && status.State == AgentScriptState.Completed
-                && status.Ticket?.TaskId == ticket.TaskId
+            || (legacy && outcome.LegacyTicketKnown && matchingCompleted
                 && status.ExitCode != Squid.Message.Constants.ScriptExitCodes.UnknownResult
-                && !status.StopConfirmed && !status.KnownTicketStopConfirmed && string.IsNullOrEmpty(status.StartFenceEpoch));
+                && !status.StopConfirmed && !status.KnownTicketStopConfirmed && string.IsNullOrEmpty(status.StartFenceEpoch))
+            || (stopProofExplicitlyNotRequired && matchingTicket
+                && ((status.State == AgentScriptState.Completed && status.StopConfirmed && !string.IsNullOrEmpty(status.StartFenceEpoch))
+                    || (capabilities?.IsMacOS == true && status.IsTerminal)));
 
         if (waitForStop && !stopped && outcome.Status.IsTerminal)
             Log.Warning("[Cancel] Agent did not provide verified stop evidence for ticket {Ticket} of task {TaskId}. The checkpoint is retained", script.Ticket, serverTaskId);
@@ -141,13 +152,13 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         return stopped;
     }
 
-    private async Task<bool> AllowsLegacyStopAsync(InFlightScript script, ServiceEndPoint endpoint, CancellationToken ct)
+    private async Task<MachineRuntimeCapabilities> RefreshCapabilitiesAsync(int machineId, ServiceEndPoint endpoint, CancellationToken ct)
     {
-        if (script.Endpoint?.StopProofRequired == true || !string.IsNullOrEmpty(script.Endpoint?.StopFenceEpoch)) return false;
+        if (_capabilitiesRefresher == null) return null;
 
         // Use the original endpoint's live answer, never a version string or a cached health check.
         // This also handles checkpoints written before the requirement was persisted.
-        return await ProtocolDowngrade.AgentAllowsLegacyStopConfirmationAsync(_capabilitiesRefresher, script.Slot.MachineId, endpoint, ct)
+        return await _capabilitiesRefresher.RefreshFromAgentAsync(machineId, endpoint, ct)
             .WaitAsync(ct).ConfigureAwait(false);
     }
 
