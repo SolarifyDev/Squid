@@ -56,6 +56,9 @@ public partial class DeploymentService
             return FinalizePreview(result, blockingReasons);
         }
 
+        result.ReleaseVersion = release.Version;
+        result.EnvironmentName = environment.Name;
+
         var machines = await _machineDataProvider
             .GetMachinesByFilterAsync([context.EnvironmentId], [], cancellationToken).ConfigureAwait(false);
 
@@ -74,6 +77,10 @@ public partial class DeploymentService
         // exactly the targets a real deployment would keep. Unavailable/unhealthy machines are
         // excluded here, never counted as "available".
         var project = await _projectDataProvider.GetProjectByIdAsync(release.ProjectId, cancellationToken).ConfigureAwait(false);
+
+        result.ProjectId = release.ProjectId;
+        result.ProjectName = project?.Name;
+        result.CurrentReleaseVersion = await ReadCurrentReleaseVersionAsync(release.ProjectId, context.EnvironmentId, cancellationToken).ConfigureAwait(false);
 
         // Scope the transient-target policy to the targets the deployment's steps would
         // actually use (matching at least one step role), exactly as the pipeline does.
@@ -99,6 +106,23 @@ public partial class DeploymentService
         result.PromptedVariables = await DescribePromptedVariablesAsync(release, environment, normalizedPayload, cancellationToken).ConfigureAwait(false);
 
         return FinalizePreview(result, blockingReasons);
+    }
+
+    // What a person confirming sees as already there: the release last deployed successfully to the environment (the rollback journal, newest first). Not reading it is not a reason to refuse.
+    private async Task<string> ReadCurrentReleaseVersionAsync(int projectId, int environmentId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var history = await _deploymentCompletionDataProvider.GetSuccessfulReleaseHistoryAsync(projectId, environmentId, cancellationToken).ConfigureAwait(false);
+
+            return history.FirstOrDefault()?.ReleaseVersion;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not read the release currently deployed to environment {EnvironmentId} of project {ProjectId} for a deployment preview", environmentId, projectId);
+
+            return null;
+        }
     }
 
     // The release's variables are the ones the run resolves (its snapshot), scoped to the deployment and checked by the same rule the run uses.

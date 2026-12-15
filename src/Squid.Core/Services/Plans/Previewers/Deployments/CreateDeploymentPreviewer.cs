@@ -23,12 +23,68 @@ public sealed class CreateDeploymentPreviewer(IDeploymentService deployments, IC
     {
         var result = await deployments.PreviewCreateDeploymentAsync(command, ct).ConfigureAwait(false);
 
+        preview.Details.AddRange(DetailsOf(command, result));
         preview.Blockers.AddRange(BlockersOf(command, result));
         preview.Blockers.AddRange(PromptBlockersOf(command, result, origin.IsAiAgent));
         preview.Rich = JsonSerializer.SerializeToElement(result, RichOptions);
 
         return [];
     }
+
+    /// <summary>What the deployment will do, one line each, as a person reads it before confirming: from what the server holds, every value cleaned and cut. A release or environment that is missing is left to its blocker.</summary>
+    public static IEnumerable<string> DetailsOf(CreateDeploymentCommand command, DeploymentPreviewResult result)
+    {
+        if (result.ReleaseVersion == null || result.EnvironmentName == null) yield break;
+
+        yield return $"Deploy release {V(result.ReleaseVersion)} of project \"{V(result.ProjectName)}\" (#{result.ProjectId}) to environment \"{V(result.EnvironmentName)}\" (#{command.EnvironmentId})";
+
+        var targets = TargetsLine(result);
+
+        if (targets != null) yield return targets;
+
+        var steps = StepsLine(result);
+
+        if (steps != null) yield return steps;
+
+        if (!string.IsNullOrEmpty(result.CurrentReleaseVersion)) yield return $"Currently in {V(result.EnvironmentName)}: {V(result.CurrentReleaseVersion)}";
+    }
+
+    private static string TargetsLine(DeploymentPreviewResult result)
+    {
+        var applicable = result.Steps.Where(step => step.IsApplicable).ToList();
+        var targets = applicable.SelectMany(step => step.MatchedTargets).DistinctBy(target => target.MachineId).ToList();
+
+        if (targets.Count > 0) return $"Runs on {targets.Count} deployment target{(targets.Count == 1 ? string.Empty : "s")}: {NamesOf(targets.Select(target => target.MachineName).ToList())}";
+
+        return applicable.Count > 0 && applicable.All(step => step.IsRunOnServer || step.IsStepLevelOnly) ? "Runs on the Squid server; no deployment targets" : null;
+    }
+
+    private static string StepsLine(DeploymentPreviewResult result)
+    {
+        if (result.Steps.Count == 0) return null;
+
+        var runs = result.Steps.Where(step => step.IsApplicable).Select(step => step.StepName).ToList();
+        var skipped = result.Steps.Where(step => !step.IsApplicable).Select(step => step.StepName).ToList();
+
+        var parts = new List<string>();
+
+        if (runs.Count > 0) parts.Add($"{runs.Count} will run ({NamesOf(runs)})");
+
+        if (skipped.Count > 0) parts.Add($"{skipped.Count} skipped ({NamesOf(skipped)})");
+
+        return $"Steps: {string.Join(", ", parts)}";
+    }
+
+    private const int NamesListed = 3;
+
+    private static string NamesOf(IReadOnlyList<string> names)
+    {
+        var listed = string.Join(", ", names.Take(NamesListed).Select(name => $"\"{V(name)}\""));
+
+        return names.Count > NamesListed ? $"{listed} and {names.Count - NamesListed} more" : listed;
+    }
+
+    private static string V(string value) => PersonText.Value(value);
 
     public static List<PlanIssueDto> BlockersOf(CreateDeploymentCommand command, DeploymentPreviewResult result) => result.BlockingReasons.Select(reason => new PlanIssueDto { Code = CodeOf(command, result, reason), Message = reason }).ToList();
 
