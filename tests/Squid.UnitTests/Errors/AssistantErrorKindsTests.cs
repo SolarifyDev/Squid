@@ -3,6 +3,7 @@ using System.Net;
 using Squid.Api.Errors;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
+using Squid.Core.Services.Assistant.Writes.Exceptions;
 
 namespace Squid.UnitTests.Errors;
 
@@ -27,6 +28,8 @@ public class AssistantErrorKindsTests
         { new AssistantModelKeyNeedsReentryException(), "AssistantModelKeyNeedsReentry", HttpStatusCode.BadRequest },
         { new AssistantModelNotTestedException(), "AssistantModelNotTested", HttpStatusCode.Conflict },
         { new AssistantModelSettingsConcurrentChangeException(), "AssistantModelSettingsConcurrentChange", HttpStatusCode.Conflict },
+        { new AssistantOperationNotAllowedException("Project_CreateProject"), "AssistantOperationNotAllowed", HttpStatusCode.Forbidden },
+        { new AssistantProtectedEnvironmentException("Deployment_CreateDeployment", "Production"), "AssistantProtectedEnvironment", HttpStatusCode.Forbidden },
         { new Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException("assistant"), "InteractiveSessionRequired", HttpStatusCode.Forbidden }
     };
 
@@ -56,6 +59,8 @@ public class AssistantErrorKindsTests
         AssistantModelKeyNeedsReentryException.ErrorKind.ShouldBe("AssistantModelKeyNeedsReentry");
         AssistantModelNotTestedException.ErrorKind.ShouldBe("AssistantModelNotTested");
         AssistantModelSettingsConcurrentChangeException.ErrorKind.ShouldBe("AssistantModelSettingsConcurrentChange");
+        AssistantOperationNotAllowedException.ErrorKind.ShouldBe("AssistantOperationNotAllowed");
+        AssistantProtectedEnvironmentException.ErrorKind.ShouldBe("AssistantProtectedEnvironment");
         Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException.ErrorKind.ShouldBe("InteractiveSessionRequired");
     }
 
