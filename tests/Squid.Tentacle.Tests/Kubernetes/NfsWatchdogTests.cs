@@ -193,16 +193,40 @@ public class NfsWatchdogTests : IDisposable
     [Theory]
     [InlineData("", "self-uid")]
     [InlineData("self", "")]
-    public void MissingPodIdentity_DoesNotCallKubernetes(string name, string uid)
+    public void MissingPodIdentity_WhenFallbackAlsoUnavailable_DoesNotDeletePod(string name, string uid)
     {
         _settings.TentaclePodName = name;
         _settings.TentaclePodUid = uid;
-        var watchdog = CreateWatchdog(forceKillThreshold: 1);
+        _settings.NfsWatchdogForceKillThreshold = 1;
+        var watchdog = new NfsWatchdog(_tempDir, _podOps.Object, _settings, hostnameProvider: () => null);
         Directory.Delete(_tempDir, true);
 
         watchdog.CheckWorkspaceHealth();
 
         watchdog.IsHealthy.ShouldBeFalse();
+        _podOps.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public void ForceDeleteSelf_WithoutDownwardApiEnvVars_FallsBackToHostnameAndReadPodStatusUid()
+    {
+        _settings.TentaclePodName = "";
+        _settings.TentaclePodUid = "";
+        _settings.NfsWatchdogForceKillThreshold = 1;
+        _podOps.Setup(o => o.ReadPodStatus("agent-pod-from-hostname", "test-ns"))
+            .Returns(new k8s.Models.V1Pod
+            {
+                Metadata = new k8s.Models.V1ObjectMeta { Name = "agent-pod-from-hostname", Uid = "resolved-uid-123" }
+            });
+
+        var watchdog = new NfsWatchdog(_tempDir, _podOps.Object, _settings, hostnameProvider: () => "agent-pod-from-hostname");
+        Directory.Delete(_tempDir, true);
+
+        watchdog.CheckWorkspaceHealth();
+        watchdog.CheckWorkspaceHealth();
+
+        _podOps.Verify(o => o.ReadPodStatus("agent-pod-from-hostname", "test-ns"), Times.Once);
+        _podOps.Verify(o => o.DeletePod("agent-pod-from-hostname", "test-ns", _settings.NfsForceKillGracePeriodSeconds, "resolved-uid-123"), Times.Exactly(2));
         _podOps.VerifyNoOtherCalls();
     }
 

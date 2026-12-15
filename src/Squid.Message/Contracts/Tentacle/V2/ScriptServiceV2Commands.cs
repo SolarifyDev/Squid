@@ -76,6 +76,8 @@ public class StartScriptCommandV2
 
     public bool LegacyDispatchOnly { get; init; }
 
+    public bool RequireProcessTreeStop { get; init; }
+
     public Dictionary<string, string>? Labels { get; init; }
 
     public Dictionary<ScriptType, string> Scripts { get; init; } = new();

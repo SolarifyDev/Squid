@@ -194,8 +194,12 @@ public class CapabilitiesService : ICapabilitiesService
         // a permission-revoked agent BEFORE the first deploy fails with a
         // cryptic kubectl Forbidden error. No-op outside K8s pods (detected
         // via KUBERNETES_SERVICE_HOST env var inside the inspector).
-        foreach (var (key, value) in KubernetesRbacInspector.Inspect())
-            merged[key] = value;
+        // Skip duplicate kubectl probes if the flavor already populated RBAC metadata.
+        if (overrides == null || !overrides.ContainsKey(KubernetesRbacInspector.MetaCanCreatePods))
+        {
+            foreach (var (key, value) in KubernetesRbacInspector.Inspect())
+                merged[key] = value;
+        }
 
         if (overrides == null) return merged;
 

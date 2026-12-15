@@ -93,6 +93,85 @@ public class ScriptProtocolDowngradeTests
         _v2.StartCalls.ShouldBe(v2 ? 1 : 0);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Dispatch_SetsRequireProcessTreeStopOnlyForRunbooks(bool v2, bool isRunbook)
+    {
+        if (!v2) _cache.Invalidate(MachineId);
+        _refresher.AgentAnswer = v2 ? V2Agent() : V1OnlyAgent();
+        var request = Request();
+        request.IsRunbook = isRunbook;
+        request.RetainTicketOnTimeout = isRunbook;
+
+        (await Strategy().ExecuteScriptAsync(request, CancellationToken.None)).Success.ShouldBeTrue();
+
+        if (v2)
+            _v2.StartCommands.ShouldHaveSingleItem().RequireProcessTreeStop.ShouldBe(isRunbook);
+        else
+            _v1.StartCommands.ShouldHaveSingleItem().RequireProcessTreeStop.ShouldBe(isRunbook);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KubernetesAgentWithoutPatchPods_RejectsRunbookWithoutTrippingBreaker_WhileAllowingNormalDeployments(bool v2)
+    {
+        var epoch = Guid.NewGuid().ToString("N");
+        var services = new List<string>
+        {
+            "IScriptService/v1",
+            ScriptServiceCapabilities.FencedStart,
+            ScriptServiceCapabilities.StopFenceEpochPrefix + epoch
+        };
+        if (v2) services.Add(ScriptServiceCapabilities.V2);
+
+        _cache.Invalidate(MachineId);
+        _refresher.AgentAnswer = new MachineRuntimeCapabilities
+        {
+            Os = AgentOperatingSystems.Linux,
+            ScriptPodMode = "ScriptPod",
+            CanPatchKubernetesPods = false,
+            SupportedServices = services
+        };
+
+        var runbook = Request();
+        runbook.IsRunbook = true;
+        runbook.RetainTicketOnTimeout = true;
+
+        var error = await Assert.ThrowsAnyAsync<DeploymentTargetException>(() =>
+            Strategy().ExecuteScriptAsync(runbook, CancellationToken.None));
+
+        error.Message.ShouldContain("patch pods");
+        _breakers.GetOrCreate(MachineId).ConsecutiveFailures.ShouldBe(0);
+        _events.ShouldNotContain(item => item.StartsWith("Store.Record"));
+        _v1.StartCalls.ShouldBe(0);
+        _v2.StartCalls.ShouldBe(0);
+
+        var deploy = Request();
+        deploy.RequiredDispatchLeaseOwner = "pod-1:run-deploy";
+        deploy.IsRunbook = false;
+        deploy.RetainTicketOnTimeout = false;
+        var store = new Moq.Mock<IInFlightScriptStore>();
+        ScriptDispatchEndpoint recorded = null;
+        store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(),
+                v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1, Moq.It.IsAny<ScriptDispatchEndpoint>(), "pod-1:run-deploy", CancellationToken.None))
+            .Callback<int, DispatchSlot, string, ScriptProtocolVersion, ScriptDispatchEndpoint, string, CancellationToken>((_, _, _, _, ep, _, _) => recorded = ep)
+            .Returns(Task.CompletedTask);
+        store.Setup(s => s.ClearIfCurrentAsync(777, Slot, Moq.It.IsAny<string>(), CancellationToken.None)).Returns(Task.CompletedTask);
+
+        (await Strategy(store: store.Object).ExecuteScriptAsync(deploy, CancellationToken.None)).Success.ShouldBeTrue();
+        recorded.ShouldNotBeNull();
+        recorded.StopProofRequired.ShouldBe(false);
+        recorded.StopFenceEpoch.ShouldBeNull();
+        if (v2)
+            _v2.StartCommands.ShouldHaveSingleItem().LegacyDispatchOnly.ShouldBeFalse();
+        else
+            _v1.StartCommands.ShouldHaveSingleItem().LegacyDispatchOnly.ShouldBeFalse();
+    }
+
     // ── Fresh dispatch ───────────────────────────────────────────────────────
 
     [Theory]

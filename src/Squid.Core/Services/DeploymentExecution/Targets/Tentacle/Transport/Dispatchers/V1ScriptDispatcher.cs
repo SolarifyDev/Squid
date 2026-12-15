@@ -77,7 +77,8 @@ public sealed class V1ScriptDispatcher : IScriptDispatcher
         {
             ScriptSyntax = MapSyntax(spec.Syntax),
             TargetNamespace = spec.TargetNamespace,
-            LegacyDispatchOnly = spec.LegacyDispatchOnly
+            LegacyDispatchOnly = spec.LegacyDispatchOnly,
+            RequireProcessTreeStop = spec.RequireProcessTreeStop
         };
     }
 

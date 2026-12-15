@@ -144,7 +144,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             {
                 throw;
             }
-            catch (RunbookMacOSDispatchRejectedException)
+            catch (RunbookTargetCapabilityRejectedException)
             {
                 // This deterministic admission decision is not evidence that the Agent
                 // is unreachable. The breaker is shared with normal Deployments.
@@ -228,7 +228,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             IsolationMutexName = ScriptIsolationMutexNames.ForMachine(request.Machine.Id),
             ServerTaskId = request.ServerTaskId,
             Syntax = request.Syntax,
-            TargetNamespace = request.TargetNamespace
+            TargetNamespace = request.TargetNamespace,
+            RequireProcessTreeStop = request.IsRunbook
         };
 
         var dispatcher = _dispatcherSelector.ForMachine(request.Machine.Id);
@@ -251,7 +252,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         public bool? StopProofRequired { get; init; }
     }
 
-    private sealed class RunbookMacOSDispatchRejectedException(string message)
+    private sealed class RunbookTargetCapabilityRejectedException(string message)
         : Exceptions.DeploymentTargetException(message);
 
     /// <summary>A ticket a prior run recorded, with the protocol version it was dispatched with.</summary>
@@ -354,11 +355,15 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         }
 
         if (dispatch.Request.IsRunbook && fresh.IsMacOS)
-            throw new RunbookMacOSDispatchRejectedException(
+            throw new RunbookTargetCapabilityRejectedException(
                 $"Agent '{dispatch.Request.Machine.Name}' cannot run Runbooks on macOS: it cannot verify that all script descendants stopped. Use a supported Runbook target.");
 
-        var isMacOsDeployment = !dispatch.Request.IsRunbook && fresh.IsMacOS;
-        var fencedStart = !isMacOsDeployment && fresh.SupportedServices.Contains(ScriptServiceCapabilities.FencedStart);
+        if (dispatch.Request.IsRunbook && fresh.LacksKubernetesPodStopProof)
+            throw new RunbookTargetCapabilityRejectedException(
+                $"Agent '{dispatch.Request.Machine.Name}' cannot run Runbooks in ScriptPod mode: its ServiceAccount lacks 'patch pods' RBAC permission required for verified pod stop proof. Upgrade the Kubernetes Agent Helm chart RBAC.");
+
+        var skipStopProofForDeployment = !dispatch.Request.IsRunbook && (fresh.IsMacOS || fresh.LacksKubernetesPodStopProof);
+        var fencedStart = !skipStopProofForDeployment && fresh.SupportedServices.Contains(ScriptServiceCapabilities.FencedStart);
         string epoch = null;
         if (fencedStart)
         {
@@ -369,8 +374,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
                 throw new Exceptions.AgentProtocolViolationException("Agent advertised a fenced Start without a valid epoch.");
         }
 
-        var stopProofRequired = !isMacOsDeployment && fresh.RequiresScriptStopProof;
-        var legacyDispatchOnly = !isMacOsDeployment && !fencedStart;
+        var stopProofRequired = !skipStopProofForDeployment && fresh.RequiresScriptStopProof;
+        var legacyDispatchOnly = !skipStopProofForDeployment && !fencedStart;
         var spec = dispatch.Spec with { StopFenceEpoch = epoch, LegacyDispatchOnly = legacyDispatchOnly };
         var version = fresh.SupportsScriptServiceV2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1;
         var session = _dispatcherSelector.ForVersion(version).Open(dispatch.Endpoint, dispatch.Context);
@@ -399,8 +404,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         }
 
         var fresh = await _capabilitiesRefresher.RefreshFromAgentAsync(request.Machine.Id, endpoint, ct).ConfigureAwait(false);
-        var isMacOsDeployment = !request.IsRunbook && fresh is { IsMacOS: true };
-        request.StopProofRequired = fresh == null || (!isMacOsDeployment && fresh.RequiresScriptStopProof);
+        var skipStopProofForDeployment = !request.IsRunbook && fresh != null && (fresh.IsMacOS || fresh.LacksKubernetesPodStopProof);
+        request.StopProofRequired = fresh == null || (!skipStopProofForDeployment && fresh.RequiresScriptStopProof);
     }
 
     private sealed record StartedDispatch(DispatchContext Dispatch, AgentScriptStatus Status);
@@ -503,7 +508,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         if (request.IsRunbook && _capabilitiesRefresher != null)
         {
             var fresh = await _capabilitiesRefresher.RefreshFromAgentAsync(request.Machine.Id, dispatch.Endpoint, ct).ConfigureAwait(false);
-            if (fresh == null || fresh.IsMacOS)
+            if (fresh == null || fresh.IsMacOS || fresh.LacksKubernetesPodStopProof)
                 return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());
         }
 

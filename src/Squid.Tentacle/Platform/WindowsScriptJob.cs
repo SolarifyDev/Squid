@@ -21,6 +21,7 @@ internal sealed class WindowsScriptJob : IDisposable
     private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint ExtendedStartupInfoPresent = 0x00080000;
     private const uint CreateNoWindow = 0x08000000;
+    private const int ErrorAccessDenied = 5;
     private const int ErrorMoreData = 234;
     private const int ErrorInvalidParameter = 87;
     private const uint ProcessStopAccess = 0x00100000 | 0x1000 | 0x0001; // Synchronize, query limited information, terminate.
@@ -165,7 +166,8 @@ internal sealed class WindowsScriptJob : IDisposable
             if (info.CreateNoWindow) flags |= CreateNoWindow;
             // Once the call is made, only an explicit failure return proves that no process was created.
             processMayHaveBeenCreated = true;
-            if (!CreateProcessW(null, command, 0, 0, true, flags, environment, info.WorkingDirectory, ref startup, out var native))
+            var workingDirectory = string.IsNullOrEmpty(info.WorkingDirectory) ? null : info.WorkingDirectory;
+            if (!CreateProcessW(null, command, 0, 0, true, flags, environment, workingDirectory, ref startup, out var native))
             {
                 processMayHaveBeenCreated = false;
                 throw NativeError("CreateProcess (script job)");
@@ -252,7 +254,11 @@ internal sealed class WindowsScriptJob : IDisposable
 
     internal bool HasExited()
     {
-        lock (_gate) return HasExitedUnderLock();
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            return HasExitedUnderLock();
+        }
     }
 
     private bool HasExitedUnderLock()
@@ -275,6 +281,7 @@ internal sealed class WindowsScriptJob : IDisposable
         {
             lock (_gate)
             {
+                if (_disposed) return false;
                 if (HasExitedUnderLock()) return true;
                 foreach (var pid in ReadMemberIds())
                 {
@@ -342,7 +349,7 @@ internal sealed class WindowsScriptJob : IDisposable
             {
                 var error = NativeError("Terminate script job member");
                 if (IsSignaled(process)) return;
-                throw error;
+                if (error.NativeErrorCode != ErrorAccessDenied) throw error;
             }
 
             _terminating.Add(pid, process);

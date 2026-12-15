@@ -254,7 +254,7 @@ public class KubernetesAgentHealthCheckStrategyTests
     }
 
     [Fact]
-    public async Task CheckHealth_RbacCanPatchPodsFalse_ReportsUnhealthyWithPatchVerbDetail()
+    public async Task CheckHealth_RbacCanPatchPodsFalse_RemainsHealthyForNormalDeployments()
     {
         KubernetesAgentHealthCheckStrategy.RbacCanPatchPodsKey.ShouldBe("kubernetes.canPatchPods");
 
@@ -283,10 +283,8 @@ public class KubernetesAgentHealthCheckStrategyTests
 
         var result = await _strategy.CheckHealthAsync(machine, null, CancellationToken.None);
 
-        result.Healthy.ShouldBeFalse();
-        result.Detail.ShouldContain("RBAC");
-        result.Detail.ShouldContain("patch pods");
-        result.Detail.ShouldNotContain("create pods");
+        result.Healthy.ShouldBeTrue(customMessage:
+            "Pre-upgrade Kubernetes Agent Helm charts lack 'patch pods'; normal deployment health checks must remain healthy while Runbook dispatch enforces it.");
     }
 
     [Fact]
@@ -332,20 +330,19 @@ public class KubernetesAgentHealthCheckStrategyTests
 
         detail.ShouldNotBeNull();
         detail.ShouldContain("create pods");
-        detail.ShouldContain("patch pods");
+        detail.ShouldNotContain("patch pods");
         detail.ShouldContain("create secrets");
         detail.ShouldNotContain("configmaps");
     }
 
     [Theory]
     [InlineData("kubernetes.canCreatePods", "create pods")]
-    [InlineData("kubernetes.canPatchPods", "patch pods")]
     [InlineData("kubernetes.canCreateConfigMaps", "create configmaps")]
     [InlineData("kubernetes.canCreateSecrets", "create secrets")]
     public async Task CheckHealth_AnyDeployCriticalRbacFalse_ReportsUnhealthy(string failingKey, string expectedPermission)
     {
         // Each of these permissions is critical for at least one of Squid's
-        // deploy paths (RunScript / DeployYaml / DeployContainers / Helm / pod finalizers).
+        // normal deploy paths (RunScript / DeployYaml / DeployContainers / Helm).
         // Failing ANY of them → unhealthy.
         var allPerms = new Dictionary<string, string>
         {

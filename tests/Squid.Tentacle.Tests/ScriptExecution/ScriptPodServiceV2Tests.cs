@@ -518,6 +518,90 @@ public class ScriptPodServiceV2Tests : IDisposable
         Directory.Exists(tombstones).ShouldBeTrue("the pod monitor's age-based orphan sweep must not delete the completion tombstones");
     }
 
+    [Fact]
+    public void GetStatus_ExternallyForceDeletedPod_StaysPendingDuringGraceWindowThenSettlesAsPodNotFoundAndReleasesMutex()
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var podManager = new KubernetesPodManager(_ops.Object, _kubernetesSettings) { ClockForTests = () => now };
+        var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager) { ClockForTests = () => now };
+        var running = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "force-delete-mutex");
+        var queued = NewCommand("echo next", ScriptIsolationLevel.FullIsolation, "force-delete-mutex");
+
+        service.StartScript(running).State.ShouldBe(ScriptStateV2.Running);
+        service.StartScript(queued).State.ShouldBe(ScriptStateV2.Pending);
+
+        var podName = $"squid-script-{running.ScriptTicket.TaskId[..12]}";
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Throws(PodApiError(System.Net.HttpStatusCode.NotFound));
+        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={running.ScriptTicket.TaskId}"))
+            .Returns(new V1PodList { Items = [] });
+
+        // During the grace window, transient 404 stays Pending and holds the mutex.
+        service.GetStatus(new ScriptStatusRequestV2(running.ScriptTicket, 0)).State.ShouldBe(ScriptStateV2.Pending);
+        service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeTrue();
+
+        // After the 30s grace window, the missing pod settles as PodNotFound and releases the mutex.
+        now += TimeSpan.FromSeconds(31);
+        var settled = service.GetStatus(new ScriptStatusRequestV2(running.ScriptTicket, 0));
+        settled.State.ShouldBe(ScriptStateV2.Completed);
+        settled.ExitCode.ShouldBe(ScriptExitCodes.PodNotFound);
+        service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(queued.ScriptTicket.TaskId).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Cancel_ExternallyForceDeletedObservedPod_StaysPendingDuringGraceWindowThenSettlesAndReleasesMutex()
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var podManager = new KubernetesPodManager(_ops.Object, _kubernetesSettings) { ClockForTests = () => now };
+        var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager) { ClockForTests = () => now };
+        var command = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "cancel-force-delete-mutex");
+        var podName = $"squid-script-{command.ScriptTicket.TaskId[..12]}";
+        service.StartScript(command);
+
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Throws(PodApiError(System.Net.HttpStatusCode.NotFound));
+        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={command.ScriptTicket.TaskId}"))
+            .Returns(new V1PodList { Items = [] });
+        _ops.Setup(o => o.WatchPodsAsync("test-ns", It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+            .Returns(Watch(null));
+
+        // First cancel within grace window stays Pending.
+        var initial = service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
+        initial.State.ShouldBe(ScriptStateV2.Pending);
+        initial.StopConfirmed.ShouldBeFalse();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue();
+
+        // Once absent past the 30s grace window, cancel settles cleanly and releases the mutex.
+        now += TimeSpan.FromSeconds(31);
+        var settled = service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
+        settled.State.ShouldBe(ScriptStateV2.Completed);
+        settled.StopConfirmed.ShouldBeTrue();
+        settled.KnownTicketStopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Cancel_PreUpgradeMissingPodWithoutObservation_StaysPendingDuringGraceWindowThenSettles()
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var podManager = new KubernetesPodManager(_ops.Object, _kubernetesSettings) { ClockForTests = () => now };
+        var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager) { ClockForTests = () => now };
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        service.InjectLostResult(ticket.TaskId, [new ProcessOutput(ProcessOutputSource.StdErr, "Pod not found after agent restart")]);
+
+        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={ticket.TaskId}"))
+            .Returns(new V1PodList { Items = [] });
+
+        var initial = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+        initial.State.ShouldBe(ScriptStateV2.Pending);
+        initial.StopConfirmed.ShouldBeFalse();
+
+        now += TimeSpan.FromSeconds(31);
+        var settled = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+        settled.State.ShouldBe(ScriptStateV2.Completed);
+        settled.StopConfirmed.ShouldBeTrue();
+        settled.KnownTicketStopConfirmed.ShouldBeTrue();
+    }
+
     private static void InvokeOrphanSweep(KubernetesPodMonitor monitor)
     {
         var method = typeof(KubernetesPodMonitor).GetMethod("CleanupOrphanedWorkspaces", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;

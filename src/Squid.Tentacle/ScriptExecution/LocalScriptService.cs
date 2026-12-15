@@ -330,6 +330,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         var ticketId = command.ScriptTicket.TaskId;
         var workDir = ResolveWorkDir(ticketId);
         var keepWorkspaceOnFailure = false;
+        var requireProcessTreeStop = command.RequireProcessTreeStop;
+        var launchNotStarted = false;
 
         // P0-T.5 (2026-04-24 audit): ownership of isolationHandle stays with the local until RunningScript is constructed — every
         // step before that can throw, and a leaked handle would hold the mutex forever. Past the construction RunningScript owns
@@ -347,23 +349,67 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             WindowsScriptJob? windowsJob = null;
             try
             {
-                _ticketLedger.RecordLaunchIntent(ticketId);
-                keepWorkspaceOnFailure = true;
-                var startInfo = BuildScriptStartInfo(workDir, command);
-                if (OperatingSystem.IsWindows() && IsServerTaskDispatch(command))
+                if (requireProcessTreeStop)
+                {
+                    _ticketLedger.RecordLaunchIntent(ticketId);
+                    keepWorkspaceOnFailure = true;
+                }
+
+                ProcessStartInfo startInfo;
+                try
+                {
+                    startInfo = BuildScriptStartInfo(workDir, command);
+                }
+                catch
+                {
+                    launchNotStarted = requireProcessTreeStop;
+                    throw;
+                }
+
+                if (OperatingSystem.IsWindows() && requireProcessTreeStop)
                 {
                     _ticketLedger.RecordWindowsJobOwner(ticketId, CurrentProcessEpoch, Environment.ProcessId, CurrentProcessStartedAt);
-                    ConfigureWindowsStartInfoForTests?.Invoke(startInfo);
+                    try
+                    {
+                        ConfigureWindowsStartInfoForTests?.Invoke(startInfo);
+                    }
+                    catch
+                    {
+                        launchNotStarted = true;
+                        throw;
+                    }
                     (process, windowsJob) = WindowsScriptJob.Start(startInfo);
                 }
-                else if (OperatingSystem.IsLinux())
+                else if (OperatingSystem.IsLinux() && requireProcessTreeStop)
                 {
-                    var receipt = _ticketLedger.LocalExitReceiptPath(ticketId);
-                    process = LinuxScriptSupervisor.Start(startInfo, receipt, allowDrainExemption: !IsServerTaskDispatch(command));
-                    supervisor = new LinuxScriptSupervisor(receipt);
+                    try
+                    {
+                        ConfigureUnixStartInfoForTests?.Invoke(startInfo);
+                        var receipt = _ticketLedger.LocalExitReceiptPath(ticketId);
+                        process = LinuxScriptSupervisor.Start(startInfo, receipt, allowDrainExemption: false);
+                        supervisor = new LinuxScriptSupervisor(receipt);
+                    }
+                    catch
+                    {
+                        launchNotStarted = true;
+                        throw;
+                    }
+                }
+                else if (requireProcessTreeStop)
+                {
+                    try
+                    {
+                        ConfigureUnixStartInfoForTests?.Invoke(startInfo);
+                        (process, processGroup) = UnixScriptProcessGroup.Start(startInfo);
+                    }
+                    catch
+                    {
+                        launchNotStarted = true;
+                        throw;
+                    }
                 }
                 else
-                    (process, processGroup) = UnixScriptProcessGroup.Start(startInfo);
+                    process = StartDirectProcess(startInfo);
             }
             catch
             {
@@ -373,6 +419,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             var running = new RunningScript(process, workDir, isolationHandle!, stateStore, logWriter, command, ResolveParentTraceId(command))
             {
+                RequireProcessTreeStop = requireProcessTreeStop,
                 ProcessGroup = processGroup,
                 LinuxSupervisor = supervisor,
                 WindowsJob = windowsJob,
@@ -397,7 +444,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         }
         catch (Exception ex)
         {
-            if (ex is WindowsScriptJob.NotStartedException)
+            if (ex is WindowsScriptJob.NotStartedException || launchNotStarted)
             {
                 try
                 {
@@ -418,11 +465,14 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         }
     }
 
-    // Both server dispatchers send a GUID ticket and numeric ServerTask id.
-    // The upgrade wrapper has its own correlation id and lifecycle.
-    private static bool IsServerTaskDispatch(StartScriptCommand command)
-        => Guid.TryParseExact(command.ScriptTicket.TaskId, "N", out _)
-            && int.TryParse(command.TaskId, NumberStyles.None, CultureInfo.InvariantCulture, out var taskId) && taskId > 0;
+    internal Action<ProcessStartInfo>? ConfigureUnixStartInfoForTests { get; set; }
+
+    private static Process StartDirectProcess(ProcessStartInfo startInfo)
+    {
+        var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+        process.Start();
+        return process;
+    }
 
     private IScriptStateStore PrepareWorkspace(string workDir, StartScriptCommand command, CancellationToken softCancelToken)
     {
@@ -870,7 +920,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         var workDir = ResolveWorkDir(command.Ticket.TaskId);
         var recovered = RecoverPersistedCompletion(command, workDir);
-        if (NeedsLocalExitProof(command.Ticket) || (recovered != null && UsesLinuxSupervisor && !_ticketLedger.HasLocalProcessGroupExit(command.Ticket.TaskId)))
+        if (NeedsLocalExitProof(command.Ticket))
             return PendingStop(command.Ticket, command.LastLogSequence);
         if (recovered != null) _ticketLedger.ClearLaunchIntent(command.Ticket.TaskId, preserveLocalExitProof: true);
         else if (_ticketLedger.HasLaunchIntent(command.Ticket.TaskId)) return PendingStop(command.Ticket, command.LastLogSequence);
@@ -1036,8 +1086,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             lock (_ticketLocks.For(ticket.TaskId))
             {
-                var verifiedStop = running.TracksProcessTree;
-                _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: verifiedStop, unverifiedGroupStop: !verifiedStop && running.ProcessGroup != null);
+                var verifiedStop = running.RequireProcessTreeStop
+                    ? running.TracksProcessTree
+                    : !OperatingSystem.IsMacOS();
+                var unverifiedGroupStop = running.RequireProcessTreeStop
+                    ? !verifiedStop && running.ProcessGroup != null
+                    : OperatingSystem.IsMacOS();
+                _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: verifiedStop, unverifiedGroupStop: unverifiedGroupStop);
                 _ticketLedger.ClearLaunchIntent(ticket.TaskId);
                 var (logs, next) = ReadLogsAndCursor(running, lastLogSequence - 1);
                 var exitCode = naturalExitCode ?? ScriptExitCodes.Canceled;
@@ -1051,7 +1106,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 _cancellationRegistry.Cleanup(ticket);
                 return new ScriptStatusResponse(ticket, ProcessState.Complete, exitCode, logs, next)
                 {
-                    StopConfirmed = running.ProcessGroup == null,
+                    StopConfirmed = verifiedStop,
                     KnownTicketStopConfirmed = verifiedStop
                 };
             }
@@ -1097,7 +1152,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             }
             if (!drainOutput) return true;
             AwaitOutputDrained(running);
-            return running.TracksProcessTree || running.ProcessGroup != null || running.OutputEof.Task.IsCompletedSuccessfully;
+            return running.TracksProcessTree || running.ProcessGroup != null || !running.RequireProcessTreeStop || running.OutputEof.Task.IsCompletedSuccessfully;
         }
         catch (Exception ex)
         {
@@ -2076,10 +2131,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             running.RecordGroupExit?.Invoke();
     }
 
+    internal Func<bool>? IsLinuxForTests { get; set; }
+
     // Only Linux runs LinuxScriptSupervisor, which writes .local-tree-exited out-of-process.
     // macOS uses UnixScriptProcessGroup and never writes .local-tree-exited, so requiring it
     // after an agent restart would wedge GetStatus/CompleteScript forever.
-    private static bool UsesLinuxSupervisor => OperatingSystem.IsLinux();
+    private bool UsesLinuxSupervisor => IsLinuxForTests?.Invoke() ?? OperatingSystem.IsLinux();
 
     private bool NeedsLocalExitProof(ScriptTicket ticket)
         => UsesLinuxSupervisor && _ticketLedger.HasLaunchIntent(ticket.TaskId) && !_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId);
@@ -2251,6 +2308,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private sealed class RunningScript
     {
         public Process Process { get; }
+        public bool RequireProcessTreeStop { get; init; }
         public UnixScriptProcessGroup? ProcessGroup { get; init; }
         public LinuxScriptSupervisor? LinuxSupervisor { get; init; }
         public WindowsScriptJob? WindowsJob { get; init; }

@@ -48,6 +48,10 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private int _pendingCount;
     private volatile bool _draining;
 
+    internal static readonly TimeSpan DefaultMissingPodGracePeriod = TimeSpan.FromSeconds(30);
+    internal TimeSpan MissingPodGracePeriod { get; set; } = DefaultMissingPodGracePeriod;
+    internal Func<DateTimeOffset> ClockForTests { get; set; } = () => DateTimeOffset.UtcNow;
+
     /// <summary>Test-only: runs after a Cancel saw the ticket launching and before it records its cancel request.</summary>
     internal Action? BeforeCancelRequestRecordedHookForTests { get; set; }
 
@@ -446,6 +450,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             command.Files.ToArray())
         {
             TargetNamespace = command.TargetNamespace,
+            RequireProcessTreeStop = command.RequireProcessTreeStop,
             Labels = command.Labels
         };
     }
@@ -633,9 +638,28 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ctx.EosExitCode, logs, ctx.LogSequence);
 
         // An API object can disappear before kubelet has stopped its process.
-        // Leave the ticket and mutex for verified cancellation/recovery.
+        // Leave the ticket and mutex for verified cancellation/recovery during
+        // the bounded grace window, then settle cleanly if still absent (e.g.
+        // externally force-deleted or created without stop-evidence finalizer).
         if (phase == KubernetesPodManager.PhaseNotFound && containerTermination == null)
+        {
+            var now = ClockForTests();
+            ctx.FirstNotFoundAt ??= now;
+
+            if (now - ctx.FirstNotFoundAt.Value >= MissingPodGracePeriod
+                && _podManager.FindPodByTicket(ctx.TicketId) == null)
+            {
+                Log.Warning("Script pod {PodName} for ticket {TicketId} has been missing (404 NotFound) for {ElapsedSeconds:F0}s — settling as PodNotFound",
+                    ctx.PodName, ctx.TicketId, (now - ctx.FirstNotFoundAt.Value).TotalSeconds);
+                logs.Add(new ProcessOutput(ProcessOutputSource.StdErr,
+                    $"Script pod {ctx.PodName} was not found in the Kubernetes API (externally deleted or evicted)."));
+                return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ScriptExitCodes.PodNotFound, logs, ctx.LogSequence);
+            }
+
             return new ScriptStatusResponse(request.Ticket, ProcessState.Pending, 0, logs, ctx.LogSequence);
+        }
+
+        ctx.FirstNotFoundAt = null;
 
         var state = containerTermination != null
             ? ProcessState.Complete

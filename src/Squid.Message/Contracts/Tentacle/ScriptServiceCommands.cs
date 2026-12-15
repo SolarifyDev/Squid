@@ -105,6 +105,7 @@ public class StartScriptCommand
     public string? TargetNamespace { get; init; }
 
     public bool LegacyDispatchOnly { get; init; }
+    public bool RequireProcessTreeStop { get; init; }
     public Dictionary<string, string>? Labels { get; init; }
 }
 

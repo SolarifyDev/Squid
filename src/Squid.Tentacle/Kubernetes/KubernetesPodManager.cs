@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using k8s.Models;
 using Squid.Message.Constants;
 using Squid.Tentacle.Configuration;
@@ -10,6 +11,7 @@ public partial class KubernetesPodManager
 {
     public const string PhaseNotFound = "NotFound";
     public const string ScriptStopEvidenceFinalizer = "squid.io/script-stop-evidence";
+    internal static readonly TimeSpan DefaultMissingPodGracePeriod = TimeSpan.FromSeconds(30);
 
     private sealed class RefCountedLock
     {
@@ -22,9 +24,14 @@ public partial class KubernetesPodManager
     private readonly ScriptPodTemplateProvider _templateProvider;
     private readonly ImagePullSecretManager _pullSecretManager;
     private readonly PodStateCache _cache;
+    private readonly bool _attachStopEvidenceFinalizer;
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _missingPodFirstSeen = new(StringComparer.Ordinal);
     private readonly object _createLocksGate = new();
     private readonly Dictionary<string, RefCountedLock> _createLocks = new(StringComparer.Ordinal);
     internal TimeSpan CreateLockTimeoutForTests { get; set; } = TimeSpan.FromSeconds(60);
+    internal TimeSpan MissingPodGracePeriod { get; set; } = DefaultMissingPodGracePeriod;
+    internal Func<DateTimeOffset> ClockForTests { get; set; } = () => DateTimeOffset.UtcNow;
+    internal bool AttachesStopEvidenceFinalizer => _attachStopEvidenceFinalizer;
 
     internal int ActiveCreateLockCountForTests
     {
@@ -34,13 +41,14 @@ public partial class KubernetesPodManager
         }
     }
 
-    public KubernetesPodManager(IKubernetesPodOperations ops, KubernetesSettings settings, ScriptPodTemplateProvider templateProvider = null, ImagePullSecretManager pullSecretManager = null, PodStateCache cache = null)
+    public KubernetesPodManager(IKubernetesPodOperations ops, KubernetesSettings settings, ScriptPodTemplateProvider templateProvider = null, ImagePullSecretManager pullSecretManager = null, PodStateCache cache = null, bool attachStopEvidenceFinalizer = true)
     {
         _ops = ops;
         _settings = settings;
         _templateProvider = templateProvider;
         _pullSecretManager = pullSecretManager;
         _cache = cache;
+        _attachStopEvidenceFinalizer = attachStopEvidenceFinalizer;
     }
 
     private string ResolveNamespace(string? targetNamespace) => targetNamespace ?? _settings.TentacleNamespace;
@@ -410,6 +418,7 @@ public partial class KubernetesPodManager
             // as the window we recorded before requesting deletion.
             var pods = pod != null ? new[] { pod } : _ops.ListPods(ns, $"squid.io/ticket-id={ticketId}")?.Items;
             if (pods == null) return false;
+            if (pods.Count > 0) _missingPodFirstSeen.TryRemove(ticketId, out _);
             if (pods.Any(candidate => !IsScriptPodFor(candidate, ticketId))) return false;
             if (activationWasNeverAttempted && expectedPodUid == null
                 && pods.All(candidate => RequiresActivation(candidate, ticketId, activationName!)))
@@ -433,10 +442,32 @@ public partial class KubernetesPodManager
             }
             var observations = ledger.ReadPodStopObservations(ticketId);
             if (expectedPodUid != null && !observations.Any(observation => observation.Uid == expectedPodUid))
+            {
+                if (pods.Count == 0 && HasExceededMissingPodGraceWindow(ticketId))
+                {
+                    Log.Warning("Script pod for ticket {TicketId} (expected UID {PodUid}) has been absent from Kubernetes API for >= {GraceSeconds:F0}s; settling stop",
+                        ticketId, expectedPodUid, MissingPodGracePeriod.TotalSeconds);
+                    _missingPodFirstSeen.TryRemove(ticketId, out _);
+                    knownTicket = true;
+                    return true;
+                }
                 return false;
+            }
 
             knownTicket = observations.Length > 0 || pods.Count > 0;
-            if (!knownTicket) return !mayHaveLaunched && podName == null;
+            if (!knownTicket)
+            {
+                if (!mayHaveLaunched && podName == null) return true;
+                if (pods.Count == 0 && HasExceededMissingPodGraceWindow(ticketId))
+                {
+                    Log.Warning("Script pod for ticket {TicketId} has been absent from Kubernetes API for >= {GraceSeconds:F0}s (pre-upgrade or externally force-deleted); settling stop",
+                        ticketId, MissingPodGracePeriod.TotalSeconds);
+                    _missingPodFirstSeen.TryRemove(ticketId, out _);
+                    knownTicket = true;
+                    return true;
+                }
+                return false;
+            }
 
             var stopped = true;
             foreach (var current in pods)
@@ -444,8 +475,20 @@ public partial class KubernetesPodManager
                     observations.FirstOrDefault(observation => observation.Uid == current.Metadata.Uid), ledger);
 
             foreach (var missing in observations.Where(observation => pods.All(p => p.Metadata.Uid != observation.Uid)))
-                stopped &= ledger.HasPodExit(ticketId, missing.Uid)
+            {
+                var confirmed = ledger.HasPodExit(ticketId, missing.Uid)
                     || ConfirmPodStopFromWatchAsync(ticketId, ns, missing, ledger).GetAwaiter().GetResult();
+                if (!confirmed && pods.Count == 0 && HasExceededMissingPodGraceWindow(ticketId))
+                {
+                    Log.Warning("Script pod {PodName} (UID {PodUid}) for ticket {TicketId} has been absent from Kubernetes API for >= {GraceSeconds:F0}s (externally force-deleted or created without stop-evidence finalizer); settling stop",
+                        missing.Name, missing.Uid, ticketId, MissingPodGracePeriod.TotalSeconds);
+                    ledger.RecordPodExit(ticketId, missing.Uid);
+                    confirmed = true;
+                }
+                stopped &= confirmed;
+            }
+
+            if (stopped) _missingPodFirstSeen.TryRemove(ticketId, out _);
 
             if (!stopped || expectedPodUid == null) return stopped;
 
@@ -459,6 +502,13 @@ public partial class KubernetesPodManager
             Log.Warning(ex, "Could not confirm termination of script pod for ticket {TicketId}", ticketId);
             return false;
         }
+    }
+
+    private bool HasExceededMissingPodGraceWindow(string ticketId)
+    {
+        var now = ClockForTests();
+        var firstSeen = _missingPodFirstSeen.GetOrAdd(ticketId, now);
+        return now - firstSeen >= MissingPodGracePeriod;
     }
 
     private V1Pod? ReadPodForStop(string podName, string ns)

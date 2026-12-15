@@ -54,6 +54,31 @@ public class KubernetesPodManagerPodSpecTests
     }
 
     [Fact]
+    public void CreatePod_ByDefault_AttachesStopEvidenceFinalizer()
+    {
+        var pod = CaptureCreatedPod();
+
+        pod.Metadata.Finalizers.ShouldNotBeNull();
+        pod.Metadata.Finalizers.ShouldContain(KubernetesPodManager.ScriptStopEvidenceFinalizer);
+    }
+
+    [Fact]
+    public void CreatePod_WhenStopEvidenceFinalizerDisabled_OmitsFinalizer()
+    {
+        V1Pod captured = null;
+        var ops = new Mock<IKubernetesPodOperations>();
+        ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()))
+            .Callback<V1Pod, string>((pod, _) => captured = pod)
+            .Returns((V1Pod pod, string _) => pod);
+
+        var manager = new KubernetesPodManager(ops.Object, _settings, attachStopEvidenceFinalizer: false);
+        manager.CreatePod(TicketId);
+
+        captured.ShouldNotBeNull();
+        captured.Metadata.Finalizers.ShouldBeNull();
+    }
+
+    [Fact]
     public void CreatePod_SetsCorrectLabels()
     {
         var pod = CaptureCreatedPod();

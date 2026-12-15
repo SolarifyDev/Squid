@@ -122,20 +122,24 @@ internal sealed class UnixScriptProcessGroup(int id)
         foreach (var processDirectory in Directory.EnumerateDirectories("/proc"))
         {
             if (!int.TryParse(Path.GetFileName(processDirectory), out _)) continue;
+            string stat;
             try
             {
-                var stat = File.ReadAllText(Path.Combine(processDirectory, "stat"));
-                // The process name is parenthesized and can itself contain spaces
-                // and parentheses. The following fields are state, PPID and PGID.
-                var endOfName = stat.LastIndexOf(')');
-                if (endOfName < 0) throw new IOException("Malformed process status.");
-                var fields = stat[(endOfName + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (fields.Length < 3 || !int.TryParse(fields[2], out var groupId))
-                    throw new IOException("Malformed process group status.");
-                if (groupId == id) members.Add(fields[0][0]);
+                stat = File.ReadAllText(Path.Combine(processDirectory, "stat"));
             }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
+            catch (FileNotFoundException) { continue; }
+            catch (DirectoryNotFoundException) { continue; }
+            catch (UnauthorizedAccessException) { continue; }
+            catch (IOException) { continue; }
+
+            // The process name is parenthesized and can itself contain spaces
+            // and parentheses. The following fields are state, PPID and PGID.
+            var endOfName = stat.LastIndexOf(')');
+            if (endOfName < 0) throw new IOException("Malformed process status.");
+            var fields = stat[(endOfName + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length < 3 || !int.TryParse(fields[2], out var groupId))
+                throw new IOException("Malformed process group status.");
+            if (groupId == id) members.Add(fields[0][0]);
         }
         return members;
     }

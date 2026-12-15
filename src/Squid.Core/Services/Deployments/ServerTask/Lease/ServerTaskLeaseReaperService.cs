@@ -158,9 +158,7 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
             {
                 using var completion = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.LostToken);
                 completion.CancelAfter(TimeSpan.FromSeconds(90));
-                var stopped = isRunbook
-                    ? await _scriptCanceller.TryCancelAllAndClearAsync(task.Id, completion.Token).ConfigureAwait(false)
-                    : await _scriptCanceller.TryCancelAllAsync(task.Id, completion.Token).ConfigureAwait(false);
+                var stopped = await _scriptCanceller.TryCancelAllAndClearAsync(task.Id, completion.Token).ConfigureAwait(false);
                 if (!stopped) return false;
 
                 const string message = "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.";

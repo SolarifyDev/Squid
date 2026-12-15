@@ -278,6 +278,47 @@ public class HalibutInFlightScriptCancellerTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NormalDeployment_OnKubernetesAgentWithoutPatchPods_UnverifiedCompletedStop_SucceedsAndClearsCheckpoint(bool v2)
+    {
+        var slot = new DispatchSlot(1, 10, 100);
+        const string ticketId = "normal-deploy-k8s-no-patch";
+        Recorded(new InFlightScript(slot, ticketId, v2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1)
+        {
+            Endpoint = new ScriptDispatchEndpoint("https://original.test:10933/", "AABBCCDD")
+            {
+                StopProofRequired = false,
+                StopFenceEpoch = null
+            }
+        });
+        var agentEpoch = Guid.NewGuid().ToString("N");
+        var services = new List<string> { "IScriptService/v1", ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + agentEpoch };
+        if (v2) services.Add(ScriptServiceCapabilities.V2);
+        var refresher = new FakeCapabilitiesRefresher(_events)
+        {
+            AgentAnswer = new MachineRuntimeCapabilities
+            {
+                Os = AgentOperatingSystems.Linux,
+                ScriptPodMode = "ScriptPod",
+                CanPatchKubernetesPods = false,
+                SupportedServices = services
+            }
+        };
+        var v1 = new Mock<IAsyncScriptService>(MockBehavior.Strict);
+        v1.Setup(a => a.CancelScriptAsync(It.Is<CancelScriptCommand>(c => c.Ticket.TaskId == ticketId)))
+            .ReturnsAsync((CancelScriptCommand c) => new ScriptStatusResponse(c.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, [], 0));
+        var v2Agent = new FakeV2Agent(_events)
+        {
+            CancelAnswer = Task.FromResult(new ScriptStatusResponseV2(new ScriptTicket(ticketId), ScriptStateV2.Completed, ScriptExitCodes.Canceled, [], 0))
+        };
+
+        var canceller = Canceller(v1.Object, v2Agent, refresher: refresher);
+        (await canceller.TryCancelAllAndClearAsync(TaskId)).ShouldBeTrue();
+        _store.Verify(s => s.ClearIfCurrentAsync(TaskId, slot, ticketId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
     [InlineData(false, "wrong-ticket")]
     [InlineData(true, "wrong-ticket")]
     [InlineData(false, "unconfirmed-linux")]

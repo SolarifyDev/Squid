@@ -31,4 +31,6 @@ public sealed record ScriptDispatchSpec
     public string StopFenceEpoch { get; init; }
 
     public bool LegacyDispatchOnly { get; init; }
+
+    public bool RequireProcessTreeStop { get; init; }
 }
