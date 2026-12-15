@@ -238,14 +238,13 @@ public class RunbookApiE2ETests(RunbookApiE2EFixture fixture)
         duplicate.Status.ShouldBe(HttpStatusCode.Conflict, duplicate.Raw);
         duplicate.Code.ShouldBe(409, duplicate.Raw);
 
-        // 400 Bad Request (RunbookValidationException -> checks fieldErrors AND validationCode/validationField)
+        // 400 Bad Request (RunbookValidationException -> standard errorKind + fieldErrors)
         var unpublishedRun = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post,
             $"{BasePath}/{runbookId}/runs",
             new { id = runbookId, projectId = project.ProjectId, environmentId });
         unpublishedRun.Status.ShouldBe(HttpStatusCode.BadRequest, unpublishedRun.Raw);
         unpublishedRun.Code.ShouldBe(400, unpublishedRun.Raw);
-        unpublishedRun.Body!["validationCode"]!.GetValue<string>().ShouldBe("runbook.not_published");
-        unpublishedRun.Body!["validationField"]!.GetValue<string>().ShouldBe("Id");
+        unpublishedRun.Body!["errorKind"]!.GetValue<string>().ShouldBe("runbook.not_published");
         var fieldErrors = unpublishedRun.Body!["fieldErrors"] as JsonArray;
         fieldErrors.ShouldNotBeNull(unpublishedRun.Raw);
         fieldErrors.ShouldNotBeEmpty(unpublishedRun.Raw);

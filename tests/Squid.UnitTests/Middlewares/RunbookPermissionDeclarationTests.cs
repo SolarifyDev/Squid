@@ -76,7 +76,7 @@ public class RunbookPermissionDeclarationTests
     }
 
     [Fact]
-    public async Task RunbookRunReadRequest_WithoutSpaceId_InUngrantedSpace_ThrowsResourceInUngrantedSpace_NotForbidden()
+    public async Task RunbookRunReadRequest_WithoutSpaceId_IsRejectedByStandardSpaceContextCheck()
     {
         var auth = new Mock<IAuthorizationService>();
         var currentUser = new Mock<ICurrentUser>();
@@ -84,23 +84,24 @@ public class RunbookPermissionDeclarationTests
         var scopeContext = new Mock<IResourceScopeContext>();
 
         currentUser.Setup(u => u.Id).Returns(10);
-        auth.Setup(a => a.HoldsPermissionAnywhereAsync(10, Permission.RunbookView, It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        targets.Setup(t => t.ResolveSpacesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceSpaces([2], false));
-        auth.Setup(a => a.GetScopeGrantsAsync(It.Is<ResourceScopeRequest>(r => r.UserId == 10 && r.SpaceId == 2 && r.Permission == Permission.RunbookView), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<RoleScopeGrant>());
 
         var spec = new AuthorizationSpecification<IContext<IMessage>>(auth.Object, currentUser.Object, targets.Object, scopeContext.Object);
-        var context = new Mock<IContext<IMessage>>();
-        context.Setup(c => c.Message).Returns(new GetRunbookRunRequest { RunId = 99 });
 
-        var ex = await Should.ThrowAsync<ResourceInUngrantedSpaceException>(() => spec.BeforeExecute(context.Object, CancellationToken.None));
-        ex.ResourceSpaceId.ShouldBe(2);
-        ex.Message.ShouldBe(ResourceNotFoundException.PublicMessage);
+        foreach (IMessage message in new IMessage[] { new GetRunbookRunRequest { RunId = 99 }, new GetRunbookRunLogsRequest { RunId = 99 } })
+        {
+            var context = new Mock<IContext<IMessage>>();
+            context.Setup(c => c.Message).Returns(message);
+
+            var ex = await Should.ThrowAsync<PermissionDeniedException>(() => spec.BeforeExecute(context.Object, CancellationToken.None));
+            ex.Permission.ShouldBe(Permission.RunbookView);
+        }
+
+        targets.Verify(t => t.ResolveSpacesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
         auth.Verify(a => a.AuthorizeAsync(It.IsAny<MessageAuthorizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task RunbookRunReadRequest_WithoutSpaceId_MissingRun_ThrowsSameResourceNotFoundWhenPermissionHeldElsewhere()
+    public async Task RunbookRunReadRequest_WithSpaceId_AuthorizesAgainstNamedSpace()
     {
         var auth = new Mock<IAuthorizationService>();
         var currentUser = new Mock<ICurrentUser>();
@@ -108,55 +109,11 @@ public class RunbookPermissionDeclarationTests
         var scopeContext = new Mock<IResourceScopeContext>();
 
         currentUser.Setup(u => u.Id).Returns(10);
-        auth.Setup(a => a.HoldsPermissionAnywhereAsync(10, Permission.RunbookView, It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        targets.Setup(t => t.ResolveSpacesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceSpaces([], false));
-
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(auth.Object, currentUser.Object, targets.Object, scopeContext.Object);
-        var context = new Mock<IContext<IMessage>>();
-        context.Setup(c => c.Message).Returns(new GetRunbookRunLogsRequest { RunId = 999999 });
-
-        var ex = await Should.ThrowAsync<ResourceInUngrantedSpaceException>(() => spec.BeforeExecute(context.Object, CancellationToken.None));
-        ex.Message.ShouldBe(ResourceNotFoundException.PublicMessage);
-    }
-
-    [Fact]
-    public async Task RunbookRunReadRequest_WithoutSpaceId_WithoutPermissionAnywhere_ThrowsPermissionDeniedBeforeResolvingSpaces()
-    {
-        var auth = new Mock<IAuthorizationService>();
-        var currentUser = new Mock<ICurrentUser>();
-        var targets = new Mock<IMessageScopeTargetResolver>();
-        var scopeContext = new Mock<IResourceScopeContext>();
-
-        currentUser.Setup(u => u.Id).Returns(10);
-        auth.Setup(a => a.HoldsPermissionAnywhereAsync(10, Permission.RunbookView, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(auth.Object, currentUser.Object, targets.Object, scopeContext.Object);
-        var context = new Mock<IContext<IMessage>>();
-        context.Setup(c => c.Message).Returns(new GetRunbookRunRequest { RunId = 99 });
-
-        var ex = await Should.ThrowAsync<PermissionDeniedException>(() => spec.BeforeExecute(context.Object, CancellationToken.None));
-        ex.Permission.ShouldBe(Permission.RunbookView);
-        targets.Verify(t => t.ResolveSpacesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task RunbookRunReadRequest_WithoutSpaceId_InGrantedSpace_AuthorizesAgainstResolvedSpace()
-    {
-        var auth = new Mock<IAuthorizationService>();
-        var currentUser = new Mock<ICurrentUser>();
-        var targets = new Mock<IMessageScopeTargetResolver>();
-        var scopeContext = new Mock<IResourceScopeContext>();
-
-        currentUser.Setup(u => u.Id).Returns(10);
-        auth.Setup(a => a.HoldsPermissionAnywhereAsync(10, Permission.RunbookView, It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        targets.Setup(t => t.ResolveSpacesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceSpaces([1], false));
-        auth.Setup(a => a.GetScopeGrantsAsync(It.Is<ResourceScopeRequest>(r => r.UserId == 10 && r.SpaceId == 1 && r.Permission == Permission.RunbookView), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([RoleScopeGrant.Unrestricted]);
         auth.Setup(a => a.AuthorizeAsync(It.IsAny<MessageAuthorizationRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
         var spec = new AuthorizationSpecification<IContext<IMessage>>(auth.Object, currentUser.Object, targets.Object, scopeContext.Object);
         var context = new Mock<IContext<IMessage>>();
-        context.Setup(c => c.Message).Returns(new GetRunbookRunRequest { RunId = 99 });
+        context.Setup(c => c.Message).Returns(new GetRunbookRunRequest { RunId = 99, SpaceId = 1 });
 
         await spec.BeforeExecute(context.Object, CancellationToken.None);
 

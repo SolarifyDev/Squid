@@ -239,20 +239,18 @@ public class SquidErrorResponsesTests
     }
 
     [Fact]
-    public void From_RunbookValidationAndNameConflict_PopulatesBothValidationFieldsAndFieldErrors()
+    public void From_RunbookValidationAndNameConflict_PopulatesErrorKindAndFieldErrors()
     {
         var validation = new RunbookValidationException("runbook.environment_not_allowed", "EnvironmentId", "Environment not allowed.");
-        var validationResponse = SquidErrorResponses.From(validation).ShouldBeOfType<RunbookValidationResponse>();
+        var validationResponse = SquidErrorResponses.From(validation);
         validationResponse.Code.ShouldBe(HttpStatusCode.BadRequest);
-        validationResponse.ValidationCode.ShouldBe("runbook.environment_not_allowed");
-        validationResponse.ValidationField.ShouldBe("EnvironmentId");
+        validationResponse.ErrorKind.ShouldBe("runbook.environment_not_allowed");
         validationResponse.FieldErrors.ShouldBe([new SquidFieldError("EnvironmentId", "Environment not allowed.")]);
 
         var conflict = new RunbookNameConflictException("Recovery");
-        var conflictResponse = SquidErrorResponses.From(conflict).ShouldBeOfType<RunbookValidationResponse>();
+        var conflictResponse = SquidErrorResponses.From(conflict);
         conflictResponse.Code.ShouldBe(HttpStatusCode.Conflict);
-        conflictResponse.ValidationCode.ShouldBe("runbook.name_conflict");
-        conflictResponse.ValidationField.ShouldBe("Name");
+        conflictResponse.ErrorKind.ShouldBe("runbook.name_conflict");
         conflictResponse.FieldErrors.ShouldBe([new SquidFieldError("Name", conflict.Message)]);
     }
 

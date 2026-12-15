@@ -31,12 +31,6 @@ public interface IRunbookDataProvider : IScopedDependency
         int runbookId,
         int spaceId,
         CancellationToken cancellationToken = default);
-
-    Task<DeploymentProcess> GetProjectDeploymentProcessAsync(
-        int projectId,
-        int processId,
-        int spaceId,
-        CancellationToken cancellationToken = default);
 }
 
 public class RunbookDataProvider(IRepository repository) : IRunbookDataProvider
@@ -125,28 +119,6 @@ public class RunbookDataProvider(IRepository repository) : IRunbookDataProvider
                       && variableSet.OwnerType == VariableSetOwnerType.Runbook
                       && variableSet.OwnerId == runbook.Id
                 select variableSet)
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
-    }
-
-    public async Task<DeploymentProcess> GetProjectDeploymentProcessAsync(
-        int projectId,
-        int processId,
-        int spaceId,
-        CancellationToken cancellationToken = default)
-    {
-        return await (
-                from project in repository.Query<Persistence.Entities.Deployments.Project>()
-                join process in repository.Query<DeploymentProcess>()
-                    on project.DeploymentProcessId equals process.Id
-                where project.Id == projectId
-                      && project.SpaceId == spaceId
-                      && process.Id == processId
-                      && process.ProjectId == projectId
-                      && process.SpaceId == spaceId
-                      && process.ProcessKind == DeploymentProcessKind.ProjectDeployment
-                      && process.OwnerId == null
-                select process)
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
     }

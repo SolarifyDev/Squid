@@ -125,16 +125,15 @@ public class GlobalExceptionFilterTests
     }
 
     [Fact]
-    public void OnException_WhenRunbookNameConflicts_ReturnsConflictWithValidationCode()
+    public void OnException_WhenRunbookNameConflicts_ReturnsConflictWithErrorKindAndFieldErrors()
     {
         var exception = new RunbookNameConflictException("Recovery");
 
         var context = Execute(exception);
 
         AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
-        var response = context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunbookValidationResponse>();
-        response.ValidationCode.ShouldBe("runbook.name_conflict");
-        response.ValidationField.ShouldBe("Name");
+        var response = Response(context);
+        response.ErrorKind.ShouldBe("runbook.name_conflict");
         response.FieldErrors.ShouldBe([new SquidFieldError("Name", exception.Message)]);
     }
 
@@ -243,21 +242,6 @@ public class GlobalExceptionFilterTests
     {
         var json = System.Text.Json.JsonSerializer.Serialize(new SquidResponse { ErrorKind = "Unreachable" });
 
-        json.ShouldContain("\"errorKind\":\"Unreachable\"", Case.Sensitive);
-    }
-
-    [Fact]
-    public void ValidationFields_SerializedAlongsideErrorKind()
-    {
-        var json = System.Text.Json.JsonSerializer.Serialize(new RunbookValidationResponse
-        {
-            ValidationCode = "runbook.name_conflict",
-            ValidationField = "name",
-            ErrorKind = "Unreachable"
-        });
-
-        json.ShouldContain("\"validationCode\":\"runbook.name_conflict\"", Case.Sensitive);
-        json.ShouldContain("\"validationField\":\"name\"", Case.Sensitive);
         json.ShouldContain("\"errorKind\":\"Unreachable\"", Case.Sensitive);
     }
 

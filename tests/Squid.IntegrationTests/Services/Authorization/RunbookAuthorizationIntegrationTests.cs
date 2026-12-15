@@ -6,6 +6,7 @@ using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Identity;
@@ -295,7 +296,7 @@ public class RunbookAuthorizationIntegrationTests : IntegrationTestBase<RunbookA
     }
 
     [Fact]
-    public async Task RunbookRunRead_WithoutSpaceId_DoesNotRevealCrossSpaceExistence()
+    public async Task RunbookRunRead_EnforcesSpaceContextAndDoesNotRevealCrossSpaceExistence()
     {
         var fixture = await SeedFixtureAsync();
         var (otherSpaceId, otherSpaceRunbook, otherSpaceRun) = await SeedOtherSpaceRunAsync(fixture.Project.SpaceId + 1);
@@ -305,25 +306,29 @@ public class RunbookAuthorizationIntegrationTests : IntegrationTestBase<RunbookA
         await Run<IMediator>(
             async mediator =>
             {
-                var crossSpaceRun = await Should.ThrowAsync<ResourceNotFoundException>(() =>
+                await Should.ThrowAsync<PermissionDeniedException>(() =>
                     mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
                         new GetRunbookRunRequest { RunId = otherSpaceRun.Id }));
 
-                var missingRun = await Should.ThrowAsync<ResourceNotFoundException>(() =>
-                    mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
-                        new GetRunbookRunRequest { RunId = int.MaxValue }));
-
-                crossSpaceRun.Message.ShouldBe(missingRun.Message);
-
-                var crossSpaceLogs = await Should.ThrowAsync<ResourceNotFoundException>(() =>
+                await Should.ThrowAsync<PermissionDeniedException>(() =>
                     mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
                         new GetRunbookRunLogsRequest { RunId = otherSpaceRun.Id }));
 
-                var missingLogs = await Should.ThrowAsync<ResourceNotFoundException>(() =>
-                    mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
-                        new GetRunbookRunLogsRequest { RunId = int.MaxValue }));
+                await Should.ThrowAsync<ResourceNotFoundException>(() =>
+                    mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
+                        new GetRunbookRunRequest { RunId = otherSpaceRun.Id, SpaceId = fixture.Project.SpaceId }));
 
-                crossSpaceLogs.Message.ShouldBe(missingLogs.Message);
+                await Should.ThrowAsync<RunbookEntityNotFoundException>(() =>
+                    mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
+                        new GetRunbookRunRequest { RunId = int.MaxValue, SpaceId = fixture.Project.SpaceId }));
+
+                await Should.ThrowAsync<ResourceNotFoundException>(() =>
+                    mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
+                        new GetRunbookRunLogsRequest { RunId = otherSpaceRun.Id, SpaceId = fixture.Project.SpaceId }));
+
+                await Should.ThrowAsync<RunbookEntityNotFoundException>(() =>
+                    mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
+                        new GetRunbookRunLogsRequest { RunId = int.MaxValue, SpaceId = fixture.Project.SpaceId }));
             },
             CurrentUser(ViewerUserId));
 
@@ -332,12 +337,12 @@ public class RunbookAuthorizationIntegrationTests : IntegrationTestBase<RunbookA
             {
                 var crossSpaceDenied = await Should.ThrowAsync<PermissionDeniedException>(() =>
                     mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
-                        new GetRunbookRunRequest { RunId = otherSpaceRun.Id }));
+                        new GetRunbookRunRequest { RunId = otherSpaceRun.Id, SpaceId = fixture.Project.SpaceId }));
                 crossSpaceDenied.Permission.ShouldBe(Permission.RunbookView);
 
                 var missingDenied = await Should.ThrowAsync<PermissionDeniedException>(() =>
                     mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
-                        new GetRunbookRunRequest { RunId = int.MaxValue }));
+                        new GetRunbookRunRequest { RunId = int.MaxValue, SpaceId = fixture.Project.SpaceId }));
                 missingDenied.Permission.ShouldBe(Permission.RunbookView);
             },
             CurrentUser(UnprivilegedUserId));

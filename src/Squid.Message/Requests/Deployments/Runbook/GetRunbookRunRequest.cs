@@ -30,14 +30,9 @@ public class GetRunbookRunsResponseData
     public List<RunbookRunStatusDto> Runs { get; set; } = [];
 }
 
-public interface IRunbookRunReadRequest : ISpaceScoped
-{
-    int RunId { get; }
-}
-
 [RequiresPermission(Permission.RunbookView)]
 [MessageSummary("Get the status of a Runbook run.")]
-public class GetRunbookRunRequest : IRequest, IRunbookRunReadRequest
+public class GetRunbookRunRequest : IRequest, ISpaceScoped
 {
     [ResourceScope(ResourceKind.RunbookRun)]
     public int RunId { get; set; }
@@ -49,7 +44,7 @@ public class GetRunbookRunResponse : SquidResponse<RunbookRunStatusDto>;
 
 [RequiresPermission(Permission.RunbookView)]
 [MessageSummary("Get a page of logs for a Runbook run.")]
-public class GetRunbookRunLogsRequest : IRequest, IRunbookRunReadRequest
+public class GetRunbookRunLogsRequest : IRequest, ISpaceScoped
 {
     [ResourceScope(ResourceKind.RunbookRun)]
     public int RunId { get; set; }

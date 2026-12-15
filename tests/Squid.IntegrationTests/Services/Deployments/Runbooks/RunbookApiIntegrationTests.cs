@@ -779,7 +779,7 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
         await Run<IMediator>(async mediator =>
         {
             var status = await mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
-                new GetRunbookRunRequest { RunId = run.Id });
+                new GetRunbookRunRequest { RunId = run.Id, SpaceId = run.SpaceId });
             status.Data.Id.ShouldBe(run.Id);
             status.Data.TaskId.ShouldBe(run.ServerTaskId);
             status.Data.SnapshotId.ShouldBe(run.SnapshotId);
@@ -790,22 +790,22 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
             status.Data.ErrorMessage.ShouldBe("Script failed");
 
             var page = await mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
-                new GetRunbookRunLogsRequest { RunId = run.Id, Take = 1 });
+                new GetRunbookRunLogsRequest { RunId = run.Id, SpaceId = run.SpaceId, Take = 1 });
             page.Data.Items.Single().MessageText.ShouldBe("First log");
             page.Data.HasMore.ShouldBeTrue();
             page.Data.NextAfterSequenceNumber.ShouldBe(1L);
 
             var next = await mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
-                new GetRunbookRunLogsRequest { RunId = run.Id, AfterSequenceNumber = page.Data.NextAfterSequenceNumber });
+                new GetRunbookRunLogsRequest { RunId = run.Id, SpaceId = run.SpaceId, AfterSequenceNumber = page.Data.NextAfterSequenceNumber });
             next.Data.Items.Single().MessageText.ShouldBe("Last log");
             next.Data.HasMore.ShouldBeFalse();
 
             await Should.ThrowAsync<RunbookEntityNotFoundException>(() =>
                 mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
-                    new GetRunbookRunRequest { RunId = int.MaxValue }));
+                    new GetRunbookRunRequest { RunId = int.MaxValue, SpaceId = run.SpaceId }));
             await Should.ThrowAsync<RunbookEntityNotFoundException>(() =>
                 mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
-                    new GetRunbookRunLogsRequest { RunId = int.MaxValue }));
+                    new GetRunbookRunLogsRequest { RunId = int.MaxValue, SpaceId = run.SpaceId }));
         }, CurrentUser(ViewerUserId));
     }
 
@@ -858,9 +858,9 @@ public class RunbookApiIntegrationTests : IntegrationTestBase<RunbookApiIntegrat
         await Run<IMediator>(async mediator =>
         {
             await Denied(() => mediator.RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
-                new GetRunbookRunRequest { RunId = run.Id }));
+                new GetRunbookRunRequest { RunId = run.Id, SpaceId = run.SpaceId }));
             await Denied(() => mediator.RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
-                new GetRunbookRunLogsRequest { RunId = run.Id }));
+                new GetRunbookRunLogsRequest { RunId = run.Id, SpaceId = run.SpaceId }));
             await Denied(() => mediator.RequestAsync<GetServerTaskRequest, GetServerTaskResponse>(
                 new GetServerTaskRequest { TaskId = run.ServerTaskId }));
             await Denied(() => mediator.RequestAsync<GetServerTaskDetailsRequest, GetServerTaskDetailsResponse>(
