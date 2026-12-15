@@ -67,7 +67,8 @@ public class PlanApprovalE2ETests : IClassFixture<ApiHostE2EFixture<PlanApproval
         byAgent.Body!["errorKind"]!.GetValue<string>().ShouldBe("HumanOnlyOperation");
         listedByAgent.Status.ShouldBe(HttpStatusCode.Forbidden, listedByAgent.Raw);
         listed.Status.ShouldBe(HttpStatusCode.OK, listed.Raw);
-        listed.Data!.AsArray().Select(a => a!["planId"]!.GetValue<string>()).ShouldContain(planId);
+        listed.Data!["items"]!.AsArray().Select(a => a!["planId"]!.GetValue<string>()).ShouldContain(planId);
+        listed.Data!["totalCount"]!.GetValue<int>().ShouldBeGreaterThanOrEqualTo(1);
         (await ApplyAsync(operations, token)).Status.ShouldBe(HttpStatusCode.Conflict, "still unconfirmed");
 
         var approved = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"/api/v2/plans/{planId}/approve", new { });

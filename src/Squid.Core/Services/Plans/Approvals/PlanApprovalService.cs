@@ -4,17 +4,19 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
+using Squid.Message.Requests;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Plans.Approvals;
 
 /// <inheritdoc cref="IPlanApprovalService"/>
 public sealed class PlanApprovalService(IPlanApprovals approvals, ICallerOriginAccessor origin, ICurrentUser currentUser) : IPlanApprovalService
 {
-    public async Task<List<PlanApprovalDto>> ListPendingAsync(int spaceId, CancellationToken ct)
+    public async Task<PagedResult<PlanApprovalDto>> ListPendingAsync(int spaceId, PagedRequest page, CancellationToken ct)
     {
         var userId = EnsureInteractiveUser(nameof(ListPendingAsync));
 
-        return await approvals.ListPendingAsync(userId, spaceId, ct).ConfigureAwait(false);
+        return await approvals.ListPendingAsync(userId, spaceId, page, ct).ConfigureAwait(false);
     }
 
     public Task<PlanApprovalDto> ApproveAsync(string planId, CancellationToken ct) => DecideAsync(planId, PlanApprovalStatus.Approved, ct);
