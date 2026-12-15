@@ -232,8 +232,9 @@ public class AssistantRunsE2ETests : IClassFixture<ApiHostE2EFixture<AssistantRu
 
         tools.ShouldContain("squid_list_environments");
         tools.ShouldContain("squid_get_context");
-        tools.ShouldNotContain("squid_apply_plan");
-        body.ToJsonString().ShouldContain("Changes are not possible yet");
+        tools.ShouldContain("squid_apply_plan");
+        tools.ShouldNotContain("squid_prepare_package_upload");
+        body.ToJsonString().ShouldContain("You can change things in one way only");
         body["max_tokens"]?.GetValue<int>().ShouldBe(1024);
     }
 
