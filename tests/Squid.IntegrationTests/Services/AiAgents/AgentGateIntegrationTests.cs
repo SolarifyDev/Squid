@@ -162,7 +162,7 @@ public class AgentGateIntegrationTests : IntegrationTestBase<AgentGateIntegratio
         _ => throw new ArgumentOutOfRangeException(nameof(caller))
     };
 
-    private static ClaimsIdentity SessionIdentity(int userId) => new([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Bearer");
+    private static ClaimsIdentity SessionIdentity(int userId) => new([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], AuthenticationSchemeConstants.JwtSessionAuthenticationType);
 
     private static ClaimsIdentity KeyIdentity(int userId, ApiKeyKind kind) => new([new Claim(ClaimTypes.NameIdentifier, userId.ToString()), new Claim(SquidClaimTypes.ApiKeyId, "701"), new Claim(SquidClaimTypes.ApiKeyKind, kind.ToString())], AuthenticationSchemeConstants.ApiKeyAuthenticationScheme);
 

@@ -90,14 +90,15 @@ public partial class PlanService
             throw new PlanOperationRejectedException(PlanIssueCodes.OperationNotPlannable, $"{op.Operation.OperationId} cannot be planned: {declared}");
     }
 
-    // A message of the plan's space is filled with it; one that names another space is refused, since a plan works in one space.
+    // A message of the plan's space is filled with it (a project's or a channel's space in its body too); one that names another space is
+    // refused, since a plan works in one space.
     private void AssignSpace(object message)
     {
-        if (message is not ISpaceScoped scoped || message.GetType().GetProperty(nameof(ISpaceScoped.SpaceId)) is not { CanWrite: true } property) return;
+        if (message is not ISpaceScoped scoped || !MessageSpaces.CanAssign(message.GetType())) return;
 
         var current = scoped.SpaceId ?? 0;
 
-        if (current == 0 && _ctx.SpaceId > 0) property.SetValue(message, property.PropertyType == typeof(int) ? _ctx.SpaceId : (int?)_ctx.SpaceId);
+        if (current == 0 && _ctx.SpaceId > 0) MessageSpaces.Assign(message, _ctx.SpaceId);
 
         if (current != 0 && current != _ctx.SpaceId)
             throw new PlanOperationRejectedException(PlanIssueCodes.SpaceMismatch, $"The operation names space {current} but the plan works in space {_ctx.SpaceId}; send every operation of a plan to one space");

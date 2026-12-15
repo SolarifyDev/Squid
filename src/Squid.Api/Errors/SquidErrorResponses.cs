@@ -1,6 +1,8 @@
 using System.Net;
 using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
@@ -184,6 +186,10 @@ public static class SquidErrorResponses
         PlanDriftedException => HttpStatusCode.Conflict,
         PlanConfirmationRequiredException => HttpStatusCode.Conflict,
         PlanApplyInProgressException => HttpStatusCode.Conflict,
+        PlanRejectedException => HttpStatusCode.Conflict,
+        PlanApprovalNotFoundException => HttpStatusCode.NotFound,
+        PlanApprovalExpiredException => HttpStatusCode.Gone,
+        PlanApprovalAlreadyDecidedException => HttpStatusCode.Conflict,
         PlanOperationRejectedException => HttpStatusCode.BadRequest,
         McpRequestStateInvalidException => HttpStatusCode.BadRequest,
         OperationChangesStateException => HttpStatusCode.BadRequest,
@@ -193,6 +199,19 @@ public static class SquidErrorResponses
         RevealNeedsAPersonException => HttpStatusCode.Forbidden,
         SecretSlotLimitReachedException => HttpStatusCode.Conflict,
         SecretInPlainArgumentException => HttpStatusCode.BadRequest,
+        AssistantModelFormatNotFoundException => HttpStatusCode.BadRequest,
+        AssistantModelSettingsInvalidException => HttpStatusCode.BadRequest,
+        AssistantModelKeyNeedsReentryException => HttpStatusCode.BadRequest,
+        AssistantModelNotTestedException => HttpStatusCode.Conflict,
+        AssistantModelSettingsConcurrentChangeException => HttpStatusCode.Conflict,
+        AssistantConversationNotFoundException => HttpStatusCode.NotFound,
+        AssistantRunNotFoundException => HttpStatusCode.NotFound,
+        AssistantRunActiveException => HttpStatusCode.Conflict,
+        AssistantNotEnabledException => HttpStatusCode.Conflict,
+        AssistantSpaceDisabledException => HttpStatusCode.Forbidden,
+        AssistantSpaceNotAccessibleException => HttpStatusCode.Forbidden,
+        AssistantMessageInvalidException => HttpStatusCode.BadRequest,
+        AssistantSpaceRequiredException => HttpStatusCode.BadRequest,
         _ => HttpStatusCode.InternalServerError
     };
 
@@ -238,6 +257,10 @@ public static class SquidErrorResponses
         PlanDriftedException => PlanDriftedException.ErrorKind,
         PlanConfirmationRequiredException => PlanConfirmationRequiredException.ErrorKind,
         PlanApplyInProgressException => PlanApplyInProgressException.ErrorKind,
+        PlanRejectedException => PlanRejectedException.ErrorKind,
+        PlanApprovalNotFoundException => PlanApprovalNotFoundException.ErrorKind,
+        PlanApprovalExpiredException => PlanApprovalExpiredException.ErrorKind,
+        PlanApprovalAlreadyDecidedException => PlanApprovalAlreadyDecidedException.ErrorKind,
         PlanOperationRejectedException rejected => rejected.Issues?.FirstOrDefault()?.Code,
         McpRequestStateInvalidException => McpRequestStateInvalidException.ErrorKind,
         OperationChangesStateException => OperationChangesStateException.ErrorKind,

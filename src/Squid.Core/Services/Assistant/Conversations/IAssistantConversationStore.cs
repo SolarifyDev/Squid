@@ -1,0 +1,36 @@
+using Squid.Message.Models.Assistant;
+using Squid.Message.Response;
+
+namespace Squid.Core.Services.Assistant.Conversations;
+
+/// <summary>The only reader and writer of the conversation side of the assistant's tables for a person's requests. Everything is scoped by the owning user: another person's conversation reads as absent (null), never as forbidden.</summary>
+public interface IAssistantConversationStore : ISingletonDependency
+{
+    Task<AssistantConversationDto> CreateAsync(int userId, int spaceId, string title, CancellationToken ct);
+
+    Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int skip, int take, CancellationToken ct);
+
+    /// <summary>The user's own conversation; null when there is none with the id or it is someone else's.</summary>
+    Task<AssistantConversationDto> FindAsync(Guid conversationId, int userId, CancellationToken ct);
+
+    Task<List<AssistantMessageDto>> ListMessagesAsync(Guid conversationId, CancellationToken ct);
+
+    Task<AssistantRunDto> FindActiveRunAsync(Guid conversationId, CancellationToken ct);
+
+    Task<AssistantRunDto> FindRunAsync(Guid conversationId, Guid runId, CancellationToken ct);
+
+    /// <summary>
+    /// Adds the user's message and queues the run that answers it, in one transaction under the conversation's row lock. Throws <c>AssistantRunActiveException</c> when a run is active
+    /// (the database's unique index says so, so two sends racing cannot both win), and <c>AssistantConversationNotFoundException</c> for a conversation that is not the user's.
+    /// </summary>
+    Task<AssistantMessageSentDto> SendAsync(Guid conversationId, int userId, string text, CancellationToken ct);
+
+    /// <summary>
+    /// Asks an active run to stop: a queued run ends as Cancelled at once (with its final event), a running one becomes Cancelling and its worker ends it. A run that already ended is
+    /// returned as it is. Null when the run is not in the user's conversation.
+    /// </summary>
+    Task<AssistantRunDto> CancelAsync(Guid conversationId, Guid runId, int userId, CancellationToken ct);
+
+    /// <summary>The run's events after <paramref name="after"/>, in order.</summary>
+    Task<List<AssistantEventDto>> ListEventsAsync(Guid runId, long after, int take, CancellationToken ct);
+}

@@ -210,6 +210,11 @@ public class SquidModule : Module
         builder.RegisterType<Squid.Core.Services.OctopusImport.SessionFiles.OctopusImportLocalCacheSweeper>()
             .As<IStartable>()
             .SingleInstance();
+
+        // Fails fast at boot on invalid WriteFormat, MaxBatchParallelism, rewrap settings, or keyring configuration.
+        builder.RegisterType<Squid.Core.Services.Security.VariableEncryptionStartupCheck>()
+            .As<IStartable>()
+            .SingleInstance();
     }
 
     private void RegisterDependency(ContainerBuilder builder)

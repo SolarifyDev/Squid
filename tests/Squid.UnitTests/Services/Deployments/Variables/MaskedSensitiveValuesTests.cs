@@ -95,7 +95,7 @@ public class MaskedSensitiveValuesTests
     public async Task UpdateVariableSet_MaskedSecretPostedBack_StoresTheStoredValue_NotTheMask()
     {
         var (service, dataProvider, scopes) = Service();
-        dataProvider.Setup(p => p.GetVariablesByVariableSetIdAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync([new Variable { Id = 7, VariableSetId = SetId, Name = "Db.Password", Type = VariableType.Password, IsSensitive = true, Value = "" }, new Variable { Id = 8, VariableSetId = SetId, Name = "Plain", Type = VariableType.String, Value = "x" }]);
+        dataProvider.Setup(p => p.GetStoredVariablesByVariableSetIdAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync([new Variable { Id = 7, VariableSetId = SetId, Name = "Db.Password", Type = VariableType.Password, IsSensitive = true, Value = "" }, new Variable { Id = 8, VariableSetId = SetId, Name = "Plain", Type = VariableType.String, Value = "x" }]);
         scopes.Setup(p => p.GetVariableScopesByVariableIdsAsync(It.Is<List<int>>(ids => ids.SequenceEqual(new[] { 7 })), It.IsAny<CancellationToken>())).ReturnsAsync([new VariableScope { VariableId = 7, ScopeType = VariableScopeType.Environment, ScopeValue = "3" }]);
         var saved = new List<Variable>();
         dataProvider.Setup(p => p.AddVariablesAsync(SetId, It.IsAny<List<Variable>>(), It.IsAny<CancellationToken>())).Callback<int, List<Variable>, CancellationToken>((_, variables, _) => saved.AddRange(variables));
@@ -103,6 +103,7 @@ public class MaskedSensitiveValuesTests
         await service.UpdateVariableSetAsync(Command(Secret("Db.Password", MaskedSensitiveValues.Mask, "3"), new VariableModel { Name = "Plain", Type = VariableType.String, Value = "edited" }), CancellationToken.None);
 
         saved.Select(v => (v.Name, v.Value)).ShouldBe([("Db.Password", ""), ("Plain", "edited")]);
+        dataProvider.Verify(p => p.GetVariablesByVariableSetIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         dataProvider.Verify(p => p.DeleteVariablesByVariableSetIdAsync(SetId, It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -113,6 +114,120 @@ public class MaskedSensitiveValuesTests
 
         await service.UpdateVariableSetAsync(Command(Secret("Db.Password", "typed", "3")), CancellationToken.None);
 
+        dataProvider.Verify(p => p.GetStoredVariablesByVariableSetIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        dataProvider.Verify(p => p.GetVariablesByVariableSetIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void RestoreAndTrack_TracksOnlyNonEmptyRestoredSecrets_NeverClientSuppliedValues()
+    {
+        var incoming = new List<VariableModel>
+        {
+            Secret("ExactMatch", MaskedSensitiveValues.Mask, "3"),
+            Secret("EmptyStored", MaskedSensitiveValues.Mask, "3"),
+            Secret("ScopeEdited", MaskedSensitiveValues.Mask, "9"),
+            Secret("Unmatched", MaskedSensitiveValues.Mask, "3"),
+            Secret("PlantedByClient", "SQUID_ENCRYPTED_V2:attacker-ciphertext", "3"),
+            new() { Name = "Plain", Type = VariableType.String, IsSensitive = false, Value = MaskedSensitiveValues.Mask }
+        };
+
+        var stored = new List<(VariableIdentity Identity, string Value)>
+        {
+            Stored("ExactMatch", "SQUID_ENCRYPTED_V2:exact", "3"),
+            Stored("EmptyStored", "", "3"),
+            Stored("ScopeEdited", "SQUID_ENCRYPTED_V2:moved", "4")
+        };
+
+        var tracked = MaskedSensitiveValues.RestoreAndTrack(incoming, stored);
+
+        tracked.ShouldBe([0, 2]);
+        incoming[0].Value.ShouldBe("SQUID_ENCRYPTED_V2:exact");
+        incoming[1].Value.ShouldBe("");
+        incoming[2].Value.ShouldBe("SQUID_ENCRYPTED_V2:moved");
+        incoming[3].Value.ShouldBe("");
+        incoming[4].Value.ShouldBe("SQUID_ENCRYPTED_V2:attacker-ciphertext");
+        incoming[5].Value.ShouldBe(MaskedSensitiveValues.Mask);
+    }
+
+    [Fact]
+    public async Task UpdateVariableSet_RestoredEncryptedSecrets_PassedAsPreEncryptedWithoutDecrypting()
+    {
+        var (service, dataProvider, scopes) = Service();
+        dataProvider.Setup(p => p.GetStoredVariablesByVariableSetIdAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync(
+        [
+            new Variable { Id = 7, VariableSetId = SetId, Name = "Keep1", Type = VariableType.Password, IsSensitive = true, Value = "SQUID_ENCRYPTED_V2:stored-1" },
+            new Variable { Id = 8, VariableSetId = SetId, Name = "Keep2", Type = VariableType.Password, IsSensitive = true, Value = "SQUID_ENCRYPTED_V2:stored-2" }
+        ]);
+        scopes.Setup(p => p.GetVariableScopesByVariableIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(
+        [
+            new VariableScope { VariableId = 7, ScopeType = VariableScopeType.Environment, ScopeValue = "3" },
+            new VariableScope { VariableId = 8, ScopeType = VariableScopeType.Environment, ScopeValue = "4" }
+        ]);
+
+        var saved = new List<Variable>();
+        IReadOnlySet<int> preEncrypted = null;
+        dataProvider.Setup(p => p.AddVariablesAsync(SetId, It.IsAny<List<Variable>>(), It.IsAny<IReadOnlySet<int>>(), It.IsAny<CancellationToken>()))
+            .Callback<int, List<Variable>, IReadOnlySet<int>, CancellationToken>((_, variables, indices, _) =>
+            {
+                saved.AddRange(variables);
+                preEncrypted = indices;
+            })
+            .Returns(Task.CompletedTask);
+
+        await service.UpdateVariableSetAsync(Command(
+            Secret("Keep1", MaskedSensitiveValues.Mask, "3"),
+            Secret("ClientPlanted", "SQUID_ENCRYPTED_V2:forged", "3"),
+            Secret("Keep2", MaskedSensitiveValues.Mask, "4"),
+            new VariableModel { Name = "Plain", Type = VariableType.String, Value = "ok" }), CancellationToken.None);
+
+        saved.Select(v => (v.Name, v.Value)).ShouldBe([("Keep1", "SQUID_ENCRYPTED_V2:stored-1"), ("ClientPlanted", "SQUID_ENCRYPTED_V2:forged"), ("Keep2", "SQUID_ENCRYPTED_V2:stored-2"), ("Plain", "ok")]);
+        preEncrypted.ShouldNotBeNull();
+        preEncrypted.OrderBy(i => i).ShouldBe([0, 2]);
+        dataProvider.Verify(p => p.GetVariablesByVariableSetIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetVariableSetById_ReadsStoredVariablesWithoutDecrypting_AndMasksSensitiveValues()
+    {
+        var (service, dataProvider, _) = Service();
+        dataProvider.Setup(p => p.GetStoredVariablesByVariableSetIdAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync(
+        [
+            new Variable { Id = 1, VariableSetId = SetId, Name = "Secret", Type = VariableType.Password, IsSensitive = true, Value = "SQUID_ENCRYPTED_V2:ciphertext" },
+            new Variable { Id = 2, VariableSetId = SetId, Name = "Plain", Type = VariableType.String, IsSensitive = false, Value = "visible" }
+        ]);
+
+        var dto = await service.GetVariableSetByIdAsync(SetId, CancellationToken.None);
+
+        dto.Variables.Select(v => (v.Name, v.Value)).ShouldBe([("Secret", MaskedSensitiveValues.Mask), ("Plain", "visible")]);
+        dataProvider.Verify(p => p.GetStoredVariablesByVariableSetIdAsync(SetId, It.IsAny<CancellationToken>()), Times.Once);
+        dataProvider.Verify(p => p.GetVariablesByVariableSetIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddVariables_ComputesNextSortOrderFromStoredVariables_WithoutDecrypting()
+    {
+        var (service, dataProvider, _) = Service();
+        dataProvider.Setup(p => p.ExecuteWithVariableSetLockedAsync(SetId, It.IsAny<Func<CancellationToken, Task<IReadOnlyList<int>>>>(), It.IsAny<CancellationToken>()))
+            .Returns((int _, Func<CancellationToken, Task<IReadOnlyList<int>>> action, CancellationToken ct) => action(ct));
+        dataProvider.Setup(p => p.GetStoredVariablesByVariableSetIdAsync(SetId, It.IsAny<CancellationToken>())).ReturnsAsync(
+        [
+            new Variable { Id = 1, VariableSetId = SetId, Name = "ExistingSecret", IsSensitive = true, SortOrder = 5, Value = "SQUID_ENCRYPTED_V2:ciphertext" }
+        ]);
+
+        var saved = new List<Variable>();
+        dataProvider.Setup(p => p.AddVariablesAsync(SetId, It.IsAny<List<Variable>>(), It.IsAny<CancellationToken>()))
+            .Callback<int, List<Variable>, CancellationToken>((_, variables, _) =>
+            {
+                variables[0].Id = 99;
+                saved.AddRange(variables);
+            })
+            .Returns(Task.CompletedTask);
+
+        var ids = await service.AddVariablesAsync(SetId, [new VariableModel { Name = "Appended", Type = VariableType.String, Value = "v" }], CancellationToken.None);
+
+        ids.ShouldBe([99]);
+        saved.Single().SortOrder.ShouldBe(6);
+        dataProvider.Verify(p => p.GetStoredVariablesByVariableSetIdAsync(SetId, It.IsAny<CancellationToken>()), Times.Once);
         dataProvider.Verify(p => p.GetVariablesByVariableSetIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -162,7 +277,8 @@ public class MaskedSensitiveValuesTests
     {
         var mapper = new Mock<IMapper>();
 
-        mapper.Setup(m => m.Map<Variable>(It.IsAny<VariableModel>())).Returns<VariableModel>(m => new Variable { Name = m.Name, Value = m.Value, Type = m.Type, IsSensitive = m.IsSensitive });
+        mapper.Setup(m => m.Map<Variable>(It.IsAny<VariableModel>())).Returns<VariableModel>(m => new Variable { Name = m.Name, Value = m.Value, Type = m.Type, IsSensitive = m.IsSensitive, SortOrder = m.SortOrder });
+        mapper.Setup(m => m.Map<List<VariableDto>>(It.IsAny<List<Variable>>())).Returns<List<Variable>>(vars => vars.Select(v => new VariableDto { Id = v.Id, Name = v.Name, Value = v.Value, Type = v.Type, IsSensitive = v.IsSensitive }).ToList());
         mapper.Setup(m => m.Map<VariableScope>(It.IsAny<VariableScopeModel>())).Returns<VariableScopeModel>(m => new VariableScope { ScopeType = m.ScopeType, ScopeValue = m.ScopeValue });
         mapper.Setup(m => m.Map<VariableSetDto>(It.IsAny<VariableSet>())).Returns(new VariableSetDto());
 

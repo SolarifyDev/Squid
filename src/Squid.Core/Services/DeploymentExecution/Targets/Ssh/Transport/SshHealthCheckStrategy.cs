@@ -77,7 +77,7 @@ public class SshHealthCheckStrategy : IHealthCheckStrategy
         // Decrypt the at-rest proxy password before building the probe connection. Read-both: a legacy
         // plaintext passes through; no protector (tests) = passthrough.
         var proxyPassword = _protector != null
-            ? _protector.Unprotect(endpoint.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope)
+            ? _protector.Unprotect(endpoint.ProxyPassword, EndpointSecretFields.Context)
             : endpoint.ProxyPassword;
 
         return new SshConnectionInfo(endpoint.Host, endpoint.Port, username, privateKey, passphrase, password, endpoint.Fingerprint, timeout, endpoint.ProxyType, endpoint.ProxyHost, endpoint.ProxyPort, endpoint.ProxyUsername, proxyPassword, machine.Id);

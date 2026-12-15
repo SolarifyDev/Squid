@@ -65,8 +65,8 @@ public class PromptedFormValuesTests
     public void SensitiveValues_AreStoredEncrypted_AndReadBackDecrypted()
     {
         var protector = new Mock<IAtRestSecretProtector>();
-        protector.Setup(p => p.Protect("s3cret", PromptedFormValues.KdfScope)).Returns("v2:cipher");
-        protector.Setup(p => p.Unprotect("v2:cipher", PromptedFormValues.KdfScope)).Returns("s3cret");
+        protector.Setup(p => p.Protect("s3cret", PromptedFormValues.Context)).Returns("v2:cipher");
+        protector.Setup(p => p.Unprotect("v2:cipher", PromptedFormValues.Context)).Returns("s3cret");
 
         var stored = PromptedFormValues.Protected(new Dictionary<string, string> { ["Db.Password"] = "s3cret" }, protector.Object);
         var read = PromptedFormValues.Unprotected(new DeploymentRequestPayload { FormValues = new Dictionary<string, string> { ["Region"] = "eu" }, SensitiveFormValues = stored }, protector.Object);

@@ -28,13 +28,15 @@ public interface IQueueMessageKeyProtector
 /// </summary>
 public sealed class QueueMessageKeyProtector(Lazy<IVariableEncryptionService> encryption) : IQueueMessageKeyProtector
 {
-    /// <summary>Scope passed to the encryption service (log context / legacy KDF), not a domain separator. Persisted format: pinned.</summary>
+    /// <summary>Scope passed to the encryption service (log context / legacy KDF / V3 AAD). Persisted format: pinned.</summary>
     public const int KdfScope = -1004;
+
+    private static readonly EncryptionContext Context = new(EncryptionPurposes.QueueMessageKey, KdfScope);
 
     /// <summary>Prepended to the key inside the envelope; an unwrapped plaintext without it is refused. Persisted format: pinned.</summary>
     public const string PurposeTag = "squid.halibut-queue-message-key.v1\n";
 
-    public string Wrap(byte[] key) => encryption.Value.EncryptAsync(PurposeTag + Convert.ToBase64String(key), KdfScope);
+    public string Wrap(byte[] key) => encryption.Value.Encrypt(PurposeTag + Convert.ToBase64String(key), Context);
 
     public byte[] Unwrap(string wrapped)
     {
@@ -49,12 +51,12 @@ public sealed class QueueMessageKeyProtector(Lazy<IVariableEncryptionService> en
 
     private string Decrypt(string wrapped)
     {
-        if (string.IsNullOrEmpty(wrapped) || !wrapped.StartsWith(VariableEncryptionService.EncryptionPrefixV2, StringComparison.Ordinal))
+        if (!VariableEncryptionService.IsModernEnvelope(wrapped))
             throw new QueueMessageUnreadableException("its key envelope is not encrypted");
 
         try
         {
-            return encryption.Value.Decrypt(wrapped, KdfScope);
+            return encryption.Value.Decrypt(wrapped, Context);
         }
         catch (InvalidOperationException ex)
         {

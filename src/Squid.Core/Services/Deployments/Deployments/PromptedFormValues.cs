@@ -13,6 +13,8 @@ public static class PromptedFormValues
 {
     public const int KdfScope = 0;
 
+    internal static readonly EncryptionContext Context = new(EncryptionPurposes.PromptedForm, KdfScope);
+
     /// <summary>The values the deployment gives, by variable name, the sensitive ones as they are held (plain before storing, decrypted after).</summary>
     public static Dictionary<string, string> Effective(Dictionary<string, string> formValues, IReadOnlyDictionary<string, string> sensitiveFormValues)
     {
@@ -24,10 +26,10 @@ public static class PromptedFormValues
     }
 
     /// <summary>The stored deployment's values, its sensitive ones decrypted (a legacy plain value passes through).</summary>
-    public static Dictionary<string, string> Unprotected(DeploymentRequestPayload payload, IAtRestSecretProtector protector) => Effective(payload?.FormValues, payload?.SensitiveFormValues?.ToDictionary(p => p.Key, p => protector.Unprotect(p.Value, KdfScope)));
+    public static Dictionary<string, string> Unprotected(DeploymentRequestPayload payload, IAtRestSecretProtector protector) => Effective(payload?.FormValues, payload?.SensitiveFormValues?.ToDictionary(p => p.Key, p => protector.Unprotect(p.Value, Context)));
 
     /// <summary>The sensitive values as a stored deployment holds them: encrypted. Null when there are none.</summary>
-    public static Dictionary<string, string> Protected(IReadOnlyDictionary<string, string> sensitiveFormValues, IAtRestSecretProtector protector) => sensitiveFormValues is { Count: > 0 } ? sensitiveFormValues.ToDictionary(p => p.Key, p => protector.Protect(p.Value, KdfScope)) : null;
+    public static Dictionary<string, string> Protected(IReadOnlyDictionary<string, string> sensitiveFormValues, IAtRestSecretProtector protector) => sensitiveFormValues is { Count: > 0 } ? sensitiveFormValues.ToDictionary(p => p.Key, p => protector.Protect(p.Value, Context)) : null;
 
     /// <summary>The variables that can apply to a deployment in <paramref name="deployment"/> (its environment and channel), as the run and the imported-secret check scope them.</summary>
     public static List<VariableDto> ApplyingTo(IEnumerable<VariableDto> variables, VariableScopeContext deployment) => (variables ?? []).Where(v => VariableScopeEvaluator.AppliesAtDeploymentLevel(v, deployment)).ToList();

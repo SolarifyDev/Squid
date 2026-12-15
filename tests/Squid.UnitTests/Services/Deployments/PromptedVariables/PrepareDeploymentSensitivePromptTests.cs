@@ -33,7 +33,7 @@ public sealed class PrepareDeploymentSensitivePromptTests
 
     public PrepareDeploymentSensitivePromptTests()
     {
-        _protector.Setup(p => p.Unprotect("v2:cipher", PromptedFormValues.KdfScope)).Returns("s3cret");
+        _protector.Setup(p => p.Unprotect("v2:cipher", PromptedFormValues.Context)).Returns("s3cret");
         _preflight.Setup(p => p.FindMissingAsync(It.IsAny<int>(), It.IsAny<IReadOnlyList<VariableDto>>(), It.IsAny<VariableScopeContext>(), It.IsAny<CancellationToken>()))
             .Callback((int _, IReadOnlyList<VariableDto> variables, VariableScopeContext _, CancellationToken _) => _seen = variables.Select(v => new VariableDto(v)).ToList())
             .ReturnsAsync([]);

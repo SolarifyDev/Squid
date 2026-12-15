@@ -23,8 +23,10 @@ namespace Squid.Core.Services.Security;
 /// </summary>
 public static partial class SecretActionProperties
 {
-    /// <summary>KDF scope of every secret step property; the envelope carries a random salt, so it only has to agree between write and read.</summary>
+    /// <summary>KDF scope of every secret step property; bound together with <see cref="EncryptionPurposes.StepProperty"/> in V3 AAD.</summary>
     public const int KdfScope = 0;
+
+    internal static readonly EncryptionContext Context = new(EncryptionPurposes.StepProperty, KdfScope);
 
     /// <summary>What a read shows in place of a stored secret: the endpoint secrets' mask, which plans already take as "not a value".</summary>
     public const string MaskedValue = EndpointSecretFields.MaskedValue;
@@ -74,7 +76,7 @@ public static partial class SecretActionProperties
 
         if (HoldsNoValue(property.PropertyValue) || LooksEncrypted(property.PropertyValue)) return true;
 
-        property.PropertyValue = protector.Value.Protect(WithStoredMapValues(property.PropertyValue, () => own == null ? null : Plain(own.PropertyValue, protector)), KdfScope);
+        property.PropertyValue = protector.Value.Protect(WithStoredMapValues(property.PropertyValue, () => own == null ? null : Plain(own.PropertyValue, protector)), Context);
 
         return true;
     }
@@ -133,7 +135,7 @@ public static partial class SecretActionProperties
     public static void Unprotect(IEnumerable<DeploymentActionPropertyDto> properties, Lazy<IAtRestSecretProtector> protector)
     {
         foreach (var property in (properties ?? []).Where(p => p != null && IsSecret(p.PropertyName) && LooksEncrypted(p.PropertyValue)))
-            property.PropertyValue = protector.Value.Unprotect(property.PropertyValue, KdfScope);
+            property.PropertyValue = protector.Value.Unprotect(property.PropertyValue, Context);
     }
 
     private static string Masked(PropertySpec spec, string stored, Lazy<IAtRestSecretProtector> protector)
@@ -167,7 +169,7 @@ public static partial class SecretActionProperties
         }
     }
 
-    private static string Plain(string stored, Lazy<IAtRestSecretProtector> protector) => LooksEncrypted(stored) ? protector.Value.Unprotect(stored, KdfScope) : stored;
+    private static string Plain(string stored, Lazy<IAtRestSecretProtector> protector) => LooksEncrypted(stored) ? protector.Value.Unprotect(stored, Context) : stored;
 
     /// <summary>Whether a value is an at-rest envelope: both envelope versions start with this prefix.</summary>
     public static bool LooksEncrypted(string value) => value?.StartsWith(EnvelopePrefix, StringComparison.Ordinal) == true;

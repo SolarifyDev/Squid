@@ -5,6 +5,12 @@ public static class AuthenticationSchemeConstants
     public const string SelfAuthenticationScheme = "Self";
     public const string ApiKeyAuthenticationScheme = "ApiKey";
 
+    /// <summary>The <c>AuthenticationType</c> Squid stamps on the identity of the interactive JWT sign-in, and on that scheme only; the only value that counts as a person's session. Any other scheme, including another JwtBearer one (which would get the library default), carries a different type and is never a session.</summary>
+    public const string JwtSessionAuthenticationType = "SquidJwtSession";
+
+    /// <summary>The <c>AuthenticationType</c> of the identity the server builds for the in-product assistant to run a tool as a user; never a session (<see cref="JwtSessionAuthenticationType"/>), and no scheme issues it from a request.</summary>
+    public const string AssistantAuthenticationType = "SquidAssistant";
+
     /// <summary>A one-time package upload ticket in the URL; accepted by the package upload endpoint only, never by the default policy.</summary>
     public const string PackageUploadTicketScheme = "PackageUploadTicket";
 

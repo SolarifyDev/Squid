@@ -11,24 +11,26 @@ namespace Squid.Core.Services.OctopusImport.SessionFiles;
 /// </summary>
 public static class OctopusImportSessionFileKeys
 {
-    /// <summary>Scope passed to the encryption service (log context / legacy KDF), not a domain separator. Persisted format — pinned.</summary>
+    /// <summary>Scope passed to the encryption service (log context / legacy KDF / V3 AAD). Persisted format — pinned.</summary>
     public const int KdfScope = -1002;
+
+    private static readonly EncryptionContext Context = new(EncryptionPurposes.OctopusSessionFileKey, KdfScope);
 
     /// <summary>Prepended to the key inside the envelope; an unwrapped plaintext without it is refused. Persisted format — pinned.</summary>
     public const string PurposeTag = "squid.octopus-import.session-file-key.v1\n";
 
     public static byte[] NewKey() => RandomNumberGenerator.GetBytes(OctopusImportSessionFileCodec.KeyBytes);
 
-    public static string Wrap(IVariableEncryptionService encryption, byte[] key) => encryption.EncryptAsync(PurposeTag + Convert.ToBase64String(key), KdfScope);
+    public static string Wrap(IVariableEncryptionService encryption, byte[] key) => encryption.Encrypt(PurposeTag + Convert.ToBase64String(key), Context);
 
     /// <summary>The key, or null when the envelope is not a file-key envelope or cannot be decrypted (rotated master key, tampering).</summary>
     public static byte[] UnwrapOrNull(IVariableEncryptionService encryption, string envelope)
     {
-        if (string.IsNullOrEmpty(envelope) || !envelope.StartsWith(VariableEncryptionService.EncryptionPrefixV2, StringComparison.Ordinal)) return null;
+        if (!VariableEncryptionService.IsModernEnvelope(envelope)) return null;
 
         try
         {
-            return KeyOrNull(encryption.Decrypt(envelope, KdfScope));
+            return KeyOrNull(encryption.Decrypt(envelope, Context));
         }
         catch (InvalidOperationException ex)
         {

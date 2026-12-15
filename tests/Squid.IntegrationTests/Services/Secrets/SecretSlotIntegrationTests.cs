@@ -16,6 +16,7 @@ using Squid.Message.Commands.Secrets;
 using Squid.Message.Enums.Secrets;
 using Squid.Message.Models.Secrets;
 using Squid.Message.Requests.Secrets;
+using Squid.Message.Constants;
 
 namespace Squid.IntegrationTests.Services.Secrets;
 
@@ -385,7 +386,7 @@ public class SecretSlotIntegrationTests : IntegrationTestBase<SecretSlotIntegrat
     {
         var accessor = CurrentScope.Resolve<IHttpContextAccessor>();
 
-        accessor.HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Bearer")) };
+        accessor.HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], AuthenticationSchemeConstants.JwtSessionAuthenticationType)) };
 
         try
         {

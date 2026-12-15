@@ -16,25 +16,32 @@ public class HumanOnlyMessagesGuardTests
     private static readonly string[] HumanOnly =
     [
         "AddTeamMemberCommand",
+        "ApprovePlanCommand",
         "AssignRoleToTeamCommand",
+        "CancelAssistantRunCommand",
         "ChangePasswordCommand",
+        "CreateAssistantConversationCommand",
         "CreateUserCommand",
         "DeleteTeamRoleAssignmentCommand",
+        "RejectPlanCommand",
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
         "RevealSecretSlotValueCommand",
         "RotateBootstrapApiKeyCommand",
         "SaveSecretSlotValueCommand",
+        "SendAssistantMessageCommand",
         "SubmitInterruptionCommand",
         "TakeResponsibilityCommand",
+        "TestAssistantModelConnectionCommand",
+        "UpdateAssistantModelSettingsCommand",
         "UpdateEnvironmentProtectionCommand",
         "UpdateRoleScopeCommand",
         "UpdateSpaceAgentPolicyCommand",
         "UpdateUserRoleCommand"
     ];
 
-    // A reveal shows a value an AI agent's call produced to its person, in the browser only.
-    private static readonly string[] InteractiveSessionOnly = ["RevealSecretSlotValueCommand"];
+    // A reveal shows a value an AI agent's call produced to its person, in the browser only; approving or rejecting a plan is the person's decision, never the agent's.
+    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "CancelAssistantRunCommand", "CreateAssistantConversationCommand", "RejectPlanCommand", "RevealSecretSlotValueCommand", "SendAssistantMessageCommand"];
 
     [Fact]
     public void HumanOnlyMessages_AreExactlyTheListed()

@@ -4,8 +4,10 @@ using System.Text;
 using System.Text.Json;
 using Halibut;
 using Squid.Core.Services.Common;
+using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.LinuxTentacleE2ETests.Infrastructure;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 
 namespace Squid.LinuxTentacleE2ETests;
@@ -79,6 +81,7 @@ public sealed class DeployPackageLinuxE2ETests
                     $"Deploy package bootstrap failed.\n" +
                     $"stdout/logs:\n{result.AllText}");
             result.AllText.ShouldContain("DeployPackage: installed to");
+            ShouldReportInstallDirToServer(result, installDir);
 
             File.Exists(Path.Combine(installDir, MarkerFileName)).ShouldBeTrue();
             (await File.ReadAllTextAsync(Path.Combine(installDir, MarkerFileName))).ShouldBe(MarkerContent);
@@ -151,6 +154,7 @@ public sealed class DeployPackageLinuxE2ETests
 
             result.ExitCode.ShouldBe(0, result.AllText);
             result.AllText.ShouldContain("DeployPackage: installed to");
+            ShouldReportInstallDirToServer(result, installDir);
             (await File.ReadAllTextAsync(Path.Combine(installDir, MarkerFileName))).ShouldBe("polling-content");
             File.Exists(Path.Combine(installDir, "pre.txt")).ShouldBeTrue();
             File.Exists(Path.Combine(installDir, "post.txt")).ShouldBeTrue();
@@ -301,6 +305,21 @@ public sealed class DeployPackageLinuxE2ETests
 
 
 
+
+    /// <summary>
+    /// The seam a later step reads the install folder through: the agent's real log lines, parsed by the server's own parser, must name the folder the
+    /// package went to. A step that runs after this one (a publish recipe's script) reads it as <c>Squid.Action[step].Output.Squid.Action.Package.InstallationDirectoryPath</c>.
+    /// </summary>
+    private static void ShouldReportInstallDirToServer(ObservedScriptResult result, string installDir)
+    {
+        var lines = result.AllLogs.Select(l => l.Text).ToList();
+        var variables = new ServiceMessageParser().ParseOutputVariables(lines);
+
+        variables.TryGetValue(SpecialVariables.Action.InstallationDirectoryPath, out var reported).ShouldBeTrue(
+            customMessage: $"The agent's log lines carried no {SpecialVariables.Action.InstallationDirectoryPath} output variable, so a later step cannot find the installed package. Look for a '##squid[setVariable' line in the logs.\nLogs:\n{result.AllText}");
+
+        reported.Value.ShouldBe(Path.GetFullPath(installDir));
+    }
 
     private static string BuildBootstrapScript(string packageFileName, string variablesJson)
     {

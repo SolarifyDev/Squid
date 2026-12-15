@@ -1,0 +1,646 @@
+using System.Security.Claims;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Npgsql;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.AiAgents;
+using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Authentication;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Caching;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.Plans;
+using Squid.Core.Services.Plans.Approvals;
+using Squid.Core.Services.Plans.Exceptions;
+using Squid.Core.Services.Teams;
+using Squid.Core.Settings.Authentication;
+using Squid.Core.Settings.Idempotency;
+using Squid.IntegrationTests.Helpers;
+using Squid.IntegrationTests.Services.Account;
+using Squid.Message.Commands.Deployments.Environment;
+using Squid.Message.Commands.Plans;
+using Squid.Message.Constants;
+using Squid.Message.Enums;
+using Squid.Message.Enums.AiAgents;
+using Squid.Message.Enums.Plans;
+using Squid.Message.Models.Plans;
+using Squid.Message.Requests.Plans;
+using Squid.Message.Response;
+
+namespace Squid.IntegrationTests.Services.Plans;
+
+/// <summary>
+/// A person's approval of a high-risk plan, against real Postgres through the real Mediator pipe, plan service, token codec, applied-token ledger and
+/// approval store: the pending row an unconfirmed apply leaves, the person's compare-and-set decision, and an apply that spends the approval in the
+/// same transaction that takes the token. The AI agent is a session identity that enters through the MCP endpoint (as the existing apply tests do);
+/// the person is an interactive JWT session.
+/// </summary>
+public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalIntegrationTests>
+{
+    private const int Allowed = 7410;
+    private const int Other = 7411;
+
+    private static readonly RecordingCacheManager Cache = new();
+
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+
+    public PlanApprovalIntegrationTests() : base("PlanApproval", "squid_it_plan_approval", Register)
+    {
+    }
+
+    // ── Recording a pending approval ────────────────────────────────────────
+
+    [Fact]
+    public async Task AnUnconfirmedApply_LeavesAPendingRowWithTheServersSummary_AndTheRefusalIsUnchanged()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+
+        var refused = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        var confirmation = refused.ShouldBeOfType<PlanConfirmationRequiredException>().Confirmation;
+        confirmation.PlanId.ShouldBe(planId);
+        (await ScalarAsync<string>($"SELECT status::text || ':' || user_id || ':' || api_key_id || ':' || space_id FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe($"1:{Allowed}:0:1");
+        var stored = JsonSerializer.Deserialize<PlanConfirmationDto>(await ScalarAsync<string>($"SELECT confirmation_json::text FROM plan_approval WHERE plan_id = '{planId}'"), Web)!;
+        (stored.PlanId, stored.Risk, stored.Operations.Count).ShouldBe((planId, ChangeRisk.High, 1));
+        (await ScalarAsync<bool>($"SELECT expires_at > now() AND request_hash = '{Payload(plan).RequestHash}' AND state_fingerprint = '{Payload(plan).StateFingerprint}' FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ARowThatExists_IsNeverResetByAnotherRefusal()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        await RejectAsync(planId);
+
+        var again = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        again.ShouldBeOfType<PlanRejectedException>("a rejected plan says so");
+        (await ScalarAsync<long>($"SELECT count(*) FROM plan_approval WHERE plan_id = '{planId}' AND status = 3 AND decided_by = {Allowed}")).ShouldBe(1, "refusing again must not turn a rejected approval back into a pending one");
+    }
+
+    [Fact]
+    public async Task AConfirmationTheCallerSendsItself_StillWorksAndRecordsNoApproval()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+
+        var applied = await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: CallerOrigin.Mcp);
+
+        applied.Status.ShouldBe(PlanApplyStatus.Applied);
+        (await ScalarAsync<long>($"SELECT count(*) FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe(0);
+        (await ScalarAsync<string>($"SELECT references_json->>'ConfirmationMethod' FROM event WHERE category = 25 AND references_json->>'PlanId' = '{planId}'")).ShouldBe("harness-prompt");
+    }
+
+    // ── The person's decision ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task ThePerson_ListsTheirPendingPlans_AndApprovesOneOnce()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        var pending = await ListPendingAsync(Allowed);
+        var others = await ListPendingAsync(Other);
+        var approved = await ApproveAsync(planId);
+
+        pending.Select(p => (p.PlanId, p.Status, p.SpaceId)).ShouldBe([(planId, PlanApprovalStatus.Pending, 1)]);
+        pending[0].Confirmation.Operations.ShouldHaveSingleItem().Summary.ShouldNotBeNullOrWhiteSpace();
+        others.ShouldBeEmpty("another person never sees it");
+        approved.Status.ShouldBe(PlanApprovalStatus.Approved);
+        (await ListPendingAsync(Allowed)).ShouldBeEmpty("a decided plan is no longer pending");
+        (await TryApproveAsync(planId)).ShouldBeOfType<PlanApprovalAlreadyDecidedException>();
+        (await TryRejectAsync(planId)).ShouldBeOfType<PlanApprovalAlreadyDecidedException>("a decision is made once");
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)2);
+    }
+
+    [Fact]
+    public async Task ADecisionIsRefusedForAMissingAForeignAndAnExpiredPlan_AndChangesNothing()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        (await TryApproveAsync("no-such-plan")).ShouldBeOfType<PlanApprovalNotFoundException>();
+        (await TryApproveAsync(planId, userId: Other)).ShouldBeOfType<PlanApprovalNotFoundException>("another person's plan is not found, never forbidden");
+        (await TryRejectAsync(planId, userId: Other)).ShouldBeOfType<PlanApprovalNotFoundException>();
+        await ExecuteSqlAsync($"UPDATE plan_approval SET expires_at = now() - interval '1 minute' WHERE plan_id = '{planId}'");
+        (await TryApproveAsync(planId)).ShouldBeOfType<PlanApprovalExpiredException>();
+        (await TryRejectAsync(planId)).ShouldBeOfType<PlanApprovalExpiredException>();
+
+        (await ScalarAsync<string>($"SELECT status::text || ':' || (decided_by IS NULL) FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe("1:true");
+    }
+
+    [Fact]
+    public async Task OnlyAPersonSignedInInteractively_MayDecideOrList_AnAgentOrAKeyMayNot()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        (await TryApproveAsync(planId, credential: Credential.UserKey)).ShouldBeOfType<InteractiveSessionRequiredException>("a person's own API key is no interactive session");
+        (await TryApproveAsync(planId, entry: CallerOrigin.Mcp)).ShouldBeOfType<HumanOnlyOperationException>("the agent cannot approve its own plan");
+        (await TryApproveAsync(planId, entry: CallerOrigin.Assistant)).ShouldBeOfType<HumanOnlyOperationException>();
+        (await TryRejectAsync(planId, credential: Credential.UserKey)).ShouldBeOfType<InteractiveSessionRequiredException>();
+        (await TryListPendingAsync(Allowed, Credential.UserKey)).ShouldBeOfType<InteractiveSessionRequiredException>();
+        (await TryListPendingAsync(Allowed, Credential.Session, CallerOrigin.Mcp)).ShouldBeOfType<InteractiveSessionRequiredException>();
+
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)1, "nothing was decided");
+    }
+
+    // ── Applying on an approval ─────────────────────────────────────────────
+
+    [Fact]
+    public async Task ARejectedPlan_CannotBeSelfConfirmedByTheCaller_AndNothingRuns()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        var target = Target(operations);
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        await RejectAsync(planId);
+
+        foreach (var entry in new CallerOrigin?[] { CallerOrigin.Mcp, CallerOrigin.Assistant, null })
+            (await TryApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: entry)).ShouldBeOfType<PlanRejectedException>($"entry {entry}");
+
+        (await ScalarAsync<long>($"SELECT count(*) FROM environment WHERE id = {target}")).ShouldBe(1);
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{planId}'")).ShouldBe(0, "the token was never taken");
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)3);
+    }
+
+    [Fact]
+    public async Task ResumingWithOnlyAnApprovedRow_IsRefusedForTheAssistant()
+    {
+        await SeedAsync();
+        var (doomed, renamed) = (await InsertEnvironmentAsync(), await InsertEnvironmentAsync());
+        var operations = new List<PlanOperationDto> { Op("drop", "Environment_Delete", new { ids = new[] { doomed }, spaceId = 1 }), Op("rename", "Environment_Update", new { name = $"renamed-{Guid.NewGuid():N}", slug = $"renamed-{Guid.NewGuid():N}", spaceId = 1 }, new { id = renamed }) };
+        var plan = await PreviewAsync(operations);
+        var planId = Payload(plan).Id;
+        await FailNextUpdateOnceAsync(renamed);
+        // The plan was taken (by the caller's own confirmation) and stopped; a person's approval that was never spent arrives afterwards.
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        (await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: CallerOrigin.Mcp)).Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
+        await ApproveAsync(planId);
+
+        var resumed = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Assistant, idempotencyKey: $"resume-{Guid.NewGuid():N}");
+
+        resumed.ShouldBeOfType<PlanConfirmationRequiredException>("an approval that was never spent confirms no execution");
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)2);
+    }
+
+    [Fact]
+    public async Task AnApprovedPlan_AppliesWithoutAnyConfirmationOfTheCallers_SpendsTheApproval_AndRunsOnce()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        var target = Target(operations);
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        await ApproveAsync(planId);
+
+        var applied = await ApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        applied.Status.ShouldBe(PlanApplyStatus.Applied);
+        (await ScalarAsync<long>($"SELECT count(*) FROM environment WHERE id = {target}")).ShouldBe(0);
+        (await ScalarAsync<bool>($"SELECT status = 4 AND consumed_at IS NOT NULL FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBeTrue();
+        (await ScalarAsync<string>($"SELECT references_json->>'ConfirmationMethod' || ':' || (references_json->>'Origin') FROM event WHERE category = 25 AND references_json->>'PlanId' = '{planId}'")).ShouldBe("approval:Mcp");
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE message_type = '{PostgresAppliedPlans.MessageType}' AND idempotency_key = '{planId}'")).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ANeverApprovedOrRejectedPlan_DoesNotApply_AndNothingRuns()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        var target = Target(operations);
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        (await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp)).ShouldBeOfType<PlanConfirmationRequiredException>("pending is not approved");
+        await RejectAsync(planId);
+        (await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp)).ShouldBeOfType<PlanRejectedException>("rejected is not approved");
+
+        (await ScalarAsync<long>($"SELECT count(*) FROM environment WHERE id = {target}")).ShouldBe(1);
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{planId}'")).ShouldBe(0, "the token was never taken");
+    }
+
+    [Fact]
+    public async Task AnApprovalIsSpentByOneTake_ANewTakeOfTheSamePlanCannotUseItAgain_NorCanAnotherPlan()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        await RefuseDeletingAsync(Target(operations));
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        await ApproveAsync(planId);
+        (await ApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp)).Status.ShouldBe(PlanApplyStatus.Failed, "the operation failed, so the state is as previewed and the approval is spent");
+        await ExecuteSqlAsync($"DELETE FROM idempotency_record WHERE message_type = '{PostgresAppliedPlans.MessageType}' AND idempotency_key = '{planId}'");
+
+        var again = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp, idempotencyKey: $"fresh-{Guid.NewGuid():N}");
+
+        again.ShouldBeOfType<PlanConfirmationRequiredException>("a take that finds no earlier apply is a first take: the consumed approval does not confirm it");
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)4);
+        var (secondPlan, secondOperations, secondId) = await PreviewDeleteAsync();
+        (await TryApplyAsync(Apply(secondPlan, secondOperations), entry: CallerOrigin.Mcp)).ShouldBeOfType<PlanConfirmationRequiredException>("an approval names one plan");
+        secondId.ShouldNotBe(planId);
+    }
+
+    [Fact]
+    public async Task TheAssistant_IsRefusedWithItsOwnFields_AndAppliesOnceAPersonApproved()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        var target = Target(operations);
+
+        var refused = await TryApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: CallerOrigin.Assistant);
+
+        refused.ShouldBeOfType<PlanConfirmationRequiredException>("the assistant could set these fields itself");
+        (await ScalarAsync<long>($"SELECT count(*) FROM environment WHERE id = {target}")).ShouldBe(1);
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)1);
+
+        await ApproveAsync(planId);
+        var applied = await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: CallerOrigin.Assistant);
+
+        applied.Status.ShouldBe(PlanApplyStatus.Applied);
+        (await ScalarAsync<string>($"SELECT references_json->>'ConfirmationMethod' FROM event WHERE category = 25 AND references_json->>'PlanId' = '{planId}'")).ShouldBe("approval", "the person's approval confirmed it, not the fields");
+    }
+
+    [Fact]
+    public async Task APlanStoppedAfterItsApprovalWasSpent_IsResumedOnTheConsumedApproval()
+    {
+        await SeedAsync();
+        var (doomed, renamed) = (await InsertEnvironmentAsync(), await InsertEnvironmentAsync());
+        var operations = new List<PlanOperationDto> { Op("drop", "Environment_Delete", new { ids = new[] { doomed }, spaceId = 1 }), Op("rename", "Environment_Update", new { name = $"renamed-{Guid.NewGuid():N}", slug = $"renamed-{Guid.NewGuid():N}", spaceId = 1 }, new { id = renamed }) };
+        var plan = await PreviewAsync(operations);
+        var planId = Payload(plan).Id;
+        await FailNextUpdateOnceAsync(renamed);
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        await ApproveAsync(planId);
+
+        var stopped = await ApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        var resumed = await ApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp, idempotencyKey: $"resume-{Guid.NewGuid():N}");
+
+        stopped.Operations.Select(o => o.Status).ShouldBe([PlanOperationStatus.Applied, PlanOperationStatus.Failed]);
+        resumed.Status.ShouldBe(PlanApplyStatus.Applied, "the same execution continues on the approval it consumed");
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)4);
+        (await ScalarAsync<string>($"SELECT string_agg(references_json->>'Status' || ':' || (references_json->>'Resumed'), ',' ORDER BY id) FROM event WHERE category = 25 AND references_json->>'PlanId' = '{planId}'")).ShouldBe("PartiallyApplied:false,Applied:true");
+    }
+
+    // ── Concurrency and the transaction ─────────────────────────────────────
+
+    [Fact]
+    public async Task OfManyTakesRacingOnOneApprovedRow_ExactlyOneTakesTheToken_AndTheApprovalIsSpentOnce()
+    {
+        var payload = Token();
+        await ApproveRowAsync(payload);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => TakeApprovedAsync(payload)));
+
+        results.Count(r => r.Outcome == ApprovedTake.Taken).ShouldBe(1);
+        results.Count(r => r.Outcome == ApprovedTake.ApprovalGone).ShouldBe(7, string.Join(",", results.Select(r => r.Outcome)));
+        (await ScalarAsync<long>($"SELECT count(*) FROM plan_approval WHERE plan_id = '{payload.Id}' AND status = 4 AND consumed_at IS NOT NULL")).ShouldBe(1);
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE message_type = '{PostgresAppliedPlans.MessageType}' AND idempotency_key = '{payload.Id}'")).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task TwoAppliesRacingOnOneApproval_RunTheOperationsOnce_AndAnyLoserIsRefusedOrReplays()
+    {
+        var (plan, operations, planId) = await PreviewDeleteAsync();
+        var target = Target(operations);
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        await ApproveAsync(planId);
+
+        var outcomes = await Task.WhenAll(Enumerable.Range(0, 2).Select(i => TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp, idempotencyKey: $"race{i}-{Guid.NewGuid():N}")));
+
+        // A loser that read the state after the winner deleted the environment sees a drift: the plan is never run twice either way.
+        outcomes.ShouldAllBe(o => o is ApplyPlanResultDto || o is PlanApplyInProgressException || o is PlanConfirmationRequiredException || o is PlanDriftedException, string.Join("; ", outcomes));
+        outcomes.OfType<ApplyPlanResultDto>().ShouldNotBeEmpty();
+        (await ScalarAsync<long>($"SELECT count(*) FROM environment WHERE id = {target}")).ShouldBe(0);
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{PlanService.OperationIdempotencyKey(planId, 0)}'")).ShouldBe(1, "the operation ran once");
+        (await ScalarAsync<long>($"SELECT count(*) FROM plan_approval WHERE plan_id = '{planId}' AND status = 4")).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ATokenAnotherApplyHolds_RollsTheApprovalBack_ItStaysApproved()
+    {
+        var payload = Token();
+        await ApproveRowAsync(payload);
+        await Run<SquidDbContext>(async db => (await new PostgresAppliedPlans(db, new IdempotencySetting()).TryTakeAsync(payload, [], CancellationToken.None)).ShouldNotBeNull());
+
+        var result = await TakeApprovedAsync(payload);
+
+        result.Outcome.ShouldBe(ApprovedTake.LockHeld);
+        (await ScalarAsync<string>($"SELECT status::text || ':' || (consumed_at IS NULL) FROM plan_approval WHERE plan_id = '{payload.Id}'")).ShouldBe("2:true", "the approval was not spent on a take that lost the lock");
+    }
+
+    [Theory]
+    [InlineData("pending")]
+    [InlineData("rejected")]
+    [InlineData("expired")]
+    [InlineData("foreign")]
+    public async Task AnApprovalThatIsNotAnApprovedOneOfTheCaller_IsNeverConsumed_AndNoTokenIsTaken(string state)
+    {
+        var payload = Token();
+        await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).RecordPendingAsync(payload, new PlanConfirmationDto { PlanId = payload.Id }, CancellationToken.None));
+        if (state == "rejected") await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).DecideAsync(payload.Id, Allowed, PlanApprovalStatus.Rejected, CancellationToken.None));
+        if (state == "expired") await ExecuteSqlAsync($"UPDATE plan_approval SET status = 2, expires_at = now() - interval '1 second' WHERE plan_id = '{payload.Id}'");
+        if (state == "foreign") await ExecuteSqlAsync($"UPDATE plan_approval SET status = 2, user_id = {Other} WHERE plan_id = '{payload.Id}'");
+
+        var result = await TakeApprovedAsync(payload);
+
+        result.Outcome.ShouldBe(ApprovedTake.ApprovalGone);
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{payload.Id}'")).ShouldBe(0);
+        (await ScalarAsync<long>($"SELECT count(*) FROM plan_approval WHERE plan_id = '{payload.Id}' AND consumed_at IS NULL AND status <> 4")).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ThePendingList_PagesInSql_NewestFirst_AndCountsEveryPendingRow()
+    {
+        var tokens = Enumerable.Range(0, 5).Select(_ => Token()).ToList();
+
+        foreach (var payload in tokens) await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).RecordPendingAsync(payload, new PlanConfirmationDto { PlanId = payload.Id }, CancellationToken.None));
+
+        for (var i = 0; i < tokens.Count; i++) await ExecuteSqlAsync($"UPDATE plan_approval SET created_date = now() - interval '{tokens.Count - i} minutes' WHERE plan_id = '{tokens[i].Id}'");
+
+        var ids = tokens.Select(t => t.Id).Reverse().ToList();
+        var first = await ListPendingPageAsync(new ListPendingPlanApprovalsRequest { Skip = 0, Take = 2 });
+        var last = await ListPendingPageAsync(new ListPendingPlanApprovalsRequest { Skip = 4, Take = 2 });
+
+        first.TotalCount.ShouldBe(5);
+        first.Items.Select(i => i.PlanId).ShouldBe(ids.Take(2));
+        last.TotalCount.ShouldBe(5);
+        last.Items.Select(i => i.PlanId).ShouldBe(ids.Skip(4));
+    }
+
+    private Task<PagedResult<PlanApprovalDto>> ListPendingPageAsync(ListPendingPlanApprovalsRequest request)
+    {
+        request.SpaceId = 1;
+
+        return AsCallerAsync(new CallerSetup(Allowed, Credential.Session, null, null), async () => (await Run<IMediator, ListPendingPlanApprovalsResponse>(m => m.RequestAsync<ListPendingPlanApprovalsRequest, ListPendingPlanApprovalsResponse>(request), builder => AsCaller(builder, Allowed))).Data);
+    }
+
+    // ── Purge ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ThePurge_DeletesApprovalsWhoseTokenExpiredBeforeTheRetention_AndKeepsTheRest()
+    {
+        var (old, recentlyExpired, live) = (Token(), Token(), Token());
+
+        foreach (var payload in new[] { old, recentlyExpired, live }) await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).RecordPendingAsync(payload, new PlanConfirmationDto { PlanId = payload.Id }, CancellationToken.None));
+
+        await ExecuteSqlAsync($"UPDATE plan_approval SET expires_at = now() - interval '25 hours' WHERE plan_id = '{old.Id}'");
+        await ExecuteSqlAsync($"UPDATE plan_approval SET expires_at = now() - interval '1 hour' WHERE plan_id = '{recentlyExpired.Id}'");
+
+        var purged = await Run<SquidDbContext, int>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).PurgeExpiredAsync(CancellationToken.None));
+
+        purged.ShouldBe(1);
+        (await QueryAsync($"SELECT plan_id FROM plan_approval WHERE plan_id IN ('{old.Id}', '{recentlyExpired.Id}', '{live.Id}') ORDER BY plan_id")).Order().ShouldBe(new[] { recentlyExpired.Id, live.Id }.Order());
+    }
+
+    // ── Store helpers ───────────────────────────────────────────────────────
+
+    private static PlanTokenPayload Token() => new() { Id = $"appr{Guid.NewGuid():N}"[..22], UserId = Allowed, SpaceId = 1, RequestHash = new string('d', 64), StateFingerprint = "fingerprint", Risk = ChangeRisk.High, RequiresConfirmation = true, Operations = 1, IssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds() };
+
+    private async Task ApproveRowAsync(PlanTokenPayload payload)
+    {
+        await Run<SquidDbContext>(async db =>
+        {
+            var approvals = new PostgresPlanApprovals(db, new IdempotencySetting());
+
+            await approvals.RecordPendingAsync(payload, new PlanConfirmationDto { PlanId = payload.Id }, CancellationToken.None);
+            (await approvals.DecideAsync(payload.Id, Allowed, PlanApprovalStatus.Approved, CancellationToken.None)).ShouldBeTrue();
+        });
+    }
+
+    private Task<ApprovedTakeResult> TakeApprovedAsync(PlanTokenPayload payload) => Run<SquidDbContext, ApprovedTakeResult>(async db => await new PostgresAppliedPlans(db, new IdempotencySetting()).TryTakeApprovedAsync(payload, [], CancellationToken.None));
+
+    // ── Plans ───────────────────────────────────────────────────────────────
+
+    // A plan that deletes one environment: High risk, so an agent's apply of it needs a person's confirmation.
+    private async Task<(PlanDto Plan, List<PlanOperationDto> Operations, string PlanId)> PreviewDeleteAsync()
+    {
+        await SeedAsync();
+
+        var doomed = await InsertEnvironmentAsync();
+        var operations = new List<PlanOperationDto> { Op("drop", "Environment_Delete", new { ids = new[] { doomed }, spaceId = 1 }) };
+        var plan = await PreviewAsync(operations);
+
+        return (plan, operations, Payload(plan).Id);
+    }
+
+    private static int Target(List<PlanOperationDto> operations) => operations[0].Body!.Value.GetProperty("ids")[0].GetInt32();
+
+    private static PlanOperationDto Op(string reference, string operationId, object body, object routeValues = null) => new()
+    {
+        Ref = reference,
+        OperationId = operationId,
+        Body = JsonSerializer.SerializeToElement(body, Web),
+        RouteValues = routeValues == null ? null : JsonSerializer.SerializeToElement(routeValues, Web).EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone())
+    };
+
+    private static ApplyPlanCommand Apply(PlanDto plan, List<PlanOperationDto> operations, Action<ApplyPlanCommand> change = null)
+    {
+        var command = new ApplyPlanCommand { SpaceId = 1, Token = plan.Token, Operations = operations };
+
+        change?.Invoke(command);
+
+        return command;
+    }
+
+    private PlanTokenPayload Payload(PlanDto plan) => CurrentScope.Resolve<PlanTokenCodec>().Read(plan.Token, DateTimeOffset.UtcNow);
+
+    private sealed record Operation(Type Message, string Method, Type Response);
+
+    private static readonly Dictionary<string, Operation> Operations = new()
+    {
+        ["Environment_Update"] = new(typeof(UpdateEnvironmentCommand), "PUT", typeof(UpdateEnvironmentResponse)),
+        ["Environment_Delete"] = new(typeof(DeleteEnvironmentsCommand), "DELETE", typeof(DeleteEnvironmentsResponse))
+    };
+
+    private sealed class BodyBinder : IOperationBinder
+    {
+        public BoundOperation Bind(PlanOperationDto operation)
+        {
+            var target = Operations[operation.OperationId];
+            var sites = new List<PlanReferenceSite>();
+            var body = PlanReferences.WithPlaceholders(JsonNode.Parse(operation.Body!.Value.GetRawText()), target.Message, string.Empty, sites);
+            var message = body.Deserialize(target.Message, Web)!;
+
+            if (operation.RouteValues?.TryGetValue("id", out var id) == true) message.GetType().GetProperty("Id")!.SetValue(message, id.GetInt32());
+
+            return new BoundOperation(message, target.Method, target.Response, [], sites);
+        }
+    }
+
+    // ── Drivers ─────────────────────────────────────────────────────────────
+
+    public enum Credential { Session, UserKey }
+
+    private sealed record CallerSetup(int UserId, Credential Credential, string IdempotencyKey, CallerOrigin? Entry = null);
+
+    private Task<PlanDto> PreviewAsync(List<PlanOperationDto> operations) => AsCallerAsync(new CallerSetup(Allowed, Credential.Session, null), async () =>
+    {
+        var response = await Run<IMediator, CreatePlanResponse>(m => m.RequestAsync<CreatePlanRequest, CreatePlanResponse>(new CreatePlanRequest { SpaceId = 1, Operations = operations }), builder => AsCaller(builder, Allowed));
+
+        response.Data.Token.ShouldNotBeNull(string.Join("; ", response.Data.Operations.SelectMany(o => o.Blockers).Select(b => $"{b.Code}: {b.Message}")));
+
+        return response.Data;
+    });
+
+    private Task<ApplyPlanResultDto> ApplyAsync(ApplyPlanCommand command, CallerOrigin? entry = null, string idempotencyKey = null) => AsCallerAsync(new CallerSetup(Allowed, Credential.Session, KeyFor(command, entry, idempotencyKey), entry), async () => (await Run<IMediator, ApplyPlanResponse>(m => m.SendAsync<ApplyPlanCommand, ApplyPlanResponse>(command), builder => AsCaller(builder, Allowed))).Data);
+
+    // An agent's apply is sent with a key; the one an MCP apply derives from its token unless the test names another.
+    private static string KeyFor(ApplyPlanCommand command, CallerOrigin? entry, string idempotencyKey) => idempotencyKey ?? (entry == null ? null : McpIdempotencyKeys.DefaultFor(command.Token));
+
+    private async Task<object> TryApplyAsync(ApplyPlanCommand command, CallerOrigin? entry = null, string idempotencyKey = null) => await TryAsync(() => ApplyAsync(command, entry, idempotencyKey));
+
+    private Task<PlanApprovalDto> ApproveAsync(string planId, int userId = Allowed, Credential credential = Credential.Session, CallerOrigin? entry = null) => AsCallerAsync(new CallerSetup(userId, credential, null, entry), async () => (await Run<IMediator, ApprovePlanResponse>(m => m.SendAsync<ApprovePlanCommand, ApprovePlanResponse>(new ApprovePlanCommand { PlanId = planId }), builder => AsCaller(builder, userId))).Data);
+
+    private Task<PlanApprovalDto> RejectAsync(string planId, int userId = Allowed, Credential credential = Credential.Session, CallerOrigin? entry = null) => AsCallerAsync(new CallerSetup(userId, credential, null, entry), async () => (await Run<IMediator, RejectPlanResponse>(m => m.SendAsync<RejectPlanCommand, RejectPlanResponse>(new RejectPlanCommand { PlanId = planId }), builder => AsCaller(builder, userId))).Data);
+
+    private Task<List<PlanApprovalDto>> ListPendingAsync(int userId, Credential credential = Credential.Session, CallerOrigin? entry = null) => AsCallerAsync(new CallerSetup(userId, credential, null, entry), async () => (await Run<IMediator, ListPendingPlanApprovalsResponse>(m => m.RequestAsync<ListPendingPlanApprovalsRequest, ListPendingPlanApprovalsResponse>(new ListPendingPlanApprovalsRequest { SpaceId = 1 }), builder => AsCaller(builder, userId))).Data.Items);
+
+    private async Task<object> TryApproveAsync(string planId, int userId = Allowed, Credential credential = Credential.Session, CallerOrigin? entry = null) => await TryAsync(() => ApproveAsync(planId, userId, credential, entry));
+
+    private async Task<object> TryRejectAsync(string planId, int userId = Allowed, Credential credential = Credential.Session, CallerOrigin? entry = null) => await TryAsync(() => RejectAsync(planId, userId, credential, entry));
+
+    private async Task<object> TryListPendingAsync(int userId, Credential credential = Credential.Session, CallerOrigin? entry = null) => await TryAsync(() => ListPendingAsync(userId, credential, entry));
+
+    private static async Task<object> TryAsync<T>(Func<Task<T>> action)
+    {
+        try
+        {
+            return await action();
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    private async Task<T> AsCallerAsync<T>(CallerSetup setup, Func<Task<T>> action)
+    {
+        var accessor = CurrentScope.Resolve<IHttpContextAccessor>();
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(Identity(setup.Credential, setup.UserId)) };
+
+        if (setup.IdempotencyKey != null) http.Request.Headers["Idempotency-Key"] = setup.IdempotencyKey;
+
+        if (setup.Entry is { } entry) http.Features.Set<IAiAgentEntryFeature>(new AiAgentEntryFeature(entry));
+
+        accessor.HttpContext = http;
+
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            accessor.HttpContext = null;
+        }
+    }
+
+    private static ClaimsIdentity Identity(Credential credential, int userId) => credential == Credential.Session
+        ? new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], AuthenticationSchemeConstants.JwtSessionAuthenticationType)
+        : new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString()), new Claim(SquidClaimTypes.ApiKeyId, "802"), new Claim(SquidClaimTypes.ApiKeyKind, "User")], AuthenticationSchemeConstants.ApiKeyAuthenticationScheme);
+
+    private static void AsCaller(ContainerBuilder builder, int userId)
+    {
+        builder.RegisterInstance<ICurrentUser>(new Caller(userId)).SingleInstance();
+        builder.RegisterInstance<IOperationBinder>(new BodyBinder()).SingleInstance();
+    }
+
+    private sealed class Caller(int id) : ICurrentUser
+    {
+        public int? Id => id;
+        public string Name => $"plan-approver-{id}";
+        public bool IsInternal => false;
+    }
+
+    private static void Register(ContainerBuilder builder)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "squid-integration-plan-approval-key" }).Build();
+
+        builder.RegisterInstance(new JwtSymmetricKeySetting(configuration)).AsSelf();
+        builder.RegisterInstance(Cache).As<ICacheManager>();
+        builder.RegisterInstance(new Moq.Mock<IUserTokenService>().Object).As<IUserTokenService>();
+    }
+
+    // ── World ───────────────────────────────────────────────────────────────
+
+    private async Task SeedAsync()
+    {
+        await GrantAsync();
+    }
+
+    private async Task<int> InsertEnvironmentAsync()
+    {
+        var id = 0;
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) => id = (await new TestDataBuilder(repository, unitOfWork).CreateEnvironmentAsync($"Doomed {Guid.NewGuid():N}")).Id);
+
+        return id;
+    }
+
+    // Fails the next update of the environment once, as a transient fault would: a sequence is not rolled back with the failed statement.
+    private async Task FailNextUpdateOnceAsync(int environmentId)
+    {
+        var name = $"plan_fail_{environmentId}_{Guid.NewGuid():N}";
+
+        await ExecuteSqlAsync($"CREATE SEQUENCE {name}");
+        await ExecuteSqlAsync($"CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN IF nextval('{name}') = 1 THEN RAISE EXCEPTION 'transient fault'; END IF; RETURN NEW; END $f$");
+        await ExecuteSqlAsync($"CREATE TRIGGER {name} BEFORE UPDATE ON environment FOR EACH ROW WHEN (OLD.id = {environmentId}) EXECUTE FUNCTION {name}()");
+    }
+
+    // The database refuses to delete the environment, so a plan deleting it fails without changing what it named.
+    private async Task RefuseDeletingAsync(int environmentId)
+    {
+        var name = $"plan_refuse_{environmentId}_{Guid.NewGuid():N}";
+
+        await ExecuteSqlAsync($"CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$");
+        await ExecuteSqlAsync($"CREATE TRIGGER {name} BEFORE DELETE ON environment FOR EACH ROW WHEN (OLD.id = {environmentId}) EXECUTE FUNCTION {name}()");
+    }
+
+    private async Task GrantAsync()
+    {
+        if (await ScalarAsync<long>($"SELECT count(*) FROM team_member WHERE user_id = {Allowed}") > 0) return;
+
+        await Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>(async (teams, roles, scopedRoles) =>
+        {
+            var role = new UserRole { Name = "Everything but system administration", IsBuiltIn = false };
+            await roles.AddAsync(role);
+            await roles.SetPermissionsAsync(role.Id, Enum.GetValues<Permission>().Where(p => p != Permission.AdministerSystem).Select(p => p.ToString()).ToList());
+
+            var team = new Team { Name = "plan-approval-team", SpaceId = 1 };
+            await teams.AddAsync(team);
+            await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = Allowed });
+            await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = Other });
+            await scopedRoles.AddAsync(new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = 1 });
+        });
+    }
+
+    // ── Database ────────────────────────────────────────────────────────────
+
+    private Task<List<string>> QueryAsync(string sql) => WithConnectionAsync(async connection =>
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var values = new List<string>();
+
+        while (await reader.ReadAsync()) values.Add(reader.GetString(0));
+
+        return values;
+    });
+
+    private Task<T> ScalarAsync<T>(string sql) => WithConnectionAsync(async connection =>
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+
+        return (T)Convert.ChangeType(await command.ExecuteScalarAsync(), typeof(T));
+    });
+
+    private Task ExecuteSqlAsync(string sql) => WithConnectionAsync(async connection =>
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+
+        return await command.ExecuteNonQueryAsync();
+    });
+
+    private Task<T> WithConnectionAsync<T>(Func<NpgsqlConnection, Task<T>> action) => Run<SquidDbContext, T>(async context =>
+    {
+        await using var connection = new NpgsqlConnection(context.Database.GetConnectionString());
+        await connection.OpenAsync();
+
+        return await action(connection);
+    });
+}

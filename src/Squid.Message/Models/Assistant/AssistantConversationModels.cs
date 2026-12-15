@@ -1,0 +1,95 @@
+using Squid.Message.Enums.Assistant;
+
+namespace Squid.Message.Models.Assistant;
+
+public class AssistantConversationDto : IBaseModel
+{
+    public Guid Id { get; set; }
+
+    public int SpaceId { get; set; }
+
+    public string Title { get; set; }
+
+    public DateTimeOffset CreatedDate { get; set; }
+
+    public DateTimeOffset UpdatedDate { get; set; }
+}
+
+/// <summary>One message of a conversation as a person reads it. A tool call's arguments are what the model wrote; a tool result is what the tool answered the user.</summary>
+public class AssistantMessageDto : IBaseModel
+{
+    public int Seq { get; set; }
+
+    /// <summary><c>user</c>, <c>assistant</c> or <c>tool</c>.</summary>
+    public string Role { get; set; }
+
+    public string Text { get; set; }
+
+    public List<AssistantToolCallDto> ToolCalls { get; set; } = new();
+
+    public string ToolCallId { get; set; }
+
+    public bool IsError { get; set; }
+
+    public DateTimeOffset CreatedDate { get; set; }
+}
+
+public class AssistantToolCallDto : IBaseModel
+{
+    public string Id { get; set; }
+
+    public string Name { get; set; }
+
+    public string ArgumentsJson { get; set; }
+}
+
+public class AssistantRunDto : IBaseModel
+{
+    public Guid Id { get; set; }
+
+    public Guid ConversationId { get; set; }
+
+    public AssistantRunStatus Status { get; set; }
+
+    public AssistantRunErrorKind? ErrorKind { get; set; }
+
+    /// <summary>A short, safe sentence; never a key or a provider's answer.</summary>
+    public string ErrorMessage { get; set; }
+
+    public long InputTokens { get; set; }
+
+    public long OutputTokens { get; set; }
+
+    public DateTimeOffset CreatedDate { get; set; }
+
+    public DateTimeOffset? StartedDate { get; set; }
+
+    public DateTimeOffset? FinishedDate { get; set; }
+}
+
+/// <summary>A conversation with its messages in order and the run that is active in it now, if any.</summary>
+public class AssistantConversationDetailDto : AssistantConversationDto
+{
+    public List<AssistantMessageDto> Messages { get; set; } = new();
+
+    public AssistantRunDto ActiveRun { get; set; }
+}
+
+public class AssistantMessageSentDto : IBaseModel
+{
+    public AssistantMessageDto Message { get; set; }
+
+    public AssistantRunDto Run { get; set; }
+}
+
+/// <summary>One event of a run as the stream sends it.</summary>
+public class AssistantEventDto : IBaseModel
+{
+    public long Seq { get; set; }
+
+    public string Kind { get; set; }
+
+    public string PayloadJson { get; set; }
+
+    public DateTimeOffset CreatedDate { get; set; }
+}

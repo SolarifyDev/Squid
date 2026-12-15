@@ -618,7 +618,7 @@ public class AgentRiskGateIntegrationTests : IntegrationTestBase<AgentRiskGateIn
 
     private static ClaimsIdentity Identity(Caller caller) => caller switch
     {
-        Caller.Session => new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, UserId.ToString())], "Bearer"),
+        Caller.Session => new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, UserId.ToString())], AuthenticationSchemeConstants.JwtSessionAuthenticationType),
         Caller.UserKey => KeyIdentity(ApiKeyKind.User),
         Caller.BootstrapKey => KeyIdentity(ApiKeyKind.Bootstrap),
         Caller.AiAgentKey or Caller.AiAgentKeyOfAdministrator => KeyIdentity(ApiKeyKind.AiAgent),

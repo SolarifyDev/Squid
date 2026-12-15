@@ -1,0 +1,167 @@
+using Npgsql;
+using Squid.Message.Enums.Assistant;
+using Squid.Message.Models.Assistant;
+using Squid.Message.Response;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
+
+namespace Squid.Core.Services.Assistant.Conversations;
+
+/// <inheritdoc cref="IAssistantConversationStore"/>
+public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConversationStore
+{
+    private const string UniqueViolation = "23505";
+
+    private const string ConversationColumns = "id, space_id, title, created_date, updated_date";
+
+    private const string RunColumns = "id, conversation_id, status, error_kind, error_message, input_tokens, output_tokens, created_date, started_date, finished_date";
+
+    private const string CreateSql = "INSERT INTO assistant_conversation (id, user_id, space_id, title) VALUES ($1, $2, $3, $4) RETURNING " + ConversationColumns;
+
+    private const string ListSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE user_id = $1 ORDER BY updated_date DESC, id LIMIT $2 OFFSET $3";
+
+    private const string CountSql = "SELECT count(*) FROM assistant_conversation WHERE user_id = $1";
+
+    private const string FindSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE id = $1 AND user_id = $2";
+
+    private const string MessagesSql = "SELECT seq, content_json, created_date FROM assistant_message WHERE conversation_id = $1 ORDER BY seq";
+
+    private const string ActiveRunSql = "SELECT " + RunColumns + " FROM assistant_run WHERE conversation_id = $1 AND status IN ('Queued', 'Running', 'Cancelling')";
+
+    private const string RunSql = "SELECT " + RunColumns + " FROM assistant_run WHERE conversation_id = $1 AND id = $2";
+
+    private const string LockConversationSql = "SELECT id FROM assistant_conversation WHERE id = $1 AND user_id = $2 FOR UPDATE";
+
+    private const string InsertMessageSql = "INSERT INTO assistant_message (conversation_id, seq, role, content_json) SELECT $1, COALESCE(MAX(seq), 0) + 1, 'user', $2 FROM assistant_message WHERE conversation_id = $1 RETURNING seq, created_date";
+
+    private const string TouchConversationSql = "UPDATE assistant_conversation SET updated_date = now(), title = CASE WHEN title = '' THEN $2 ELSE title END WHERE id = $1";
+
+    private const string InsertRunSql = "INSERT INTO assistant_run (id, conversation_id, status) VALUES ($1, $2, 'Queued') RETURNING " + RunColumns;
+
+    // A queued run has no worker: it ends here, with the final event a stream waits for. A running one is only marked: its worker sees the mark at its next heartbeat and ends it.
+    private const string CancelSql = "UPDATE assistant_run SET status = CASE WHEN status = 'Queued' THEN 'Cancelled' ELSE 'Cancelling' END, finished_date = CASE WHEN status = 'Queued' THEN now() ELSE finished_date END WHERE id = $1 AND conversation_id = $2 AND status IN ('Queued', 'Running') RETURNING status";
+
+    private const string InsertFinalEventSql = "INSERT INTO assistant_event (run_id, seq, kind, payload_json) VALUES ($1, 1, $2, $3)";
+
+    private const string EventsSql = "SELECT seq, kind, payload_json, created_date FROM assistant_event WHERE run_id = $1 AND seq > $2 ORDER BY seq LIMIT $3";
+
+    public async Task<AssistantConversationDto> CreateAsync(int userId, int spaceId, string title, CancellationToken ct)
+    {
+        var rows = await db.QueryAsync(CreateSql, [Guid.NewGuid(), userId, spaceId, title ?? string.Empty], ReadConversation, ct).ConfigureAwait(false);
+
+        return rows.Single();
+    }
+
+    public async Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int skip, int take, CancellationToken ct)
+    {
+        var items = await db.QueryAsync(ListSql, [userId, take, skip], ReadConversation, ct).ConfigureAwait(false);
+        var total = await db.QueryAsync(CountSql, [userId], r => (int)r.GetInt64(0), ct).ConfigureAwait(false);
+
+        return new PagedResult<AssistantConversationDto> { Items = items, TotalCount = total.Single() };
+    }
+
+    public async Task<AssistantConversationDto> FindAsync(Guid conversationId, int userId, CancellationToken ct)
+    {
+        var rows = await db.QueryAsync(FindSql, [conversationId, userId], ReadConversation, ct).ConfigureAwait(false);
+
+        return rows.SingleOrDefault();
+    }
+
+    public Task<List<AssistantMessageDto>> ListMessagesAsync(Guid conversationId, CancellationToken ct) => db.QueryAsync(MessagesSql, [conversationId], ReadMessage, ct);
+
+    public async Task<AssistantRunDto> FindActiveRunAsync(Guid conversationId, CancellationToken ct) => (await db.QueryAsync(ActiveRunSql, [conversationId], ReadRun, ct).ConfigureAwait(false)).SingleOrDefault();
+
+    public async Task<AssistantRunDto> FindRunAsync(Guid conversationId, Guid runId, CancellationToken ct) => (await db.QueryAsync(RunSql, [conversationId, runId], ReadRun, ct).ConfigureAwait(false)).SingleOrDefault();
+
+    public async Task<AssistantMessageSentDto> SendAsync(Guid conversationId, int userId, string text, CancellationToken ct)
+    {
+        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        await LockOwnConversationAsync(connection, transaction, conversationId, userId, ct).ConfigureAwait(false);
+
+        var message = await InsertUserMessageAsync(connection, transaction, conversationId, text, ct).ConfigureAwait(false);
+
+        await AssistantDb.ExecuteAsync(connection, transaction, TouchConversationSql, conversationId, TitleOf(text)).ConfigureAwait(false);
+
+        var run = await InsertQueuedRunAsync(connection, transaction, conversationId, ct).ConfigureAwait(false);
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        return new AssistantMessageSentDto { Message = message, Run = run };
+    }
+
+    public async Task<AssistantRunDto> CancelAsync(Guid conversationId, Guid runId, int userId, CancellationToken ct)
+    {
+        if (await FindAsync(conversationId, userId, ct).ConfigureAwait(false) == null) return null;
+
+        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var statuses = await AssistantDb.QueryAsync(connection, transaction, CancelSql, [runId, conversationId], r => r.GetString(0), ct).ConfigureAwait(false);
+
+        if (statuses.SingleOrDefault() == nameof(AssistantRunStatus.Cancelled)) await AssistantDb.ExecuteAsync(connection, transaction, InsertFinalEventSql, runId, AssistantEventKinds.RunFinished, FinishedPayload()).ConfigureAwait(false);
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        return await FindRunAsync(conversationId, runId, ct).ConfigureAwait(false);
+    }
+
+    public Task<List<AssistantEventDto>> ListEventsAsync(Guid runId, long after, int take, CancellationToken ct) => db.QueryAsync(EventsSql, [runId, after, take], ReadEvent, ct);
+
+    private static async Task LockOwnConversationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid conversationId, int userId, CancellationToken ct)
+    {
+        var locked = await AssistantDb.QueryAsync(connection, transaction, LockConversationSql, [conversationId, userId], r => r.GetGuid(0), ct).ConfigureAwait(false);
+
+        if (locked.Count == 0)
+            throw new AssistantConversationNotFoundException(conversationId);
+    }
+
+    private static async Task<AssistantMessageDto> InsertUserMessageAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid conversationId, string text, CancellationToken ct)
+    {
+        var message = Message.Models.Assistant.ModelMessage.FromUser(text);
+        var rows = await AssistantDb.QueryAsync(connection, transaction, InsertMessageSql, [conversationId, AssistantMessageJson.Serialize(message)], r => AssistantMessageJson.ToDto(r.GetInt32(0), message, r.GetFieldValue<DateTimeOffset>(1)), ct).ConfigureAwait(false);
+
+        return rows.Single();
+    }
+
+    private static async Task<AssistantRunDto> InsertQueuedRunAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid conversationId, CancellationToken ct)
+    {
+        try
+        {
+            return (await AssistantDb.QueryAsync(connection, transaction, InsertRunSql, [Guid.NewGuid(), conversationId], ReadRun, ct).ConfigureAwait(false)).Single();
+        }
+        catch (PostgresException ex) when (ex.SqlState == UniqueViolation)
+        {
+            throw new AssistantRunActiveException(conversationId);
+        }
+    }
+
+    private static string FinishedPayload() => System.Text.Json.JsonSerializer.Serialize(new { status = nameof(AssistantRunStatus.Cancelled), inputTokens = 0, outputTokens = 0 });
+
+    private static string TitleOf(string text)
+    {
+        var single = string.Join(' ', text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+
+        return single.Length <= 60 ? single : single[..60].TrimEnd() + "…";
+    }
+
+    private static AssistantConversationDto ReadConversation(NpgsqlDataReader r) => new() { Id = r.GetGuid(0), SpaceId = r.GetInt32(1), Title = r.GetString(2), CreatedDate = r.GetFieldValue<DateTimeOffset>(3), UpdatedDate = r.GetFieldValue<DateTimeOffset>(4) };
+
+    private static AssistantMessageDto ReadMessage(NpgsqlDataReader r) => AssistantMessageJson.ToDto(r.GetInt32(0), AssistantMessageJson.Deserialize(r.GetString(1)), r.GetFieldValue<DateTimeOffset>(2));
+
+    private static AssistantEventDto ReadEvent(NpgsqlDataReader r) => new() { Seq = r.GetInt64(0), Kind = r.GetString(1), PayloadJson = r.GetString(2), CreatedDate = r.GetFieldValue<DateTimeOffset>(3) };
+
+    internal static AssistantRunDto ReadRun(NpgsqlDataReader r) => new()
+    {
+        Id = r.GetGuid(0),
+        ConversationId = r.GetGuid(1),
+        Status = Enum.Parse<AssistantRunStatus>(r.GetString(2)),
+        ErrorKind = r.IsDBNull(3) ? null : Enum.Parse<AssistantRunErrorKind>(r.GetString(3)),
+        ErrorMessage = r.IsDBNull(4) ? null : r.GetString(4),
+        InputTokens = r.GetInt64(5),
+        OutputTokens = r.GetInt64(6),
+        CreatedDate = r.GetFieldValue<DateTimeOffset>(7),
+        StartedDate = r.IsDBNull(8) ? null : r.GetFieldValue<DateTimeOffset>(8),
+        FinishedDate = r.IsDBNull(9) ? null : r.GetFieldValue<DateTimeOffset>(9)
+    };
+}
