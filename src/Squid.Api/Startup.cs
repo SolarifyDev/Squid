@@ -1,6 +1,7 @@
 using Correlate.AspNetCore;
 using Correlate.DependencyInjection;
 using Squid.Api.AiAgents;
+using Squid.Api.Assistant;
 using Squid.Api.Filters;
 using Squid.Api.Mcp;
 using Squid.Api.PackageUploads;
@@ -38,6 +39,7 @@ public class Startup
         services.AddCustomAuthentication(Configuration);
         services.AddSquidHangfire(Configuration);
         services.AddSquidMcp();
+        services.AddSquidAssistantToolExecutor();
         services.AddSingleton<AgentAnswerMaskingFilter>();
         services.AddMvc(options =>
         {
