@@ -36,3 +36,13 @@ public class GetAssistantRunRequest : IRequest
 public class GetAssistantRunResponse : SquidResponse<AssistantRunDto>
 {
 }
+
+/// <summary>Whether the assistant is switched on and its connection was tested. Any signed-in caller, in no particular space; it names no setting beyond that one answer.</summary>
+[MessageSummary("Get whether the in-product assistant can be used.")]
+public class GetAssistantAvailabilityRequest : IRequest
+{
+}
+
+public class GetAssistantAvailabilityResponse : SquidResponse<AssistantAvailabilityDto>
+{
+}

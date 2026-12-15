@@ -114,6 +114,81 @@ public class AssistantRunsIntegrationTests : IntegrationTestBase<AssistantRunsIn
         takeover.Attempt.ShouldBe(2);
     }
 
+    // A worker that dies on the run every time it takes it up must not be given the run forever: the model tokens it spends restart with each attempt.
+    private async Task<ClaimedRun> CrashTakeoversAsync(Guid runId, int times)
+    {
+        var claim = await Runs(r => r.TryClaimAsync("pod-a", Lease, CancellationToken.None));
+
+        for (var i = 0; i < times; i++)
+        {
+            await SqlAsync("UPDATE assistant_run SET lease_until = now() - interval '1 second' WHERE id = $1", runId);
+
+            claim = await Runs(r => r.TryClaimAsync($"pod-{i}", Lease, CancellationToken.None));
+        }
+
+        return claim;
+    }
+
+    [Fact]
+    public async Task ARunTakenOverAfterTooManyCrashes_IsEndedFailed_WithItsFinalEvents_AndItsLastHolderIsFenced()
+    {
+        var queued = await QueuedAsync();
+        var last = await CrashTakeoversAsync(queued.Run.Id, AssistantRunStore.MaxTakeovers);
+        last.ShouldNotBeNull();
+        last.Attempt.ShouldBe(AssistantRunStore.MaxTakeovers + 1, "the takeovers up to the limit still ran");
+        await SqlAsync("UPDATE assistant_run SET lease_until = now() - interval '1 second' WHERE id = $1", queued.Run.Id);
+
+        var next = await Runs(r => r.TryClaimAsync("pod-z", Lease, CancellationToken.None));
+
+        next.ShouldBeNull("the run is ended, not handed to a worker again");
+        (await CountAsync("SELECT count(*) FROM assistant_run WHERE id = $1 AND status = 'Failed' AND error_kind = 'AttemptsExhausted' AND finished_date IS NOT NULL AND attempt = $2", queued.Run.Id, last.Attempt)).ShouldBe(1, "the attempt is not advanced: the fence stays as it was");
+        (await Run<AssistantDb, List<string>>(db => db.QueryAsync("SELECT kind FROM assistant_event WHERE run_id = $1 ORDER BY seq", [queued.Run.Id], r => r.GetString(0), CancellationToken.None))).ShouldBe([AssistantEventKinds.RunFailed, AssistantEventKinds.RunFinished]);
+        (await Runs(r => r.AppendEventsAsync(queued.Run.Id, last.Attempt, [new RunEvent(AssistantEventKinds.TextDelta, "{}")], CancellationToken.None))).ShouldBeFalse("a late write of the last holder is refused");
+        (await Runs(r => r.TryClaimAsync("pod-y", Lease, CancellationToken.None))).ShouldBeNull();
+        (await Conversations(s => s.SendAsync(queued.Conversation.Id, Alice, "again", CancellationToken.None))).Run.ShouldNotBeNull("the conversation is free for a new message");
+    }
+
+    [Fact]
+    public async Task ARunWithOneTakeoverFewerThanTheLimit_IsStillTakenOver()
+    {
+        var queued = await QueuedAsync();
+
+        var claim = await CrashTakeoversAsync(queued.Run.Id, AssistantRunStore.MaxTakeovers);
+
+        claim.RunId.ShouldBe(queued.Run.Id);
+        (await CountAsync("SELECT count(*) FROM assistant_run WHERE id = $1 AND status = 'Running' AND takeovers = $2", queued.Run.Id, AssistantRunStore.MaxTakeovers)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task WakesFromAnApproval_AreNotCrashes_SoARunApprovedManyTimesIsNeverEnded()
+    {
+        var queued = await QueuedAsync();
+        ClaimedRun claim = null;
+
+        for (var i = 0; i < AssistantRunStore.MaxTakeovers + 3; i++)
+        {
+            claim = await Runs(r => r.TryClaimAsync("pod-a", Lease, CancellationToken.None));
+            claim.ShouldNotBeNull();
+            await SqlAsync("UPDATE assistant_run SET status = 'AwaitingApproval', awaiting_plan_id = 'p', awaiting_tool_call_id = 'c', awaiting_arguments_json = '{}', awaiting_until = now() - interval '1 second', lease_until = NULL WHERE id = $1", queued.Run.Id);
+        }
+
+        claim.Attempt.ShouldBe(AssistantRunStore.MaxTakeovers + 3);
+        (await CountAsync("SELECT count(*) FROM assistant_run WHERE id = $1 AND takeovers = 0", queued.Run.Id)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ACancellingRunPastTheLimit_IsStillTakenOver_SoItsNewWorkerEndsItCancelled()
+    {
+        var queued = await QueuedAsync();
+        await CrashTakeoversAsync(queued.Run.Id, AssistantRunStore.MaxTakeovers);
+        await Conversations(s => s.CancelAsync(queued.Conversation.Id, queued.Run.Id, Alice, CancellationToken.None));
+        await SqlAsync("UPDATE assistant_run SET lease_until = now() - interval '1 second' WHERE id = $1", queued.Run.Id);
+
+        var takeover = await Runs(r => r.TryClaimAsync("pod-z", Lease, CancellationToken.None));
+
+        takeover.Status.ShouldBe(AssistantRunStatus.Cancelling);
+    }
+
     [Fact]
     public async Task AFinishedRun_IsNeverClaimed_EvenWithAnExpiredLease()
     {

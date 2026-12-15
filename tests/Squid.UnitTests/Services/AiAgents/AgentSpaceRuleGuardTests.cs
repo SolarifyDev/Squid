@@ -37,6 +37,7 @@ public class AgentSpaceRuleGuardTests
         "EnforceOctopusImportTemporaryUploadCleanupCommand",
         "GetActionTypeRequest",
         "GetAgentContextRequest",
+        "GetAssistantAvailabilityRequest",
         "GetAssistantConversationRequest",
         "GetAssistantModelSettingsRequest",
         "GetAssistantRunRequest",

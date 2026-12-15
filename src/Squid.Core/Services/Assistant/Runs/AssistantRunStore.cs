@@ -14,10 +14,19 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
     /// run stays Cancelling so its new worker ends it. A run that was waiting still carries what it waited for (the awaiting columns), which is how its worker knows to settle that first.
     /// </summary>
     public const string ClaimSql = """
-        UPDATE assistant_run SET status = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN 'Running' ELSE status END, attempt = attempt + 1, lease_owner = $1, lease_until = now() + make_interval(secs => $2), started_date = COALESCE(started_date, now())
+        UPDATE assistant_run SET status = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN 'Running' ELSE status END, attempt = attempt + 1, takeovers = takeovers + CASE WHEN status IN ('Running', 'Cancelling') THEN 1 ELSE 0 END, lease_owner = $1, lease_until = now() + make_interval(secs => $2), started_date = COALESCE(started_date, now())
         WHERE id = (SELECT id FROM assistant_run WHERE status = 'Queued' OR (status IN ('Running', 'Cancelling') AND lease_until < now()) OR (status = 'AwaitingApproval' AND awaiting_until < now()) ORDER BY created_date FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING id, conversation_id, attempt, status, awaiting_plan_id, awaiting_tool_call_id, awaiting_arguments_json, awaiting_until
         """;
+
+    /// <summary>
+    /// How many times a run may be taken over from a worker that stopped on it (the lease ran out while it was Running) before the claim ends it instead. Every attempt restarts the turn count and the run's
+    /// duration, so without a limit a run that keeps crashing its worker is claimed forever and keeps spending model tokens. A wake from an approval is not a takeover; a Cancelling run is always taken over, to end it.
+    /// </summary>
+    public const int MaxTakeovers = 3;
+
+    /// <summary>Ends the runs taken over too often: Failed, the attempt left as it was (so the fence stays: the last holder's late writes are refused). Run before the claim, so such a run is never handed out.</summary>
+    public const string EndExhaustedSql = "UPDATE assistant_run SET status = 'Failed', error_kind = $2, error_message = $3, finished_date = now(), lease_until = now() WHERE id IN (SELECT id FROM assistant_run WHERE status = 'Running' AND lease_until < now() AND takeovers >= $1 ORDER BY created_date FOR UPDATE SKIP LOCKED) RETURNING id, input_tokens, output_tokens";
 
     /// <summary>The pause: the run (still Running, held by the attempt) waits for the approval, holding no lease.</summary>
     public const string PauseSql = "UPDATE assistant_run SET status = 'AwaitingApproval', awaiting_plan_id = $2, awaiting_tool_call_id = $3, awaiting_arguments_json = $4, awaiting_until = $5, lease_owner = NULL, lease_until = NULL WHERE id = $1 AND status = 'Running'";
@@ -64,10 +73,28 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
     public async Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct)
     {
+        await EndExhaustedAsync(ct).ConfigureAwait(false);
+
         var rows = await db.QueryAsync(ClaimSql, [owner, lease.TotalSeconds], ReadClaim, ct).ConfigureAwait(false);
 
         return rows.SingleOrDefault();
     }
+
+    private async Task EndExhaustedAsync(CancellationToken ct)
+    {
+        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var ended = await AssistantDb.QueryAsync(connection, transaction, EndExhaustedSql, [MaxTakeovers, nameof(AssistantRunErrorKind.AttemptsExhausted), ExhaustedMessage], r => (Id: r.GetGuid(0), Totals: (Input: r.GetInt64(1), Output: r.GetInt64(2))), ct).ConfigureAwait(false);
+
+        foreach (var run in ended) await InsertEventsAsync(connection, transaction, run.Id, FinalEvents(ExhaustedOutcome, run.Totals)).ConfigureAwait(false);
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    private static string ExhaustedMessage => $"The run was ended after its worker stopped on it {MaxTakeovers} times";
+
+    private static RunOutcome ExhaustedOutcome => new(AssistantRunStatus.Failed, AssistantRunErrorKind.AttemptsExhausted, ExhaustedMessage);
 
     public async Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct)
     {

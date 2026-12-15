@@ -93,3 +93,11 @@ public class AssistantEventDto : IBaseModel
 
     public DateTimeOffset CreatedDate { get; set; }
 }
+
+/// <summary>Whether the in-product assistant can be used now, for a client deciding whether to show its button.</summary>
+public class AssistantAvailabilityDto : IBaseModel
+{
+    /// <summary>The assistant is switched on and its model connection was tested.</summary>
+    public bool Available { get; set; }
+}
+

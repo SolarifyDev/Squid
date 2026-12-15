@@ -25,6 +25,9 @@ public sealed record ModelMessage
 
     public bool IsError { get; init; }
 
+    /// <summary>An assistant message with neither text nor tool calls: a provider refuses it on the next request (<c>content: []</c>, or a null content without calls), so it is never saved and never sent.</summary>
+    public bool IsEmptyAssistant => Role == ModelRole.Assistant && string.IsNullOrEmpty(Text) && ToolCalls.Count == 0;
+
     public static ModelMessage FromUser(string text) => new() { Role = ModelRole.User, Text = text };
 
     public static ModelMessage FromAssistant(string text, IReadOnlyList<ModelToolCall> toolCalls = null) => new() { Role = ModelRole.Assistant, Text = text, ToolCalls = toolCalls ?? [] };
