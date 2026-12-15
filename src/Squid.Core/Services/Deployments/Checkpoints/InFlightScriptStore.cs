@@ -230,7 +230,7 @@ public sealed class InFlightScriptStore(IRepository repository, IScopedDbGate db
                 where c.InFlightScriptsJson != null
                       && c.InFlightScriptsJson != "[]"
                       && c.InFlightScriptsJson != "{}"
-                      && (t == null || (t.State != TaskState.Success && t.State != TaskState.Failed && t.State != TaskState.Cancelled))
+                      && (t == null || (t.State != TaskState.Success && t.State != TaskState.Failed && t.State != TaskState.Cancelled && t.State != TaskState.TimedOut))
                 select c.InFlightScriptsJson)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
