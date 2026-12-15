@@ -182,7 +182,8 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         // The plan was taken (by the caller's own confirmation) and stopped; a person's approval that was never spent arrives afterwards.
         await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
         (await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: CallerOrigin.Mcp)).Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
-        await ApproveAsync(planId);
+        // The legacy take closed the pending row, so a person can no longer approve it; the unspent approved row is set up directly.
+        await ExecuteSqlAsync($"UPDATE plan_approval SET status = 2, consumed_at = NULL WHERE plan_id = '{planId}'");
 
         var resumed = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Assistant, idempotencyKey: $"resume-{Guid.NewGuid():N}");
 
@@ -397,6 +398,42 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         resumed.Status.ShouldBe(PlanApplyStatus.Applied, "the same execution continues on the approval it consumed");
         (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe((short)4);
         (await ScalarAsync<string>($"SELECT string_agg(references_json->>'Status' || ':' || (references_json->>'Resumed'), ',' ORDER BY id) FROM event WHERE category = 25 AND references_json->>'PlanId' = '{planId}'")).ShouldBe("PartiallyApplied:false,Applied:true");
+    }
+
+    [Fact]
+    public async Task ALegacyConfirmationThatTakesTheToken_ClosesThePendingRow_SoItIsNeverListedOrRejectedAndAResumeStillWorks()
+    {
+        await SeedAsync();
+        var (doomed, renamed) = (await InsertEnvironmentAsync(), await InsertEnvironmentAsync());
+        var operations = new List<PlanOperationDto> { Op("drop", "Environment_Delete", new { ids = new[] { doomed }, spaceId = 1 }), Op("rename", "Environment_Update", new { name = $"renamed-{Guid.NewGuid():N}", slug = $"renamed-{Guid.NewGuid():N}", spaceId = 1 }, new { id = renamed }) };
+        var plan = await PreviewAsync(operations);
+        var planId = Payload(plan).Id;
+        await FailNextUpdateOnceAsync(renamed);
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        (await ListPendingAsync(Allowed)).Count.ShouldBe(1);
+
+        var stopped = await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: CallerOrigin.Mcp);
+
+        stopped.Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
+        (await ListPendingAsync(Allowed)).ShouldBeEmpty("the plan was applied on the person's confirmation: nothing is left to decide");
+        (await ScalarAsync<string>($"SELECT status::text || ':' || (consumed_at IS NOT NULL) FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe("4:true");
+        (await TryRejectAsync(planId)).ShouldBeOfType<PlanApprovalAlreadyDecidedException>("a plan already applied cannot be rejected");
+        var resumed = await ApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp, idempotencyKey: $"resume-{Guid.NewGuid():N}");
+        resumed.Status.ShouldBe(PlanApplyStatus.Applied);
+    }
+
+    [Fact]
+    public async Task TakingATokenWithoutAPendingRow_ChangesNoApproval_AndAnApprovedOrRejectedRowIsLeftAlone()
+    {
+        var (approved, rejected) = (Token(), Token());
+        await ApproveRowAsync(approved);
+        await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).RecordPendingAsync(rejected, new PlanConfirmationDto { PlanId = rejected.Id }, new PlanApprovalRequesterDto(), null, CancellationToken.None));
+        await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).DecideAsync(rejected.Id, Allowed, PlanApprovalStatus.Rejected, CancellationToken.None));
+
+        foreach (var payload in new[] { approved, rejected }) await Run<SquidDbContext>(async db => (await new PostgresAppliedPlans(db, new IdempotencySetting()).TryTakeAsync(payload, [], CancellationToken.None)).ShouldNotBeNull());
+
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{approved.Id}'")).ShouldBe((short)2);
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{rejected.Id}'")).ShouldBe((short)3);
     }
 
     // ── Concurrency and the transaction ─────────────────────────────────────
