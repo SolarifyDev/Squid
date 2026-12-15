@@ -9,7 +9,6 @@ using Squid.Message.Constants;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
-using Squid.Message.Requests.Deployments.Runbook;
 
 namespace Squid.Core.Middlewares.Authorization;
 
@@ -71,8 +70,6 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         if (required.Count == 0) return ResourceScopeFrame.Unrestricted;
 
         var permissions = required.Select(a => a.ForMessage(message)).ToList();
-        if (spaceId == null && message is IRunbookRunReadRequest)
-            spaceId = await ResolveRunbookRunSpaceAsync(_currentUser.Id.Value, message, permissions, cancellationToken).ConfigureAwait(false);
 
         EnsureSpaceContext(permissions, spaceId);
 
@@ -108,40 +105,6 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
 
         ExceptionDispatchInfo.Capture(ex).Throw();
         return Task.CompletedTask;
-    }
-
-    private async Task<int> ResolveRunbookRunSpaceAsync(int userId, object message, List<Permission> permissions, CancellationToken cancellationToken)
-    {
-        foreach (var permission in permissions)
-        {
-            if (!await _authorizationService.HoldsPermissionAnywhereAsync(userId, permission, cancellationToken).ConfigureAwait(false))
-                throw new PermissionDeniedException(permission, $"Permission denied: {permission}.");
-        }
-
-        var spaces = await _targetResolver.ResolveSpacesAsync(message, cancellationToken).ConfigureAwait(false);
-        if (spaces.SpaceIds.Count == 0)
-            throw new ResourceInUngrantedSpaceException(0, null);
-
-        if (spaces.SpaceIds.Count > 1)
-            throw new ResourcesInSeveralSpacesException(spaces.SpaceIds);
-
-        var targetSpaceId = spaces.SpaceIds.Single();
-        foreach (var permission in permissions)
-        {
-            var grantsInTargetSpace = await _authorizationService.GetScopeGrantsAsync(
-                new ResourceScopeRequest
-                {
-                    UserId = userId,
-                    SpaceId = targetSpaceId,
-                    Permission = permission
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            if (grantsInTargetSpace.Count == 0)
-                throw new ResourceInUngrantedSpaceException(targetSpaceId, null);
-        }
-
-        return targetSpaceId;
     }
 
     private static void EnsureSpaceContext(List<Permission> permissions, int? spaceId)

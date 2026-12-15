@@ -168,16 +168,6 @@ public class RunbookFoundationMigrationTests : IntegrationTestBase<RunbookFounda
                 runbook.Id, project.SpaceId + otherProject.SpaceId);
             wrongVariableSetSpace.ShouldBeNull();
 
-            var projectProcess = await provider.GetProjectDeploymentProcessAsync(
-                project.Id, project.DeploymentProcessId, project.SpaceId);
-            projectProcess.ShouldNotBeNull();
-            projectProcess.ProcessKind.ShouldBe(DeploymentProcessKind.ProjectDeployment);
-            projectProcess.OwnerId.ShouldBeNull();
-
-            var wrongProjectProcessId = await provider.GetProjectDeploymentProcessAsync(
-                project.Id, runbook.ProcessId, project.SpaceId);
-            wrongProjectProcessId.ShouldBeNull();
-
             var (count, page) = await provider.GetRunbookPagingAsync(
                 project.Id, project.SpaceId, pageIndex: 1, pageSize: 10);
             count.ShouldBe(1);

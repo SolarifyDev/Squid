@@ -22,10 +22,6 @@ public interface IDeploymentProcessService : IScopedDependency
     
     Task<DeploymentProcessDto> GetDeploymentProcessByIdAsync(int id, CancellationToken cancellationToken);
 
-    Task<DeploymentProcessDto> GetProjectDeploymentProcessAsync(
-        GetDeploymentProcessRequest request,
-        CancellationToken cancellationToken);
-
     Task<DeploymentProcessDto> GetDeploymentProcessAsync(
         GetDeploymentProcessRequest request,
         CancellationToken cancellationToken);
@@ -136,37 +132,6 @@ public class DeploymentProcessService : IDeploymentProcessService
         {
             throw new ProcessContextMismatchException(
                 $"DeploymentProcess {id} is not a project deployment process.");
-        }
-
-        return await BuildDeploymentProcessDtoAsync(process, cancellationToken).ConfigureAwait(false);
-    }
-
-    public async Task<DeploymentProcessDto> GetProjectDeploymentProcessAsync(
-        GetDeploymentProcessRequest request,
-        CancellationToken cancellationToken)
-    {
-        var context = await _processContextGuard.ResolveProjectDeploymentAsync(
-            request.Id,
-            request.ProjectId,
-            NormalizeSpaceId(request.SpaceId),
-            request.RunbookId,
-            cancellationToken).ConfigureAwait(false);
-
-        await _processContextGuard.EnsurePermissionAsync(
-            context,
-            write: false,
-            cancellationToken).ConfigureAwait(false);
-
-        var process = await _processDataProvider.GetDeploymentProcessByIdAsync(request.Id, cancellationToken).ConfigureAwait(false);
-        if (process == null)
-        {
-            throw new DeploymentEntityNotFoundException("DeploymentProcess", request.Id);
-        }
-
-        if (process.ProcessKind != DeploymentProcessKind.ProjectDeployment || process.OwnerId.HasValue)
-        {
-            throw new ProcessContextMismatchException(
-                $"DeploymentProcess {request.Id} is not a project deployment process.");
         }
 
         return await BuildDeploymentProcessDtoAsync(process, cancellationToken).ConfigureAwait(false);

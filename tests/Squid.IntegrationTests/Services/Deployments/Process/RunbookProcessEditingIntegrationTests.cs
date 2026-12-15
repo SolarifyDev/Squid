@@ -201,12 +201,11 @@ public class RunbookProcessEditingIntegrationTests : IntegrationTestBase<Runbook
         await Run<IDeploymentProcessService>(async service =>
         {
             await Should.ThrowAsync<ProcessContextMismatchException>(() =>
-                service.GetProjectDeploymentProcessAsync(
+                service.GetDeploymentProcessAsync(
                     new Squid.Message.Requests.Deployments.Process.GetDeploymentProcessRequest
                     {
                         Id = fixture.RunbookProcessId,
                         ProjectId = fixture.ProjectId,
-                        RunbookId = fixture.RunbookId,
                         SpaceId = fixture.SpaceId
                     },
                     CancellationToken.None));
