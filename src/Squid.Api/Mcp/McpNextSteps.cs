@@ -2,6 +2,8 @@ using System.Net;
 using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
@@ -294,6 +296,21 @@ public static class McpNextSteps
         [PlanIssueCodes.PackageVersionNotFound] = "Squid read the step's feed but found no version it may choose (none, only tags that are not versions, or none the channel's rules allow; the message says which): ask the user which version to use and pass it in selectedPackages, or, for the built-in feed, upload one with squid_prepare_package_upload; do not change the channel's rules unasked.",
         [PlanIssueCodes.FeedUnreachable] = "Squid could not read the step's feed (the message names the HTTP error or why): its address or credentials are wrong, or it is down. Tell the user, and do not retry until they fixed it; if they name a version, pass it in selectedPackages.",
         [PlanIssueCodes.ChannelRuleViolation] = "A package version breaks the channel's version rules: pick an allowed version in selectedPackages, or ask the user; do not change the rules unasked.",
+
+        // The in-product assistant's conversations and settings (a person's own web client; an agent meets them only through a mistaken call)
+        [AssistantNotEnabledException.ErrorKind] = TellTheUser,
+        [AssistantRunActiveException.ErrorKind] = "The assistant is still answering in this conversation: wait for its run to finish or cancel it, then send again.",
+        [AssistantSpaceDisabledException.ErrorKind] = "AI agents are disabled in this space, so the assistant is too; tell the user, and do not retry.",
+        [AssistantSpaceNotAccessibleException.ErrorKind] = "The user is not a member of this space: tell the user, and do not retry.",
+        [AssistantSpaceRequiredException.ErrorKind] = "Pass spaceId (or the X-Space-Id header), then call again.",
+        [AssistantConversationNotFoundException.ErrorKind] = "There is no such conversation of this user: list the conversations for the space and use one of those ids.",
+        [AssistantRunNotFoundException.ErrorKind] = "There is no such run in this conversation: read the conversation for its runs and use one of those ids.",
+        [AssistantMessageInvalidException.ErrorKind] = "The message is empty or too long (the message says which): send a valid one.",
+        [AssistantModelFormatNotFoundException.ErrorKind] = "The assistant has no such model format: list the formats and use one of them.",
+        [AssistantModelSettingsInvalidException.ErrorKind] = "The model settings are not valid (the message says why): correct them, then save again.",
+        [AssistantModelKeyNeedsReentryException.ErrorKind] = "The endpoint moved to another host, so its API key must be typed again: ask the user for it, do not reuse the old one.",
+        [AssistantModelNotTestedException.ErrorKind] = "Run the connection test for exactly these settings, then save again.",
+        [AssistantModelSettingsConcurrentChangeException.ErrorKind] = "The settings changed at the same moment: read them again, then retry.",
 
         // Package uploads
         [PackageUploadTicketExpiredException.ErrorKind] = ResendUpload,

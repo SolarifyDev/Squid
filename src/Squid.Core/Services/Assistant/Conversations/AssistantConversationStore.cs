@@ -17,9 +17,9 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
     private const string CreateSql = "INSERT INTO assistant_conversation (id, user_id, space_id, title) VALUES ($1, $2, $3, $4) RETURNING " + ConversationColumns;
 
-    private const string ListSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE user_id = $1 ORDER BY updated_date DESC, id LIMIT $2 OFFSET $3";
+    private const string ListSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE user_id = $1 AND space_id = $2 ORDER BY updated_date DESC, id LIMIT $3 OFFSET $4";
 
-    private const string CountSql = "SELECT count(*) FROM assistant_conversation WHERE user_id = $1";
+    private const string CountSql = "SELECT count(*) FROM assistant_conversation WHERE user_id = $1 AND space_id = $2";
 
     private const string FindSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE id = $1 AND user_id = $2";
 
@@ -51,10 +51,10 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         return rows.Single();
     }
 
-    public async Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int skip, int take, CancellationToken ct)
+    public async Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int spaceId, int skip, int take, CancellationToken ct)
     {
-        var items = await db.QueryAsync(ListSql, [userId, take, skip], ReadConversation, ct).ConfigureAwait(false);
-        var total = await db.QueryAsync(CountSql, [userId], r => (int)r.GetInt64(0), ct).ConfigureAwait(false);
+        var items = await db.QueryAsync(ListSql, [userId, spaceId, take, skip], ReadConversation, ct).ConfigureAwait(false);
+        var total = await db.QueryAsync(CountSql, [userId, spaceId], r => (int)r.GetInt64(0), ct).ConfigureAwait(false);
 
         return new PagedResult<AssistantConversationDto> { Items = items, TotalCount = total.Single() };
     }

@@ -9,6 +9,9 @@ using Squid.Message.Commands.Assistant;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Models.AiAgents;
 using Squid.Message.Models.Assistant;
+using Squid.Message.Requests;
+using Squid.Message.Requests.Assistant;
+using Squid.Message.Response;
 using Squid.UnitTests.Services.Assistant.Settings;
 
 namespace Squid.UnitTests.Services.Assistant.Conversations;
@@ -53,6 +56,24 @@ public class AssistantConversationServiceTests
         await Service().CreateAsync(Create(), CancellationToken.None);
 
         _store.Verify(s => s.CreateAsync(UserId, 7, "My chat", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task List_AsksTheStoreForTheCallersConversationsOfTheRequestedSpace_WithAClampedPage()
+    {
+        _store.Setup(s => s.ListAsync(UserId, 7, 4, PagedRequest.MaxTake, It.IsAny<CancellationToken>())).ReturnsAsync(new PagedResult<AssistantConversationDto> { TotalCount = 9 });
+
+        var page = await Service().ListAsync(new ListAssistantConversationsRequest { SpaceId = 7, Skip = 4, Take = 100000 }, CancellationToken.None);
+
+        page.TotalCount.ShouldBe(9);
+    }
+
+    [Fact]
+    public async Task List_WithNoSpace_Throws_AndAsksTheStoreForNothing()
+    {
+        await Should.ThrowAsync<AssistantSpaceRequiredException>(() => Service().ListAsync(new ListAssistantConversationsRequest(), CancellationToken.None));
+
+        _store.VerifyNoOtherCalls();
     }
 
     [Fact]

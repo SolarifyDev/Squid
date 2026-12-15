@@ -300,6 +300,7 @@ public class AssistantRunsE2ETests : IClassFixture<ApiHostE2EFixture<AssistantRu
 
         sendByAgent.Status.ShouldBe(HttpStatusCode.Forbidden, sendByAgent.Raw);
         sendByKey.Status.ShouldBe(HttpStatusCode.Forbidden, sendByKey.Raw);
+        sendByKey.Body!["errorKind"]!.GetValue<string>().ShouldBe("InteractiveSessionRequired");
         cancelByAgent.Status.ShouldBe(HttpStatusCode.Forbidden, cancelByAgent.Raw);
         (await GetConversationAsync(conversation))["messages"]!.AsArray().ShouldBeEmpty();
         _stub.Bodies.ShouldBeEmpty("the model was never called");
@@ -355,6 +356,86 @@ public class AssistantRunsE2ETests : IClassFixture<ApiHostE2EFixture<AssistantRu
         var whenOff = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, new { spaceId = _visible.SpaceId });
 
         whenOff.Status.ShouldBe(HttpStatusCode.Conflict, whenOff.Raw);
+    }
+
+    // ── Errors carry a stable kind, so the web client never matches message text ──
+
+    private static void ShouldFailWith(RoutingAnswer answer, HttpStatusCode status, string errorKind)
+    {
+        answer.Status.ShouldBe(status, answer.Raw);
+        answer.Body!["errorKind"]!.GetValue<string>().ShouldBe(errorKind, answer.Raw);
+    }
+
+    [Fact]
+    public async Task EveryRefusal_AnswersItsStatus_AndItsStableErrorKind()
+    {
+        await EnableAsync("openai-chat");
+
+        _stub.Script = (_, _) => new StubTurn(["partial answer"], Hold: ct => Task.Delay(Timeout.Infinite, ct));
+
+        var both = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, [], _visible.SpaceId, _hidden.SpaceId);
+        var conversation = await CreateConversationAsync();
+
+        ShouldFailWith(await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, new { }, spaceId: null), HttpStatusCode.BadRequest, "AssistantSpaceRequired");
+        ShouldFailWith(await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, new { spaceId = _hidden.SpaceId }, spaceId: null), HttpStatusCode.Forbidden, "AssistantSpaceNotAccessible");
+        ShouldFailWith(await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/{conversation}/messages", new { text = "   " }), HttpStatusCode.BadRequest, "AssistantMessageInvalid");
+        ShouldFailWith(await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{Guid.NewGuid()}"), HttpStatusCode.NotFound, "AssistantConversationNotFound");
+        ShouldFailWith(await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{conversation}/runs/{Guid.NewGuid()}"), HttpStatusCode.NotFound, "AssistantRunNotFound");
+        ShouldFailWith(await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/{conversation}/runs/{Guid.NewGuid()}/cancel", new { }), HttpStatusCode.NotFound, "AssistantRunNotFound");
+        ShouldFailWith(await _otherPerson.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{conversation}"), HttpStatusCode.NotFound, "AssistantConversationNotFound");
+        ShouldFailWith(await _person.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, $"{Base}/{conversation}/messages", new { text = "hi" }), HttpStatusCode.Forbidden, "InteractiveSessionRequired");
+
+        var run = await SendAsync(conversation, "hi");
+
+        ShouldFailWith(await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/{conversation}/messages", new { text = "again" }), HttpStatusCode.Conflict, "AssistantRunActive");
+
+        (await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/{conversation}/runs/{run}/cancel", new { })).Status.ShouldBe(HttpStatusCode.OK);
+
+        await SetAgentAccessAsync(_fixture, _administrator, _hidden.SpaceId, 3);
+
+        ShouldFailWith(await both.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, new { spaceId = _hidden.SpaceId }, spaceId: null), HttpStatusCode.Forbidden, "AssistantSpaceDisabled");
+
+        var off = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Settings, new { enabled = false, format = "openai-chat", endpoint = $"{_stub.Root}/v1", model = "stub-model" });
+
+        off.Status.ShouldBe(HttpStatusCode.OK, off.Raw);
+
+        ShouldFailWith(await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, new { spaceId = _visible.SpaceId }), HttpStatusCode.Conflict, "AssistantNotEnabled");
+    }
+
+    [Fact]
+    public async Task TheList_IsOfOneSpace_PagesAndCountsOnlyIt_AndIsNeverAnotherPersons()
+    {
+        await EnableAsync("openai-chat");
+
+        var both = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, [], _visible.SpaceId, _hidden.SpaceId);
+
+        for (var i = 0; i < 3; i++) await CreateConversationAsync(both, _visible.SpaceId);
+
+        await CreateConversationAsync(both, _hidden.SpaceId);
+        await CreateConversationAsync(_person, _visible.SpaceId);
+
+        var firstPage = await both.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}?take=2", spaceId: _visible.SpaceId);
+        var secondPage = await both.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}?take=2&skip=2", spaceId: _visible.SpaceId);
+        var other = await both.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Base, spaceId: _hidden.SpaceId);
+        var byQuery = await both.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}?spaceId={_hidden.SpaceId}", spaceId: null);
+
+        firstPage.Data!["totalCount"]!.GetValue<int>().ShouldBe(3, firstPage.Raw);
+        firstPage.Data["items"]!.AsArray().Count.ShouldBe(2);
+        secondPage.Data!["items"]!.AsArray().Count.ShouldBe(1);
+        other.Data!["totalCount"]!.GetValue<int>().ShouldBe(1, other.Raw);
+        other.Data["items"]!.AsArray().Single()!["spaceId"]!.GetValue<int>().ShouldBe(_hidden.SpaceId);
+        byQuery.Data!["totalCount"]!.GetValue<int>().ShouldBe(1, byQuery.Raw);
+    }
+
+    [Fact]
+    public async Task TheList_WithNoSpace_OrANonPositiveOne_Is400()
+    {
+        var none = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Base, spaceId: null);
+        var zero = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}?spaceId=0", spaceId: null);
+
+        none.Status.ShouldBe(HttpStatusCode.BadRequest, none.Raw);
+        none.Body!["fieldErrors"]!.ToJsonString().ShouldContain("SpaceId", Case.Insensitive);
+        zero.Status.ShouldBe(HttpStatusCode.BadRequest, zero.Raw);
     }
 
     // ── One run at a time, cancel, takeover ─────────────────────────────────
