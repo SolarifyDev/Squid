@@ -370,7 +370,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         }
 
         var stopProofRequired = !isMacOsDeployment && fresh.RequiresScriptStopProof;
-        var spec = dispatch.Spec with { StopFenceEpoch = epoch, LegacyDispatchOnly = !fencedStart };
+        var legacyDispatchOnly = !isMacOsDeployment && !fencedStart;
+        var spec = dispatch.Spec with { StopFenceEpoch = epoch, LegacyDispatchOnly = legacyDispatchOnly };
         var version = fresh.SupportsScriptServiceV2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1;
         var session = _dispatcherSelector.ForVersion(version).Open(dispatch.Endpoint, dispatch.Context);
         dispatch.Request.StopProofRequired = stopProofRequired;
@@ -398,7 +399,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         }
 
         var fresh = await _capabilitiesRefresher.RefreshFromAgentAsync(request.Machine.Id, endpoint, ct).ConfigureAwait(false);
-        request.StopProofRequired = fresh == null || fresh.RequiresScriptStopProof;
+        var isMacOsDeployment = !request.IsRunbook && fresh is { IsMacOS: true };
+        request.StopProofRequired = fresh == null || (!isMacOsDeployment && fresh.RequiresScriptStopProof);
     }
 
     private sealed record StartedDispatch(DispatchContext Dispatch, AgentScriptStatus Status);

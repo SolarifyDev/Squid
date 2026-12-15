@@ -149,29 +149,60 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         var owner = ServerTaskLeaseOwner.NewRun();
         if (await _leases.ClaimRunningAsync(task.Id, owner, _options.Stale, ct).ConfigureAwait(false) == 0) return false;
 
-        await using var lease = _keeper.Start(task.Id, owner);
-        using var completion = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.LostToken);
-        completion.CancelAfter(TimeSpan.FromSeconds(90));
-        var stopped = isRunbook
-            ? await _scriptCanceller.TryCancelAllAndClearAsync(task.Id, completion.Token).ConfigureAwait(false)
-            : await _scriptCanceller.TryCancelAllAsync(task.Id, completion.Token).ConfigureAwait(false);
-        if (!stopped) return false;
-
-        const string message = "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.";
-        // Both writes check the current state and lease. A cancel requested while
-        // waiting for the agent can still finish during this sweep.
-        if (!isRunbook || !await _runs.FailExecutionAsync(task.Id, owner, message, completion.Token).ConfigureAwait(false))
-            await _serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, completion.Token).ConfigureAwait(false);
-
-        if (!isRunbook)
+        var recovered = false;
+        var leaseLost = false;
+        try
         {
-            await _interruptionService.CancelPendingInterruptionsAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
-            await WriteLogAsync(task, TaskState.Cancelled, AutoResume.NotApplicable, CancellationToken.None).ConfigureAwait(false);
-        }
+            await using var lease = _keeper.Start(task.Id, owner);
+            try
+            {
+                using var completion = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.LostToken);
+                completion.CancelAfter(TimeSpan.FromSeconds(90));
+                var stopped = isRunbook
+                    ? await _scriptCanceller.TryCancelAllAndClearAsync(task.Id, completion.Token).ConfigureAwait(false)
+                    : await _scriptCanceller.TryCancelAllAsync(task.Id, completion.Token).ConfigureAwait(false);
+                if (!stopped) return false;
 
-        await _checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
-        if (_logWriter != null) await _logWriter.TryCloseRunningNodesAsync(task.Id).ConfigureAwait(false);
-        return true;
+                const string message = "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.";
+                // Both writes check the current state and lease. A cancel requested while
+                // waiting for the agent can still finish during this sweep.
+                if (!isRunbook || !await _runs.FailExecutionAsync(task.Id, owner, message, completion.Token).ConfigureAwait(false))
+                    await _serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, completion.Token).ConfigureAwait(false);
+
+                recovered = true;
+
+                if (!isRunbook)
+                {
+                    await _interruptionService.CancelPendingInterruptionsAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
+                    await WriteLogAsync(task, TaskState.Cancelled, AutoResume.NotApplicable, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                await _checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
+                if (_logWriter != null) await _logWriter.TryCloseRunningNodesAsync(task.Id).ConfigureAwait(false);
+                return true;
+            }
+            finally
+            {
+                leaseLost = lease.IsLost;
+            }
+        }
+        finally
+        {
+            // Dispose the lease first so no background renewal races the backdate. If recovery did not
+            // complete and we still hold the claim, make it immediately stale so the next sweep retries
+            // promptly instead of hiding the task for a full stale window.
+            if (!recovered && !leaseLost)
+            {
+                try
+                {
+                    await _leases.ReleaseStaleClaimAsync(task.Id, owner, _options.Stale, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "[Lease] Could not release stale claim for task {TaskId}; it will become eligible again after the stale window", task.Id);
+                }
+            }
+        }
     }
 
     // The recovery is already committed; the bookkeeping around it is best effort and never undoes it.

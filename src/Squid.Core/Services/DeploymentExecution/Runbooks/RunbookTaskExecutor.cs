@@ -150,42 +150,52 @@ public sealed class RunbookTaskExecutor(
         }
         catch (Exception exception)
         {
-            if (lease.IsLost) return; // The lease reaper owns recovery and any outstanding tickets.
+            if (lease.IsLost || lease.LostToken.IsCancellationRequested) return; // The lease reaper owns recovery and any outstanding tickets.
 
-            using var completion = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            using var completion = CancellationTokenSource.CreateLinkedTokenSource(lease.LostToken);
+            completion.CancelAfter(TimeSpan.FromSeconds(90));
             var ct = completion.Token;
-            var stopped = await scripts.TryCancelAllAndClearAsync(serverTaskId, ct).ConfigureAwait(false);
-            var message = timeoutToken.IsCancellationRequested
-                ? "Runbook execution timed out."
-                : exception is OperationCanceledException || cancellationToken.IsCancellationRequested
-                    ? "Runbook execution was interrupted. The task will not be replayed."
-                    : exception.Message;
-            if (!stopped)
+            try
             {
-                Log.Warning("[Runbook] Task {TaskId} left active for recovery: agent has not confirmed the script stopped", serverTaskId);
-                return; // The lease reaper retries with the slot and ledger still held.
-            }
+                var stopped = await scripts.TryCancelAllAndClearAsync(serverTaskId, ct).ConfigureAwait(false);
+                if (lease.IsLost || lease.LostToken.IsCancellationRequested) return;
 
-            DeploymentLifecycleEvent outcome;
-            if (await runbookRunDataProvider.FailExecutionAsync(serverTaskId, owner, message, ct).ConfigureAwait(false))
-                outcome = new DeploymentFailedEvent(new DeploymentEventContext { Error = message });
-            else
-            {
-                var task = await tasks.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
-                if (task?.State != TaskState.Cancelling || task.LeaseOwner != owner) return;
-                await serverTaskService.TransitionStateAsync(serverTaskId, TaskState.Cancelling, TaskState.Cancelled, owner, ct).ConfigureAwait(false);
-                outcome = new DeploymentCancelledEvent(new DeploymentEventContext());
-            }
+                var message = timeoutToken.IsCancellationRequested
+                    ? "Runbook execution timed out."
+                    : exception is OperationCanceledException || cancellationToken.IsCancellationRequested
+                        ? "Runbook execution was interrupted. The task will not be replayed."
+                        : exception.Message;
+                if (!stopped)
+                {
+                    Log.Warning("[Runbook] Task {TaskId} left active for recovery: agent has not confirmed the script stopped", serverTaskId);
+                    return; // The lease reaper retries with the slot and ledger still held.
+                }
 
-            if (lifecycleStarted)
-            {
-                await AnnounceOutcomeAsync(outcome).ConfigureAwait(false);
-                await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-                await logWriter.TryCloseRunningNodesAsync(serverTaskId).ConfigureAwait(false);
+                DeploymentLifecycleEvent outcome;
+                if (await runbookRunDataProvider.FailExecutionAsync(serverTaskId, owner, message, ct).ConfigureAwait(false))
+                    outcome = new DeploymentFailedEvent(new DeploymentEventContext { Error = message });
+                else
+                {
+                    var task = await tasks.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
+                    if (task?.State != TaskState.Cancelling || task.LeaseOwner != owner) return;
+                    await serverTaskService.TransitionStateAsync(serverTaskId, TaskState.Cancelling, TaskState.Cancelled, owner, ct).ConfigureAwait(false);
+                    outcome = new DeploymentCancelledEvent(new DeploymentEventContext());
+                }
+
+                if (lifecycleStarted)
+                {
+                    await AnnounceOutcomeAsync(outcome).ConfigureAwait(false);
+                    await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                    await logWriter.TryCloseRunningNodesAsync(serverTaskId).ConfigureAwait(false);
+                }
+                else
+                {
+                    await PersistPreSetupFailureLogAsync(serverTaskId, outcome, message).ConfigureAwait(false);
+                }
             }
-            else
+            catch (OperationCanceledException) when (lease.IsLost || lease.LostToken.IsCancellationRequested)
             {
-                await PersistPreSetupFailureLogAsync(serverTaskId, outcome, message).ConfigureAwait(false);
+                return; // The lease was lost during cleanup; the reaper owns recovery.
             }
         }
 

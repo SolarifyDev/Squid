@@ -413,6 +413,47 @@ public class RunbookTaskExecutorTests
         _checkpoints.Verify(c => c.DeleteAsync(75, CancellationToken.None), Times.Once);
     }
 
+    [Fact]
+    public async Task ProcessAsync_CancelsPostFailureCleanupPromptly_WhenLeaseIsLostDuringScriptCancel()
+    {
+        var run = CreatePendingRun(taskId: 76);
+        using var lostCts = new CancellationTokenSource();
+        var isLost = false;
+        var lease = new Mock<IServerTaskLease>();
+        lease.SetupGet(l => l.LostToken).Returns(() => lostCts.Token);
+        lease.SetupGet(l => l.IsLost).Returns(() => isLost);
+        _leases.Setup(l => l.Start(76, It.IsAny<string>())).Returns(lease.Object);
+
+        _runs.Setup(r => r.GetByServerTaskIdAsync(76, It.IsAny<CancellationToken>())).ReturnsAsync(run);
+        _spaces.Setup(s => s.GetByIdAsync(1, It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("boom"));
+
+        var cancelStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observedCancelToken = CancellationToken.None;
+        _scripts.Setup(s => s.TryCancelAllAndClearAsync(76, It.IsAny<CancellationToken>()))
+            .Returns<int, CancellationToken>(async (_, ct) =>
+            {
+                observedCancelToken = ct;
+                cancelStarted.SetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return false;
+            });
+
+        var runTask = CreateExecutor().ProcessAsync(76, CancellationToken.None);
+
+        await cancelStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        observedCancelToken.CanBeCanceled.ShouldBeTrue();
+        observedCancelToken.IsCancellationRequested.ShouldBeFalse();
+
+        isLost = true;
+        lostCts.Cancel();
+
+        await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        observedCancelToken.IsCancellationRequested.ShouldBeTrue();
+        _runs.Verify(r => r.FailExecutionAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _checkpoints.Verify(c => c.DeleteAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private RunbookTaskExecutor CreateExecutor(bool useRealRenderer = false, TimeSpan? executionTimeout = null)
     {
         var endpointBuilder = new Mock<IEndpointContextBuilder>();
