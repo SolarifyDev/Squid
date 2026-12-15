@@ -197,6 +197,30 @@ public class AssistantRunApprovalE2ETests : IClassFixture<ApiHostE2EFixture<Assi
         tools[1]!["text"]!.GetValue<string>().ShouldNotContain("Waiting for the person");
     }
 
+    [Fact]
+    public async Task AStreamOpenedWhileTheRunWaits_StaysOpen_AndDeliversTheDecisionAndTheResumedTurn()
+    {
+        var (conversation, run) = await AskAsync();
+
+        await WaitForStatusAsync(conversation, run, "AwaitingApproval");
+
+        var plan = await PendingPlanOfAsync(run);
+        var stream = ReadStreamAsync(conversation, run);
+
+        await Task.Delay(TimeSpan.FromSeconds(3));
+
+        stream.IsCompleted.ShouldBeFalse("a waiting run is not an ended one: the stream stays open");
+
+        await DecideAsync(plan, "approve");
+
+        var events = await stream;
+
+        events.Select(e => e.Kind).ShouldContain("approval.requested");
+        events.Select(e => e.Kind).SkipWhile(k => k != "approval.requested").ShouldContain("approval.decided");
+        Text(events).ShouldEndWith("Final answer: the deployment is under way.");
+        events.Last().Payload!["status"]!.GetValue<string>().ShouldBe("Completed");
+    }
+
     // ── Rejected, expired ───────────────────────────────────────────────────
 
     [Fact]

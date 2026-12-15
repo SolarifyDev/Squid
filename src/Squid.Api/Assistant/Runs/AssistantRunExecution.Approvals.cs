@@ -55,7 +55,7 @@ public sealed partial class AssistantRunExecution
 
         var outcome = await ReadOutcomeAsync();
 
-        await EmitAsync(AssistantEventKinds.ApprovalDecided, new { planId = _ctx.Claim.Awaiting.PlanId, outcome = AssistantApprovalWait.OutcomeName(outcome) });
+        Held(await runs.AppendEventsAsync(_ctx.Claim.RunId, _ctx.Claim.Attempt, [new RunEvent(AssistantEventKinds.ApprovalDecided, AssistantApprovalWait.DecidedPayload(_ctx.Claim.Awaiting.PlanId, outcome))], _ctx.Token));
 
         var result = await ApplyOrExplainAsync(outcome);
 

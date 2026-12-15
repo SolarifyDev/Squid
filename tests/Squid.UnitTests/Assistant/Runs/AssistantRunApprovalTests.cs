@@ -238,7 +238,7 @@ public class AssistantRunApprovalTests
         _store.Messages[2].Text.ShouldBe("Applied: task 5");
         _model.Requests.Single().Messages[2].Text.ShouldBe("Applied: task 5");
         _store.Kinds.ShouldBe([AssistantEventKinds.RunResumed, AssistantEventKinds.ApprovalDecided, AssistantEventKinds.ToolFinished, AssistantEventKinds.TextDelta, AssistantEventKinds.TurnCompleted]);
-        JsonDocument.Parse(_store.Events[1].PayloadJson).RootElement.GetProperty("outcome").GetString().ShouldBe("approved");
+        _store.Events[1].PayloadJson.ShouldBe(AssistantApprovalWait.DecidedPayload(PlanId, AssistantApprovalOutcome.Approved), "the payload is the same on every attempt that writes it");
         _store.Outcome.Status.ShouldBe(AssistantRunStatus.Completed);
     }
 

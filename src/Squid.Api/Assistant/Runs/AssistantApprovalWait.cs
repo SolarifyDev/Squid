@@ -65,6 +65,7 @@ public static class AssistantApprovalWait
 
     public static string RequestedPayload(AwaitingApproval awaiting, PlanConfirmationDto confirmation) => JsonSerializer.Serialize(new { planId = awaiting.PlanId, toolCallId = awaiting.ToolCallId, expiresAt = awaiting.Until, confirmation = JsonSerializer.SerializeToNode(confirmation, Json) });
 
+    /// <summary>Only the plan and the outcome, nothing that differs between attempts: a run taken over mid-settlement writes this event again, and a client keys it by <c>planId</c> and <c>outcome</c>.</summary>
     public static string DecidedPayload(string planId, AssistantApprovalOutcome outcome) => JsonSerializer.Serialize(new { planId, outcome = OutcomeName(outcome) });
 
     private static JsonObject ParseObject(string json)
