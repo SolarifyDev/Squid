@@ -417,7 +417,8 @@ public partial class PlanService
         var errors = PlanIssues.Of(exception, []).Blockers;
 
         // As the exception filter answers a direct call: the inner failure (a database refusal, say) is the part that explains it.
-        if (exception.InnerException != null && errors.Count == 1) errors[0].Message = $"{exception.Message} → {exception.InnerException.Message}";
+        if (exception.InnerException != null && errors.Count == 1 && exception is not (Services.Authorization.Exceptions.ResourceNotFoundException or Services.Common.Exceptions.IResourceNotFoundException))
+            errors[0].Message = $"{exception.Message} → {exception.InnerException.Message}";
 
         return errors;
     }

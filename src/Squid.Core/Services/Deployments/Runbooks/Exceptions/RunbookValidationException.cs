@@ -1,3 +1,5 @@
+using Squid.Core.Services.Common.Exceptions;
+
 namespace Squid.Core.Services.Deployments.Runbooks.Exceptions;
 
 public class RunbookValidationException : InvalidOperationException
@@ -14,7 +16,7 @@ public class RunbookValidationException : InvalidOperationException
     public string Field { get; }
 }
 
-public sealed class RunbookNameConflictException : RunbookValidationException
+public sealed class RunbookNameConflictException : RunbookValidationException, IResourceConflictException
 {
     public RunbookNameConflictException(string name)
         : base(
@@ -26,4 +28,4 @@ public sealed class RunbookNameConflictException : RunbookValidationException
 }
 
 public sealed class RunbookConflictException(string code, string message)
-    : RunbookValidationException(code, "Id", message);
+    : RunbookValidationException(code, "Id", message), IResourceConflictException;

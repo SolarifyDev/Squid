@@ -2,6 +2,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Message.Enums;
+using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
 namespace Squid.Core.Services.Plans.Reach;
 
@@ -68,6 +69,41 @@ public sealed class LibraryVariableSetReachContributor(IRepository repository, I
 
         foreach (var space in scopes.GroupBy(s => s.SpaceId))
             reached.UnionWith(await variableScopes.EnvironmentIdsAsync(space.Key, space.Select(s => (s.ScopeType, s.ScopeValue)).ToList(), ct).ConfigureAwait(false));
+
+        return reached;
+    }
+}
+
+/// <summary>A Runbook reaches the environments its allow-list permits, or every environment in its space when its allow-list is empty (unrestricted).</summary>
+public sealed class RunbookReachContributor(IRepository repository) : IEnvironmentReachContributor
+{
+    public ResourceKind Kind => ResourceKind.Runbook;
+
+    public async Task<IReadOnlyCollection<int>> EnvironmentIdsAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
+    {
+        var runbooks = await repository.QueryNoTracking<Runbook>(r => ids.Contains(r.Id))
+            .Select(r => new { r.SpaceId, r.AllowedEnvironmentIds })
+            .ToListAsync(ct).ConfigureAwait(false);
+
+        var reached = new HashSet<int>();
+        var unrestrictedSpaces = new HashSet<int>();
+
+        foreach (var runbook in runbooks)
+        {
+            if (runbook.AllowedEnvironmentIds is { Length: > 0 } allowed)
+                reached.UnionWith(allowed);
+            else if (runbook.SpaceId > 0)
+                unrestrictedSpaces.Add(runbook.SpaceId);
+        }
+
+        if (unrestrictedSpaces.Count > 0)
+        {
+            var spaceEnvironments = await repository.QueryNoTracking<DeploymentEnvironment>(e => unrestrictedSpaces.Contains(e.SpaceId))
+                .Select(e => e.Id)
+                .ToListAsync(ct).ConfigureAwait(false);
+
+            reached.UnionWith(spaceEnvironments);
+        }
 
         return reached;
     }

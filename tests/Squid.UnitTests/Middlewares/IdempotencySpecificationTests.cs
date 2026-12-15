@@ -1,10 +1,14 @@
+using System.Net;
 using Mediator.Net.Contracts;
 using Squid.Core.Middlewares.Idempotency;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Plans;
+using Squid.Message.Commands.Deployments.Runbook;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Models.Idempotency;
+using Squid.Message.Response;
 
 namespace Squid.UnitTests.Middlewares;
 
@@ -126,6 +130,49 @@ public class IdempotencySpecificationTests
 
         (await (Task<object>)answer).ShouldBeSameAs(stored);
         context.Result.ShouldBeSameAs(stored);
+        _service.Verify(s => s.AbandonAsync(It.IsAny<IdempotencyTicket>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task CommandReturning5xxWithoutThrowing_AbandonsTicket_AndDoesNotPoisonCache(HttpStatusCode status)
+    {
+        var ticket = new IdempotencyTicket(11);
+        var context = Context(new TestCommand());
+        var response = new RunRunbookResponse
+        {
+            Code = status,
+            Msg = "Runbook execution could not be dispatched to the background queue.",
+            Data = new RunbookRunDto { Id = 42 }
+        };
+        _service.Setup(s => s.BeginAsync(context.Message, It.IsAny<CancellationToken>())).ReturnsAsync(ticket);
+
+        await _step.BeforeExecute(context, CancellationToken.None);
+        context.Result = response;
+        await _step.AfterExecute(context, CancellationToken.None);
+
+        _service.Verify(s => s.AbandonAsync(ticket), Times.Once);
+        _service.Verify(s => s.CompleteAsync(It.IsAny<IdempotencyTicket>(), It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+        context.Result.ShouldBeSameAs(response);
+        _callContext.Enter(new TestCommand()).ShouldBeTrue("the command exited cleanly so retries can proceed");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Accepted)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    public async Task CommandReturningNon5xxSquidResponse_StillCompletesTicket(HttpStatusCode status)
+    {
+        var ticket = new IdempotencyTicket(12);
+        var context = Context(new TestCommand());
+        var response = new SquidResponse { Code = status };
+        _service.Setup(s => s.BeginAsync(context.Message, It.IsAny<CancellationToken>())).ReturnsAsync(ticket);
+
+        await _step.BeforeExecute(context, CancellationToken.None);
+        context.Result = response;
+        await _step.AfterExecute(context, CancellationToken.None);
+
+        _service.Verify(s => s.CompleteAsync(ticket, response, It.IsAny<CancellationToken>()), Times.Once);
         _service.Verify(s => s.AbandonAsync(It.IsAny<IdempotencyTicket>()), Times.Never);
     }
 
