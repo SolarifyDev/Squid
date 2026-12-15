@@ -74,6 +74,29 @@ public class DeploymentProcessControllerTests
     }
 
     [Fact]
+    public async Task GetLegacyDeploymentProcessAsync_BindsRouteIdOnly()
+    {
+        var mediator = new Mock<IMediator>();
+        mediator
+            .Setup(m => m.RequestAsync<GetDeploymentProcessRequest, GetDeploymentProcessResponse>(
+                It.Is<GetDeploymentProcessRequest>(request =>
+                    request.Id == 42
+                    && request.ProjectId == null
+                    && request.SpaceId == null
+                    && request.RunbookId == null),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GetDeploymentProcessResponse
+            {
+                Data = new GetDeploymentProcessResponseData()
+            });
+
+        var controller = new DeploymentProcessController(mediator.Object);
+        var result = await controller.GetLegacyDeploymentProcessAsync(id: 42);
+
+        result.ShouldBeOfType<OkObjectResult>();
+    }
+
+    [Fact]
     public void CanonicalGetDeploymentProcess_HasStableOperationId_BoundMessage_AndLegacyRoute()
     {
         var services = new ServiceCollection();
@@ -122,6 +145,10 @@ public class DeploymentProcessControllerTests
         var legacyMeta = legacy.ActionDescriptor.EndpointMetadata.OfType<LegacyRouteMetadata>().SingleOrDefault();
         legacyMeta.ShouldNotBeNull();
         legacyMeta.SuccessorTemplate.ShouldBe("api/v2/deployment-processes/{id:int}");
+        legacy.ActionDescriptor.Parameters
+            .Where(p => p.ParameterType != typeof(CancellationToken))
+            .Select(p => $"{p.Name}:{p.BindingInfo?.BindingSource?.Id ?? "-"}")
+            .ShouldBe(["id:Path"]);
     }
 
     private sealed class SingleControllerFeatureProvider(Type controllerType) : IApplicationFeatureProvider<ControllerFeature>

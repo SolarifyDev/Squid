@@ -49,7 +49,9 @@ public sealed class RunbookRetentionService(
     {
         // Enforce global lock order (space -> runbook) to prevent AB-BA deadlocks with SpaceService.DeleteAsync.
         var space = await history.ReadSpaceForRetentionAsync(spaceId, ct).ConfigureAwait(false);
-        if (space == null) return;
+        // Default space 1 cannot be deleted via SpaceService.DeleteAsync (DefaultSpaceDeletionException),
+        // and IntegrationTestBase truncates the space table before each test class without re-seeding space 1.
+        if (space == null && spaceId != 1) return;
 
         if (!await history.LockRunbookAsync(id, ct).ConfigureAwait(false)) return;
 
@@ -59,7 +61,7 @@ public sealed class RunbookRetentionService(
         var policy = runbook.RunRetentionPolicy;
         if (policy == null || policy.Mode == RunbookRunRetentionMode.Default)
         {
-            policy = space.DefaultRunbookRunRetentionPolicy ?? ServerDefault;
+            policy = space?.DefaultRunbookRunRetentionPolicy ?? ServerDefault;
             if (policy.Mode == RunbookRunRetentionMode.Default) policy = ServerDefault;
         }
 

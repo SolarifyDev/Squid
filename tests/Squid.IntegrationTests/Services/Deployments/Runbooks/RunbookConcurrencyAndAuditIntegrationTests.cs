@@ -827,6 +827,64 @@ public class RunbookConcurrencyAndAuditIntegrationTests
         });
     }
 
+    [Fact]
+    public async Task RunbookUpdate_WhenEntityAlreadyTrackedInSameScope_ReadsFreshPostLockStateAndPreservesConcurrentUpdates()
+    {
+        var project = await SeedProjectAsync(spaceId: 1, "tracked-stale");
+        var envA = await SeedEnvironmentAsync(spaceId: 1, $"stale-a-{Guid.NewGuid():N}");
+        var envB = await SeedEnvironmentAsync(spaceId: 1, $"stale-b-{Guid.NewGuid():N}");
+
+        var runbook = await CreateRunbookAsync(project, "Tracked Runbook");
+        await UpdateAllowedEnvironmentsAsync(runbook, [envA.Id]);
+
+        await Run<SquidDbContext, IRunbookService>(async (scopedDb, service) =>
+        {
+            // Simulate a prior operation in the same multi-operation PlanService.Apply scope tracking the Runbook.
+            var tracked = await scopedDb.Set<Runbook>().SingleAsync(r => r.Id == runbook.Id);
+            tracked.AllowedEnvironmentIds.ShouldBe([envA.Id]);
+            (tracked.RunRetentionPolicy ?? new(RunbookRunRetentionMode.Default))
+                .ShouldBe(new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Default));
+
+            // A concurrent request commits new AllowedEnvironmentIds and RunRetentionPolicy in a separate scope.
+            await Run<IRunbookService>(otherService => otherService.UpdateRunbookAsync(new UpdateRunbookCommand
+            {
+                Id = runbook.Id,
+                ProjectId = project.Id,
+                SpaceId = 1,
+                Runbook = new UpdateRunbookModel
+                {
+                    Name = "Tracked Runbook",
+                    AllowedEnvironmentIds = [envA.Id, envB.Id],
+                    RunRetentionPolicy = new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Runs, 25)
+                }
+            }));
+
+            // Update only the name in the first scope; must see and preserve the fresh post-lock state.
+            var updated = await service.UpdateRunbookAsync(new UpdateRunbookCommand
+            {
+                Id = runbook.Id,
+                ProjectId = project.Id,
+                SpaceId = 1,
+                Runbook = new UpdateRunbookModel
+                {
+                    Name = "Renamed After Concurrent Update"
+                }
+            });
+
+            updated.Name.ShouldBe("Renamed After Concurrent Update");
+            updated.AllowedEnvironmentIds.ShouldBe([envA.Id, envB.Id]);
+            updated.RunRetentionPolicy.ShouldBe(new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Runs, 25));
+        });
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var persisted = await db.Set<Runbook>().AsNoTracking().SingleAsync(r => r.Id == runbook.Id);
+            persisted.Name.ShouldBe("Renamed After Concurrent Update");
+            persisted.AllowedEnvironmentIds.ShouldBe([envA.Id, envB.Id]);
+            persisted.RunRetentionPolicy.ShouldBe(new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Runs, 25));
+        });
+    }
+
     private async Task<DeploymentEnvironment> SeedEnvironmentAsync(int spaceId, string name)
     {
         return await Run<SquidDbContext, DeploymentEnvironment>(async db =>
