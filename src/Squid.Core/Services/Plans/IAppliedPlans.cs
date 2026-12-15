@@ -118,11 +118,13 @@ public sealed class PostgresAppliedPlans(SquidDbContext db, IdempotencySetting s
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
+        // The approval row first, then the token record: the order TryTakeApprovedAsync takes them in, so two takes of one plan can never wait on each other.
+        await ScalarAsync(connection, transaction, ClosePendingApprovalSql, [token.Id, token.UserId, (short)PlanApprovalStatus.Consumed, (short)PlanApprovalStatus.Pending], ct).ConfigureAwait(false);
+
         var taken = await ScalarAsync(connection, transaction, TakeSql, Values(token).Append(JsonSerializer.Serialize(state)), ct).ConfigureAwait(false) as DateTime?;
 
         if (taken == null) return await RollBackTakeAsync(transaction).ConfigureAwait(false);
 
-        await ScalarAsync(connection, transaction, ClosePendingApprovalSql, [token.Id, token.UserId, (short)PlanApprovalStatus.Consumed, (short)PlanApprovalStatus.Pending], ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         return taken;

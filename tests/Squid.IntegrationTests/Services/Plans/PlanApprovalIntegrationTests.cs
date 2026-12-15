@@ -436,6 +436,56 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{rejected.Id}'")).ShouldBe((short)3);
     }
 
+    // The take locks the approval row before the token record, as every other path does. Deterministic: a transaction holds the pending approval row locked; the legacy take must wait on it
+    // BEFORE it has written the token record, so the holder can write that record meanwhile. With the opposite order the take already holds the record, and the two wait on each other (40P01).
+    [Fact]
+    public async Task ALegacyTakeWaitingOnTheApprovalRow_HasNotYetWrittenTheTokenRecord_SoNeitherSideDeadlocks()
+    {
+        var payload = Token();
+        await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).RecordPendingAsync(payload, new PlanConfirmationDto { PlanId = payload.Id }, new PlanApprovalRequesterDto(), null, CancellationToken.None));
+
+        var (holderWrote, legacyTake) = await Run<SquidDbContext, (bool, Task<DateTime?>)>(async db =>
+        {
+            await using var holder = new NpgsqlConnection(db.Database.GetConnectionString());
+            await holder.OpenAsync();
+            await using var transaction = await holder.BeginTransactionAsync();
+
+            await new NpgsqlCommand("SET LOCAL lock_timeout = '10s'", holder, transaction).ExecuteNonQueryAsync();
+            await new NpgsqlCommand($"SELECT 1 FROM plan_approval WHERE plan_id = '{payload.Id}' FOR UPDATE", holder, transaction).ExecuteScalarAsync();
+
+            var take = Task.Run(() => Run<SquidDbContext, DateTime?>(async other => await new PostgresAppliedPlans(other, new IdempotencySetting()).TryTakeAsync(payload, [], CancellationToken.None)));
+
+            await WaitUntilBlockedOnApprovalAsync(take);
+
+            var insert = new NpgsqlCommand($"INSERT INTO idempotency_record (user_id, api_key_id, space_id, message_type, idempotency_key, request_hash, status, locked_until, response_json, created_date) VALUES ({Allowed}, 0, 1, '{PostgresAppliedPlans.MessageType}', '{payload.Id}', '{payload.RequestHash}', {(short)Squid.Message.Enums.Idempotency.IdempotencyRecordStatus.InProgress}, now() + interval '1 minute', '[]'::jsonb, now()) ON CONFLICT ON CONSTRAINT ux_idempotency_record_scope DO NOTHING RETURNING id", holder, transaction);
+            var wrote = await insert.ExecuteScalarAsync() != null;
+
+            await transaction.CommitAsync();
+
+            return (wrote, take);
+        });
+
+        holderWrote.ShouldBeTrue("the waiting take had not written the token record, so the holder could");
+        (await legacyTake).ShouldBeNull("the token was taken by the holder: this take finds it gone and leaves nothing");
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{payload.Id}'")).ShouldBe(1);
+    }
+
+    private async Task WaitUntilBlockedOnApprovalAsync(Task take)
+    {
+        var until = DateTime.UtcNow.AddSeconds(10);
+
+        while (DateTime.UtcNow < until)
+        {
+            take.IsFaulted.ShouldBeFalse(take.Exception?.ToString());
+
+            if (await ScalarAsync<long>("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE plan_approval%'") > 0) return;
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException("The legacy take never waited on the approval row; check pg_stat_activity for the UPDATE plan_approval statement.");
+    }
+
     // ── Concurrency and the transaction ─────────────────────────────────────
 
     [Fact]
