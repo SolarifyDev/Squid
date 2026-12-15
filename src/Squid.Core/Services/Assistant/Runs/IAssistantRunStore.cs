@@ -10,7 +10,7 @@ namespace Squid.Core.Services.Assistant.Runs;
 public interface IAssistantRunStore : ISingletonDependency
 {
     /// <summary>
-    /// Takes the oldest run that is queued, or active with an expired lease, for <paramref name="owner"/> (<c>FOR UPDATE SKIP LOCKED</c>, so two claimers never get the same run): the
+    /// Takes the oldest run that is queued, active with an expired lease, or waiting for an approval that has expired, for <paramref name="owner"/> (<c>FOR UPDATE SKIP LOCKED</c>, so two claimers never get the same run): the
     /// attempt goes up by one and the lease runs for <paramref name="lease"/>. Null when there is none.
     /// </summary>
     Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct);
@@ -31,6 +31,15 @@ public interface IAssistantRunStore : ISingletonDependency
     /// <summary>Appends events to the run's stream, in order. False when the attempt lost the run.</summary>
     Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct);
 
-    /// <summary>Ends the run with <paramref name="outcome"/> and writes its final events (<c>run.failed</c> for a failure, then <c>run.finished</c> with the token totals) in the same transaction. False when the attempt lost the run.</summary>
+    /// <summary>
+    /// Stops the run to wait for a person's approval, in one transaction: the turn so far, what it cost, the awaiting state (the plan, the call that asked, its exact arguments, the approval's expiry), the status <c>AwaitingApproval</c>
+    /// with no lease, and the events. If the approval was already decided, the run is queued again at once. False when the attempt lost the run (or it is being cancelled): nothing is written.
+    /// </summary>
+    Task<bool> PauseAsync(Guid runId, int attempt, RunPause pause, CancellationToken ct);
+
+    /// <summary>Replaces the tool message that said the call was waiting with its real result, clears the awaiting state and writes the events, in one transaction. False when the attempt lost the run.</summary>
+    Task<bool> ResolveAwaitedAsync(Guid runId, int attempt, RunResolution resolution, CancellationToken ct);
+
+    /// <summary>Ends the run with <paramref name="outcome"/> and writes its final events (<c>run.failed</c> for a failure, then <c>run.finished</c> with the token totals) in the same transaction. A run that ends Cancelled also rejects the approvals still pending for it. False when the attempt lost the run.</summary>
     Task<bool> FinishAsync(Guid runId, int attempt, RunOutcome outcome, CancellationToken ct);
 }

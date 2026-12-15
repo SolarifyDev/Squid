@@ -104,13 +104,13 @@ public class AssistantRunHelpersTests
     [Fact]
     public void TheEventKinds_AreOnTheWire_SoTheyArePinned()
     {
-        new[] { AssistantEventKinds.RunStarted, AssistantEventKinds.RunResumed, AssistantEventKinds.TextDelta, AssistantEventKinds.ToolStarted, AssistantEventKinds.ToolFinished, AssistantEventKinds.TurnCompleted, AssistantEventKinds.RunFailed, AssistantEventKinds.RunFinished }
-            .ShouldBe(["run.started", "run.resumed", "text.delta", "tool.started", "tool.finished", "turn.completed", "run.failed", "run.finished"]);
+        new[] { AssistantEventKinds.RunStarted, AssistantEventKinds.RunResumed, AssistantEventKinds.TextDelta, AssistantEventKinds.ToolStarted, AssistantEventKinds.ToolFinished, AssistantEventKinds.TurnCompleted, AssistantEventKinds.RunFailed, AssistantEventKinds.RunFinished, AssistantEventKinds.ApprovalRequested, AssistantEventKinds.ApprovalDecided }
+            .ShouldBe(["run.started", "run.resumed", "text.delta", "tool.started", "tool.finished", "turn.completed", "run.failed", "run.finished", "approval.requested", "approval.decided"]);
     }
 
     [Fact]
     public void TheStatuses_AreStoredByName_SoTheyArePinned()
     {
-        Enum.GetNames<AssistantRunStatus>().ShouldBe(["Queued", "Running", "Cancelling", "Completed", "Failed", "Cancelled"]);
+        Enum.GetNames<AssistantRunStatus>().ShouldBe(["Queued", "Running", "Cancelling", "Completed", "Failed", "Cancelled", "AwaitingApproval"]);
     }
 }

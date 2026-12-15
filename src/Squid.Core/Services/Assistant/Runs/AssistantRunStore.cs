@@ -9,12 +9,29 @@ namespace Squid.Core.Services.Assistant.Runs;
 /// <inheritdoc cref="IAssistantRunStore"/>
 public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 {
-    /// <summary>The claim: the oldest queued run, or one a dead worker left (lease expired) in Running or Cancelling. Queued becomes Running; a Cancelling run stays Cancelling so its new worker ends it.</summary>
+    /// <summary>
+    /// The claim: the oldest queued run, one a dead worker left (lease expired) in Running or Cancelling, or one waiting for an approval whose expiry has passed. Queued and AwaitingApproval become Running; a Cancelling
+    /// run stays Cancelling so its new worker ends it. A run that was waiting still carries what it waited for (the awaiting columns), which is how its worker knows to settle that first.
+    /// </summary>
     public const string ClaimSql = """
-        UPDATE assistant_run SET status = CASE WHEN status = 'Queued' THEN 'Running' ELSE status END, attempt = attempt + 1, lease_owner = $1, lease_until = now() + make_interval(secs => $2), started_date = COALESCE(started_date, now())
-        WHERE id = (SELECT id FROM assistant_run WHERE status = 'Queued' OR (status IN ('Running', 'Cancelling') AND lease_until < now()) ORDER BY created_date FOR UPDATE SKIP LOCKED LIMIT 1)
-        RETURNING id, conversation_id, attempt, status
+        UPDATE assistant_run SET status = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN 'Running' ELSE status END, attempt = attempt + 1, lease_owner = $1, lease_until = now() + make_interval(secs => $2), started_date = COALESCE(started_date, now())
+        WHERE id = (SELECT id FROM assistant_run WHERE status = 'Queued' OR (status IN ('Running', 'Cancelling') AND lease_until < now()) OR (status = 'AwaitingApproval' AND awaiting_until < now()) ORDER BY created_date FOR UPDATE SKIP LOCKED LIMIT 1)
+        RETURNING id, conversation_id, attempt, status, awaiting_plan_id, awaiting_tool_call_id, awaiting_arguments_json, awaiting_until
         """;
+
+    /// <summary>The pause: the run (still Running, held by the attempt) waits for the approval, holding no lease.</summary>
+    public const string PauseSql = "UPDATE assistant_run SET status = 'AwaitingApproval', awaiting_plan_id = $2, awaiting_tool_call_id = $3, awaiting_arguments_json = $4, awaiting_until = $5, lease_owner = NULL, lease_until = NULL WHERE id = $1 AND status = 'Running'";
+
+    /// <summary>Run in the pause's own transaction, under the run's row lock: an approval decided before the run was visibly waiting could not wake it (the wake needs the status), so the pause wakes it itself.</summary>
+    public const string WakeIfDecidedSql = "UPDATE assistant_run SET status = 'Queued' WHERE id = $1 AND status = 'AwaitingApproval' AND EXISTS (SELECT 1 FROM plan_approval WHERE plan_id = $2 AND status <> 1)";
+
+    /// <summary>The placeholder that said the call was waiting is the newest tool message of that call id (provider ids repeat across turns); the real result replaces it in place.</summary>
+    public const string ReplaceToolMessageSql = "UPDATE assistant_message SET content_json = $3 WHERE conversation_id = $1 AND role = 'tool' AND seq = (SELECT MAX(seq) FROM assistant_message WHERE conversation_id = $1 AND role = 'tool' AND content_json::jsonb ->> 'ToolCallId' = $2)";
+
+    private const string ClearAwaitingSql = "UPDATE assistant_run SET awaiting_plan_id = NULL, awaiting_tool_call_id = NULL, awaiting_arguments_json = NULL, awaiting_until = NULL WHERE id = $1";
+
+    /// <summary>A run that ends Cancelled leaves nothing for a person to approve. Run before the fence, so the locks are taken in the order a decision takes them (the approval, then the run).</summary>
+    public const string RejectPendingSql = "UPDATE plan_approval SET status = 3, decided_at = now() WHERE run_id = $1 AND status = 1";
 
     /// <summary>The heartbeat: renews the lease only while the attempt still holds the run.</summary>
     public const string RenewSql = "UPDATE assistant_run SET lease_until = now() + make_interval(secs => $3) WHERE id = $1 AND attempt = $2 AND status IN ('Running', 'Cancelling') RETURNING status";
@@ -40,7 +57,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
     public async Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct)
     {
-        var rows = await db.QueryAsync(ClaimSql, [owner, lease.TotalSeconds], r => new ClaimedRun(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), Enum.Parse<AssistantRunStatus>(r.GetString(3))), ct).ConfigureAwait(false);
+        var rows = await db.QueryAsync(ClaimSql, [owner, lease.TotalSeconds], ReadClaim, ct).ConfigureAwait(false);
 
         return rows.SingleOrDefault();
     }
@@ -94,10 +111,49 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
         return true;
     }
 
+    public async Task<bool> PauseAsync(Guid runId, int attempt, RunPause pause, CancellationToken ct)
+    {
+        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var conversationId = await FenceAsync(connection, transaction, runId, attempt, ct).ConfigureAwait(false);
+
+        if (conversationId == null || !await MarkAwaitingAsync(connection, transaction, runId, pause.Awaiting).ConfigureAwait(false)) return await RollBackAsync(transaction).ConfigureAwait(false);
+
+        foreach (var message in pause.Messages) await AssistantDb.ExecuteAsync(connection, transaction, InsertMessageSql, conversationId.Value, AssistantMessageJson.RoleOf(message), AssistantMessageJson.Serialize(message)).ConfigureAwait(false);
+
+        await AssistantDb.ExecuteAsync(connection, transaction, AddUsageSql, runId, (long)pause.Usage.InputTokens, (long)pause.Usage.OutputTokens).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, TouchConversationSql, conversationId.Value).ConfigureAwait(false);
+        await InsertEventsAsync(connection, transaction, runId, pause.Events).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, WakeIfDecidedSql, runId, pause.Awaiting.PlanId).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        return true;
+    }
+
+    public async Task<bool> ResolveAwaitedAsync(Guid runId, int attempt, RunResolution resolution, CancellationToken ct)
+    {
+        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var conversationId = await FenceAsync(connection, transaction, runId, attempt, ct).ConfigureAwait(false);
+
+        if (conversationId == null) return await RollBackAsync(transaction).ConfigureAwait(false);
+
+        await AssistantDb.ExecuteAsync(connection, transaction, ReplaceToolMessageSql, conversationId.Value, resolution.Replacement.ToolCallId, AssistantMessageJson.Serialize(resolution.Replacement)).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, ClearAwaitingSql, runId).ConfigureAwait(false);
+        await InsertEventsAsync(connection, transaction, runId, resolution.Events).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        return true;
+    }
+
     public async Task<bool> FinishAsync(Guid runId, int attempt, RunOutcome outcome, CancellationToken ct)
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        if (outcome.Status == AssistantRunStatus.Cancelled) await AssistantDb.ExecuteAsync(connection, transaction, RejectPendingSql, runId).ConfigureAwait(false);
 
         if (await FenceAsync(connection, transaction, runId, attempt, ct).ConfigureAwait(false) == null) return await RollBackAsync(transaction).ConfigureAwait(false);
 
@@ -115,6 +171,10 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
         return rows.Count == 0 ? null : rows[0];
     }
+
+    private static async Task<bool> MarkAwaitingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid runId, AwaitingApproval awaiting) => await AssistantDb.ExecuteAsync(connection, transaction, PauseSql, runId, awaiting.PlanId, awaiting.ToolCallId, awaiting.ArgumentsJson, awaiting.Until.UtcDateTime).ConfigureAwait(false) > 0;
+
+    private static ClaimedRun ReadClaim(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), Enum.Parse<AssistantRunStatus>(r.GetString(3))) { Awaiting = r.IsDBNull(4) ? null : new AwaitingApproval(r.GetString(4), r.GetString(5), r.GetString(6), r.GetFieldValue<DateTimeOffset>(7)) };
 
     private static async Task<bool> RollBackAsync(NpgsqlTransaction transaction)
     {

@@ -22,7 +22,10 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
 
     private const string FindSql = "SELECT status FROM plan_approval WHERE plan_id = $1 AND user_id = $2";
 
-    private const string DecideSql = "UPDATE plan_approval SET status = $3, decided_by = $2, decided_at = now() WHERE plan_id = $1 AND user_id = $2 AND status = $4 AND expires_at > now() RETURNING id";
+    private const string DecideSql = "UPDATE plan_approval SET status = $3, decided_by = $2, decided_at = now() WHERE plan_id = $1 AND user_id = $2 AND status = $4 AND expires_at > now() RETURNING run_id";
+
+    // The assistant run that asked, if it waits for this plan, is queued again in the decision's own transaction (no row: no run waits, nothing to do). A second decision cannot get here (the row is no longer pending), and a run already woken no longer matches.
+    private const string WakeRunSql = "UPDATE assistant_run SET status = 'Queued' WHERE id = $1 AND status = 'AwaitingApproval' AND awaiting_plan_id = $2";
 
     private const string GetSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date, run_id, requester_origin, requester_label FROM plan_approval WHERE plan_id = $1 AND user_id = $2";
 
@@ -51,9 +54,36 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
     public async Task<bool> DecideAsync(string planId, int userId, PlanApprovalStatus decision, CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         await using var command = Command(connection, DecideSql, [planId, userId, (short)decision, Pending]);
 
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) != null;
+        command.Transaction = transaction;
+
+        var decided = await ReadDecidedAsync(command, ct).ConfigureAwait(false);
+
+        if (decided.Found && decided.RunId != null) await WakeRunAsync(connection, transaction, decided.RunId.Value, planId, ct).ConfigureAwait(false);
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        return decided.Found;
+    }
+
+    private static async Task<(bool Found, Guid? RunId)> ReadDecidedAsync(NpgsqlCommand command, CancellationToken ct)
+    {
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false)) return (false, null);
+
+        return (true, reader.IsDBNull(0) ? null : reader.GetGuid(0));
+    }
+
+    private static async Task WakeRunAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid runId, string planId, CancellationToken ct)
+    {
+        await using var command = Command(connection, WakeRunSql, [runId, planId]);
+
+        command.Transaction = transaction;
+
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     public async Task<PlanApprovalDto> GetAsync(string planId, int userId, CancellationToken ct)

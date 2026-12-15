@@ -18,7 +18,7 @@ public interface IPlanApprovals : IScopedDependency
     /// <summary>The status of the approval of <paramref name="planId"/> that belongs to <paramref name="userId"/>; null when there is none (or it belongs to someone else).</summary>
     Task<PlanApprovalStatus?> FindAsync(string planId, int userId, CancellationToken ct);
 
-    /// <summary>Moves a pending, unexpired approval of <paramref name="userId"/> to <paramref name="decision"/> (Approved or Rejected); false when it was not pending, expired, or not theirs.</summary>
+    /// <summary>Moves a pending, unexpired approval of <paramref name="userId"/> to <paramref name="decision"/> (Approved or Rejected); false when it was not pending, expired, or not theirs. When the approval was asked for by an assistant run that is waiting for it, that run is queued again in the same transaction as the decision.</summary>
     Task<bool> DecideAsync(string planId, int userId, PlanApprovalStatus decision, CancellationToken ct);
 
     /// <summary>The approval as stored; null when there is none (or it belongs to someone else).</summary>
