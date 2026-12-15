@@ -8,7 +8,7 @@ public interface IAssistantConversationStore : ISingletonDependency
 {
     Task<AssistantConversationDto> CreateAsync(int userId, int spaceId, string title, CancellationToken ct);
 
-    Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int skip, int take, CancellationToken ct);
+    Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int spaceId, int skip, int take, CancellationToken ct);
 
     /// <summary>The user's own conversation; null when there is none with the id or it is someone else's.</summary>
     Task<AssistantConversationDto> FindAsync(Guid conversationId, int userId, CancellationToken ct);

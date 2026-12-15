@@ -33,9 +33,9 @@ public class AssistantRunsIntegrationTests : IntegrationTestBase<AssistantRunsIn
     private Task SqlAsync(string sql, params object[] values) => Run<AssistantDb>(db => db.ExecuteAsync(sql, values, CancellationToken.None));
 
     // A conversation of Alice's with one message and its queued run.
-    private async Task<(AssistantConversationDto Conversation, AssistantRunDto Run)> QueuedAsync(int userId = Alice, string text = "hello")
+    private async Task<(AssistantConversationDto Conversation, AssistantRunDto Run)> QueuedAsync(int userId = Alice, string text = "hello", int spaceId = 1)
     {
-        var conversation = await Conversations(s => s.CreateAsync(userId, 1, null, CancellationToken.None));
+        var conversation = await Conversations(s => s.CreateAsync(userId, spaceId, null, CancellationToken.None));
         var sent = await Conversations(s => s.SendAsync(conversation.Id, userId, text, CancellationToken.None));
 
         return (conversation, sent.Run);
@@ -368,8 +368,8 @@ public class AssistantRunsIntegrationTests : IntegrationTestBase<AssistantRunsIn
         (await Conversations(s => s.FindAsync(queued.Conversation.Id, Bob, CancellationToken.None))).ShouldBeNull();
         await Should.ThrowAsync<AssistantConversationNotFoundException>(() => Conversations(s => s.SendAsync(queued.Conversation.Id, Bob, "hi", CancellationToken.None)));
         (await Conversations(s => s.CancelAsync(queued.Conversation.Id, queued.Run.Id, Bob, CancellationToken.None))).ShouldBeNull();
-        (await Conversations(s => s.ListAsync(Bob, 0, 10, CancellationToken.None))).TotalCount.ShouldBe(0);
-        (await Conversations(s => s.ListAsync(Alice, 0, 10, CancellationToken.None))).TotalCount.ShouldBe(1);
+        (await Conversations(s => s.ListAsync(Bob, 1, 0, 10, CancellationToken.None))).TotalCount.ShouldBe(0);
+        (await Conversations(s => s.ListAsync(Alice, 1, 0, 10, CancellationToken.None))).TotalCount.ShouldBe(1);
         (await CountAsync("SELECT count(*) FROM assistant_run WHERE id = $1 AND status = 'Queued'", queued.Run.Id)).ShouldBe(1, "Bob's cancel did nothing");
     }
 
@@ -378,12 +378,33 @@ public class AssistantRunsIntegrationTests : IntegrationTestBase<AssistantRunsIn
     {
         for (var i = 0; i < 3; i++) await QueuedAsync(Alice, $"question number {i}");
 
-        var page = await Conversations(s => s.ListAsync(Alice, 0, 2, CancellationToken.None));
+        var page = await Conversations(s => s.ListAsync(Alice, 1, 0, 2, CancellationToken.None));
 
         page.TotalCount.ShouldBe(3);
         page.Items.Count.ShouldBe(2);
         page.Items[0].Title.ShouldBe("question number 2");
-        (await Conversations(s => s.ListAsync(Alice, 2, 2, CancellationToken.None))).Items.Single().Title.ShouldBe("question number 0");
+        (await Conversations(s => s.ListAsync(Alice, 1, 2, 2, CancellationToken.None))).Items.Single().Title.ShouldBe("question number 0");
+    }
+
+    [Fact]
+    public async Task ListingASpace_PagesAndCountsOnlyThatSpacesConversations_OfTheCaller_AndNeverAnotherUsers()
+    {
+        for (var i = 0; i < 3; i++) await QueuedAsync(Alice, $"space one {i}", 1);
+        for (var i = 0; i < 2; i++) await QueuedAsync(Alice, $"space two {i}", 2);
+
+        await QueuedAsync(Bob, "bob space one", 1);
+        await QueuedAsync(Bob, "bob space two", 2);
+
+        var firstPage = await Conversations(s => s.ListAsync(Alice, 1, 0, 2, CancellationToken.None));
+        var secondPage = await Conversations(s => s.ListAsync(Alice, 1, 2, 2, CancellationToken.None));
+        var other = await Conversations(s => s.ListAsync(Alice, 2, 0, 10, CancellationToken.None));
+
+        firstPage.TotalCount.ShouldBe(3, "the count is of space 1 only, not Alice's five or the eight in all");
+        firstPage.Items.Count.ShouldBe(2);
+        secondPage.Items.Select(c => c.Title).ShouldBe(["space one 0"]);
+        other.TotalCount.ShouldBe(2);
+        other.Items.ShouldAllBe(c => c.SpaceId == 2);
+        (await Conversations(s => s.ListAsync(Alice, 3, 0, 10, CancellationToken.None))).TotalCount.ShouldBe(0);
     }
 
     [Fact]

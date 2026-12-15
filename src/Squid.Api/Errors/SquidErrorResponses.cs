@@ -209,7 +209,7 @@ public static class SquidErrorResponses
 
     private static string MessageFor(Exception exception) => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message;
 
-    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception);
 
     // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
     private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();
@@ -280,6 +280,24 @@ public static class SquidErrorResponses
         TargetEnrollmentOutsideTicketException => TargetEnrollmentOutsideTicketException.ErrorKind,
         TargetEnrollmentServerUrlMissingException => TargetEnrollmentServerUrlMissingException.ErrorKind,
         TargetEnrollmentTicketRevokedException => TargetEnrollmentTicketRevokedException.ErrorKind,
+        _ => null
+    };
+
+    private static string AssistantErrorKind(Exception exception) => exception switch
+    {
+        AssistantSpaceRequiredException => AssistantSpaceRequiredException.ErrorKind,
+        AssistantRunActiveException => AssistantRunActiveException.ErrorKind,
+        AssistantMessageInvalidException => AssistantMessageInvalidException.ErrorKind,
+        AssistantSpaceDisabledException => AssistantSpaceDisabledException.ErrorKind,
+        AssistantSpaceNotAccessibleException => AssistantSpaceNotAccessibleException.ErrorKind,
+        AssistantRunNotFoundException => AssistantRunNotFoundException.ErrorKind,
+        AssistantConversationNotFoundException => AssistantConversationNotFoundException.ErrorKind,
+        AssistantNotEnabledException => AssistantNotEnabledException.ErrorKind,
+        AssistantModelNotTestedException => AssistantModelNotTestedException.ErrorKind,
+        AssistantModelKeyNeedsReentryException => AssistantModelKeyNeedsReentryException.ErrorKind,
+        AssistantModelSettingsInvalidException => AssistantModelSettingsInvalidException.ErrorKind,
+        AssistantModelSettingsConcurrentChangeException => AssistantModelSettingsConcurrentChangeException.ErrorKind,
+        AssistantModelFormatNotFoundException => AssistantModelFormatNotFoundException.ErrorKind,
         _ => null
     };
 
