@@ -590,8 +590,14 @@ internal static class PackageInstallationCoordinator
 
         Console.WriteLine($"{conventionName}: running '{resolved.Value.Path}' ({resolved.Value.Syntax}).");
 
-        var bootstrapped = ConventionBootstrap.WriteBootstrappedConventionScript(
-            finalDir, variables, conventionName, resolved.Value);
+        // Lightweight bootstrap for durable-install path: export variables then run script body.
+        var original = File.ReadAllText(resolved.Value.Path);
+        var preamble = resolved.Value.Syntax == ScriptSyntax.PowerShell
+            ? PowerShellVariableBootstrapper.GeneratePreamble(variables)
+            : VariableBootstrapper.GeneratePreamble(variables);
+        var extension = resolved.Value.Syntax == ScriptSyntax.PowerShell ? ".ps1" : ".sh";
+        var bootstrapped = Path.Combine(finalDir, $".squid-{conventionName.ToLowerInvariant()}-{Guid.NewGuid():N}{extension}");
+        File.WriteAllText(bootstrapped, preamble + original);
 
         try
         {
@@ -602,9 +608,6 @@ internal static class PackageInstallationCoordinator
                 Syntax = resolved.Value.Syntax,
                 OutputProcessor = new Squid.Calamari.Execution.ScriptOutputProcessor()
             }, ct).ConfigureAwait(false);
-
-            foreach (var output in result.OutputVariables)
-                variables.Set(output.Name, output.Value);
 
             if (result.ExitCode != 0)
                 throw new InvalidOperationException(
