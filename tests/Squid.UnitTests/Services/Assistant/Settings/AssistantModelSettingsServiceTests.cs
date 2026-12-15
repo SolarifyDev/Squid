@@ -20,7 +20,7 @@ public class AssistantModelSettingsServiceTests
 
     public AssistantModelSettingsServiceTests()
     {
-        _service = new AssistantModelSettingsService(_data, new ModelClientRegistry([_client, _silent]), new AssistantModelConnectionTester());
+        _service = new AssistantModelSettingsService(_data, new ModelClientRegistry([_client, _silent]), new AssistantModelConnectionTester(new FakeContextProbe()));
     }
 
     private static UpdateAssistantModelSettingsCommand Update(bool enabled = false, string format = "needs-key", string endpoint = Endpoint, string key = Key, string model = "m1") => new() { Enabled = enabled, Format = format, Endpoint = endpoint, ApiKey = key, Model = model };
@@ -162,8 +162,8 @@ public class AssistantModelSettingsServiceTests
         await _service.UpdateAsync(Update(), CancellationToken.None);
         await _service.TestAsync(Test(key: null, model: "m2"), CancellationToken.None);
 
-        _client.Connections.Single().ApiKey.ShouldBe(Key);
-        _client.Connections.Single().Model.ShouldBe("m2");
+        _client.Connections.First().ApiKey.ShouldBe(Key);
+        _client.Connections.First().Model.ShouldBe("m2");
     }
 
     [Fact]
@@ -191,7 +191,7 @@ public class AssistantModelSettingsServiceTests
         await _service.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = "needs-key", Endpoint = Endpoint, ApiKey = Key, Model = "m1", Limits = new AssistantModelLimits { MaxRunDurationSeconds = 3600 } }, CancellationToken.None);
         await _service.TestAsync(Test(), CancellationToken.None);
 
-        _client.Connections.Single().RequestTimeout.ShouldBe(TimeSpan.FromSeconds(AssistantModelSettingsService.MaxTestSeconds));
+        _client.Connections.First().RequestTimeout.ShouldBe(TimeSpan.FromSeconds(AssistantModelSettingsService.MaxTestSeconds));
     }
 
     private sealed class FormatPage : Squid.Message.Requests.PagedRequest

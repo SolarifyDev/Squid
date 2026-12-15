@@ -14,6 +14,7 @@ using Squid.Api.Filters;
 using Squid.Core.Middlewares.DryRun;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -84,6 +85,14 @@ public class SquidErrorResponsesTests
         { typeof(AssistantModelKeyNeedsReentryException), HttpStatusCode.BadRequest },
         { typeof(AssistantModelNotTestedException), HttpStatusCode.Conflict },
         { typeof(AssistantModelSettingsConcurrentChangeException), HttpStatusCode.Conflict },
+        { typeof(AssistantConversationNotFoundException), HttpStatusCode.NotFound },
+        { typeof(AssistantRunNotFoundException), HttpStatusCode.NotFound },
+        { typeof(AssistantRunActiveException), HttpStatusCode.Conflict },
+        { typeof(AssistantNotEnabledException), HttpStatusCode.Conflict },
+        { typeof(AssistantSpaceDisabledException), HttpStatusCode.Forbidden },
+        { typeof(AssistantSpaceNotAccessibleException), HttpStatusCode.Forbidden },
+        { typeof(AssistantMessageInvalidException), HttpStatusCode.BadRequest },
+        { typeof(AssistantSpaceRequiredException), HttpStatusCode.BadRequest },
         { typeof(NoDefaultPackageStoreException), HttpStatusCode.NotFound },
         { typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict },
         { typeof(DefaultPackageStoreDeletionException), HttpStatusCode.Conflict },

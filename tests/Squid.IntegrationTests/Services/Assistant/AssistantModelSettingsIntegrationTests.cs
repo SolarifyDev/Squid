@@ -23,7 +23,11 @@ public class AssistantModelSettingsIntegrationTests : IntegrationTestBase<Assist
     private const string Key = "test-key-not-real-77c1";
     private const string Endpoint = "https://api.example.com/v1";
 
-    public AssistantModelSettingsIntegrationTests() : base("AssistantModelSettings", "squid_it_assistant_model", builder => builder.RegisterType<ScriptedClient>().As<IModelClient>().SingleInstance())
+    public AssistantModelSettingsIntegrationTests() : base("AssistantModelSettings", "squid_it_assistant_model", builder =>
+    {
+        builder.RegisterType<ScriptedClient>().As<IModelClient>().SingleInstance();
+        builder.RegisterType<ScriptedContextProbe>().As<IAssistantContextProbe>().InstancePerLifetimeScope();
+    })
     {
         Run<IRepository>(repository => repository.ExecuteDeleteAsync<AssistantModelSettings>(s => s.Id > 0)).GetAwaiter().GetResult();
     }
@@ -162,5 +166,11 @@ public class AssistantModelSettingsIntegrationTests : IntegrationTestBase<Assist
             yield return new ModelToolCallCompleted(call);
             yield return new ModelFinished(ModelMessage.FromAssistant(null, [call]), Squid.Message.Enums.Assistant.ModelStopReason.ToolUse, new ModelUsage(1, 1));
         }
+    }
+
+    /// <summary>The host's context probe stands in with a result that always reads: this tier has no tools, only the settings and the database.</summary>
+    public sealed class ScriptedContextProbe : IAssistantContextProbe
+    {
+        public Task<ContextProbeResult> ReadAsync(CancellationToken ct) => Task.FromResult(new ContextProbeResult(true, "{}", null));
     }
 }

@@ -18,7 +18,9 @@ public class HumanOnlyMessagesGuardTests
         "AddTeamMemberCommand",
         "ApprovePlanCommand",
         "AssignRoleToTeamCommand",
+        "CancelAssistantRunCommand",
         "ChangePasswordCommand",
+        "CreateAssistantConversationCommand",
         "CreateUserCommand",
         "DeleteTeamRoleAssignmentCommand",
         "RejectPlanCommand",
@@ -27,6 +29,7 @@ public class HumanOnlyMessagesGuardTests
         "RevealSecretSlotValueCommand",
         "RotateBootstrapApiKeyCommand",
         "SaveSecretSlotValueCommand",
+        "SendAssistantMessageCommand",
         "SubmitInterruptionCommand",
         "TakeResponsibilityCommand",
         "TestAssistantModelConnectionCommand",
@@ -38,7 +41,7 @@ public class HumanOnlyMessagesGuardTests
     ];
 
     // A reveal shows a value an AI agent's call produced to its person, in the browser only; approving or rejecting a plan is the person's decision, never the agent's.
-    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "RejectPlanCommand", "RevealSecretSlotValueCommand"];
+    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "CancelAssistantRunCommand", "CreateAssistantConversationCommand", "RejectPlanCommand", "RevealSecretSlotValueCommand", "SendAssistantMessageCommand"];
 
     [Fact]
     public void HumanOnlyMessages_AreExactlyTheListed()
