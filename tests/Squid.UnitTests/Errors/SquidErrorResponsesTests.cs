@@ -274,6 +274,19 @@ public class SquidErrorResponsesTests
     }
 
     [Fact]
+    public void From_RunbookEntityNotFound_MatchesResourceNotFoundEnvelopeToPreventCrossSpaceOracle()
+    {
+        var missingRun = SquidErrorResponses.From(new RunbookEntityNotFoundException("Runbook Run", 999999));
+        var missingRunbook = SquidErrorResponses.From(new RunbookEntityNotFoundException("Runbook", 42));
+        var crossSpace = SquidErrorResponses.From(new ResourceInUngrantedSpaceException(resourceSpaceId: 2, namedSpaceId: 1));
+
+        missingRun.Code.ShouldBe(HttpStatusCode.NotFound);
+        missingRun.Msg.ShouldBe(ResourceNotFoundException.PublicMessage);
+        Json(missingRun).ShouldBe(Json(crossSpace));
+        Json(missingRunbook).ShouldBe(Json(crossSpace));
+    }
+
+    [Fact]
     public void From_PermissionDenied_NamesThePermission_AndTheRolesThatGrantIt()
     {
         var response = SquidErrorResponses.From(new PermissionDeniedException(Permission.ProjectView, "denied"));

@@ -42,6 +42,10 @@ public class GenericDataProvider : IGenericDataProvider
     {
         if (_repository.Database.CurrentTransaction != null)
         {
+            if (isolationLevel != System.Data.IsolationLevel.Unspecified)
+                throw new InvalidOperationException(
+                    $"Cannot start a nested transaction with explicit isolation level '{isolationLevel}' when a transaction is already active.");
+
             T nestedResult = await action(cancellationToken).ConfigureAwait(false);
             await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             return nestedResult;

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Squid.Api.Filters;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
@@ -155,7 +156,7 @@ public class GlobalExceptionFilterTests
 
         var context = Execute(exception);
 
-        AssertEnvelope(context, HttpStatusCode.NotFound, exception.Message);
+        AssertEnvelope(context, HttpStatusCode.NotFound, ResourceNotFoundException.PublicMessage);
     }
 
     [Fact]

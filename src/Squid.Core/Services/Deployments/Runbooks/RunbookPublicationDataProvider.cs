@@ -32,6 +32,7 @@ public interface IRunbookPublicationWriteObserver
 public sealed class RunbookPublicationDataProvider(
     IRepository repository,
     IUnitOfWork unitOfWork,
+    IGenericDataProvider genericDataProvider,
     IDeploymentSnapshotService snapshotService,
     IActionHandlerRegistry actionHandlerRegistry = null,
     IRunbookPublicationWriteObserver writeObserver = null) : IRunbookPublicationDataProvider
@@ -39,69 +40,60 @@ public sealed class RunbookPublicationDataProvider(
     public async Task<RunbookPublishedSnapshotDto> PublishAsync(
         int id, int projectId, int spaceId, int publishedBy, CancellationToken ct)
     {
-        // Capture reads multiple process tables. Use one consistent database view
-        // and let a conflicting write to the Runbook invalidate the publication.
-        await using var transaction = await repository.Database
-            .BeginTransactionAsync(IsolationLevel.RepeatableRead, ct).ConfigureAwait(false);
-
         try
         {
-            var runbook = await repository.Query<Runbook>(
-                    r => r.Id == id && r.ProjectId == projectId && r.SpaceId == spaceId)
-                .SingleOrDefaultAsync(ct).ConfigureAwait(false)
-                ?? throw new RunbookEntityNotFoundException("Runbook", id);
-
-            var draft = await snapshotService.CaptureRunbookDraftAsync(runbook, ct).ConfigureAwait(false);
-            RunbookPublicationValidator.EnsureSupported(draft, actionHandlerRegistry);
-
-            var version = (await repository.QueryNoTracking<RunbookSnapshot>(s => s.RunbookId == runbook.Id)
-                .Select(s => (int?)s.Version)
-                .MaxAsync(ct)
-                .ConfigureAwait(false) ?? 0) + 1;
-            var blob = UtilService.BuildSnapshotBlob(draft);
-            var snapshot = new RunbookSnapshot
+            // Capture reads multiple process tables. Use one consistent database view
+            // and let a conflicting write to the Runbook invalidate the publication.
+            return await genericDataProvider.ExecuteInTransactionAsync(async token =>
             {
-                RunbookId = runbook.Id,
-                Version = version,
-                PublishedAt = DateTimeOffset.UtcNow,
-                PublishedBy = publishedBy,
-                SnapshotData = blob.CompressedData,
-                ContentHash = blob.ContentHash,
-                CompressionType = "GZIP",
-                UncompressedSize = blob.UncompressedSize
-            };
-            await repository.InsertAsync(snapshot, ct).ConfigureAwait(false);
-            await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
-            if (writeObserver != null)
-            {
-                await writeObserver.AfterSnapshotSavedBeforePointerUpdateAsync(runbook.Id, snapshot.Id, ct)
-                    .ConfigureAwait(false);
-            }
+                var runbook = await repository.Query<Runbook>(
+                        r => r.Id == id && r.ProjectId == projectId && r.SpaceId == spaceId)
+                    .SingleOrDefaultAsync(token).ConfigureAwait(false)
+                    ?? throw new RunbookEntityNotFoundException("Runbook", id);
 
-            runbook.PublishedSnapshotId = snapshot.Id;
-            await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
-            await transaction.CommitAsync(ct).ConfigureAwait(false);
-            unitOfWork.ShouldSaveChanges = false;
+                var draft = await snapshotService.CaptureRunbookDraftAsync(runbook, token).ConfigureAwait(false);
+                RunbookPublicationValidator.EnsureSupported(draft, actionHandlerRegistry);
 
-            return new RunbookPublishedSnapshotDto
-            {
-                Id = snapshot.Id,
-                RunbookId = snapshot.RunbookId,
-                Version = snapshot.Version,
-                PublishedAt = snapshot.PublishedAt,
-                PublishedBy = snapshot.PublishedBy
-            };
+                var version = (await repository.QueryNoTracking<RunbookSnapshot>(s => s.RunbookId == runbook.Id)
+                    .Select(s => (int?)s.Version)
+                    .MaxAsync(token)
+                    .ConfigureAwait(false) ?? 0) + 1;
+                var blob = UtilService.BuildSnapshotBlob(draft);
+                var snapshot = new RunbookSnapshot
+                {
+                    RunbookId = runbook.Id,
+                    Version = version,
+                    PublishedAt = DateTimeOffset.UtcNow,
+                    PublishedBy = publishedBy,
+                    SnapshotData = blob.CompressedData,
+                    ContentHash = blob.ContentHash,
+                    CompressionType = "GZIP",
+                    UncompressedSize = blob.UncompressedSize
+                };
+                await repository.InsertAsync(snapshot, token).ConfigureAwait(false);
+                await unitOfWork.SaveChangesAsync(token).ConfigureAwait(false);
+                if (writeObserver != null)
+                {
+                    await writeObserver.AfterSnapshotSavedBeforePointerUpdateAsync(runbook.Id, snapshot.Id, token)
+                        .ConfigureAwait(false);
+                }
+
+                runbook.PublishedSnapshotId = snapshot.Id;
+
+                return new RunbookPublishedSnapshotDto
+                {
+                    Id = snapshot.Id,
+                    RunbookId = snapshot.RunbookId,
+                    Version = snapshot.Version,
+                    PublishedAt = snapshot.PublishedAt,
+                    PublishedBy = snapshot.PublishedBy
+                };
+            }, IsolationLevel.RepeatableRead, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (RunbookDbExceptionMapper.IsPublicationRace(ex))
         {
-            unitOfWork.ShouldSaveChanges = false;
             throw new RunbookConflictException(
                 "runbook.publish_conflict", "The Runbook changed while publishing. Refresh and try again.");
-        }
-        catch
-        {
-            unitOfWork.ShouldSaveChanges = false;
-            throw;
         }
     }
 

@@ -75,14 +75,53 @@ public class EnvironmentService(
 
     public async Task<EnvironmentDeletedEvent> DeleteEnvironmentsAsync(DeleteEnvironmentsCommand command, CancellationToken cancellationToken)
     {
-        var environments = await environmentDataProvider.GetEnvironmentsByIdsAsync(command.Ids, cancellationToken).ConfigureAwait(false);
+        var requestedIds = command.Ids?.Distinct().ToList() ?? [];
+
+        if (requestedIds.Count == 0)
+        {
+            return new EnvironmentDeletedEvent
+            {
+                Data = new DeleteEnvironmentsResponseData { FailIds = [] }
+            };
+        }
+
+        List<DeploymentEnvironment> environments = [];
 
         async Task DeleteEnvironmentsCoreAsync(CancellationToken ct)
         {
-            if (environments.Count > 0 && repository != null)
+            var isRelational = repository?.Database != null && repository.Database.IsRelational();
+
+            if (isRelational)
+            {
+                var requestedIdArray = requestedIds.ToArray();
+                await repository.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM environment WHERE id = ANY({requestedIdArray}) ORDER BY id FOR UPDATE",
+                    ct).ConfigureAwait(false);
+            }
+
+            environments = await environmentDataProvider.GetEnvironmentsByIdsAsync(command.Ids, ct).ConfigureAwait(false);
+
+            if (environments.Count == 0)
+                return;
+
+            if (repository != null)
             {
                 var deletingIds = environments.Select(e => e.Id).ToHashSet();
                 var deletingIdList = deletingIds.ToList();
+                var affectedSpaces = environments.Select(e => e.SpaceId).Distinct().ToList();
+
+                var runbooks = isRelational
+                    ? await repository.FromSqlRaw<Runbook>(
+                            "SELECT * FROM runbook WHERE space_id = ANY({0}) AND allowed_environment_ids && {1} ORDER BY id FOR UPDATE",
+                            affectedSpaces.ToArray(),
+                            deletingIdList.ToArray())
+                        .ToListAsync(ct).ConfigureAwait(false)
+                    : (await repository.Query<Runbook>(r => affectedSpaces.Contains(r.SpaceId))
+                            .OrderBy(r => r.Id)
+                            .ToListAsync(ct).ConfigureAwait(false))
+                        .Where(r => r.AllowedEnvironmentIds.Any(deletingIds.Contains))
+                        .ToList();
+
                 var hasActiveRun = await (
                     from run in repository.QueryNoTracking<RunbookRun>(r => deletingIdList.Contains(r.EnvironmentId))
                     join task in repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>()
@@ -97,9 +136,6 @@ public class EnvironmentService(
                         "Cannot delete an environment while a Runbook has an active run in it.");
                 }
 
-                var affectedSpaces = environments.Select(e => e.SpaceId).Distinct().ToList();
-                var runbooks = await repository.Query<Runbook>(r => affectedSpaces.Contains(r.SpaceId))
-                    .ToListAsync(ct).ConfigureAwait(false);
                 foreach (var runbook in runbooks)
                 {
                     if (runbook.AllowedEnvironmentIds.Length == 0 || !runbook.AllowedEnvironmentIds.Any(deletingIds.Contains))
@@ -120,7 +156,7 @@ public class EnvironmentService(
             await environmentDataProvider.DeleteEnvironmentsAsync(environments, cancellationToken: ct).ConfigureAwait(false);
         }
 
-        if (environments.Count > 0 && repository != null && genericDataProvider != null)
+        if (repository != null && genericDataProvider != null)
             await genericDataProvider.ExecuteInTransactionAsync(DeleteEnvironmentsCoreAsync, cancellationToken).ConfigureAwait(false);
         else
             await DeleteEnvironmentsCoreAsync(cancellationToken).ConfigureAwait(false);

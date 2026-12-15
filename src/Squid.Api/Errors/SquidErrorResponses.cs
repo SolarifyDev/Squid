@@ -215,7 +215,12 @@ public static class SquidErrorResponses
         _ => HttpStatusCode.InternalServerError
     };
 
-    private static string MessageFor(Exception exception) => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message;
+    private static string MessageFor(Exception exception) => exception switch
+    {
+        // Keep missing Runbook / Runbook Run responses indistinguishable from cross-space ResourceNotFoundException.
+        RunbookEntityNotFoundException => ResourceNotFoundException.PublicMessage,
+        _ => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message
+    };
 
     private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception);
 

@@ -185,6 +185,28 @@ public class ProcessContextGuardTests
     }
 
     [Fact]
+    public async Task ResolveForReadAsync_CrossProjectAndCrossSpaceMismatches_ThrowIdenticalMessageWithoutExistenceOracle()
+    {
+        var project = Project(10, 20, 40);
+        var runbook = Runbook(30, 10, 20, 40);
+        var process = Process(40, 10, 20, DeploymentProcessKind.Runbook, 30);
+
+        SetupQuery(process, project, runbook);
+
+        var wrongProjectMatchingRunbook = await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(40, 20, ProjectId: 999, RunbookId: 30)));
+        var wrongProjectMissingRunbook = await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(40, 20, ProjectId: 999, RunbookId: 888)));
+        var wrongSpace = await Should.ThrowAsync<ProcessContextMismatchException>(() =>
+            _guard.ResolveForReadAsync(new ProcessContextRequest(40, SpaceId: 999, ProjectId: 10, RunbookId: 30)));
+
+        wrongProjectMatchingRunbook.Message.ShouldBe(wrongProjectMissingRunbook.Message);
+        wrongSpace.Message.ShouldBe(wrongProjectMatchingRunbook.Message);
+        wrongProjectMatchingRunbook.Message.ShouldNotContain("40");
+        wrongProjectMatchingRunbook.Message.ShouldNotContain("30");
+    }
+
+    [Fact]
     public async Task ResolveForReadAsync_ProjectProcessWithRunbookId_ThrowsMismatchWithoutLeakingProcessId()
     {
         var project = Project(10, 20, 4242);
