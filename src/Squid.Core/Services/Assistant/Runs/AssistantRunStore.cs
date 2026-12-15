@@ -22,6 +22,8 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
     /// <summary>The fence: locks the run's row when, and only when, the attempt still holds it. Every write of a run goes through it, in the transaction that makes the write.</summary>
     public const string FenceSql = "SELECT conversation_id FROM assistant_run WHERE id = $1 AND attempt = $2 AND status IN ('Running', 'Cancelling') FOR UPDATE";
 
+    private const string ReleaseSql = "UPDATE assistant_run SET lease_until = now() WHERE id = $1 AND attempt = $2 AND status IN ('Running', 'Cancelling')";
+
     private const string OwnerSql = "SELECT user_id, space_id, title FROM assistant_conversation WHERE id = $1";
 
     private const string MessagesSql = "SELECT content_json FROM assistant_message WHERE conversation_id = $1 ORDER BY seq";
@@ -49,6 +51,8 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
         return rows.Count == 0 ? null : rows[0];
     }
+
+    public async Task<bool> ReleaseLeaseAsync(Guid runId, int attempt, CancellationToken ct) => await db.ExecuteAsync(ReleaseSql, [runId, attempt], ct).ConfigureAwait(false) > 0;
 
     public async Task<RunOwner> FindOwnerAsync(Guid conversationId, CancellationToken ct)
     {

@@ -126,6 +126,44 @@ public class AssistantRunsIntegrationTests : IntegrationTestBase<AssistantRunsIn
         (await Runs(r => r.TryClaimAsync("pod-b", Lease, CancellationToken.None))).ShouldBeNull();
     }
 
+    [Fact]
+    public async Task ReleasingTheLease_LetsAnotherClaimerTakeTheRunAtOnce_WithTheNextAttempt()
+    {
+        var queued = await QueuedAsync();
+        var claim = await Runs(r => r.TryClaimAsync("pod-a", Lease, CancellationToken.None));
+
+        (await Runs(r => r.TryClaimAsync("pod-b", Lease, CancellationToken.None))).ShouldBeNull("before the release the lease is alive");
+        (await Runs(r => r.ReleaseLeaseAsync(claim.RunId, claim.Attempt, CancellationToken.None))).ShouldBeTrue();
+
+        var takeover = await Runs(r => r.TryClaimAsync("pod-b", Lease, CancellationToken.None));
+
+        takeover.RunId.ShouldBe(queued.Run.Id);
+        takeover.Attempt.ShouldBe(2);
+        (await Runs(r => r.AppendEventsAsync(claim.RunId, claim.Attempt, [new RunEvent("text.delta", "{}")], CancellationToken.None))).ShouldBeFalse("the releasing worker wrote nothing after letting go");
+    }
+
+    [Fact]
+    public async Task ReleasingALeaseThatIsNoLongerTheCallers_ChangesNothing()
+    {
+        var (stale, holder, _) = await TakenOverAsync();
+
+        (await Runs(r => r.ReleaseLeaseAsync(stale.RunId, stale.Attempt, CancellationToken.None))).ShouldBeFalse();
+        (await Runs(r => r.TryClaimAsync("pod-c", Lease, CancellationToken.None))).ShouldBeNull("the current holder's lease is untouched");
+        (await Runs(r => r.RenewLeaseAsync(holder.RunId, holder.Attempt, Lease, CancellationToken.None))).ShouldBe(AssistantRunStatus.Running);
+    }
+
+    [Fact]
+    public async Task ReleasingTheLeaseOfAnEndedRun_ChangesNothing()
+    {
+        var queued = await QueuedAsync();
+        var claim = await Runs(r => r.TryClaimAsync("pod-a", Lease, CancellationToken.None));
+
+        await Runs(r => r.FinishAsync(claim.RunId, claim.Attempt, new RunOutcome(AssistantRunStatus.Completed), CancellationToken.None));
+
+        (await Runs(r => r.ReleaseLeaseAsync(claim.RunId, claim.Attempt, CancellationToken.None))).ShouldBeFalse();
+        (await CountAsync("SELECT count(*) FROM assistant_run WHERE id = $1 AND status = 'Completed'", queued.Run.Id)).ShouldBe(1);
+    }
+
     // ── The fence ───────────────────────────────────────────────────────────
 
     private async Task<(ClaimedRun Stale, ClaimedRun Holder, AssistantConversationDto Conversation)> TakenOverAsync()

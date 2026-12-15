@@ -70,7 +70,14 @@ public sealed partial class AssistantRunExecution
     // The run's last write, whatever stopped it. A worker that lost the run, or is shutting down, writes nothing: its lease runs out and another worker finishes the run.
     private async Task EndAsync(Exception ex)
     {
-        if (_ctx.Lost || ex is AssistantRunLostException || _ctx.WorkerToken.IsCancellationRequested) return;
+        if (_ctx.Lost || ex is AssistantRunLostException) return;
+
+        if (_ctx.WorkerToken.IsCancellationRequested)
+        {
+            await ReleaseLeaseAsync();
+
+            return;
+        }
 
         try
         {
@@ -79,6 +86,19 @@ public sealed partial class AssistantRunExecution
         catch (Exception writeFailure)
         {
             Log.Error(writeFailure, "Assistant run {RunId} could not write its last state; its lease will run out and it will be taken over", _ctx.Claim.RunId);
+        }
+    }
+
+    // A worker shutting down gives the run up at once, so another replica takes it over now instead of after the lease: the only write it makes.
+    private async Task ReleaseLeaseAsync()
+    {
+        try
+        {
+            await runs.ReleaseLeaseAsync(_ctx.Claim.RunId, _ctx.Claim.Attempt, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Assistant run {RunId} could not release its lease on shutdown; it will be taken over when the lease runs out", _ctx.Claim.RunId);
         }
     }
 

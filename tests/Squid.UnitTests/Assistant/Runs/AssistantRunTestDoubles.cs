@@ -40,6 +40,15 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
 
     public Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct) => Task.FromResult(attempt == HeldAttempt ? Renewal : null);
 
+    public List<int> Released { get; } = [];
+
+    public Task<bool> ReleaseLeaseAsync(Guid runId, int attempt, CancellationToken ct)
+    {
+        Released.Add(attempt);
+
+        return Task.FromResult(attempt == HeldAttempt && !Ended);
+    }
+
     public Task<RunOwner> FindOwnerAsync(Guid conversationId, CancellationToken ct) => Task.FromResult(Owner);
 
     public Task<List<ModelMessage>> LoadMessagesAsync(Guid conversationId, CancellationToken ct) => Task.FromResult(Messages.ToList());

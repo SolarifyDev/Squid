@@ -7,15 +7,24 @@ using Squid.Message.Models.Assistant;
 namespace Squid.Api.Assistant.Runs;
 
 /// <summary>
-/// Runs on every replica: claims queued runs (and runs a dead replica left, once their lease ran out) while fewer than the settings' <see cref="AssistantModelLimits.MaxConcurrentConversations"/> run on this replica, and runs each
+/// Runs on every replica: while the assistant is on, claims queued runs (and runs a dead replica left, once their lease ran out) while fewer than the settings' <see cref="AssistantModelLimits.MaxConcurrentConversations"/> run on this replica, and runs each
 /// in a scope of its own. The claim is the database's (<see cref="IAssistantRunStore.TryClaimAsync"/>), so replicas need no other coordination. A run that fails is ended by its own pipeline; this loop only survives the database
 /// being away.
 /// </summary>
-public sealed class AssistantRunWorker(ILifetimeScope root) : BackgroundService
+public sealed class AssistantRunWorker : BackgroundService
 {
     private static readonly string WorkerId = $"{Environment.MachineName}:{Guid.NewGuid():N}";
 
+    private readonly ILifetimeScope _root;
     private readonly ConcurrentDictionary<Task, byte> _running = new();
+    private readonly AssistantClaimBackoff _backoff = new();
+    private readonly AssistantWorkerSettingsCache _settings;
+
+    public AssistantRunWorker(ILifetimeScope root)
+    {
+        _root = root;
+        _settings = new AssistantWorkerSettingsCache(LoadSettingsAsync, () => DateTime.UtcNow);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -31,9 +40,9 @@ public sealed class AssistantRunWorker(ILifetimeScope root) : BackgroundService
     {
         try
         {
-            var claimed = await TryStartAsync(stoppingToken).ConfigureAwait(false);
+            var wait = await NextWaitAsync(stoppingToken).ConfigureAwait(false);
 
-            if (!claimed) await Task.Delay(AssistantRunTimings.ClaimPoll, stoppingToken).ConfigureAwait(false);
+            if (wait > TimeSpan.Zero) await Task.Delay(wait, stoppingToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -47,10 +56,27 @@ public sealed class AssistantRunWorker(ILifetimeScope root) : BackgroundService
         }
     }
 
+    // How long to wait before the next step. With the assistant off nothing is claimed and nothing is read until the settings are due again; a run that was found starts over at once.
+    private async Task<TimeSpan> NextWaitAsync(CancellationToken stoppingToken)
+    {
+        var settings = await _settings.GetAsync(stoppingToken).ConfigureAwait(false);
+
+        if (!settings.Enabled) return AssistantRunTimings.SettingsCacheTtl;
+
+        if (_running.Count >= settings.MaxConcurrent) return AssistantRunTimings.ClaimPoll;
+
+        if (await TryStartAsync(stoppingToken).ConfigureAwait(false))
+        {
+            _backoff.OnFound();
+
+            return TimeSpan.Zero;
+        }
+
+        return _backoff.OnEmpty();
+    }
+
     private async Task<bool> TryStartAsync(CancellationToken stoppingToken)
     {
-        if (_running.Count >= await MaxConcurrentAsync(stoppingToken).ConfigureAwait(false)) return false;
-
         var claimed = await ClaimAsync(stoppingToken).ConfigureAwait(false);
 
         if (claimed == null) return false;
@@ -64,22 +90,20 @@ public sealed class AssistantRunWorker(ILifetimeScope root) : BackgroundService
         return true;
     }
 
-    private async Task<int> MaxConcurrentAsync(CancellationToken ct)
+    private async Task<AssistantWorkerSettings> LoadSettingsAsync(CancellationToken ct)
     {
-        await using var scope = root.BeginLifetimeScope();
+        await using var scope = _root.BeginLifetimeScope();
 
-        var settings = await scope.Resolve<IAssistantModelDataProvider>().GetAsync(ct).ConfigureAwait(false);
-
-        return Math.Max(1, settings?.MaxConcurrentConversations ?? AssistantModelLimits.DefaultMaxConcurrentConversations);
+        return AssistantWorkerSettingsCache.From(await scope.Resolve<IAssistantModelDataProvider>().GetAsync(ct).ConfigureAwait(false));
     }
 
-    private Task<ClaimedRun> ClaimAsync(CancellationToken ct) => root.Resolve<IAssistantRunStore>().TryClaimAsync(WorkerId, AssistantRunTimings.Lease, ct);
+    private Task<ClaimedRun> ClaimAsync(CancellationToken ct) => _root.Resolve<IAssistantRunStore>().TryClaimAsync(WorkerId, AssistantRunTimings.Lease, ct);
 
     private async Task RunOneAsync(ClaimedRun claimed, CancellationToken stoppingToken)
     {
         try
         {
-            await using var scope = root.BeginLifetimeScope();
+            await using var scope = _root.BeginLifetimeScope();
 
             await scope.Resolve<AssistantRunExecution>().RunAsync(claimed, stoppingToken).ConfigureAwait(false);
         }

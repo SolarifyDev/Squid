@@ -283,7 +283,7 @@ public class AssistantRunExecutionTests
     }
 
     [Fact]
-    public async Task AWorkerThatIsShuttingDown_WritesNothing_SoTheRunIsTakenOverAfterItsLease()
+    public async Task AWorkerThatIsShuttingDown_WritesNothingButReleasesItsLease_SoTheRunIsTakenOverAtOnce()
     {
         using var stopping = new CancellationTokenSource();
 
@@ -292,6 +292,9 @@ public class AssistantRunExecutionTests
         await RunAsync(stopping.Token);
 
         _store.Outcome.ShouldBeNull();
+        _store.Released.ShouldBe([1], "its lease is let go at once, so another replica need not wait for it to run out");
+        _store.Messages.Count.ShouldBe(1);
+        _store.Kinds.ShouldNotContain(AssistantEventKinds.RunFinished);
     }
 
     private static IEnumerable<ModelStreamEvent> StopThenText(CancellationTokenSource stopping)
@@ -310,7 +313,19 @@ public class AssistantRunExecutionTests
         await RunAsync();
 
         _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.AssistantDisabled);
+        _store.Outcome.Status.ShouldBe(AssistantRunStatus.Failed);
+        _store.Outcome.ErrorMessage.ShouldContain("switched off");
         _model.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AnAssistantWithNoSettingsRowAtAll_FailsTheRunAsDisabled_Too()
+    {
+        var execution = new AssistantRunExecution(_store, new FakeAssistantModelDataProvider(), new ModelClientRegistry([new ScriptedModel((_, _) => ScriptedModel.Text("never"))]), _tools, Catalog(), new Mock<ISpaceDataProvider>().Object, _policies.Object);
+
+        await execution.RunAsync(_claim, CancellationToken.None);
+
+        _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.AssistantDisabled);
     }
 
     [Fact]
