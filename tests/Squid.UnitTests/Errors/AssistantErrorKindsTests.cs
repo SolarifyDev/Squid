@@ -1,0 +1,70 @@
+using System.Linq;
+using System.Net;
+using Squid.Api.Errors;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Settings.Exceptions;
+
+namespace Squid.UnitTests.Errors;
+
+/// <summary>
+/// The error kinds of the assistant's HTTP errors are a contract with the web client, which switches on them instead of matching message text: a rename breaks the client silently,
+/// so each literal is pinned here, together with the status and the envelope that carries it.
+/// </summary>
+public class AssistantErrorKindsTests
+{
+    public static TheoryData<Exception, string, HttpStatusCode> Cases() => new()
+    {
+        { new AssistantNotEnabledException(), "AssistantNotEnabled", HttpStatusCode.Conflict },
+        { new AssistantRunActiveException(Guid.NewGuid()), "AssistantRunActive", HttpStatusCode.Conflict },
+        { new AssistantSpaceDisabledException(1), "AssistantSpaceDisabled", HttpStatusCode.Forbidden },
+        { new AssistantSpaceNotAccessibleException(1), "AssistantSpaceNotAccessible", HttpStatusCode.Forbidden },
+        { new AssistantSpaceRequiredException(), "AssistantSpaceRequired", HttpStatusCode.BadRequest },
+        { new AssistantConversationNotFoundException(Guid.NewGuid()), "AssistantConversationNotFound", HttpStatusCode.NotFound },
+        { new AssistantRunNotFoundException(Guid.NewGuid()), "AssistantRunNotFound", HttpStatusCode.NotFound },
+        { new AssistantMessageInvalidException("it is empty"), "AssistantMessageInvalid", HttpStatusCode.BadRequest },
+        { new AssistantModelFormatNotFoundException("x"), "AssistantModelFormatNotFound", HttpStatusCode.BadRequest },
+        { new AssistantModelSettingsInvalidException(["p"]), "AssistantModelSettingsInvalid", HttpStatusCode.BadRequest },
+        { new AssistantModelKeyNeedsReentryException(), "AssistantModelKeyNeedsReentry", HttpStatusCode.BadRequest },
+        { new AssistantModelNotTestedException(), "AssistantModelNotTested", HttpStatusCode.Conflict },
+        { new AssistantModelSettingsConcurrentChangeException(), "AssistantModelSettingsConcurrentChange", HttpStatusCode.Conflict },
+        { new Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException("assistant"), "InteractiveSessionRequired", HttpStatusCode.Forbidden }
+    };
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void EachAssistantError_AnswersItsStatus_AndItsStableKind(Exception exception, string kind, HttpStatusCode status)
+    {
+        var response = SquidErrorResponses.From(exception);
+
+        response.ErrorKind.ShouldBe(kind);
+        response.Code.ShouldBe(status);
+    }
+
+    [Fact]
+    public void TheKindLiterals_ArePinned()
+    {
+        AssistantNotEnabledException.ErrorKind.ShouldBe("AssistantNotEnabled");
+        AssistantRunActiveException.ErrorKind.ShouldBe("AssistantRunActive");
+        AssistantSpaceDisabledException.ErrorKind.ShouldBe("AssistantSpaceDisabled");
+        AssistantSpaceNotAccessibleException.ErrorKind.ShouldBe("AssistantSpaceNotAccessible");
+        AssistantSpaceRequiredException.ErrorKind.ShouldBe("AssistantSpaceRequired");
+        AssistantConversationNotFoundException.ErrorKind.ShouldBe("AssistantConversationNotFound");
+        AssistantRunNotFoundException.ErrorKind.ShouldBe("AssistantRunNotFound");
+        AssistantMessageInvalidException.ErrorKind.ShouldBe("AssistantMessageInvalid");
+        AssistantModelFormatNotFoundException.ErrorKind.ShouldBe("AssistantModelFormatNotFound");
+        AssistantModelSettingsInvalidException.ErrorKind.ShouldBe("AssistantModelSettingsInvalid");
+        AssistantModelKeyNeedsReentryException.ErrorKind.ShouldBe("AssistantModelKeyNeedsReentry");
+        AssistantModelNotTestedException.ErrorKind.ShouldBe("AssistantModelNotTested");
+        AssistantModelSettingsConcurrentChangeException.ErrorKind.ShouldBe("AssistantModelSettingsConcurrentChange");
+        Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException.ErrorKind.ShouldBe("InteractiveSessionRequired");
+    }
+
+    [Fact]
+    public void EveryAssistantExceptionThatDeclaresAKind_IsMappedToIt()
+    {
+        var declared = typeof(AssistantNotEnabledException).Assembly.GetTypes().Where(t => t.Namespace?.StartsWith("Squid.Core.Services.Assistant") == true && typeof(Exception).IsAssignableFrom(t) && t.GetField("ErrorKind") != null).Select(t => t.Name).Order().ToList();
+        var mapped = Cases().Select(c => c[0].GetType().Name).Where(n => n.StartsWith("Assistant")).Order().ToList();
+
+        declared.ShouldBe(mapped);
+    }
+}

@@ -7,6 +7,7 @@ using Squid.Message.Commands.Assistant;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Models.Assistant;
 using Squid.Message.Requests;
+using Squid.Message.Requests.Assistant;
 using Squid.Message.Response;
 
 namespace Squid.Core.Services.Assistant.Conversations;
@@ -28,7 +29,7 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
         return await store.CreateAsync(userId, spaceId, command.Title?.Trim(), ct).ConfigureAwait(false);
     }
 
-    public async Task<PagedResult<AssistantConversationDto>> ListAsync(PagedRequest page, CancellationToken ct) => await store.ListAsync(EnsureUser(), page.Skip, Math.Clamp(page.Take, 1, PagedRequest.MaxTake), ct).ConfigureAwait(false);
+    public async Task<PagedResult<AssistantConversationDto>> ListAsync(ListAssistantConversationsRequest request, CancellationToken ct) => await store.ListAsync(EnsureUser(), request.SpaceId ?? throw new AssistantSpaceRequiredException(), request.Skip, Math.Clamp(request.Take, 1, PagedRequest.MaxTake), ct).ConfigureAwait(false);
 
     public async Task<AssistantConversationDetailDto> GetAsync(Guid conversationId, CancellationToken ct)
     {

@@ -4,10 +4,11 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Requests.Assistant;
 
-/// <summary>The caller's own conversations, most recently updated first. Someone else's are never listed.</summary>
-[MessageSummary("List your assistant conversations.")]
-public class ListAssistantConversationsRequest : PagedRequest, IRequest
+/// <summary>The caller's own conversations in one space, most recently updated first. Someone else's, and those of other spaces, are never listed.</summary>
+[MessageSummary("List your assistant conversations in a space.")]
+public class ListAssistantConversationsRequest : PagedRequest, IRequest, ISpaceScoped
 {
+    public int? SpaceId { get; set; }
 }
 
 public class ListAssistantConversationsResponse : SquidResponse<PagedResult<AssistantConversationDto>>

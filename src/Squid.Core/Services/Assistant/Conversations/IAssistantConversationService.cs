@@ -1,6 +1,6 @@
 using Squid.Message.Commands.Assistant;
 using Squid.Message.Models.Assistant;
-using Squid.Message.Requests;
+using Squid.Message.Requests.Assistant;
 using Squid.Message.Response;
 
 namespace Squid.Core.Services.Assistant.Conversations;
@@ -13,7 +13,7 @@ public interface IAssistantConversationService : IScopedDependency
 {
     Task<AssistantConversationDto> CreateAsync(CreateAssistantConversationCommand command, CancellationToken ct);
 
-    Task<PagedResult<AssistantConversationDto>> ListAsync(PagedRequest page, CancellationToken ct);
+    Task<PagedResult<AssistantConversationDto>> ListAsync(ListAssistantConversationsRequest request, CancellationToken ct);
 
     Task<AssistantConversationDetailDto> GetAsync(Guid conversationId, CancellationToken ct);
 
