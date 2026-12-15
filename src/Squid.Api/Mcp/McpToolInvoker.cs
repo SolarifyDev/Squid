@@ -143,7 +143,15 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
     {
         LogFailure(exception);
 
-        return McpToolResults.Error(exception, IsRetryOfAnAnsweredApply(exception) ? McpNextSteps.AlreadyApplied : null);
+        return McpToolResults.Error(exception, NextStepOverride(exception));
+    }
+
+    // Two answers the generic next step would get wrong: a retry whose stored result stands, and, for the in-product assistant, a confirmation it can only wait for (its own confirmedPlanId counts for nothing).
+    private string NextStepOverride(Exception exception)
+    {
+        if (IsRetryOfAnAnsweredApply(exception)) return McpNextSteps.AlreadyApplied;
+
+        return exception is PlanConfirmationRequiredException && provenance.Current.Origin == Squid.Message.Enums.AiAgents.CallerOrigin.Assistant ? McpNextSteps.AwaitPersonsApproval : null;
     }
 
     // The key derived from the token names one plan, so a reuse under it is a retry of that plan's apply that no longer matches what was stored:

@@ -18,6 +18,12 @@ public static class AssistantEventKinds
     /// <summary>A turn's messages were saved (payload: <c>turn</c>).</summary>
     public const string TurnCompleted = "turn.completed";
 
+    /// <summary>The run stopped to wait for a person to approve the plan it asked to apply (payload: <c>planId</c>, <c>toolCallId</c>, <c>expiresAt</c>, <c>confirmation</c>: the summary the server built, never the model's words).</summary>
+    public const string ApprovalRequested = "approval.requested";
+
+    /// <summary>A run that waited for an approval was taken up again, and how it went (payload: <c>planId</c>, <c>outcome</c>: <c>approved</c>, <c>rejected</c> or <c>expired</c>).</summary>
+    public const string ApprovalDecided = "approval.decided";
+
     /// <summary>The run failed (payload: <c>kind</c>, <c>message</c>); <see cref="RunFinished"/> follows.</summary>
     public const string RunFailed = "run.failed";
 

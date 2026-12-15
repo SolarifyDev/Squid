@@ -3,6 +3,7 @@ using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
+using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
@@ -178,6 +179,7 @@ public static class SquidErrorResponses
         AiAgentWritesDisabledException => HttpStatusCode.Forbidden,
         NotAvailableToAiAgentsException => HttpStatusCode.Forbidden,
         AiAgentSpaceUnresolvedException => HttpStatusCode.Forbidden,
+        AssistantWriteRefusedException => HttpStatusCode.Forbidden,
         PlanRequiredException => HttpStatusCode.PreconditionRequired,
         IdempotencyKeyRequiredException => HttpStatusCode.PreconditionRequired,
         PlanTokenInvalidException => HttpStatusCode.BadRequest,
@@ -222,7 +224,7 @@ public static class SquidErrorResponses
         _ => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message
     };
 
-    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception);
 
     private static string RunbookErrorKind(Exception exception) => exception is RunbookValidationException validation ? validation.Code : null;
 
@@ -261,6 +263,8 @@ public static class SquidErrorResponses
         PlanRequestMismatchException => PlanRequestMismatchException.ErrorKind,
         PlanDriftedException => PlanDriftedException.ErrorKind,
         PlanConfirmationRequiredException => PlanConfirmationRequiredException.ErrorKind,
+        AssistantOperationNotAllowedException => AssistantOperationNotAllowedException.ErrorKind,
+        AssistantProtectedEnvironmentException => AssistantProtectedEnvironmentException.ErrorKind,
         PlanApplyInProgressException => PlanApplyInProgressException.ErrorKind,
         PlanRejectedException => PlanRejectedException.ErrorKind,
         PlanApprovalNotFoundException => PlanApprovalNotFoundException.ErrorKind,
@@ -297,6 +301,24 @@ public static class SquidErrorResponses
         TargetEnrollmentOutsideTicketException => TargetEnrollmentOutsideTicketException.ErrorKind,
         TargetEnrollmentServerUrlMissingException => TargetEnrollmentServerUrlMissingException.ErrorKind,
         TargetEnrollmentTicketRevokedException => TargetEnrollmentTicketRevokedException.ErrorKind,
+        _ => null
+    };
+
+    private static string AssistantErrorKind(Exception exception) => exception switch
+    {
+        AssistantSpaceRequiredException => AssistantSpaceRequiredException.ErrorKind,
+        AssistantRunActiveException => AssistantRunActiveException.ErrorKind,
+        AssistantMessageInvalidException => AssistantMessageInvalidException.ErrorKind,
+        AssistantSpaceDisabledException => AssistantSpaceDisabledException.ErrorKind,
+        AssistantSpaceNotAccessibleException => AssistantSpaceNotAccessibleException.ErrorKind,
+        AssistantRunNotFoundException => AssistantRunNotFoundException.ErrorKind,
+        AssistantConversationNotFoundException => AssistantConversationNotFoundException.ErrorKind,
+        AssistantNotEnabledException => AssistantNotEnabledException.ErrorKind,
+        AssistantModelNotTestedException => AssistantModelNotTestedException.ErrorKind,
+        AssistantModelKeyNeedsReentryException => AssistantModelKeyNeedsReentryException.ErrorKind,
+        AssistantModelSettingsInvalidException => AssistantModelSettingsInvalidException.ErrorKind,
+        AssistantModelSettingsConcurrentChangeException => AssistantModelSettingsConcurrentChangeException.ErrorKind,
+        AssistantModelFormatNotFoundException => AssistantModelFormatNotFoundException.ErrorKind,
         _ => null
     };
 

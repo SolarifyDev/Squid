@@ -2,6 +2,9 @@ using System.Net;
 using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Settings.Exceptions;
+using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
@@ -34,6 +37,9 @@ public static class McpNextSteps
     public const string PreviewFirst = "This operation changes state: preview it with squid_preview_plan (or a squid_plan_* tool), then apply the plan with squid_apply_plan.";
 
     public const string PreviewAgain = "Preview the same operations again (squid_preview_plan, or the squid_plan_* tool you used), then apply the new plan with squid_apply_plan.";
+
+    /// <summary>For the in-product assistant, whose plan waits for a person's approval: its own <c>confirmedPlanId</c> counts for nothing, so all it can do is wait.</summary>
+    public const string AwaitPersonsApproval = "Nothing changed. The person was asked to approve this plan in Squid and has not yet: tell them it waits for their approval, and do not apply it again or try to confirm it yourself.";
 
     /// <summary>
     /// A retry of an apply under the key derived from its token that no longer matches what was stored: the plan was already applied with the
@@ -234,6 +240,8 @@ public static class McpNextSteps
         [OperationChangesStateException.ErrorKind] = PreviewFirst,
         [PlanDriftedException.ErrorKind] = PreviewAgain,
         [PlanExpiredException.ErrorKind] = PreviewAgain,
+        [AssistantOperationNotAllowedException.ErrorKind] = TellTheUser,
+        [AssistantProtectedEnvironmentException.ErrorKind] = TellTheUser,
         [PlanRejectedException.ErrorKind] = "The person rejected this plan, so it cannot be applied. Tell the user; only if they still want it, preview the plan again.",
         [PlanRequestMismatchException.ErrorKind] = PreviewAgain,
         [PlanTokenInvalidException.ErrorKind] = PreviewAgain,
@@ -294,6 +302,21 @@ public static class McpNextSteps
         [PlanIssueCodes.PackageVersionNotFound] = "Squid read the step's feed but found no version it may choose (none, only tags that are not versions, or none the channel's rules allow; the message says which): ask the user which version to use and pass it in selectedPackages, or, for the built-in feed, upload one with squid_prepare_package_upload; do not change the channel's rules unasked.",
         [PlanIssueCodes.FeedUnreachable] = "Squid could not read the step's feed (the message names the HTTP error or why): its address or credentials are wrong, or it is down. Tell the user, and do not retry until they fixed it; if they name a version, pass it in selectedPackages.",
         [PlanIssueCodes.ChannelRuleViolation] = "A package version breaks the channel's version rules: pick an allowed version in selectedPackages, or ask the user; do not change the rules unasked.",
+
+        // The in-product assistant's conversations and settings (a person's own web client; an agent meets them only through a mistaken call)
+        [AssistantNotEnabledException.ErrorKind] = TellTheUser,
+        [AssistantRunActiveException.ErrorKind] = "The assistant is still answering in this conversation: wait for its run to finish or cancel it, then send again.",
+        [AssistantSpaceDisabledException.ErrorKind] = "AI agents are disabled in this space, so the assistant is too; tell the user, and do not retry.",
+        [AssistantSpaceNotAccessibleException.ErrorKind] = "The user is not a member of this space: tell the user, and do not retry.",
+        [AssistantSpaceRequiredException.ErrorKind] = "Pass spaceId (or the X-Space-Id header), then call again.",
+        [AssistantConversationNotFoundException.ErrorKind] = "There is no such conversation of this user: list the conversations for the space and use one of those ids.",
+        [AssistantRunNotFoundException.ErrorKind] = "There is no such run in this conversation: read the conversation for its runs and use one of those ids.",
+        [AssistantMessageInvalidException.ErrorKind] = "The message is empty or too long (the message says which): send a valid one.",
+        [AssistantModelFormatNotFoundException.ErrorKind] = "The assistant has no such model format: list the formats and use one of them.",
+        [AssistantModelSettingsInvalidException.ErrorKind] = "The model settings are not valid (the message says why): correct them, then save again.",
+        [AssistantModelKeyNeedsReentryException.ErrorKind] = "The endpoint moved to another host, so its API key must be typed again: ask the user for it, do not reuse the old one.",
+        [AssistantModelNotTestedException.ErrorKind] = "Run the connection test for exactly these settings, then save again.",
+        [AssistantModelSettingsConcurrentChangeException.ErrorKind] = "The settings changed at the same moment: read them again, then retry.",
 
         // Package uploads
         [PackageUploadTicketExpiredException.ErrorKind] = ResendUpload,

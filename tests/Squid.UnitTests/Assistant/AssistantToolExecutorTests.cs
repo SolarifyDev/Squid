@@ -117,7 +117,6 @@ public class AssistantToolExecutorTests
     }
 
     [Theory]
-    [InlineData(McpTools.ApplyPlan)]
     [InlineData(McpTools.PreparePackageUpload)]
     public async Task AToolThatChangesState_IsRefused_AndRunsNothing(string tool)
     {

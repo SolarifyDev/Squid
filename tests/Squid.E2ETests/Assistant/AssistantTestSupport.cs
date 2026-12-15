@@ -8,6 +8,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Squid.Api.Assistant;
 using Squid.Core.Persistence;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Deployments.Snapshots;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
 using Squid.Message.Models.Assistant;
@@ -42,5 +46,29 @@ public static class AssistantTestSupport
         var set = await administrator.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Put, "/api/v2/spaces/agent-policy", new { spaceId, agentAccess = access, mediumRiskMode = 1 }, spaceId: null);
 
         set.Status.ShouldBe(System.Net.HttpStatusCode.OK, set.Raw);
+    }
+
+    // A project with a release of its (empty) deployment process, and an environment its lifecycle allows: deployable.
+    public static async Task<(DeliveryWorld World, int ReleaseId)> ReleaseWorldAsync<T>(ApiHostE2EFixture<T> fixture)
+    {
+        var world = await DeliverySeed.CreateAsync(fixture, $"wg-{Guid.NewGuid():N}"[..20]);
+        var snapshotId = 0;
+
+        await fixture.Run<SquidDbContext, IDeploymentSnapshotService>(async (db, snapshots) =>
+        {
+            var processId = await db.Set<Project>().Where(p => p.Id == world.ProjectId).Select(p => p.DeploymentProcessId).SingleAsync();
+
+            snapshotId = (await snapshots.SnapshotProcessFromIdAsync(processId)).Id;
+        });
+
+        var release = new Release { Version = "1.0.0", ProjectId = world.ProjectId, ChannelId = world.ChannelId, ProjectDeploymentProcessSnapshotId = snapshotId, SpaceId = 1, LastModifiedDate = DateTimeOffset.UtcNow };
+
+        await fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            await repository.InsertAsync(release);
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        return (world, release.Id);
     }
 }

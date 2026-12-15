@@ -4,17 +4,18 @@ using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Assistant.Models;
 using Squid.Core.Services.Assistant.Runs;
 using Squid.Core.Services.Assistant.Settings;
+using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Spaces;
 using Squid.Message.Enums.Assistant;
 
 namespace Squid.Api.Assistant.Runs;
 
 /// <summary>
-/// One run, start to finish, on the worker that claimed it: heartbeat → not already cancelled → settings → owner → space allowed → messages → request parts → started → turns → finished. Each
+/// One run, start to finish, on the worker that claimed it: heartbeat → not already cancelled → settings → owner → space allowed → messages → request parts → started → settle what it waited for → turns → finished. Each
 /// step enriches <c>_ctx</c> or throws the exception of its own exit reason; <see cref="EndAsync"/> turns that into the run's last write. Every write of the run is compare-and-set on the attempt
 /// (see <see cref="IAssistantRunStore"/>): a worker that lost the run learns it from a refused write and writes nothing more.
 /// </summary>
-public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssistantModelDataProvider settingsProvider, IModelClientRegistry clients, IAssistantToolExecutor tools, McpToolCatalog catalog, ISpaceDataProvider spaces, ISpaceAgentPolicyService policies)
+public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssistantModelDataProvider settingsProvider, IModelClientRegistry clients, IAssistantToolExecutor tools, McpToolCatalog catalog, ISpaceDataProvider spaces, ISpaceAgentPolicyService policies, IPlanApprovals approvals)
 {
     private RunContext _ctx;
 
@@ -33,6 +34,7 @@ public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssi
             await LoadMessagesAsync();
             BuildRequestParts();
             await EmitStartedAsync();
+            await ResolveAwaitedApprovalAsync();
             await RunTurnsAsync();
             await FinishAsync(new RunOutcome(AssistantRunStatus.Completed));
         }

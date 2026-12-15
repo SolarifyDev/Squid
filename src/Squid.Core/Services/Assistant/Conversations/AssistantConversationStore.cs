@@ -17,15 +17,15 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
     private const string CreateSql = "INSERT INTO assistant_conversation (id, user_id, space_id, title) VALUES ($1, $2, $3, $4) RETURNING " + ConversationColumns;
 
-    private const string ListSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE user_id = $1 ORDER BY updated_date DESC, id LIMIT $2 OFFSET $3";
+    private const string ListSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE user_id = $1 AND space_id = $2 ORDER BY updated_date DESC, id LIMIT $3 OFFSET $4";
 
-    private const string CountSql = "SELECT count(*) FROM assistant_conversation WHERE user_id = $1";
+    private const string CountSql = "SELECT count(*) FROM assistant_conversation WHERE user_id = $1 AND space_id = $2";
 
     private const string FindSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE id = $1 AND user_id = $2";
 
     private const string MessagesSql = "SELECT seq, content_json, created_date FROM assistant_message WHERE conversation_id = $1 ORDER BY seq";
 
-    private const string ActiveRunSql = "SELECT " + RunColumns + " FROM assistant_run WHERE conversation_id = $1 AND status IN ('Queued', 'Running', 'Cancelling')";
+    private const string ActiveRunSql = "SELECT " + RunColumns + " FROM assistant_run WHERE conversation_id = $1 AND status IN ('Queued', 'Running', 'Cancelling', 'AwaitingApproval')";
 
     private const string RunSql = "SELECT " + RunColumns + " FROM assistant_run WHERE conversation_id = $1 AND id = $2";
 
@@ -37,10 +37,13 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
     private const string InsertRunSql = "INSERT INTO assistant_run (id, conversation_id, status) VALUES ($1, $2, 'Queued') RETURNING " + RunColumns;
 
-    // A queued run has no worker: it ends here, with the final event a stream waits for. A running one is only marked: its worker sees the mark at its next heartbeat and ends it.
-    private const string CancelSql = "UPDATE assistant_run SET status = CASE WHEN status = 'Queued' THEN 'Cancelled' ELSE 'Cancelling' END, finished_date = CASE WHEN status = 'Queued' THEN now() ELSE finished_date END WHERE id = $1 AND conversation_id = $2 AND status IN ('Queued', 'Running') RETURNING status";
+    // A queued run, and one waiting for an approval, has no worker: it ends here, with the final event a stream waits for. A running one is only marked: its worker sees the mark at its next heartbeat and ends it.
+    private const string CancelSql = "UPDATE assistant_run SET status = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN 'Cancelled' ELSE 'Cancelling' END, finished_date = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN now() ELSE finished_date END WHERE id = $1 AND conversation_id = $2 AND status IN ('Queued', 'Running', 'AwaitingApproval') RETURNING status, input_tokens, output_tokens";
 
-    private const string InsertFinalEventSql = "INSERT INTO assistant_event (run_id, seq, kind, payload_json) VALUES ($1, 1, $2, $3)";
+    // Before the run's own update, so the locks are taken in the order a decision takes them (the approval, then the run): a person's approval and this cancel never wait for each other in a circle. Only for a run of this conversation that is waiting.
+    private const string RejectAwaitedSql = "UPDATE plan_approval SET status = 3, decided_at = now() WHERE run_id = $1 AND status = 1 AND EXISTS (SELECT 1 FROM assistant_run WHERE id = $1 AND conversation_id = $2 AND status = 'AwaitingApproval')";
+
+    private const string InsertFinalEventSql = "INSERT INTO assistant_event (run_id, seq, kind, payload_json) SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3 FROM assistant_event WHERE run_id = $1";
 
     private const string EventsSql = "SELECT seq, kind, payload_json, created_date FROM assistant_event WHERE run_id = $1 AND seq > $2 ORDER BY seq LIMIT $3";
 
@@ -51,10 +54,10 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         return rows.Single();
     }
 
-    public async Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int skip, int take, CancellationToken ct)
+    public async Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int spaceId, int skip, int take, CancellationToken ct)
     {
-        var items = await db.QueryAsync(ListSql, [userId, take, skip], ReadConversation, ct).ConfigureAwait(false);
-        var total = await db.QueryAsync(CountSql, [userId], r => (int)r.GetInt64(0), ct).ConfigureAwait(false);
+        var items = await db.QueryAsync(ListSql, [userId, spaceId, take, skip], ReadConversation, ct).ConfigureAwait(false);
+        var total = await db.QueryAsync(CountSql, [userId, spaceId], r => (int)r.GetInt64(0), ct).ConfigureAwait(false);
 
         return new PagedResult<AssistantConversationDto> { Items = items, TotalCount = total.Single() };
     }
@@ -97,9 +100,11 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-        var statuses = await AssistantDb.QueryAsync(connection, transaction, CancelSql, [runId, conversationId], r => r.GetString(0), ct).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, RejectAwaitedSql, runId, conversationId).ConfigureAwait(false);
 
-        if (statuses.SingleOrDefault() == nameof(AssistantRunStatus.Cancelled)) await AssistantDb.ExecuteAsync(connection, transaction, InsertFinalEventSql, runId, AssistantEventKinds.RunFinished, FinishedPayload()).ConfigureAwait(false);
+        var cancelled = await AssistantDb.QueryAsync(connection, transaction, CancelSql, [runId, conversationId], r => (Status: r.GetString(0), Input: r.GetInt64(1), Output: r.GetInt64(2)), ct).ConfigureAwait(false);
+
+        if (cancelled.SingleOrDefault().Status == nameof(AssistantRunStatus.Cancelled)) await AssistantDb.ExecuteAsync(connection, transaction, InsertFinalEventSql, runId, AssistantEventKinds.RunFinished, FinishedPayload(cancelled.Single().Input, cancelled.Single().Output)).ConfigureAwait(false);
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
@@ -136,7 +141,7 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         }
     }
 
-    private static string FinishedPayload() => System.Text.Json.JsonSerializer.Serialize(new { status = nameof(AssistantRunStatus.Cancelled), inputTokens = 0, outputTokens = 0 });
+    private static string FinishedPayload(long inputTokens, long outputTokens) => System.Text.Json.JsonSerializer.Serialize(new { status = nameof(AssistantRunStatus.Cancelled), inputTokens, outputTokens });
 
     private static string TitleOf(string text)
     {

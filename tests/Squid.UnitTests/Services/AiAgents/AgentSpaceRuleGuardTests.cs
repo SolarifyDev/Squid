@@ -57,7 +57,6 @@ public class AgentSpaceRuleGuardTests
         "GetUsersRequest",
         "ListActionTypesRequest",
         "ListApiKeysRequest",
-        "ListAssistantConversationsRequest",
         "ListAssistantModelFormatsRequest",
         "ListPackageStoreProvidersRequest",
         "ListPackageStoresRequest",

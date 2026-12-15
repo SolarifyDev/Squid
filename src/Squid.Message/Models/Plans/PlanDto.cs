@@ -29,4 +29,10 @@ public class PlanDto
     /// token.
     /// </summary>
     public List<PlanSecretNeededDto> SecretsNeeded { get; set; } = [];
+
+    /// <summary>
+    /// Why the in-product assistant cannot apply this plan (an operation it may not apply, a protected environment), one issue each; only
+    /// filled for a preview the assistant made. The assistant may still preview and explain any plan: it only cannot apply this one.
+    /// </summary>
+    public List<PlanIssueDto> AssistantRefusals { get; set; } = [];
 }

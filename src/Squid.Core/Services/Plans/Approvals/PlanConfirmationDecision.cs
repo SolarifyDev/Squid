@@ -1,3 +1,4 @@
+using Squid.Message.Enums;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Plans;
 
@@ -24,6 +25,9 @@ public static class PlanConfirmationDecision
 {
     /// <summary>What an approval is recorded as in the plan-applied event: no caller supplied it.</summary>
     public const string ApprovalMethod = "approval";
+
+    /// <summary>Whether a plan of <paramref name="risk"/> needs a person's confirmation: a High risk one, and for the in-product assistant every one, whatever its risk.</summary>
+    public static bool IsRequired(CallerOrigin origin, ChangeRisk risk) => origin == CallerOrigin.Assistant || risk == ChangeRisk.High;
 
     /// <summary>
     /// A rejection beats everything: the person's no cannot be overridden by the caller's own fields. Otherwise the caller's own fields confirm unless the

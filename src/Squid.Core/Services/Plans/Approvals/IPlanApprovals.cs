@@ -12,13 +12,13 @@ namespace Squid.Core.Services.Plans.Approvals;
 /// </summary>
 public interface IPlanApprovals : IScopedDependency
 {
-    /// <summary>Records the plan as waiting for its person's approval with the summary built for them. A row that exists in any state is left exactly as it is.</summary>
-    Task RecordPendingAsync(PlanTokenPayload token, PlanConfirmationDto confirmation, CancellationToken ct);
+    /// <summary>Records the plan as waiting for its person's approval with the summary built for them, who asked for it and, for the assistant, which run. A row that exists in any state is left exactly as it is.</summary>
+    Task RecordPendingAsync(PlanTokenPayload token, PlanConfirmationDto confirmation, PlanApprovalRequesterDto requester, Guid? runId, CancellationToken ct);
 
     /// <summary>The status of the approval of <paramref name="planId"/> that belongs to <paramref name="userId"/>; null when there is none (or it belongs to someone else).</summary>
     Task<PlanApprovalStatus?> FindAsync(string planId, int userId, CancellationToken ct);
 
-    /// <summary>Moves a pending, unexpired approval of <paramref name="userId"/> to <paramref name="decision"/> (Approved or Rejected); false when it was not pending, expired, or not theirs.</summary>
+    /// <summary>Moves a pending, unexpired approval of <paramref name="userId"/> to <paramref name="decision"/> (Approved or Rejected); false when it was not pending, expired, or not theirs. When the approval was asked for by an assistant run that is waiting for it, that run is queued again in the same transaction as the decision.</summary>
     Task<bool> DecideAsync(string planId, int userId, PlanApprovalStatus decision, CancellationToken ct);
 
     /// <summary>The approval as stored; null when there is none (or it belongs to someone else).</summary>

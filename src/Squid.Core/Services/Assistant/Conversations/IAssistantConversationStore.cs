@@ -8,7 +8,7 @@ public interface IAssistantConversationStore : ISingletonDependency
 {
     Task<AssistantConversationDto> CreateAsync(int userId, int spaceId, string title, CancellationToken ct);
 
-    Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int skip, int take, CancellationToken ct);
+    Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int spaceId, int skip, int take, CancellationToken ct);
 
     /// <summary>The user's own conversation; null when there is none with the id or it is someone else's.</summary>
     Task<AssistantConversationDto> FindAsync(Guid conversationId, int userId, CancellationToken ct);
@@ -26,7 +26,7 @@ public interface IAssistantConversationStore : ISingletonDependency
     Task<AssistantMessageSentDto> SendAsync(Guid conversationId, int userId, string text, CancellationToken ct);
 
     /// <summary>
-    /// Asks an active run to stop: a queued run ends as Cancelled at once (with its final event), a running one becomes Cancelling and its worker ends it. A run that already ended is
+    /// Asks an active run to stop: a queued run, or one waiting for a person's approval, ends as Cancelled at once (with its final event; the waiting run's pending approval is rejected in the same transaction), a running one becomes Cancelling and its worker ends it. A run that already ended is
     /// returned as it is. Null when the run is not in the user's conversation.
     /// </summary>
     Task<AssistantRunDto> CancelAsync(Guid conversationId, Guid runId, int userId, CancellationToken ct);

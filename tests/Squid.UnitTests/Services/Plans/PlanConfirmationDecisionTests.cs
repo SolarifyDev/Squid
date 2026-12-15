@@ -1,4 +1,5 @@
 using Squid.Core.Services.Plans.Approvals;
+using Squid.Message.Enums;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Plans;
 
@@ -49,6 +50,25 @@ public class PlanConfirmationDecisionTests
         foreach (var legacy in new[] { true, false })
             foreach (var resuming in new[] { true, false })
                 PlanConfirmationDecision.Decide(origin, legacy, PlanApprovalStatus.Rejected, resuming).ShouldBe(PlanConfirmedBy.Nobody);
+    }
+
+    // Whether a plan needs a person at all: only High does, except that every change the in-product assistant applies does.
+    [Theory]
+    [InlineData(CallerOrigin.None, ChangeRisk.Low, false)]
+    [InlineData(CallerOrigin.None, ChangeRisk.Medium, false)]
+    [InlineData(CallerOrigin.None, ChangeRisk.High, true)]
+    [InlineData(CallerOrigin.AiAgentKey, ChangeRisk.Low, false)]
+    [InlineData(CallerOrigin.AiAgentKey, ChangeRisk.Medium, false)]
+    [InlineData(CallerOrigin.AiAgentKey, ChangeRisk.High, true)]
+    [InlineData(CallerOrigin.Mcp, ChangeRisk.Low, false)]
+    [InlineData(CallerOrigin.Mcp, ChangeRisk.Medium, false)]
+    [InlineData(CallerOrigin.Mcp, ChangeRisk.High, true)]
+    [InlineData(CallerOrigin.Assistant, ChangeRisk.Low, true)]
+    [InlineData(CallerOrigin.Assistant, ChangeRisk.Medium, true)]
+    [InlineData(CallerOrigin.Assistant, ChangeRisk.High, true)]
+    public void IsRequired_FollowsTheMatrix(CallerOrigin origin, ChangeRisk risk, bool expected)
+    {
+        PlanConfirmationDecision.IsRequired(origin, risk).ShouldBe(expected);
     }
 
     [Fact]
