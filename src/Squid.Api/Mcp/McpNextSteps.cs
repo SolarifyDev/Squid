@@ -45,6 +45,8 @@ public static class McpNextSteps
     /// A retry of an apply under the key derived from its token that no longer matches what was stored: the plan was already applied with the
     /// confirmation it got then (when Squid asked the person, the model cannot send that answer again). Its result stands.
     /// </summary>
+    public const string AwaitPersonsApproval = "Nothing changed. The person was asked to approve this plan in Squid and has not yet: tell them it waits for their approval, and do not apply it again or try to confirm it yourself.";
+
     public const string AlreadyApplied = "This plan was already applied, with the confirmation it got then (which this call does not repeat). Do not apply it again: follow a deployment with squid_wait_task (its taskId was in the first result) or read what it created with the list tools.";
 
     public static string For(SquidResponse envelope, Exception exception) => ForErrorKind(envelope, exception) ?? ForStatus(envelope);
