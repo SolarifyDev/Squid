@@ -32,4 +32,5 @@ public static class EncryptionPurposes
     public const string OctopusExportPassword = "octopus.export.password";
     public const string OctopusSessionFileKey = "octopus.session.file.key";
     public const string ServerSecret = "server.secret";
+    public const string AssistantModel = "assistant.model";
 }

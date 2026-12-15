@@ -14,6 +14,7 @@ using Squid.Api.Filters;
 using Squid.Core.Middlewares.DryRun;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
@@ -78,6 +79,11 @@ public class SquidErrorResponsesTests
         { typeof(OctopusImportHistoryStagingLostException), HttpStatusCode.Conflict },
         { typeof(OctopusImportStorageException), HttpStatusCode.InsufficientStorage },
         { typeof(PackageStoreNotFoundException), HttpStatusCode.NotFound },
+        { typeof(AssistantModelFormatNotFoundException), HttpStatusCode.BadRequest },
+        { typeof(AssistantModelSettingsInvalidException), HttpStatusCode.BadRequest },
+        { typeof(AssistantModelKeyNeedsReentryException), HttpStatusCode.BadRequest },
+        { typeof(AssistantModelNotTestedException), HttpStatusCode.Conflict },
+        { typeof(AssistantModelSettingsConcurrentChangeException), HttpStatusCode.Conflict },
         { typeof(NoDefaultPackageStoreException), HttpStatusCode.NotFound },
         { typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict },
         { typeof(DefaultPackageStoreDeletionException), HttpStatusCode.Conflict },
