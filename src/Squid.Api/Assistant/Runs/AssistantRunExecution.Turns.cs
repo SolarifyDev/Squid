@@ -21,6 +21,8 @@ public sealed partial class AssistantRunExecution
 
             var messages = await AnswerToolCallsAsync(finished);
 
+            await PauseIfWaitingAsync(turn, messages, finished.Usage);
+
             await SaveTurnAsync(turn, messages, finished.Usage);
 
             if (finished.Message.ToolCalls.Count == 0) return;
@@ -43,7 +45,7 @@ public sealed partial class AssistantRunExecution
     {
         var messages = new List<ModelMessage> { finished.Message };
 
-        foreach (var call in finished.Message.ToolCalls) messages.Add(await ExecuteToolAsync(call));
+        foreach (var call in finished.Message.ToolCalls) messages.Add(_ctx.Awaiting == null ? await ExecuteToolAsync(call) : SkippedWhileWaiting(call));
 
         return messages;
     }
@@ -91,7 +93,10 @@ public sealed partial class AssistantRunExecution
     {
         await EmitAsync(AssistantEventKinds.ToolStarted, new { id = call.Id, name = call.Name });
 
-        var result = await RunToolAsync(call);
+        var result = await WaitForApprovalIfAskedAsync(call, await RunToolAsync(call));
+
+        if (_ctx.Awaiting?.ToolCallId == call.Id) return ModelMessage.FromToolResult(call.Id, result.Text);
+
         var text = AssistantToolResultLimits.Cap(result.Text);
 
         await EmitAsync(AssistantEventKinds.ToolFinished, new { id = call.Id, name = call.Name, isError = result.IsError, preview = AssistantToolResultLimits.Preview(text) });

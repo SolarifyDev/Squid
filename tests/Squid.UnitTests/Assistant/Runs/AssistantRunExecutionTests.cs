@@ -10,6 +10,7 @@ using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Assistant.Models;
 using Squid.Core.Services.Assistant.Models.Exceptions;
 using Squid.Core.Services.Assistant.Runs;
+using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Spaces;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Assistant;
@@ -25,6 +26,7 @@ public class AssistantRunExecutionTests
     private readonly InMemoryRunStore _store = new();
     private readonly FakeAssistantModelDataProvider _settings = new();
     private readonly Mock<ISpaceAgentPolicyService> _policies = new();
+    private readonly Mock<IPlanApprovals> _approvals = new();
     private readonly ScriptedToolExecutor _tools;
     private readonly ClaimedRun _claim = new(Guid.NewGuid(), Guid.NewGuid(), 1, AssistantRunStatus.Running);
 
@@ -51,7 +53,7 @@ public class AssistantRunExecutionTests
 
         space.Setup(s => s.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 7, Name = "Payments" });
 
-        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, Catalog(), space.Object, _policies.Object);
+        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, Catalog(), space.Object, _policies.Object, _approvals.Object);
 
         await execution.RunAsync(claim ?? _claim, workerToken);
     }
@@ -321,7 +323,7 @@ public class AssistantRunExecutionTests
     [Fact]
     public async Task AnAssistantWithNoSettingsRowAtAll_FailsTheRunAsDisabled_Too()
     {
-        var execution = new AssistantRunExecution(_store, new FakeAssistantModelDataProvider(), new ModelClientRegistry([new ScriptedModel((_, _) => ScriptedModel.Text("never"))]), _tools, Catalog(), new Mock<ISpaceDataProvider>().Object, _policies.Object);
+        var execution = new AssistantRunExecution(_store, new FakeAssistantModelDataProvider(), new ModelClientRegistry([new ScriptedModel((_, _) => ScriptedModel.Text("never"))]), _tools, Catalog(), new Mock<ISpaceDataProvider>().Object, _policies.Object, _approvals.Object);
 
         await execution.RunAsync(_claim, CancellationToken.None);
 

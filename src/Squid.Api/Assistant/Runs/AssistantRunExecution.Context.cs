@@ -3,6 +3,7 @@ using Squid.Core.Persistence.Entities.Assistant;
 using Squid.Core.Services.Assistant.Models;
 using Squid.Core.Services.Assistant.Runs;
 using Squid.Message.Models.Assistant;
+using Squid.Message.Models.Plans;
 
 namespace Squid.Api.Assistant.Runs;
 
@@ -40,6 +41,10 @@ public sealed partial class AssistantRunExecution
         public string SystemPrompt { get; set; }
         public IReadOnlyList<ModelToolDefinition> Tools { get; set; }
         public List<ModelMessage> Messages { get; set; }
+
+        // The apply this turn is waiting for a person to approve, once a call of it asked for one.
+        public AwaitingApproval Awaiting { get; set; }
+        public PlanConfirmationDto AwaitedConfirmation { get; set; }
 
         // The text of the turn that has not reached the stream yet.
         public StringBuilder PendingText { get; } = new();

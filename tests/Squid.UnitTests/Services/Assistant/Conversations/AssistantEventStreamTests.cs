@@ -93,4 +93,25 @@ public class AssistantEventStreamTests
 
         await Should.ThrowAsync<AssistantRunNotFoundException>(() => ReadAsync());
     }
+
+    [Theory]
+    [InlineData(AssistantRunStatus.AwaitingApproval, 2000)]
+    [InlineData(AssistantRunStatus.Running, 500)]
+    [InlineData(AssistantRunStatus.Queued, 500)]
+    public void ThePollIntervalIsLonger_OnlyWhileTheRunWaitsForAnApproval(AssistantRunStatus status, int milliseconds)
+    {
+        AssistantEventStream.PollIntervalFor(status).ShouldBe(TimeSpan.FromMilliseconds(milliseconds));
+    }
+
+    [Fact]
+    public async Task AWaitingRun_KeepsTheStreamOpen_AndDeliversTheEventsWrittenAfterTheDecision()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        _status = AssistantRunStatus.AwaitingApproval;
+        _store.Setup(s => s.ListEventsAsync(_run, 0, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => [Event(1, AssistantEventKinds.ApprovalRequested)]);
+        _store.SetupSequence(s => s.ListEventsAsync(_run, 1, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([Event(2, AssistantEventKinds.ApprovalDecided), Event(3, AssistantEventKinds.RunFinished)]);
+
+        (await ReadAsync(ct: cts.Token)).Select(e => e.Kind).ShouldBe([AssistantEventKinds.ApprovalRequested, AssistantEventKinds.ApprovalDecided, AssistantEventKinds.RunFinished]);
+    }
 }

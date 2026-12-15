@@ -26,6 +26,10 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
 
     public List<RunEvent> Events { get; } = [];
 
+    public RunPause Paused { get; private set; }
+
+    public RunResolution Resolved { get; private set; }
+
     public int Turns { get; private set; }
 
     public RunOutcome Outcome { get; private set; }
@@ -76,6 +80,39 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
             if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
 
             Events.AddRange(events);
+
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> PauseAsync(Guid runId, int attempt, RunPause pause, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
+
+            Paused = pause;
+            Messages.AddRange(pause.Messages);
+            Events.AddRange(pause.Events);
+            Turns++;
+            Usage = new ModelUsage(Usage.InputTokens + pause.Usage.InputTokens, Usage.OutputTokens + pause.Usage.OutputTokens);
+
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> ResolveAwaitedAsync(Guid runId, int attempt, RunResolution resolution, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
+
+            Resolved = resolution;
+
+            var index = Messages.FindLastIndex(m => m.Role == ModelRole.ToolResult && m.ToolCallId == resolution.Replacement.ToolCallId);
+
+            Messages[index] = resolution.Replacement;
+            Events.AddRange(resolution.Events);
 
             return Task.FromResult(true);
         }

@@ -70,7 +70,7 @@ public sealed partial class AssistantRunExecution
     // The run's last write, whatever stopped it. A worker that lost the run, or is shutting down, writes nothing: its lease runs out and another worker finishes the run.
     private async Task EndAsync(Exception ex)
     {
-        if (_ctx.Lost || ex is AssistantRunLostException) return;
+        if (_ctx.Lost || ex is AssistantRunLostException or AssistantRunAwaitingApprovalException) return;
 
         if (_ctx.WorkerToken.IsCancellationRequested)
         {

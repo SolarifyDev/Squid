@@ -115,27 +115,5 @@ public class AssistantWriteGatingE2ETests : IClassFixture<ApiHostE2EFixture<Assi
 
     private Task<string> DeploymentsAsync(int releaseId, int environmentId) => ScalarAsync(_fixture, $"SELECT count(*) FROM deployment WHERE release_id = {releaseId} AND environment_id = {environmentId}");
 
-    // A project with a release of its (empty) deployment process, and an environment its lifecycle allows: deployable.
-    private async Task<(DeliveryWorld World, int ReleaseId)> WorldAsync()
-    {
-        var world = await DeliverySeed.CreateAsync(_fixture, $"wg-{Guid.NewGuid():N}"[..20]);
-        var snapshotId = 0;
-
-        await _fixture.Run<SquidDbContext, IDeploymentSnapshotService>(async (db, snapshots) =>
-        {
-            var processId = await db.Set<Project>().Where(p => p.Id == world.ProjectId).Select(p => p.DeploymentProcessId).SingleAsync();
-
-            snapshotId = (await snapshots.SnapshotProcessFromIdAsync(processId)).Id;
-        });
-
-        var release = new Release { Version = "1.0.0", ProjectId = world.ProjectId, ChannelId = world.ChannelId, ProjectDeploymentProcessSnapshotId = snapshotId, SpaceId = 1, LastModifiedDate = DateTimeOffset.UtcNow };
-
-        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
-        {
-            await repository.InsertAsync(release);
-            await unitOfWork.SaveChangesAsync();
-        });
-
-        return (world, release.Id);
-    }
+    private Task<(DeliveryWorld World, int ReleaseId)> WorldAsync() => ReleaseWorldAsync(_fixture);
 }
