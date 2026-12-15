@@ -2,6 +2,7 @@ using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
+using Mediator.Net;
 using Mediator.Net.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -29,6 +30,32 @@ namespace Squid.UnitTests.Services.ProjectTriggers.Management;
 
 public class ProjectTriggerApiContractTests
 {
+    // GET /{id:int} is bound from the path; the query string may only carry projectId/spaceId. Leaving TriggerId out of the query used to
+    // resolve trigger 0 and answer 403, which the frontend showed as "load failed". The legacy route still binds it from the query.
+    [Theory]
+    [InlineData(31, 0, 31)]
+    [InlineData(null, 31, 31)]
+    public async Task DetailAsync_TakesTheTriggerIdFromThePathOrTheLegacyQuery(int? routeId, int queryId, int expected)
+    {
+        var mediator = new Mock<IMediator>();
+        GetProjectTriggerRequest captured = null;
+        mediator
+            .Setup(m => m.RequestAsync<GetProjectTriggerRequest, GetProjectTriggerResponse>(
+                It.IsAny<GetProjectTriggerRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<GetProjectTriggerRequest, CancellationToken>((request, _) => captured = request)
+            .ReturnsAsync(new GetProjectTriggerResponse
+            {
+                Code = HttpStatusCode.OK,
+                Data = new ProjectTriggerDto { Id = 31 }
+            });
+
+        var result = await new ProjectTriggerController(mediator.Object).GetProjectTriggerAsync(
+            routeId, new GetProjectTriggerRequest { ProjectId = 17, SpaceId = 1, TriggerId = queryId }, default);
+
+        captured.TriggerId.ShouldBe(expected);
+        result.ShouldBeOfType<OkObjectResult>();
+    }
+
     [Fact]
     public void RoutesRequireAuthenticationAndExposeAllManagementOperations()
     {

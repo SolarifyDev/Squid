@@ -8,7 +8,7 @@ using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.ProjectTriggers;
-using Squid.Core.Services.ProjectTriggers.Feeds;
+using Squid.Core.Services.ProjectTriggers.ExternalFeed;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.IntegrationTests.Base;
@@ -18,7 +18,7 @@ using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.Deployments.ExternalFeed;
 
-namespace Squid.IntegrationTests.Services.ProjectTriggers.Feeds;
+namespace Squid.IntegrationTests.Services.ProjectTriggers.ExternalFeedTests;
 
 public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<ExternalFeedTriggerIntegrationTests>("external-feed-trigger", "squid_test_external_feed_trigger")
 {
@@ -51,6 +51,23 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         (await ExecuteAsync()).ShouldBe(0);
         await AssertReleaseAsync(seed, "1.2.0");
         (await StateAsync()).Cursor.ShouldContain("1.2.0");
+    }
+
+    [Fact]
+    public async Task NewVersionCreatesReleaseWithoutLookingUpAnUnwatchedDynamicSibling()
+    {
+        var seed = await SeedAsync(helm: false, addDynamicSibling: true);
+        await ScanAsync();
+        await AssertEmptyAsync();
+
+        _available = ["1.1.0"];
+        _clock.Advance();
+        (await ScanAsync()).ShouldBe(1);
+        (await ExecuteAsync()).ShouldBe(1);
+
+        await AssertReleaseAsync(seed, "1.1.0");
+        _versions.Verify(v => v.ReadAllVersionsAsync(seed.FeedId, "web", It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _versions.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -136,7 +153,7 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         _available = ["1.1.0"];
         TriggerObservation observation;
         await using (var scope = OpenScope())
-            observation = await scope.Resolve<ExternalFeedTrigger>().PollAsync(seed.Definition, (await StateAsync()).Cursor, _clock.GetUtcNow(), default);
+            observation = await scope.Resolve<ExternalFeedTriggerHandler>().PollAsync(seed.Definition, (await StateAsync()).Cursor, _clock.GetUtcNow(), default);
 
         var observed = await Task.WhenAll(ObserveAsync(seed.TriggerId, observation), ObserveAsync(seed.TriggerId, observation));
         observed.Sum().ShouldBe(1);
@@ -160,7 +177,7 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         (await ScanAsync()).ShouldBe(1);
         var failed = await StateAsync();
         failed.Cursor.ShouldBe(cursor);
-        failed.LastOutcome.ShouldBe("Source check failed.");
+        failed.LastOutcome.ShouldContain("injected package query failure");
         await AssertEmptyAsync();
 
         _queryFails = false;
@@ -267,7 +284,7 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         run.Attempts.ShouldBe(attempts);
     });
 
-    private async Task<Seed> SeedAsync(bool helm)
+    private async Task<Seed> SeedAsync(bool helm, bool addDynamicSibling = false)
     {
         await using var scope = OpenScope();
         var db = scope.Resolve<SquidDbContext>();
@@ -296,6 +313,15 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         else
             await builder.CreateActionPropertiesAsync(action.Id, (KubernetesProperties.Containers,
                 JsonSerializer.Serialize(new[] { new { Name = reference, PackageId = "web", FeedId = feed.Id.ToString() } })));
+
+        if (addDynamicSibling)
+        {
+            var sibling = await builder.CreateDeploymentStepAsync(process.Id, 2, "Dynamic package");
+            var dynamicAction = await builder.CreateDeploymentActionAsync(sibling.Id, 1, "Deploy dynamic package");
+            await builder.CreateActionPropertiesAsync(dynamicAction.Id,
+                (SpecialVariables.Action.PackageFeedId, feed.Id.ToString()), (SpecialVariables.Action.PackageId, "#{Package.Id}"));
+        }
+
         var configuration = JsonSerializer.Serialize(new { schemaVersion = 1, channelId = channel.Id, actionName = "Deploy", packageReferenceName = reference });
         var trigger = new ProjectTrigger
         {

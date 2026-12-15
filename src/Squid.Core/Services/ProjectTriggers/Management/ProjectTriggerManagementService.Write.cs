@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
@@ -136,6 +137,24 @@ public sealed partial class ProjectTriggerManagementService
     private async Task EnsureExecutableAsync(ProjectTriggerDefinition definition, CancellationToken ct)
     {
         var resources = await ValidatedScopeAsync(definition, ct).ConfigureAwait(false);
+
+        if (_registry.TryResolve(definition.TriggerType, definition.ActionType, out var handler)
+            && handler is IProjectTriggerWriteValidator validator)
+        {
+            try
+            {
+                await validator.ValidateForWriteAsync(definition, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not PermissionDeniedException
+                && ex is ArgumentException or InvalidOperationException or JsonException or KeyNotFoundException or FormatException)
+            {
+                // Stale/deleted resources are a bad configuration (400); a real permission denial keeps its 403. Keep the handler's
+                // reason so an unusable binding (such as a Helm OCI feed) is actionable instead of a generic failure.
+                throw new ValidationException(string.IsNullOrWhiteSpace(ex.Message)
+                    ? "The configuration references resources that are unavailable for this trigger."
+                    : ex.Message);
+            }
+        }
 
         await _access.EnsureActionAsync(UserId, definition, resources, ct).ConfigureAwait(false);
     }

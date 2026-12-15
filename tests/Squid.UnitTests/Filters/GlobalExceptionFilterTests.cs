@@ -205,11 +205,26 @@ public class GlobalExceptionFilterTests
         json.ShouldContain("\"errorKind\":\"Unreachable\"", Case.Sensitive);
     }
 
+    // A space-scoped request refused by the X-Space-Id middleware answers 403 on the canonical surface; the legacy surface keeps the pinned
+    // shared mapping (500) so its existing clients see byte-for-byte what main answered.
+    [Theory]
+    [InlineData(true, HttpStatusCode.Forbidden)]
+    [InlineData(false, HttpStatusCode.InternalServerError)]
+    public void OnException_CrossSpaceDenial_Is403OnCanonicalRoutes_LegacyKeepsTheSharedMapping(bool canonical, HttpStatusCode expected)
+    {
+        var context = Execute(new Squid.Core.Middlewares.SpaceScope.CrossSpaceAccessDeniedException(7, 99), canonical: canonical);
+
+        AssertEnvelope(context, expected, context.Exception.Message);
+    }
+
     private static SquidResponse Response(ExceptionContext context) => context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
 
-    private static ExceptionContext Execute(Exception exception, CancellationToken requestAborted = default, bool responseStarted = false)
+    private static ExceptionContext Execute(Exception exception, CancellationToken requestAborted = default, bool responseStarted = false, bool canonical = false)
     {
         var httpContext = new DefaultHttpContext { RequestAborted = requestAborted };
+
+        if (canonical)
+            httpContext.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(new Squid.Api.Routing.CanonicalRouteMetadata("Test_Get")), "canonical"));
 
         if (responseStarted) httpContext.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpResponseFeature>(new StartedResponse());
         httpContext.Request.Method = HttpMethods.Get;

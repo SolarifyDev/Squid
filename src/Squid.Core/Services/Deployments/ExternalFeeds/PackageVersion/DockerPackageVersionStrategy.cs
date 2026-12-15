@@ -21,96 +21,141 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     /// </summary>
     internal const int MaxTagsPerPage = 100;
 
-    private const string DockerEnumerationLimit =
-        "Docker tag enumeration limit exceeded; cannot determine the latest version.";
+    /// <summary>Hard page budget; together with the visited-URI set it stops a cyclic or hostile Link header from looping forever.</summary>
+    internal const int MaxPages = 256;
+
+    // A trigger must not pick "latest" from a list it could not finish, so a truncated listing is a failure there. Say how to lift the cap:
+    // an air-gapped mirror with more tags than the default is the operator's call, not a silent wrong version.
+    private static readonly string DockerEnumerationLimit =
+        "Docker tag enumeration limit exceeded; cannot determine the latest version. "
+        + $"Raise {PackageVersionEnumerationCap.MaxItemsEnvVar} for a registry that holds more tags.";
 
     public bool CanHandle(string feedType) => DockerRegistryAuthHelper.IsContainerRegistryFeed(new ExternalFeed { FeedType = feedType });
 
-    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) => (await ReadVersionsAsync(feed, packageId, ct).ConfigureAwait(false)).Versions;
+    public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) =>
+        (await ReadVersionsAsync(feed, packageId, strict: false, ct).ConfigureAwait(false)).Versions;
 
-    public async Task<FeedVersionListing> ReadVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct)
+    public Task<FeedVersionListing> ReadVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) =>
+        ReadVersionsAsync(feed, packageId, strict: true, ct);
+
+    private async Task<FeedVersionListing> ReadVersionsAsync(
+        ExternalFeed feed, string packageId, bool strict, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(packageId)) return FeedVersionListing.Of([]);
 
-        if (!ExternalFeedProbeUri.TryNormalize(feed.FeedUri, out var baseUri)) return FeedVersionListing.Failed([], $"the feed address '{feed.FeedUri}' is not a valid URL");
+        if (!ExternalFeedProbeUri.TryNormalize(feed.FeedUri, out var baseUri))
+            return strict
+                ? FeedVersionListing.Failed([], $"the feed address '{ExternalFeedProbeUri.Redact(feed.FeedUri)}' is not a valid URL")
+                : FeedVersionListing.Of([]);
 
         var v2Base = ResolveRegistryV2Base(baseUri);
         var repo = IsDockerHub(baseUri) && !packageId.Contains('/') ? $"library/{packageId}" : packageId;
 
-        return await ListRegistryTagsAsync(feed, v2Base, repo, ct).ConfigureAwait(false);
+        if (!IsValidRepositoryName(repo))
+            return strict
+                ? FeedVersionListing.Failed([], "Docker package name contains unsupported path segments.")
+                : FeedVersionListing.Of([]);
+
+        return await ListRegistryTagsAsync(feed, v2Base, repo, strict, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Page the registry's tags/list endpoint via RFC 5988 <c>rel="next"</c>
-    /// links, accumulating into a single list. On a 401 challenge for the first
-    /// page we upgrade to a bearer token (for Docker Hub / GHCR / ECR-style
-    /// servers) and retry the same URL; the bearer is then reused for every
-    /// subsequent page. Stops at <see cref="PackageVersionEnumerationCap"/>.
+    /// links, accumulating into a single list. Obtain a bearer token on the
+    /// first challenge and allow one refresh during pagination.
     /// </summary>
-    private async Task<FeedVersionListing> ListRegistryTagsAsync(ExternalFeed feed, Uri v2Base, string repo, CancellationToken ct)
+    private async Task<FeedVersionListing> ListRegistryTagsAsync(
+        ExternalFeed feed, Uri v2Base, string repo, bool strict, CancellationToken ct)
     {
         var firstPageUrl = new Uri($"{v2Base.ToString().TrimEnd('/')}/{repo}/tags/list?n={MaxTagsPerPage}");
         var cap = PackageVersionEnumerationCap.Resolve();
 
         var accumulated = new List<string>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
         var currentUri = firstPageUrl;
         string bearerToken = null;
+        var tokenRefreshed = false;
 
         while (currentUri != null && accumulated.Count < cap)
         {
+            if (visited.Count >= MaxPages || !visited.Add(currentUri.AbsoluteUri))
+                return strict ? FeedVersionListing.Failed(accumulated, DockerEnumerationLimit) : FeedVersionListing.Of(accumulated);
+
             var headers = BuildAuthHeaders(feed, bearerToken);
             var client = httpClientFactory.CreateClient(timeout: Timeout, headers: headers);
 
             using var response = await client.GetAsync(currentUri.ToString(), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
-            if (response.StatusCode == HttpStatusCode.Unauthorized && bearerToken == null)
+            if (response.StatusCode == HttpStatusCode.Unauthorized && !tokenRefreshed)
             {
-                // Only the first-page 401 triggers a bearer upgrade. Mid-pagination
-                // 401s are treated as terminal — we surface what we have rather
-                // than silently looping while a token expires.
-                bearerToken = await TryUpgradeToBearerAsync(feed, response, repo, ct).ConfigureAwait(false);
+                tokenRefreshed = bearerToken != null;
+                bearerToken = await TryUpgradeToBearerAsync(feed, v2Base, response, repo, ct).ConfigureAwait(false);
 
-                if (bearerToken == null) return FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response));
+                if (bearerToken == null)
+                    return strict ? FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response)) : FeedVersionListing.Of(accumulated);
 
+                visited.Remove(currentUri.AbsoluteUri);
                 continue;
             }
 
-            if (!response.IsSuccessStatusCode) return FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response));
+            if (!response.IsSuccessStatusCode)
+                return strict ? FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response)) : FeedVersionListing.Of(accumulated);
 
             var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
             List<string> page;
             try
             {
-                page = ParseRegistryTagsStrict(json);
+                page = strict ? ParseRegistryTagsStrict(json) : ParseRegistryTags(json);
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
-                return FeedVersionListing.Failed(accumulated, "Docker registry returned an invalid response.");
+                return strict
+                    ? FeedVersionListing.Failed(accumulated, "Docker registry returned an invalid response.")
+                    : FeedVersionListing.Of(accumulated);
             }
 
-            if (accumulated.Count + page.Count > cap)
-                return FeedVersionListing.Failed(accumulated, DockerEnumerationLimit);
-
+            var overCap = accumulated.Count + page.Count > cap;
             AppendTags(accumulated, page, cap);
 
+            var nextLink = LinkHeaderParser.ReadNextLink(response, currentUri, out var nextUri);
+
+            if (nextLink == LinkHeaderParser.NextLinkStatus.Invalid)
+                return strict
+                    ? FeedVersionListing.Failed(accumulated, "Docker registry returned an invalid next-page link.")
+                    : FeedVersionListing.Of(accumulated);
+
+            // A next link at the tag limit means the listing is incomplete even if no tags were dropped on this page.
             if (accumulated.Count >= cap)
-            {
-                // Reaching the cap with another page left is a partial listing: the latest version may be on it.
-                if (LinkHeaderParser.TryGetNextUri(response, currentUri, out _))
-                    return FeedVersionListing.Failed(accumulated, DockerEnumerationLimit);
+                return strict && (overCap || nextLink == LinkHeaderParser.NextLinkStatus.Found)
+                    ? FeedVersionListing.Failed(accumulated, DockerEnumerationLimit)
+                    : FeedVersionListing.Of(accumulated);
 
+            if (nextLink == LinkHeaderParser.NextLinkStatus.Missing)
                 return FeedVersionListing.Of(accumulated);
-            }
 
-            if (!LinkHeaderParser.TryGetNextUri(response, currentUri, out var nextUri))
-                return FeedVersionListing.Of(accumulated);
+            if (!IsSameOrigin(currentUri, nextUri))
+                return strict
+                    ? FeedVersionListing.Failed(accumulated, "Docker registry returned a cross-origin next-page link.")
+                    : FeedVersionListing.Of(accumulated);
 
             currentUri = nextUri;
         }
 
         return FeedVersionListing.Of(accumulated);
     }
+
+    private static bool IsSameOrigin(Uri left, Uri right) =>
+        left != null && right != null
+        && string.Equals(left.Scheme, right.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(left.Host, right.Host, StringComparison.OrdinalIgnoreCase)
+        && left.Port == right.Port;
+
+    private static bool IsValidRepositoryName(string repo) =>
+        !string.IsNullOrWhiteSpace(repo)
+        && repo.Split('/').All(segment => segment.Length > 0
+            && segment is not ("." or "..")
+            && segment.All(c => char.IsLetterOrDigit(c) || c is '.' or '_' or '-'));
 
     private static void AppendTags(List<string> accumulated, List<string> page, int cap)
     {
@@ -122,17 +167,24 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
         }
     }
 
-    private async Task<string> TryUpgradeToBearerAsync(ExternalFeed feed, HttpResponseMessage challengeResponse, string repo, CancellationToken ct)
+    private async Task<string> TryUpgradeToBearerAsync(
+        ExternalFeed feed, Uri registry, HttpResponseMessage challengeResponse, string repo, CancellationToken ct)
     {
         var scope = $"repository:{repo}:pull";
 
-        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, scope, out var tokenEndpoint))
+        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, scope, out var tokenEndpoint)
+            || !string.IsNullOrEmpty(tokenEndpoint.UserInfo)
+            || !(IsSameOrigin(registry, tokenEndpoint) || IsDockerHubTokenEndpoint(registry, tokenEndpoint)))
             return null;
 
         var (success, token) = await RequestBearerTokenAsync(feed, tokenEndpoint, ct).ConfigureAwait(false);
 
         return success ? token : null;
     }
+
+    private static bool IsDockerHubTokenEndpoint(Uri registry, Uri tokenEndpoint) =>
+        IsSameOrigin(registry, DockerHubRegistryBaseUri) && tokenEndpoint.IsDefaultPort
+        && string.Equals(tokenEndpoint.IdnHost, "auth.docker.io", StringComparison.OrdinalIgnoreCase);
 
     private async Task<(bool Success, string Token)> RequestBearerTokenAsync(ExternalFeed feed, Uri tokenEndpoint, CancellationToken ct)
     {
@@ -175,8 +227,10 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     }
 
     internal static bool IsDockerHub(Uri baseUri) =>
-        baseUri.Host.Contains("docker.io", StringComparison.OrdinalIgnoreCase) ||
-        baseUri.Host.Contains("docker.com", StringComparison.OrdinalIgnoreCase);
+        baseUri.IdnHost.Equals("docker.io", StringComparison.OrdinalIgnoreCase)
+        || baseUri.IdnHost.EndsWith(".docker.io", StringComparison.OrdinalIgnoreCase)
+        || baseUri.IdnHost.Equals("docker.com", StringComparison.OrdinalIgnoreCase)
+        || baseUri.IdnHost.EndsWith(".docker.com", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Pure parser for one tags/list page. NO truncation here — pre-sort

@@ -20,6 +20,9 @@ public sealed record ReleaseDraftOptions
     /// <summary>Only the package steps of these actions are worked out; every other step is left as the request has it. Null: every step. Publishing passes the actions it owns.</summary>
     public IReadOnlyCollection<string> OnlyActions { get; init; }
 
+    /// <summary>Use the package selections already frozen by the trigger. Leave any unresolved references for deployment.</summary>
+    internal bool UseFrozenPackageSelections { get; init; }
+
     /// <summary>The channel id is a placeholder for an earlier plan operation's result: no default channel, and no version or package worked out from it.</summary>
     public bool ChannelFromEarlierOperation { get; init; }
 

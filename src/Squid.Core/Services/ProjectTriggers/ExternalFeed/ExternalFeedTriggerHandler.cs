@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -8,22 +9,38 @@ using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Models.ProjectTriggers;
 
-namespace Squid.Core.Services.ProjectTriggers.Feeds;
+namespace Squid.Core.Services.ProjectTriggers.ExternalFeed;
 
-public sealed class ExternalFeedTrigger(
-    TriggerReleasePackageResolver packages,
+public sealed class ExternalFeedTriggerHandler(
+    ITriggerReleasePackageResolver packages,
     IExternalFeedDataProvider feeds,
-    IExternalFeedPackageVersionService versions) : IProjectTriggerHandler, IProjectTriggerPollingSource
+    IExternalFeedPackageVersionService versions) : IProjectTriggerHandler, IProjectTriggerPollingSource, IProjectTriggerWriteValidator
 {
     public string TriggerType => ProjectTriggerTypes.ExternalFeed;
     public string SourceKey => "external-feed";
     public IReadOnlyList<string> ActionTypes => [ProjectTriggerActions.CreateRelease];
 
-    public async Task<TriggerResourceScope> ValidateAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    public Task<TriggerResourceScope> ValidateAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    {
+        // Detail must stay cheap and shape-only: a ProjectView reader may not hold FeedView, and a broken sibling step must not hide the trigger.
+        var configuration = ReadConfiguration(definition);
+
+        return Task.FromResult(new TriggerResourceScope(configuration.ChannelId));
+    }
+
+    public async Task ValidateForWriteAsync(ProjectTriggerDefinition definition, CancellationToken ct)
     {
         var configuration = ReadConfiguration(definition);
-        await LoadReferencesAsync(definition, configuration, ct).ConfigureAwait(false);
-        return new TriggerResourceScope(configuration.ChannelId);
+
+        try
+        {
+            await LoadReferencesAsync(definition, configuration, ct).ConfigureAwait(false);
+        }
+        catch (TriggerActionRejectedException ex)
+        {
+            // Resource checks belong on write. Preserve the specific reason (for example an unusable Helm OCI feed) as a 400.
+            throw new ArgumentException(ex.Message, ex);
+        }
     }
 
     public async Task<TriggerObservation> PollAsync(
@@ -32,15 +49,16 @@ public sealed class ExternalFeedTrigger(
         var configuration = ReadConfiguration(definition);
         var (references, inputs) = await LoadReferencesAsync(definition, configuration, ct).ConfigureAwait(false);
         var observed = new List<FeedObservation>();
+        var listings = await ReadListingsAsync(references, ct).ConfigureAwait(false);
 
         foreach (var reference in references)
         {
-            var listing = await versions.ReadAllVersionsAsync(reference.FeedId, reference.PackageId, ct).ConfigureAwait(false);
+            if (!listings[(reference.FeedId, reference.PackageId)].Completed)
+                throw new InvalidOperationException("External feed version listing failed: "
+                    + listings[(reference.FeedId, reference.PackageId)].Failure);
 
-            if (!listing.Completed)
-                throw new InvalidOperationException($"External feed version listing failed: {listing.Failure}");
-
-            var version = listing.Versions.Where(v => FeedVersion.TryParse(v, out _)
+            var versions = listings[(reference.FeedId, reference.PackageId)].Versions;
+            var version = versions.Where(v => FeedVersion.TryParse(v, out _)
                     && packages.IsAllowed(reference.ActionName, v, inputs.Rules))
                 .OrderByDescending(v => { FeedVersion.TryParse(v, out var parsed); return parsed; })
                 .ThenBy(v => v, StringComparer.Ordinal).FirstOrDefault();
@@ -55,7 +73,36 @@ public sealed class ExternalFeedTrigger(
             });
         }
 
-        return new TriggerObservation(SourceKey, Serialize(observed, configuration.Multiple), now);
+        return new FeedTriggerObservation(SourceKey, Serialize(observed, configuration.Multiple), now, listings);
+    }
+
+    private async Task<Dictionary<(int FeedId, string PackageId), FeedVersionListing>> ReadListingsAsync(
+        List<TriggerPackageReference> references, CancellationToken ct)
+    {
+        // The same feed package can back several containers; fetch it once and bound concurrent registry calls.
+        var unique = references
+            .GroupBy(r => (r.FeedId, r.PackageId))
+            .Select(g => g.First())
+            .ToList();
+        var listings = new ConcurrentDictionary<(int, string), FeedVersionListing>();
+        using var gate = new SemaphoreSlim(4);
+
+        await Task.WhenAll(unique.Select(async reference =>
+        {
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+
+            try
+            {
+                listings[(reference.FeedId, reference.PackageId)] =
+                    await versions.ReadAllVersionsAsync(reference.FeedId, reference.PackageId, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        })).ConfigureAwait(false);
+
+        return listings.ToDictionary(pair => pair.Key, pair => pair.Value);
     }
 
     public async Task<TriggerEvaluation> EvaluateAsync(
@@ -110,7 +157,7 @@ public sealed class ExternalFeedTrigger(
         };
         plan.ExternalFeedChanges = plan.SelectedPackages.Where(p => changed.Contains(Identity(configuration,
             references.Single(r => r.ActionName == p.ActionName && r.PackageReferenceName == p.PackageReferenceName)))).ToList();
-        await packages.PrepareAsync(definition, plan, ct).ConfigureAwait(false);
+        await packages.PrepareAsync(definition, plan, ct, (observation as FeedTriggerObservation)?.Listings).ConfigureAwait(false);
         TriggerPackageReferences.EnsureFingerprint(inputs.References, plan.PackageReferenceFingerprint);
         var evidence = Serialize(observed, configuration.Multiple);
         var tuples = observed.OrderBy(o => o.Identity, StringComparer.Ordinal)
@@ -130,7 +177,7 @@ public sealed class ExternalFeedTrigger(
         if (observations == null || observations.Count == 0) return;
 
         model.DiscoveredPackages = observations
-            .Where(o => o != null)
+            .Where(o => o != null && o.Version != null)
             .OrderBy(o => o.Identity, StringComparer.Ordinal)
             .Select(o => new ProjectTriggerDiscoveredPackageDto
             {
@@ -143,7 +190,7 @@ public sealed class ExternalFeedTrigger(
             .ToList();
     }
 
-    private async Task<(List<TriggerPackageReference> References, TriggerReleasePackageResolver.Inputs Inputs)> LoadReferencesAsync(
+    private async Task<(List<TriggerPackageReference> References, TriggerReleaseInputs Inputs)> LoadReferencesAsync(
         ProjectTriggerDefinition definition, Configuration configuration, CancellationToken ct)
     {
         var inputs = await packages.LoadInputsAsync(definition,
@@ -161,10 +208,16 @@ public sealed class ExternalFeedTrigger(
 
             var reference = matches[0];
             var feed = await feeds.GetFeedByIdAsync(reference.FeedId, ct).ConfigureAwait(false);
+            var helm = !string.IsNullOrWhiteSpace(feed?.FeedType)
+                && feed.FeedType.Contains("Helm", StringComparison.OrdinalIgnoreCase);
+
+            // A Helm OCI reference is served by the registry API, not an HTTP index. Reject it while the configuration is written so a
+            // user never saves a trigger that can only fail on every poll.
+            if (helm && ExternalFeedProbeUri.IsOciChartReference(feed.FeedUri))
+                throw new ArgumentException(HelmPackageVersionStrategy.HelmOciUnsupported);
 
             if (feed == null || feed.SpaceId != definition.SpaceId
-                || !(DockerRegistryAuthHelper.IsContainerRegistryFeed(feed)
-                    || !string.IsNullOrWhiteSpace(feed.FeedType) && feed.FeedType.Contains("Helm", StringComparison.OrdinalIgnoreCase))
+                || !(DockerRegistryAuthHelper.IsContainerRegistryFeed(feed) || helm)
                 || !ExternalFeedProbeUri.TryNormalize(feed.FeedUri, out _))
                 throw new ArgumentException("External feed trigger requires a Container Registry or Helm feed in the Project's Space.");
 
@@ -289,6 +342,11 @@ public sealed class ExternalFeedTrigger(
 
     private sealed record Configuration(int ChannelId, List<Source> Sources, bool Multiple);
     private sealed record Source(string ActionName, string PackageReferenceName);
+
+    private sealed record FeedTriggerObservation(
+        string SourceKey, string EvidenceJson, DateTimeOffset ObservedAt,
+        IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing> Listings)
+        : TriggerObservation(SourceKey, EvidenceJson, ObservedAt);
 
     private sealed class FeedObservation
     {

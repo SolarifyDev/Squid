@@ -50,13 +50,11 @@ public class GlobalExceptionFilter : IExceptionFilter
     // shared mapping so their pinned responses stay byte-for-byte what main answered.
     private static HttpStatusCode StatusForRoute(ExceptionContext context, HttpStatusCode mapped)
     {
-        if (context.Exception is CrossSpaceAccessDeniedException && IsCanonical(context)) mapped = HttpStatusCode.Forbidden;
+        if (context.Exception is CrossSpaceAccessDeniedException && CanonicalRouteMetadata.IsCanonical(context.HttpContext))
+            mapped = HttpStatusCode.Forbidden;
 
         return ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, mapped));
     }
-
-    private static bool IsCanonical(ExceptionContext context) =>
-        context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<CanonicalRouteMetadata>() != null;
 
     private static void WriteRetryAfter(ExceptionContext context)
     {

@@ -13,14 +13,14 @@ using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
-using Squid.Core.Services.ProjectTriggers.Feeds;
+using Squid.Core.Services.ProjectTriggers.ExternalFeed;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.Deployments.ExternalFeed;
 
-namespace Squid.UnitTests.Services.ProjectTriggers.Feeds;
+namespace Squid.UnitTests.Services.ProjectTriggers.ExternalFeedTests;
 
 public class ExternalFeedTriggerTests
 {
@@ -38,6 +38,14 @@ public class ExternalFeedTriggerTests
                 It.IsAny<CancellationToken>()))
             .Returns(() => _feedAllowed ? Task.CompletedTask
                 : Task.FromException(new PermissionDeniedException(Permission.FeedView, "revoked")));
+    }
+
+    // The handler reads package references and Channel rules through the resolver contract, not its concrete implementation.
+    [Fact]
+    public void Handler_DependsOnTheResolverInterface()
+    {
+        typeof(ExternalFeedTriggerHandler).GetConstructors().Single().GetParameters()[0].ParameterType
+            .ShouldBe(typeof(ITriggerReleasePackageResolver));
     }
 
     [Theory]
@@ -81,7 +89,7 @@ public class ExternalFeedTriggerTests
             .ShouldBe(new[] { ("Observed", "event", "1.10.0") });
         plan.PackageReferenceFingerprint.ShouldNotBeNullOrWhiteSpace();
         await Resolver(db).ValidateAsync(definition, plan, default);
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(3));
+        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
         _versions.Verify(v => v.ReadAllVersionsAsync(6, "web", It.IsAny<CancellationToken>()), Times.Once);
         _versions.VerifyNoOtherCalls();
     }
@@ -159,7 +167,7 @@ public class ExternalFeedTriggerTests
         duplicate.Occurrences.ShouldBeEmpty();
         duplicate.NextCursor.ShouldBe(result.NextCursor);
         _versions.Verify(v => v.ReadAllVersionsAsync(6, "web", It.IsAny<CancellationToken>()), Times.Once);
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(4));
+        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(3));
         _versions.VerifyNoOtherCalls();
     }
 
@@ -205,6 +213,63 @@ public class ExternalFeedTriggerTests
         _versions.VerifyNoOtherCalls();
     }
 
+    // Detail validation is shape-only: a reader with ProjectView but no FeedView must be able to open the trigger, and no registry work happens.
+    [Fact]
+    public async Task DetailValidation_DoesNotNeedFeedViewOrTouchTheFeed()
+    {
+        using var db = await SeedAsync();
+        var trigger = Trigger(db);
+        _feedAllowed = false;
+
+        (await trigger.ValidateAsync(Definition(), default)).ChannelId.ShouldBe(2);
+
+        _auth.VerifyNoOtherCalls();
+        _feeds.VerifyNoOtherCalls();
+        _versions.VerifyNoOtherCalls();
+    }
+
+    // A Helm OCI reference cannot be listed from index.yaml; the write is rejected instead of saving a trigger that fails every poll.
+    [Fact]
+    public async Task WritingAHelmOciFeed_IsRejectedWithAnActionableReason()
+    {
+        using var db = await SeedAsync("Helm", "oci://registry.example.com/charts");
+        var trigger = Trigger(db);
+
+        var error = await Should.ThrowAsync<ArgumentException>(() => trigger.ValidateForWriteAsync(Definition(), default));
+
+        error.Message.ShouldContain("Container Registry feed");
+    }
+
+    // Only the OCI address is refused: an HTTP(S) Helm repository keeps working on write exactly as it did before.
+    [Fact]
+    public async Task WritingAnHttpHelmFeed_IsAccepted()
+    {
+        using var db = await SeedAsync("Helm", "https://charts.example.com/feed");
+        var trigger = Trigger(db);
+
+        await trigger.ValidateForWriteAsync(Definition(), default);
+
+        _versions.VerifyNoOtherCalls();
+    }
+
+    // A sibling deployment step using #{Package.Id} is not watched here; it must not make the whole trigger configuration unreadable.
+    [Fact]
+    public async Task DynamicSiblingStep_DoesNotBlockObservationOrWriteValidation()
+    {
+        using var db = await SeedAsync();
+        AddAction(db, 15, "Dynamic", "#{Package.Id}");
+        await db.SaveChangesAsync();
+        var trigger = Trigger(db);
+        ReturnVersions("event", "1.0.0");
+
+        await trigger.ValidateForWriteAsync(Definition(), default);
+        var observation = await trigger.PollAsync(Definition(), null, Now, default);
+
+        EvidenceVersion(observation.EvidenceJson).ShouldBe("1.0.0");
+        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
+        _versions.VerifyNoOtherCalls();
+    }
+
     [Theory]
     [InlineData("Observed", "missing")]
     [InlineData("missing", "event")]
@@ -216,9 +281,8 @@ public class ExternalFeedTriggerTests
         var trigger = Trigger(db);
         var definition = Definition(action, reference);
 
-        await Should.ThrowAsync<ArgumentException>(() => trigger.ValidateAsync(definition, default));
+        await Should.ThrowAsync<ArgumentException>(() => trigger.ValidateForWriteAsync(definition, default));
         await Should.ThrowAsync<ArgumentException>(() => trigger.PollAsync(definition, null, Now, default));
-
         _feeds.VerifyNoOtherCalls();
         _versions.VerifyNoOtherCalls();
     }
@@ -233,7 +297,7 @@ public class ExternalFeedTriggerTests
         using var db = await SeedAsync();
         var trigger = Trigger(db);
         _feeds.Setup(f => f.GetFeedByIdAsync(6, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ExternalFeed { Id = 6, SpaceId = space, FeedType = type, FeedUri = uri });
+            .ReturnsAsync(new Squid.Core.Persistence.Entities.Deployments.ExternalFeed { Id = 6, SpaceId = space, FeedType = type, FeedUri = uri });
 
         await Should.ThrowAsync<ArgumentException>(() => trigger.PollAsync(Definition(), null, Now, default));
 
@@ -391,6 +455,26 @@ public class ExternalFeedTriggerTests
 
         _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
         _versions.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ReleasePreparationReusesTheWatchedListingForAnUnwatchedReferenceToTheSamePackage()
+    {
+        using var db = await SeedAsync();
+        AddAction(db, 14, "Dependency", "event");
+        await db.SaveChangesAsync();
+        var trigger = Trigger(db);
+        var definition = Definition();
+        ReturnVersions("event", "1.0.0");
+        var baseline = await PollAndEvaluate(trigger, definition, null, Now);
+        ReturnVersions("event", "1.1.0");
+        ReturnVersions("web", "1.0.0");
+
+        var result = await PollAndEvaluate(trigger, definition, baseline.NextCursor, Now.AddMinutes(1));
+
+        var plan = result.Occurrences.ShouldHaveSingleItem().Action;
+        plan.SelectedPackages.Single(p => p.ActionName == "Dependency").Version.ShouldBe("1.1.0");
+        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
     [Theory]
@@ -601,7 +685,7 @@ public class ExternalFeedTriggerTests
         return document.RootElement.GetProperty("Version").GetString();
     }
 
-    private static async Task<TriggerEvaluation> PollAndEvaluate(ExternalFeedTrigger trigger, ProjectTriggerDefinition definition,
+    private static async Task<TriggerEvaluation> PollAndEvaluate(ExternalFeedTriggerHandler trigger, ProjectTriggerDefinition definition,
         string cursor, DateTimeOffset now)
     {
         var observation = await trigger.PollAsync(definition, cursor, now, default);
@@ -614,11 +698,11 @@ public class ExternalFeedTriggerTests
         _versions.Setup(v => v.ReadAllVersionsAsync(6, package, It.IsAny<CancellationToken>()))
             .ReturnsAsync(FeedVersionListing.Of(versions.ToList()));
 
-    private ExternalFeedTrigger Trigger(SquidDbContext db)
+    private ExternalFeedTriggerHandler Trigger(SquidDbContext db)
     {
         _feeds.Setup(f => f.GetFeedByIdAsync(6, It.IsAny<CancellationToken>()))
             .ReturnsAsync(db.Set<ExternalFeed>().Local.Single());
-        return new ExternalFeedTrigger(Resolver(db), _feeds.Object, _versions.Object);
+        return new ExternalFeedTriggerHandler(Resolver(db), _feeds.Object, _versions.Object);
     }
 
     private TriggerReleasePackageResolver Resolver(SquidDbContext db)
@@ -636,7 +720,7 @@ public class ExternalFeedTriggerTests
         public string Name => "Trigger actor";
     }
 
-    private static async Task<SquidDbContext> SeedAsync(string feedType = "Docker")
+    private static async Task<SquidDbContext> SeedAsync(string feedType = "Docker", string feedUri = "https://example.invalid/feed")
     {
         var options = new DbContextOptionsBuilder<SquidDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString(), b => b.EnableNullChecks(false)).Options;
@@ -644,7 +728,7 @@ public class ExternalFeedTriggerTests
         db.AddRange(new UserAccount { Id = Actor }, new Project { Id = 1, SpaceId = 1, DeploymentProcessId = 3 },
             new Channel { Id = 2, SpaceId = 1, ProjectId = 1 }, new DeploymentProcess { Id = 3, SpaceId = 1, ProjectId = 1 },
             new DeploymentStep { Id = 4, ProcessId = 3 },
-            new ExternalFeed { Id = 6, SpaceId = 1, FeedType = feedType, FeedUri = "https://example.invalid/feed" },
+            new Squid.Core.Persistence.Entities.Deployments.ExternalFeed { Id = 6, SpaceId = 1, FeedType = feedType, FeedUri = feedUri },
             new ChannelVersionRule { ChannelId = 2, VersionRange = "[1.0,2.0)" });
         AddAction(db, 10, "Install", "web");
         AddAction(db, 11, "Observed", "event");

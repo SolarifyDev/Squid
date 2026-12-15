@@ -32,6 +32,35 @@ public class FeedVersionTests
         ChannelVersionRuleValidator.TryParseVersion(version, out _).ShouldBe(expected);
     }
 
+    // SemVer 2.0 section 10: build metadata is accepted and ignored, and must never be read as part of the pre-release tag
+    // (a channel PreReleaseTag such as ^rc\.\d+$ would otherwise stop matching 1.2.3-rc.1+build.45).
+    [Theory]
+    [InlineData("1.2.3+build.45")]
+    [InlineData("1.2.3-rc.1+build.45")]
+    [InlineData("1.2.3.4+build.45")]
+    [InlineData("v1.2.3+build.45")]
+    public void BuildMetadataParsesAndNeverLeaksIntoThePreReleaseTag(string version)
+    {
+        FeedVersion.TryParse(version, out var parsed).ShouldBeTrue();
+
+        parsed.PreRelease.ShouldBe(version.Contains("-rc.1", StringComparison.Ordinal) ? "rc.1" : null);
+        PackageVersionFilter.IsSortable(version).ShouldBeTrue();
+        ChannelVersionRuleValidator.SatisfiesRule(version, new ChannelVersionRule { PreReleaseTag = "^rc\\.\\d+$" })
+            .ShouldBe(version.Contains("-rc.1", StringComparison.Ordinal));
+        ChannelVersionRuleValidator.TryParseVersion(version, out _).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void BuildMetadata_DoesNotChangePrecedence()
+    {
+        PackageVersionFilter.SortByVersionDescending(["1.0.0", "1.0.0+build.2", "1.0.0-rc.1+build.2"]).ShouldBe(["1.0.0", "1.0.0+build.2", "1.0.0-rc.1+build.2"]);
+
+        FeedVersion.TryParse("1.0.0+build.2", out var withMetadata);
+        FeedVersion.TryParse("1.0.0", out var plain);
+
+        withMetadata.CompareTo(plain).ShouldBe(0);
+    }
+
     [Fact]
     public void BuildStampRevision_NoLongerBreaksTheSortOrTheFilter()
     {
