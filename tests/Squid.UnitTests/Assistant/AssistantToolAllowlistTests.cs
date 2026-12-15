@@ -9,7 +9,7 @@ public class AssistantToolAllowlistTests
 {
     private static readonly string[] Pinned =
     [
-        "squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan",
+        "squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan",
         "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task",
         "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type",
         "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_wait_upload", "squid_recommend_recipes",
@@ -23,11 +23,17 @@ public class AssistantToolAllowlistTests
     }
 
     [Theory]
-    [InlineData(McpTools.ApplyPlan)]
     [InlineData(McpTools.PreparePackageUpload)]
     public void ATool_ThatChangesState_IsNeverAllowed(string name)
     {
         AssistantToolAllowlist.Allows(McpTools.Find(name)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void TheApplyOfAPlan_IsTheOneAllowedTool_ThatIsNotReadOnly()
+    {
+        AssistantToolAllowlist.Allows(McpTools.Find(McpTools.ApplyPlan)).ShouldBeTrue();
+        McpTools.All.Where(t => AssistantToolAllowlist.Allows(t) && McpToolAnnotations.Of(t).ReadOnlyHint != true).Select(t => t.Name).ShouldBe([McpTools.ApplyPlan]);
     }
 
     [Fact]
@@ -37,8 +43,8 @@ public class AssistantToolAllowlistTests
     }
 
     [Fact]
-    public void EveryAllowedTool_IsAnnotatedReadOnly_AndNoOtherIs()
+    public void EveryAllowedTool_IsAnnotatedReadOnly_ExceptTheApply_AndNoOtherIs()
     {
-        foreach (var tool in McpTools.All) AssistantToolAllowlist.Allows(tool).ShouldBe(McpToolAnnotations.Of(tool).ReadOnlyHint == true, tool.Name);
+        foreach (var tool in McpTools.All) AssistantToolAllowlist.Allows(tool).ShouldBe(McpToolAnnotations.Of(tool).ReadOnlyHint == true || tool.Name == McpTools.ApplyPlan, tool.Name);
     }
 }

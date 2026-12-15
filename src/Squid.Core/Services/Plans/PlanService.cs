@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Assistant.Writes;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
@@ -21,7 +22,7 @@ namespace Squid.Core.Services.Plans;
 /// A plan without blockers gets a token binding the caller, the request and the current state. Applying checks that token and runs the same
 /// operations for real, each as a submitted call of its own (PlanService.Apply.cs).
 /// </summary>
-public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting, IEnumerable<IOperationPreviewer> previewers, IProtectedEnvironmentReasons protectedEnvironments, IAppliedPlans appliedPlans, IRepository repository, IUnitOfWork unitOfWork, IEventService events, IPlanSecretResolver secrets, IAgentRiskGate agentGate, IPlanApprovals approvals) : IPlanService
+public partial class PlanService(IOperationBinder binder, IMediator mediator, IDryRunScope dryRun, IAgentCallContext callContext, IResourceScopeResolverRegistry scopeResolvers, IAuthorizationService authorization, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, ICallerOriginAccessor origin, IResourceStateStamps stamps, PlanRequestHash requestHash, PlanTokenCodec tokens, PlanSetting setting, IEnumerable<IOperationPreviewer> previewers, IProtectedEnvironmentReasons protectedEnvironments, IAppliedPlans appliedPlans, IRepository repository, IUnitOfWork unitOfWork, IEventService events, IPlanSecretResolver secrets, IAgentRiskGate agentGate, IPlanApprovals approvals, IPlanApprovalRequesters requesters, IAssistantRunAccessor assistantRun, IAssistantWritePolicy assistantWrites) : IPlanService
 {
     public async Task<PlanDto> PreviewAsync(CreatePlanRequest request, CancellationToken ct)
     {
@@ -67,6 +68,6 @@ public partial class PlanService(IOperationBinder binder, IMediator mediator, ID
         var risk = PlanRisk();
         var token = IssueToken(risk);
 
-        return new PlanDto { Token = token?.Text, ExpiresAt = token?.ExpiresAt, Risk = risk, RequiresConfirmation = RequiresConfirmation(risk), StateFingerprint = _ctx.StateFingerprint, Operations = _ctx.Previews, SecretsNeeded = _ctx.SecretsNeeded };
+        return new PlanDto { Token = token?.Text, ExpiresAt = token?.ExpiresAt, Risk = risk, RequiresConfirmation = RequiresConfirmation(risk), StateFingerprint = _ctx.StateFingerprint, Operations = _ctx.Previews, SecretsNeeded = _ctx.SecretsNeeded, AssistantRefusals = AssistantRefusals() };
     }
 }

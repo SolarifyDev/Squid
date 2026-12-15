@@ -59,13 +59,13 @@ public class AssistantRunHelpersTests
     }
 
     [Fact]
-    public void SystemPrompt_NamesTheSpace_SaysChangesAreNotPossible_AndAnswersInTheUsersLanguage()
+    public void SystemPrompt_NamesTheSpace_SaysItAppliesOnlyWithApproval_AndAnswersInTheUsersLanguage()
     {
         var prompt = AssistantSystemPrompt.For("Payments Team");
 
         prompt.ShouldContain("Payments Team");
         prompt.ShouldNotContain(AssistantSystemPrompt.SpacePlaceholder);
-        prompt.ShouldContain("Changes are not possible yet");
+        prompt.ShouldContain("needs the person's approval");
         prompt.ShouldContain("only use the tools you are given");
         prompt.ShouldContain("language the person writes in");
     }

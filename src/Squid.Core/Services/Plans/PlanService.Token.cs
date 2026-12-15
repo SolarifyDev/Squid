@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.WebUtilities;
 using Squid.Core.Services.AiAgents;
+using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Plans.Previewers;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
@@ -62,7 +63,8 @@ public partial class PlanService
     // For an AI agent an operation that touches a protected environment weighs High whatever it declares; for anyone else protection changes nothing.
     private ChangeRisk OperationRisk(ChangeRisk? declared, IReadOnlyCollection<PlanRiskReasonDto> reasons) => AgentRiskPolicy.EffectiveRisk(declared, origin.IsAiAgent && reasons.Count > 0);
 
-    private static bool RequiresConfirmation(ChangeRisk risk) => risk == ChangeRisk.High;
+    // What needs a person's confirmation is PlanConfirmationDecision's: High risk for anyone, and every change the in-product assistant applies.
+    private bool RequiresConfirmation(ChangeRisk risk) => PlanConfirmationDecision.IsRequired(origin.Current, risk);
 
     private IssuedToken IssueToken(ChangeRisk risk)
     {

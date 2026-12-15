@@ -206,6 +206,6 @@ public class AssistantToolExecutorIntegrationTests : IClassFixture<ApiHostE2EFix
     [Fact]
     public async Task AToolThatChangesState_IsRefused_BeforeAnythingRuns()
     {
-        await Should.ThrowAsync<AssistantToolNotAllowedException>(() => ExecutorOf(_fixture).ExecuteAsync(Call(UserIdOf(_viewer), 1, McpTools.ApplyPlan, new { token = "x", operations = Array.Empty<object>() }), CancellationToken.None));
+        await Should.ThrowAsync<AssistantToolNotAllowedException>(() => ExecutorOf(_fixture).ExecuteAsync(Call(UserIdOf(_viewer), 1, McpTools.PreparePackageUpload, new { }), CancellationToken.None));
     }
 }
