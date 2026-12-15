@@ -3,6 +3,8 @@ using Npgsql;
 using Squid.Core.Settings.Idempotency;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
+using Squid.Message.Requests;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Plans.Approvals;
 
@@ -23,7 +25,9 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
 
     private const string GetSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date FROM plan_approval WHERE plan_id = $1 AND user_id = $2";
 
-    private const string ListSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date FROM plan_approval WHERE user_id = $1 AND space_id = $2 AND status = $3 AND expires_at > now() ORDER BY created_date DESC, id DESC";
+    private const string ListSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date FROM plan_approval WHERE user_id = $1 AND space_id = $2 AND status = $3 AND expires_at > now() ORDER BY created_date DESC, id DESC LIMIT $4 OFFSET $5";
+
+    private const string CountPendingSql = "SELECT count(*) FROM plan_approval WHERE user_id = $1 AND space_id = $2 AND status = $3 AND expires_at > now()";
 
     private const string PurgeSql = "DELETE FROM plan_approval WHERE expires_at < now() - $1";
 
@@ -58,7 +62,13 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
         return rows.FirstOrDefault();
     }
 
-    public Task<List<PlanApprovalDto>> ListPendingAsync(int userId, int spaceId, CancellationToken ct) => ReadAsync(ListSql, [userId, spaceId, Pending], Approval, ct);
+    public async Task<PagedResult<PlanApprovalDto>> ListPendingAsync(int userId, int spaceId, PagedRequest page, CancellationToken ct)
+    {
+        var items = await ReadAsync(ListSql, [userId, spaceId, Pending, (long)page.Take, (long)page.Skip], Approval, ct).ConfigureAwait(false);
+        var total = await ReadAsync(CountPendingSql, [userId, spaceId, Pending], r => r.GetInt64(0), ct).ConfigureAwait(false);
+
+        return new PagedResult<PlanApprovalDto> { Items = items, TotalCount = (int)total.Single() };
+    }
 
     public async Task<int> PurgeExpiredAsync(CancellationToken ct)
     {

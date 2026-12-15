@@ -1,5 +1,7 @@
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
+using Squid.Message.Requests;
+using Squid.Message.Response;
 
 namespace Squid.Core.Services.Plans.Approvals;
 
@@ -22,8 +24,8 @@ public interface IPlanApprovals : IScopedDependency
     /// <summary>The approval as stored; null when there is none (or it belongs to someone else).</summary>
     Task<PlanApprovalDto> GetAsync(string planId, int userId, CancellationToken ct);
 
-    /// <summary>The unexpired pending approvals of <paramref name="userId"/> in <paramref name="spaceId"/>, newest first.</summary>
-    Task<List<PlanApprovalDto>> ListPendingAsync(int userId, int spaceId, CancellationToken ct);
+    /// <summary>One page of the unexpired pending approvals of <paramref name="userId"/> in <paramref name="spaceId"/>, newest first, with how many there are in all.</summary>
+    Task<PagedResult<PlanApprovalDto>> ListPendingAsync(int userId, int spaceId, PagedRequest page, CancellationToken ct);
 
     /// <summary>Deletes every approval whose token expired more than the idempotency retention ago; answers how many.</summary>
     Task<int> PurgeExpiredAsync(CancellationToken ct);
