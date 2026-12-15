@@ -25,20 +25,22 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
     /// Pinned literals — operators reference these in alerting rules.
     /// </summary>
     public const string RbacCanCreatePodsKey = "kubernetes.canCreatePods";
+    public const string RbacCanPatchPodsKey = "kubernetes.canPatchPods";
     public const string RbacCanCreateConfigMapsKey = "kubernetes.canCreateConfigMaps";
     public const string RbacCanCreateSecretsKey = "kubernetes.canCreateSecrets";
 
     /// <summary>
-    /// Resources whose CREATE permission is required for Squid's K8s deploy
-    /// paths (RunScript, DeployYaml, DeployContainers, Helm). Loss of any one
-    /// silently breaks at least one deploy flavor — strict-fail health check
-    /// catches the regression BEFORE the deploy fails.
+    /// Permissions required for Squid's K8s deploy and script-pod lifecycle
+    /// paths (RunScript, DeployYaml, DeployContainers, Helm, pod finalizer
+    /// cleanup). Loss of any one silently breaks at least one path —
+    /// strict-fail health check catches the regression BEFORE execution fails.
     /// </summary>
-    private static readonly (string Key, string Resource)[] DeployCriticalPermissions =
+    private static readonly (string Key, string Verb, string Resource)[] DeployCriticalPermissions =
     {
-        (RbacCanCreatePodsKey, "pods"),
-        (RbacCanCreateConfigMapsKey, "configmaps"),
-        (RbacCanCreateSecretsKey, "secrets"),
+        (RbacCanCreatePodsKey, "create", "pods"),
+        (RbacCanPatchPodsKey, "patch", "pods"),
+        (RbacCanCreateConfigMapsKey, "create", "configmaps"),
+        (RbacCanCreateSecretsKey, "create", "secrets"),
     };
 
     private readonly IHalibutClientFactory _halibutClientFactory;
@@ -79,7 +81,7 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
                 await _certificateAnnouncer.AnnounceIfNeededAsync(machine.Id, endpoint, response, ct).ConfigureAwait(false);
 
             // P0-Phase10.1: RBAC dry-run inspection. Agent populates these
-            // metadata keys via `kubectl auth can-i create <resource>` at
+            // metadata keys via `kubectl auth can-i <verb> <resource>` at
             // startup; we fail fast if ANY deploy-critical permission is
             // missing. Older agents that don't surface these keys are
             // tolerated (no metadata → assume backward compat).
@@ -112,22 +114,22 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
     {
         if (metadata == null || metadata.Count == 0) return null;
 
-        var deniedResources = new List<string>();
+        var deniedPermissions = new List<string>();
 
-        foreach (var (key, resource) in DeployCriticalPermissions)
+        foreach (var (key, verb, resource) in DeployCriticalPermissions)
         {
             if (metadata.TryGetValue(key, out var value) &&
                 string.Equals(value, "no", StringComparison.OrdinalIgnoreCase))
             {
-                deniedResources.Add(resource);
+                deniedPermissions.Add($"{verb} {resource}");
             }
         }
 
-        if (deniedResources.Count == 0) return null;
+        if (deniedPermissions.Count == 0) return null;
 
-        var resourceList = string.Join(", ", deniedResources);
-        return $"Agent RBAC dry-run failed — cannot create {resourceList}. " +
-               $"Grant the agent's ServiceAccount RBAC permissions to create these resources " +
+        var permissionList = string.Join(", ", deniedPermissions);
+        return $"Agent RBAC dry-run failed — cannot {permissionList}. " +
+               $"Grant the agent's ServiceAccount these RBAC permissions " +
                $"in the target namespace, or check the namespace still exists.";
     }
 

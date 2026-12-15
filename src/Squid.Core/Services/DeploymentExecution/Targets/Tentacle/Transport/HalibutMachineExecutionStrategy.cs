@@ -329,7 +329,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
     private async Task<DispatchContext> BindFreshDispatchAsync(DispatchContext dispatch, CancellationToken ct)
     {
-        if (!dispatch.Request.IsRunbook && !dispatch.Request.RetainTicketOnTimeout) return dispatch;
+        if (!dispatch.Request.IsRunbook && !dispatch.Request.RetainTicketOnTimeout)
+            return dispatch with { StopProofRequired = false };
         if (dispatch.Request.IsRunbook && (_inFlightStore == null || _capabilitiesRefresher == null))
             throw new InvalidOperationException("Runbook dispatch requires live Agent capabilities and a durable script ticket store.");
         if (_inFlightStore == null || _capabilitiesRefresher == null) return dispatch;

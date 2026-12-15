@@ -253,18 +253,104 @@ public class KubernetesAgentHealthCheckStrategyTests
             "Missing RBAC metadata MUST be tolerated for backward-compat with agents.");
     }
 
+    [Fact]
+    public async Task CheckHealth_RbacCanPatchPodsFalse_ReportsUnhealthyWithPatchVerbDetail()
+    {
+        KubernetesAgentHealthCheckStrategy.RbacCanPatchPodsKey.ShouldBe("kubernetes.canPatchPods");
+
+        var capsClient = new Mock<IAsyncCapabilitiesService>();
+        capsClient.Setup(c => c.GetCapabilitiesAsync(It.IsAny<CapabilitiesRequest>()))
+            .ReturnsAsync(new CapabilitiesResponse
+            {
+                AgentVersion = "1.0.0",
+                SupportedServices = new List<string> { "IScriptService/v1" },
+                Metadata = new Dictionary<string, string>
+                {
+                    ["kubernetes.canCreatePods"] = "yes",
+                    ["kubernetes.canPatchPods"] = "no",
+                    ["kubernetes.canCreateConfigMaps"] = "yes",
+                    ["kubernetes.canCreateSecrets"] = "yes"
+                }
+            });
+        _halibutClientFactory.Setup(f => f.CreateCapabilitiesClient(It.IsAny<ServiceEndPoint>()))
+            .Returns(capsClient.Object);
+
+        var machine = new Machine
+        {
+            Id = 1, Name = "agent",
+            Endpoint = """{"CommunicationStyle":"KubernetesAgent","SubscriptionId":"sub-123","Thumbprint":"AABB"}"""
+        };
+
+        var result = await _strategy.CheckHealthAsync(machine, null, CancellationToken.None);
+
+        result.Healthy.ShouldBeFalse();
+        result.Detail.ShouldContain("RBAC");
+        result.Detail.ShouldContain("patch pods");
+        result.Detail.ShouldNotContain("create pods");
+    }
+
+    [Fact]
+    public async Task CheckHealth_RbacCanPatchPodsMissing_RemainsHealthyForOlderAgents()
+    {
+        var capsClient = new Mock<IAsyncCapabilitiesService>();
+        capsClient.Setup(c => c.GetCapabilitiesAsync(It.IsAny<CapabilitiesRequest>()))
+            .ReturnsAsync(new CapabilitiesResponse
+            {
+                AgentVersion = "1.0.0",
+                SupportedServices = new List<string> { "IScriptService/v1" },
+                Metadata = new Dictionary<string, string>
+                {
+                    ["kubernetes.canCreatePods"] = "yes",
+                    ["kubernetes.canCreateConfigMaps"] = "yes",
+                    ["kubernetes.canCreateSecrets"] = "yes"
+                }
+            });
+        _halibutClientFactory.Setup(f => f.CreateCapabilitiesClient(It.IsAny<ServiceEndPoint>()))
+            .Returns(capsClient.Object);
+
+        var machine = new Machine
+        {
+            Id = 1, Name = "agent",
+            Endpoint = """{"CommunicationStyle":"KubernetesAgent","SubscriptionId":"sub-123","Thumbprint":"AABB"}"""
+        };
+
+        var result = await _strategy.CheckHealthAsync(machine, null, CancellationToken.None);
+
+        result.Healthy.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void InspectRbacMetadata_MultipleDeniedPermissions_ReportsAccurateVerbsAndResources()
+    {
+        var detail = KubernetesAgentHealthCheckStrategy.InspectRbacMetadata(new Dictionary<string, string>
+        {
+            ["kubernetes.canCreatePods"] = "no",
+            ["kubernetes.canPatchPods"] = "no",
+            ["kubernetes.canCreateConfigMaps"] = "yes",
+            ["kubernetes.canCreateSecrets"] = "no"
+        });
+
+        detail.ShouldNotBeNull();
+        detail.ShouldContain("create pods");
+        detail.ShouldContain("patch pods");
+        detail.ShouldContain("create secrets");
+        detail.ShouldNotContain("configmaps");
+    }
+
     [Theory]
-    [InlineData("kubernetes.canCreatePods")]
-    [InlineData("kubernetes.canCreateConfigMaps")]
-    [InlineData("kubernetes.canCreateSecrets")]
-    public async Task CheckHealth_AnyDeployCriticalRbacFalse_ReportsUnhealthy(string failingKey)
+    [InlineData("kubernetes.canCreatePods", "create pods")]
+    [InlineData("kubernetes.canPatchPods", "patch pods")]
+    [InlineData("kubernetes.canCreateConfigMaps", "create configmaps")]
+    [InlineData("kubernetes.canCreateSecrets", "create secrets")]
+    public async Task CheckHealth_AnyDeployCriticalRbacFalse_ReportsUnhealthy(string failingKey, string expectedPermission)
     {
         // Each of these permissions is critical for at least one of Squid's
-        // deploy paths (RunScript / DeployYaml / DeployContainers / Helm).
+        // deploy paths (RunScript / DeployYaml / DeployContainers / Helm / pod finalizers).
         // Failing ANY of them → unhealthy.
         var allPerms = new Dictionary<string, string>
         {
             ["kubernetes.canCreatePods"] = "yes",
+            ["kubernetes.canPatchPods"] = "yes",
             ["kubernetes.canCreateConfigMaps"] = "yes",
             ["kubernetes.canCreateSecrets"] = "yes",
         };
@@ -290,7 +376,7 @@ public class KubernetesAgentHealthCheckStrategyTests
         var result = await _strategy.CheckHealthAsync(machine, null, CancellationToken.None);
 
         result.Healthy.ShouldBeFalse();
-        result.Detail.ShouldContain(failingKey.Replace("kubernetes.canCreate", "").ToLowerInvariant(),
-            customMessage: $"Failure detail must name the missing resource ({failingKey}) for actionable diagnostic.");
+        result.Detail.ShouldContain(expectedPermission,
+            customMessage: $"Failure detail must name the missing permission ({expectedPermission}) for actionable diagnostic.");
     }
 }

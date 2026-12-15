@@ -299,8 +299,13 @@ public class ScriptProtocolDowngradeTests
         FailEveryV2Start(new HalibutClientException("read past the end of the stream"));
         var store = new Moq.Mock<IInFlightScriptStore>();
         var recordedProtocols = new List<ScriptProtocolVersion>();
+        var recordedEndpoints = new List<ScriptDispatchEndpoint>();
         store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(), Moq.It.IsAny<ScriptProtocolVersion>(), Moq.It.IsAny<ScriptDispatchEndpoint>(), "pod-1:run-1", CancellationToken.None))
-            .Callback<int, DispatchSlot, string, ScriptProtocolVersion, ScriptDispatchEndpoint, string, CancellationToken>((_, _, _, protocol, _, _, _) => recordedProtocols.Add(protocol))
+            .Callback<int, DispatchSlot, string, ScriptProtocolVersion, ScriptDispatchEndpoint, string, CancellationToken>((_, _, _, protocol, ep, _, _) =>
+            {
+                recordedProtocols.Add(protocol);
+                recordedEndpoints.Add(ep);
+            })
             .Returns(Task.CompletedTask);
         store.Setup(s => s.ClearIfCurrentAsync(777, Slot, Moq.It.IsAny<string>(), CancellationToken.None)).Returns(Task.CompletedTask);
 
@@ -315,6 +320,7 @@ public class ScriptProtocolDowngradeTests
         _refresher.RefreshCalls.ShouldBe(1, "only called AFTER V2 start failed to confirm downgrade, never pre-dispatch");
         _v1.StartCalls.ShouldBe(1);
         recordedProtocols.ShouldBe([ScriptProtocolVersion.V2, ScriptProtocolVersion.V1]);
+        recordedEndpoints.ShouldAllBe(ep => ep.StopProofRequired == false && ep.StopFenceEpoch == null);
     }
 
     [Fact]
