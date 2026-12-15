@@ -48,17 +48,9 @@ public class RunbookController : ControllerBase
     [CanonicalRoute("GET", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookResponse))]
     public async Task<IActionResult> GetDetailAsync(
-        int id,
-        [FromQuery] int? projectId,
-        [FromQuery] int? spaceId,
+        [FromQuery] GetRunbookRequest request,
         CancellationToken cancellationToken)
     {
-        var request = new GetRunbookRequest
-        {
-            Id = id,
-            ProjectId = projectId ?? 0,
-            SpaceId = spaceId
-        };
         var response = await _mediator
             .RequestAsync<GetRunbookRequest, GetRunbookResponse>(request, cancellationToken)
             .ConfigureAwait(false);
@@ -124,11 +116,9 @@ public class RunbookController : ControllerBase
     [CanonicalRoute("GET", "{id:int}/runs")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunsResponse))]
     public async Task<IActionResult> ListRunsAsync(
-        int id,
         [FromQuery] GetRunbookRunsRequest request,
         CancellationToken cancellationToken)
     {
-        request.Id = id;
         var response = await _mediator
             .RequestAsync<GetRunbookRunsRequest, GetRunbookRunsResponse>(request, cancellationToken)
             .ConfigureAwait(false);
@@ -139,14 +129,11 @@ public class RunbookController : ControllerBase
     [CanonicalRoute("GET", "runs/{runId:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunResponse))]
     public async Task<IActionResult> GetRunStatusAsync(
-        int runId,
-        [FromQuery] int? spaceId = null,
+        [FromQuery] GetRunbookRunRequest request,
         CancellationToken cancellationToken = default)
     {
         var response = await _mediator
-            .RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(
-                new GetRunbookRunRequest { RunId = runId, SpaceId = spaceId },
-                cancellationToken)
+            .RequestAsync<GetRunbookRunRequest, GetRunbookRunResponse>(request, cancellationToken)
             .ConfigureAwait(false);
 
         return Ok(response);
@@ -155,22 +142,11 @@ public class RunbookController : ControllerBase
     [CanonicalRoute("GET", "runs/{runId:int}/logs")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookRunLogsResponse))]
     public async Task<IActionResult> GetRunLogsAsync(
-        int runId,
-        [FromQuery] long? afterSequenceNumber = null,
-        [FromQuery] int? take = null,
-        [FromQuery] int? spaceId = null,
+        [FromQuery] GetRunbookRunLogsRequest request,
         CancellationToken cancellationToken = default)
     {
         var response = await _mediator
-            .RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(
-                new GetRunbookRunLogsRequest
-                {
-                    RunId = runId,
-                    SpaceId = spaceId,
-                    AfterSequenceNumber = afterSequenceNumber,
-                    Take = take
-                },
-                cancellationToken)
+            .RequestAsync<GetRunbookRunLogsRequest, GetRunbookRunLogsResponse>(request, cancellationToken)
             .ConfigureAwait(false);
 
         return Ok(response);
@@ -179,14 +155,11 @@ public class RunbookController : ControllerBase
     [CanonicalRoute("POST", "runs/{runId:int}/cancellation")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CancelRunbookRunResponse))]
     public async Task<IActionResult> CancelRunAsync(
-        int runId,
-        [FromQuery] int? spaceId,
+        [FromBody] CancelRunbookRunCommand command,
         CancellationToken cancellationToken)
     {
         var response = await _mediator
-            .SendAsync<CancelRunbookRunCommand, CancelRunbookRunResponse>(
-                new CancelRunbookRunCommand { RunId = runId, SpaceId = spaceId },
-                cancellationToken)
+            .SendAsync<CancelRunbookRunCommand, CancelRunbookRunResponse>(command, cancellationToken)
             .ConfigureAwait(false);
 
         return Ok(response);
@@ -195,17 +168,9 @@ public class RunbookController : ControllerBase
     [CanonicalRoute("GET", "{id:int}/eligible-environments")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetRunbookEligibleEnvironmentsResponse))]
     public async Task<IActionResult> GetEligibleEnvironmentsAsync(
-        int id,
-        [FromQuery] int projectId,
-        [FromQuery] int? spaceId,
+        [FromQuery] GetRunbookEligibleEnvironmentsRequest request,
         CancellationToken cancellationToken)
     {
-        var request = new GetRunbookEligibleEnvironmentsRequest
-        {
-            Id = id,
-            ProjectId = projectId,
-            SpaceId = spaceId
-        };
         var response = await _mediator
             .RequestAsync<GetRunbookEligibleEnvironmentsRequest, GetRunbookEligibleEnvironmentsResponse>(
                 request,

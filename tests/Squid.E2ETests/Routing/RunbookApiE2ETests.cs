@@ -4,9 +4,13 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json.Nodes;
 using Autofac;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
+using Squid.Api.Controllers;
+using Squid.Api.Plans;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.AiAgents.Contract;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Jobs;
@@ -250,6 +254,146 @@ public class RunbookApiE2ETests(RunbookApiE2EFixture fixture)
         fieldErrors.ShouldNotBeEmpty(unpublishedRun.Raw);
         fieldErrors[0]!["field"]!.GetValue<string>().ShouldBe("Id");
         fieldErrors[0]!["message"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task CanonicalRunbookOperations_AreAllBindable_AndListRunsHasSingleRouteId()
+    {
+        var canonical = fixture.Services.GetRequiredService<CanonicalOperations>();
+        var catalog = fixture.Services.GetRequiredService<IOperationCatalog>();
+        var runbookOps = canonical.All.Where(o => o.OperationId.StartsWith("Runbook_", StringComparison.Ordinal)).ToList();
+
+        runbookOps.ShouldNotBeEmpty();
+        runbookOps.ShouldAllBe(o => !o.Derived && o.MessageType != null);
+        canonical.ReadOf(canonical.Find("Runbook_Update")).ShouldNotBeNull().OperationId.ShouldBe("Runbook_GetDetail");
+        canonical.ReadOf(canonical.Find("Runbook_Delete")).ShouldNotBeNull().OperationId.ShouldBe("Runbook_GetDetail");
+        canonical.Find("Runbook_CancelRun").ShouldNotBeNull().Derived.ShouldBeFalse();
+
+        // Issue #14: ListRunsAsync binds GetRunbookRunsRequest directly without a duplicate int id parameter.
+        var listRunsMethod = typeof(RunbookController).GetMethod(nameof(RunbookController.ListRunsAsync))!;
+        listRunsMethod.GetParameters().Select(p => p.Name).ShouldNotContain("id");
+
+        var listRunsDesc = catalog.Describe("Runbook_ListRuns");
+        listRunsDesc.ShouldNotBeNull();
+        listRunsDesc.RouteParameters.Select(p => p.Name).ShouldBe(["id"]);
+        var inputProps = JsonNode.Parse(listRunsDesc.InputSchema!.Value.GetRawText())!["properties"]!.AsObject();
+        inputProps.ContainsKey("id").ShouldBeFalse();
+
+        // Issue #8: shared step operations expose inRunbookContext in the agent catalog.
+        var createStepDesc = catalog.Describe("DeploymentStep_CreateDeploymentStep");
+        createStepDesc.ShouldNotBeNull();
+        createStepDesc.Permissions.ShouldContain(p => p.Name == nameof(Permission.ProcessEdit) && p.InRunbookContext == nameof(Permission.RunbookEdit));
+
+        // Issue #5 + #9: end-to-end HTTP plan preview & apply for Runbook create + step create ($ref) and Runbook/step diffs.
+        var owner = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
+        var project = await PinnedProject.CreateAsync(fixture, owner.Jwt, $"runbook-plan-{Guid.NewGuid():N}");
+        var rbName = $"HTTP Plan RB {Guid.NewGuid():N}"[..24];
+
+        var planOps = new object[]
+        {
+            new
+            {
+                @ref = "rb",
+                operationId = "Runbook_Create",
+                body = new { runbook = new { projectId = project.ProjectId, name = rbName } }
+            },
+            new
+            {
+                @ref = "step1",
+                operationId = "DeploymentStep_CreateDeploymentStep",
+                routeValues = new Dictionary<string, object> { ["processId"] = new Dictionary<string, string> { ["$ref"] = "rb", ["path"] = "/processId" } },
+                body = new
+                {
+                    projectId = project.ProjectId,
+                    runbookId = new Dictionary<string, string> { ["$ref"] = "rb", ["path"] = "/id" },
+                    step = new
+                    {
+                        name = "Planned Step",
+                        stepType = "Action",
+                        condition = "Success",
+                        actions = new[]
+                        {
+                            new
+                            {
+                                name = "Inline",
+                                actionType = SpecialVariables.ActionTypes.Script,
+                                properties = new[]
+                                {
+                                    new { propertyName = SpecialVariables.Action.ScriptBody, propertyValue = "echo ok" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        var preview = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/plans", new { operations = planOps });
+        preview.Status.ShouldBe(HttpStatusCode.OK, preview.Raw);
+        var token = preview.Data!["token"]!.GetValue<string>();
+        token.ShouldNotBeNullOrWhiteSpace();
+        preview.Data["operations"]![1]!["permissions"]![0]!["permission"]!.GetValue<string>().ShouldBe(nameof(Permission.RunbookEdit));
+
+        var applied = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/plans/apply", new { token, operations = planOps });
+        applied.Status.ShouldBe(HttpStatusCode.OK, applied.Raw);
+        var runbookId = applied.Data!["operations"]![0]!["data"]!["id"]!.GetValue<int>();
+        var processId = applied.Data["operations"]![0]!["data"]!["processId"]!.GetValue<int>();
+        var stepId = applied.Data["operations"]![1]!["data"]!["id"]!.GetValue<int>();
+
+        // Verify Runbook update diff + Runbook step update diff + NotFound diff over HTTP.
+        var diffPreview = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/plans", new
+        {
+            operations = new object[]
+            {
+                new
+                {
+                    @ref = "upd-rb",
+                    operationId = "Runbook_Update",
+                    routeValues = new { id = runbookId },
+                    body = new { projectId = project.ProjectId, runbook = new { name = $"{rbName} v2" } }
+                },
+                new
+                {
+                    @ref = "upd-step",
+                    operationId = "DeploymentStep_UpdateDeploymentStep",
+                    routeValues = new { processId, id = stepId },
+                    body = new
+                    {
+                        projectId = project.ProjectId,
+                        runbookId,
+                        step = new
+                        {
+                            name = "Planned Step v2",
+                            actions = new[]
+                            {
+                                new
+                                {
+                                    name = "Inline",
+                                    actionType = SpecialVariables.ActionTypes.Script,
+                                    properties = new[]
+                                    {
+                                        new { propertyName = SpecialVariables.Action.ScriptBody, propertyValue = "echo v2" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                new
+                {
+                    @ref = "missing-rb",
+                    operationId = "Runbook_Update",
+                    routeValues = new { id = 999999 },
+                    body = new { projectId = project.ProjectId, runbook = new { name = "Missing" } }
+                }
+            }
+        });
+
+        diffPreview.Status.ShouldBe(HttpStatusCode.OK, diffPreview.Raw);
+        diffPreview.Data!["operations"]![0]!["diff"]!["available"]!.GetValue<bool>().ShouldBeTrue(diffPreview.Raw);
+        diffPreview.Data["operations"]![1]!["diff"]!["available"]!.GetValue<bool>().ShouldBeTrue(diffPreview.Raw);
+        diffPreview.Data["operations"]![2]!["diff"]!["available"]!.GetValue<bool>().ShouldBeFalse(diffPreview.Raw);
+        diffPreview.Data["operations"]![2]!["diff"]!["unavailableReason"]!.GetValue<string>().ShouldBe("NotFound", diffPreview.Raw);
     }
 
     private async Task<(int EnvironmentId, string Role)> SeedEligibleEnvironmentAndMachineAsync()

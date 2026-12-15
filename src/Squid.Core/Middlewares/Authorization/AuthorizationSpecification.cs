@@ -4,6 +4,7 @@ using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Plans;
 using Squid.Message.Attributes;
 using Squid.Message.Constants;
 using Squid.Message.Contracts;
@@ -54,6 +55,8 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         // a stray Id collision can no longer impersonate internal context.
         if (_currentUser.IsInternal) return ResourceScopeFrame.Unrestricted;
 
+        var deferredRunbookContext = PlanReferences.HasDeferredRunbookContext(message);
+
         // Pre-fix: `if (_currentUser.Id == null) return;` ALSO bypassed —
         // any auth flow that produced a null Id (no token, malformed token,
         // missing claim) would silently skip authorization on a permissioned
@@ -61,7 +64,7 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         // rejected.
         if (_currentUser.Id == null)
             throw new PermissionDeniedException(
-                attributes[0].ForMessage(message),
+                attributes[0].ForMessage(message, deferredRunbookContext),
                 "Authorization rejected: user identity not resolved. Either no valid auth token, " +
                 "or the request is in a non-HTTP scope without InternalUser. Fail-closed safety check (P1-D.6).");
 
@@ -69,7 +72,7 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
 
         if (required.Count == 0) return ResourceScopeFrame.Unrestricted;
 
-        var permissions = required.Select(a => a.ForMessage(message)).ToList();
+        var permissions = required.Select(a => a.ForMessage(message, deferredRunbookContext)).ToList();
 
         EnsureSpaceContext(permissions, spaceId);
 
