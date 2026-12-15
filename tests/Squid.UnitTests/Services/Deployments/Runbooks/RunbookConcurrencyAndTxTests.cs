@@ -23,13 +23,18 @@ using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Events;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.Jobs;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Spaces;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Project;
+using Squid.Message.Commands.Deployments.Runbook;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Deployments.Process;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Models.Deployments.Snapshots;
 using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
@@ -344,5 +349,332 @@ public class RunbookConcurrencyAndTxTests
         loadedInsideTx.ShouldBeTrue();
         runbook.AllowedEnvironmentIds.ShouldBe([2]);
         result.Data.FailIds.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RunbookRunDataProvider_CreateAsync_LocksEnvironmentBeforeRunbook()
+    {
+        var callOrder = new List<string>();
+        var runbook = new Runbook
+        {
+            Id = 11,
+            ProjectId = 22,
+            SpaceId = 3,
+            PublishedSnapshotId = 44,
+            AllowedEnvironmentIds = []
+        };
+        var run = new RunbookRun
+        {
+            RunbookId = 11,
+            ProjectId = 22,
+            SpaceId = 3,
+            SnapshotId = 44,
+            EnvironmentId = 99,
+            Task = new ServerTaskEntity { State = "Pending" }
+        };
+
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.QueryNoTracking<Runbook>(It.IsAny<Expression<Func<Runbook, bool>>>()))
+            .Returns(new[] { runbook }.AsQueryable().BuildMock());
+        repository.Setup(r => r.InsertAsync(run, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("insert_run"))
+            .Returns(Task.CompletedTask);
+
+        var transactions = new Mock<IGenericDataProvider>();
+        transactions.Setup(t => t.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<RunbookRun>>>(), It.IsAny<CancellationToken>()))
+            .Returns((Func<CancellationToken, Task<RunbookRun>> action, CancellationToken ct) => action(ct));
+
+        var history = new Mock<IRunbookHistoryDataProvider>();
+        history.Setup(h => h.LockEnvironmentAsync(99, 3, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("lock_env"))
+            .ReturnsAsync(true);
+        history.Setup(h => h.LockRunbookForRunAsync(11, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("lock_runbook"))
+            .ReturnsAsync(true);
+
+        var sut = new RunbookRunDataProvider(repository.Object, transactions.Object, history.Object);
+
+        var created = await sut.CreateAsync(run, CancellationToken.None);
+
+        created.ShouldBeSameAs(run);
+        callOrder.ShouldBe(["lock_env", "lock_runbook", "insert_run"]);
+    }
+
+    [Fact]
+    public async Task RunbookRunDataProvider_CreateAsync_WhenEnvironmentDeletedConcurrently_ThrowsEnvironmentNotFoundWithoutInserting()
+    {
+        var runbook = new Runbook
+        {
+            Id = 11,
+            ProjectId = 22,
+            SpaceId = 3,
+            PublishedSnapshotId = 44,
+            AllowedEnvironmentIds = []
+        };
+        var run = new RunbookRun
+        {
+            RunbookId = 11,
+            ProjectId = 22,
+            SpaceId = 3,
+            SnapshotId = 44,
+            EnvironmentId = 99,
+            Task = new ServerTaskEntity { State = "Pending" }
+        };
+
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.QueryNoTracking<Runbook>(It.IsAny<Expression<Func<Runbook, bool>>>()))
+            .Returns(new[] { runbook }.AsQueryable().BuildMock());
+
+        var transactions = new Mock<IGenericDataProvider>();
+        transactions.Setup(t => t.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<RunbookRun>>>(), It.IsAny<CancellationToken>()))
+            .Returns((Func<CancellationToken, Task<RunbookRun>> action, CancellationToken ct) => action(ct));
+
+        var history = new Mock<IRunbookHistoryDataProvider>();
+        history.Setup(h => h.LockEnvironmentAsync(99, 3, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        history.Setup(h => h.LockRunbookForRunAsync(11, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var sut = new RunbookRunDataProvider(repository.Object, transactions.Object, history.Object);
+
+        var ex = await Should.ThrowAsync<RunbookEntityNotFoundException>(() => sut.CreateAsync(run, CancellationToken.None));
+
+        ex.Message.ShouldContain("Environment");
+        repository.Verify(r => r.InsertAsync(It.IsAny<RunbookRun>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunbookRunDataProvider_CreateAsync_WhenAllowedEnvironmentsChangedConcurrently_ThrowsValidationException()
+    {
+        var runbook = new Runbook
+        {
+            Id = 11,
+            ProjectId = 22,
+            SpaceId = 3,
+            PublishedSnapshotId = 44,
+            AllowedEnvironmentIds = [100]
+        };
+        var run = new RunbookRun
+        {
+            RunbookId = 11,
+            ProjectId = 22,
+            SpaceId = 3,
+            SnapshotId = 44,
+            EnvironmentId = 99,
+            Task = new ServerTaskEntity { State = "Pending" }
+        };
+
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.QueryNoTracking<Runbook>(It.IsAny<Expression<Func<Runbook, bool>>>()))
+            .Returns(new[] { runbook }.AsQueryable().BuildMock());
+
+        var transactions = new Mock<IGenericDataProvider>();
+        transactions.Setup(t => t.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<RunbookRun>>>(), It.IsAny<CancellationToken>()))
+            .Returns((Func<CancellationToken, Task<RunbookRun>> action, CancellationToken ct) => action(ct));
+
+        var history = new Mock<IRunbookHistoryDataProvider>();
+        history.Setup(h => h.LockEnvironmentAsync(99, 3, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        history.Setup(h => h.LockRunbookForRunAsync(11, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var sut = new RunbookRunDataProvider(repository.Object, transactions.Object, history.Object);
+
+        var ex = await Should.ThrowAsync<RunbookValidationException>(() => sut.CreateAsync(run, CancellationToken.None));
+
+        ex.Code.ShouldBe("runbook.environment_not_allowed");
+        repository.Verify(r => r.InsertAsync(It.IsAny<RunbookRun>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunbookService_UpdateRunbookAsync_LocksEnvironmentsBeforeRunbookInsideTransaction()
+    {
+        var callOrder = new List<string>();
+        var runbook = new Runbook { Id = 42, ProjectId = 10, SpaceId = 1, Name = "Deploy", AllowedEnvironmentIds = [100] };
+
+        var runbookDataProvider = new Mock<IRunbookDataProvider>();
+        runbookDataProvider.Setup(r => r.GetRunbookByIdAndProjectAsync(42, 10, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("load_runbook"))
+            .ReturnsAsync(runbook);
+
+        var aggregateDataProvider = new Mock<IRunbookAggregateDataProvider>();
+        aggregateDataProvider.Setup(a => a.UpdateMetadataAsync(runbook, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("update_metadata"))
+            .ReturnsAsync(runbook);
+
+        var projectDataProvider = new Mock<IProjectDataProvider>();
+        projectDataProvider.Setup(p => p.GetProjectByIdAsync(10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SquidProject { Id = 10, SpaceId = 1, ProjectGroupId = 3, Name = "Project" });
+
+        var currentUser = new Mock<ICurrentUser>();
+        currentUser.SetupGet(u => u.IsInternal).Returns(true);
+
+        var genericDataProvider = new Mock<IGenericDataProvider>();
+        genericDataProvider.Setup(g => g.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<RunbookDto>>>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Func<CancellationToken, Task<RunbookDto>> action, CancellationToken ct) =>
+            {
+                callOrder.Add("begin_tx");
+                var res = await action(ct);
+                callOrder.Add("commit_tx");
+                return res;
+            });
+
+        var historyDataProvider = new Mock<IRunbookHistoryDataProvider>();
+        historyDataProvider.Setup(h => h.LockEnvironmentsAsync(It.Is<int[]>(ids => ids.SequenceEqual(new[] { 100, 200 })), 1, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("lock_envs"))
+            .ReturnsAsync([100, 200]);
+        historyDataProvider.Setup(h => h.LockRunbookAsync(42, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("lock_runbook"))
+            .ReturnsAsync(true);
+
+        var sut = new RunbookService(
+            runbookDataProvider.Object,
+            aggregateDataProvider.Object,
+            projectDataProvider.Object,
+            Mock.Of<IAuthorizationService>(),
+            currentUser.Object,
+            Mock.Of<IRunbookPublicationDataProvider>(),
+            Mock.Of<IEnvironmentDataProvider>(),
+            Mock.Of<IMachineDataProvider>(),
+            Mock.Of<IRunbookRunDataProvider>(),
+            Mock.Of<Squid.Core.Services.Deployments.ServerTask.IServerTaskDataProvider>(),
+            Mock.Of<ISquidBackgroundJobClient>(),
+            genericDataProvider: genericDataProvider.Object,
+            historyDataProvider: historyDataProvider.Object);
+
+        var result = await sut.UpdateRunbookAsync(new UpdateRunbookCommand
+        {
+            Id = 42,
+            ProjectId = 10,
+            SpaceId = 1,
+            Runbook = new UpdateRunbookModel
+            {
+                Name = "Deploy",
+                AllowedEnvironmentIds = [200, 100, 200]
+            }
+        });
+
+        result.AllowedEnvironmentIds.ShouldBe([100, 200]);
+        callOrder.ShouldBe(["begin_tx", "lock_envs", "lock_runbook", "load_runbook", "update_metadata", "commit_tx"]);
+    }
+
+    [Fact]
+    public async Task RunbookService_UpdateRunbookAsync_WhenLockedEnvironmentMissing_RejectsWithoutSaving()
+    {
+        var runbook = new Runbook { Id = 42, ProjectId = 10, SpaceId = 1, Name = "Deploy", AllowedEnvironmentIds = [100] };
+
+        var runbookDataProvider = new Mock<IRunbookDataProvider>();
+        runbookDataProvider.Setup(r => r.GetRunbookByIdAndProjectAsync(42, 10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(runbook);
+
+        var aggregateDataProvider = new Mock<IRunbookAggregateDataProvider>();
+        var projectDataProvider = new Mock<IProjectDataProvider>();
+        projectDataProvider.Setup(p => p.GetProjectByIdAsync(10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SquidProject { Id = 10, SpaceId = 1, ProjectGroupId = 3, Name = "Project" });
+
+        var currentUser = new Mock<ICurrentUser>();
+        currentUser.SetupGet(u => u.IsInternal).Returns(true);
+
+        var genericDataProvider = new Mock<IGenericDataProvider>();
+        genericDataProvider.Setup(g => g.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<RunbookDto>>>(), It.IsAny<CancellationToken>()))
+            .Returns((Func<CancellationToken, Task<RunbookDto>> action, CancellationToken ct) => action(ct));
+
+        var historyDataProvider = new Mock<IRunbookHistoryDataProvider>();
+        historyDataProvider.Setup(h => h.LockEnvironmentsAsync(It.IsAny<int[]>(), 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([100]);
+        historyDataProvider.Setup(h => h.LockRunbookAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var sut = new RunbookService(
+            runbookDataProvider.Object,
+            aggregateDataProvider.Object,
+            projectDataProvider.Object,
+            Mock.Of<IAuthorizationService>(),
+            currentUser.Object,
+            Mock.Of<IRunbookPublicationDataProvider>(),
+            Mock.Of<IEnvironmentDataProvider>(),
+            Mock.Of<IMachineDataProvider>(),
+            Mock.Of<IRunbookRunDataProvider>(),
+            Mock.Of<Squid.Core.Services.Deployments.ServerTask.IServerTaskDataProvider>(),
+            Mock.Of<ISquidBackgroundJobClient>(),
+            genericDataProvider: genericDataProvider.Object,
+            historyDataProvider: historyDataProvider.Object);
+
+        var ex = await Should.ThrowAsync<RunbookValidationException>(() => sut.UpdateRunbookAsync(new UpdateRunbookCommand
+        {
+            Id = 42,
+            ProjectId = 10,
+            SpaceId = 1,
+            Runbook = new UpdateRunbookModel
+            {
+                Name = "Deploy",
+                AllowedEnvironmentIds = [100, 999]
+            }
+        }));
+
+        ex.Code.ShouldBe("runbook.invalid_allowed_environments");
+        aggregateDataProvider.Verify(
+            a => a.UpdateMetadataAsync(It.IsAny<Runbook>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task RunbookService_UpdateRunbookAsync_UnauthorizedUserWithMissingEnvironment_StillThrowsPermissionDeniedBeforeValidation()
+    {
+        var runbook = new Runbook { Id = 42, ProjectId = 10, SpaceId = 1, Name = "Deploy", AllowedEnvironmentIds = [100] };
+
+        var runbookDataProvider = new Mock<IRunbookDataProvider>();
+        runbookDataProvider.Setup(r => r.GetRunbookByIdAndProjectAsync(42, 10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(runbook);
+
+        var aggregateDataProvider = new Mock<IRunbookAggregateDataProvider>();
+        var projectDataProvider = new Mock<IProjectDataProvider>();
+        projectDataProvider.Setup(p => p.GetProjectByIdAsync(10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SquidProject { Id = 10, SpaceId = 1, ProjectGroupId = 3, Name = "Project" });
+
+        var currentUser = new Mock<ICurrentUser>();
+        currentUser.SetupGet(u => u.IsInternal).Returns(false);
+        currentUser.SetupGet(u => u.Id).Returns(7);
+
+        var authorizationService = new Mock<IAuthorizationService>();
+        authorizationService.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new RoleScopeGrant(new HashSet<int> { 10 }, new HashSet<int>(), new HashSet<int> { 100 })]);
+
+        var genericDataProvider = new Mock<IGenericDataProvider>();
+        genericDataProvider.Setup(g => g.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<RunbookDto>>>(), It.IsAny<CancellationToken>()))
+            .Returns((Func<CancellationToken, Task<RunbookDto>> action, CancellationToken ct) => action(ct));
+
+        var historyDataProvider = new Mock<IRunbookHistoryDataProvider>();
+        historyDataProvider.Setup(h => h.LockEnvironmentsAsync(It.IsAny<int[]>(), 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([100]);
+        historyDataProvider.Setup(h => h.LockRunbookAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var sut = new RunbookService(
+            runbookDataProvider.Object,
+            aggregateDataProvider.Object,
+            projectDataProvider.Object,
+            authorizationService.Object,
+            currentUser.Object,
+            Mock.Of<IRunbookPublicationDataProvider>(),
+            Mock.Of<IEnvironmentDataProvider>(),
+            Mock.Of<IMachineDataProvider>(),
+            Mock.Of<IRunbookRunDataProvider>(),
+            Mock.Of<Squid.Core.Services.Deployments.ServerTask.IServerTaskDataProvider>(),
+            Mock.Of<ISquidBackgroundJobClient>(),
+            genericDataProvider: genericDataProvider.Object,
+            historyDataProvider: historyDataProvider.Object);
+
+        await Should.ThrowAsync<Squid.Core.Services.Authorization.Exceptions.PermissionDeniedException>(() => sut.UpdateRunbookAsync(new UpdateRunbookCommand
+        {
+            Id = 42,
+            ProjectId = 10,
+            SpaceId = 1,
+            Runbook = new UpdateRunbookModel
+            {
+                Name = "Deploy",
+                AllowedEnvironmentIds = [100, 999]
+            }
+        }));
+
+        aggregateDataProvider.Verify(
+            a => a.UpdateMetadataAsync(It.IsAny<Runbook>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 }

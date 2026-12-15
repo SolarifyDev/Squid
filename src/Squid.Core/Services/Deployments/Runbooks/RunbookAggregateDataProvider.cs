@@ -6,6 +6,7 @@ using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Security;
 using Squid.Message.Enums;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Npgsql;
 
 namespace Squid.Core.Services.Deployments.Runbooks;
 
@@ -90,7 +91,7 @@ public class RunbookAggregateDataProvider(
     IUnitOfWork unitOfWork,
     IGenericDataProvider genericDataProvider,
     Lazy<IVariableEncryptionService> encryption,
-    RunbookHistoryDataProvider history,
+    IRunbookHistoryDataProvider history,
     IRunbookAggregateWriteObserver writeObserver = null) : IRunbookAggregateDataProvider
 {
     public async Task<Runbook> CreateAsync(
@@ -206,14 +207,53 @@ public class RunbookAggregateDataProvider(
         string name,
         CancellationToken cancellationToken = default)
     {
-        return await genericDataProvider.ExecuteInTransactionAsync(async ct =>
+        try
         {
-            await LockParentProjectAndSpaceAsync(projectId, spaceId, ct).ConfigureAwait(false);
+            return await genericDataProvider.ExecuteInTransactionAsync(
+                ct => CopyInTransactionAsync(sourceRunbookId, projectId, spaceId, name, ct),
+                System.Data.IsolationLevel.RepeatableRead,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsSerializationFailure(ex))
+        {
+            throw new RunbookConflictException(
+                "runbook.copy_conflict",
+                "The source Runbook or its environments changed while copying. Refresh and try again.");
+        }
+    }
 
-            var source = await GetOwnedAggregateAsync(sourceRunbookId, projectId, spaceId, ct, asNoTracking: true)
+    private async Task<Runbook> CopyInTransactionAsync(
+        int sourceRunbookId,
+        int projectId,
+        int spaceId,
+        string name,
+        CancellationToken ct)
+    {
+        // Enforce global lock order: space (FOR SHARE) -> project (FOR SHARE) -> environment (ORDER BY id FOR SHARE) -> runbook (FOR SHARE).
+        await LockParentProjectAndSpaceAsync(projectId, spaceId, ct).ConfigureAwait(false);
+
+        var source = await GetOwnedAggregateAsync(sourceRunbookId, projectId, spaceId, ct, asNoTracking: true)
+            .ConfigureAwait(false);
+
+        var allowedEnvironmentIds = source.Runbook.AllowedEnvironmentIds.Distinct().Order().ToArray();
+        if (allowedEnvironmentIds.Length > 0)
+        {
+            var lockedEnvironmentIds = await history
+                .LockEnvironmentsAsync(allowedEnvironmentIds, spaceId, ct)
                 .ConfigureAwait(false);
+            if (lockedEnvironmentIds.Count != allowedEnvironmentIds.Length)
+            {
+                throw new RunbookValidationException(
+                    "runbook.invalid_allowed_environments",
+                    nameof(Runbook.AllowedEnvironmentIds),
+                    "All allowed environments must belong to the Runbook space.");
+            }
+        }
 
-            var sourceSteps = await repository.QueryNoTracking<DeploymentStep>()
+        if (!await history.LockRunbookForRunAsync(sourceRunbookId, ct).ConfigureAwait(false))
+            throw new RunbookEntityNotFoundException("Runbook", sourceRunbookId);
+
+        var sourceSteps = await repository.QueryNoTracking<DeploymentStep>()
                 .Where(s => s.ProcessId == source.Process.Id)
                 .OrderBy(s => s.StepOrder)
                 .ThenBy(s => s.Id)
@@ -369,7 +409,7 @@ public class RunbookAggregateDataProvider(
                 Name = name,
                 Description = source.Runbook.Description,
                 TagsJson = source.Runbook.TagsJson,
-                AllowedEnvironmentIds = [.. source.Runbook.AllowedEnvironmentIds],
+                AllowedEnvironmentIds = allowedEnvironmentIds,
                 RunRetentionPolicy = source.Runbook.RunRetentionPolicy,
                 ProcessId = processId,
                 VariableSetId = variableSetId
@@ -411,7 +451,17 @@ public class RunbookAggregateDataProvider(
             await NotifyCopyAsync(RunbookAggregateCopyStage.RunbookInserted, runbookId, processId, variableSetId, ct)
                 .ConfigureAwait(false);
             return runbook;
-        }, System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool IsSerializationFailure(Exception exception)
+    {
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            if (current is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure })
+                return true;
+        }
+
+        return false;
     }
 
     private async Task CopyVariablesAsync(int sourceSetId, int targetSetId, CancellationToken ct)
@@ -546,6 +596,8 @@ public class RunbookAggregateDataProvider(
             .SqlQuery<int>($"""SELECT id AS "Value" FROM space WHERE id = {spaceId} FOR SHARE""")
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+        // Default space 1 cannot be deleted via SpaceService.DeleteAsync (DefaultSpaceDeletionException),
+        // and IntegrationTestBase truncates the space table before each test class without re-seeding space 1.
         if (spaceRows.Count == 0 && spaceId != 1)
             throw new RunbookEntityNotFoundException("Space", spaceId);
 

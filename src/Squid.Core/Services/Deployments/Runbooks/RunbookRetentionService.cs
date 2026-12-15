@@ -14,7 +14,7 @@ public interface IRunbookRetentionService : IScopedDependency
 public sealed class RunbookRetentionService(
     IRepository repository,
     IGenericDataProvider transactions,
-    RunbookHistoryDataProvider history) : IRunbookRetentionService
+    IRunbookHistoryDataProvider history) : IRunbookRetentionService
 {
     private static readonly RunbookRunRetentionPolicy ServerDefault = new(RunbookRunRetentionMode.Runs, 100);
     private const int BatchSize = 100;
@@ -24,38 +24,42 @@ public sealed class RunbookRetentionService(
         var afterId = 0;
         while (true)
         {
-            var batch = await repository.QueryNoTracking<Runbook>(runbook => runbook.Id > afterId)
-                .OrderBy(runbook => runbook.Id).Select(runbook => runbook.Id).Take(BatchSize)
-                .ToListAsync(ct).ConfigureAwait(false);
+            var batch = await history.GetRunbookIdsBatchAsync(afterId, BatchSize, ct).ConfigureAwait(false);
             if (batch.Count == 0) return;
 
-            foreach (var runbookId in batch)
+            foreach (var target in batch)
             {
                 try
                 {
-                    await transactions.ExecuteInTransactionAsync(token => EnforceForRunbookAsync(runbookId, token), ct)
+                    await transactions.ExecuteInTransactionAsync(
+                            token => EnforceForRunbookAsync(target.Id, target.SpaceId, token), ct)
                         .ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
-                    Log.Error(ex, "Runbook history retention failed for Runbook {RunbookId}", runbookId);
+                    Log.Error(ex, "Runbook history retention failed for Runbook {RunbookId}", target.Id);
                 }
             }
 
-            afterId = batch[^1];
+            afterId = batch[^1].Id;
         }
     }
 
-    private async Task EnforceForRunbookAsync(int id, CancellationToken ct)
+    private async Task EnforceForRunbookAsync(int id, int spaceId, CancellationToken ct)
     {
+        // Enforce global lock order (space -> runbook) to prevent AB-BA deadlocks with SpaceService.DeleteAsync.
+        var space = await history.ReadSpaceForRetentionAsync(spaceId, ct).ConfigureAwait(false);
+        if (space == null) return;
+
         if (!await history.LockRunbookAsync(id, ct).ConfigureAwait(false)) return;
 
         var runbook = await repository.QueryNoTracking<Runbook>(r => r.Id == id).SingleAsync(ct).ConfigureAwait(false);
+        if (runbook.SpaceId != spaceId) return;
+
         var policy = runbook.RunRetentionPolicy;
         if (policy == null || policy.Mode == RunbookRunRetentionMode.Default)
         {
-            var space = await history.ReadSpaceForRetentionAsync(runbook.SpaceId, ct).ConfigureAwait(false);
-            policy = space?.DefaultRunbookRunRetentionPolicy ?? ServerDefault;
+            policy = space.DefaultRunbookRunRetentionPolicy ?? ServerDefault;
             if (policy.Mode == RunbookRunRetentionMode.Default) policy = ServerDefault;
         }
 
