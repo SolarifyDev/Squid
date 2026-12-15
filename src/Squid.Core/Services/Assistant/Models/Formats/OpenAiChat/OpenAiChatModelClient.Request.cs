@@ -33,7 +33,7 @@ public sealed partial class OpenAiChatModelClient
 
         if (!string.IsNullOrEmpty(request.SystemPrompt)) messages.Add(new JsonObject { ["role"] = "system", ["content"] = request.SystemPrompt });
 
-        foreach (var message in request.Messages) messages.Add(BuildMessage(message));
+        foreach (var message in request.Messages.Where(m => !m.IsEmptyAssistant)) messages.Add(BuildMessage(message));
 
         return messages;
     }

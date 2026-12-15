@@ -367,4 +367,28 @@ public class AssistantRunExecutionTests
         _model.Requests.Single().Messages.Last().Text.ShouldBe("latest question");
         _store.Messages.Take(savedBefore.Count).Select(m => m.Text).ShouldBe(savedBefore);
     }
+
+    [Fact]
+    public async Task AnEmptyAnswer_IsNotSaved_TheRunStillFinishesCompleted_AndItsCostIsKept()
+    {
+        _model = new ScriptedModel((_, _) => [new ModelFinished(ModelMessage.FromAssistant(null), ModelStopReason.EndTurn, new ModelUsage(10, 0))]);
+
+        await RunAsync();
+
+        _store.Messages.Select(m => m.Role).ShouldBe([ModelRole.User], "an assistant message with no text and no tool calls would make every later request fail");
+        _store.Outcome.ShouldBe(new RunOutcome(AssistantRunStatus.Completed));
+        _store.Usage.ShouldBe(new ModelUsage(10, 0));
+        _store.Turns.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AnEmptyTurnAfterToolCalls_SavesTheCallsAndTheirResults_ButNotTheEmptyAnswer()
+    {
+        _model = new ScriptedModel((n, _) => n == 1 ? ScriptedModel.ToolCalls(null, Call()) : [new ModelFinished(ModelMessage.FromAssistant(""), ModelStopReason.EndTurn, new ModelUsage(1, 0))]);
+
+        await RunAsync();
+
+        _store.Messages.Select(m => m.Role).ShouldBe([ModelRole.User, ModelRole.Assistant, ModelRole.ToolResult]);
+        _store.Outcome.Status.ShouldBe(AssistantRunStatus.Completed);
+    }
 }
