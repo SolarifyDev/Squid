@@ -262,7 +262,7 @@ public partial class LocalScriptService
     private CompleteScriptResponseV2 ReleasePersistedV2(ScriptTicket ticket, ScriptStatusResponseV2 persisted)
     {
         if (persisted.State is ScriptStateV2.Running or ScriptStateV2.Pending) return ScriptV2Mapping.NotYetComplete(persisted);
-        if (UsesLinuxSupervisor && persisted.State == ScriptStateV2.Completed && !_ticketLedger.HasLocalProcessGroupExit(ticket.TaskId))
+        if (NeedsLocalExitProof(ticket))
             return ScriptV2Mapping.NotYetComplete(ScriptV2Mapping.Pending(ticket, persisted.NextLogSequence));
 
         // Without a durable tombstone the persisted state is the only record of the result: keep it (a repeated Complete retries).

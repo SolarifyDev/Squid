@@ -22,6 +22,7 @@ public static class ScriptV2Mapping
         {
             ScriptSyntax = command.ScriptSyntax,
             TargetNamespace = command.TargetNamespace,
+            RequireProcessTreeStop = command.RequireProcessTreeStop,
             Labels = command.Labels
         };
     }

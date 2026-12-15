@@ -9,8 +9,10 @@ using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
+using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
@@ -39,7 +41,7 @@ public class ServerTaskControlServiceCancelTests
     {
         var order = new List<string>();
         _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Paused });
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
         _checkpointService.Setup(c => c.DeleteAsync(1, It.IsAny<CancellationToken>())).Callback(() => order.Add("delete-checkpoint")).Returns(Task.CompletedTask);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
@@ -133,7 +135,7 @@ public class ServerTaskControlServiceCancelTests
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused };
         _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(confirmed);
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(confirmed);
 
         await _sut.CancelTaskAsync(1, CancellationToken.None);
 
@@ -141,6 +143,73 @@ public class ServerTaskControlServiceCancelTests
         _serverTaskService.Verify(s => s.TransitionStateAsync(1, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<string>(), It.IsAny<CancellationToken>()), confirmed ? Times.Once() : Times.Never());
         _checkpointService.Verify(c => c.DeleteAsync(1, It.IsAny<CancellationToken>()), confirmed ? Times.Once() : Times.Never());
         _interruptionService.Verify(i => i.CancelPendingInterruptionsAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CancelPaused_WhenCancelFails_DisposesLeaseThenReleasesStaleClaimForImmediateReaperRetry()
+    {
+        var order = new List<string>();
+        string claimedOwner = null;
+        var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused };
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _serverTaskService.Setup(s => s.TransitionStateAsync(1, TaskState.Paused, TaskState.Cancelling, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<int, string, string, string, CancellationToken>((_, _, _, owner, _) => claimedOwner = owner)
+            .Returns(Task.CompletedTask);
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(1, It.IsAny<CancellationToken>()))
+            .Callback(() => order.Add("cancel-scripts"))
+            .ReturnsAsync(false);
+
+        var lease = new Mock<IServerTaskLease>();
+        lease.SetupGet(l => l.IsLost).Returns(false);
+        lease.SetupGet(l => l.LostToken).Returns(CancellationToken.None);
+        lease.Setup(l => l.DisposeAsync())
+            .Callback(() => order.Add("dispose-lease"))
+            .Returns(ValueTask.CompletedTask);
+        var leaseKeeper = new Mock<IServerTaskLeaseKeeper>();
+        leaseKeeper.Setup(k => k.Start(1, It.IsAny<string>())).Returns(lease.Object);
+
+        var leaseDataProvider = new Mock<IServerTaskLeaseDataProvider>();
+        leaseDataProvider.Setup(l => l.ReleaseStaleClaimAsync(1, It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<int, string, TimeSpan, CancellationToken>((_, owner, _, _) => order.Add($"release:{owner}"))
+            .ReturnsAsync(1);
+
+        var sut = new ServerTaskControlService(
+            _dataProvider.Object, _serverTaskService.Object, _registry.Object,
+            _interruptionService.Object, _checkpointService.Object, _jobClient.Object,
+            _scriptCanceller.Object, leaseKeeper: leaseKeeper.Object, leaseDataProvider: leaseDataProvider.Object,
+            serverTaskSetting: new ServerTaskSetting());
+
+        await sut.CancelTaskAsync(1, CancellationToken.None);
+
+        claimedOwner.ShouldNotBeNullOrWhiteSpace();
+        order.ShouldBe(["cancel-scripts", "dispose-lease", $"release:{claimedOwner}"]);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CancelPaused_WhenSucceededOrLeaseLost_DoesNotReleaseStaleClaim(bool confirmed, bool leaseLost)
+    {
+        var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused };
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(confirmed);
+
+        var lease = new Mock<IServerTaskLease>();
+        lease.SetupGet(l => l.IsLost).Returns(leaseLost);
+        lease.SetupGet(l => l.LostToken).Returns(CancellationToken.None);
+        var leaseKeeper = new Mock<IServerTaskLeaseKeeper>();
+        leaseKeeper.Setup(k => k.Start(1, It.IsAny<string>())).Returns(lease.Object);
+        var leaseDataProvider = new Mock<IServerTaskLeaseDataProvider>();
+
+        var sut = new ServerTaskControlService(
+            _dataProvider.Object, _serverTaskService.Object, _registry.Object,
+            _interruptionService.Object, _checkpointService.Object, _jobClient.Object,
+            _scriptCanceller.Object, leaseKeeper: leaseKeeper.Object, leaseDataProvider: leaseDataProvider.Object,
+            serverTaskSetting: new ServerTaskSetting());
+
+        await sut.CancelTaskAsync(1, CancellationToken.None);
+
+        leaseDataProvider.Verify(l => l.ReleaseStaleClaimAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

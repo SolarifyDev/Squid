@@ -24,25 +24,56 @@ internal sealed class LinuxScriptSupervisor(string exitReceipt)
         var executable = startInfo.FileName;
         var arguments = startInfo.ArgumentList.ToArray();
         var assembly = typeof(LinuxScriptSupervisor).Assembly.Location;
-        var appHost = Path.ChangeExtension(assembly, null);
+        var (fileName, prefixArguments) = ResolveSupervisorInvocation(
+            Environment.ProcessPath,
+            assembly,
+            Environment.GetEnvironmentVariable("DOTNET_HOST_PATH"));
 
+        startInfo.FileName = fileName;
         startInfo.ArgumentList.Clear();
-        if (string.IsNullOrEmpty(assembly))
-            startInfo.FileName = Environment.ProcessPath!;
-        else if (Environment.ProcessPath == appHost)
-            startInfo.FileName = appHost;
-        else
-        {
-            startInfo.FileName = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")
-                ?? (Path.GetFileName(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath! : "dotnet");
-            startInfo.ArgumentList.Add(assembly);
-        }
+        foreach (var prefix in prefixArguments)
+            startInfo.ArgumentList.Add(prefix);
 
         foreach (var argument in new[] { Command, receipt, allowDrainExemption ? "1" : "0", executable }.Concat(arguments))
             startInfo.ArgumentList.Add(argument);
 
         startInfo.RedirectStandardInput = true;
         return Process.Start(startInfo) ?? throw new IOException("Could not start the Linux script supervisor.");
+    }
+
+    internal static (string FileName, string[] PrefixArguments) ResolveSupervisorInvocation(
+        string? processPath,
+        string assemblyLocation,
+        string? dotnetHostPath)
+    {
+        if (string.IsNullOrEmpty(assemblyLocation))
+            return (processPath!, Array.Empty<string>());
+
+        var appHost = Path.ChangeExtension(assemblyLocation, null);
+        if (IsAppHostProcess(processPath, appHost))
+            return (appHost, Array.Empty<string>());
+
+        var dotnet = !string.IsNullOrEmpty(dotnetHostPath)
+            ? dotnetHostPath
+            : (Path.GetFileName(processPath) == "dotnet" ? processPath! : "dotnet");
+        return (dotnet, new[] { assemblyLocation });
+    }
+
+    internal static bool IsAppHostProcess(string? processPath, string appHost)
+    {
+        if (string.IsNullOrEmpty(processPath) || string.IsNullOrEmpty(appHost)) return false;
+        if (string.Equals(processPath, appHost, StringComparison.Ordinal)) return true;
+
+        try
+        {
+            var resolvedProcess = File.ResolveLinkTarget(processPath, returnFinalTarget: true)?.FullName ?? processPath;
+            var resolvedAppHost = File.ResolveLinkTarget(appHost, returnFinalTarget: true)?.FullName ?? appHost;
+            return string.Equals(resolvedProcess, resolvedAppHost, StringComparison.Ordinal);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     internal static int Run(string[] args)
@@ -73,6 +104,7 @@ internal sealed class LinuxScriptSupervisor(string exitReceipt)
 
         var rootExitCode = 125;
         var stopping = false;
+        var stoppingPasses = 0;
         while (true)
         {
             var pid = WaitPid(-1, out var status, NoHang);
@@ -91,8 +123,13 @@ internal sealed class LinuxScriptSupervisor(string exitReceipt)
                     || !File.Exists(LocalScriptService.DrainExemptMarkerFileName)))
                 stopping = true;
 
-            if (stopping) KillChildren();
-            Thread.Sleep(stopping ? 15 : 50);
+            if (stopping)
+            {
+                stoppingPasses = Math.Min(stoppingPasses + 1, 10);
+                KillChildren();
+            }
+
+            Thread.Sleep(stopping ? 15 * stoppingPasses : 50);
         }
     }
 
@@ -120,6 +157,7 @@ internal sealed class LinuxScriptSupervisor(string exitReceipt)
             catch (FileNotFoundException) { }
             catch (DirectoryNotFoundException) { }
             catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
         }
     }
 
@@ -127,10 +165,10 @@ internal sealed class LinuxScriptSupervisor(string exitReceipt)
     {
         // Keep the supervisor's cancellation pipe private. The script still
         // inherits the working directory, environment, stdout and stderr.
-        using var argv = new NativeStrings(["/bin/bash", "-p", "-c", "exec \"$@\" </dev/null", "squid-script", .. command]);
+        using var argv = new NativeStrings(["/bin/sh", "-c", "exec \"$@\" </dev/null", "squid-script", .. command]);
         using var env = new NativeStrings(Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
             .Select(pair => $"{pair.Key}={pair.Value}"));
-        return PosixSpawn(out pid, "/bin/bash", IntPtr.Zero, IntPtr.Zero, argv.Pointer, env.Pointer);
+        return PosixSpawn(out pid, "/bin/sh", IntPtr.Zero, IntPtr.Zero, argv.Pointer, env.Pointer);
     }
 
     private sealed class NativeStrings : IDisposable

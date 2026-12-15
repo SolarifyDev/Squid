@@ -110,7 +110,7 @@ public sealed class DeploymentCompletionHandler(
     };
 
     private Task<bool> ConfirmRemoteStopAsync(int taskId, CancellationToken ct)
-        => inFlightScriptCanceller?.TryCancelAllAsync(taskId, ct) ?? Task.FromResult(true);
+        => inFlightScriptCanceller?.TryCancelAllAndClearAsync(taskId, ct) ?? Task.FromResult(true);
 
     /// <summary>
     /// Terminal handling for <see cref="Exceptions.DeploymentSuspendedException"/>: leave the task

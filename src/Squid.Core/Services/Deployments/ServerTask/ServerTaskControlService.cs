@@ -11,6 +11,7 @@ using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
+using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums;
 
 namespace Squid.Core.Services.Deployments.ServerTask;
@@ -35,7 +36,9 @@ public class ServerTaskControlService(
     IAuthorizationService authorization = null,
     ICurrentUser currentUser = null,
     IDeploymentLogWriter logWriter = null,
-    IServerTaskLeaseKeeper leaseKeeper = null) : IServerTaskControlService
+    IServerTaskLeaseKeeper leaseKeeper = null,
+    IServerTaskLeaseDataProvider leaseDataProvider = null,
+    ServerTaskSetting serverTaskSetting = null) : IServerTaskControlService
 {
     internal static readonly TimeSpan ForceCancelStuckGracePeriod = TimeSpan.FromSeconds(60);
 
@@ -310,18 +313,47 @@ public class ServerTaskControlService(
     {
         var owner = ServerTaskLeaseOwner.NewRun();
         await serverTaskService.TransitionStateAsync(task.Id, TaskState.Paused, TaskState.Cancelling, owner, ct).ConfigureAwait(false);
-        await using var lease = leaseKeeper?.Start(task.Id, owner);
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, lease?.LostToken ?? CancellationToken.None);
-        var leaseToken = cancellation.Token;
 
-        await interruptionService.CancelPendingInterruptionsAsync(task.Id, leaseToken).ConfigureAwait(false);
-        if (inFlightScriptCanceller != null && !await inFlightScriptCanceller.TryCancelAllAsync(task.Id, leaseToken).ConfigureAwait(false))
-            return;
+        var cancelled = false;
+        var leaseLost = false;
+        try
+        {
+            await using var lease = leaseKeeper?.Start(task.Id, owner);
+            try
+            {
+                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, lease?.LostToken ?? CancellationToken.None);
+                var leaseToken = cancellation.Token;
 
-        await serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, leaseToken).ConfigureAwait(false);
-        await checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
+                await interruptionService.CancelPendingInterruptionsAsync(task.Id, leaseToken).ConfigureAwait(false);
+                if (inFlightScriptCanceller != null && !await inFlightScriptCanceller.TryCancelAllAndClearAsync(task.Id, leaseToken).ConfigureAwait(false))
+                    return;
 
-        Log.Information("Cancelled paused task {TaskId}", task.Id);
+                await serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, leaseToken).ConfigureAwait(false);
+                cancelled = true;
+                await checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
+
+                Log.Information("Cancelled paused task {TaskId}", task.Id);
+            }
+            finally
+            {
+                leaseLost = lease?.IsLost == true;
+            }
+        }
+        finally
+        {
+            if (!cancelled && !leaseLost && leaseDataProvider != null)
+            {
+                try
+                {
+                    var staleWindow = ServerTaskLeaseOptions.From(serverTaskSetting).Stale;
+                    await leaseDataProvider.ReleaseStaleClaimAsync(task.Id, owner, staleWindow, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "[Lease] Could not release stale claim for paused-cancel task {TaskId}; the reaper will retry after the stale window", task.Id);
+                }
+            }
+        }
     }
 
     // A pause leaves the agent script running and its ticket on the checkpoint; the checkpoint is about to be deleted, so this is the last chance

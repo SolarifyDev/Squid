@@ -66,10 +66,12 @@ public class ServerTaskLeaseReaperServiceTests
         var task = new StaleServerTask(8, TaskState.Cancelling, "pod-a:1:x");
         Stale(task);
         ClaimCancelling(task.Id);
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(task.Id, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(task.Id, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         (await Service().ReapStaleAsync()).ShouldBe(1);
 
+        _scriptCanceller.Verify(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>()), Times.Once);
+        _scriptCanceller.Verify(c => c.TryCancelAllAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         _interruptions.Verify(i => i.CancelPendingInterruptionsAsync(8, It.IsAny<CancellationToken>()), Times.Once);
         _checkpoints.Verify(c => c.DeleteAsync(8, It.IsAny<CancellationToken>()), Times.Once);
         _taskService.Verify(s => s.AddLogAsync(8, It.IsAny<long>(), ServerTaskLogCategory.Warning, It.Is<string>(m => m.Contains("Cancelled")), It.IsAny<string>(), null, null, null, It.IsAny<CancellationToken>()), Times.Once);
@@ -86,7 +88,7 @@ public class ServerTaskLeaseReaperServiceTests
         var stopStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var readyRecovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(slow.Id, It.IsAny<CancellationToken>()))
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(slow.Id, It.IsAny<CancellationToken>()))
             .Returns<int, CancellationToken>((_, token) =>
             {
                 stopStarted.SetResult();
@@ -200,7 +202,7 @@ public class ServerTaskLeaseReaperServiceTests
         lease.SetupGet(l => l.IsLost).Returns(true);
         lease.SetupGet(l => l.LostToken).Returns(CancellationToken.None);
         _keeper.Setup(k => k.Start(8, It.IsAny<string>())).Returns(lease.Object);
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
         (await Service().ReapStaleAsync()).ShouldBe(0);
 
@@ -213,7 +215,7 @@ public class ServerTaskLeaseReaperServiceTests
         var task = new StaleServerTask(8, TaskState.Cancelling, "old-worker");
         Stale(task);
         ClaimCancelling(task.Id);
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         (await Service().ReapStaleAsync()).ShouldBe(1);
 
@@ -231,7 +233,7 @@ public class ServerTaskLeaseReaperServiceTests
             renewedAt: now - StaleAfter - TimeSpan.FromMinutes(1),
             clock: () => now);
         var attempt = 0;
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(42, It.IsAny<CancellationToken>()))
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(42, It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => ++attempt >= 2);
 
         var service = new ServerTaskLeaseReaperService(provider, _taskService.Object, _checkpoints.Object,
@@ -309,7 +311,7 @@ public class ServerTaskLeaseReaperServiceTests
         var task = new StaleServerTask(8, TaskState.Cancelling, "pod-a:1:x");
         Stale(task);
         ClaimCancelling(task.Id);
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
+        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
         _checkpoints.Setup(c => c.DeleteAsync(8, It.IsAny<CancellationToken>())).Callback(() => order.Add("delete-checkpoint")).Returns(Task.CompletedTask);
 
         await Service().ReapStaleAsync();

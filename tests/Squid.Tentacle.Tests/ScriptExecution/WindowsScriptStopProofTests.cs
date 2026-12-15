@@ -259,6 +259,35 @@ public sealed class WindowsScriptStopProofTests : IDisposable
         ledger.ReadWindowsJobOwner(_ticket.TaskId).ShouldBeNull();
     }
 
+    [WindowsStopFact]
+    public async Task NormalDeployment_WithoutRequireProcessTreeStop_CompletesWithoutKillingDetachedChild()
+    {
+        var service = NewService(TimeSpan.FromMilliseconds(500));
+        var ledger = new ScriptTombstoneStore(_ledgerPath);
+
+        Start(service, true, """
+            $child = Start-Process -FilePath "$env:SystemRoot\System32\ping.exe" -ArgumentList '-n 30 127.0.0.1' -NoNewWindow -PassThru
+            Set-Content -Path child.pid -Value $child.Id
+            Write-Output 'normal-deploy-output'
+            exit 0
+            """, requireProcessTreeStop: false);
+
+        using var child = Process.GetProcessById(await WaitForPid("child.pid"));
+        try
+        {
+            await WaitUntil(() => service.GetStatus(new ScriptStatusRequestV2(_ticket, 0)).State == ScriptStateV2.Completed);
+            var complete = service.CompleteScript(new CompleteScriptCommandV2(_ticket, 0));
+            complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+            complete.FinalStatus!.ExitCode.ShouldBe(0);
+            child.HasExited.ShouldBeFalse("normal deployment must not kill detached background children on job close");
+            ledger.ReadWindowsJobOwner(_ticket.TaskId).ShouldBeNull();
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill();
+        }
+    }
+
     private LocalScriptService NewService(TimeSpan? drainTimeout = null)
         => new(new ScriptStateStoreFactory(), null, new ScriptTombstoneStore(_ledgerPath))
         {
@@ -266,7 +295,7 @@ public sealed class WindowsScriptStopProofTests : IDisposable
         };
 
     private void Start(LocalScriptService service, bool v2, string script, ScriptTicket ticket = null,
-        string isolationMutex = null, TimeSpan? mutexTimeout = null)
+        string isolationMutex = null, TimeSpan? mutexTimeout = null, bool requireProcessTreeStop = true)
     {
         ticket ??= _ticket;
         var isolation = isolationMutex == null ? ScriptIsolationLevel.NoIsolation : ScriptIsolationLevel.FullIsolation;
@@ -279,11 +308,16 @@ public sealed class WindowsScriptStopProofTests : IDisposable
                 ScriptSyntax = ScriptType.PowerShell,
                 Isolation = isolation,
                 IsolationMutexName = isolationMutex,
-                ScriptIsolationMutexTimeout = mutexTimeout ?? Timeout
+                ScriptIsolationMutexTimeout = mutexTimeout ?? Timeout,
+                RequireProcessTreeStop = requireProcessTreeStop
             });
         else
             service.StartScript(new StartScriptCommand(ticket, script, isolation,
-                mutexTimeout ?? Timeout, isolationMutex, [], "123", TimeSpan.Zero) { ScriptSyntax = ScriptType.PowerShell });
+                mutexTimeout ?? Timeout, isolationMutex, [], "123", TimeSpan.Zero)
+            {
+                ScriptSyntax = ScriptType.PowerShell,
+                RequireProcessTreeStop = requireProcessTreeStop
+            });
     }
 
     private AgentScriptStatus Cancel(LocalScriptService service, bool v2)

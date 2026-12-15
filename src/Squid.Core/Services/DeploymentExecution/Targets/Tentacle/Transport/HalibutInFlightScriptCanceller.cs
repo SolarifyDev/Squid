@@ -159,7 +159,7 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
                 && !status.StopConfirmed && !status.KnownTicketStopConfirmed && string.IsNullOrEmpty(status.StartFenceEpoch))
             || (stopProofExplicitlyNotRequired && matchingTicket
                 && ((status.State == AgentScriptState.Completed && status.StopConfirmed && !string.IsNullOrEmpty(status.StartFenceEpoch))
-                    || (capabilities?.IsMacOS == true && status.IsTerminal)));
+                    || ((capabilities?.IsMacOS == true || capabilities?.LacksKubernetesPodStopProof == true) && status.IsTerminal)));
 
         if (waitForStop && !stopped && outcome.Status.IsTerminal)
             Log.Warning("[Cancel] Agent did not provide verified stop evidence for ticket {Ticket} of task {TaskId}. The checkpoint is retained", script.Ticket, serverTaskId);

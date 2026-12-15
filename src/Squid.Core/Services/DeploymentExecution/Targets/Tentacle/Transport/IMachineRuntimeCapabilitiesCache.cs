@@ -64,11 +64,19 @@ public sealed class MachineRuntimeCapabilities
     /// </summary>
     public string InstalledRoles { get; init; } = string.Empty;
 
-    /// <summary>
-    /// Comma-separated thumbprints of every server certificate the agent reports trusting (server-certificate rotation).
-    /// Empty for an agent that predates the report. Compare with <see cref="TrustedServerThumbprints"/>.
-    /// </summary>
+    /// <summary>Comma-separated thumbprints of every server certificate the agent reports trusting (server-certificate rotation).
+    /// Empty for an agent that predates the report. Compare with <see cref="TrustedServerThumbprints"/>.</summary>
     public string ServerTrust { get; init; } = string.Empty;
+
+    /// <summary>Kubernetes Agent script execution mode (<c>"ScriptPod"</c> or <c>"Local"</c>); empty for non-Kubernetes agents.</summary>
+    public string ScriptPodMode { get; init; } = string.Empty;
+
+    /// <summary>Whether the Kubernetes Agent's ServiceAccount can patch pods (for finalizer cleanup); null when not reported.</summary>
+    public bool? CanPatchKubernetesPods { get; init; }
+
+    /// <summary>True when a Kubernetes Agent in ScriptPod mode lacks <c>patch pods</c> RBAC and therefore cannot attach stop-evidence finalizers.</summary>
+    public bool LacksKubernetesPodStopProof => CanPatchKubernetesPods == false
+        && !string.Equals(ScriptPodMode, "Local", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// P0-E.3: service-interface strings reported by the agent in
@@ -170,6 +178,8 @@ public sealed class InMemoryMachineRuntimeCapabilitiesCache : IMachineRuntimeCap
             SupportedServices = supportedServices ?? Array.Empty<string>(),
             InstalledRoles = Read(metadata, "installedRoles"),
             ServerTrust = Read(metadata, ServerCertificateCapabilities.TrustMetadataKey),
+            ScriptPodMode = Read(metadata, "scriptPodMode"),
+            CanPatchKubernetesPods = ReadYesNo(metadata, "kubernetes.canPatchPods"),
             ObservedAt = observedAt ?? DateTimeOffset.UtcNow
         };
         _cache[machineId] = caps;
@@ -182,4 +192,13 @@ public sealed class InMemoryMachineRuntimeCapabilitiesCache : IMachineRuntimeCap
 
     private static string Read(IReadOnlyDictionary<string, string> meta, string key)
         => meta.TryGetValue(key, out var v) ? v ?? string.Empty : string.Empty;
+
+    internal static bool? ReadYesNo(IReadOnlyDictionary<string, string> meta, string key)
+    {
+        if (meta == null || !meta.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value))
+            return null;
+        if (string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(value, "no", StringComparison.OrdinalIgnoreCase)) return false;
+        return null;
+    }
 }

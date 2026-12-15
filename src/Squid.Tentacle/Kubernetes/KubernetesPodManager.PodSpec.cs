@@ -57,7 +57,7 @@ public partial class KubernetesPodManager
                 NamespaceProperty = ns,
                 Labels = BuildLabels(ticketId, additionalLabels),
                 Annotations = BuildAnnotations(),
-                Finalizers = [KubernetesPodManager.ScriptStopEvidenceFinalizer]
+                Finalizers = _attachStopEvidenceFinalizer ? [KubernetesPodManager.ScriptStopEvidenceFinalizer] : null
             },
             Spec = new V1PodSpec
             {

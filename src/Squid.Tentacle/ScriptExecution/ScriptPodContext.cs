@@ -19,6 +19,7 @@ public class ScriptPodContext
     public string EosMarkerToken { get; }
     // Set while holding the ticket lock, and restored before the context is published.
     internal volatile PendingPodTimeout? PendingTimeout;
+    internal DateTimeOffset? FirstNotFoundAt { get; set; }
     public long LogSequence { get; set; }
     public long LastReadLogLength { get; set; }
     public DateTime? LastLogTimestamp { get; set; }

@@ -52,6 +52,7 @@ public sealed class V2ScriptDispatcher : IScriptDispatcher
             ScriptSyntax = V1ScriptDispatcher.MapSyntax(spec.Syntax),
             TargetNamespace = spec.TargetNamespace,
             LegacyDispatchOnly = spec.LegacyDispatchOnly,
+            RequireProcessTreeStop = spec.RequireProcessTreeStop,
             Files = spec.Files.ToList()
         };
     }

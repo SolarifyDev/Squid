@@ -116,7 +116,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
 
         var service = NewService();
-        var ticket = StartV1(service, LeakyScript);
+        var ticket = StartV1(service, LeakyScript, requireProcessTreeStop: true);
         Thread.Sleep(900);
 
         var (status, elapsed) = Timed(() => service.CompleteScript(new CompleteScriptCommand(ticket, 0)));
@@ -132,7 +132,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
 
         var service = NewService();
-        var ticket = StartV1(service, LeakyScript);
+        var ticket = StartV1(service, LeakyScript, requireProcessTreeStop: true);
         Thread.Sleep(900);
 
         var (status, elapsed) = Timed(() => service.GetStatus(new ScriptStatusRequest(ticket, 0)));
@@ -150,7 +150,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
 
         var service = NewService();
-        var ticket = StartV1(service, LeakyScript);
+        var ticket = StartV1(service, LeakyScript, requireProcessTreeStop: true);
         var sw = Stopwatch.StartNew();
 
         Thread.Sleep(1200);
@@ -158,6 +158,223 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         sw.Elapsed.ShouldBeLessThan(MustReturnWithin, "the exit callback must not wait for the background child either");
         IsPersistedComplete(ticket).ShouldBeFalse();
         Text(new SequencedLogReader(Path.Combine(WorkDir(ticket), "output.log")).ReadFrom(-1).Select(e => new ProcessOutput(ProcessOutputSource.StdOut, e.Text)).ToList()).ShouldContain("own-output");
+    }
+
+    [Fact]
+    public void NormalDeployment_V1Complete_BackgroundChildHoldsStdout_ReturnsWithinBoundWithOwnOutputAndTruncationNote()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var ticket = StartV1(service, LeakyScript);
+
+        var (status, elapsed) = Timed(() => service.CompleteScript(new CompleteScriptCommand(ticket, 0)));
+
+        elapsed.ShouldBeLessThan(MustReturnWithin, "Normal deployment Complete must not wait for a detached background child");
+        status.State.ShouldBe(ProcessState.Complete);
+        status.ExitCode.ShouldBe(3);
+        Text(status.Logs).ShouldContain("own-output");
+        Text(status.Logs).ShouldContain("output truncated");
+    }
+
+    [Fact]
+    public void NormalDeployment_V1GetStatus_BackgroundChildHoldsStdout_ReportsCompleteWithinBound()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var ticket = StartV1(service, LeakyScript);
+        Thread.Sleep(900);
+
+        var (status, elapsed) = Timed(() => service.GetStatus(new ScriptStatusRequest(ticket, 0)));
+
+        elapsed.ShouldBeLessThan(MustReturnWithin);
+        status.State.ShouldBe(ProcessState.Complete);
+        status.ExitCode.ShouldBe(3);
+        Text(status.Logs).ShouldContain("own-output");
+    }
+
+    [Fact]
+    public void NormalDeployment_V2Complete_BackgroundChildHoldsStdout_ReturnsCompletedWithinBound()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var ticket = NewTicket();
+        service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = LeakyScript, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+        Thread.Sleep(900);
+
+        var (complete, elapsed) = Timed(() => service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)));
+
+        elapsed.ShouldBeLessThan(MustReturnWithin);
+        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+        complete.FinalStatus!.ExitCode.ShouldBe(3);
+        Text(complete.FinalStatus.Logs).ShouldContain("own-output");
+    }
+
+    [Fact]
+    public void NormalDeployment_NaturalExitPersistence_BackgroundChildHoldsStdout_RecordsCompleteWithinBound()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var ticket = StartV1(service, LeakyScript);
+        var sw = Stopwatch.StartNew();
+
+        WaitUntil(() => IsPersistedComplete(ticket), TimeSpan.FromSeconds(10));
+
+        sw.Elapsed.ShouldBeLessThan(MustReturnWithin, "Normal deployment natural exit persistence must not wait for a detached background child");
+        Text(new SequencedLogReader(Path.Combine(WorkDir(ticket), "output.log")).ReadFrom(-1).Select(e => new ProcessOutput(ProcessOutputSource.StdOut, e.Text)).ToList()).ShouldContain("own-output");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LinuxUpgrade_PersistedCompletionWithoutLaunchIntentOrTreeReceipt_CompletesCleanlyInBothProtocols(bool v2)
+    {
+        var ticket = NewTicket();
+        var workDir = WorkDir(ticket);
+        Directory.CreateDirectory(workDir);
+        new ScriptStateStore(workDir).Save(new ScriptState
+        {
+            TicketId = ticket.TaskId,
+            Progress = ScriptProgress.Complete,
+            ExitCode = 7,
+            CreatedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow
+        });
+
+        var upgraded = NewService();
+        upgraded.IsLinuxForTests = () => true;
+
+        if (v2)
+        {
+            var status = upgraded.GetStatus(new ScriptStatusRequestV2(ticket, 0));
+            status.State.ShouldBe(ScriptStateV2.Completed);
+            status.ExitCode.ShouldBe(7);
+
+            var complete = upgraded.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
+            complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+            complete.FinalStatus!.ExitCode.ShouldBe(7);
+        }
+        else
+        {
+            var status = upgraded.GetStatus(new ScriptStatusRequest(ticket, 0));
+            status.State.ShouldBe(ProcessState.Complete);
+            status.ExitCode.ShouldBe(7);
+
+            var complete = upgraded.CompleteScript(new CompleteScriptCommand(ticket, 0));
+            complete.State.ShouldBe(ProcessState.Complete);
+            complete.ExitCode.ShouldBe(7);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LinuxStrictRunbook_PersistedCompletionWithLaunchIntentAndNoTreeReceipt_RemainsPendingUntilReceiptExists(bool v2)
+    {
+        var ticket = NewTicket();
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        ledger.RecordLaunchIntent(ticket.TaskId);
+
+        var workDir = WorkDir(ticket);
+        Directory.CreateDirectory(workDir);
+        new ScriptStateStore(workDir).Save(new ScriptState
+        {
+            TicketId = ticket.TaskId,
+            Progress = ScriptProgress.Complete,
+            ExitCode = 7,
+            CreatedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow
+        });
+
+        var service = NewService();
+        service.IsLinuxForTests = () => true;
+
+        AssertCompletePending(service, ticket, v2);
+
+        ledger.RecordLocalProcessGroupExit(ticket.TaskId);
+
+        if (v2)
+        {
+            var complete = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
+            complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+            complete.FinalStatus!.ExitCode.ShouldBe(7);
+        }
+        else
+        {
+            var complete = service.CompleteScript(new CompleteScriptCommand(ticket, 0));
+            complete.State.ShouldBe(ProcessState.Complete);
+            complete.ExitCode.ShouldBe(7);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PreSpawnFailure_WithRequireProcessTreeStop_CleansLaunchIntentFencesTicketAndDoesNotWedgeCancel(bool v2)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var ticket = NewTicket();
+        var ledger = new ScriptTombstoneStore(_tombstoneDir);
+        service.ConfigureUnixStartInfoForTests = _ => throw new IOException("injected pre-spawn failure");
+
+        if (v2)
+        {
+            Should.Throw<IOException>(() => service.StartScript(new StartScriptCommandV2
+            {
+                ScriptTicket = ticket,
+                ScriptBody = "exit 0",
+                RequireProcessTreeStop = true,
+                ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1)
+            }));
+        }
+        else
+        {
+            Should.Throw<IOException>(() => service.StartScript(new StartScriptCommand(
+                ticket, "exit 0", ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], "123", TimeSpan.Zero)
+            {
+                RequireProcessTreeStop = true
+            }));
+        }
+
+        ledger.HasLaunchIntent(ticket.TaskId).ShouldBeFalse();
+        ledger.IsStartFenced(ticket.TaskId).ShouldBeTrue();
+        Directory.Exists(WorkDir(ticket)).ShouldBeFalse();
+
+        var cancel = v2
+            ? service.CancelScript(new CancelScriptCommandV2(ticket, 0)).StopConfirmed
+            : service.CancelScript(new CancelScriptCommand(ticket, 0)).StopConfirmed;
+        cancel.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void LinuxScriptSupervisor_ResolveSupervisorInvocation_HandlesSymlinkedAppHost()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var dir = Directory.CreateTempSubdirectory("squid-symlink-apphost-").FullName;
+        try
+        {
+            var assembly = Path.Combine(dir, "Squid.Tentacle.dll");
+            var appHost = Path.Combine(dir, "Squid.Tentacle");
+            var symlink = Path.Combine(dir, "squid-tentacle-link");
+            File.WriteAllText(assembly, string.Empty);
+            File.WriteAllText(appHost, string.Empty);
+            File.CreateSymbolicLink(symlink, appHost);
+
+            var (fileName, prefixArgs) = LinuxScriptSupervisor.ResolveSupervisorInvocation(symlink, assembly, dotnetHostPath: null);
+
+            fileName.ShouldBe(appHost);
+            prefixArgs.ShouldBeEmpty();
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     [Fact]
@@ -181,7 +398,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
 
         var service = NewService(TimeSpan.FromSeconds(5));
-        var ticket = StartV1(service, "echo head; sleep 0.3; (sleep 1.5; echo TAIL-MARKER) & exit 0");
+        var ticket = StartV1(service, "echo head; sleep 0.3; (sleep 1.5; echo TAIL-MARKER) & exit 0", requireProcessTreeStop: true);
         Thread.Sleep(900);
 
         IsPersistedComplete(ticket).ShouldBeFalse();
@@ -237,8 +454,8 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         var service = NewService();
         var completed = NewTicket();
         var cancelled = NewTicket();
-        service.StartScript(new StartScriptCommandV2 { ScriptTicket = completed, ScriptBody = LeakyScript, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
-        service.StartScript(new StartScriptCommandV2 { ScriptTicket = cancelled, ScriptBody = "echo own-output; (sleep 8 &); sleep 60", ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+        service.StartScript(new StartScriptCommandV2 { ScriptTicket = completed, ScriptBody = LeakyScript, RequireProcessTreeStop = true, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+        service.StartScript(new StartScriptCommandV2 { ScriptTicket = cancelled, ScriptBody = "echo own-output; (sleep 8 &); sleep 60", RequireProcessTreeStop = true, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
         Thread.Sleep(900);
 
         var (complete, completeElapsed) = Timed(() => service.CompleteScript(new CompleteScriptCommandV2(completed, 0)));
@@ -335,9 +552,9 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
             exit 0
             """;
         if (v2)
-            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, RequireProcessTreeStop = true, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
         else
-            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero));
+            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero) { RequireProcessTreeStop = true });
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (!File.Exists(Path.Combine(WorkDir(ticket), "child.pid")))
@@ -376,9 +593,9 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
             exit 0
             """;
         if (v2)
-            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, RequireProcessTreeStop = true, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
         else
-            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero));
+            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero) { RequireProcessTreeStop = true });
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (!File.Exists(Path.Combine(WorkDir(ticket), "child.pid")))
@@ -428,9 +645,9 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         var ticket = NewTicket();
         const string body = "sleep 60 >/dev/null 2>&1 & echo $! > child.pid; exit 0";
         if (v2)
-            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, RequireProcessTreeStop = true, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
         else
-            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero));
+            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero) { RequireProcessTreeStop = true });
 
         var deadline = Stopwatch.StartNew();
         while (!File.Exists(Path.Combine(WorkDir(ticket), "child.pid")) && deadline.Elapsed < TimeSpan.FromSeconds(5)) Thread.Sleep(20);
@@ -461,14 +678,14 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         const string body = "echo finished; exit 7";
         if (v2)
         {
-            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+            service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, RequireProcessTreeStop = true, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
             var complete = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
             complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
             complete.FinalStatus!.ExitCode.ShouldBe(7);
         }
         else
         {
-            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero));
+            service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, [], null, TimeSpan.Zero) { RequireProcessTreeStop = true });
             service.CompleteScript(new CompleteScriptCommand(ticket, 0)).ExitCode.ShouldBe(7);
         }
 
@@ -667,7 +884,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
 
     private StartScriptCommandV2 StartLeakyV2AndWaitForExit(LocalScriptService service)
     {
-        var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = LeakyScript, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };
+        var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = LeakyScript, RequireProcessTreeStop = true, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };
         service.StartScript(command);
         Thread.Sleep(900);
 
@@ -746,10 +963,13 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         }
     }
 
-    private ScriptTicket StartV1(LocalScriptService service, string body)
+    private ScriptTicket StartV1(LocalScriptService service, string body, bool requireProcessTreeStop = false)
     {
         var ticket = NewTicket();
-        service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(5), null, Array.Empty<string>(), null, TimeSpan.Zero));
+        service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(5), null, Array.Empty<string>(), null, TimeSpan.Zero)
+        {
+            RequireProcessTreeStop = requireProcessTreeStop
+        });
 
         return ticket;
     }
