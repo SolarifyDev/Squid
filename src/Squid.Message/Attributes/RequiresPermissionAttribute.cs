@@ -10,9 +10,12 @@ public class RequiresPermissionAttribute(Permission permission) : Attribute
     /// <summary>The permission used by a shared process message when it carries an explicit Runbook context.</summary>
     public Permission InRunbookContext { get; set; } = permission;
 
-    public Permission ForMessage(object message) => message is Contracts.IRunbookProcessScoped { RunbookId: > 0 }
-        ? InRunbookContext
-        : Permission;
+    public Permission ForMessage(object message) => ForMessage(message, deferredRunbookContext: false);
+
+    public Permission ForMessage(object message, bool deferredRunbookContext) =>
+        message is Contracts.IRunbookProcessScoped scoped && (scoped.RunbookId > 0 || deferredRunbookContext)
+            ? InRunbookContext
+            : Permission;
 
     /// <summary>
     /// When true on an <see cref="Contracts.IUserScoped"/> message, a caller acting on their own resources needs no permission; acting on

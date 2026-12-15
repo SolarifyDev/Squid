@@ -151,7 +151,7 @@ public static class PlanIssues
         AiAgentSpaceUnresolvedException => PlanIssueCodes.AiAgentSpaceUnresolved,
         Secrets.Exceptions.RevealNeedsAPersonException => PlanIssueCodes.RevealNeedsAPerson,
         ReferencesOutsideSpaceException => PlanIssueCodes.ReferencesOutsideSpace,
-        ResourceNotFoundException => PlanIssueCodes.NotFound,
+        ResourceNotFoundException or IResourceNotFoundException => PlanIssueCodes.NotFound,
         IResourceConflictException => PlanIssueCodes.Conflict,
         _ => PlanIssueCodes.Rejected
     };
