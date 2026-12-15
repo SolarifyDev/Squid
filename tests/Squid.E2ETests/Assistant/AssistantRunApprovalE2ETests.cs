@@ -158,6 +158,17 @@ public class AssistantRunApprovalE2ETests : IClassFixture<ApiHostE2EFixture<Assi
 
     private static string Text(IEnumerable<SseEvent> events) => string.Concat(events.Where(e => e.Kind == "text.delta").Select(e => e.Payload!["text"]!.GetValue<string>()));
 
+    // The person approves by name: the project, the release's version and the environment, read back from the rows the deployment is about.
+    private async Task ShouldNameWhatIsApprovedAsync(JsonArray details)
+    {
+        var project = await ScalarAsync(_fixture, $"SELECT name FROM project WHERE id = {_world.ProjectId}");
+        var version = await ScalarAsync(_fixture, $"SELECT version FROM release WHERE id = {_releaseId}");
+        var environment = await ScalarAsync(_fixture, $"SELECT name FROM environment WHERE id = {_world.EnvironmentId}");
+
+        details.Count.ShouldBeGreaterThan(0, "the confirmation says what is approved");
+        details[0]!.GetValue<string>().ShouldBe($"Deploy release {version} of project \"{project}\" (#{_world.ProjectId}) to environment \"{environment}\" (#{_world.EnvironmentId})");
+    }
+
     // ── Approved ────────────────────────────────────────────────────────────
 
     [Fact]
@@ -183,6 +194,7 @@ public class AssistantRunApprovalE2ETests : IClassFixture<ApiHostE2EFixture<Assi
         requested["toolCallId"]!.GetValue<string>().ShouldBe("call_apply");
         requested["confirmation"]!["operations"]![0]!["operationId"]!.GetValue<string>().ShouldBe("Deployment_CreateDeployment");
         requested["confirmation"]!["planId"]!.GetValue<string>().ShouldBe(plan);
+        await ShouldNameWhatIsApprovedAsync(requested["confirmation"]!["operations"]![0]!["details"]!.AsArray());
         events.Single(e => e.Kind == "approval.decided").Payload!["outcome"]!.GetValue<string>().ShouldBe("approved");
         events.Select(e => e.Kind).ShouldContain("run.resumed");
         events.Last().Kind.ShouldBe("run.finished");

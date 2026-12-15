@@ -7,6 +7,11 @@ using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Message.Commands.Deployments.Deployment;
+using Squid.Message.Constants;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Writes;
@@ -28,6 +33,7 @@ using Squid.Message.Commands.Plans;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Enums.AiAgents;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Plans;
@@ -71,6 +77,29 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         var stored = JsonSerializer.Deserialize<PlanConfirmationDto>(await ScalarAsync<string>($"SELECT confirmation_json::text FROM plan_approval WHERE plan_id = '{planId}'"), Web)!;
         (stored.PlanId, stored.Risk, stored.Operations.Count).ShouldBe((planId, ChangeRisk.High, 1));
         (await ScalarAsync<bool>($"SELECT expires_at > now() AND request_hash = '{Payload(plan).RequestHash}' AND state_fingerprint = '{Payload(plan).StateFingerprint}' FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ADeploymentAwaitingAPersonsApproval_StoresALineThatNamesTheProjectReleaseEnvironmentTargetsStepsAndWhatIsThere()
+    {
+        var world = await SeedDeployableWorldAsync();
+        var operations = new List<PlanOperationDto> { Op("deploy", "Deployment_CreateDeployment", new { releaseId = world.NewRelease, environmentId = world.Environment, spaceId = 1 }) };
+        var plan = await PreviewAsync(operations);
+
+        var refused = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        var confirmation = refused.ShouldBeOfType<PlanConfirmationRequiredException>().Confirmation;
+        var stored = JsonSerializer.Deserialize<PlanConfirmationDto>(await ScalarAsync<string>($"SELECT confirmation_json::text FROM plan_approval WHERE plan_id = '{Payload(plan).Id}'"), Web)!;
+        var details = stored.Operations.ShouldHaveSingleItem().Details;
+
+        details.ShouldBe([
+            $"Deploy release 2.0.0 of project \"{world.ProjectName}\" (#{world.Project}) to environment \"{world.EnvironmentName}\" (#{world.Environment})",
+            "Runs on the Squid server; no deployment targets",
+            "Steps: 1 will run (\"Say hello\")",
+            $"Currently in {world.EnvironmentName}: 1.0.0"
+        ]);
+        confirmation.Operations.Single().Details.ShouldBe(details, "the person sees at the refusal what is stored for them");
+        plan.Operations.Single().Details.ShouldBe(details, "a preview and a confirmation write the same lines");
     }
 
     [Fact]
@@ -655,7 +684,8 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
     {
         ["Environment_Create"] = new(typeof(CreateEnvironmentCommand), "POST", typeof(CreateEnvironmentResponse)),
         ["Environment_Update"] = new(typeof(UpdateEnvironmentCommand), "PUT", typeof(UpdateEnvironmentResponse)),
-        ["Environment_Delete"] = new(typeof(DeleteEnvironmentsCommand), "DELETE", typeof(DeleteEnvironmentsResponse))
+        ["Environment_Delete"] = new(typeof(DeleteEnvironmentsCommand), "DELETE", typeof(DeleteEnvironmentsResponse)),
+        ["Deployment_CreateDeployment"] = new(typeof(CreateDeploymentCommand), "POST", typeof(CreateDeploymentResponse))
     };
 
     private sealed class BodyBinder : IOperationBinder
@@ -776,6 +806,55 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
     private async Task SeedAsync()
     {
         await GrantAsync();
+    }
+
+    private sealed record DeployableWorld(int Environment, int Project, int NewRelease, string ProjectName, string EnvironmentName);
+
+    // A project whose one step runs on the server, a lifecycle that lets release 2.0.0 into the environment, and 1.0.0 already deployed there.
+    private async Task<DeployableWorld> SeedDeployableWorldAsync()
+    {
+        DeployableWorld world = null;
+
+        await GrantAsync();
+
+        await Run<IRepository, IUnitOfWork, SquidDbContext, IDeploymentSnapshotService>(async (repository, unitOfWork, db, snapshots) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var suffix = Guid.NewGuid().ToString("N")[..8];
+            var lifecycle = await builder.CreateLifecycleAsync($"Lifecycle {suffix}");
+            var group = await builder.CreateProjectGroupAsync($"Group {suffix}");
+            var environment = await builder.CreateEnvironmentAsync($"Development {suffix}");
+            var process = await builder.CreateDeploymentProcessAsync();
+            var step = await builder.CreateDeploymentStepAsync(process.Id, 1, "Say hello");
+            var action = await builder.CreateDeploymentActionAsync(step.Id, 1, "Say hello", SpecialVariables.ActionTypes.Script);
+
+            await builder.CreateStepPropertiesAsync(step.Id, (SpecialVariables.Step.RunOnServer, "true"));
+            await builder.CreateActionPropertiesAsync(action.Id, (SpecialVariables.Action.ScriptBody, "echo hello"));
+
+            var project = await builder.CreateProjectAsync(0, process.Id, group.Id, lifecycle.Id, $"Web Shop {suffix}");
+            var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == project.Id);
+            var current = await builder.CreateReleaseAsync(project.Id, channel.Id, "1.0.0");
+            var next = await builder.CreateReleaseAsync(project.Id, channel.Id, "2.0.0");
+            var task = await builder.CreateServerTaskAsync();
+            var deployment = await builder.CreateDeploymentAsync(project.Id, environment.Id, current.Id, task.Id, channel.Id);
+            var phase = new LifecyclePhase { LifecycleId = lifecycle.Id, Name = $"Phase {suffix}", SortOrder = 1 };
+
+            db.Set<LifecyclePhase>().Add(phase);
+            await db.SaveChangesAsync();
+            db.Set<LifecyclePhaseEnvironment>().Add(new LifecyclePhaseEnvironment { PhaseId = phase.Id, EnvironmentId = environment.Id, TargetType = LifecyclePhaseEnvironmentTargetType.Optional });
+            db.Set<DeploymentCompletion>().Add(new DeploymentCompletion { DeploymentId = deployment.Id, State = TaskState.Success, CompletedTime = DateTimeOffset.UtcNow, SpaceId = 1 });
+
+            var snapshot = (await snapshots.SnapshotProcessFromIdAsync(process.Id)).Id;
+            current.ProjectDeploymentProcessSnapshotId = snapshot;
+            next.ProjectDeploymentProcessSnapshotId = snapshot;
+            db.Update(current);
+            db.Update(next);
+            await db.SaveChangesAsync();
+
+            world = new DeployableWorld(environment.Id, project.Id, next.Id, project.Name, environment.Name);
+        });
+
+        return world;
     }
 
     private async Task<int> InsertEnvironmentAsync()
