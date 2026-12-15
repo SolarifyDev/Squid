@@ -39,6 +39,37 @@ public class AssistantModelSettingsIntegrationTests : IntegrationTestBase<Assist
     private Task<AssistantModelSettings> RawRowAsync() => Run<IRepository, AssistantModelSettings>(repository => repository.QueryNoTracking<AssistantModelSettings>(s => s.Id == 1).SingleAsync());
 
     [Fact]
+    public async Task StatusReader_ReadsEnabledConcurrencyAndTested_WithoutTheKeyBeingOpened()
+    {
+        (await Run<IAssistantModelStatusReader, AssistantModelStatus>(r => r.GetAsync(CancellationToken.None))).ShouldBe(AssistantModelStatus.Off);
+
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Limits = new AssistantModelLimits { MaxConcurrentConversations = 6 } }, CancellationToken.None));
+        var untested = await Run<IAssistantModelStatusReader, AssistantModelStatus>(r => r.GetAsync(CancellationToken.None));
+
+        await Run<IAssistantModelSettingsService>(s => s.TestAsync(Test(), CancellationToken.None));
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Enabled = true, Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Limits = new AssistantModelLimits { MaxConcurrentConversations = 6 } }, CancellationToken.None));
+        var enabled = await Run<IAssistantModelStatusReader, AssistantModelStatus>(r => r.GetAsync(CancellationToken.None));
+
+        untested.ShouldBe(new AssistantModelStatus(false, 6, false));
+        untested.Available.ShouldBeFalse();
+        enabled.ShouldBe(new AssistantModelStatus(true, 6, true));
+        enabled.Available.ShouldBeTrue();
+        (await RawRowAsync()).ApiKey.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the row stays ciphertext: the reader never needed the key");
+    }
+
+    [Fact]
+    public async Task StatusReader_AnEnabledRowWithoutATestedFingerprint_IsNotAvailable()
+    {
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Update(), CancellationToken.None));
+        await Run<SquidDbContext>(db => db.Set<AssistantModelSettings>().Where(x => x.Id == 1).ExecuteUpdateAsync(x => x.SetProperty(y => y.Enabled, true).SetProperty(y => y.TestedFingerprint, (string)null)));
+
+        var status = await Run<IAssistantModelStatusReader, AssistantModelStatus>(r => r.GetAsync(CancellationToken.None));
+
+        status.Enabled.ShouldBeTrue();
+        status.Available.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task Save_StoresTheKeyAsCiphertext_AndNothingReturnedCarriesIt()
     {
         var dto = await Run<IAssistantModelSettingsService, AssistantModelSettingsDto>(s => s.UpdateAsync(Update(), CancellationToken.None));
