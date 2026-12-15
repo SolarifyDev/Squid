@@ -23,6 +23,9 @@ public class PlanApprovalDto
 
     /// <summary>The assistant run that asked for it; null when no assistant run did.</summary>
     public Guid? RunId { get; set; }
+
+    /// <summary>The conversation that run belongs to, so a client can open it; null when no run asked or the run is gone.</summary>
+    public Guid? ConversationId { get; set; }
 }
 
 /// <summary>Where a plan waiting for approval came from. <see cref="Label"/> is the name of the API key, or "Squid assistant"; null for a person.</summary>

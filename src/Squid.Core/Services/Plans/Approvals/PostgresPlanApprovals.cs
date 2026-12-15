@@ -27,9 +27,9 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
     // The assistant run that asked, if it waits for this plan, is queued again in the decision's own transaction (no row: no run waits, nothing to do). A second decision cannot get here (the row is no longer pending), and a run already woken no longer matches.
     private const string WakeRunSql = "UPDATE assistant_run SET status = 'Queued' WHERE id = $1 AND status = 'AwaitingApproval' AND awaiting_plan_id = $2";
 
-    private const string GetSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date, run_id, requester_origin, requester_label FROM plan_approval WHERE plan_id = $1 AND user_id = $2";
+    private const string GetSql = "SELECT a.plan_id, a.space_id, a.status, a.confirmation_json::text, a.expires_at, a.created_date, a.run_id, a.requester_origin, a.requester_label, r.conversation_id FROM plan_approval a LEFT JOIN assistant_run r ON r.id = a.run_id WHERE a.plan_id = $1 AND a.user_id = $2";
 
-    private const string ListSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date, run_id, requester_origin, requester_label FROM plan_approval WHERE user_id = $1 AND space_id = $2 AND status = $3 AND expires_at > now() ORDER BY created_date DESC, id DESC LIMIT $4 OFFSET $5";
+    private const string ListSql = "SELECT a.plan_id, a.space_id, a.status, a.confirmation_json::text, a.expires_at, a.created_date, a.run_id, a.requester_origin, a.requester_label, r.conversation_id FROM plan_approval a LEFT JOIN assistant_run r ON r.id = a.run_id WHERE a.user_id = $1 AND a.space_id = $2 AND a.status = $3 AND a.expires_at > now() ORDER BY a.created_date DESC, a.id DESC LIMIT $4 OFFSET $5";
 
     private const string CountPendingSql = "SELECT count(*) FROM plan_approval WHERE user_id = $1 AND space_id = $2 AND status = $3 AND expires_at > now()";
 
@@ -118,6 +118,7 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
         ExpiresAt = reader.GetFieldValue<DateTimeOffset>(4),
         CreatedDate = reader.GetFieldValue<DateTimeOffset>(5),
         RunId = reader.IsDBNull(6) ? null : reader.GetGuid(6),
+        ConversationId = reader.IsDBNull(9) ? null : reader.GetGuid(9),
         Requester = new PlanApprovalRequesterDto { Origin = reader.IsDBNull(7) ? CallerOrigin.None : (CallerOrigin)reader.GetInt16(7), Label = reader.IsDBNull(8) ? null : reader.GetString(8) }
     };
 

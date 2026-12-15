@@ -50,7 +50,7 @@ public class AssistantRunApprovalIntegrationTests : IntegrationTestBase<Assistan
     }
 
     // The pending approval the refused apply left, asked for by the run; expires in `minutes`.
-    private Task ApprovalAsync(string planId, Guid? runId, int minutes = 10, int userId = Alice) => SqlAsync("INSERT INTO plan_approval (plan_id, user_id, api_key_id, space_id, request_hash, state_fingerprint, confirmation_json, status, expires_at, run_id, requester_origin, requester_label) VALUES ($1, $2, 0, 1, repeat('a', 64), 'fp', '{\"planId\":\"x\",\"risk\":\"High\",\"expiresAt\":\"2030-01-01T00:00:00Z\",\"operations\":[]}'::jsonb, 1, now() + make_interval(mins => $3), $4, 3, 'Squid assistant')", planId, userId, minutes, runId);
+    private Task ApprovalAsync(string planId, Guid? runId, int minutes = 10, int userId = Alice) => SqlAsync("INSERT INTO plan_approval (plan_id, user_id, api_key_id, space_id, request_hash, state_fingerprint, confirmation_json, status, expires_at, run_id, requester_origin, requester_label) VALUES ($1, $2, 0, 1, repeat('a', 64), 'fp', '{\"planId\":\"x\",\"risk\":3,\"expiresAt\":\"2030-01-01T00:00:00Z\",\"operations\":[]}'::jsonb, 1, now() + make_interval(mins => $3), $4, 3, 'Squid assistant')", planId, userId, minutes, runId);
 
     private static RunPause PauseOf(string planId, int minutes = 10) => new([ModelMessage.FromAssistant("Applying.", [new ModelToolCall("c2", "squid_apply_plan", ArgumentsJson)]), ModelMessage.FromToolResult("c2", "Waiting for the person to approve")], new ModelUsage(7, 3), new AwaitingApproval(planId, "c2", ArgumentsJson, DateTimeOffset.UtcNow.AddMinutes(minutes)), [new RunEvent(AssistantEventKinds.TurnCompleted, "{}"), new RunEvent(AssistantEventKinds.ApprovalRequested, "{}")]);
 
@@ -359,5 +359,36 @@ public class AssistantRunApprovalIntegrationTests : IntegrationTestBase<Assistan
         takeover.RunId.ShouldBe(claim.RunId);
         takeover.Attempt.ShouldBe(3);
         takeover.Awaiting.PlanId.ShouldBe(planId);
+    }
+
+    // ── The conversation an approval came from ──────────────────────────────
+
+    [Fact]
+    public async Task AnApprovalAskedForByARun_ListsAndGetsItsConversation_OneWithoutARunHasNone()
+    {
+        var (conversationId, claim) = await RunningAsync();
+        var asked = $"it-asst-{Guid.NewGuid():N}";
+        var plain = $"it-asst-{Guid.NewGuid():N}";
+
+        await ApprovalAsync(asked, claim.RunId);
+        await ApprovalAsync(plain, null);
+
+        var listed = await Run<IPlanApprovals, Squid.Message.Response.PagedResult<Squid.Message.Models.Plans.PlanApprovalDto>>(a => a.ListPendingAsync(Alice, 1, new Squid.Message.Requests.Teams.ListTeamsRequest { Take = 50 }, CancellationToken.None));
+        var got = await Run<IPlanApprovals, Squid.Message.Models.Plans.PlanApprovalDto>(a => a.GetAsync(asked, Alice, CancellationToken.None));
+
+        listed.Items.Single(i => i.PlanId == asked).ConversationId.ShouldBe(conversationId);
+        listed.Items.Single(i => i.PlanId == plain).ConversationId.ShouldBeNull();
+        got.ConversationId.ShouldBe(conversationId);
+        got.RunId.ShouldBe(claim.RunId);
+    }
+
+    [Fact]
+    public async Task AnApprovalWhoseRunIsGone_HasNoConversation()
+    {
+        var planId = $"it-asst-{Guid.NewGuid():N}";
+
+        await ApprovalAsync(planId, Guid.NewGuid());
+
+        (await Run<IPlanApprovals, Squid.Message.Models.Plans.PlanApprovalDto>(a => a.GetAsync(planId, Alice, CancellationToken.None))).ConversationId.ShouldBeNull();
     }
 }
