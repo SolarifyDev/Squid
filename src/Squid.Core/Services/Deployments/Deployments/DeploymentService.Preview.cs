@@ -80,8 +80,8 @@ public partial class DeploymentService
         // An unavailable target in the environment that no step targets must NOT block the
         // deployment — it is not a deployment target for this release. (The plan built
         // below role-matches per step; this applies the same gate up front.)
-        var requiredRoles = await GetRequiredRolesAsync(release, cancellationToken).ConfigureAwait(false);
-        var eligibility = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(selectedMachines, requiredRoles, project?.DeploymentSettingsJson);
+        var requirement = await GetTargetRoleRequirementAsync(release, cancellationToken).ConfigureAwait(false);
+        var eligibility = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(selectedMachines, requirement, project?.DeploymentSettingsJson);
 
         result.ExcludedTargets = eligibility.Skipped.Concat(eligibility.FailedUnavailable).Select(MapMachineTarget).ToList();
 
@@ -184,21 +184,21 @@ public partial class DeploymentService
         HealthStatus = machine.HealthStatus.ToString()
     };
 
-    // The union of all step target-roles for the release's process — the same set the
-    // pipeline's PreFilterTargetsByRoles uses. Empty means an enabled step targets all
-    // machines (no role narrowing). Used to scope the transient-target policy to the
-    // deployment's real targets so unrelated unavailable machines can't block it.
-    private async Task<HashSet<string>> GetRequiredRolesAsync(Persistence.Entities.Deployments.Release release, CancellationToken cancellationToken)
+    // Which targets the release's process needs (none / every machine / these roles) — the same
+    // requirement the pipeline's phase 4 resolves. Used to scope the transient-target policy to the
+    // deployment's real targets so unrelated unavailable machines can't block it, and so a process whose
+    // every step runs on the server (no targets needed) is not blocked by any machine.
+    private async Task<TargetRoleRequirement> GetTargetRoleRequirementAsync(Persistence.Entities.Deployments.Release release, CancellationToken cancellationToken)
     {
         if (release.ProjectDeploymentProcessSnapshotId <= 0)
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return TargetRoleRequirement.AllMachines;
 
         var processSnapshot = await _deploymentSnapshotService
             .LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, cancellationToken).ConfigureAwait(false);
 
         var steps = ProcessSnapshotStepConverter.Convert(processSnapshot);
 
-        return DeploymentTargetFinder.CollectAllTargetRoles(steps, _actionHandlerRegistry.ResolveScope);
+        return DeploymentTargetFinder.ResolveTargetRoleRequirement(steps, _actionHandlerRegistry.ResolveScope);
     }
 
     private async Task<DeploymentPlan> BuildPlanAsync(

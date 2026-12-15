@@ -51,7 +51,7 @@ public class PrepareDeploymentPhaseTransientTargetTests
             M("healthy", MachineHealthStatus.Healthy),
             M("unavailable", MachineHealthStatus.Unavailable));
 
-        Should.Throw<DeploymentTargetException>(() => PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, []))
+        Should.Throw<DeploymentTargetException>(() => PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, TargetRoleRequirement.AllMachines))
             .Message.ShouldContain("unavailable");
     }
 
@@ -64,7 +64,7 @@ public class PrepareDeploymentPhaseTransientTargetTests
             M("healthy", MachineHealthStatus.Healthy),
             M("unhealthy", MachineHealthStatus.Unhealthy));
 
-        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, []);
+        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, TargetRoleRequirement.AllMachines);
 
         ctx.AllTargets.Select(m => m.Name).ShouldBe(new[] { "healthy" });
         ctx.ExcludedByHealthTargets.Select(m => m.Name).ShouldBe(new[] { "unhealthy" });
@@ -78,7 +78,7 @@ public class PrepareDeploymentPhaseTransientTargetTests
             M("healthy", MachineHealthStatus.Healthy),
             M("down", MachineHealthStatus.Unavailable));
 
-        Should.Throw<DeploymentTargetException>(() => PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, []))
+        Should.Throw<DeploymentTargetException>(() => PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, TargetRoleRequirement.AllMachines))
             .Message.ShouldContain("down");
     }
 
@@ -90,7 +90,7 @@ public class PrepareDeploymentPhaseTransientTargetTests
             M("healthy", MachineHealthStatus.Healthy),
             M("sick", MachineHealthStatus.Unhealthy));
 
-        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, []);
+        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, TargetRoleRequirement.AllMachines);
 
         ctx.AllTargets.Select(m => m.Name).ShouldBe(new[] { "healthy", "sick" });
     }
@@ -103,7 +103,7 @@ public class PrepareDeploymentPhaseTransientTargetTests
             M("healthy", MachineHealthStatus.Healthy),
             M("down", MachineHealthStatus.Unavailable));
 
-        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, []);
+        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, TargetRoleRequirement.AllMachines);
 
         ctx.AllTargets.Select(m => m.Name).ShouldBe(new[] { "healthy" });
         ctx.ExcludedByHealthTargets.Select(m => m.Name).ShouldBe(new[] { "down" });
@@ -127,7 +127,7 @@ public class PrepareDeploymentPhaseTransientTargetTests
             Json(UnavailableDeploymentTargetBehavior.FailDeployment, UnhealthyDeploymentTargetBehavior.Exclude),
             web, unrelatedDown);
 
-        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, ["web"]);
+        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, TargetRoleRequirement.ForRoles(["web"]));
 
         ctx.AllTargets.Select(m => m.Name).ShouldBe(new[] { "web-01" },
             customMessage: "An unavailable target whose role no step targets must be ignored by the policy, not fail the deployment.");
@@ -145,7 +145,7 @@ public class PrepareDeploymentPhaseTransientTargetTests
             Json(UnavailableDeploymentTargetBehavior.FailDeployment, UnhealthyDeploymentTargetBehavior.Exclude),
             webDown);
 
-        Should.Throw<DeploymentTargetException>(() => PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, ["web"]))
+        Should.Throw<DeploymentTargetException>(() => PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, TargetRoleRequirement.ForRoles(["web"])))
             .Message.ShouldContain("web-down");
     }
 
@@ -166,8 +166,62 @@ public class PrepareDeploymentPhaseTransientTargetTests
         var windows = new Machine { Name = "real windows", HealthStatus = MachineHealthStatus.Unavailable, Roles = "[\"win-real\"]" };
         var ctx = Context(null, web, windows);
 
-        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, DeploymentTargetFinder.CollectAllTargetRoles(steps));
+        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, DeploymentTargetFinder.ResolveTargetRoleRequirement(steps));
 
         ctx.AllTargets.ShouldBe([web]);
+    }
+
+    [Fact]
+    public void NoTargetsNeeded_UnavailableTargets_DoNotFailAndAreKeptUntouched()
+    {
+        var web = new Machine { Name = "web-down", HealthStatus = MachineHealthStatus.Unavailable, Roles = "[\"web\"]" };
+        var api = new Machine { Name = "api-down", HealthStatus = MachineHealthStatus.Unavailable, Roles = "[\"api\"]" };
+        var ctx = Context(Json(UnavailableDeploymentTargetBehavior.FailDeployment, UnhealthyDeploymentTargetBehavior.Exclude), web, api);
+
+        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, TargetRoleRequirement.NoTargets);
+
+        ctx.AllTargets.Count.ShouldBe(2);
+        ctx.ExcludedByHealthTargets.ShouldBeNull();
+    }
+
+    [Fact]
+    public void AllStepsRunOnServer_ResolvedRequirement_UnavailableRoleTaggedTargets_DoNotFail()
+    {
+        // The real resolved requirement for a process whose only step runs on the server but carries a role.
+        var step = new DeploymentStepDto
+        {
+            Name = "server step",
+            Properties =
+            [
+                new DeploymentStepPropertyDto { PropertyName = SpecialVariables.Step.TargetRoles, PropertyValue = "web" },
+                new DeploymentStepPropertyDto { PropertyName = SpecialVariables.Step.RunOnServer, PropertyValue = "true" }
+            ],
+            Actions = [new DeploymentActionDto { Name = "a", ActionType = "Squid.Script", Properties = [] }]
+        };
+        var ctx = Context(null, new Machine { Name = "web-down", HealthStatus = MachineHealthStatus.Unavailable, Roles = "[\"web\"]" });
+
+        PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, DeploymentTargetFinder.ResolveTargetRoleRequirement([step]));
+
+        ctx.AllTargets.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void MixedServerAndRoleStep_ResolvedRequirement_StillFailsOnUnavailableTargetOfTheRoleStep()
+    {
+        DeploymentStepDto Step(string role, bool server) => new()
+        {
+            Name = role,
+            Properties = [new DeploymentStepPropertyDto { PropertyName = SpecialVariables.Step.TargetRoles, PropertyValue = role }, .. server ? new[] { new DeploymentStepPropertyDto { PropertyName = SpecialVariables.Step.RunOnServer, PropertyValue = "true" } } : []],
+            Actions = [new DeploymentActionDto { Name = "a", ActionType = "Squid.Script", Properties = [] }]
+        };
+
+        var webDown = new Machine { Name = "web-down", HealthStatus = MachineHealthStatus.Unavailable, Roles = "[\"web\"]" };
+        var dbDown = new Machine { Name = "db-down", HealthStatus = MachineHealthStatus.Unavailable, Roles = "[\"db\"]" };
+        var ctx = Context(null, webDown, dbDown);
+
+        var ex = Should.Throw<DeploymentTargetException>(() => PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, DeploymentTargetFinder.ResolveTargetRoleRequirement([Step("db", true), Step("web", false)])));
+
+        ex.Message.ShouldContain("web-down");
+        ex.Message.ShouldNotContain("db-down");
     }
 }
