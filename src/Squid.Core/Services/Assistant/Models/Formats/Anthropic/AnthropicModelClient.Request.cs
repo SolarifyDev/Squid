@@ -32,7 +32,7 @@ public sealed partial class AnthropicModelClient
     {
         var result = new JsonArray();
 
-        foreach (var message in messages)
+        foreach (var message in messages.Where(m => !m.IsEmptyAssistant))
         {
             if (message.Role == ModelRole.ToolResult && result.LastOrDefault() is JsonObject { } last && IsToolResultMessage(last))
                 ((JsonArray)last["content"]).Add(BuildToolResult(message));

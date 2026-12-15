@@ -18,7 +18,10 @@ public interface IAppliedPlans : IScopedDependency
     /// <summary>What an earlier apply of the token left: the state it took the token with and the operations that completed since; null when the token was never taken.</summary>
     Task<AppliedPlan> FindAsync(PlanTokenPayload token, CancellationToken ct);
 
-    /// <summary>Takes the token for the first time, recording <paramref name="state"/>; answers the lock taken, or null when another apply took it first.</summary>
+    /// <summary>
+    /// Takes the token for the first time, recording <paramref name="state"/>; answers the lock taken, or null when another apply took it first. A pending
+    /// approval of the plan (left by the refusal this take answers) is closed in the same transaction, so a plan confirmed by the caller's own fields never stays pending.
+    /// </summary>
     Task<DateTime?> TryTakeAsync(PlanTokenPayload token, IReadOnlyList<StampedResource> state, CancellationToken ct);
 
     /// <summary>
@@ -92,6 +95,9 @@ public sealed class PostgresAppliedPlans(SquidDbContext db, IdempotencySetting s
     // Compare-and-set: of several applies racing on one approval, exactly one consumes it.
     private const string ConsumeApprovalSql = "UPDATE plan_approval SET status = $3, consumed_at = now() WHERE plan_id = $1 AND user_id = $2 AND status = $4 AND expires_at > now() RETURNING id";
 
+    // The refusal this take answers left a pending row; the plan is applied now, so nobody has anything left to decide (an approved or rejected row is the person's word and stays).
+    private const string ClosePendingApprovalSql = "UPDATE plan_approval SET status = $3, consumed_at = now() WHERE plan_id = $1 AND user_id = $2 AND status = $4";
+
     private static readonly short InProgress = (short)IdempotencyRecordStatus.InProgress;
 
     private static readonly short Completed = (short)IdempotencyRecordStatus.Completed;
@@ -107,7 +113,29 @@ public sealed class PostgresAppliedPlans(SquidDbContext db, IdempotencySetting s
         return new AppliedPlan(rows[0] == null ? [] : JsonSerializer.Deserialize<List<StampedResource>>(rows[0]), completed.Select(IndexOf).ToHashSet());
     }
 
-    public async Task<DateTime?> TryTakeAsync(PlanTokenPayload token, IReadOnlyList<StampedResource> state, CancellationToken ct) => await ScalarAsync(TakeSql, Values(token).Append(JsonSerializer.Serialize(state)), ct).ConfigureAwait(false) as DateTime?;
+    public async Task<DateTime?> TryTakeAsync(PlanTokenPayload token, IReadOnlyList<StampedResource> state, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        // The approval row first, then the token record: the order TryTakeApprovedAsync takes them in, so two takes of one plan can never wait on each other.
+        await ScalarAsync(connection, transaction, ClosePendingApprovalSql, [token.Id, token.UserId, (short)PlanApprovalStatus.Consumed, (short)PlanApprovalStatus.Pending], ct).ConfigureAwait(false);
+
+        var taken = await ScalarAsync(connection, transaction, TakeSql, Values(token).Append(JsonSerializer.Serialize(state)), ct).ConfigureAwait(false) as DateTime?;
+
+        if (taken == null) return await RollBackTakeAsync(transaction).ConfigureAwait(false);
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        return taken;
+    }
+
+    private static async Task<DateTime?> RollBackTakeAsync(NpgsqlTransaction transaction)
+    {
+        await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+
+        return null;
+    }
 
     public async Task<ApprovedTakeResult> TryTakeApprovedAsync(PlanTokenPayload token, IReadOnlyList<StampedResource> state, CancellationToken ct)
     {

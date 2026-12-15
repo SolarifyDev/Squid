@@ -6,6 +6,23 @@ public class DeploymentPreviewResult
 {
     public bool CanDeploy { get; set; }
 
+    /// <summary>The names a person confirming the deployment reads, as the server holds them. Each is absent while its record is (a missing release or environment is a blocking reason).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string ReleaseVersion { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ProjectId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string ProjectName { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string EnvironmentName { get; set; }
+
+    /// <summary>The version of the release last deployed successfully to the environment; absent when none was or it could not be read.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string CurrentReleaseVersion { get; set; }
+
     public List<string> BlockingReasons { get; set; } = [];
 
     public int AvailableMachineCount { get; set; }

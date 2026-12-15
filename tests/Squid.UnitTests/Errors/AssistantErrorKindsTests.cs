@@ -2,6 +2,8 @@ using System.Linq;
 using System.Net;
 using Squid.Api.Errors;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runs;
+using Squid.Message.Enums.Assistant;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Assistant.Writes.Exceptions;
 
@@ -71,5 +73,14 @@ public class AssistantErrorKindsTests
         var mapped = Cases().Select(c => c[0].GetType().Name).Where(n => n.StartsWith("Assistant")).Order().ToList();
 
         declared.ShouldBe(mapped);
+    }
+
+    // A run's failure kinds are stored by name in assistant_run.error_kind and sent in run.failed events: the web client switches on them.
+    [Fact]
+    public void TheRunFailureKinds_AreStoredByName_AndPinned()
+    {
+        Enum.GetNames<AssistantRunErrorKind>().ShouldBe(["ModelUnauthorized", "ModelUnreachable", "ModelRateLimited", "ModelInvalidResponse", "ModelUnavailable", "LimitReached", "ToolRefused", "AssistantDisabled", "Internal", "AttemptsExhausted"]);
+        ((int)AssistantRunErrorKind.AttemptsExhausted).ShouldBe(9);
+        AssistantRunStore.MaxTakeovers.ShouldBe(3);
     }
 }

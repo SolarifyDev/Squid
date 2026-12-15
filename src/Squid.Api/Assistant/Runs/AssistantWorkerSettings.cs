@@ -22,5 +22,5 @@ public sealed class AssistantWorkerSettingsCache(Func<CancellationToken, Task<As
         return _value;
     }
 
-    public static AssistantWorkerSettings From(Squid.Core.Persistence.Entities.Assistant.AssistantModelSettings stored) => new(stored is { Enabled: true }, Math.Max(1, stored?.MaxConcurrentConversations ?? AssistantModelLimits.DefaultMaxConcurrentConversations));
+    public static AssistantWorkerSettings From(AssistantModelStatus stored) => new(stored is { Enabled: true }, Math.Max(1, stored?.MaxConcurrent ?? AssistantModelLimits.DefaultMaxConcurrentConversations));
 }

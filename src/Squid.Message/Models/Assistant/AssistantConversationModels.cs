@@ -67,12 +67,15 @@ public class AssistantRunDto : IBaseModel
     public DateTimeOffset? FinishedDate { get; set; }
 }
 
-/// <summary>A conversation with its messages in order and the run that is active in it now, if any.</summary>
+/// <summary>A conversation with its messages in order, the run that is active in it now, if any, and its latest run whatever its status, so a client that reopens it can show how that run ended.</summary>
 public class AssistantConversationDetailDto : AssistantConversationDto
 {
     public List<AssistantMessageDto> Messages { get; set; } = new();
 
     public AssistantRunDto ActiveRun { get; set; }
+
+    /// <summary>The conversation's most recent run, active or ended (Completed, Cancelled, Failed); null when it never ran. Its <c>ErrorKind</c> says why a failed one failed.</summary>
+    public AssistantRunDto LastRun { get; set; }
 }
 
 public class AssistantMessageSentDto : IBaseModel
@@ -93,3 +96,11 @@ public class AssistantEventDto : IBaseModel
 
     public DateTimeOffset CreatedDate { get; set; }
 }
+
+/// <summary>Whether the in-product assistant can be used now, for a client deciding whether to show its button.</summary>
+public class AssistantAvailabilityDto : IBaseModel
+{
+    /// <summary>The assistant is switched on and its model connection was tested.</summary>
+    public bool Available { get; set; }
+}
+

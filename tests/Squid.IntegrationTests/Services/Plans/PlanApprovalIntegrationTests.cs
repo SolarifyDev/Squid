@@ -7,6 +7,11 @@ using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Message.Commands.Deployments.Deployment;
+using Squid.Message.Constants;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Writes;
@@ -28,6 +33,7 @@ using Squid.Message.Commands.Plans;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Enums.AiAgents;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Plans;
@@ -71,6 +77,29 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         var stored = JsonSerializer.Deserialize<PlanConfirmationDto>(await ScalarAsync<string>($"SELECT confirmation_json::text FROM plan_approval WHERE plan_id = '{planId}'"), Web)!;
         (stored.PlanId, stored.Risk, stored.Operations.Count).ShouldBe((planId, ChangeRisk.High, 1));
         (await ScalarAsync<bool>($"SELECT expires_at > now() AND request_hash = '{Payload(plan).RequestHash}' AND state_fingerprint = '{Payload(plan).StateFingerprint}' FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ADeploymentAwaitingAPersonsApproval_StoresALineThatNamesTheProjectReleaseEnvironmentTargetsStepsAndWhatIsThere()
+    {
+        var world = await SeedDeployableWorldAsync();
+        var operations = new List<PlanOperationDto> { Op("deploy", "Deployment_CreateDeployment", new { releaseId = world.NewRelease, environmentId = world.Environment, spaceId = 1 }) };
+        var plan = await PreviewAsync(operations);
+
+        var refused = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        var confirmation = refused.ShouldBeOfType<PlanConfirmationRequiredException>().Confirmation;
+        var stored = JsonSerializer.Deserialize<PlanConfirmationDto>(await ScalarAsync<string>($"SELECT confirmation_json::text FROM plan_approval WHERE plan_id = '{Payload(plan).Id}'"), Web)!;
+        var details = stored.Operations.ShouldHaveSingleItem().Details;
+
+        details.ShouldBe([
+            $"Deploy release 2.0.0 of project \"{world.ProjectName}\" (#{world.Project}) to environment \"{world.EnvironmentName}\" (#{world.Environment})",
+            "Runs on the Squid server; no deployment targets",
+            "Steps: 1 will run (\"Say hello\")",
+            $"Currently in {world.EnvironmentName}: 1.0.0"
+        ]);
+        confirmation.Operations.Single().Details.ShouldBe(details, "the person sees at the refusal what is stored for them");
+        plan.Operations.Single().Details.ShouldBe(details, "a preview and a confirmation write the same lines");
     }
 
     [Fact]
@@ -182,7 +211,8 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         // The plan was taken (by the caller's own confirmation) and stopped; a person's approval that was never spent arrives afterwards.
         await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
         (await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: CallerOrigin.Mcp)).Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
-        await ApproveAsync(planId);
+        // The legacy take closed the pending row, so a person can no longer approve it; the unspent approved row is set up directly.
+        await ExecuteSqlAsync($"UPDATE plan_approval SET status = 2, consumed_at = NULL WHERE plan_id = '{planId}'");
 
         var resumed = await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Assistant, idempotencyKey: $"resume-{Guid.NewGuid():N}");
 
@@ -399,6 +429,92 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         (await ScalarAsync<string>($"SELECT string_agg(references_json->>'Status' || ':' || (references_json->>'Resumed'), ',' ORDER BY id) FROM event WHERE category = 25 AND references_json->>'PlanId' = '{planId}'")).ShouldBe("PartiallyApplied:false,Applied:true");
     }
 
+    [Fact]
+    public async Task ALegacyConfirmationThatTakesTheToken_ClosesThePendingRow_SoItIsNeverListedOrRejectedAndAResumeStillWorks()
+    {
+        await SeedAsync();
+        var (doomed, renamed) = (await InsertEnvironmentAsync(), await InsertEnvironmentAsync());
+        var operations = new List<PlanOperationDto> { Op("drop", "Environment_Delete", new { ids = new[] { doomed }, spaceId = 1 }), Op("rename", "Environment_Update", new { name = $"renamed-{Guid.NewGuid():N}", slug = $"renamed-{Guid.NewGuid():N}", spaceId = 1 }, new { id = renamed }) };
+        var plan = await PreviewAsync(operations);
+        var planId = Payload(plan).Id;
+        await FailNextUpdateOnceAsync(renamed);
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+        (await ListPendingAsync(Allowed)).Count.ShouldBe(1);
+
+        var stopped = await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "harness-prompt"; }), entry: CallerOrigin.Mcp);
+
+        stopped.Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
+        (await ListPendingAsync(Allowed)).ShouldBeEmpty("the plan was applied on the person's confirmation: nothing is left to decide");
+        (await ScalarAsync<string>($"SELECT status::text || ':' || (consumed_at IS NOT NULL) FROM plan_approval WHERE plan_id = '{planId}'")).ShouldBe("4:true");
+        (await TryRejectAsync(planId)).ShouldBeOfType<PlanApprovalAlreadyDecidedException>("a plan already applied cannot be rejected");
+        var resumed = await ApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp, idempotencyKey: $"resume-{Guid.NewGuid():N}");
+        resumed.Status.ShouldBe(PlanApplyStatus.Applied);
+    }
+
+    [Fact]
+    public async Task TakingATokenWithoutAPendingRow_ChangesNoApproval_AndAnApprovedOrRejectedRowIsLeftAlone()
+    {
+        var (approved, rejected) = (Token(), Token());
+        await ApproveRowAsync(approved);
+        await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).RecordPendingAsync(rejected, new PlanConfirmationDto { PlanId = rejected.Id }, new PlanApprovalRequesterDto(), null, CancellationToken.None));
+        await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).DecideAsync(rejected.Id, Allowed, PlanApprovalStatus.Rejected, CancellationToken.None));
+
+        foreach (var payload in new[] { approved, rejected }) await Run<SquidDbContext>(async db => (await new PostgresAppliedPlans(db, new IdempotencySetting()).TryTakeAsync(payload, [], CancellationToken.None)).ShouldNotBeNull());
+
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{approved.Id}'")).ShouldBe((short)2);
+        (await ScalarAsync<short>($"SELECT status FROM plan_approval WHERE plan_id = '{rejected.Id}'")).ShouldBe((short)3);
+    }
+
+    // The take locks the approval row before the token record, as every other path does. Deterministic: a transaction holds the pending approval row locked; the legacy take must wait on it
+    // BEFORE it has written the token record, so the holder can write that record meanwhile. With the opposite order the take already holds the record, and the two wait on each other (40P01).
+    [Fact]
+    public async Task ALegacyTakeWaitingOnTheApprovalRow_HasNotYetWrittenTheTokenRecord_SoNeitherSideDeadlocks()
+    {
+        var payload = Token();
+        await Run<SquidDbContext>(async db => await new PostgresPlanApprovals(db, new IdempotencySetting()).RecordPendingAsync(payload, new PlanConfirmationDto { PlanId = payload.Id }, new PlanApprovalRequesterDto(), null, CancellationToken.None));
+
+        var (holderWrote, legacyTake) = await Run<SquidDbContext, (bool, Task<DateTime?>)>(async db =>
+        {
+            await using var holder = new NpgsqlConnection(db.Database.GetConnectionString());
+            await holder.OpenAsync();
+            await using var transaction = await holder.BeginTransactionAsync();
+
+            await new NpgsqlCommand("SET LOCAL lock_timeout = '10s'", holder, transaction).ExecuteNonQueryAsync();
+            await new NpgsqlCommand($"SELECT 1 FROM plan_approval WHERE plan_id = '{payload.Id}' FOR UPDATE", holder, transaction).ExecuteScalarAsync();
+
+            var take = Task.Run(() => Run<SquidDbContext, DateTime?>(async other => await new PostgresAppliedPlans(other, new IdempotencySetting()).TryTakeAsync(payload, [], CancellationToken.None)));
+
+            await WaitUntilBlockedOnApprovalAsync(take);
+
+            var insert = new NpgsqlCommand($"INSERT INTO idempotency_record (user_id, api_key_id, space_id, message_type, idempotency_key, request_hash, status, locked_until, response_json, created_date) VALUES ({Allowed}, 0, 1, '{PostgresAppliedPlans.MessageType}', '{payload.Id}', '{payload.RequestHash}', {(short)Squid.Message.Enums.Idempotency.IdempotencyRecordStatus.InProgress}, now() + interval '1 minute', '[]'::jsonb, now()) ON CONFLICT ON CONSTRAINT ux_idempotency_record_scope DO NOTHING RETURNING id", holder, transaction);
+            var wrote = await insert.ExecuteScalarAsync() != null;
+
+            await transaction.CommitAsync();
+
+            return (wrote, take);
+        });
+
+        holderWrote.ShouldBeTrue("the waiting take had not written the token record, so the holder could");
+        (await legacyTake).ShouldBeNull("the token was taken by the holder: this take finds it gone and leaves nothing");
+        (await ScalarAsync<long>($"SELECT count(*) FROM idempotency_record WHERE idempotency_key = '{payload.Id}'")).ShouldBe(1);
+    }
+
+    private async Task WaitUntilBlockedOnApprovalAsync(Task take)
+    {
+        var until = DateTime.UtcNow.AddSeconds(10);
+
+        while (DateTime.UtcNow < until)
+        {
+            take.IsFaulted.ShouldBeFalse(take.Exception?.ToString());
+
+            if (await ScalarAsync<long>("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE plan_approval%'") > 0) return;
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException("The legacy take never waited on the approval row; check pg_stat_activity for the UPDATE plan_approval statement.");
+    }
+
     // ── Concurrency and the transaction ─────────────────────────────────────
 
     [Fact]
@@ -568,7 +684,8 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
     {
         ["Environment_Create"] = new(typeof(CreateEnvironmentCommand), "POST", typeof(CreateEnvironmentResponse)),
         ["Environment_Update"] = new(typeof(UpdateEnvironmentCommand), "PUT", typeof(UpdateEnvironmentResponse)),
-        ["Environment_Delete"] = new(typeof(DeleteEnvironmentsCommand), "DELETE", typeof(DeleteEnvironmentsResponse))
+        ["Environment_Delete"] = new(typeof(DeleteEnvironmentsCommand), "DELETE", typeof(DeleteEnvironmentsResponse)),
+        ["Deployment_CreateDeployment"] = new(typeof(CreateDeploymentCommand), "POST", typeof(CreateDeploymentResponse))
     };
 
     private sealed class BodyBinder : IOperationBinder
@@ -689,6 +806,55 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
     private async Task SeedAsync()
     {
         await GrantAsync();
+    }
+
+    private sealed record DeployableWorld(int Environment, int Project, int NewRelease, string ProjectName, string EnvironmentName);
+
+    // A project whose one step runs on the server, a lifecycle that lets release 2.0.0 into the environment, and 1.0.0 already deployed there.
+    private async Task<DeployableWorld> SeedDeployableWorldAsync()
+    {
+        DeployableWorld world = null;
+
+        await GrantAsync();
+
+        await Run<IRepository, IUnitOfWork, SquidDbContext, IDeploymentSnapshotService>(async (repository, unitOfWork, db, snapshots) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var suffix = Guid.NewGuid().ToString("N")[..8];
+            var lifecycle = await builder.CreateLifecycleAsync($"Lifecycle {suffix}");
+            var group = await builder.CreateProjectGroupAsync($"Group {suffix}");
+            var environment = await builder.CreateEnvironmentAsync($"Development {suffix}");
+            var process = await builder.CreateDeploymentProcessAsync();
+            var step = await builder.CreateDeploymentStepAsync(process.Id, 1, "Say hello");
+            var action = await builder.CreateDeploymentActionAsync(step.Id, 1, "Say hello", SpecialVariables.ActionTypes.Script);
+
+            await builder.CreateStepPropertiesAsync(step.Id, (SpecialVariables.Step.RunOnServer, "true"));
+            await builder.CreateActionPropertiesAsync(action.Id, (SpecialVariables.Action.ScriptBody, "echo hello"));
+
+            var project = await builder.CreateProjectAsync(0, process.Id, group.Id, lifecycle.Id, $"Web Shop {suffix}");
+            var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == project.Id);
+            var current = await builder.CreateReleaseAsync(project.Id, channel.Id, "1.0.0");
+            var next = await builder.CreateReleaseAsync(project.Id, channel.Id, "2.0.0");
+            var task = await builder.CreateServerTaskAsync();
+            var deployment = await builder.CreateDeploymentAsync(project.Id, environment.Id, current.Id, task.Id, channel.Id);
+            var phase = new LifecyclePhase { LifecycleId = lifecycle.Id, Name = $"Phase {suffix}", SortOrder = 1 };
+
+            db.Set<LifecyclePhase>().Add(phase);
+            await db.SaveChangesAsync();
+            db.Set<LifecyclePhaseEnvironment>().Add(new LifecyclePhaseEnvironment { PhaseId = phase.Id, EnvironmentId = environment.Id, TargetType = LifecyclePhaseEnvironmentTargetType.Optional });
+            db.Set<DeploymentCompletion>().Add(new DeploymentCompletion { DeploymentId = deployment.Id, State = TaskState.Success, CompletedTime = DateTimeOffset.UtcNow, SpaceId = 1 });
+
+            var snapshot = (await snapshots.SnapshotProcessFromIdAsync(process.Id)).Id;
+            current.ProjectDeploymentProcessSnapshotId = snapshot;
+            next.ProjectDeploymentProcessSnapshotId = snapshot;
+            db.Update(current);
+            db.Update(next);
+            await db.SaveChangesAsync();
+
+            world = new DeployableWorld(environment.Id, project.Id, next.Id, project.Name, environment.Name);
+        });
+
+        return world;
     }
 
     private async Task<int> InsertEnvironmentAsync()

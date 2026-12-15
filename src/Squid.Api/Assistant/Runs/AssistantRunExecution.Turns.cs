@@ -43,7 +43,9 @@ public sealed partial class AssistantRunExecution
 
     private async Task<List<ModelMessage>> AnswerToolCallsAsync(ModelFinished finished)
     {
-        var messages = new List<ModelMessage> { finished.Message };
+        var messages = new List<ModelMessage>();
+
+        if (!finished.Message.IsEmptyAssistant) messages.Add(finished.Message);
 
         foreach (var call in finished.Message.ToolCalls) messages.Add(_ctx.Awaiting == null ? await ExecuteToolAsync(call) : SkippedWhileWaiting(call));
 

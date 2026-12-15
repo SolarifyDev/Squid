@@ -206,6 +206,9 @@ public class AssistantRunsE2ETests : IClassFixture<ApiHostE2EFixture<AssistantRu
         detail["messages"]![1]!["toolCalls"]![0]!["name"]!.GetValue<string>().ShouldBe("squid_list_environments");
         detail["messages"]![3]!["text"]!.GetValue<string>().ShouldBe("You have these environments.");
         detail["activeRun"].ShouldBeNull();
+        detail["lastRun"]!["id"]!.GetValue<string>().ShouldBe(run.ToString());
+        detail["lastRun"]!["status"]!.GetValue<string>().ShouldBe("Completed");
+        detail["lastRun"]!["errorKind"].ShouldBeNull();
 
         var runState = await GetRunAsync(conversation, run);
 
@@ -274,7 +277,12 @@ public class AssistantRunsE2ETests : IClassFixture<ApiHostE2EFixture<AssistantRu
         string.Join("\n", events.Select(e => e.Data.ToJsonString())).ShouldNotContain(StubModelServer.Key);
         string.Join("\n", events.Select(e => e.Data.ToJsonString())).ShouldNotContain(StubModelServer.BodyCanary);
         runState.ToJsonString().ShouldNotContain(StubModelServer.BodyCanary);
-        (await GetConversationAsync(conversation))["messages"]!.AsArray().Count.ShouldBe(1, "a failed run saves no answer");
+        var detail = await GetConversationAsync(conversation);
+
+        detail["messages"]!.AsArray().Count.ShouldBe(1, "a failed run saves no answer");
+        detail["activeRun"].ShouldBeNull();
+        detail["lastRun"]!["status"]!.GetValue<string>().ShouldBe("Failed");
+        detail["lastRun"]!["errorKind"]!.GetValue<string>().ShouldBe("ModelUnauthorized");
     }
 
     // ── Who may do what ─────────────────────────────────────────────────────

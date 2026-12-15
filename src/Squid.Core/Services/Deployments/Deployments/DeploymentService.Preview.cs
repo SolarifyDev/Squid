@@ -56,6 +56,9 @@ public partial class DeploymentService
             return FinalizePreview(result, blockingReasons);
         }
 
+        result.ReleaseVersion = release.Version;
+        result.EnvironmentName = environment.Name;
+
         var machines = await _machineDataProvider
             .GetMachinesByFilterAsync([context.EnvironmentId], [], cancellationToken).ConfigureAwait(false);
 
@@ -75,13 +78,17 @@ public partial class DeploymentService
         // excluded here, never counted as "available".
         var project = await _projectDataProvider.GetProjectByIdAsync(release.ProjectId, cancellationToken).ConfigureAwait(false);
 
+        result.ProjectId = release.ProjectId;
+        result.ProjectName = project?.Name;
+        result.CurrentReleaseVersion = await ReadCurrentReleaseVersionAsync(release.ProjectId, context.EnvironmentId, cancellationToken).ConfigureAwait(false);
+
         // Scope the transient-target policy to the targets the deployment's steps would
         // actually use (matching at least one step role), exactly as the pipeline does.
         // An unavailable target in the environment that no step targets must NOT block the
         // deployment — it is not a deployment target for this release. (The plan built
         // below role-matches per step; this applies the same gate up front.)
-        var requiredRoles = await GetRequiredRolesAsync(release, cancellationToken).ConfigureAwait(false);
-        var eligibility = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(selectedMachines, requiredRoles, project?.DeploymentSettingsJson);
+        var requirement = await GetTargetRoleRequirementAsync(release, cancellationToken).ConfigureAwait(false);
+        var eligibility = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(selectedMachines, requirement, project?.DeploymentSettingsJson);
 
         result.ExcludedTargets = eligibility.Skipped.Concat(eligibility.FailedUnavailable).Select(MapMachineTarget).ToList();
 
@@ -99,6 +106,23 @@ public partial class DeploymentService
         result.PromptedVariables = await DescribePromptedVariablesAsync(release, environment, normalizedPayload, cancellationToken).ConfigureAwait(false);
 
         return FinalizePreview(result, blockingReasons);
+    }
+
+    // What a person confirming sees as already there: the release last deployed successfully to the environment (the rollback journal, newest first). Not reading it is not a reason to refuse.
+    private async Task<string> ReadCurrentReleaseVersionAsync(int projectId, int environmentId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var history = await _deploymentCompletionDataProvider.GetSuccessfulReleaseHistoryAsync(projectId, environmentId, cancellationToken).ConfigureAwait(false);
+
+            return history.FirstOrDefault()?.ReleaseVersion;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not read the release currently deployed to environment {EnvironmentId} of project {ProjectId} for a deployment preview", environmentId, projectId);
+
+            return null;
+        }
     }
 
     // The release's variables are the ones the run resolves (its snapshot), scoped to the deployment and checked by the same rule the run uses.
@@ -184,21 +208,21 @@ public partial class DeploymentService
         HealthStatus = machine.HealthStatus.ToString()
     };
 
-    // The union of all step target-roles for the release's process — the same set the
-    // pipeline's PreFilterTargetsByRoles uses. Empty means an enabled step targets all
-    // machines (no role narrowing). Used to scope the transient-target policy to the
-    // deployment's real targets so unrelated unavailable machines can't block it.
-    private async Task<HashSet<string>> GetRequiredRolesAsync(Persistence.Entities.Deployments.Release release, CancellationToken cancellationToken)
+    // Which targets the release's process needs (none / every machine / these roles) — the same
+    // requirement the pipeline's phase 4 resolves. Used to scope the transient-target policy to the
+    // deployment's real targets so unrelated unavailable machines can't block it, and so a process whose
+    // every step runs on the server (no targets needed) is not blocked by any machine.
+    private async Task<TargetRoleRequirement> GetTargetRoleRequirementAsync(Persistence.Entities.Deployments.Release release, CancellationToken cancellationToken)
     {
         if (release.ProjectDeploymentProcessSnapshotId <= 0)
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return TargetRoleRequirement.AllMachines;
 
         var processSnapshot = await _deploymentSnapshotService
             .LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, cancellationToken).ConfigureAwait(false);
 
         var steps = ProcessSnapshotStepConverter.Convert(processSnapshot);
 
-        return DeploymentTargetFinder.CollectAllTargetRoles(steps, _actionHandlerRegistry.ResolveScope);
+        return DeploymentTargetFinder.ResolveTargetRoleRequirement(steps, _actionHandlerRegistry.ResolveScope);
     }
 
     private async Task<DeploymentPlan> BuildPlanAsync(

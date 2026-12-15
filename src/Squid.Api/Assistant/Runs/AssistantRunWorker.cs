@@ -23,7 +23,7 @@ public sealed class AssistantRunWorker : BackgroundService
     public AssistantRunWorker(ILifetimeScope root)
     {
         _root = root;
-        _settings = new AssistantWorkerSettingsCache(LoadSettingsAsync, () => DateTime.UtcNow);
+        _settings = new AssistantWorkerSettingsCache(ct => LoadSettingsAsync(_root, ct), () => DateTime.UtcNow);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -90,11 +90,12 @@ public sealed class AssistantRunWorker : BackgroundService
         return true;
     }
 
-    private async Task<AssistantWorkerSettings> LoadSettingsAsync(CancellationToken ct)
+    /// <summary>Reads what the worker needs through the status reader: the settings row's key is never decrypted by a poll.</summary>
+    public static async Task<AssistantWorkerSettings> LoadSettingsAsync(ILifetimeScope root, CancellationToken ct)
     {
-        await using var scope = _root.BeginLifetimeScope();
+        await using var scope = root.BeginLifetimeScope();
 
-        return AssistantWorkerSettingsCache.From(await scope.Resolve<IAssistantModelDataProvider>().GetAsync(ct).ConfigureAwait(false));
+        return AssistantWorkerSettingsCache.From(await scope.Resolve<IAssistantModelStatusReader>().GetAsync(ct).ConfigureAwait(false));
     }
 
     private Task<ClaimedRun> ClaimAsync(CancellationToken ct) => _root.Resolve<IAssistantRunStore>().TryClaimAsync(WorkerId, AssistantRunTimings.Lease, ct);

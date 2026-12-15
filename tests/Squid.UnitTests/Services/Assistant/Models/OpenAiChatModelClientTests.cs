@@ -261,4 +261,14 @@ public class OpenAiChatModelClientTests
 
         return events;
     }
+
+    [Fact]
+    public void Request_AnAssistantMessageWithNeitherTextNorToolCalls_IsLeftOut_SoAStoredEmptyAnswerNeverBreaksTheConversation()
+    {
+        var request = new ModelRequest { Messages = [ModelMessage.FromUser("first"), ModelMessage.FromAssistant(""), ModelMessage.FromAssistant(null), ModelMessage.FromUser("second")] };
+
+        OpenAiChatModelClient.BuildRequestJson("m", request).ShouldBeJson("""
+        {"model":"m","messages":[{"role":"user","content":"first"},{"role":"user","content":"second"}],"stream":true,"stream_options":{"include_usage":true}}
+        """);
+    }
 }

@@ -223,4 +223,14 @@ public class AnthropicModelClientTests
 
         return events;
     }
+
+    [Fact]
+    public void Request_AnAssistantMessageWithNeitherTextNorToolCalls_IsLeftOut_SoAStoredEmptyAnswerNeverBreaksTheConversation()
+    {
+        var request = new ModelRequest { Messages = [ModelMessage.FromUser("first"), ModelMessage.FromAssistant(""), ModelMessage.FromAssistant(null), ModelMessage.FromUser("second")] };
+
+        AnthropicModelClient.BuildRequestJson("m", request).ShouldBeJson("""
+        {"model":"m","max_tokens":4096,"stream":true,"messages":[{"role":"user","content":"first"},{"role":"user","content":"second"}]}
+        """);
+    }
 }

@@ -41,6 +41,16 @@ public class AssistantConversationController(IMediator mediator, IAssistantEvent
         return Ok(response);
     }
 
+    /// <summary>Whether the assistant is switched on and its connection tested: any signed-in person may ask, so a client can hide its button. The literal segment wins over <c>{conversationId}</c>.</summary>
+    [CanonicalRoute("GET", "availability")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAssistantAvailabilityResponse))]
+    public async Task<IActionResult> GetAssistantAvailabilityAsync([FromQuery] GetAssistantAvailabilityRequest request, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetAssistantAvailabilityRequest, GetAssistantAvailabilityResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [CanonicalRoute("GET", "{conversationId}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAssistantConversationResponse))]
     public async Task<IActionResult> GetAssistantConversationAsync([FromQuery] GetAssistantConversationRequest request, CancellationToken ct)

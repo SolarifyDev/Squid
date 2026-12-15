@@ -1,6 +1,7 @@
 using System.Linq;
 using Squid.Api.Assistant.Runs;
-using Squid.Core.Persistence.Entities.Assistant;
+using Autofac;
+using Squid.Core.Services.Assistant.Settings;
 
 namespace Squid.UnitTests.Assistant.Runs;
 
@@ -68,7 +69,7 @@ public class AssistantWorkerPacingTests
     [InlineData(true, true, 5)]
     public void SettingsCache_ReadsTheSettingsRow_OnlyAnEnabledOneIsOn(bool storedEnabled, bool expectedEnabled, int concurrent)
     {
-        var settings = AssistantWorkerSettingsCache.From(new AssistantModelSettings { Enabled = storedEnabled, MaxConcurrentConversations = concurrent });
+        var settings = AssistantWorkerSettingsCache.From(new AssistantModelStatus(storedEnabled, concurrent, false));
 
         settings.ShouldBe(new AssistantWorkerSettings(expectedEnabled, concurrent));
     }
@@ -77,5 +78,24 @@ public class AssistantWorkerPacingTests
     public void NoSettingsRow_IsOff_WithTheDefaultConcurrency()
     {
         AssistantWorkerSettingsCache.From(null).ShouldBe(new AssistantWorkerSettings(false, 3));
+    }
+
+    [Theory]
+    [InlineData(true, 4)]
+    [InlineData(false, 3)]
+    public async Task TheWorkersPoll_ReadsTheStatus_AndNeverTheDecryptingProvider(bool enabled, int concurrent)
+    {
+        var provider = new Mock<IAssistantModelDataProvider>(MockBehavior.Strict);
+        var reader = new Mock<IAssistantModelStatusReader>();
+        reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(enabled, concurrent, true));
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(provider.Object);
+        builder.RegisterInstance(reader.Object);
+        await using var root = builder.Build();
+
+        var settings = await AssistantRunWorker.LoadSettingsAsync(root, CancellationToken.None);
+
+        settings.ShouldBe(new AssistantWorkerSettings(enabled, concurrent));
+        provider.VerifyNoOtherCalls();
     }
 }
