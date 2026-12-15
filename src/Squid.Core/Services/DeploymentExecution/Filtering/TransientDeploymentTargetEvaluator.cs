@@ -46,19 +46,20 @@ public static class TransientDeploymentTargetEvaluator
     }
 
     /// <summary>
-    /// Role-scoped policy application: the candidate set is first narrowed to the
-    /// targets that match at least one of the deployment's step roles. A target that
-    /// matches NO step role is not a deployment target for this release, so it must
-    /// neither fail the deployment (under the 'Fail deployment' policy) nor be
-    /// reported as excluded — it is simply irrelevant. An empty
-    /// <paramref name="requiredRoles"/> means some enabled step targets all machines,
-    /// so every candidate is relevant (no narrowing). Both the pipeline (phase 4) and
-    /// the preview call THIS overload, so neither can apply the policy to targets the
-    /// deployment would never touch.
+    /// Requirement-scoped policy application: the candidate set is first narrowed to the targets the
+    /// deployment would actually use. A target that matches NO step role is not a deployment target for
+    /// this release, so it must neither fail the deployment (under the 'Fail deployment' policy) nor be
+    /// reported as excluded — it is simply irrelevant. <see cref="TargetRoleRequirement.AllMachines"/>
+    /// means some enabled step targets every machine (no narrowing). <see cref="TargetRoleRequirement.NoTargets"/>
+    /// means every enabled step runs on the server: no machine is used, so nothing can fail or be
+    /// excluded and the candidates pass through untouched. Both the pipeline (phase 4) and the preview
+    /// call THIS overload, so neither can apply the policy to targets the deployment would never touch.
     /// </summary>
-    public static TransientTargetResult ApplyProjectPolicy(IReadOnlyList<Machine> candidates, HashSet<string> requiredRoles, string deploymentSettingsJson)
+    public static TransientTargetResult ApplyProjectPolicy(IReadOnlyList<Machine> candidates, TargetRoleRequirement requirement, string deploymentSettingsJson)
     {
-        var relevant = DeploymentTargetFinder.FilterByRoles(candidates.ToList(), requiredRoles);
+        if (!requirement.NeedsTargets) return new TransientTargetResult(candidates.ToList(), [], []);
+
+        var relevant = DeploymentTargetFinder.FilterByRoles(candidates.ToList(), requirement.Roles.ToHashSet(StringComparer.OrdinalIgnoreCase));
 
         return ApplyProjectPolicy(relevant, deploymentSettingsJson);
     }

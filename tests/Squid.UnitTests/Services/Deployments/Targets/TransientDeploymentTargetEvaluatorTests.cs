@@ -216,7 +216,7 @@ public class TransientDeploymentTargetEvaluatorTests
         var dbDown = Role(M("db-down", MachineHealthStatus.Unavailable), "db");
         var defaultsJson = DeploymentSettingsSerializer.Serialize(new DeploymentSettingsDto());
 
-        var result = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(new[] { web, dbDown }, ["web"], defaultsJson);
+        var result = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(new[] { web, dbDown }, TargetRoleRequirement.ForRoles(["web"]), defaultsJson);
 
         result.FailedUnavailable.ShouldBeEmpty();
         result.Kept.Select(m => m.Name).ShouldBe(new[] { "web-01" });
@@ -230,7 +230,7 @@ public class TransientDeploymentTargetEvaluatorTests
         var webDown = Role(M("web-down", MachineHealthStatus.Unavailable), "web");
         var defaultsJson = DeploymentSettingsSerializer.Serialize(new DeploymentSettingsDto());
 
-        var result = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(new[] { webDown }, ["web"], defaultsJson);
+        var result = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(new[] { webDown }, TargetRoleRequirement.ForRoles(["web"]), defaultsJson);
 
         result.FailedUnavailable.Select(m => m.Name).ShouldBe(new[] { "web-down" });
     }
@@ -243,10 +243,37 @@ public class TransientDeploymentTargetEvaluatorTests
         var down = Role(M("down", MachineHealthStatus.Unavailable), "db");
         var defaultsJson = DeploymentSettingsSerializer.Serialize(new DeploymentSettingsDto());
 
-        var scoped = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(new[] { down }, [], defaultsJson);
+        var scoped = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(new[] { down }, TargetRoleRequirement.AllMachines, defaultsJson);
         var unscoped = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(new[] { down }, defaultsJson);
 
         scoped.FailedUnavailable.Select(m => m.Name).ShouldBe(unscoped.FailedUnavailable.Select(m => m.Name));
         scoped.FailedUnavailable.Select(m => m.Name).ShouldBe(new[] { "down" });
+    }
+
+    [Fact]
+    public void ApplyProjectPolicy_NoTargetsNeeded_UnavailableTargetsNeitherFailNorGetExcluded()
+    {
+        // Every enabled step runs on the server, so no machine is a deployment target: the default
+        // 'Fail deployment' policy must have nothing to fail on and nothing to exclude.
+        var webDown = Role(M("web-down", MachineHealthStatus.Unavailable), "web");
+        var apiDown = Role(M("api-down", MachineHealthStatus.Unavailable), "api");
+        var defaultsJson = DeploymentSettingsSerializer.Serialize(new DeploymentSettingsDto());
+
+        var result = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(new[] { webDown, apiDown }, TargetRoleRequirement.NoTargets, defaultsJson);
+
+        result.FailedUnavailable.ShouldBeEmpty();
+        result.Skipped.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void ApplyProjectPolicy_NoTargetsNeeded_UnhealthyTargetsAreNotExcluded()
+    {
+        var unhealthy = Role(M("web-unhealthy", MachineHealthStatus.Unhealthy), "web");
+        var defaultsJson = DeploymentSettingsSerializer.Serialize(new DeploymentSettingsDto());
+
+        var result = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(new[] { unhealthy }, TargetRoleRequirement.NoTargets, defaultsJson);
+
+        result.Skipped.ShouldBeEmpty();
+        result.Kept.Select(m => m.Name).ShouldBe(new[] { "web-unhealthy" });
     }
 }
