@@ -16,10 +16,12 @@ public class HumanOnlyMessagesGuardTests
     private static readonly string[] HumanOnly =
     [
         "AddTeamMemberCommand",
+        "ApprovePlanCommand",
         "AssignRoleToTeamCommand",
         "ChangePasswordCommand",
         "CreateUserCommand",
         "DeleteTeamRoleAssignmentCommand",
+        "RejectPlanCommand",
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
         "RevealSecretSlotValueCommand",
@@ -33,8 +35,8 @@ public class HumanOnlyMessagesGuardTests
         "UpdateUserRoleCommand"
     ];
 
-    // A reveal shows a value an AI agent's call produced to its person, in the browser only.
-    private static readonly string[] InteractiveSessionOnly = ["RevealSecretSlotValueCommand"];
+    // A reveal shows a value an AI agent's call produced to its person, in the browser only; approving or rejecting a plan is the person's decision, never the agent's.
+    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "RejectPlanCommand", "RevealSecretSlotValueCommand"];
 
     [Fact]
     public void HumanOnlyMessages_AreExactlyTheListed()

@@ -613,10 +613,10 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
 
     // ── Database ────────────────────────────────────────────────────────────
 
-    /// <summary>Every row of every table but the replica heartbeat's (a background timer writes it), as text.</summary>
+    /// <summary>Every row of every table but the replica heartbeat's (a background timer writes it) and the plan approvals' (a refused apply records its pending approval), as text.</summary>
     private async Task<Dictionary<string, string>> SnapshotAsync()
     {
-        var tables = await QueryAsync("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'server_replica' ORDER BY table_name");
+        var tables = await QueryAsync("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name NOT IN ('server_replica', 'plan_approval') ORDER BY table_name");
         var sql = string.Join(" UNION ALL ", tables.Select(t => $"SELECT '{t}', count(*)::text || ':' || md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) FROM \"{t}\" x"));
 
         return await WithConnectionAsync(async connection =>

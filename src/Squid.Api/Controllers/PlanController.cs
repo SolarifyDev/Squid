@@ -33,4 +33,31 @@ public class PlanController : ControllerBase
 
         return Ok(response);
     }
+
+    [CanonicalRoute("GET", "approvals/pending")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListPendingPlanApprovalsResponse))]
+    public async Task<IActionResult> ListPendingPlanApprovalsAsync([FromQuery] ListPendingPlanApprovalsRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListPendingPlanApprovalsRequest, ListPendingPlanApprovalsResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "{planId}/approve")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ApprovePlanResponse))]
+    public async Task<IActionResult> ApprovePlanAsync([FromBody] ApprovePlanCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<ApprovePlanCommand, ApprovePlanResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "{planId}/reject")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RejectPlanResponse))]
+    public async Task<IActionResult> RejectPlanAsync([FromBody] RejectPlanCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<RejectPlanCommand, RejectPlanResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
 }

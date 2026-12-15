@@ -1,0 +1,118 @@
+using System.Text.Json;
+using Npgsql;
+using Squid.Core.Settings.Idempotency;
+using Squid.Message.Enums.Plans;
+using Squid.Message.Models.Plans;
+
+namespace Squid.Core.Services.Plans.Approvals;
+
+/// <summary><see cref="IPlanApprovals"/> as rows of <c>plan_approval</c>, keyed by the token's id (unique), each statement on a connection of its own.</summary>
+public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting setting) : IPlanApprovals
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private const string RecordSql = """
+        INSERT INTO plan_approval (plan_id, user_id, api_key_id, space_id, request_hash, state_fingerprint, confirmation_json, status, expires_at, created_date)
+        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, now())
+        ON CONFLICT ON CONSTRAINT ux_plan_approval_plan_id DO NOTHING
+        """;
+
+    private const string FindSql = "SELECT status FROM plan_approval WHERE plan_id = $1 AND user_id = $2";
+
+    private const string DecideSql = "UPDATE plan_approval SET status = $3, decided_by = $2, decided_at = now() WHERE plan_id = $1 AND user_id = $2 AND status = $4 AND expires_at > now() RETURNING id";
+
+    private const string GetSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date FROM plan_approval WHERE plan_id = $1 AND user_id = $2";
+
+    private const string ListSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date FROM plan_approval WHERE user_id = $1 AND space_id = $2 AND status = $3 AND expires_at > now() ORDER BY created_date DESC, id DESC";
+
+    private const string PurgeSql = "DELETE FROM plan_approval WHERE expires_at < now() - $1";
+
+    private static readonly short Pending = (short)PlanApprovalStatus.Pending;
+
+    public async Task RecordPendingAsync(PlanTokenPayload token, PlanConfirmationDto confirmation, CancellationToken ct)
+    {
+        object[] values = [token.Id, token.UserId, token.ApiKeyId ?? 0, token.SpaceId, token.RequestHash, token.StateFingerprint, JsonSerializer.Serialize(confirmation, Json), Pending, DateTimeOffset.FromUnixTimeSeconds(token.ExpiresAt).UtcDateTime];
+
+        await ExecuteAsync(RecordSql, values, ct).ConfigureAwait(false);
+    }
+
+    public async Task<PlanApprovalStatus?> FindAsync(string planId, int userId, CancellationToken ct)
+    {
+        var rows = await ReadAsync(FindSql, [planId, userId], r => (PlanApprovalStatus?)(PlanApprovalStatus)r.GetInt16(0), ct).ConfigureAwait(false);
+
+        return rows.FirstOrDefault();
+    }
+
+    public async Task<bool> DecideAsync(string planId, int userId, PlanApprovalStatus decision, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = Command(connection, DecideSql, [planId, userId, (short)decision, Pending]);
+
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) != null;
+    }
+
+    public async Task<PlanApprovalDto> GetAsync(string planId, int userId, CancellationToken ct)
+    {
+        var rows = await ReadAsync(GetSql, [planId, userId], Approval, ct).ConfigureAwait(false);
+
+        return rows.FirstOrDefault();
+    }
+
+    public Task<List<PlanApprovalDto>> ListPendingAsync(int userId, int spaceId, CancellationToken ct) => ReadAsync(ListSql, [userId, spaceId, Pending], Approval, ct);
+
+    public async Task<int> PurgeExpiredAsync(CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = Command(connection, PurgeSql, [setting.Retention]);
+
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static PlanApprovalDto Approval(NpgsqlDataReader reader) => new()
+    {
+        PlanId = reader.GetString(0),
+        SpaceId = reader.GetInt32(1),
+        Status = (PlanApprovalStatus)reader.GetInt16(2),
+        Confirmation = JsonSerializer.Deserialize<PlanConfirmationDto>(reader.GetString(3), Json),
+        ExpiresAt = reader.GetFieldValue<DateTimeOffset>(4),
+        CreatedDate = reader.GetFieldValue<DateTimeOffset>(5)
+    };
+
+    private async Task ExecuteAsync(string sql, object[] values, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = Command(connection, sql, values);
+
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<List<T>> ReadAsync<T>(string sql, object[] values, Func<NpgsqlDataReader, T> read, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = Command(connection, sql, values);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var rows = new List<T>();
+
+        while (await reader.ReadAsync(ct).ConfigureAwait(false)) rows.Add(read(reader));
+
+        return rows;
+    }
+
+    private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
+    {
+        var connection = new NpgsqlConnection(db.Database.GetConnectionString());
+
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+
+        return connection;
+    }
+
+    private static NpgsqlCommand Command(NpgsqlConnection connection, string sql, object[] values)
+    {
+        var command = new NpgsqlCommand(sql, connection);
+
+        foreach (var value in values) command.Parameters.Add(new NpgsqlParameter { Value = value });
+
+        return command;
+    }
+}
