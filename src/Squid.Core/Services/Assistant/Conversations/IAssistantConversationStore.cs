@@ -17,6 +17,9 @@ public interface IAssistantConversationStore : ISingletonDependency
 
     Task<AssistantRunDto> FindActiveRunAsync(Guid conversationId, CancellationToken ct);
 
+    /// <summary>The conversation's most recent run whatever its status, or null when it never ran.</summary>
+    Task<AssistantRunDto> FindLastRunAsync(Guid conversationId, CancellationToken ct);
+
     Task<AssistantRunDto> FindRunAsync(Guid conversationId, Guid runId, CancellationToken ct);
 
     /// <summary>
