@@ -1,0 +1,44 @@
+using Squid.Message.Enums.Assistant;
+
+namespace Squid.Message.Models.Assistant;
+
+/// <summary>One call a model asked for. <see cref="ArgumentsJson"/> is the complete JSON object text of the arguments.</summary>
+public sealed record ModelToolCall(string Id, string Name, string ArgumentsJson);
+
+/// <summary>A tool offered to the model; <see cref="InputSchemaJson"/> is a JSON Schema object (<c>{"type":"object",...}</c>).</summary>
+public sealed record ModelToolDefinition(string Name, string Description, string InputSchemaJson);
+
+/// <summary>
+/// One message of the conversation sent to a model, neutral across wire formats. A <see cref="ModelRole.User"/> message has <see cref="Text"/>; an
+/// <see cref="ModelRole.Assistant"/> message has <see cref="Text"/> and/or <see cref="ToolCalls"/>; a <see cref="ModelRole.ToolResult"/> message answers
+/// the call <see cref="ToolCallId"/> with <see cref="Text"/> (and <see cref="IsError"/> when the tool failed).
+/// </summary>
+public sealed record ModelMessage
+{
+    public ModelRole Role { get; init; }
+
+    public string Text { get; init; }
+
+    public IReadOnlyList<ModelToolCall> ToolCalls { get; init; } = [];
+
+    public string ToolCallId { get; init; }
+
+    public bool IsError { get; init; }
+
+    public static ModelMessage FromUser(string text) => new() { Role = ModelRole.User, Text = text };
+
+    public static ModelMessage FromAssistant(string text, IReadOnlyList<ModelToolCall> toolCalls = null) => new() { Role = ModelRole.Assistant, Text = text, ToolCalls = toolCalls ?? [] };
+
+    public static ModelMessage FromToolResult(string toolCallId, string text, bool isError = false) => new() { Role = ModelRole.ToolResult, ToolCallId = toolCallId, Text = text, IsError = isError };
+}
+
+public sealed record ModelRequest
+{
+    public string SystemPrompt { get; init; }
+
+    public IReadOnlyList<ModelMessage> Messages { get; init; } = [];
+
+    public IReadOnlyList<ModelToolDefinition> Tools { get; init; } = [];
+
+    public int MaxOutputTokens { get; init; }
+}

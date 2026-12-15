@@ -102,7 +102,8 @@ public sealed class VariableEncryptionServiceB10Tests
             EncryptionPurposes.PromptedForm,
             EncryptionPurposes.PackageStore,
             EncryptionPurposes.SecretSlot,
-            EncryptionPurposes.ServerSecret
+            EncryptionPurposes.ServerSecret,
+            EncryptionPurposes.AssistantModel
         })
         {
             var ctx = new EncryptionContext(purpose, 0);

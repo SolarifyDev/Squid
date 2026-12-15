@@ -29,6 +29,8 @@ public class HumanOnlyMessagesGuardTests
         "SaveSecretSlotValueCommand",
         "SubmitInterruptionCommand",
         "TakeResponsibilityCommand",
+        "TestAssistantModelConnectionCommand",
+        "UpdateAssistantModelSettingsCommand",
         "UpdateEnvironmentProtectionCommand",
         "UpdateRoleScopeCommand",
         "UpdateSpaceAgentPolicyCommand",

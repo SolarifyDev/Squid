@@ -1,6 +1,7 @@
 using System.Net;
 using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
@@ -187,6 +188,11 @@ public static class SquidErrorResponses
         RevealNeedsAPersonException => HttpStatusCode.Forbidden,
         SecretSlotLimitReachedException => HttpStatusCode.Conflict,
         SecretInPlainArgumentException => HttpStatusCode.BadRequest,
+        AssistantModelFormatNotFoundException => HttpStatusCode.BadRequest,
+        AssistantModelSettingsInvalidException => HttpStatusCode.BadRequest,
+        AssistantModelKeyNeedsReentryException => HttpStatusCode.BadRequest,
+        AssistantModelNotTestedException => HttpStatusCode.Conflict,
+        AssistantModelSettingsConcurrentChangeException => HttpStatusCode.Conflict,
         _ => HttpStatusCode.InternalServerError
     };
 
