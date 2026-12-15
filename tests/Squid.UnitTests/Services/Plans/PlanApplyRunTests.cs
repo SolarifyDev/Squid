@@ -182,7 +182,7 @@ public class PlanApplyRunTests
 
         var refused = await Should.ThrowAsync<PlanConfirmationRequiredException>(() => _service.ApplyAsync(Command(ChangeRisk.High), CancellationToken.None));
 
-        _approvals.Verify(a => a.RecordPendingAsync(It.Is<PlanTokenPayload>(t => t.Id == "plan-1"), It.Is<PlanConfirmationDto>(c => c.PlanId == "plan-1"), It.IsAny<CancellationToken>()), Times.Once);
+        _approvals.Verify(a => a.RecordPendingAsync(It.Is<PlanTokenPayload>(t => t.Id == "plan-1"), It.Is<PlanConfirmationDto>(c => c.PlanId == "plan-1"), It.IsAny<PlanApprovalRequesterDto>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Once);
         refused.Confirmation.PlanId.ShouldBe("plan-1");
         _applied.Verify(a => a.TryTakeAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -208,7 +208,7 @@ public class PlanApplyRunTests
         result.Status.ShouldBe(PlanApplyStatus.Applied);
         _applied.Verify(a => a.TryTakeAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>()), Times.Once);
         _applied.Verify(a => a.TryTakeApprovedAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>()), Times.Never);
-        _approvals.Verify(a => a.RecordPendingAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<PlanConfirmationDto>(), It.IsAny<CancellationToken>()), Times.Never);
+        _approvals.Verify(a => a.RecordPendingAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<PlanConfirmationDto>(), It.IsAny<PlanApprovalRequesterDto>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -259,6 +259,57 @@ public class PlanApplyRunTests
         _applied.Setup(a => a.TryTakeApprovedAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ApprovedTakeResult(ApprovedTake.Taken, Lock));
 
         (await _service.ApplyAsync(Command(ChangeRisk.High, confirmed: true), CancellationToken.None)).Status.ShouldBe(PlanApplyStatus.Applied);
+    }
+
+    // ── The assistant's writes ──────────────────────────────────────────────
+
+    private static ICallerOriginAccessor AssistantOrigin()
+    {
+        var origin = new Mock<ICallerOriginAccessor>();
+        origin.SetupGet(o => o.Current).Returns(Squid.Message.Enums.AiAgents.CallerOrigin.Assistant);
+        origin.SetupGet(o => o.IsAiAgent).Returns(true);
+
+        return origin.Object;
+    }
+
+    [Fact]
+    public async Task AnAssistantApply_OfALowRiskPlan_StillNeedsAPersonsApproval_AndIsRecordedWithItsRun()
+    {
+        var run = Guid.NewGuid();
+        var accessor = new Mock<Squid.Core.Services.AiAgents.IAssistantRunAccessor>();
+        accessor.SetupGet(a => a.Current).Returns(run);
+        _service = SummarizingService(AssistantOrigin(), assistantRun: accessor.Object);
+
+        await Should.ThrowAsync<PlanConfirmationRequiredException>(() => _service.ApplyAsync(Command(ChangeRisk.Low), CancellationToken.None));
+
+        _approvals.Verify(a => a.RecordPendingAsync(It.Is<PlanTokenPayload>(t => t.Id == "plan-1"), It.IsAny<PlanConfirmationDto>(), It.IsAny<PlanApprovalRequesterDto>(), run, It.IsAny<CancellationToken>()), Times.Once);
+        _applied.Verify(a => a.TryTakeAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AnAssistantApply_OfAnOperationItMayNotApply_IsRefused_WithoutAskingAnyone()
+    {
+        _service = SummarizingService(AssistantOrigin(), new Squid.Core.Services.Assistant.Writes.AssistantWritePolicy());
+
+        var refused = await Should.ThrowAsync<Squid.Core.Services.Assistant.Writes.Exceptions.AssistantOperationNotAllowedException>(() => _service.ApplyAsync(Command(ChangeRisk.High, confirmed: true), CancellationToken.None));
+
+        refused.OperationId.ShouldBe("Environment_Create");
+        _approvals.Verify(a => a.RecordPendingAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<PlanConfirmationDto>(), It.IsAny<PlanApprovalRequesterDto>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mediator.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task AnAssistantApply_OfAnAllowedOperation_InAProtectedEnvironment_IsRefused_EvenWithAnApproval()
+    {
+        _operations.Clear();
+        _operations.Add(new PlanOperationDto { Ref = "d", OperationId = "Deployment_CreateDeployment" });
+        _approvals.Setup(a => a.FindAsync("plan-1", UserId, It.IsAny<CancellationToken>())).ReturnsAsync(PlanApprovalStatus.Approved);
+        _service = SummarizingService(AssistantOrigin(), new Squid.Core.Services.Assistant.Writes.AssistantWritePolicy(), [new PlanRiskReasonDto { Code = PlanRiskReasonDto.ProtectedEnvironment, EnvironmentId = 3, EnvironmentName = "Production" }]);
+
+        var refused = await Should.ThrowAsync<Squid.Core.Services.Assistant.Writes.Exceptions.AssistantProtectedEnvironmentException>(() => _service.ApplyAsync(Command(ChangeRisk.High), CancellationToken.None));
+
+        refused.EnvironmentName.ShouldBe("Production");
+        _applied.Verify(a => a.TryTakeApprovedAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<IReadOnlyList<StampedResource>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -342,14 +393,14 @@ public class PlanApplyRunTests
     }
 
     // A service that can build the summary a refused High plan shows: the operation is dry-run through the pipe and halted before its handler.
-    private PlanService SummarizingService(ICallerOriginAccessor origin = null)
+    private PlanService SummarizingService(ICallerOriginAccessor origin = null, Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy assistantWrites = null, IReadOnlyList<PlanRiskReasonDto> reasons = null, Squid.Core.Services.AiAgents.IAssistantRunAccessor assistantRun = null)
     {
         var dryRun = new DryRunScope();
         var protectedEnvironments = new Mock<IProtectedEnvironmentReasons>();
-        protectedEnvironments.Setup(p => p.OfOperationAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<IReadOnlyCollection<PlanTargetDto>>(), It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        protectedEnvironments.Setup(p => p.OfOperationAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<IReadOnlyCollection<PlanTargetDto>>(), It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(reasons?.ToList() ?? []);
         Sends(command => dryRun.IsMarked(command) ? throw new Squid.Core.Middlewares.DryRun.DryRunHaltException(command.GetType()) : Created());
 
-        return Service(origin: origin, protectedEnvironments: protectedEnvironments.Object, dryRun: dryRun);
+        return Service(origin: origin, protectedEnvironments: protectedEnvironments.Object, dryRun: dryRun, assistantWrites: assistantWrites, assistantRun: assistantRun);
     }
 
     private void UsesSecretVariable(bool usable = true)
@@ -394,7 +445,7 @@ public class PlanApplyRunTests
 
     private static BoundOperation Bound(IReadOnlyList<PlanReferenceSite> references = null) => new(new CreateEnvironmentCommand { Name = "x", SpaceId = 1 }, "POST", typeof(CreateEnvironmentResponse), [], references ?? []);
 
-    private PlanService Service(IOperationBinder binder = null, ICallerOriginAccessor origin = null, IProtectedEnvironmentReasons protectedEnvironments = null, IDryRunScope dryRun = null)
+    private PlanService Service(IOperationBinder binder = null, ICallerOriginAccessor origin = null, IProtectedEnvironmentReasons protectedEnvironments = null, IDryRunScope dryRun = null, Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy assistantWrites = null, Squid.Core.Services.AiAgents.IAssistantRunAccessor assistantRun = null)
     {
         var user = new Mock<ICurrentUser>();
         var provenance = new Mock<IRequestProvenanceAccessor>();
@@ -402,7 +453,7 @@ public class PlanApplyRunTests
         user.Setup(u => u.Id).Returns(UserId);
         provenance.Setup(p => p.Current).Returns(new RequestProvenance(Squid.Message.Enums.Events.EventIdentityEstablishedWith.SessionCookie, null, null));
 
-        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), _stamps.Object, _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object, _secrets.Object, _gate.Object, _approvals.Object);
+        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), _stamps.Object, _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object, _secrets.Object, _gate.Object, _approvals.Object, Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovalRequesters>(), assistantRun ?? Mock.Of<Squid.Core.Services.AiAgents.IAssistantRunAccessor>(), assistantWrites ?? Mock.Of<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>());
     }
 
     private static JwtSymmetricKeySetting JwtKey() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "plan-apply-run-tests" }).Build());

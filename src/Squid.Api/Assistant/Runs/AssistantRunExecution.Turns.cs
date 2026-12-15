@@ -104,7 +104,7 @@ public sealed partial class AssistantRunExecution
     {
         try
         {
-            return await tools.ExecuteAsync(new AssistantToolCall(_ctx.Owner.UserId, _ctx.Owner.SpaceId, call.Name, call.ArgumentsJson), _ctx.Token);
+            return await tools.ExecuteAsync(new AssistantToolCall(_ctx.Owner.UserId, _ctx.Owner.SpaceId, call.Name, call.ArgumentsJson) { RunId = _ctx.Claim.RunId }, _ctx.Token);
         }
         catch (Exception ex) when (ex is AssistantToolUnknownException or AssistantToolArgumentsInvalidException)
         {

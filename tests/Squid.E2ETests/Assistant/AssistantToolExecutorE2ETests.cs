@@ -13,7 +13,7 @@ namespace Squid.E2ETests.Assistant;
 /// <summary>
 /// High fidelity: the assistant executor through the production API host over a real Postgres. A user who may view in one space and has a project
 /// and an environment there reads them through the MCP tools the assistant is given; a project and an environment in a space the user cannot see
-/// are absent, whatever the model names. The apply of a plan is refused before anything runs.
+/// are absent, whatever the model names. The apply of a plan runs as the user (a bad token is an answer); a package upload ticket is refused before anything runs.
 /// </summary>
 [Trait("Category", "AssistantE2E")]
 public class AssistantToolExecutorE2ETests : IClassFixture<ApiHostE2EFixture<AssistantToolExecutorE2ETests>>, IAsyncLifetime
@@ -83,11 +83,19 @@ public class AssistantToolExecutorE2ETests : IClassFixture<ApiHostE2EFixture<Ass
     }
 
     [Fact]
-    public async Task ApplyPlan_IsRefused_BeforeItRuns()
+    public async Task APackageUploadTicket_IsRefused_BeforeItRuns()
     {
-        var thrown = await Should.ThrowAsync<AssistantToolNotAllowedException>(() => ExecutorOf(_fixture).ExecuteAsync(Call(_viewerId, _visible.SpaceId, McpTools.ApplyPlan, new { token = "not-a-token", operations = Array.Empty<object>() }), CancellationToken.None));
+        var thrown = await Should.ThrowAsync<AssistantToolNotAllowedException>(() => ExecutorOf(_fixture).ExecuteAsync(Call(_viewerId, _visible.SpaceId, McpTools.PreparePackageUpload, new { packageId = "x", version = "1.0.0" }), CancellationToken.None));
 
-        thrown.Tool.ShouldBe(McpTools.ApplyPlan);
+        thrown.Tool.ShouldBe(McpTools.PreparePackageUpload);
+    }
+
+    [Fact]
+    public async Task ApplyPlan_IsRunNow_AndAnInvalidTokenIsAnAnswer_NotARefusalOfTheTool()
+    {
+        var result = await ExecutorOf(_fixture).ExecuteAsync(Call(_viewerId, _visible.SpaceId, McpTools.ApplyPlan, new { token = "not-a-token", operations = Array.Empty<object>() }), CancellationToken.None);
+
+        result.IsError.ShouldBeTrue(result.Text);
     }
 
     private static List<string> Names(Squid.Message.Models.Assistant.AssistantToolResult result) => result.StructuredJson == null ? [] : StructuredOf(result)["data"]?["items"]?.AsArray().Select(i => i!["name"]!.GetValue<string>()).ToList() ?? [];

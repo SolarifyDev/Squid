@@ -3,6 +3,7 @@ using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
+using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
@@ -168,6 +169,7 @@ public static class SquidErrorResponses
         AiAgentWritesDisabledException => HttpStatusCode.Forbidden,
         NotAvailableToAiAgentsException => HttpStatusCode.Forbidden,
         AiAgentSpaceUnresolvedException => HttpStatusCode.Forbidden,
+        AssistantWriteRefusedException => HttpStatusCode.Forbidden,
         PlanRequiredException => HttpStatusCode.PreconditionRequired,
         IdempotencyKeyRequiredException => HttpStatusCode.PreconditionRequired,
         PlanTokenInvalidException => HttpStatusCode.BadRequest,
@@ -240,6 +242,8 @@ public static class SquidErrorResponses
         PlanRequestMismatchException => PlanRequestMismatchException.ErrorKind,
         PlanDriftedException => PlanDriftedException.ErrorKind,
         PlanConfirmationRequiredException => PlanConfirmationRequiredException.ErrorKind,
+        AssistantOperationNotAllowedException => AssistantOperationNotAllowedException.ErrorKind,
+        AssistantProtectedEnvironmentException => AssistantProtectedEnvironmentException.ErrorKind,
         PlanApplyInProgressException => PlanApplyInProgressException.ErrorKind,
         PlanRejectedException => PlanRejectedException.ErrorKind,
         PlanApprovalNotFoundException => PlanApprovalNotFoundException.ErrorKind,

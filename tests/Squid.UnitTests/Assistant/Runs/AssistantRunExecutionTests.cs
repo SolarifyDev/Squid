@@ -95,7 +95,7 @@ public class AssistantRunExecutionTests
 
         await RunAsync();
 
-        _tools.Calls.Single().ShouldBe(new AssistantToolCall(42, 7, "squid_call_read", "{\"spaceId\":99}"));
+        _tools.Calls.Single().ShouldBe(new AssistantToolCall(42, 7, "squid_call_read", "{\"spaceId\":99}") { RunId = _claim.RunId });
         _store.Kinds.ShouldBe([AssistantEventKinds.RunStarted, AssistantEventKinds.TextDelta, AssistantEventKinds.ToolStarted, AssistantEventKinds.ToolFinished, AssistantEventKinds.TurnCompleted, AssistantEventKinds.TextDelta, AssistantEventKinds.TurnCompleted]);
         _store.Messages.Select(m => m.Role).ShouldBe([ModelRole.User, ModelRole.Assistant, ModelRole.ToolResult, ModelRole.Assistant]);
         _store.Turns.ShouldBe(2);

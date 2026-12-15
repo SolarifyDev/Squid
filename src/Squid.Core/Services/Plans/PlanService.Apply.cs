@@ -7,6 +7,7 @@ using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Enums;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.AiAgents;
@@ -53,6 +54,7 @@ public partial class PlanService
         await FindEarlierApplyAsync(ct).ConfigureAwait(false);
         await EnsureStateUnchangedAsync(ct).ConfigureAwait(false);
         await RecomputeRiskAsync(ct).ConfigureAwait(false);
+        await EnsureAssistantMayApplyAsync(ct).ConfigureAwait(false);
         await EnsureConfirmedAsync(command, ct).ConfigureAwait(false);
         await EnsureSecretsUsableAsync(ct).ConfigureAwait(false);
         await TakeTokenAsync(ct).ConfigureAwait(false);
@@ -198,7 +200,9 @@ public partial class PlanService
     {
         var confirmation = await BuildConfirmationAsync(ct).ConfigureAwait(false);
 
-        await approvals.RecordPendingAsync(_ctx.Token, confirmation, ct).ConfigureAwait(false);
+        var requester = await requesters.CurrentAsync(_ctx.Token.ApiKeyId, ct).ConfigureAwait(false);
+
+        await approvals.RecordPendingAsync(_ctx.Token, confirmation, requester, assistantRun.Current, ct).ConfigureAwait(false);
 
         throw new PlanConfirmationRequiredException(confirmation);
     }
@@ -326,11 +330,15 @@ public partial class PlanService
     // in a plan a person confirmed as High; otherwise it stops here with ConfirmationRequired, and the plan with it.
     private async Task EnsureResolvedRiskConfirmedAsync(int index, BoundOperation bound, CancellationToken ct)
     {
-        if (!origin.IsAiAgent || _ctx.Risk == ChangeRisk.High || _ctx.Previewed[index].References.Count == 0) return;
+        if (!origin.IsAiAgent || _ctx.Previewed[index].References.Count == 0) return;
+
+        if (_ctx.Risk == ChangeRisk.High && origin.Current != CallerOrigin.Assistant) return;
 
         var reasons = await protectedEnvironments.OfMessageAsync([_ctx.SpaceId], bound.Message, ct).ConfigureAwait(false);
 
-        if (reasons.Count > 0)
+        if (origin.Current == CallerOrigin.Assistant) assistantWrites.EnsureMayApply(_ctx.Operations[index].OperationId, reasons);
+
+        if (reasons.Count > 0 && _ctx.Risk != ChangeRisk.High)
             throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, $"Once its references resolved, this operation touches protected environment {reasons[0].EnvironmentName}; preview the plan again and have a person confirm it");
     }
 

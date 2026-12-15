@@ -1,6 +1,7 @@
 using FluentValidation;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.Spaces.Exceptions;
@@ -27,6 +28,12 @@ public static class PlanIssueCodes
 
     /// <summary>The operation makes a value only a person may see (a new API key), and the AI agent's key belongs to an account that cannot sign in to view it.</summary>
     public const string RevealNeedsAPerson = Secrets.Exceptions.RevealNeedsAPersonException.ErrorKind;
+
+    /// <summary>The in-product assistant may not apply this operation (it may preview it).</summary>
+    public const string AssistantOperationNotAllowed = AssistantOperationNotAllowedException.ErrorKind;
+
+    /// <summary>The operation touches a protected environment, where the in-product assistant never applies a change.</summary>
+    public const string AssistantProtectedEnvironment = AssistantProtectedEnvironmentException.ErrorKind;
 
     public const string ValidationFailed = "ValidationFailed";
 
@@ -150,6 +157,8 @@ public static class PlanIssues
         AiAgentWritesDisabledException => PlanIssueCodes.AiAgentWritesDisabled,
         AiAgentSpaceUnresolvedException => PlanIssueCodes.AiAgentSpaceUnresolved,
         Secrets.Exceptions.RevealNeedsAPersonException => PlanIssueCodes.RevealNeedsAPerson,
+        AssistantOperationNotAllowedException => PlanIssueCodes.AssistantOperationNotAllowed,
+        AssistantProtectedEnvironmentException => PlanIssueCodes.AssistantProtectedEnvironment,
         ReferencesOutsideSpaceException => PlanIssueCodes.ReferencesOutsideSpace,
         ResourceNotFoundException => PlanIssueCodes.NotFound,
         IResourceConflictException => PlanIssueCodes.Conflict,

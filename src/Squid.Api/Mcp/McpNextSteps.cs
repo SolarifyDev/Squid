@@ -2,6 +2,7 @@ using System.Net;
 using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
@@ -39,6 +40,8 @@ public static class McpNextSteps
     /// A retry of an apply under the key derived from its token that no longer matches what was stored: the plan was already applied with the
     /// confirmation it got then (when Squid asked the person, the model cannot send that answer again). Its result stands.
     /// </summary>
+    public const string AwaitPersonsApproval = "Nothing changed. The person was asked to approve this plan in Squid and has not yet: tell them it waits for their approval, and do not apply it again or try to confirm it yourself.";
+
     public const string AlreadyApplied = "This plan was already applied, with the confirmation it got then (which this call does not repeat). Do not apply it again: follow a deployment with squid_wait_task (its taskId was in the first result) or read what it created with the list tools.";
 
     public static string For(SquidResponse envelope, Exception exception) => ForErrorKind(envelope, exception) ?? ForStatus(envelope);
@@ -234,6 +237,8 @@ public static class McpNextSteps
         [OperationChangesStateException.ErrorKind] = PreviewFirst,
         [PlanDriftedException.ErrorKind] = PreviewAgain,
         [PlanExpiredException.ErrorKind] = PreviewAgain,
+        [AssistantOperationNotAllowedException.ErrorKind] = TellTheUser,
+        [AssistantProtectedEnvironmentException.ErrorKind] = TellTheUser,
         [PlanRejectedException.ErrorKind] = "The person rejected this plan, so it cannot be applied. Tell the user; only if they still want it, preview the plan again.",
         [PlanRequestMismatchException.ErrorKind] = PreviewAgain,
         [PlanTokenInvalidException.ErrorKind] = PreviewAgain,

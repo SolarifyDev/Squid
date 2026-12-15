@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Npgsql;
 using Squid.Core.Settings.Idempotency;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests;
@@ -14,8 +15,8 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private const string RecordSql = """
-        INSERT INTO plan_approval (plan_id, user_id, api_key_id, space_id, request_hash, state_fingerprint, confirmation_json, status, expires_at, created_date)
-        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, now())
+        INSERT INTO plan_approval (plan_id, user_id, api_key_id, space_id, request_hash, state_fingerprint, confirmation_json, status, expires_at, run_id, requester_origin, requester_label, created_date)
+        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, now())
         ON CONFLICT ON CONSTRAINT ux_plan_approval_plan_id DO NOTHING
         """;
 
@@ -23,9 +24,9 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
 
     private const string DecideSql = "UPDATE plan_approval SET status = $3, decided_by = $2, decided_at = now() WHERE plan_id = $1 AND user_id = $2 AND status = $4 AND expires_at > now() RETURNING id";
 
-    private const string GetSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date FROM plan_approval WHERE plan_id = $1 AND user_id = $2";
+    private const string GetSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date, run_id, requester_origin, requester_label FROM plan_approval WHERE plan_id = $1 AND user_id = $2";
 
-    private const string ListSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date FROM plan_approval WHERE user_id = $1 AND space_id = $2 AND status = $3 AND expires_at > now() ORDER BY created_date DESC, id DESC LIMIT $4 OFFSET $5";
+    private const string ListSql = "SELECT plan_id, space_id, status, confirmation_json::text, expires_at, created_date, run_id, requester_origin, requester_label FROM plan_approval WHERE user_id = $1 AND space_id = $2 AND status = $3 AND expires_at > now() ORDER BY created_date DESC, id DESC LIMIT $4 OFFSET $5";
 
     private const string CountPendingSql = "SELECT count(*) FROM plan_approval WHERE user_id = $1 AND space_id = $2 AND status = $3 AND expires_at > now()";
 
@@ -33,9 +34,9 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
 
     private static readonly short Pending = (short)PlanApprovalStatus.Pending;
 
-    public async Task RecordPendingAsync(PlanTokenPayload token, PlanConfirmationDto confirmation, CancellationToken ct)
+    public async Task RecordPendingAsync(PlanTokenPayload token, PlanConfirmationDto confirmation, PlanApprovalRequesterDto requester, Guid? runId, CancellationToken ct)
     {
-        object[] values = [token.Id, token.UserId, token.ApiKeyId ?? 0, token.SpaceId, token.RequestHash, token.StateFingerprint, JsonSerializer.Serialize(confirmation, Json), Pending, DateTimeOffset.FromUnixTimeSeconds(token.ExpiresAt).UtcDateTime];
+        object[] values = [token.Id, token.UserId, token.ApiKeyId ?? 0, token.SpaceId, token.RequestHash, token.StateFingerprint, JsonSerializer.Serialize(confirmation, Json), Pending, DateTimeOffset.FromUnixTimeSeconds(token.ExpiresAt).UtcDateTime, (object)runId ?? DBNull.Value, (short)requester.Origin, (object)requester.Label ?? DBNull.Value];
 
         await ExecuteAsync(RecordSql, values, ct).ConfigureAwait(false);
     }
@@ -85,7 +86,9 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
         Status = (PlanApprovalStatus)reader.GetInt16(2),
         Confirmation = JsonSerializer.Deserialize<PlanConfirmationDto>(reader.GetString(3), Json),
         ExpiresAt = reader.GetFieldValue<DateTimeOffset>(4),
-        CreatedDate = reader.GetFieldValue<DateTimeOffset>(5)
+        CreatedDate = reader.GetFieldValue<DateTimeOffset>(5),
+        RunId = reader.IsDBNull(6) ? null : reader.GetGuid(6),
+        Requester = new PlanApprovalRequesterDto { Origin = reader.IsDBNull(7) ? CallerOrigin.None : (CallerOrigin)reader.GetInt16(7), Label = reader.IsDBNull(8) ? null : reader.GetString(8) }
     };
 
     private async Task ExecuteAsync(string sql, object[] values, CancellationToken ct)

@@ -108,7 +108,7 @@ public class PlanReadOnlySecretPreviewTests
         provenance.Setup(p => p.Current).Returns(new RequestProvenance(Squid.Message.Enums.Events.EventIdentityEstablishedWith.SessionCookie, null, null));
         stamps.Setup(s => s.StampAsync(It.IsAny<ResourceKind>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<int, string>());
 
-        return new PlanService(new Binder(), _mediator.Object, _dryRun, new HttpAgentCallContext(), Registry(), Authorization(), user.Object, provenance.Object, _origin.Object, stamps.Object, new PlanRequestHash(key), new PlanTokenCodec(key), new PlanSetting(), [], Protected(), Mock.Of<IAppliedPlans>(), Mock.Of<IRepository>(), Mock.Of<IUnitOfWork>(), Mock.Of<IEventService>(), _secrets.Object, _gate.Object, Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovals>());
+        return new PlanService(new Binder(), _mediator.Object, _dryRun, new HttpAgentCallContext(), Registry(), Authorization(), user.Object, provenance.Object, _origin.Object, stamps.Object, new PlanRequestHash(key), new PlanTokenCodec(key), new PlanSetting(), [], Protected(), Mock.Of<IAppliedPlans>(), Mock.Of<IRepository>(), Mock.Of<IUnitOfWork>(), Mock.Of<IEventService>(), _secrets.Object, _gate.Object, Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovals>(), Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovalRequesters>(), Mock.Of<Squid.Core.Services.AiAgents.IAssistantRunAccessor>(), new Squid.Core.Services.Assistant.Writes.AssistantWritePolicy());
     }
 
     private static IProtectedEnvironmentReasons Protected()
