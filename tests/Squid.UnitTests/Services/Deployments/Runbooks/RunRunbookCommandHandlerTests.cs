@@ -32,6 +32,16 @@ public class RunRunbookCommandHandlerTests
 
         response.Code.ShouldBe(expectedCode);
         response.Data.ShouldBeSameAs(dto);
+
+        if (dispatchFailed)
+        {
+            response.Msg.ShouldNotBeNullOrWhiteSpace();
+            response.Msg.ShouldNotBe("Success");
+        }
+        else
+        {
+            response.Msg.ShouldBeNull();
+        }
     }
 
     [Fact]

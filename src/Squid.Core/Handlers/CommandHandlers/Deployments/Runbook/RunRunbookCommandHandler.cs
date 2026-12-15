@@ -15,10 +15,20 @@ public class RunRunbookCommandHandler(IRunbookService runbookService)
             .SubmitRunAsync(context.Message, cancellationToken)
             .ConfigureAwait(false);
 
-        var code = submission.DispatchFailed
-            ? HttpStatusCode.ServiceUnavailable
-            : HttpStatusCode.Accepted;
+        if (submission.DispatchFailed)
+        {
+            return new RunRunbookResponse
+            {
+                Code = HttpStatusCode.ServiceUnavailable,
+                Msg = "Runbook execution could not be dispatched to the background queue.",
+                Data = submission.Run
+            };
+        }
 
-        return new RunRunbookResponse { Code = code, Data = submission.Run };
+        return new RunRunbookResponse
+        {
+            Code = HttpStatusCode.Accepted,
+            Data = submission.Run
+        };
     }
 }

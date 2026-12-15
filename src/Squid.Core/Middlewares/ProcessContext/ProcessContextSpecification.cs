@@ -28,18 +28,24 @@ public sealed class ProcessContextSpecification<TContext>(
         switch (context.Message)
         {
             case CreateDeploymentStepCommand cmd:
-                if (cmd.ProcessId > 0)
-                    await ValidateWriteAsync(cmd.ProcessId, cmd.SpaceId, cmd.ProjectId, cmd.RunbookId, cancellationToken).ConfigureAwait(false);
+                if (cmd.ProcessId <= 0)
+                    throw new ProcessContextMismatchException("A positive ProcessId is required.");
+
+                await ValidateWriteAsync(cmd.ProcessId, cmd.SpaceId, cmd.ProjectId, cmd.RunbookId, cancellationToken).ConfigureAwait(false);
                 break;
 
             case ReorderDeploymentStepsCommand cmd:
-                if (cmd.ProcessId > 0)
-                    await ValidateWriteAsync(cmd.ProcessId, cmd.SpaceId, cmd.ProjectId, cmd.RunbookId, cancellationToken).ConfigureAwait(false);
+                if (cmd.ProcessId <= 0)
+                    throw new ProcessContextMismatchException("A positive ProcessId is required.");
+
+                await ValidateWriteAsync(cmd.ProcessId, cmd.SpaceId, cmd.ProjectId, cmd.RunbookId, cancellationToken).ConfigureAwait(false);
                 break;
 
             case UpdateDeploymentStepOrderCommand cmd:
-                if (cmd.ProcessId > 0)
-                    await ValidateWriteAsync(cmd.ProcessId, cmd.SpaceId, null, cmd.RunbookId, cancellationToken).ConfigureAwait(false);
+                if (cmd.ProcessId <= 0)
+                    throw new ProcessContextMismatchException("A positive ProcessId is required.");
+
+                await ValidateWriteAsync(cmd.ProcessId, cmd.SpaceId, null, cmd.RunbookId, cancellationToken).ConfigureAwait(false);
                 break;
 
             case UpdateDeploymentStepCommand cmd:
@@ -54,6 +60,9 @@ public sealed class ProcessContextSpecification<TContext>(
 
     private async Task ValidateUpdateStepAsync(UpdateDeploymentStepCommand cmd, CancellationToken ct)
     {
+        if (cmd.ProcessId is <= 0)
+            throw new ProcessContextMismatchException("A positive ProcessId is required.");
+
         if (cmd.ProcessId is > 0)
             await ValidateWriteAsync(cmd.ProcessId.Value, cmd.SpaceId, cmd.ProjectId, cmd.RunbookId, ct).ConfigureAwait(false);
 
@@ -75,30 +84,36 @@ public sealed class ProcessContextSpecification<TContext>(
 
     private async Task ValidateDeleteStepsAsync(DeleteDeploymentStepCommand cmd, CancellationToken ct)
     {
+        if (cmd.ProcessId is <= 0)
+            throw new ProcessContextMismatchException("A positive ProcessId is required.");
+
         if (cmd.ProcessId is > 0)
             await ValidateWriteAsync(cmd.ProcessId.Value, cmd.SpaceId, cmd.ProjectId, cmd.RunbookId, ct).ConfigureAwait(false);
 
         var ids = cmd.Ids?.Where(id => id > 0).Distinct().ToList();
         if (ids == null || ids.Count == 0) return;
 
-        var stepProcessIds = await repository.QueryNoTracking<DeploymentStep>(s => ids.Contains(s.Id))
-            .Select(s => s.ProcessId)
-            .Distinct()
+        var steps = await repository.QueryNoTracking<DeploymentStep>(s => ids.Contains(s.Id))
+            .Select(s => new { s.Id, s.ProcessId })
             .ToListAsync(ct)
             .ConfigureAwait(false);
 
-        foreach (var processId in stepProcessIds)
+        if (cmd.ProcessId is > 0)
         {
-            if (cmd.ProcessId is > 0 && processId == cmd.ProcessId.Value) continue;
-            if (cmd.ProcessId is > 0 && processId != cmd.ProcessId.Value)
+            var mismatched = steps.FirstOrDefault(s => s.ProcessId != cmd.ProcessId.Value);
+            if (mismatched != null)
             {
                 if (cmd.RunbookId.HasValue)
                     throw new ProcessContextMismatchException("The submitted deployment step does not belong to the requested process.");
-                continue;
+
+                throw new DeploymentEntityNotFoundException("DeploymentStep", mismatched.Id);
             }
 
-            await ValidateWriteAsync(processId, cmd.SpaceId, cmd.ProjectId, cmd.RunbookId, ct).ConfigureAwait(false);
+            return;
         }
+
+        foreach (var processId in steps.Select(s => s.ProcessId).Distinct())
+            await ValidateWriteAsync(processId, cmd.SpaceId, cmd.ProjectId, cmd.RunbookId, ct).ConfigureAwait(false);
     }
 
     private Task ValidateWriteAsync(int processId, int? spaceId, int? projectId, int? runbookId, CancellationToken ct)

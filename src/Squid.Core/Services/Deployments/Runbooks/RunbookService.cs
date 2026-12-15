@@ -568,8 +568,14 @@ public class RunbookService(
 
         var snapshot = await publicationDataProvider.GetPublishedAsync(run.RunbookId, run.SnapshotId, ct).ConfigureAwait(false)
             ?? throw new RunbookEntityNotFoundException("Runbook Snapshot", run.SnapshotId);
-        return new RunbookRunSubmission(ToRunDto(run, snapshot.Version, run.Task.State), DispatchFailed: false);
+        return new RunbookRunSubmission(ToRunDto(run, snapshot.Version, run.Task.State), DispatchFailed: IsDispatchFailed(run.Task));
     }
+
+    private static bool IsDispatchFailed(Persistence.Entities.Deployments.ServerTask task) =>
+        task != null
+        && string.Equals(task.State, TaskState.Failed, StringComparison.OrdinalIgnoreCase)
+        && !task.StartTime.HasValue
+        && string.IsNullOrEmpty(task.JobId);
 
     private static RunbookRunDto ToRunDto(RunbookRun run, int version, string state) =>
         new()

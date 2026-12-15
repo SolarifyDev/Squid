@@ -269,16 +269,17 @@ public class InFlightScriptStoreTests : IntegrationTestBase<InFlightScriptStoreT
             customMessage: "The scan MUST span all tasks — a second task's in-flight machine is equally blocked.");
     }
 
-    [Fact]
-    public async Task IsMachineBusy_IgnoresCheckpointsForTerminalServerTasks()
+    [Theory]
+    [InlineData(Squid.Core.Services.Deployments.ServerTask.TaskState.Cancelled, 9108)]
+    [InlineData(Squid.Core.Services.Deployments.ServerTask.TaskState.TimedOut, 9109)]
+    public async Task IsMachineBusy_IgnoresCheckpointsForTerminalServerTasks(string terminalState, int machineId)
     {
-        const int machineId = 9108;
         int terminalTaskId = 0;
 
         await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
         {
             var builder = new Squid.IntegrationTests.Helpers.TestDataBuilder(repo, uow);
-            var task = await builder.CreateServerTaskAsync(Squid.Core.Services.Deployments.ServerTask.TaskState.Cancelled).ConfigureAwait(false);
+            var task = await builder.CreateServerTaskAsync(terminalState).ConfigureAwait(false);
             task.ServerTaskType = "Runbook";
             await repo.UpdateAsync(task).ConfigureAwait(false);
             await uow.SaveChangesAsync().ConfigureAwait(false);
@@ -289,7 +290,7 @@ public class InFlightScriptStoreTests : IntegrationTestBase<InFlightScriptStoreT
         await Run<IInFlightScriptStore>(s => s.RecordDispatchedAsync(terminalTaskId, Slot(machineId), "ticket-terminal")).ConfigureAwait(false);
 
         (await IsBusyAsync(machineId).ConfigureAwait(false)).ShouldBeFalse(
-            customMessage: "A leftover checkpoint on a terminal (Cancelled/Failed/Success) task must never block Tentacle upgrades.");
+            customMessage: $"A leftover checkpoint on a terminal ({terminalState}) task must never block Tentacle upgrades.");
     }
 
     [Fact]

@@ -15,10 +15,12 @@ using Squid.Core.Settings.Authentication;
 using Squid.IntegrationTests.Helpers;
 using Squid.IntegrationTests.Services.Account;
 using Squid.Message.Commands.Deployments.Process.Step;
+using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Deployments.Process;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Plans;
 
@@ -77,6 +79,56 @@ public class RunbookPlanPreviewIntegrationTests : IntegrationTestBase<RunbookPla
         op.Blockers.ShouldNotBeEmpty();
         op.RiskReasons.ShouldBeEmpty("ProcessContextSpecification must reject Runbook step edits without RunbookId before UpdateDeploymentStepPreviewer leaks protected environments");
         op.Permissions.Select(p => (p.Permission, p.Granted)).ShouldBe([(Permission.ProcessEdit.ToString(), true)]);
+    }
+
+    [Fact]
+    public async Task ProcessEditOnly_PreviewingCanonicalDeleteOfRunbookStepUnderProjectProcess_IsBlocked()
+    {
+        var world = await SeedAsync();
+
+        var crossContextDelete = new DeleteDeploymentStepCommand
+        {
+            ProcessId = world.ProjectProcessId,
+            ProjectId = world.ProjectId,
+            SpaceId = 1,
+            Ids = [world.RunbookStepId]
+        };
+
+        var plan = await PreviewOperationAsync(
+            ProcessEditor,
+            "cross-delete",
+            new BoundOperation(crossContextDelete, "DELETE", typeof(DeleteDeploymentStepResponse), ["ProcessId", "Ids"], []));
+
+        plan.Token.ShouldBeNull();
+        var op = plan.Operations.Single();
+        op.Outcome.ShouldBe(PlanOperationOutcome.Blocked);
+        op.Blockers.ShouldNotBeEmpty();
+        op.Permissions.Select(p => (p.Permission, p.Granted)).ShouldBe([(Permission.ProcessEdit.ToString(), true)]);
+    }
+
+    [Fact]
+    public async Task UpdateRunbook_WithProtectedAllowedEnvironment_ReportsProtectedEnvironmentRiskReason()
+    {
+        var world = await SeedAsync();
+
+        var command = new UpdateRunbookCommand
+        {
+            Id = world.RunbookId,
+            ProjectId = world.ProjectId,
+            SpaceId = 1,
+            Runbook = new UpdateRunbookModel
+            {
+                Name = "Updated Runbook",
+                AllowedEnvironmentIds = [world.ProtectedEnvironmentId]
+            }
+        };
+
+        var reasons = await Run<IProtectedEnvironmentReasons, List<PlanRiskReasonDto>>(
+            lookup => lookup.OfMessageAsync([1], command, CancellationToken.None));
+
+        var reason = reasons.ShouldHaveSingleItem();
+        reason.Code.ShouldBe(PlanRiskReasonDto.ProtectedEnvironment);
+        reason.EnvironmentId.ShouldBe(world.ProtectedEnvironmentId);
     }
 
     private static UpdateDeploymentStepCommand BuildUpdateStepCommand(int stepId, int processId, int projectId, int? runbookId) => new()
@@ -163,7 +215,10 @@ public class RunbookPlanPreviewIntegrationTests : IntegrationTestBase<RunbookPla
         });
     }
 
-    private async Task<PlanDto> PreviewAsync(int userId, string opId, UpdateDeploymentStepCommand command)
+    private Task<PlanDto> PreviewAsync(int userId, string opId, UpdateDeploymentStepCommand command) =>
+        PreviewOperationAsync(userId, opId, new BoundOperation(command, "PUT", typeof(UpdateDeploymentStepResponse), ["Id"], []));
+
+    private async Task<PlanDto> PreviewOperationAsync(int userId, string opId, BoundOperation bound)
     {
         var accessor = CurrentScope.Resolve<IHttpContextAccessor>();
         accessor.HttpContext = new DefaultHttpContext
@@ -180,7 +235,7 @@ public class RunbookPlanPreviewIntegrationTests : IntegrationTestBase<RunbookPla
                 SpaceId = 1,
                 Operations = [new PlanOperationDto { Ref = opId, OperationId = opId }]
             };
-            var binder = new SingleOpBinder(opId, new BoundOperation(command, "PUT", typeof(UpdateDeploymentStepResponse), ["Id"], []));
+            var binder = new SingleOpBinder(opId, bound);
             var response = await Run<IMediator, CreatePlanResponse>(
                 m => m.RequestAsync<CreatePlanRequest, CreatePlanResponse>(request),
                 builder =>
