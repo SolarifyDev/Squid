@@ -10,6 +10,7 @@ using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Project;
@@ -236,6 +237,409 @@ public class RunbookConcurrencyAndAuditIntegrationTests
             (await db.Set<Runbook>().AnyAsync(r => r.Id == created.Id)).ShouldBeFalse();
             (await db.Set<DeploymentProcess>().AnyAsync(p => p.Id == created.ProcessId)).ShouldBeFalse();
             (await db.Set<VariableSet>().AnyAsync(v => v.Id == created.VariableSetId)).ShouldBeFalse();
+        });
+    }
+
+    [Fact]
+    public async Task SpaceDelete_ConcurrentWithRunbookRetention_CompletesWithoutDeadlock()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var space = await Run<ISpaceService, SpaceDto>(spaces =>
+            spaces.CreateAsync(new CreateSpaceCommand { Name = $"RetRace {suffix}", Slug = $"retrace-{suffix}" }));
+        var project = await SeedProjectAsync(spaceId: space.Id, $"ret-race-{suffix}");
+        var env = await SeedEnvironmentAsync(spaceId: space.Id, $"ret-env-{suffix}");
+        var runbook = await CreateRunbookAsync(project, "Retention Race Runbook");
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var spaceRow = await db.Set<Space>().SingleAsync(s => s.Id == space.Id);
+            spaceRow.DefaultRunbookRunRetentionPolicy = new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Runs, 1);
+
+            var snapshot = new RunbookSnapshot
+            {
+                RunbookId = runbook.Id,
+                Version = 1,
+                PublishedAt = DateTimeOffset.UtcNow,
+                PublishedBy = 8888,
+                SnapshotData = [1],
+                ContentHash = $"ret-race-{suffix}"
+            };
+            db.Set<RunbookSnapshot>().Add(snapshot);
+            await db.SaveChangesAsync();
+
+            var runbookRow = await db.Set<Runbook>().SingleAsync(r => r.Id == runbook.Id);
+            runbookRow.PublishedSnapshotId = snapshot.Id;
+
+            for (var i = 0; i < 2; i++)
+            {
+                var createdAt = DateTimeOffset.UtcNow.AddDays(-(i + 1));
+                var task = new ServerTask
+                {
+                    Name = "Runbook",
+                    Description = $"Retention race {i}",
+                    QueueTime = createdAt,
+                    CompletedTime = createdAt,
+                    State = TaskState.Success,
+                    ServerTaskType = RunbookTaskTypes.Runbook,
+                    SpaceId = space.Id,
+                    ProjectId = project.Id,
+                    EnvironmentId = env.Id,
+                    BusinessProcessState = TaskState.Success,
+                    StateOrder = 1,
+                    Weight = 1,
+                    ConcurrencyTag = $"runbook:{runbook.Id}:env-{env.Id}",
+                    DataVersion = Guid.NewGuid().ToByteArray()
+                };
+                db.Set<ServerTask>().Add(task);
+                await db.SaveChangesAsync();
+
+                db.Set<RunbookRun>().Add(new RunbookRun
+                {
+                    RunbookId = runbook.Id,
+                    SnapshotId = snapshot.Id,
+                    ServerTaskId = task.Id,
+                    ProjectId = project.Id,
+                    SpaceId = space.Id,
+                    EnvironmentId = env.Id,
+                    InitiatedBy = 8888
+                });
+            }
+
+            await db.SaveChangesAsync();
+        });
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        var holderLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHolder = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deletePid = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retentionPid = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var holder = Run<SquidDbContext>(async db =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(timeout.Token);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT id FROM space WHERE id = {space.Id} FOR UPDATE", timeout.Token);
+            holderLocked.SetResult();
+            await releaseHolder.Task.WaitAsync(timeout.Token);
+            await tx.CommitAsync(timeout.Token);
+        });
+
+        await holderLocked.Task.WaitAsync(timeout.Token);
+
+        var deleteTask = Run<ISpaceService, SquidDbContext>(async (spaces, db) =>
+        {
+            await db.Database.OpenConnectionAsync(timeout.Token);
+            deletePid.SetResult(((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID);
+            await spaces.DeleteAsync(space.Id, timeout.Token);
+        });
+
+        var retentionTask = Run<IRunbookRetentionService, SquidDbContext>(async (retention, db) =>
+        {
+            await db.Database.OpenConnectionAsync(timeout.Token);
+            retentionPid.SetResult(((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID);
+            await retention.EnforceAsync(timeout.Token);
+        });
+
+        try
+        {
+            await WaitUntilBlockedAsync(await deletePid.Task.WaitAsync(timeout.Token), timeout.Token);
+            await WaitUntilBlockedAsync(await retentionPid.Task.WaitAsync(timeout.Token), timeout.Token);
+        }
+        finally
+        {
+            releaseHolder.TrySetResult();
+        }
+
+        await holder;
+        await Task.WhenAll(deleteTask, retentionTask);
+
+        await Run<SquidDbContext>(async db =>
+        {
+            (await db.Set<Space>().AnyAsync(s => s.Id == space.Id)).ShouldBeFalse();
+            (await db.Set<Runbook>().AnyAsync(r => r.Id == runbook.Id)).ShouldBeFalse();
+        });
+    }
+
+    [Fact]
+    public async Task EnvironmentDelete_ConcurrentWithUnrestrictedRunbookRunCreate_SerializesWithoutOrphanRun()
+    {
+        var project = await SeedProjectAsync(spaceId: 1, "env-run-race");
+        var env = await SeedEnvironmentAsync(spaceId: 1, $"env-run-{Guid.NewGuid():N}");
+        var runbook = await CreateRunbookAsync(project, "Unrestricted Runbook");
+
+        var snapshotId = await Run<SquidDbContext, int>(async db =>
+        {
+            var snapshot = new RunbookSnapshot
+            {
+                RunbookId = runbook.Id,
+                Version = 1,
+                PublishedAt = DateTimeOffset.UtcNow,
+                PublishedBy = 8888,
+                SnapshotData = [1],
+                ContentHash = $"env-run-race-{Guid.NewGuid():N}"
+            };
+            db.Set<RunbookSnapshot>().Add(snapshot);
+            await db.SaveChangesAsync();
+
+            var row = await db.Set<Runbook>().SingleAsync(r => r.Id == runbook.Id);
+            row.PublishedSnapshotId = snapshot.Id;
+            await db.SaveChangesAsync();
+            return snapshot.Id;
+        });
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        var holderLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHolder = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deletePid = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var createPid = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var holder = Run<SquidDbContext>(async db =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(timeout.Token);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT id FROM environment WHERE id = {env.Id} FOR UPDATE", timeout.Token);
+            holderLocked.SetResult();
+            await releaseHolder.Task.WaitAsync(timeout.Token);
+            await tx.CommitAsync(timeout.Token);
+        });
+
+        await holderLocked.Task.WaitAsync(timeout.Token);
+
+        var deleteOutcome = string.Empty;
+        var deleteTask = Run<IEnvironmentService, SquidDbContext>(async (environments, db) =>
+        {
+            await db.Database.OpenConnectionAsync(timeout.Token);
+            deletePid.SetResult(((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID);
+            try
+            {
+                await environments.DeleteEnvironmentsAsync(
+                    new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [env.Id] }, timeout.Token);
+                deleteOutcome = "deleted";
+            }
+            catch (RunbookConflictException ex) when (ex.Code == "runbook.active_run_exists")
+            {
+                deleteOutcome = "blocked_active_run";
+            }
+        });
+
+        var createOutcome = string.Empty;
+        var createRunTask = Run<IRunbookRunDataProvider, SquidDbContext>(async (runProvider, db) =>
+        {
+            await db.Database.OpenConnectionAsync(timeout.Token);
+            createPid.SetResult(((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID);
+            var task = new ServerTask
+            {
+                Name = "Runbook",
+                Description = "Concurrent run create",
+                QueueTime = DateTimeOffset.UtcNow,
+                State = TaskState.Pending,
+                ServerTaskType = RunbookTaskTypes.Runbook,
+                SpaceId = 1,
+                ProjectId = project.Id,
+                EnvironmentId = env.Id,
+                BusinessProcessState = "Queued",
+                StateOrder = 1,
+                Weight = 1,
+                ConcurrencyTag = $"runbook:{runbook.Id}:env-{env.Id}",
+                DataVersion = Guid.NewGuid().ToByteArray()
+            };
+            var run = new RunbookRun
+            {
+                RunbookId = runbook.Id,
+                SnapshotId = snapshotId,
+                ProjectId = project.Id,
+                SpaceId = 1,
+                EnvironmentId = env.Id,
+                InitiatedBy = 8888,
+                Task = task
+            };
+            try
+            {
+                await runProvider.CreateAsync(run, timeout.Token);
+                createOutcome = "created";
+            }
+            catch (RunbookEntityNotFoundException)
+            {
+                createOutcome = "env_not_found";
+            }
+        });
+
+        try
+        {
+            await WaitUntilBlockedAsync(await deletePid.Task.WaitAsync(timeout.Token), timeout.Token);
+            await WaitUntilBlockedAsync(await createPid.Task.WaitAsync(timeout.Token), timeout.Token);
+        }
+        finally
+        {
+            releaseHolder.TrySetResult();
+        }
+
+        await holder;
+        await Task.WhenAll(deleteTask, createRunTask);
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var envExists = await db.Set<DeploymentEnvironment>().AnyAsync(e => e.Id == env.Id);
+            var runExists = await db.Set<RunbookRun>().AnyAsync(r => r.RunbookId == runbook.Id && r.EnvironmentId == env.Id);
+
+            // Never allow an orphan run referencing a deleted environment.
+            (envExists == runExists).ShouldBeTrue();
+            if (envExists)
+            {
+                deleteOutcome.ShouldBe("blocked_active_run");
+                createOutcome.ShouldBe("created");
+            }
+            else
+            {
+                deleteOutcome.ShouldBe("deleted");
+                createOutcome.ShouldBe("env_not_found");
+            }
+        });
+    }
+
+    [Fact]
+    public async Task EnvironmentDelete_ConcurrentWithUpdateRunbookAllowedEnvironments_SerializesWithoutDanglingReference()
+    {
+        var project = await SeedProjectAsync(spaceId: 1, "env-upd-race");
+        var envA = await SeedEnvironmentAsync(spaceId: 1, $"upd-a-{Guid.NewGuid():N}");
+        var envB = await SeedEnvironmentAsync(spaceId: 1, $"upd-b-{Guid.NewGuid():N}");
+        var runbook = await CreateRunbookAsync(project, "Update Env Race Runbook");
+        await UpdateAllowedEnvironmentsAsync(runbook, [envA.Id]);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        var holderLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHolder = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deletePid = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updatePid = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var holder = Run<SquidDbContext>(async db =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(timeout.Token);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT id FROM environment WHERE id = {envB.Id} FOR UPDATE", timeout.Token);
+            holderLocked.SetResult();
+            await releaseHolder.Task.WaitAsync(timeout.Token);
+            await tx.CommitAsync(timeout.Token);
+        });
+
+        await holderLocked.Task.WaitAsync(timeout.Token);
+
+        var deleteTask = Run<IEnvironmentService, SquidDbContext>(async (environments, db) =>
+        {
+            await db.Database.OpenConnectionAsync(timeout.Token);
+            deletePid.SetResult(((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID);
+            await environments.DeleteEnvironmentsAsync(
+                new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [envB.Id] }, timeout.Token);
+        });
+
+        var updateOutcome = string.Empty;
+        var updateTask = Run<IRunbookService, SquidDbContext>(async (service, db) =>
+        {
+            await db.Database.OpenConnectionAsync(timeout.Token);
+            updatePid.SetResult(((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID);
+            try
+            {
+                await service.UpdateRunbookAsync(new UpdateRunbookCommand
+                {
+                    Id = runbook.Id,
+                    ProjectId = runbook.ProjectId,
+                    SpaceId = runbook.SpaceId,
+                    Runbook = new UpdateRunbookModel
+                    {
+                        Name = runbook.Name,
+                        AllowedEnvironmentIds = [envA.Id, envB.Id]
+                    }
+                }, timeout.Token);
+                updateOutcome = "updated";
+            }
+            catch (RunbookValidationException ex) when (ex.Code == "runbook.invalid_allowed_environments")
+            {
+                updateOutcome = "rejected_invalid_env";
+            }
+        });
+
+        try
+        {
+            await WaitUntilBlockedAsync(await deletePid.Task.WaitAsync(timeout.Token), timeout.Token);
+            await WaitUntilBlockedAsync(await updatePid.Task.WaitAsync(timeout.Token), timeout.Token);
+        }
+        finally
+        {
+            releaseHolder.TrySetResult();
+        }
+
+        await holder;
+        await Task.WhenAll(deleteTask, updateTask);
+
+        updateOutcome.ShouldBeOneOf("updated", "rejected_invalid_env");
+
+        await Run<SquidDbContext>(async db =>
+        {
+            (await db.Set<DeploymentEnvironment>().AnyAsync(e => e.Id == envB.Id)).ShouldBeFalse();
+            var persisted = await db.Set<Runbook>().AsNoTracking().SingleAsync(r => r.Id == runbook.Id);
+            persisted.AllowedEnvironmentIds.ShouldBe([envA.Id]);
+        });
+    }
+
+    [Fact]
+    public async Task EnvironmentDelete_ConcurrentWithCopyRunbook_SerializesWithoutDanglingReference()
+    {
+        var project = await SeedProjectAsync(spaceId: 1, "env-copy-race");
+        var envA = await SeedEnvironmentAsync(spaceId: 1, $"copy-a-{Guid.NewGuid():N}");
+        var envB = await SeedEnvironmentAsync(spaceId: 1, $"copy-b-{Guid.NewGuid():N}");
+        var source = await CreateRunbookAsync(project, "Copy Source Runbook");
+        await UpdateAllowedEnvironmentsAsync(source, [envA.Id, envB.Id]);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        var observer = new PauseOnCopyObserver();
+        var deleteBackend = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var copyTask = Run<IRunbookService, RunbookDto>(
+            service => service.CopyRunbookAsync(new CopyRunbookCommand
+            {
+                SourceRunbookId = source.Id,
+                ProjectId = project.Id,
+                SpaceId = project.SpaceId,
+                Name = "Copied During Env Delete"
+            }, timeout.Token),
+            builder => builder.RegisterInstance(observer).As<IRunbookAggregateWriteObserver>());
+
+        await observer.Paused.Task.WaitAsync(timeout.Token);
+
+        var deleteTask = Run<IEnvironmentService, SquidDbContext>(async (environments, db) =>
+        {
+            await db.Database.OpenConnectionAsync(timeout.Token);
+            deleteBackend.SetResult(((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID);
+            var result = await environments.DeleteEnvironmentsAsync(
+                new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [envB.Id] }, timeout.Token);
+            result.Data.FailIds.ShouldBeEmpty();
+        });
+
+        try
+        {
+            var pid = await deleteBackend.Task.WaitAsync(timeout.Token);
+            await WaitUntilBlockedAsync(pid, timeout.Token);
+        }
+        finally
+        {
+            observer.Continue.TrySetResult();
+        }
+
+        var copied = await copyTask;
+        await deleteTask;
+
+        await Run<SquidDbContext>(async db =>
+        {
+            (await db.Set<DeploymentEnvironment>().AnyAsync(e => e.Id == envB.Id)).ShouldBeFalse();
+            var persistedSource = await db.Set<Runbook>().AsNoTracking().SingleAsync(r => r.Id == source.Id);
+            var persistedCopy = await db.Set<Runbook>().AsNoTracking().SingleAsync(r => r.Id == copied.Id);
+
+            persistedSource.AllowedEnvironmentIds.ShouldBe([envA.Id]);
+            persistedCopy.AllowedEnvironmentIds.ShouldBe([envA.Id]);
         });
     }
 
@@ -488,6 +892,37 @@ public class RunbookConcurrencyAndAuditIntegrationTests
             int processId,
             int variableSetId,
             CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task BeforeBusinessSaveAsync(
+            RunbookAggregateCreateStage stage,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class PauseOnCopyObserver : IRunbookAggregateWriteObserver
+    {
+        public TaskCompletionSource Paused { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Continue { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task AfterCreateStageAsync(
+            RunbookAggregateCreateStage stage,
+            int runbookId,
+            int processId,
+            int variableSetId,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public async Task AfterCopyStageAsync(
+            RunbookAggregateCopyStage stage,
+            int runbookId,
+            int processId,
+            int variableSetId,
+            CancellationToken cancellationToken = default)
+        {
+            if (stage == RunbookAggregateCopyStage.RunbookInserted)
+            {
+                Paused.TrySetResult();
+                await Continue.Task.WaitAsync(cancellationToken);
+            }
+        }
 
         public Task BeforeBusinessSaveAsync(
             RunbookAggregateCreateStage stage,

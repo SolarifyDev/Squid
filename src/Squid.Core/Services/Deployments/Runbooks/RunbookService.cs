@@ -2,6 +2,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Common;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Runbooks;
 using Squid.Core.Services.DeploymentExecution.Transport;
@@ -83,7 +84,9 @@ public class RunbookService(
     IServerTaskDataProvider serverTaskDataProvider,
     ISquidBackgroundJobClient backgroundJobClient,
     ITransportRegistry transportRegistry = null,
-    IActionHandlerRegistry actionHandlerRegistry = null) : IRunbookService
+    IActionHandlerRegistry actionHandlerRegistry = null,
+    IGenericDataProvider genericDataProvider = null,
+    IRunbookHistoryDataProvider historyDataProvider = null) : IRunbookService
 {
     public async Task<RunbookDto> CreateRunbookAsync(
         CreateRunbookCommand command,
@@ -143,40 +146,68 @@ public class RunbookService(
                 "Runbook space is required.");
         var project = await ResolveAuthorizedProjectAsync(command.ProjectId, spaceId, Permission.RunbookEdit, cancellationToken)
             .ConfigureAwait(false);
-        var runbook = await GetOwnedRunbookAsync(
-            command.Id,
-            command.ProjectId,
-            spaceId,
-            cancellationToken).ConfigureAwait(false);
 
         var name = RunbookInputNormalizer.NormalizeName(model.Name);
         var description = RunbookInputNormalizer.NormalizeDescription(model.Description);
         var tags = RunbookInputNormalizer.NormalizeTags(model.Tags);
+        var requestedAllowedEnvironmentIds = model.AllowedEnvironmentIds?.Distinct().Order().ToArray();
 
-        try
+        async Task<RunbookDto> UpdateCoreAsync(CancellationToken ct)
         {
+            List<int> lockedEnvironmentIds = null;
+            if (historyDataProvider != null)
+            {
+                // Enforce global lock order: environment (ORDER BY id FOR SHARE) -> runbook (FOR UPDATE).
+                if (requestedAllowedEnvironmentIds is { Length: > 0 })
+                {
+                    lockedEnvironmentIds = await historyDataProvider
+                        .LockEnvironmentsAsync(requestedAllowedEnvironmentIds, spaceId, ct)
+                        .ConfigureAwait(false);
+                }
+
+                if (!await historyDataProvider.LockRunbookAsync(command.Id, ct).ConfigureAwait(false))
+                    throw new RunbookEntityNotFoundException("Runbook", command.Id);
+            }
+
+            var runbook = await GetOwnedRunbookAsync(
+                command.Id,
+                command.ProjectId,
+                spaceId,
+                ct).ConfigureAwait(false);
+
             var currentPolicy = runbook.RunRetentionPolicy ?? new(RunbookRunRetentionMode.Default);
             if (model.RunRetentionPolicy is { } policy && currentPolicy != policy)
             {
                 RunbookRetentionService.EnsureValid(policy, nameof(model.RunRetentionPolicy));
-                await EnsureCanManageRunHistoryAsync(project, cancellationToken).ConfigureAwait(false);
+                await EnsureCanManageRunHistoryAsync(project, ct).ConfigureAwait(false);
                 runbook.RunRetentionPolicy = policy;
             }
 
-            if (model.AllowedEnvironmentIds != null)
+            if (requestedAllowedEnvironmentIds != null)
             {
-                var ids = model.AllowedEnvironmentIds.Distinct().Order().ToArray();
-                await EnsureCanChangeAllowedEnvironmentsAsync(project, runbook.AllowedEnvironmentIds, ids, cancellationToken)
+                await EnsureCanChangeAllowedEnvironmentsAsync(project, runbook.AllowedEnvironmentIds, requestedAllowedEnvironmentIds, ct)
                     .ConfigureAwait(false);
 
-                var environments = ids.Length == 0
-                    ? []
-                    : await environmentDataProvider.GetEnvironmentsByIdsAsync(ids.ToList(), cancellationToken).ConfigureAwait(false);
-                if (environments.Count != ids.Length || environments.Any(environment => environment.SpaceId != spaceId))
-                    throw new RunbookValidationException("runbook.invalid_allowed_environments",
-                        nameof(model.AllowedEnvironmentIds), "All allowed environments must belong to the Runbook space.");
+                if (requestedAllowedEnvironmentIds.Length > 0)
+                {
+                    if (lockedEnvironmentIds != null)
+                    {
+                        if (lockedEnvironmentIds.Count != requestedAllowedEnvironmentIds.Length)
+                            throw new RunbookValidationException("runbook.invalid_allowed_environments",
+                                nameof(model.AllowedEnvironmentIds), "All allowed environments must belong to the Runbook space.");
+                    }
+                    else
+                    {
+                        var environments = await environmentDataProvider
+                            .GetEnvironmentsByIdsAsync(requestedAllowedEnvironmentIds.ToList(), ct)
+                            .ConfigureAwait(false);
+                        if (environments.Count != requestedAllowedEnvironmentIds.Length || environments.Any(environment => environment.SpaceId != spaceId))
+                            throw new RunbookValidationException("runbook.invalid_allowed_environments",
+                                nameof(model.AllowedEnvironmentIds), "All allowed environments must belong to the Runbook space.");
+                    }
+                }
 
-                runbook.AllowedEnvironmentIds = ids;
+                runbook.AllowedEnvironmentIds = requestedAllowedEnvironmentIds;
             }
 
             var updated = await aggregateDataProvider.UpdateMetadataAsync(
@@ -184,9 +215,17 @@ public class RunbookService(
                 name,
                 description,
                 RunbookInputNormalizer.SerializeTags(tags),
-                cancellationToken).ConfigureAwait(false);
+                ct).ConfigureAwait(false);
 
             return ToDto(updated);
+        }
+
+        try
+        {
+            if (genericDataProvider != null)
+                return await genericDataProvider.ExecuteInTransactionAsync(UpdateCoreAsync, cancellationToken).ConfigureAwait(false);
+
+            return await UpdateCoreAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (RunbookDbExceptionMapper.IsNameConflict(ex))
         {

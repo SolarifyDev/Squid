@@ -49,7 +49,7 @@ public interface IRunbookRunDataProvider : IScopedDependency
 public sealed class RunbookRunDataProvider(
     IRepository repository,
     IGenericDataProvider transactions,
-    RunbookHistoryDataProvider history) : IRunbookRunDataProvider
+    IRunbookHistoryDataProvider history) : IRunbookRunDataProvider
 {
     public async Task<RunbookRun> CreateAsync(RunbookRun run, CancellationToken cancellationToken = default)
     {
@@ -58,14 +58,25 @@ public sealed class RunbookRunDataProvider(
         {
             return await transactions.ExecuteInTransactionAsync(async ct =>
             {
+                // Enforce global lock order: environment (FOR SHARE) -> runbook (FOR SHARE).
+                // Locking the environment serializes run creation with EnvironmentService.DeleteEnvironmentsAsync
+                // even when the Runbook is unrestricted (AllowedEnvironmentIds = []).
+                var environmentExists = await history.LockEnvironmentAsync(run.EnvironmentId, run.SpaceId, ct).ConfigureAwait(false);
+
                 if (!await history.LockRunbookForRunAsync(run.RunbookId, ct).ConfigureAwait(false))
                     throw new RunbookEntityNotFoundException("Runbook", run.RunbookId);
+
                 var current = await repository.QueryNoTracking<Runbook>(item => item.Id == run.RunbookId)
-                    .Select(item => new { item.ProjectId, item.SpaceId, item.PublishedSnapshotId })
+                    .Select(item => new { item.ProjectId, item.SpaceId, item.PublishedSnapshotId, item.AllowedEnvironmentIds })
                     .SingleAsync(ct).ConfigureAwait(false);
                 if (current.ProjectId != run.ProjectId || current.SpaceId != run.SpaceId || current.PublishedSnapshotId != run.SnapshotId)
                     throw new RunbookConflictException("runbook.snapshot_changed",
                         "The published version changed before the run was accepted.");
+                if (!environmentExists)
+                    throw new RunbookEntityNotFoundException("Environment", run.EnvironmentId);
+                if (current.AllowedEnvironmentIds.Length > 0 && !current.AllowedEnvironmentIds.Contains(run.EnvironmentId))
+                    throw new RunbookValidationException("runbook.environment_not_allowed", nameof(RunbookRun.EnvironmentId),
+                        "This environment is not allowed by the Runbook settings.");
 
                 // EF inserts the new task first and propagates its key to the run.
                 await repository.InsertAsync(run, ct).ConfigureAwait(false);
