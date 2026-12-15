@@ -40,6 +40,9 @@ public interface IRunbookRunDataProvider : IScopedDependency
     Task RecoverUndispatchedAsync(DateTimeOffset dispatchCutoff,
         CancellationToken cancellationToken = default);
 
+    Task RecoverUndispatchedAsync(TimeSpan dispatchGracePeriod,
+        CancellationToken cancellationToken = default);
+
     Task PruneSettledCheckpointsAsync(DateTimeOffset settledBefore, int batchSize, CancellationToken ct);
 }
 
@@ -167,6 +170,18 @@ public sealed class RunbookRunDataProvider(
                                       && task.State == TaskState.Pending
                                       && (task.JobId == null || task.JobId == "")
                                       && task.QueueTime < dispatchCutoff,
+            "Runbook dispatch was not confirmed. The task was closed and will not be replayed.",
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RecoverUndispatchedAsync(TimeSpan dispatchGracePeriod,
+        CancellationToken cancellationToken = default)
+    {
+        // DateTimeOffset.UtcNow inside the query translates to the database clock now(), avoiding cross-pod clock skew.
+        await MarkFailedAsync(task => task.ServerTaskType == RunbookTaskTypes.Runbook
+                                      && task.State == TaskState.Pending
+                                      && (task.JobId == null || task.JobId == "")
+                                      && task.QueueTime < DateTimeOffset.UtcNow - dispatchGracePeriod,
             "Runbook dispatch was not confirmed. The task was closed and will not be replayed.",
             cancellationToken).ConfigureAwait(false);
     }

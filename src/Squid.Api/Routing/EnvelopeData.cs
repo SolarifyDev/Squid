@@ -6,7 +6,7 @@ namespace Squid.Api.Routing;
 /// <summary>What the canonical response rules read off a <see cref="SquidResponse"/>: whether it reports success, and its <c>Data</c>.</summary>
 public static class EnvelopeData
 {
-    public static bool IsSuccess(SquidResponse envelope) => envelope.Code is default(HttpStatusCode) or HttpStatusCode.OK;
+    public static bool IsSuccess(SquidResponse envelope) => envelope.Code is default(HttpStatusCode) || (int)envelope.Code is >= 200 and < 300;
 
     public static object Of(SquidResponse envelope) => envelope.GetType().GetProperty(nameof(SquidResponse<object>.Data))?.GetValue(envelope);
 

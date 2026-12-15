@@ -222,9 +222,16 @@ public sealed class InFlightScriptStore(IRepository repository, IScopedDbGate db
         // to_array.sql). Filtering both keeps the scan tight to checkpoints that genuinely hold an
         // in-flight entry. (ContainsMachine would return false for either idle shape anyway via its
         // parse-fallback, so this is a narrowing, not a correctness fix.)
-        var jsons = await repository.QueryNoTracking<DeploymentExecutionCheckpoint>(
-                c => c.InFlightScriptsJson != null && c.InFlightScriptsJson != "[]" && c.InFlightScriptsJson != "{}")
-            .Select(c => c.InFlightScriptsJson)
+        var jsons = await (
+                from c in repository.QueryNoTracking<DeploymentExecutionCheckpoint>()
+                join t in repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>()
+                    on c.ServerTaskId equals t.Id into tasks
+                from t in tasks.DefaultIfEmpty()
+                where c.InFlightScriptsJson != null
+                      && c.InFlightScriptsJson != "[]"
+                      && c.InFlightScriptsJson != "{}"
+                      && (t == null || (t.State != TaskState.Success && t.State != TaskState.Failed && t.State != TaskState.Cancelled))
+                select c.InFlightScriptsJson)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return jsons.Any(json => InFlightScriptMap.ContainsMachine(json, machineId));

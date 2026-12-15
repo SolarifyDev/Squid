@@ -43,6 +43,12 @@ namespace Squid.E2ETests.Deployments.Tentacle;
 public sealed class RunbookListeningE2EFixture : TentacleListeningE2EFixture<RunbookExecutionE2ETests>
 {
     protected override string StubReportedOs => AgentOperatingSystems.Linux;
+
+    protected override void RegisterOverrides(ContainerBuilder builder, Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        base.RegisterOverrides(builder, configuration);
+        builder.RegisterType<HttpContextAccessor>().As<IHttpContextAccessor>().SingleInstance();
+    }
 }
 
 [Trait("Category", "E2E")]

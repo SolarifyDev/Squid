@@ -74,7 +74,7 @@ public class RunbookCascadeDeletionIntegrationTests : IntegrationTestBase<Runboo
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var space = await Run<ISpaceService, SpaceDto>(spaces =>
-            spaces.CreateAsync(new CreateSpaceCommand { Name = $"Cascade Space {suffix}", Slug = $"cascade-space-{suffix}" }));
+            spaces.CreateAsync(new CreateSpaceCommand { Name = $"Cascade {suffix}", Slug = $"cascade-{suffix}" }));
 
         var (project, env) = await SeedProjectAndEnvironmentAsync(space.Id, $"space-cascade-{suffix}");
         var (runbook, snapshotId) = await CreateAndPublishRunbookAsync(project, "Space Cascade Runbook");

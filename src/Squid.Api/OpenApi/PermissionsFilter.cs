@@ -20,16 +20,18 @@ public sealed class PermissionsFilter(OperationMessages messages) : IOperationFi
 
         var permissions = new OpenApiArray();
 
-        permissions.AddRange(message.RequiredPermissions.Select(p => Describe(p, message.WaivedForSelf.Contains(p))));
+        permissions.AddRange(message.RequiredPermissions.Select(p => Describe(p, message.WaivedForSelf.Contains(p), message.RunbookContextPermissionFor(p))));
 
         operation.Extensions[Extension] = permissions;
     }
 
-    private static IOpenApiAny Describe(Permission permission, bool unlessSelf)
+    private static IOpenApiAny Describe(Permission permission, bool unlessSelf, Permission? inRunbookContext)
     {
         var described = new OpenApiObject { ["name"] = new OpenApiString(permission.ToString()), ["scope"] = new OpenApiString(permission.GetScope().ToString()) };
 
         if (unlessSelf) described["unlessSelf"] = new OpenApiBoolean(true);
+
+        if (inRunbookContext.HasValue) described["inRunbookContext"] = new OpenApiString(inRunbookContext.Value.ToString());
 
         return described;
     }

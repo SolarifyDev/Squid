@@ -28,6 +28,11 @@ public sealed record OperationMessage(Type Type, bool Derived)
 
     public IReadOnlyList<Permission> RequiredPermissions => Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Select(a => a.Permission).Distinct().ToList();
 
+    public Permission? RunbookContextPermissionFor(Permission permission) => Type.GetCustomAttributes<RequiresPermissionAttribute>(true)
+        .Where(a => a.Permission == permission && a.InRunbookContext != a.Permission)
+        .Select(a => (Permission?)a.InRunbookContext)
+        .FirstOrDefault();
+
     /// <summary>The permissions the pipe waives when a user-scoped message is about the caller (<c>[RequiresPermission(..., UnlessSelf = true)]</c> on an <see cref="IUserScoped"/> message).</summary>
     public IReadOnlyList<Permission> WaivedForSelf => typeof(IUserScoped).IsAssignableFrom(Type) ? RequiredPermissions.Where(IsWaivedForSelf).ToList() : [];
 

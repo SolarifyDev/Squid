@@ -59,7 +59,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         var clock = Stopwatch.StartNew();
         var take = TakeOf(request);
 
-        var baseline = await ObserveAsync(request, take, ct).ConfigureAwait(false);
+        var baseline = await ObserveAsync(request, take, checkAccess: true, ct).ConfigureAwait(false);
 
         if (baseline == null) return null;
 
@@ -83,7 +83,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         {
             await Task.Delay(NextSleep(clock.Elapsed, limit), ct).ConfigureAwait(false);
 
-            latest = await ObserveAsync(request, take, ct).ConfigureAwait(false);
+            latest = await ObserveAsync(request, take, checkAccess: false, ct).ConfigureAwait(false);
         }
 
         return latest;
@@ -100,7 +100,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         {
             await Task.Delay(NextSleep(clock.Elapsed, limit), ct).ConfigureAwait(false);
 
-            latest = await ObserveAsync(request, take, ct).ConfigureAwait(false);
+            latest = await ObserveAsync(request, take, checkAccess: false, ct).ConfigureAwait(false);
         }
 
         return latest;
@@ -116,13 +116,13 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     internal static bool IsOutcomePending(IReadOnlyCollection<Persistence.Entities.Deployments.ActivityLog> nodes) => nodes.FirstOrDefault(n => n.NodeType == DeploymentActivityLogNodeType.Task && n.ParentId == null)?.Status == DeploymentActivityLogNodeStatus.Running;
 
     // One more line than the page, so the answer knows whether more follow.
-    private async Task<Observation> ObserveAsync(WaitServerTaskProgressRequest request, int take, CancellationToken ct)
+    private async Task<Observation> ObserveAsync(WaitServerTaskProgressRequest request, int take, bool checkAccess, CancellationToken ct)
     {
         var task = await _taskDataProvider.GetServerTaskByIdNoTrackingAsync(request.TaskId, ct).ConfigureAwait(false);
 
         if (task == null) return null;
 
-        if (_runbookTaskAccessGuard != null)
+        if (checkAccess && _runbookTaskAccessGuard != null)
             await _runbookTaskAccessGuard.EnsureCanViewAsync(task, ct).ConfigureAwait(false);
 
         var lines = await _logDataProvider.GetLogsByTaskIdAfterSequenceAsync(request.TaskId, request.AfterSequenceNumber, take + 1, ct).ConfigureAwait(false);

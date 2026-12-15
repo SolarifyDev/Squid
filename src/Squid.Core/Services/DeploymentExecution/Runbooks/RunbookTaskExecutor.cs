@@ -92,7 +92,7 @@ public sealed class RunbookTaskExecutor(
         {
             registry.Promote(serverTaskId, userCancel);
             await using var lease = leases.Start(serverTaskId, owner);
-            await using var watch = cancelWatcher.Start(serverTaskId, () => registry.TryCancel(serverTaskId));
+            await using var watch = cancelWatcher.Start(serverTaskId, () => userCancel.Cancel());
             using var timeoutCts = new CancellationTokenSource(ExecutionTimeout);
             using var execution = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, userCancel.Token, lease.LostToken, timeoutCts.Token);
             await ExecuteClaimedAsync(run, owner, lease, timeoutCts.Token, execution.Token).ConfigureAwait(false);

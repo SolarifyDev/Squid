@@ -69,6 +69,23 @@ public class AuditDocumentRegistryTests
     }
 
     [Fact]
+    public void RunbookOwnedVariableSet_IsNotAudited_PreventingCrossProjectNameLeak()
+    {
+        _registry.TryDescribe(
+            new VariableSet { Id = 12, SpaceId = 2, Name = "Secret Runbook Name", OwnerType = Squid.Message.Enums.VariableSetOwnerType.Runbook, OwnerId = 5 },
+            out var type,
+            out var keys).ShouldBeFalse();
+        type.ShouldBeNull();
+        keys.ShouldBeNull();
+
+        _registry.TryDescribe(
+            new VariableSet { Id = 13, SpaceId = 2, Name = "Library Vars", OwnerType = Squid.Message.Enums.VariableSetOwnerType.LibraryVariableSet, OwnerId = 1 },
+            out var libType,
+            out _).ShouldBeTrue();
+        libType.ShouldBe("VariableSet");
+    }
+
+    [Fact]
     public void UnregisteredEntity_IsNotAudited()
     {
         // The registry is a deliberate allowlist of user-facing documents — being IAuditable

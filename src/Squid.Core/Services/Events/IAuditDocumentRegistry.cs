@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.PackageStorage;
+using Squid.Message.Enums;
 using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
 namespace Squid.Core.Services.Events;
@@ -52,7 +53,8 @@ public sealed class AuditDocumentRegistry : IAuditDocumentRegistry
         documentType = null;
         keys = null;
 
-        if (entity is null || !Mappings.TryGetValue(entity.GetType(), out var mapping)) return false;
+        if (entity is null || entity is VariableSet { OwnerType: VariableSetOwnerType.Runbook } || !Mappings.TryGetValue(entity.GetType(), out var mapping))
+            return false;
 
         documentType = mapping.DocumentType;
         keys = mapping.Extract(entity) with { DocumentId = (entity as IEntity<int>)?.Id };
