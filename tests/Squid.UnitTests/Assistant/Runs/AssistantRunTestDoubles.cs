@@ -1,0 +1,141 @@
+using System.Linq;
+using System.Runtime.CompilerServices;
+using Squid.Api.Assistant;
+using Squid.Api.Mcp;
+using Squid.Core.Persistence.Entities.Assistant;
+using Squid.Core.Services.Assistant.Models;
+using Squid.Core.Services.Assistant.Runs;
+using Squid.Message.Enums.Assistant;
+using Squid.Message.Models.Assistant;
+using Squid.UnitTests.Services.Assistant.Settings;
+
+namespace Squid.UnitTests.Assistant.Runs;
+
+/// <summary>An in-memory run store with the real store's fence: a write names an attempt, and only the attempt that holds the run writes anything.</summary>
+internal sealed class InMemoryRunStore : IAssistantRunStore
+{
+    private readonly object _lock = new();
+
+    public int HeldAttempt { get; set; } = 1;
+
+    public bool Ended { get; private set; }
+
+    public RunOwner Owner { get; set; } = new(42, 7, "t");
+
+    public List<ModelMessage> Messages { get; } = [];
+
+    public List<RunEvent> Events { get; } = [];
+
+    public int Turns { get; private set; }
+
+    public RunOutcome Outcome { get; private set; }
+
+    public ModelUsage Usage { get; private set; } = new(0, 0);
+
+    public AssistantRunStatus? Renewal { get; set; } = AssistantRunStatus.Running;
+
+    public Action<int> BeforeEventWrite { get; set; }
+
+    public Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct) => Task.FromResult<ClaimedRun>(null);
+
+    public Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct) => Task.FromResult(attempt == HeldAttempt ? Renewal : null);
+
+    public Task<RunOwner> FindOwnerAsync(Guid conversationId, CancellationToken ct) => Task.FromResult(Owner);
+
+    public Task<List<ModelMessage>> LoadMessagesAsync(Guid conversationId, CancellationToken ct) => Task.FromResult(Messages.ToList());
+
+    public Task<bool> AppendTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
+
+            Messages.AddRange(messages);
+            Turns++;
+            Usage = new ModelUsage(Usage.InputTokens + usage.InputTokens, Usage.OutputTokens + usage.OutputTokens);
+
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct)
+    {
+        BeforeEventWrite?.Invoke(Events.Count);
+
+        lock (_lock)
+        {
+            if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
+
+            Events.AddRange(events);
+
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> FinishAsync(Guid runId, int attempt, RunOutcome outcome, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
+
+            Ended = true;
+            Outcome = outcome;
+
+            return Task.FromResult(true);
+        }
+    }
+
+    public List<string> Kinds => Events.Select(e => e.Kind).ToList();
+}
+
+internal sealed class ScriptedToolExecutor(Func<AssistantToolCall, AssistantToolResult> answer) : IAssistantToolExecutor
+{
+    public List<AssistantToolCall> Calls { get; } = [];
+
+    public Task<AssistantToolResult> ExecuteAsync(AssistantToolCall call, CancellationToken ct)
+    {
+        Calls.Add(call);
+
+        return Task.FromResult(answer(call));
+    }
+}
+
+/// <summary>A model that answers turn after turn from a script; every request it was sent is kept.</summary>
+internal sealed class ScriptedModel(Func<int, ModelRequest, IEnumerable<ModelStreamEvent>> turn) : IModelClient
+{
+    public const string Name = "scripted";
+
+    public List<ModelRequest> Requests { get; } = [];
+
+    public string Kind => Name;
+
+    public AssistantModelFormatDescriptor Describe() => new() { Kind = Name, DisplayName = Name };
+
+    public async IAsyncEnumerable<ModelStreamEvent> StreamAsync(ModelConnection connection, ModelRequest request, [EnumeratorCancellation] CancellationToken ct)
+    {
+        Requests.Add(request with { Messages = request.Messages.ToList() });
+
+        foreach (var ev in turn(Requests.Count, request))
+        {
+            await Task.Yield();
+            ct.ThrowIfCancellationRequested();
+
+            yield return ev;
+        }
+    }
+
+    public static IEnumerable<ModelStreamEvent> Text(string text, ModelStopReason stop = ModelStopReason.EndTurn)
+    {
+        yield return new ModelTextDelta(text);
+        yield return new ModelFinished(ModelMessage.FromAssistant(text), stop, new ModelUsage(10, 5));
+    }
+
+    public static IEnumerable<ModelStreamEvent> ToolCalls(string text, params ModelToolCall[] calls)
+    {
+        if (text != null) yield return new ModelTextDelta(text);
+
+        foreach (var call in calls) yield return new ModelToolCallCompleted(call);
+
+        yield return new ModelFinished(ModelMessage.FromAssistant(text, calls), ModelStopReason.ToolUse, new ModelUsage(10, 5));
+    }
+}

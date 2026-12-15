@@ -1,0 +1,33 @@
+using Squid.Message.Enums.Assistant;
+using Squid.Message.Models.Assistant;
+
+namespace Squid.Core.Services.Assistant.Runs;
+
+/// <summary>
+/// The worker side of the assistant's tables: claiming a run under a lease and everything a run writes. Every write a run makes is compare-and-set on the run's attempt (and an
+/// active status), taken under the run's row lock: a worker that lost its lease, and so holds an older attempt, changes nothing, and learns it from a false answer.
+/// </summary>
+public interface IAssistantRunStore : ISingletonDependency
+{
+    /// <summary>
+    /// Takes the oldest run that is queued, or active with an expired lease, for <paramref name="owner"/> (<c>FOR UPDATE SKIP LOCKED</c>, so two claimers never get the same run): the
+    /// attempt goes up by one and the lease runs for <paramref name="lease"/>. Null when there is none.
+    /// </summary>
+    Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct);
+
+    /// <summary>Extends the lease of the attempt; answers the run's status, or null when the attempt no longer holds the run (taken over, or ended).</summary>
+    Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct);
+
+    Task<RunOwner> FindOwnerAsync(Guid conversationId, CancellationToken ct);
+
+    Task<List<ModelMessage>> LoadMessagesAsync(Guid conversationId, CancellationToken ct);
+
+    /// <summary>Saves one finished turn: its messages in order (an assistant message and the tool results that answer its calls), and what it cost. All or nothing. False when the attempt lost the run.</summary>
+    Task<bool> AppendTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, CancellationToken ct);
+
+    /// <summary>Appends events to the run's stream, in order. False when the attempt lost the run.</summary>
+    Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct);
+
+    /// <summary>Ends the run with <paramref name="outcome"/> and writes its final events (<c>run.failed</c> for a failure, then <c>run.finished</c> with the token totals) in the same transaction. False when the attempt lost the run.</summary>
+    Task<bool> FinishAsync(Guid runId, int attempt, RunOutcome outcome, CancellationToken ct);
+}

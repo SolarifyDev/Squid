@@ -80,3 +80,16 @@ internal sealed class FakeModelClient(string kind, Func<ModelConnection, IEnumer
         yield return new ModelFinished(ModelMessage.FromAssistant(text, calls), calls.Count > 0 ? ModelStopReason.ToolUse : ModelStopReason.EndTurn, new ModelUsage(1, 1));
     }
 }
+
+/// <summary>A context probe a test scripts: it succeeds with some text, or fails with a reason.</summary>
+internal sealed class FakeContextProbe(ContextProbeResult result = null) : IAssistantContextProbe
+{
+    public int Reads { get; private set; }
+
+    public Task<ContextProbeResult> ReadAsync(CancellationToken ct)
+    {
+        Reads++;
+
+        return Task.FromResult(result ?? new ContextProbeResult(true, "{\"caller\":\"test\"}", null));
+    }
+}

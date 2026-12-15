@@ -1,6 +1,7 @@
 using System.Net;
 using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
@@ -193,6 +194,14 @@ public static class SquidErrorResponses
         AssistantModelKeyNeedsReentryException => HttpStatusCode.BadRequest,
         AssistantModelNotTestedException => HttpStatusCode.Conflict,
         AssistantModelSettingsConcurrentChangeException => HttpStatusCode.Conflict,
+        AssistantConversationNotFoundException => HttpStatusCode.NotFound,
+        AssistantRunNotFoundException => HttpStatusCode.NotFound,
+        AssistantRunActiveException => HttpStatusCode.Conflict,
+        AssistantNotEnabledException => HttpStatusCode.Conflict,
+        AssistantSpaceDisabledException => HttpStatusCode.Forbidden,
+        AssistantSpaceNotAccessibleException => HttpStatusCode.Forbidden,
+        AssistantMessageInvalidException => HttpStatusCode.BadRequest,
+        AssistantSpaceRequiredException => HttpStatusCode.BadRequest,
         _ => HttpStatusCode.InternalServerError
     };
 

@@ -21,6 +21,7 @@ public class AgentSpaceRuleGuardTests
     private static readonly string[] ServerLevel =
     [
         "ApprovePlanCommand",
+        "CancelAssistantRunCommand",
         "ChangePasswordCommand",
         "CreateApiKeyCommand",
         "CreatePackageStoreCommand",
@@ -36,7 +37,9 @@ public class AgentSpaceRuleGuardTests
         "EnforceOctopusImportTemporaryUploadCleanupCommand",
         "GetActionTypeRequest",
         "GetAgentContextRequest",
+        "GetAssistantConversationRequest",
         "GetAssistantModelSettingsRequest",
+        "GetAssistantRunRequest",
         "GetCurrentUserRequest",
         "GetMyApiKeysRequest",
         "GetMyPermissionsRequest",
@@ -54,6 +57,7 @@ public class AgentSpaceRuleGuardTests
         "GetUsersRequest",
         "ListActionTypesRequest",
         "ListApiKeysRequest",
+        "ListAssistantConversationsRequest",
         "ListAssistantModelFormatsRequest",
         "ListPackageStoreProvidersRequest",
         "ListPackageStoresRequest",
@@ -74,6 +78,7 @@ public class AgentSpaceRuleGuardTests
         "RotateBootstrapApiKeyCommand",
         "SaveSecretSlotValueCommand",
         "SearchOperationsRequest",
+        "SendAssistantMessageCommand",
         "SetDefaultPackageStoreCommand",
         "SweepOrphanedDataStreamsCommand",
         "TestAssistantModelConnectionCommand",

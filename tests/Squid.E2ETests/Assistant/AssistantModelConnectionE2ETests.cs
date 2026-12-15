@@ -55,7 +55,8 @@ public class AssistantModelConnectionE2ETests : IClassFixture<ApiHostE2EFixture<
 
         tested.Status.ShouldBe(HttpStatusCode.OK, tested.Raw);
         tested.Data!["passed"]!.GetValue<bool>().ShouldBeTrue(tested.Raw);
-        tested.Data["checks"]!.AsArray().Count.ShouldBe(2);
+        tested.Data["checks"]!.AsArray().Count.ShouldBe(3);
+        tested.Data["checks"]![2]!["passed"]!.GetValue<bool>().ShouldBeTrue(tested.Raw);
         tested.Raw.ShouldNotContain(StubModelServer.Key);
 
         var saved = await _administrator.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Put, Base, new { enabled = true, format, endpoint = Endpoint(format), apiKey = StubModelServer.Key, model = "stub-model" });
@@ -81,7 +82,7 @@ public class AssistantModelConnectionE2ETests : IClassFixture<ApiHostE2EFixture<
 
         await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/connection-tests", Form(format));
 
-        var body = _stub.Bodies.Last()!;
+        var body = _stub.Bodies.First()!;
 
         body["stream"]!.GetValue<bool>().ShouldBeTrue();
         body["model"]!.GetValue<string>().ShouldBe("stub-model");
@@ -122,11 +123,30 @@ public class AssistantModelConnectionE2ETests : IClassFixture<ApiHostE2EFixture<
             tested.Data["checks"]![0]!["passed"]!.GetValue<bool>().ShouldBeTrue();
             tested.Data["checks"]![1]!["passed"]!.GetValue<bool>().ShouldBeFalse();
             tested.Data["checks"]![1]!["suggestion"]!.GetValue<string>().ShouldContain("pick a model that supports tool calling");
+            tested.Data["checks"]![2]!["passed"]!.GetValue<bool>().ShouldBeFalse();
         }
         finally
         {
             _stub.Answer = StubAnswer.CallsTool;
         }
+    }
+
+    [Theory]
+    [InlineData("openai-chat")]
+    [InlineData("anthropic")]
+    public async Task TheContextCheck_RunsTheRealContextToolAsThePersonTesting_AndSendsItsResultToTheModel(string format)
+    {
+        _stub.Bodies.Clear();
+
+        var tested = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/connection-tests", Form(format));
+
+        tested.Data!["checks"]![2]!["name"]!.GetValue<string>().ShouldBe("Reading Squid");
+        tested.Data["checks"]![2]!["passed"]!.GetValue<bool>().ShouldBeTrue(tested.Raw);
+
+        var turn = _stub.Bodies.Last()!.ToJsonString();
+
+        turn.ShouldContain("squid_get_context");
+        turn.ShouldContain("agentContractVersion", Case.Insensitive);
     }
 
     [Fact]
