@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Text.Json;
+using FluentValidation;
 using Mediator.Net.Context;
 using Mediator.Net.Contracts;
 using Squid.Api.AiAgents;
@@ -10,11 +11,14 @@ using Squid.Core.Middlewares.Authorization;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.AiAgents.Contract;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
+using Squid.Core.Validators.Deployments.Process.Step;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Process.Step;
@@ -241,10 +245,52 @@ public class RunbookPlanContractTests
     }
 
     [Fact]
-    public void PlanIssues_MapsIResourceNotFoundExceptions_ToNotFoundCode()
+    public void PlanIssues_MapsIResourceNotFoundExceptions_ToNotFoundCode_WithPublicMessage()
     {
-        PlanIssues.Single(new DeploymentEntityNotFoundException("DeploymentStep", 99)).Code.ShouldBe(PlanIssueCodes.NotFound);
-        PlanIssues.Single(new RunbookEntityNotFoundException("Runbook", 99)).Code.ShouldBe(PlanIssueCodes.NotFound);
+        var stepNotFound = PlanIssues.Single(new DeploymentEntityNotFoundException("DeploymentStep", 99));
+        stepNotFound.Code.ShouldBe(PlanIssueCodes.NotFound);
+        stepNotFound.Message.ShouldBe(ResourceNotFoundException.PublicMessage);
+
+        var runbookNotFound = PlanIssues.Single(new RunbookEntityNotFoundException("Runbook", 99));
+        runbookNotFound.Code.ShouldBe(PlanIssueCodes.NotFound);
+        runbookNotFound.Message.ShouldBe(ResourceNotFoundException.PublicMessage);
+
+        var resourceNotFound = PlanIssues.Single(new ResourceInUngrantedSpaceException(2, 1));
+        resourceNotFound.Code.ShouldBe(PlanIssueCodes.NotFound);
+        resourceNotFound.Message.ShouldBe(ResourceNotFoundException.PublicMessage);
+    }
+
+    [Fact]
+    public void PlanIssues_MapsRunbookConflictExceptions_ToConflictCode()
+    {
+        var nameConflict = new RunbookNameConflictException("Restart");
+        nameConflict.ShouldBeAssignableTo<IResourceConflictException>();
+        PlanIssues.Single(nameConflict).Code.ShouldBe(PlanIssueCodes.Conflict);
+
+        var conflict = new RunbookConflictException("runbook.conflict", "Already published.");
+        conflict.ShouldBeAssignableTo<IResourceConflictException>();
+        PlanIssues.Single(conflict).Code.ShouldBe(PlanIssueCodes.Conflict);
+    }
+
+    [Fact]
+    public void DeleteDeploymentStepCommand_WithRefPlaceholders_DefersValidationInsteadOfRejecting()
+    {
+        var binder = BuildBinder();
+        var bound = binder.Bind(Operation(
+            "DeploymentStep_DeleteDeploymentSteps",
+            """{"projectId":3,"runbookId":{"$ref":"rb","path":"/id"}}""",
+            ("processId", """{"$ref":"rb","path":"/processId"}"""),
+            ("id", """{"$ref":"step","path":"/id"}""")));
+
+        var command = bound.Message.ShouldBeOfType<DeleteDeploymentStepCommand>();
+        var validation = new DeleteDeploymentStepCommandValidator().Validate(command);
+
+        validation.IsValid.ShouldBeFalse();
+
+        var (blockers, deferred) = PlanIssues.Of(new ValidationException(validation.Errors), bound.References);
+
+        blockers.ShouldBeEmpty();
+        deferred.Select(d => d.Field).ShouldBe(["Ids[0]", "ProcessId", "RunbookId"], ignoreOrder: true);
     }
 
     private static PlanOperationDto Operation(string operationId, string body, params (string Name, string Value)[] routeValues) => new()

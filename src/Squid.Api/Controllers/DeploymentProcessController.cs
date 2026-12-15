@@ -35,31 +35,17 @@ public class DeploymentProcessController : ControllerBase
     }
 
     [HttpGet("detail/{id:int}")]
-    [SucceededBy(nameof(GetCanonicalDeploymentProcessAsync))]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetDeploymentProcessResponse))]
-    public async Task<IActionResult> GetDeploymentProcessAsync(int id)
-    {
-        var response = await _mediator.RequestAsync<GetDeploymentProcessRequest, GetDeploymentProcessResponse>(new GetDeploymentProcessRequest { Id = id }).ConfigureAwait(false);
-
-        return Ok(response);
-    }
-
     [CanonicalRoute("GET", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetDeploymentProcessResponse))]
-    public async Task<IActionResult> GetCanonicalDeploymentProcessAsync(
-        int id,
-        [FromQuery] int? projectId,
-        [FromQuery] int? spaceId,
-        [FromQuery] int? runbookId)
+    public async Task<IActionResult> GetDeploymentProcessAsync(
+        [FromRoute] int id,
+        [FromQuery] GetDeploymentProcessRequest request,
+        CancellationToken cancellationToken = default)
     {
-        var request = new GetDeploymentProcessRequest
-        {
-            Id = id,
-            ProjectId = projectId,
-            SpaceId = spaceId,
-            RunbookId = runbookId
-        };
-        var response = await _mediator.RequestAsync<GetDeploymentProcessRequest, GetDeploymentProcessResponse>(request).ConfigureAwait(false);
+        request ??= new GetDeploymentProcessRequest();
+        request.Id = id;
+
+        var response = await _mediator.RequestAsync<GetDeploymentProcessRequest, GetDeploymentProcessResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }

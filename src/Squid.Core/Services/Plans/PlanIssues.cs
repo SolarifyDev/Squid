@@ -145,7 +145,14 @@ public static class PlanIssues
     public static PlanIssueDto PreviewFailed(string message) => new() { Code = PlanIssueCodes.PreviewFailed, Message = $"The checks of {message} could not run; it cannot be planned until they can. The server log has the details." };
 
     /// <summary>The one issue of an exception that is not a validation failure: its code by kind (<see cref="PlanIssueCodes.Rejected"/> when no kind fits) and its message.</summary>
-    public static PlanIssueDto Single(Exception exception) => new() { Code = CodeOf(exception), ErrorKind = ErrorKindOf(exception), Message = exception.Message };
+    public static PlanIssueDto Single(Exception exception) => new() { Code = CodeOf(exception), ErrorKind = ErrorKindOf(exception), Message = MessageOf(exception) };
+
+    // Keep missing-resource plan issues indistinguishable from cross-space ResourceNotFoundException so plans cannot act as an existence oracle.
+    private static string MessageOf(Exception exception) => exception switch
+    {
+        ResourceNotFoundException or IResourceNotFoundException => ResourceNotFoundException.PublicMessage,
+        _ => exception.Message
+    };
 
     private static string CodeOf(Exception exception) => exception switch
     {

@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Net;
 using System.Text.Json;
 using Mediator.Net;
 using Microsoft.Extensions.Configuration;
@@ -14,10 +15,12 @@ using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Settings.Authentication;
 using Squid.Core.Settings.Plans;
 using Squid.Message.Commands.Deployments.Environment;
+using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Commands.Deployments.Variable;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Models.Events;
 using Squid.Message.Models.Plans;
 
@@ -66,6 +69,51 @@ public class PlanApplyRunTests
         result.Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
         result.Operations.Select(o => o.Status).ShouldBe([PlanOperationStatus.Applied, PlanOperationStatus.Failed, PlanOperationStatus.NotRun]);
         RecordedStatus().ShouldBe("PartiallyApplied");
+    }
+
+    [Fact]
+    public async Task ARunRunbook503Envelope_FailsTheStep_PreservesResume_AndRetriesCleanlyOnResume()
+    {
+        _operations.Clear();
+        _operations.Add(Operation("a"));
+        _operations.Add(new PlanOperationDto { Ref = "run", OperationId = "Runbook_Run", Body = JsonSerializer.SerializeToElement(new { projectId = 2, environmentId = 3 }) });
+        _operations.Add(Operation("c"));
+
+        Sends(_ => Created());
+        _mediator.SetupSequence(m => m.SendAsync<RunRunbookCommand, RunRunbookResponse>(It.IsAny<RunRunbookCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RunRunbookResponse
+            {
+                Code = HttpStatusCode.ServiceUnavailable,
+                Msg = "Runbook execution could not be dispatched to the background queue.",
+                Data = new RunbookRunDto { Id = 10, RunbookId = 1 }
+            })
+            .ReturnsAsync(new RunRunbookResponse
+            {
+                Code = HttpStatusCode.Accepted,
+                Data = new RunbookRunDto { Id = 11, RunbookId = 1 }
+            });
+
+        _service = Service(new FixedBinder(op => op.OperationId == "Runbook_Run"
+            ? new BoundOperation(new RunRunbookCommand { Id = 1, ProjectId = 2, EnvironmentId = 3, SpaceId = 1 }, "POST", typeof(RunRunbookResponse), ["Id"], [])
+            : Bound()));
+
+        var first = await _service.ApplyAsync(Command(ChangeRisk.High, confirmed: true), CancellationToken.None);
+
+        first.Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
+        first.Operations.Select(o => o.Status).ShouldBe([PlanOperationStatus.Applied, PlanOperationStatus.Failed, PlanOperationStatus.NotRun]);
+        first.Operations[1].Errors.ShouldHaveSingleItem().Message.ShouldContain("could not be dispatched");
+        _secrets.Verify(s => s.ReleaseAsync("plan-1", CancellationToken.None), Times.Never);
+        _applied.Verify(a => a.FinishAsync(It.IsAny<PlanTokenPayload>(), Lock, CancellationToken.None), Times.Once);
+
+        // Resume: op 0 completed (replayed by idempotency), op 1 was abandoned on 503 so it retries and succeeds.
+        _applied.Setup(a => a.FindAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<CancellationToken>())).ReturnsAsync(new AppliedPlan([], new HashSet<int> { 0 }));
+        _applied.Setup(a => a.TryResumeAsync(It.IsAny<PlanTokenPayload>(), It.IsAny<CancellationToken>())).ReturnsAsync(Lock);
+
+        var resumed = await _service.ApplyAsync(Command(ChangeRisk.High, confirmed: true), CancellationToken.None);
+
+        resumed.Status.ShouldBe(PlanApplyStatus.Applied);
+        resumed.Operations.Select(o => o.Status).ShouldBe([PlanOperationStatus.Applied, PlanOperationStatus.Applied, PlanOperationStatus.Applied]);
+        _mediator.Verify(m => m.SendAsync<RunRunbookCommand, RunRunbookResponse>(It.IsAny<RunRunbookCommand>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
     [Fact]
