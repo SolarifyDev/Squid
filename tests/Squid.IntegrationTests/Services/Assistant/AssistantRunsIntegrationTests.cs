@@ -392,6 +392,58 @@ public class AssistantRunsIntegrationTests : IntegrationTestBase<AssistantRunsIn
     }
 
     [Fact]
+    public async Task TheLastRun_OfAConversationWhoseLatestRunWasCancelled_IsThatRun_WithNoActiveRun()
+    {
+        var queued = await QueuedAsync();
+
+        await Conversations(s => s.CancelAsync(queued.Conversation.Id, queued.Run.Id, Alice, CancellationToken.None));
+
+        var last = await Conversations(s => s.FindLastRunAsync(queued.Conversation.Id, CancellationToken.None));
+
+        last.Id.ShouldBe(queued.Run.Id);
+        last.Status.ShouldBe(AssistantRunStatus.Cancelled);
+        last.FinishedDate.ShouldNotBeNull();
+        (await Conversations(s => s.FindActiveRunAsync(queued.Conversation.Id, CancellationToken.None))).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task TheLastRun_IsTheNewestByCreatedDate_ASendAfterAFailedRun_MakesItBothTheLastAndTheActiveRun()
+    {
+        var first = await QueuedAsync();
+
+        await SqlAsync("UPDATE assistant_run SET status = 'Failed', error_kind = 'ModelUnauthorized', finished_date = now(), created_date = now() - interval '1 minute' WHERE id = $1", first.Run.Id);
+
+        var failed = await Conversations(s => s.FindLastRunAsync(first.Conversation.Id, CancellationToken.None));
+
+        failed.Status.ShouldBe(AssistantRunStatus.Failed);
+        failed.ErrorKind.ShouldBe(AssistantRunErrorKind.ModelUnauthorized);
+
+        var sent = await Conversations(s => s.SendAsync(first.Conversation.Id, Alice, "again", CancellationToken.None));
+        var last = await Conversations(s => s.FindLastRunAsync(first.Conversation.Id, CancellationToken.None));
+        var active = await Conversations(s => s.FindActiveRunAsync(first.Conversation.Id, CancellationToken.None));
+
+        last.Id.ShouldBe(sent.Run.Id);
+        last.Status.ShouldBe(AssistantRunStatus.Queued);
+        active.Id.ShouldBe(sent.Run.Id);
+    }
+
+    [Fact]
+    public async Task TheLastRun_OfAConversationWithNoRun_IsNull_AndIsOfThatConversationOnly()
+    {
+        var empty = await Conversations(s => s.CreateAsync(Alice, 1, null, CancellationToken.None));
+
+        await QueuedAsync();
+
+        (await Conversations(s => s.FindLastRunAsync(empty.Id, CancellationToken.None))).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task TheLastRunQuery_IsServedByAnIndexOnConversationAndCreatedDate()
+    {
+        (await CountAsync("SELECT count(*) FROM pg_indexes WHERE tablename = 'assistant_run' AND indexname = 'ix_assistant_run_conversation_created'")).ShouldBe(1);
+    }
+
+    [Fact]
     public async Task CancellingAQueuedRun_EndsItAtOnce_WithTheFinalEventAStreamWaitsFor()
     {
         var queued = await QueuedAsync();

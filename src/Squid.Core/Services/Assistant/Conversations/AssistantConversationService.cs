@@ -36,8 +36,9 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
         var conversation = await FindOwnAsync(conversationId, ct).ConfigureAwait(false);
         var messages = await store.ListMessagesAsync(conversationId, ct).ConfigureAwait(false);
         var active = await store.FindActiveRunAsync(conversationId, ct).ConfigureAwait(false);
+        var last = await store.FindLastRunAsync(conversationId, ct).ConfigureAwait(false);
 
-        return new AssistantConversationDetailDto { Id = conversation.Id, SpaceId = conversation.SpaceId, Title = conversation.Title, CreatedDate = conversation.CreatedDate, UpdatedDate = conversation.UpdatedDate, Messages = messages, ActiveRun = active };
+        return new AssistantConversationDetailDto { Id = conversation.Id, SpaceId = conversation.SpaceId, Title = conversation.Title, CreatedDate = conversation.CreatedDate, UpdatedDate = conversation.UpdatedDate, Messages = messages, ActiveRun = active, LastRun = last };
     }
 
     public async Task<AssistantMessageSentDto> SendAsync(SendAssistantMessageCommand command, CancellationToken ct)

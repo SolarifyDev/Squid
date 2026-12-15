@@ -7,6 +7,7 @@ using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Message.Commands.Assistant;
 using Squid.Message.Enums.AiAgents;
+using Squid.Message.Enums.Assistant;
 using Squid.Message.Models.AiAgents;
 using Squid.Message.Models.Assistant;
 using Squid.Message.Requests;
@@ -171,5 +172,24 @@ public class AssistantConversationServiceTests
         detail.Messages.Single().Text.ShouldBe("hi");
         detail.ActiveRun.ShouldBe(run);
         detail.SpaceId.ShouldBe(7);
+    }
+
+    [Fact]
+    public async Task Get_AnswersTheLatestRunWhateverItsStatus_BesideTheActiveOne()
+    {
+        var last = new AssistantRunDto { Id = Guid.NewGuid(), Status = AssistantRunStatus.Failed, ErrorKind = AssistantRunErrorKind.ModelUnauthorized };
+
+        _store.Setup(s => s.FindLastRunAsync(_own.Id, It.IsAny<CancellationToken>())).ReturnsAsync(last);
+
+        var detail = await Service().GetAsync(_own.Id, CancellationToken.None);
+
+        detail.LastRun.ShouldBe(last);
+        detail.ActiveRun.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Get_OfAConversationThatNeverRan_AnswersNoLastRun()
+    {
+        (await Service().GetAsync(_own.Id, CancellationToken.None)).LastRun.ShouldBeNull();
     }
 }

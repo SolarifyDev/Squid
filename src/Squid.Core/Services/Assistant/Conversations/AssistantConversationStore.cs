@@ -27,6 +27,8 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
     private const string ActiveRunSql = "SELECT " + RunColumns + " FROM assistant_run WHERE conversation_id = $1 AND status IN ('Queued', 'Running', 'Cancelling', 'AwaitingApproval')";
 
+    private const string LastRunSql = "SELECT " + RunColumns + " FROM assistant_run WHERE conversation_id = $1 ORDER BY created_date DESC, id LIMIT 1";
+
     private const string RunSql = "SELECT " + RunColumns + " FROM assistant_run WHERE conversation_id = $1 AND id = $2";
 
     private const string LockConversationSql = "SELECT id FROM assistant_conversation WHERE id = $1 AND user_id = $2 FOR UPDATE";
@@ -72,6 +74,8 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
     public Task<List<AssistantMessageDto>> ListMessagesAsync(Guid conversationId, CancellationToken ct) => db.QueryAsync(MessagesSql, [conversationId], ReadMessage, ct);
 
     public async Task<AssistantRunDto> FindActiveRunAsync(Guid conversationId, CancellationToken ct) => (await db.QueryAsync(ActiveRunSql, [conversationId], ReadRun, ct).ConfigureAwait(false)).SingleOrDefault();
+
+    public async Task<AssistantRunDto> FindLastRunAsync(Guid conversationId, CancellationToken ct) => (await db.QueryAsync(LastRunSql, [conversationId], ReadRun, ct).ConfigureAwait(false)).SingleOrDefault();
 
     public async Task<AssistantRunDto> FindRunAsync(Guid conversationId, Guid runId, CancellationToken ct) => (await db.QueryAsync(RunSql, [conversationId, runId], ReadRun, ct).ConfigureAwait(false)).SingleOrDefault();
 
