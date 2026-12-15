@@ -134,6 +134,75 @@ public class OpenAiChatModelClientTests
     }
 
     [Fact]
+    public async Task ParallelCallsWithoutIndex_EachCompleteInOneChunk_StaySeparate()
+    {
+        var events = await Parse("""
+        data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","type":"function","function":{"name":"echo","arguments":"{\"text\":\"one\"}"}}]},"finish_reason":null}]}
+
+        data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","type":"function","function":{"name":"lookup","arguments":"{\"id\":42}"}}]},"finish_reason":null}]}
+
+        data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+        data: [DONE]
+
+        """);
+
+        events.OfType<ModelToolCallCompleted>().Select(e => e.Call).ShouldBe([new ModelToolCall("call_a", "echo", "{\"text\":\"one\"}"), new ModelToolCall("call_b", "lookup", "{\"id\":42}")]);
+    }
+
+    [Fact]
+    public async Task CallsWithoutIndex_WhereTheSecondsArgumentsComeInPiecesWithNoId_AreNotMerged()
+    {
+        var events = await Parse("""
+        data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","function":{"name":"echo","arguments":"{\"text\":\"one\"}"}}]},"finish_reason":null}]}
+
+        data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","function":{"name":"lookup","arguments":"{\"id\""}}]},"finish_reason":null}]}
+
+        data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":":42}"}}]},"finish_reason":null}]}
+
+        data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+        data: [DONE]
+
+        """);
+
+        events.OfType<ModelToolCallCompleted>().Select(e => e.Call).ShouldBe([new ModelToolCall("call_a", "echo", "{\"text\":\"one\"}"), new ModelToolCall("call_b", "lookup", "{\"id\":42}")]);
+    }
+
+    [Fact]
+    public async Task ARepeatedIdWithoutIndex_ContinuesTheSameCall()
+    {
+        var events = await Parse("""
+        data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","function":{"name":"echo","arguments":"{\"text\":"}}]},"finish_reason":null}]}
+
+        data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","function":{"arguments":"\"x\"}"}}]},"finish_reason":null}]}
+
+        data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+        """);
+
+        events.OfType<ModelToolCallCompleted>().Single().Call.ShouldBe(new ModelToolCall("call_a", "echo", "{\"text\":\"x\"}"));
+    }
+
+    [Fact]
+    public async Task ReasoningContentDeltas_AreIgnored_NotAddedToTheText()
+    {
+        var events = await Parse("""
+        data: {"choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning_content":"let me think"},"finish_reason":null}]}
+
+        data: {"choices":[{"index":0,"delta":{"content":"Answer","reasoning_content":null},"finish_reason":null}]}
+
+        data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+        data: [DONE]
+
+        """);
+
+        events.OfType<ModelTextDelta>().Select(d => d.Text).ShouldBe(["Answer"]);
+        events.Finished().Message.Text.ShouldBe("Answer");
+    }
+
+    [Fact]
     public async Task ToolCallWithEmptyArguments_BecomesAnEmptyObject_AndAGatewayThatSaysStopStillMeansToolUse()
     {
         var events = await Parse("""

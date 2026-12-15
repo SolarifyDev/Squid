@@ -18,6 +18,7 @@ public sealed class OpenAiChatStreamParser
     private readonly StringBuilder _text = new();
     private readonly List<ModelToolCall> _completed = new();
 
+    private int? _lastSlot;
     private string _finishReason;
     private ModelUsage _usage = new(0, 0);
 
@@ -123,9 +124,9 @@ public sealed class OpenAiChatStreamParser
 
         foreach (var fragment in array)
         {
-            var index = fragment["index"]?.GetValue<int>() ?? 0;
+            var slot = ResolveSlot(fragment);
 
-            if (!_calls.TryGetValue(index, out var call)) _calls[index] = call = new PendingCall();
+            if (!_calls.TryGetValue(slot, out var call)) _calls[slot] = call = new PendingCall();
 
             call.Id ??= fragment["id"]?.GetValue<string>();
 
@@ -135,6 +136,29 @@ public sealed class OpenAiChatStreamParser
 
             call.Arguments.Append(function?["arguments"]?.GetValue<string>());
         }
+    }
+
+    // Servers that send no "index" (some gateways, Gemini's compatibility layer) are told apart by id: a new id is a new call in the next free slot, a
+    // repeated id is the same call, and a fragment with neither continues the most recent call. Never fall back to one shared slot: that would merge parallel calls.
+    private int ResolveSlot(JsonNode fragment)
+    {
+        var index = fragment["index"]?.GetValue<int>();
+        var id = fragment["id"]?.GetValue<string>();
+
+        if (index != null) return Remember(index.Value);
+
+        if (string.IsNullOrEmpty(id)) return Remember(_lastSlot ?? 0);
+
+        var existing = _calls.Where(c => c.Value.Id == id).Select(c => (int?)c.Key).FirstOrDefault();
+
+        return Remember(existing ?? (_calls.Count == 0 ? 0 : _calls.Keys.Max() + 1));
+    }
+
+    private int Remember(int slot)
+    {
+        _lastSlot = slot;
+
+        return slot;
     }
 
     private void Finish(string finish, List<ModelStreamEvent> events)
@@ -150,6 +174,7 @@ public sealed class OpenAiChatStreamParser
         }
 
         _calls.Clear();
+        _lastSlot = null;
     }
 
     private ModelStopReason MapStopReason() => _completed.Count > 0 ? ModelStopReason.ToolUse : _finishReason switch
