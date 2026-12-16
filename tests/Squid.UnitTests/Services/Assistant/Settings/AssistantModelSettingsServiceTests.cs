@@ -186,7 +186,7 @@ public class AssistantModelSettingsServiceTests
     }
 
     [Fact]
-    public async Task Test_NeverWaitsMoreThanAMinutePerRequest_WhateverTheRunTimeLimitIs()
+    public async Task Test_NeverWaitsMoreThanFiveMinutesPerRequest_WhateverTheRunTimeLimitIs()
     {
         await _service.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = "needs-key", Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxRunMinutes = 600 } }, CancellationToken.None);
         await _service.TestAsync(Test(), CancellationToken.None);

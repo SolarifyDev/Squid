@@ -10,8 +10,8 @@ namespace Squid.Core.Services.Assistant.Settings;
 
 public sealed partial class AssistantModelSettingsService(IAssistantModelDataProvider dataProvider, IModelClientRegistry registry, IAssistantModelConnectionTester tester) : IAssistantModelSettingsService
 {
-    /// <summary>A test never waits longer than this for one request.</summary>
-    public const int MaxTestSeconds = 60;
+    /// <summary>A test never waits longer than this for one request: a gateway may queue a request for minutes before the model starts.</summary>
+    public const int MaxTestSeconds = 300;
 
     public async Task<AssistantModelSettingsDto> GetAsync(CancellationToken ct)
     {

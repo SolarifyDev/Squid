@@ -203,6 +203,8 @@ public sealed partial class AssistantRunExecution
     // A tool the model named wrongly, or with arguments that do not parse, is an error the model is told about and can correct; a tool it may not run, or a user it may not act as, ends the run.
     private async Task<AssistantToolResult> RunToolAsync(ModelToolCall call)
     {
+        if (call.ArgumentsError != null) return new AssistantToolResult(call.ArgumentsError, true, null);
+
         try
         {
             return await tools.ExecuteAsync(new AssistantToolCall(_ctx.Owner.UserId, _ctx.Owner.SpaceId, call.Name, call.ArgumentsJson) { RunId = _ctx.Claim.RunId }, _ctx.Token);

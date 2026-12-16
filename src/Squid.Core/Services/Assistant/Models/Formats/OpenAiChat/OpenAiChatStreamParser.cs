@@ -10,12 +10,14 @@ namespace Squid.Core.Services.Assistant.Models.Formats.OpenAiChat;
 /// <summary>
 /// Turns the chunks of a streamed Chat Completions answer into <see cref="ModelStreamEvent"/>s. A tool call arrives in fragments keyed by <c>index</c>
 /// (id and name on the first, JSON arguments in pieces); they are assembled and reported when the choice finishes. The token usage arrives in a chunk
-/// after the finish chunk, so the final <see cref="ModelFinished"/> is only produced by <see cref="End"/>.
+/// after the finish chunk, so the final <see cref="ModelFinished"/> is only produced by <see cref="End"/>. DeepSeek's thinking mode streams <c>delta.reasoning_content</c>: never answer text, kept as the message's provider
+/// state because it must be passed back with tool calls (https://api-docs.deepseek.com/guides/thinking_mode).
 /// </summary>
-public sealed class OpenAiChatStreamParser
+public sealed class OpenAiChatStreamParser(string model = null)
 {
     private readonly SortedDictionary<int, PendingCall> _calls = new();
     private readonly StringBuilder _text = new();
+    private readonly StringBuilder _reasoning = new();
     private readonly List<ModelToolCall> _completed = new();
 
     private int? _lastSlot;
@@ -61,10 +63,12 @@ public sealed class OpenAiChatStreamParser
             throw new ModelStreamEndedEarlyException();
 
         var text = _text.Length == 0 ? null : _text.ToString();
-        var message = ModelMessage.FromAssistant(text, _completed.ToList());
+        var message = ModelMessage.FromAssistant(text, _completed.ToList(), BuildProviderState());
 
         return [new ModelFinished(message, MapStopReason(), _usage)];
     }
+
+    private ModelProviderState BuildProviderState() => _reasoning.Length == 0 ? null : new ModelProviderState(OpenAiChatModelClient.KindName, model, new JsonObject { [OpenAiChatModelClient.ReasoningField] = _reasoning.ToString() }.ToJsonString());
 
     private static JsonNode ParseChunk(string data)
     {
@@ -98,6 +102,7 @@ public sealed class OpenAiChatStreamParser
 
         var events = new List<ModelStreamEvent>();
 
+        ReadReasoning(choice["delta"]);
         ReadText(choice["delta"], events);
         ReadToolCallFragments(choice["delta"]?["tool_calls"]);
 
@@ -108,13 +113,24 @@ public sealed class OpenAiChatStreamParser
         return events;
     }
 
+    private void ReadReasoning(JsonNode delta)
+    {
+        var reasoning = delta?[OpenAiChatModelClient.ReasoningField]?.GetValue<string>();
+
+        if (string.IsNullOrEmpty(reasoning)) return;
+
+        ModelStreamLimits.EnsureAnswerTextFits(_text.Length + _reasoning.Length, reasoning.Length);
+
+        _reasoning.Append(reasoning);
+    }
+
     private void ReadText(JsonNode delta, List<ModelStreamEvent> events)
     {
         var content = delta?["content"]?.GetValue<string>();
 
         if (string.IsNullOrEmpty(content)) return;
 
-        ModelStreamLimits.EnsureAnswerTextFits(_text.Length, content.Length);
+        ModelStreamLimits.EnsureAnswerTextFits(_text.Length + _reasoning.Length, content.Length);
 
         _text.Append(content);
         events.Add(new ModelTextDelta(content));
@@ -210,24 +226,7 @@ public sealed class OpenAiChatStreamParser
         {
             if (string.IsNullOrEmpty(Name)) throw new ModelResponseInvalidException("a tool call has no name");
 
-            var arguments = Arguments.Length == 0 ? "{}" : Arguments.ToString();
-
-            EnsureJsonObject(arguments);
-
-            return new ModelToolCall(string.IsNullOrEmpty(Id) ? $"call_{index}" : Id, Name, arguments);
-        }
-
-        private static void EnsureJsonObject(string arguments)
-        {
-            try
-            {
-                if (JsonNode.Parse(arguments) is JsonObject) return;
-            }
-            catch (JsonException)
-            {
-            }
-
-            throw new ModelResponseInvalidException("the arguments of a tool call are not a JSON object");
+            return ModelToolArguments.ToCall(string.IsNullOrEmpty(Id) ? $"call_{index}" : Id, Name, Arguments.ToString());
         }
     }
 }

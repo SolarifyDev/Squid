@@ -35,15 +35,16 @@ public class AssistantConversationTrimmerTests
     [Fact]
     public void OverBudget_ShortensToolResultsFirst_OldestFirst_AndKeepsEveryMessage()
     {
-        var messages = Turn("a", 5000).Concat(Turn("b", 5000)).ToList();
-        var budget = AssistantConversationTrimmer.Size(messages) - 1000;
+        var messages = Turn("a", 5000).Concat(Turn("b", 5000)).Concat(Turn("c", 5000)).ToList();
+        var budget = AssistantConversationTrimmer.Size(messages) - 100;
 
         var trimmed = Trim(messages, budget);
 
         trimmed.Count.ShouldBe(messages.Count, "shortening never removes a message");
         trimmed[2].Text.Length.ShouldBeLessThan(5000);
         trimmed[2].Text.ShouldContain("shortened");
-        trimmed[6].Text.Length.ShouldBe(5000, "the newest result is shortened last, and only when the older ones were not enough");
+        trimmed[6].Text.Length.ShouldBe(5000, "the oldest result alone brings the step down to its target (three quarters of the budget), so the newer ones are left whole");
+        trimmed[10].Text.Length.ShouldBe(5000);
     }
 
     [Fact]

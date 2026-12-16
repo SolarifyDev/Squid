@@ -1,5 +1,6 @@
 using System.Linq;
 using Squid.Core.Services.Assistant.Models.Exceptions;
+using Squid.Message.Enums.Assistant;
 using Squid.Core.Services.Assistant.Settings;
 using Squid.Message.Models.Assistant;
 
@@ -100,7 +101,7 @@ public class AssistantModelConnectionTesterTests
     ];
 
     [Fact]
-    public async Task TheContextCheck_SendsTheToolsResultBackToTheModel_AsATurnThatHoldsTheCallAndItsResult()
+    public async Task TheContextCheck_SendsTheToolsResultBackToTheModel_AsATurnThatHoldsTheModelsRealAnswerAndItsResult()
     {
         var requests = new List<ModelRequest>();
         var client = new Mock<Squid.Core.Services.Assistant.Models.IModelClient>();
@@ -115,10 +116,93 @@ public class AssistantModelConnectionTesterTests
         var turn = requests.Last();
 
         turn.Messages.Select(m => m.Role.ToString()).ShouldBe(["User", "Assistant", "ToolResult"]);
-        turn.Messages[1].ToolCalls.ShouldHaveSingleItem().Name.ShouldBe("squid_get_context");
+        turn.Messages[1].ToolCalls.ShouldHaveSingleItem().Name.ShouldBe("echo");
         turn.Messages[2].ToolCallId.ShouldBe(turn.Messages[1].ToolCalls[0].Id);
         turn.Messages[2].Text.ShouldContain("caller");
-        turn.Tools.ShouldHaveSingleItem().Name.ShouldBe("squid_get_context");
+        turn.Tools.ShouldHaveSingleItem().Name.ShouldBe("echo", "the tools are those the model called from: its answer is replayed as it gave it");
+    }
+
+    private static readonly ModelProviderState Thinking = new("f", "m", "[{\"type\":\"thinking\",\"thinking\":\"hmm\",\"signature\":\"sig\"}]");
+
+    private static IEnumerable<ModelStreamEvent> AnswerWithThinkingAndTwoCalls(ModelConnection _)
+    {
+        var calls = new[] { new ModelToolCall("toolu_a", "echo", "{\"text\":\"ping\"}"), new ModelToolCall("toolu_b", "echo", "{\"text\":\"pong\"}") };
+
+        foreach (var call in calls) yield return new ModelToolCallCompleted(call);
+
+        yield return new ModelFinished(ModelMessage.FromAssistant("Calling.", calls, Thinking), ModelStopReason.ToolUse, new ModelUsage(1, 1));
+    }
+
+    [Fact]
+    public async Task TheContextCheck_ReplaysTheModelsRealFirstAnswer_ProviderStateIncluded_WithAResultForEveryCall()
+    {
+        var requests = new List<ModelRequest>();
+        var client = new Mock<Squid.Core.Services.Assistant.Models.IModelClient>();
+
+        client.Setup(c => c.StreamAsync(It.IsAny<ModelConnection>(), It.IsAny<ModelRequest>(), It.IsAny<CancellationToken>())).Callback<ModelConnection, ModelRequest, CancellationToken>((_, r, _) => requests.Add(r)).Returns(() => new FakeModelClient("f", AnswerWithThinkingAndTwoCalls).StreamAsync(Connection, null, CancellationToken.None));
+
+        var result = await _tester.TestAsync(client.Object, Connection, CancellationToken.None);
+
+        result.Passed.ShouldBeTrue(string.Join("; ", result.Checks.Select(c => c.Reason)));
+
+        var turn = requests.Last();
+
+        turn.Messages[1].ProviderState.ShouldBe(Thinking);
+        turn.Messages[1].ToolCalls.Select(c => c.Id).ShouldBe(["toolu_a", "toolu_b"]);
+        turn.Messages.Skip(2).Select(m => m.ToolCallId).ShouldBe(["toolu_a", "toolu_b"], "every call of the answer is answered");
+    }
+
+    // A model that thinks answers 400 when the thinking it produced is not sent back with its tool calls (DeepSeek's thinking mode, Claude's tool-use turn).
+    private sealed class ThinkingModel : Squid.Core.Services.Assistant.Models.IModelClient
+    {
+        public string Kind => "f";
+
+        public AssistantModelFormatDescriptor Describe() => new() { Kind = "f", DisplayName = "f" };
+
+        public async IAsyncEnumerable<ModelStreamEvent> StreamAsync(ModelConnection connection, ModelRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+
+            if (request.Messages.Any(m => m.ToolCalls.Count > 0 && m.ProviderState == null)) throw new ModelResponseInvalidException("HTTP 400", 400);
+
+            foreach (var ev in AnswerWithThinkingAndTwoCalls(connection)) yield return ev;
+        }
+    }
+
+    [Fact]
+    public async Task AModelThatThinks_PassesTheContextCheck_BecauseItsOwnThinkingGoesBack()
+    {
+        var result = await _tester.TestAsync(new ThinkingModel(), Connection, CancellationToken.None);
+
+        result.Passed.ShouldBeTrue(string.Join("; ", result.Checks.Select(c => c.Reason)));
+    }
+
+    [Fact]
+    public void ATestWaitsUpToFiveMinutes_ForOneRequest_AModelThatMerelyQueuesIsNotAFailure()
+    {
+        AssistantModelSettingsService.MaxTestSeconds.ShouldBe(300);
+    }
+
+    [Fact]
+    public async Task ACancelledCaller_StopsAnAnswerThatIsStillBeingAwaited()
+    {
+        using var cts = new CancellationTokenSource();
+        var client = new Mock<Squid.Core.Services.Assistant.Models.IModelClient>();
+
+        client.Setup(c => c.StreamAsync(It.IsAny<ModelConnection>(), It.IsAny<ModelRequest>(), It.IsAny<CancellationToken>())).Returns((ModelConnection _, ModelRequest _, CancellationToken ct) => Hang(ct));
+
+        var test = _tester.TestAsync(client.Object, Connection, cts.Token);
+
+        cts.CancelAfter(50);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => test);
+    }
+
+    private static async IAsyncEnumerable<ModelStreamEvent> Hang([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await Task.Delay(Timeout.Infinite, ct);
+
+        yield break;
     }
 
     [Fact]
