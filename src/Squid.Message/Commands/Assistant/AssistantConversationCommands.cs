@@ -15,6 +15,7 @@ public class CreateAssistantConversationCommand : ICommand, ISpaceScoped
     public int? SpaceId { get; set; }
 
     /// <summary>Optional; the first message names the conversation when it is left out.</summary>
+    [NotLogged]
     public string Title { get; set; }
 }
 
@@ -31,6 +32,7 @@ public class SendAssistantMessageCommand : ICommand
 {
     public Guid ConversationId { get; set; }
 
+    [NotLogged]
     public string Text { get; set; }
 }
 

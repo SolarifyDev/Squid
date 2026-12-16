@@ -1,3 +1,4 @@
+using Squid.Message.Attributes;
 using Squid.Message.Enums.Assistant;
 
 namespace Squid.Message.Models.Assistant;
@@ -8,6 +9,7 @@ public class AssistantConversationDto : IBaseModel
 
     public int SpaceId { get; set; }
 
+    [NotLogged]
     public string Title { get; set; }
 
     public DateTimeOffset CreatedDate { get; set; }
@@ -23,8 +25,10 @@ public class AssistantMessageDto : IBaseModel
     /// <summary><c>user</c>, <c>assistant</c> or <c>tool</c>.</summary>
     public string Role { get; set; }
 
+    [NotLogged]
     public string Text { get; set; }
 
+    [NotLogged]
     public List<AssistantToolCallDto> ToolCalls { get; set; } = new();
 
     public string ToolCallId { get; set; }
@@ -40,6 +44,7 @@ public class AssistantToolCallDto : IBaseModel
 
     public string Name { get; set; }
 
+    [NotLogged]
     public string ArgumentsJson { get; set; }
 }
 
@@ -70,6 +75,7 @@ public class AssistantRunDto : IBaseModel
 /// <summary>A conversation with its messages in order, the run that is active in it now, if any, and its latest run whatever its status, so a client that reopens it can show how that run ended.</summary>
 public class AssistantConversationDetailDto : AssistantConversationDto
 {
+    [NotLogged]
     public List<AssistantMessageDto> Messages { get; set; } = new();
 
     public AssistantRunDto ActiveRun { get; set; }
