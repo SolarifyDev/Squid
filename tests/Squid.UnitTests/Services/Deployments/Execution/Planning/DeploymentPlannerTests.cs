@@ -120,6 +120,63 @@ public class DeploymentPlannerTests
     }
 
     [Fact]
+    public async Task PlanAsync_AStepWhoseEveryActionTheRequestSkips_IsSkippedByRequest_NamingTheActions()
+    {
+        var step = BuildStep(id: 10, order: 1, name: "Deploy");
+        step.Actions.Add(BuildAction(id: 100, order: 1, actionType: SpecialVariables.ActionTypes.Script, name: "Run"));
+
+        var request = BuildRequest(PlanMode.Preview, [step], [BuildTargetContext(1, "web-1", "web", CommunicationStyle.KubernetesApi)]) with { SkipActionIds = new HashSet<int> { 100 } };
+
+        var planned = (await BuildPlanner().PlanAsync(request, CancellationToken.None)).Steps.Single();
+
+        planned.IsSkippedByRequest.ShouldBeTrue();
+        planned.SkippedActions.ShouldBe([new PlannedSkippedAction(100, "Run")]);
+    }
+
+    [Fact]
+    public async Task PlanAsync_AStepThatDoesNotApplyForAnotherReason_IsNotSaidToBeSkippedByRequest_EvenIfASkippedActionIsInIt()
+    {
+        var step = BuildStep(id: 10, order: 1, name: "Deploy");
+        var disabled = BuildAction(id: 100, order: 1, actionType: SpecialVariables.ActionTypes.Script, name: "Run");
+        disabled.IsDisabled = true;
+        step.Actions.Add(disabled);
+
+        var request = BuildRequest(PlanMode.Preview, [step], [BuildTargetContext(1, "web-1", "web", CommunicationStyle.KubernetesApi)]) with { SkipActionIds = new HashSet<int> { 100 } };
+
+        var planned = (await BuildPlanner().PlanAsync(request, CancellationToken.None)).Steps.Single();
+
+        planned.Status.ShouldBe(PlannedStepStatus.NoRunnableActions);
+        planned.IsSkippedByRequest.ShouldBeFalse("the action was disabled anyway: nothing the request asked changed what runs");
+    }
+
+    [Fact]
+    public async Task PlanAsync_ASkippedActionInAStepThatStillRuns_IsListedOnTheStep_AndTheStepIsNotSkippedByRequest()
+    {
+        var step = BuildStep(id: 10, order: 1, name: "Deploy");
+        step.Actions.Add(BuildAction(id: 100, order: 1, actionType: SpecialVariables.ActionTypes.Script, name: "Run"));
+        step.Actions.Add(BuildAction(id: 101, order: 2, actionType: SpecialVariables.ActionTypes.Script, name: "Notify"));
+
+        var request = BuildRequest(PlanMode.Preview, [step], [BuildTargetContext(1, "web-1", "web", CommunicationStyle.KubernetesApi)]) with { SkipActionIds = new HashSet<int> { 101 } };
+
+        var planned = (await BuildPlanner().PlanAsync(request, CancellationToken.None)).Steps.Single();
+
+        planned.Status.ShouldBe(PlannedStepStatus.Applicable);
+        planned.IsSkippedByRequest.ShouldBeFalse();
+        planned.SkippedActions.ShouldBe([new PlannedSkippedAction(101, "Notify")]);
+    }
+
+    [Fact]
+    public async Task PlanAsync_WithNothingToSkip_ListsNoSkippedActions()
+    {
+        var step = BuildStep(id: 10, order: 1, name: "Deploy");
+        step.Actions.Add(BuildAction(id: 100, order: 1, actionType: SpecialVariables.ActionTypes.Script, name: "Run"));
+
+        var planned = (await BuildPlanner().PlanAsync(BuildRequest(PlanMode.Preview, [step], [BuildTargetContext(1, "web-1", "web", CommunicationStyle.KubernetesApi)]), CancellationToken.None)).Steps.Single();
+
+        (planned.IsSkippedByRequest, planned.SkippedActions.Count).ShouldBe((false, 0));
+    }
+
+    [Fact]
     public async Task PlanAsync_AllActionsStepLevel_StepLevelOnlyNoDispatches()
     {
         var step = BuildStep(id: 10, order: 1, name: "Manual");
