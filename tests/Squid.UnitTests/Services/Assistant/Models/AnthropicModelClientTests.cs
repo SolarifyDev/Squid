@@ -201,7 +201,6 @@ public class AnthropicModelClientTests
     [Theory]
     [InlineData("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{}}\n\n")]
     [InlineData("data: nope\n\n")]
-    [InlineData("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"echo\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{bad\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")]
     public async Task TruncatedOrMalformedStreams_AreInvalidResponses(string transcript)
     {
         await Should.ThrowAsync<ModelResponseInvalidException>(() => Parse(transcript));

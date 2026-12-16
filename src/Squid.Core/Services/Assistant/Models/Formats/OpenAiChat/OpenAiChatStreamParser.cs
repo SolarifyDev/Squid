@@ -210,24 +210,7 @@ public sealed class OpenAiChatStreamParser
         {
             if (string.IsNullOrEmpty(Name)) throw new ModelResponseInvalidException("a tool call has no name");
 
-            var arguments = Arguments.Length == 0 ? "{}" : Arguments.ToString();
-
-            EnsureJsonObject(arguments);
-
-            return new ModelToolCall(string.IsNullOrEmpty(Id) ? $"call_{index}" : Id, Name, arguments);
-        }
-
-        private static void EnsureJsonObject(string arguments)
-        {
-            try
-            {
-                if (JsonNode.Parse(arguments) is JsonObject) return;
-            }
-            catch (JsonException)
-            {
-            }
-
-            throw new ModelResponseInvalidException("the arguments of a tool call are not a JSON object");
+            return ModelToolArguments.ToCall(string.IsNullOrEmpty(Id) ? $"call_{index}" : Id, Name, Arguments.ToString());
         }
     }
 }

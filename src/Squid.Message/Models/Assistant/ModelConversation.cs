@@ -2,8 +2,15 @@ using Squid.Message.Enums.Assistant;
 
 namespace Squid.Message.Models.Assistant;
 
-/// <summary>One call a model asked for. <see cref="ArgumentsJson"/> is the complete JSON object text of the arguments.</summary>
-public sealed record ModelToolCall(string Id, string Name, string ArgumentsJson);
+/// <summary>
+/// One call a model asked for. <see cref="ArgumentsJson"/> is the complete JSON object text of the arguments, always parseable: when what the model wrote was not a JSON object it is <c>{}</c> and
+/// <see cref="ArgumentsError"/> says why, so the run answers the call with that error instead of running the tool.
+/// </summary>
+public sealed record ModelToolCall(string Id, string Name, string ArgumentsJson)
+{
+    /// <summary>Null for a call whose arguments were valid. Otherwise the text of the tool error the model is given for this call.</summary>
+    public string ArgumentsError { get; init; }
+}
 
 /// <summary>A tool offered to the model; <see cref="InputSchemaJson"/> is a JSON Schema object (<c>{"type":"object",...}</c>).</summary>
 public sealed record ModelToolDefinition(string Name, string Description, string InputSchemaJson);

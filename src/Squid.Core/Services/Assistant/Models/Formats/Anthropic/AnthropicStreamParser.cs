@@ -189,24 +189,7 @@ public sealed class AnthropicStreamParser
         {
             if (string.IsNullOrEmpty(name)) throw new ModelResponseInvalidException("a tool call has no name");
 
-            var arguments = Input.Length == 0 ? "{}" : Input.ToString();
-
-            EnsureJsonObject(arguments);
-
-            return new ModelToolCall(id, name, arguments);
-        }
-
-        private static void EnsureJsonObject(string arguments)
-        {
-            try
-            {
-                if (JsonNode.Parse(arguments) is JsonObject) return;
-            }
-            catch (JsonException)
-            {
-            }
-
-            throw new ModelResponseInvalidException("the arguments of a tool call are not a JSON object");
+            return ModelToolArguments.ToCall(id, name, Input.ToString());
         }
     }
 }
