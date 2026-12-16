@@ -42,13 +42,14 @@ public class AssistantAvailabilityE2ETests : IClassFixture<ApiHostE2EFixture<Ass
 
     public async Task DisposeAsync() => await _stub.DisposeAsync();
 
+    // The built-in assistant follows the administrator's switch; "available" is also true while people may use their own computer (see AssistantRunnersE2ETests).
     private async Task<bool?> AvailableAsync(RoutingCaller caller, Credential credential)
     {
         var answer = await caller.SendAsync(_fixture.Client, credential, HttpMethod.Get, Path);
 
         answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
 
-        return answer.Data!["available"]!.GetValue<bool>();
+        return answer.Data!["builtin"]!.GetValue<bool>();
     }
 
     private async Task SaveAsync(bool enabled)
@@ -81,15 +82,17 @@ public class AssistantAvailabilityE2ETests : IClassFixture<ApiHostE2EFixture<Ass
     }
 
     [Fact]
-    public async Task TheAnswer_IsTheSquidEnvelope_WithOnlyTheAvailableFlag()
+    public async Task TheAnswer_IsTheSquidEnvelope_WithTheAvailableFlag_AndWhichEnginesWork()
     {
         await SaveAsync(enabled: true);
 
         var answer = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Path);
 
         answer.Body!["code"]!.GetValue<int>().ShouldBe(200);
-        answer.Data!.AsObject().Select(p => p.Key).ShouldBe(["available"]);
+        answer.Data!.AsObject().Select(p => p.Key).ShouldBe(["available", "builtin", "localEngines"]);
         answer.Data["available"]!.GetValue<bool>().ShouldBeTrue();
+        answer.Data["builtin"]!.GetValue<bool>().ShouldBeTrue();
+        answer.Data["localEngines"]!.GetValue<bool>().ShouldBeTrue();
     }
 
     [Fact]

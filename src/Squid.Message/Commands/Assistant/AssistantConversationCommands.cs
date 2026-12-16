@@ -17,6 +17,9 @@ public class CreateAssistantConversationCommand : ICommand, ISpaceScoped
     /// <summary>Optional; the first message names the conversation when it is left out.</summary>
     [NotLogged]
     public string Title { get; set; }
+
+    /// <summary>Who answers. Left out, or <c>{ "kind": "builtin" }</c>, is the assistant of the server's own model connection; <c>{ "kind": "local", "runnerId", "harness" }</c> is a harness on the person's own paired computer. Never changes afterwards.</summary>
+    public AssistantEngineRequestDto Engine { get; set; }
 }
 
 public class CreateAssistantConversationResponse : SquidResponse<AssistantConversationDto>

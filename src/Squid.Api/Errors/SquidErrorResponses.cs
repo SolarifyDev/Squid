@@ -2,6 +2,7 @@ using System.Net;
 using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Api.Mcp.Exceptions;
@@ -205,6 +206,13 @@ public static class SquidErrorResponses
         AssistantSpaceNotAccessibleException => HttpStatusCode.Forbidden,
         AssistantMessageInvalidException => HttpStatusCode.BadRequest,
         AssistantSpaceRequiredException => HttpStatusCode.BadRequest,
+        RunnerPairingInvalidException => HttpStatusCode.Unauthorized,
+        RunnerPairingRateLimitedException => HttpStatusCode.TooManyRequests,
+        RunnerRevokedException => HttpStatusCode.Unauthorized,
+        RunnerTokenInvalidException => HttpStatusCode.Unauthorized,
+        RunnerNotFoundException => HttpStatusCode.NotFound,
+        AssistantLocalEnginesDisabledException => HttpStatusCode.Conflict,
+        AssistantEngineInvalidException => HttpStatusCode.BadRequest,
         _ => HttpStatusCode.InternalServerError
     };
 
@@ -300,6 +308,13 @@ public static class SquidErrorResponses
         AssistantModelSettingsInvalidException => AssistantModelSettingsInvalidException.ErrorKind,
         AssistantModelSettingsConcurrentChangeException => AssistantModelSettingsConcurrentChangeException.ErrorKind,
         AssistantModelFormatNotFoundException => AssistantModelFormatNotFoundException.ErrorKind,
+        RunnerPairingInvalidException => RunnerPairingInvalidException.ErrorKind,
+        RunnerPairingRateLimitedException => RunnerPairingRateLimitedException.ErrorKind,
+        RunnerRevokedException => RunnerRevokedException.ErrorKind,
+        RunnerTokenInvalidException => RunnerTokenInvalidException.ErrorKind,
+        RunnerNotFoundException => RunnerNotFoundException.ErrorKind,
+        AssistantLocalEnginesDisabledException => AssistantLocalEnginesDisabledException.ErrorKind,
+        AssistantEngineInvalidException => AssistantEngineInvalidException.ErrorKind,
         _ => null
     };
 

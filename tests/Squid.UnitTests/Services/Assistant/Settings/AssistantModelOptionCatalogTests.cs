@@ -27,7 +27,7 @@ public class AssistantModelOptionCatalogTests
     [Fact]
     public void TheKeys_AreTheOnesTheWebFormAndTheStoredDocumentUse()
     {
-        AssistantModelOptionCatalog.All.Select(d => d.Key).ShouldBe(["maxRunMinutes", "maxSteps", "maxOutputTokens", "contextWindowTokens", "maxConcurrentRuns", "extraRequestFields"]);
+        AssistantModelOptionCatalog.All.Select(d => d.Key).ShouldBe(["maxRunMinutes", "maxSteps", "maxOutputTokens", "contextWindowTokens", "maxConcurrentRuns", "extraRequestFields", "allowLocalEngines"]);
     }
 
     [Fact]
@@ -193,5 +193,30 @@ public class AssistantModelOptionCatalogTests
         var options = AssistantModelOptionsJson.Parse("{\"maxSteps\":9,\"aSettingFromTheFuture\":{\"x\":1}}");
 
         options.MaxSteps.ShouldBe(9);
+    }
+
+    [Fact]
+    public void AllowLocalEngines_IsABoolean_OnWhenUnset_AndOffOnlyWhenSwitchedOff()
+    {
+        var definition = AssistantModelOptionCatalog.All.Single(d => d.Key == "allowLocalEngines");
+
+        definition.Kind.ShouldBe(AssistantModelOptionKind.Boolean);
+        definition.DefaultBoolean.ShouldBe(true);
+        AssistantModelOptionCatalog.Describe().Single(d => d.Key == "allowLocalEngines").DefaultBoolean.ShouldBe(true);
+        AssistantModelOptionCatalog.Resolve(null).AllowLocalEngines.ShouldBeTrue();
+        AssistantModelOptionCatalog.Resolve(new AssistantModelOptions()).AllowLocalEngines.ShouldBeTrue();
+        AssistantModelOptionCatalog.Resolve(new AssistantModelOptions { AllowLocalEngines = true }).AllowLocalEngines.ShouldBeTrue();
+        AssistantModelOptionCatalog.Resolve(new AssistantModelOptions { AllowLocalEngines = false }).AllowLocalEngines.ShouldBeFalse();
+        Problems(new AssistantModelOptions { AllowLocalEngines = false }).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void AllowLocalEngines_IsKeptByTheStoredDocument_AndAnUnsetOneIsLeftOut()
+    {
+        var off = AssistantModelOptionsJson.Parse(AssistantModelOptionsJson.Serialize(new AssistantModelOptions { AllowLocalEngines = false }));
+
+        off.AllowLocalEngines.ShouldBe(false);
+        AssistantModelOptionsJson.Serialize(new AssistantModelOptions()).ShouldBe(AssistantModelOptionsJson.Empty);
+        AssistantModelOptionsJson.Parse("{\"maxSteps\":5}").AllowLocalEngines.ShouldBeNull();
     }
 }

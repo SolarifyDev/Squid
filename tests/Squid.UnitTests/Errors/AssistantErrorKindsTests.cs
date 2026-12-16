@@ -2,6 +2,7 @@ using System.Linq;
 using System.Net;
 using Squid.Api.Errors;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Runs;
 using Squid.Message.Enums.Assistant;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
@@ -33,7 +34,14 @@ public class AssistantErrorKindsTests
         { new AssistantModelSettingsConcurrentChangeException(), "AssistantModelSettingsConcurrentChange", HttpStatusCode.Conflict },
         { new AssistantOperationNotAllowedException("Project_CreateProject"), "AssistantOperationNotAllowed", HttpStatusCode.Forbidden },
         { new AssistantProtectedEnvironmentException("Deployment_CreateDeployment", "Production"), "AssistantProtectedEnvironment", HttpStatusCode.Forbidden },
-        { new Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException("assistant"), "InteractiveSessionRequired", HttpStatusCode.Forbidden }
+        { new Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException("assistant"), "InteractiveSessionRequired", HttpStatusCode.Forbidden },
+        { new RunnerPairingInvalidException(), "RunnerPairingInvalid", HttpStatusCode.Unauthorized },
+        { new RunnerPairingRateLimitedException(), "RunnerPairingRateLimited", HttpStatusCode.TooManyRequests },
+        { new RunnerRevokedException(), "RunnerRevoked", HttpStatusCode.Unauthorized },
+        { new RunnerTokenInvalidException(), "RunnerTokenInvalid", HttpStatusCode.Unauthorized },
+        { new RunnerNotFoundException(Guid.NewGuid()), "RunnerNotFound", HttpStatusCode.NotFound },
+        { new AssistantLocalEnginesDisabledException(), "AssistantLocalEnginesDisabled", HttpStatusCode.Conflict },
+        { new AssistantEngineInvalidException("not yours"), "AssistantEngineInvalid", HttpStatusCode.BadRequest }
     };
 
     [Theory]
@@ -66,13 +74,20 @@ public class AssistantErrorKindsTests
         AssistantOperationNotAllowedException.ErrorKind.ShouldBe("AssistantOperationNotAllowed");
         AssistantProtectedEnvironmentException.ErrorKind.ShouldBe("AssistantProtectedEnvironment");
         Squid.Core.Services.AiAgents.Exceptions.InteractiveSessionRequiredException.ErrorKind.ShouldBe("InteractiveSessionRequired");
+        RunnerPairingInvalidException.ErrorKind.ShouldBe("RunnerPairingInvalid");
+        RunnerPairingRateLimitedException.ErrorKind.ShouldBe("RunnerPairingRateLimited");
+        RunnerRevokedException.ErrorKind.ShouldBe("RunnerRevoked");
+        RunnerTokenInvalidException.ErrorKind.ShouldBe("RunnerTokenInvalid");
+        RunnerNotFoundException.ErrorKind.ShouldBe("RunnerNotFound");
+        AssistantLocalEnginesDisabledException.ErrorKind.ShouldBe("AssistantLocalEnginesDisabled");
+        AssistantEngineInvalidException.ErrorKind.ShouldBe("AssistantEngineInvalid");
     }
 
     [Fact]
     public void EveryAssistantExceptionThatDeclaresAKind_IsMappedToIt()
     {
         var declared = typeof(AssistantNotEnabledException).Assembly.GetTypes().Where(t => t.Namespace?.StartsWith("Squid.Core.Services.Assistant") == true && typeof(Exception).IsAssignableFrom(t) && t.GetField("ErrorKind") != null).Select(t => t.Name).Order().ToList();
-        var mapped = Cases().Select(c => c[0].GetType().Name).Where(n => n.StartsWith("Assistant")).Order().ToList();
+        var mapped = Cases().Select(c => c[0].GetType().Name).Where(n => n.StartsWith("Assistant") || n.StartsWith("Runner")).Order().ToList();
 
         declared.ShouldBe(mapped);
     }
@@ -81,8 +96,11 @@ public class AssistantErrorKindsTests
     [Fact]
     public void TheRunFailureKinds_AreStoredByName_AndPinned()
     {
-        Enum.GetNames<AssistantRunErrorKind>().ShouldBe(["ModelUnauthorized", "ModelUnreachable", "ModelRateLimited", "ModelInvalidResponse", "ModelUnavailable", "LimitReached", "ToolRefused", "AssistantDisabled", "Internal", "AttemptsExhausted"]);
+        Enum.GetNames<AssistantRunErrorKind>().ShouldBe(["ModelUnauthorized", "ModelUnreachable", "ModelRateLimited", "ModelInvalidResponse", "ModelUnavailable", "LimitReached", "ToolRefused", "AssistantDisabled", "Internal", "AttemptsExhausted", "RunnerRevoked", "RunnerOffline", "HarnessNotSignedIn", "HarnessCrashed", "HarnessUnavailable", "HarnessLimitReached", "HarnessFailed"]);
         ((int)AssistantRunErrorKind.AttemptsExhausted).ShouldBe(9);
+        ((int)AssistantRunErrorKind.RunnerRevoked).ShouldBe(10);
+        ((int)AssistantRunErrorKind.RunnerOffline).ShouldBe(11);
+        ((int)AssistantRunErrorKind.HarnessFailed).ShouldBe(16);
         AssistantRunStore.MaxTakeovers.ShouldBe(3);
     }
 }

@@ -26,6 +26,9 @@ public class AssistantModelOptions : IBaseModel
 
     /// <summary>A JSON object merged into every request body (a null value removes a field of the body).</summary>
     public JsonElement? ExtraRequestFields { get; set; }
+
+    /// <summary>Whether people may run the assistant on their own computer (pair a runner, start conversations on it, be handed its work). Unset: on.</summary>
+    public bool? AllowLocalEngines { get; set; }
 }
 
 /// <summary>The assistant's model connection as saved. The API key is never part of it: <see cref="ApiKeyConfigured"/> says whether one is stored.</summary>
@@ -85,6 +88,9 @@ public class AssistantModelOptionDescriptor : IBaseModel
 
     /// <summary>The number an unset value stands for; null when it is not a plain number.</summary>
     public int? DefaultValue { get; set; }
+
+    /// <summary>What an unset <see cref="AssistantModelOptionKind.Boolean"/> setting stands for.</summary>
+    public bool? DefaultBoolean { get; set; }
 
     /// <summary>The range of an <see cref="AssistantModelOptionKind.Integer"/> setting, both ends allowed.</summary>
     public int? Min { get; set; }

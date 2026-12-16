@@ -21,12 +21,15 @@ public class HumanOnlyMessagesGuardTests
         "CancelAssistantRunCommand",
         "ChangePasswordCommand",
         "CreateAssistantConversationCommand",
+        "CreateAssistantRunnerPairingCommand",
         "CreateUserCommand",
         "DeleteAssistantConversationCommand",
+        "DeleteAssistantRunnerCommand",
         "DeleteTeamRoleAssignmentCommand",
         "GetAssistantConversationRequest",
         "GetAssistantRunRequest",
         "ListAssistantConversationsRequest",
+        "ListAssistantRunnersRequest",
         "RejectPlanCommand",
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
@@ -45,7 +48,7 @@ public class HumanOnlyMessagesGuardTests
     ];
 
     // A reveal shows a value an AI agent's call produced to its person, in the browser only; approving or rejecting a plan is the person's decision, never the agent's.
-    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "CancelAssistantRunCommand", "CreateAssistantConversationCommand", "RejectPlanCommand", "RevealSecretSlotValueCommand", "SendAssistantMessageCommand"];
+    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "CancelAssistantRunCommand", "CreateAssistantConversationCommand", "CreateAssistantRunnerPairingCommand", "DeleteAssistantRunnerCommand", "RejectPlanCommand", "RevealSecretSlotValueCommand", "SendAssistantMessageCommand"];
 
     [Fact]
     public void HumanOnlyMessages_AreExactlyTheListed()
@@ -60,7 +63,7 @@ public class HumanOnlyMessagesGuardTests
     }
 
     // A person's own transcripts: the assistant has no need to read its own, and a space that disables AI agents must not be read around through them.
-    private static readonly string[] RestrictedReads = ["GetAssistantConversationRequest", "GetAssistantRunRequest", "ListAssistantConversationsRequest"];
+    private static readonly string[] RestrictedReads = ["GetAssistantConversationRequest", "GetAssistantRunRequest", "ListAssistantConversationsRequest", "ListAssistantRunnersRequest"];
 
     // A read changes nothing, so who sends it is decided by permissions alone, except a person's own conversations.
     [Fact]

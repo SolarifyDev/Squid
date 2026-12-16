@@ -77,7 +77,28 @@ public class AssistantModelSettingsIntegrationTests : IntegrationTestBase<Assist
         (await AvailableAsync()).ShouldBeFalse("switched off again");
     }
 
-    private Task<bool> AvailableAsync() => Run<IMediator, bool>(async m => (await m.RequestAsync<GetAssistantAvailabilityRequest, GetAssistantAvailabilityResponse>(new GetAssistantAvailabilityRequest(), CancellationToken.None)).Data.Available);
+    // The built-in assistant follows the settings; "My computer" is on until an administrator switches it off, and needs no model connection at all.
+    private Task<bool> AvailableAsync() => Run<IMediator, bool>(async m => (await m.RequestAsync<GetAssistantAvailabilityRequest, GetAssistantAvailabilityResponse>(new GetAssistantAvailabilityRequest(), CancellationToken.None)).Data.Builtin);
+
+    private Task<Squid.Message.Models.Assistant.AssistantAvailabilityDto> AvailabilityAsync() => Run<IMediator, Squid.Message.Models.Assistant.AssistantAvailabilityDto>(async m => (await m.RequestAsync<GetAssistantAvailabilityRequest, GetAssistantAvailabilityResponse>(new GetAssistantAvailabilityRequest(), CancellationToken.None)).Data);
+
+    [Fact]
+    public async Task Availability_MyComputerNeedsNoModelConnection_AndTheAdministratorSwitchesItOff()
+    {
+        var nothingSaved = await AvailabilityAsync();
+
+        (nothingSaved.Available, nothingSaved.Builtin, nothingSaved.LocalEngines).ShouldBe((true, false, true));
+
+        var switchedOff = Update();
+
+        switchedOff.Options = new Squid.Message.Models.Assistant.AssistantModelOptions { AllowLocalEngines = false };
+
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(switchedOff, CancellationToken.None));
+
+        var off = await AvailabilityAsync();
+
+        (off.Available, off.Builtin, off.LocalEngines).ShouldBe((false, false, false));
+    }
 
     [Fact]
     public async Task StatusReader_AnEnabledRowWithoutATestedFingerprint_IsNotAvailable()

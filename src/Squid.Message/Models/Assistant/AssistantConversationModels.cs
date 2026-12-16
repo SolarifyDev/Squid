@@ -15,6 +15,9 @@ public class AssistantConversationDto : IBaseModel
     public DateTimeOffset CreatedDate { get; set; }
 
     public DateTimeOffset UpdatedDate { get; set; }
+
+    /// <summary>Who answers the conversation; fixed when it starts.</summary>
+    public AssistantEngineDto Engine { get; set; } = new();
 }
 
 /// <summary>One message of a conversation as a person reads it. A tool call's arguments are what the model wrote; a tool result is what the tool answered the user.</summary>
@@ -106,7 +109,13 @@ public class AssistantEventDto : IBaseModel
 /// <summary>Whether the in-product assistant can be used now, for a client deciding whether to show its button.</summary>
 public class AssistantAvailabilityDto : IBaseModel
 {
-    /// <summary>The assistant is switched on and its model connection was tested.</summary>
+    /// <summary>Some engine can answer: the built-in one (<see cref="Builtin"/>) or a person's own computer (<see cref="LocalEngines"/>).</summary>
     public bool Available { get; set; }
+
+    /// <summary>The assistant is switched on and its model connection was tested.</summary>
+    public bool Builtin { get; set; }
+
+    /// <summary>An administrator allows people to run the assistant on their own computer.</summary>
+    public bool LocalEngines { get; set; }
 }
 
