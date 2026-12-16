@@ -1,3 +1,4 @@
+using Squid.Core.Services.Assistant.Settings;
 using Squid.Message.Enums.Assistant;
 using Squid.Message.Models.Assistant;
 
@@ -27,14 +28,15 @@ public sealed partial class AnthropicModelClient(ModelHttp http) : IModelClient,
             new AssistantModelFieldDescriptor { Key = "endpoint", Label = "Endpoint", Kind = AssistantModelFieldKind.Text, Required = true, Default = "https://api.anthropic.com", Placeholder = "https://api.anthropic.com", HelpText = "The base URL; /v1/messages is added to it." },
             new AssistantModelFieldDescriptor { Key = "apiKey", Label = "API key", Kind = AssistantModelFieldKind.Secret, Required = true, HelpText = "Sent as the x-api-key header. Stored encrypted and never shown again." },
             new AssistantModelFieldDescriptor { Key = "model", Label = "Model", Kind = AssistantModelFieldKind.Text, Required = true, Placeholder = "claude-sonnet-5-5", HelpText = "The model name exactly as the provider lists it." }
-        ]
+        ],
+        Options = AssistantModelOptionCatalog.Describe()
     };
 
     public async IAsyncEnumerable<ModelStreamEvent> StreamAsync(ModelConnection connection, ModelRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        var parser = new AnthropicStreamParser();
+        var parser = new AnthropicStreamParser(connection.Model);
 
-        await foreach (var sse in http.PostEventsAsync(connection, BuildUrl(connection.Endpoint), BuildHeaders(connection), BuildRequestJson(connection.Model, request), ct).ConfigureAwait(false))
+        await foreach (var sse in http.PostEventsAsync(connection, BuildUrl(connection.Endpoint), BuildHeaders(connection), BuildRequestJson(connection.Model, request, connection.ExtraRequestFields), ct).ConfigureAwait(false))
         {
             foreach (var ev in parser.Feed(sse)) yield return ev;
 

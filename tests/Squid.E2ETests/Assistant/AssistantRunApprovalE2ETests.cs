@@ -64,7 +64,7 @@ public class AssistantRunApprovalE2ETests : IClassFixture<ApiHostE2EFixture<Assi
 
         tested.Data!["passed"]!.GetValue<bool>().ShouldBeTrue(tested.Raw);
 
-        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Settings, new { enabled = true, form.format, form.endpoint, form.apiKey, form.model, limits = new { maxConcurrentConversations = 3, maxTurnsPerRun = 10, maxOutputTokensPerTurn = 1024, maxRunDurationSeconds = 60 } });
+        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Settings, new { enabled = true, form.format, form.endpoint, form.apiKey, form.model, options = new { maxConcurrentRuns = 3, maxSteps = 10, maxOutputTokens = 1024 } });
 
         saved.Status.ShouldBe(HttpStatusCode.OK, saved.Raw);
 
@@ -80,7 +80,7 @@ public class AssistantRunApprovalE2ETests : IClassFixture<ApiHostE2EFixture<Assi
     // The model of the scenario: preview the deployment, apply what the preview says to apply with, then answer whatever the apply came back with.
     private StubTurn DeployScript(int n, JsonNode body) => ToolMessages(body) switch
     {
-        0 => StubTurn.Call("Previewing. ", new StubToolCall("call_preview", McpTools.PlanDeploy, $"{{\"releaseId\":{_releaseId},\"environmentId\":{_world.EnvironmentId}}}")),
+        0 => StubTurn.Call("Previewing. ", new StubToolCall("call_preview", McpTools.PlanDeploy, $"{{\"releaseId\":{_releaseId},\"environmentId\":{_world.EnvironmentId},\"formValues\":{{\"Region\":\"eu-west\"}},\"comments\":\"hotfix\"}}")),
         1 => StubTurn.Call("Applying. ", new StubToolCall("call_apply", McpTools.ApplyPlan, ApplyWithOf(LastToolText(body)))),
         _ => StubTurn.Say("Final answer: ", LastToolText(body).Contains("rejected") ? "the person said no." : LastToolText(body).Contains("expired") ? "the approval expired." : "the deployment is under way.")
     };
@@ -167,6 +167,8 @@ public class AssistantRunApprovalE2ETests : IClassFixture<ApiHostE2EFixture<Assi
 
         details.Count.ShouldBeGreaterThan(0, "the confirmation says what is approved");
         details[0]!.GetValue<string>().ShouldBe($"Deploy release {version} of project \"{project}\" (#{_world.ProjectId}) to environment \"{environment}\" (#{_world.EnvironmentId})");
+        details[1]!.GetValue<string>().ShouldBe("Prompted value \"Region\" = \"eu-west\"", "the values the model chose are in what the person approves");
+        details[2]!.GetValue<string>().ShouldBe("Comments: \"hotfix\"");
     }
 
     // ── Approved ────────────────────────────────────────────────────────────

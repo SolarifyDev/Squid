@@ -6,7 +6,8 @@ namespace Squid.Core.Services.Assistant.Settings;
 
 /// <summary>
 /// Three checks: (1) the endpoint answers and accepts the key, (2) the model answers a one-turn request by calling the one dummy tool offered, (3) the assistant's own
-/// <c>squid_get_context</c> tool runs as the person testing, and the model then answers a turn that carries its result. A check that cannot run because an earlier one failed says so.
+/// <c>squid_get_context</c> tool runs as the person testing, and the model then answers a turn that carries its result: the turn replays the model's real answer of check 2, provider state included, so a model that thinks is not refused for a missing thinking block. A check that cannot run because an earlier one failed says so.
+/// Every request carries what a run sends: the connection's extra request fields and output limit.
 /// </summary>
 public sealed class AssistantModelConnectionTester(IAssistantContextProbe contextProbe) : IAssistantModelConnectionTester
 {
@@ -14,12 +15,9 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
     public const string ToolCallCheckName = "Tool calling";
     public const string ContextCheckName = "Reading Squid";
     public const string ProbeToolName = "echo";
-    public const string ContextToolName = "squid_get_context";
 
     private const string ProbeSystemPrompt = "You are a connection test. Do exactly what the user asks and nothing else.";
     private const string ProbeUserText = "Call the echo tool with the text \"ping\".";
-    private const string ContextUserText = "Call the squid_get_context tool, then say in one sentence what you learned.";
-    private const string ContextSchema = "{\"type\":\"object\",\"properties\":{}}";
     private const int MaxContextChars = 4000;
     private const string ProbeSchema = "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}";
 
@@ -27,11 +25,11 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
     {
         try
         {
-            var calledTool = await RunProbeAsync(client, connection, ct).ConfigureAwait(false);
+            var answer = await RunProbeAsync(client, connection, ct).ConfigureAwait(false);
 
-            if (!calledTool) return Build(Passed(ConnectionCheckName), ToolNotCalled(), NotRun(ContextCheckName, "the tool-calling check failed"));
+            if (!answer.Message.ToolCalls.Any(c => c.Name == ProbeToolName)) return Build(Passed(ConnectionCheckName), ToolNotCalled(), NotRun(ContextCheckName, "the tool-calling check failed"));
 
-            return Build(Passed(ConnectionCheckName), Passed(ToolCallCheckName), await CheckContextAsync(client, connection, ct).ConfigureAwait(false));
+            return Build(Passed(ConnectionCheckName), Passed(ToolCallCheckName), await CheckContextAsync(client, connection, answer.Message, ct).ConfigureAwait(false));
         }
         catch (ModelCallException ex)
         {
@@ -42,7 +40,7 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
     }
 
     // The tool runs as the person testing; the model then answers a turn that holds the result, which proves the whole loop a conversation uses.
-    private async Task<AssistantModelCheckResult> CheckContextAsync(IModelClient client, ModelConnection connection, CancellationToken ct)
+    private async Task<AssistantModelCheckResult> CheckContextAsync(IModelClient client, ModelConnection connection, ModelMessage probeAnswer, CancellationToken ct)
     {
         var read = await contextProbe.ReadAsync(ct).ConfigureAwait(false);
 
@@ -50,7 +48,7 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
 
         try
         {
-            await AnswerAsync(client, connection, read.Text, ct).ConfigureAwait(false);
+            await AnswerAsync(client, connection, probeAnswer, read.Text, ct).ConfigureAwait(false);
 
             return Passed(ContextCheckName);
         }
@@ -62,44 +60,47 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
         }
     }
 
-    private static async Task AnswerAsync(IModelClient client, ModelConnection connection, string contextText, CancellationToken ct)
+    private static async Task AnswerAsync(IModelClient client, ModelConnection connection, ModelMessage probeAnswer, string contextText, CancellationToken ct)
     {
-        await foreach (var _ in client.StreamAsync(connection, BuildContextRequest(contextText), ct).ConfigureAwait(false))
+        await foreach (var _ in client.StreamAsync(connection, BuildContextRequest(probeAnswer, contextText, connection), ct).ConfigureAwait(false))
         {
         }
     }
 
-    private static ModelRequest BuildContextRequest(string contextText)
+    // The model's own answer goes back exactly as it gave it (its provider state too), each of its calls answered with the context the assistant read.
+    private static ModelRequest BuildContextRequest(ModelMessage probeAnswer, string contextText, ModelConnection connection)
     {
-        var call = new ModelToolCall("context-check", ContextToolName, "{}");
         var all = contextText ?? string.Empty;
         var text = all.Length <= MaxContextChars ? all : all[..MaxContextChars];
+        var results = probeAnswer.ToolCalls.Select(c => ModelMessage.FromToolResult(c.Id, text));
 
         return new ModelRequest
         {
             SystemPrompt = ProbeSystemPrompt,
-            Messages = [ModelMessage.FromUser(ContextUserText), ModelMessage.FromAssistant(null, [call]), ModelMessage.FromToolResult(call.Id, text)],
-            Tools = [new ModelToolDefinition(ContextToolName, "Describes this Squid instance and the spaces you can work in.", ContextSchema)],
-            MaxOutputTokens = 256
+            Messages = [ModelMessage.FromUser(ProbeUserText), probeAnswer, .. results],
+            Tools = [ProbeTool],
+            MaxOutputTokens = connection.MaxOutputTokens ?? 0
         };
     }
 
-    private static async Task<bool> RunProbeAsync(IModelClient client, ModelConnection connection, CancellationToken ct)
+    private static async Task<ModelFinished> RunProbeAsync(IModelClient client, ModelConnection connection, CancellationToken ct)
     {
-        var calledTool = false;
+        ModelFinished finished = null;
 
-        await foreach (var ev in client.StreamAsync(connection, BuildProbeRequest(), ct).ConfigureAwait(false))
-            calledTool |= ev is ModelToolCallCompleted { Call.Name: ProbeToolName };
+        await foreach (var ev in client.StreamAsync(connection, BuildProbeRequest(connection), ct).ConfigureAwait(false))
+            finished = ev as ModelFinished ?? finished;
 
-        return calledTool;
+        return finished ?? throw new ModelResponseInvalidException("the stream ended without a final event");
     }
 
-    private static ModelRequest BuildProbeRequest() => new()
+    private static readonly ModelToolDefinition ProbeTool = new(ProbeToolName, "Returns the text it is given.", ProbeSchema);
+
+    private static ModelRequest BuildProbeRequest(ModelConnection connection) => new()
     {
         SystemPrompt = ProbeSystemPrompt,
         Messages = [ModelMessage.FromUser(ProbeUserText)],
-        Tools = [new ModelToolDefinition(ProbeToolName, "Returns the text it is given.", ProbeSchema)],
-        MaxOutputTokens = 256
+        Tools = [ProbeTool],
+        MaxOutputTokens = connection.MaxOutputTokens ?? 0
     };
 
     private static AssistantModelConnectionTestResult Build(params AssistantModelCheckResult[] checks) => new() { Passed = checks.All(c => c.Passed), Checks = checks.ToList() };
@@ -125,7 +126,8 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
         ModelNotFoundException => "Check the endpoint URL (the request path is added for you) and the model name.",
         ModelRateLimitedException => "Wait a moment and test again, or check the account's quota.",
         ModelServerErrorException => "Try again later and check the provider's status page.",
-        ModelUnreachableException => "Check the endpoint address, that this server can reach it, and that no proxy or firewall blocks it.",
+        ModelRedirectedException => "The endpoint redirects somewhere else, and the assistant never follows a redirect (it would send the key and the conversation on). Use the address it redirects to as the endpoint.",
+        ModelUnreachableException or ModelConnectionLostException => "Check the endpoint address, that this server can reach it, and that no proxy or firewall blocks it.",
         _ => "Check that the wire format matches what the endpoint speaks (OpenAI-compatible or Anthropic)."
     };
 }

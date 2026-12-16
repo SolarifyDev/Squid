@@ -7,8 +7,8 @@ using Squid.Message.Models.Assistant;
 namespace Squid.Api.Assistant.Runs;
 
 /// <summary>
-/// Runs on every replica: while the assistant is on, claims queued runs (and runs a dead replica left, once their lease ran out) while fewer than the settings' <see cref="AssistantModelLimits.MaxConcurrentConversations"/> run on this replica, and runs each
-/// in a scope of its own. The claim is the database's (<see cref="IAssistantRunStore.TryClaimAsync"/>), so replicas need no other coordination. A run that fails is ended by its own pipeline; this loop only survives the database
+/// Runs on every replica: while the assistant is on, claims queued runs (and runs a dead replica left, once their lease ran out) while fewer than the settings' max concurrent runs run on this replica, and runs each
+/// in a scope of its own, and looks again at once when a message is sent or an approval decided on this replica (<see cref="IAssistantRunWake"/>). The claim is the database's (<see cref="IAssistantRunStore.TryClaimAsync"/>), so replicas need no other coordination. A run that fails is ended by its own pipeline; this loop only survives the database
 /// being away.
 /// </summary>
 public sealed class AssistantRunWorker : BackgroundService
@@ -16,33 +16,41 @@ public sealed class AssistantRunWorker : BackgroundService
     private static readonly string WorkerId = $"{Environment.MachineName}:{Guid.NewGuid():N}";
 
     private readonly ILifetimeScope _root;
+    private readonly IHostApplicationLifetime _lifetime;
+    private readonly IAssistantRunWake _wake;
     private readonly ConcurrentDictionary<Task, byte> _running = new();
     private readonly AssistantClaimBackoff _backoff = new();
     private readonly AssistantWorkerSettingsCache _settings;
 
-    public AssistantRunWorker(ILifetimeScope root)
+    public AssistantRunWorker(ILifetimeScope root, IHostApplicationLifetime lifetime, IAssistantRunWake wake)
     {
         _root = root;
+        _lifetime = lifetime;
+        _wake = wake;
         _settings = new AssistantWorkerSettingsCache(ct => LoadSettingsAsync(_root, ct), () => DateTime.UtcNow);
     }
 
+    // The host waits for open responses (an event stream a browser keeps open) before it tells background services to stop, so the worker listens to ApplicationStopping too: its runs are handed over at once, not after that wait.
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _lifetime.ApplicationStopping);
+
+        while (!stopping.IsCancellationRequested)
         {
-            await StepAsync(stoppingToken).ConfigureAwait(false);
+            await StepAsync(stopping.Token).ConfigureAwait(false);
         }
 
         await Task.WhenAll(_running.Keys).ConfigureAwait(false);
     }
 
+    // stoppingToken here is the linked one of ExecuteAsync (the host's stop and ApplicationStopping), so an idle worker's wait ends at once too.
     private async Task StepAsync(CancellationToken stoppingToken)
     {
         try
         {
             var wait = await NextWaitAsync(stoppingToken).ConfigureAwait(false);
 
-            if (wait > TimeSpan.Zero) await Task.Delay(wait, stoppingToken).ConfigureAwait(false);
+            if (wait > TimeSpan.Zero && await _wake.WaitAsync(wait, stoppingToken).ConfigureAwait(false)) _backoff.OnFound();
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -85,9 +93,17 @@ public sealed class AssistantRunWorker : BackgroundService
 
         _running[task] = 0;
 
-        _ = task.ContinueWith(t => _running.TryRemove(t, out _), TaskScheduler.Default);
+        _ = task.ContinueWith(t => FreeSlot(t), TaskScheduler.Default);
 
         return true;
+    }
+
+    // A run that ended frees a place: when runs were waiting for one, the worker looks again now.
+    private void FreeSlot(Task finished)
+    {
+        _running.TryRemove(finished, out _);
+
+        _wake.Signal();
     }
 
     /// <summary>Reads what the worker needs through the status reader: the settings row's key is never decrypted by a poll.</summary>
@@ -131,7 +147,9 @@ public static class AssistantRunRegistration
 {
     public static IServiceCollection AddSquidAssistantRuns(this IServiceCollection services)
     {
+        services.AddScoped<IAssistantRunGate, AssistantRunGate>();
         services.AddScoped<AssistantRunExecution>();
+        services.AddSingleton<IAssistantRetryPacing, AssistantRetryPacing>();
 
         return services.AddHostedService<AssistantRunWorker>();
     }

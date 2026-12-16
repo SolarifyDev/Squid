@@ -1,3 +1,6 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Message.Response;
@@ -12,6 +15,9 @@ public interface ISpaceDataProvider : IScopedDependency
     Task AddAsync(Space space, bool forceSave = true, CancellationToken ct = default);
     Task UpdateAsync(Space space, bool forceSave = true, CancellationToken ct = default);
     Task DeleteAsync(Space space, bool forceSave = true, CancellationToken ct = default);
+
+    /// <summary>Deletes the space and runs <paramref name="alsoInTransaction"/> with the database transaction the delete runs in; both commit together, and a failure of either rolls both back.</summary>
+    Task DeleteWithAsync(Space space, Func<DbTransaction, CancellationToken, Task> alsoInTransaction, CancellationToken ct = default);
 }
 
 public class SpaceDataProvider(IUnitOfWork unitOfWork, IRepository repository) : ISpaceDataProvider
@@ -55,5 +61,32 @@ public class SpaceDataProvider(IUnitOfWork unitOfWork, IRepository repository) :
         await repository.DeleteAsync(space, ct).ConfigureAwait(false);
 
         if (forceSave) await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteWithAsync(Space space, Func<DbTransaction, CancellationToken, Task> alsoInTransaction, CancellationToken ct = default)
+    {
+        var existingTransaction = repository.Database.CurrentTransaction;
+        if (existingTransaction != null)
+        {
+            await repository.DeleteAsync(space, ct).ConfigureAwait(false);
+            await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+            await alsoInTransaction(existingTransaction.GetDbTransaction(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        await using var transaction = await repository.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            await repository.DeleteAsync(space, ct).ConfigureAwait(false);
+            await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+            await alsoInTransaction(transaction.GetDbTransaction(), ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            repository.ClearChangeTracker();
+            throw;
+        }
     }
 }

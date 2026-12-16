@@ -18,7 +18,7 @@ public interface IAssistantRunStore : ISingletonDependency
     /// <summary>Extends the lease of the attempt; answers the run's status, or null when the attempt no longer holds the run (taken over, or ended).</summary>
     Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct);
 
-    /// <summary>Lets go of the run's lease at once, for a worker that is shutting down, so another replica claims the run without waiting for the lease to run out. Compare-and-set on the attempt; false when the attempt no longer holds the run.</summary>
+    /// <summary>Gives the run back at once, for a worker that is shutting down: a Running run is Queued again, so another replica claims it without waiting for the lease to run out and without it counting as a takeover; a Cancelling run keeps that status. Compare-and-set on the attempt; false when the attempt no longer holds the run.</summary>
     Task<bool> ReleaseLeaseAsync(Guid runId, int attempt, CancellationToken ct);
 
     Task<RunOwner> FindOwnerAsync(Guid conversationId, CancellationToken ct);
@@ -27,6 +27,12 @@ public interface IAssistantRunStore : ISingletonDependency
 
     /// <summary>Saves one finished turn: its messages in order (an assistant message and the tool results that answer its calls), and what it cost. All or nothing. False when the attempt lost the run.</summary>
     Task<bool> AppendTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, CancellationToken ct);
+
+    /// <summary>
+    /// The last turn of a run and its end in one transaction: the turn's messages and cost, <paramref name="events"/> (the turn's own), then the run finished Completed with its final <c>run.finished</c> event. Nothing can stop between the answer being saved
+    /// and the run being finished, so a run is never taken over with its answer already given. False when the attempt lost the run.
+    /// </summary>
+    Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct);
 
     /// <summary>Appends events to the run's stream, in order. False when the attempt lost the run.</summary>
     Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct);

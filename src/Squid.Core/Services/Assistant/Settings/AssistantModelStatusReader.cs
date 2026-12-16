@@ -9,8 +9,8 @@ public sealed class AssistantModelStatusReader(IRepository repository) : IAssist
 {
     public async Task<AssistantModelStatus> GetAsync(CancellationToken ct)
     {
-        var status = await repository.QueryNoTracking<AssistantModelSettings>(s => s.Id == AssistantModelSettings.SingletonId).Select(s => new AssistantModelStatus(s.Enabled, s.MaxConcurrentConversations, s.TestedFingerprint != null && s.TestedFingerprint != string.Empty)).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        var row = await repository.QueryNoTracking<AssistantModelSettings>(s => s.Id == AssistantModelSettings.SingletonId).Select(s => new { s.Enabled, s.Options, Tested = s.TestedFingerprint != null && s.TestedFingerprint != string.Empty }).FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
-        return status ?? AssistantModelStatus.Off;
+        return row == null ? AssistantModelStatus.Off : new AssistantModelStatus(row.Enabled, AssistantModelOptionCatalog.Resolve(AssistantModelOptionsJson.Parse(row.Options)), row.Tested);
     }
 }

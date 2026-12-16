@@ -1,3 +1,4 @@
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Squid.Api.Assistant;
@@ -8,8 +9,10 @@ using Squid.Core.Persistence.Entities.Assistant;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Assistant.Models;
+using Squid.Core.Services.Assistant.Identity.Exceptions;
 using Squid.Core.Services.Assistant.Models.Exceptions;
 using Squid.Core.Services.Assistant.Runs;
+using Squid.Core.Services.Assistant.Settings;
 using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Spaces;
 using Squid.Message.Enums.AiAgents;
@@ -25,8 +28,9 @@ public class AssistantRunExecutionTests
 {
     private readonly InMemoryRunStore _store = new();
     private readonly FakeAssistantModelDataProvider _settings = new();
-    private readonly Mock<ISpaceAgentPolicyService> _policies = new();
+    private readonly RunGateKit _gate;
     private readonly Mock<IPlanApprovals> _approvals = new();
+    private readonly ImmediateRetryPacing _pacing = new();
     private readonly ScriptedToolExecutor _tools;
     private readonly ClaimedRun _claim = new(Guid.NewGuid(), Guid.NewGuid(), 1, AssistantRunStatus.Running);
 
@@ -38,12 +42,12 @@ public class AssistantRunExecutionTests
     {
         _store.Messages.Add(ModelMessage.FromUser("what projects exist"));
         _tools = new ScriptedToolExecutor(_ => _toolFailure != null ? throw _toolFailure : _toolAnswer);
-        _policies.Setup(p => p.GetAsync(It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SpaceAgentPolicyDto { AgentAccess = AgentAccess.Enabled });
+        _gate = new RunGateKit(_settings);
 
-        Configure(new AssistantModelLimits());
+        Configure(new AssistantModelOptions());
     }
 
-    private void Configure(AssistantModelLimits limits, bool enabled = true) => _settings.SaveAsync(new AssistantModelSettings { Enabled = enabled, Format = ScriptedModel.Name, Endpoint = "https://m.example", Model = "m", ApiKey = "test-key-not-real", MaxConcurrentConversations = limits.MaxConcurrentConversations, MaxTurnsPerRun = limits.MaxTurnsPerRun, MaxOutputTokensPerTurn = limits.MaxOutputTokensPerTurn, MaxRunDurationSeconds = limits.MaxRunDurationSeconds }, CancellationToken.None).GetAwaiter().GetResult();
+    private void Configure(AssistantModelOptions options, bool enabled = true) => _settings.SaveAsync(new AssistantModelSettings { Enabled = enabled, Format = ScriptedModel.Name, Endpoint = "https://m.example", Model = "m", ApiKey = "test-key-not-real", Options = AssistantModelOptionsJson.Serialize(options) }, CancellationToken.None).GetAwaiter().GetResult();
 
     private static McpToolCatalog Catalog() => new(null, null, null, [McpToolDefinition.NamedRead("squid_call_read", "Read", "reads")]);
 
@@ -53,7 +57,7 @@ public class AssistantRunExecutionTests
 
         space.Setup(s => s.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 7, Name = "Payments" });
 
-        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, Catalog(), space.Object, _policies.Object, _approvals.Object);
+        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, Catalog(), space.Object, _gate.Gate, _approvals.Object, _pacing);
 
         await execution.RunAsync(claim ?? _claim, workerToken);
     }
@@ -77,7 +81,7 @@ public class AssistantRunExecutionTests
     [Fact]
     public async Task ARequest_CarriesTheSystemPromptWithTheSpaceName_TheAllowedTools_AndTheSettingsAnswerLimit()
     {
-        Configure(new AssistantModelLimits { MaxOutputTokensPerTurn = 777 });
+        Configure(new AssistantModelOptions { MaxOutputTokens = 777 });
         _model = new ScriptedModel((_, _) => ScriptedModel.Text("ok"));
 
         await RunAsync();
@@ -181,7 +185,7 @@ public class AssistantRunExecutionTests
     [Fact]
     public async Task TheTurnLimit_EndsTheRun_AfterThatManyTurns()
     {
-        Configure(new AssistantModelLimits { MaxTurnsPerRun = 3 });
+        Configure(new AssistantModelOptions { MaxSteps = 3 });
         _model = new ScriptedModel((n, _) => ScriptedModel.ToolCalls(null, Call($"c{n}")));
 
         await RunAsync();
@@ -189,32 +193,33 @@ public class AssistantRunExecutionTests
         _model.Requests.Count.ShouldBe(3);
         _store.Turns.ShouldBe(3);
         _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.LimitReached);
-        _store.Outcome.ErrorMessage.ShouldContain("3 turns");
+        _store.Outcome.ErrorMessage.ShouldContain("3 model calls");
     }
 
     [Fact]
-    public async Task AnAnswerCutOffByTheOutputLimit_IsSavedAsFarAsItWent_AndFailsTheRunAsLimitReached()
+    public async Task AnAnswerCutOffByTheOutputLimit_ThatTheModelCannotContinue_IsSavedAsFarAsItWent_AndFailsTheRunAsLimitReached()
     {
-        _model = new ScriptedModel((_, _) => ScriptedModel.Text("The projects are alp", ModelStopReason.MaxTokens));
+        Configure(new AssistantModelOptions { MaxOutputTokens = 777 });
+        _model = new ScriptedModel((n, _) => n == 1 ? ScriptedModel.Text("The projects are alp", ModelStopReason.MaxTokens) : ScriptedModel.Text(string.Empty, ModelStopReason.MaxTokens));
 
         await RunAsync();
 
         _store.Messages.Last().Text.ShouldBe("The projects are alp");
         _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.LimitReached);
-        _store.Outcome.ErrorMessage.ShouldContain("output tokens");
+        _store.Outcome.ErrorMessage.ShouldContain("777 output tokens");
     }
 
     [Fact]
     public async Task TheDurationLimit_StopsAModelThatNeverAnswers_AndFailsTheRunAsLimitReached()
     {
-        Configure(new AssistantModelLimits { MaxRunDurationSeconds = 1 });
+        _gate.Status.LimitsOverride = AssistantModelOptionCatalog.Resolve(null) with { MaxRunDuration = TimeSpan.FromSeconds(1) };
         _model = new ScriptedModel((_, _) => Endless());
 
         await RunAsync();
 
         _store.Outcome.Status.ShouldBe(AssistantRunStatus.Failed);
         _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.LimitReached);
-        _store.Outcome.ErrorMessage.ShouldContain("1 seconds");
+        _store.Outcome.ErrorMessage.ShouldContain("0.02 minutes");
     }
 
     private static IEnumerable<ModelStreamEvent> Endless()
@@ -284,6 +289,50 @@ public class AssistantRunExecutionTests
         _model.Requests.Count.ShouldBe(1, "and it stopped asking the model");
     }
 
+    public static IEnumerable<object[]> ShortDatabaseFailures() =>
+    [
+        [new Npgsql.NpgsqlException("the connection broke", new IOException("reset by peer"))],
+        [new TimeoutException("the command timed out")],
+        [new InvalidOperationException("wrapped", new Npgsql.NpgsqlException("the connection broke", new IOException("reset by peer")))]
+    ];
+
+    [Theory]
+    [MemberData(nameof(ShortDatabaseFailures))]
+    public async Task AShortDatabaseFailure_WritingAnEvent_DoesNotEndTheRun_ItsLeaseRunsOutAndAnotherWorkerTakesItOver(Exception failure)
+    {
+        _model = new ScriptedModel((_, _) => ScriptedModel.Text("an answer"));
+        _store.BeforeEventWrite = count => { if (count == 1) throw failure; };
+
+        await RunAsync();
+
+        _store.Outcome.ShouldBeNull("the run is not failed as Internal: it continues elsewhere");
+        _store.Ended.ShouldBeFalse();
+        _store.Released.ShouldBeEmpty("nothing is written to a database that just failed; the lease runs out, and the takeover counts toward its bound");
+    }
+
+    [Fact]
+    public async Task AShortDatabaseFailure_SavingATurn_DoesNotEndTheRun_Either()
+    {
+        _model = new ScriptedModel((_, _) => ScriptedModel.Text("an answer"));
+        _store.BeforeTurnWrite = () => throw new Npgsql.NpgsqlException("the connection broke", new IOException("reset by peer"));
+
+        await RunAsync();
+
+        _store.Outcome.ShouldBeNull();
+        _store.Messages.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ADatabaseFailureThatIsNotShort_StillEndsTheRunAsInternal()
+    {
+        _model = new ScriptedModel((_, _) => ScriptedModel.Text("an answer"));
+        _store.BeforeEventWrite = count => { if (count == 1) throw new InvalidOperationException("a constraint failed"); };
+
+        await RunAsync();
+
+        _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.Internal);
+    }
+
     [Fact]
     public async Task AWorkerThatIsShuttingDown_WritesNothingButReleasesItsLease_SoTheRunIsTakenOverAtOnce()
     {
@@ -309,7 +358,7 @@ public class AssistantRunExecutionTests
     [Fact]
     public async Task TheAssistantSwitchedOffBetweenTheMessageAndTheRun_FailsTheRunAsDisabled()
     {
-        Configure(new AssistantModelLimits(), enabled: false);
+        Configure(new AssistantModelOptions(), enabled: false);
         _model = new ScriptedModel((_, _) => ScriptedModel.Text("never"));
 
         await RunAsync();
@@ -323,7 +372,7 @@ public class AssistantRunExecutionTests
     [Fact]
     public async Task AnAssistantWithNoSettingsRowAtAll_FailsTheRunAsDisabled_Too()
     {
-        var execution = new AssistantRunExecution(_store, new FakeAssistantModelDataProvider(), new ModelClientRegistry([new ScriptedModel((_, _) => ScriptedModel.Text("never"))]), _tools, Catalog(), new Mock<ISpaceDataProvider>().Object, _policies.Object, _approvals.Object);
+        var execution = new AssistantRunExecution(_store, new FakeAssistantModelDataProvider(), new ModelClientRegistry([new ScriptedModel((_, _) => ScriptedModel.Text("never"))]), _tools, Catalog(), new Mock<ISpaceDataProvider>().Object, _gate.Gate, _approvals.Object, _pacing);
 
         await execution.RunAsync(_claim, CancellationToken.None);
 
@@ -333,7 +382,7 @@ public class AssistantRunExecutionTests
     [Fact]
     public async Task ASpaceThatDisablesAiAgentsBetweenTheMessageAndTheRun_FailsTheRunAsDisabled_BeforeAnyTool()
     {
-        _policies.Setup(p => p.GetAsync(It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SpaceAgentPolicyDto { AgentAccess = AgentAccess.Disabled });
+        _gate.Policies.Setup(p => p.GetAsync(It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SpaceAgentPolicyDto { AgentAccess = AgentAccess.Disabled });
         _model = new ScriptedModel((_, _) => ScriptedModel.Text("never"));
 
         await RunAsync();
@@ -342,17 +391,128 @@ public class AssistantRunExecutionTests
         _tools.Calls.ShouldBeEmpty();
     }
 
+    // ── A run with no time limit asks again before every model call ─────────
+
+    // The first model call asks for a tool; while that tool runs, `change` happens. The second call must not be made when `change` takes the run's right to go on.
+    private async Task RunWhere(Action change)
+    {
+        _tools.OnCall = change;
+        _model = new ScriptedModel((n, _) => n == 1 ? ScriptedModel.ToolCalls(null, Call()) : ScriptedModel.Text("never reached"));
+
+        await RunAsync();
+    }
+
+    [Fact]
+    public async Task TheAssistantSwitchedOffWhileARunWorks_EndsItBeforeTheNextModelCall()
+    {
+        await RunWhere(() => _settings.Row.Enabled = false);
+
+        _model.Requests.Count.ShouldBe(1);
+        _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.AssistantDisabled);
+        _store.Outcome.ErrorMessage.ShouldContain("switched off");
+    }
+
+    [Fact]
+    public async Task TheUserDisabledWhileARunWorks_EndsItBeforeTheNextModelCall()
+    {
+        await RunWhere(() => _gate.Principals.Setup(p => p.BuildAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ThrowsAsync(new AssistantUserDisabledException(42)));
+
+        _model.Requests.Count.ShouldBe(1);
+        _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.AssistantDisabled);
+        _store.Outcome.ErrorMessage.ShouldContain("no longer an active user");
+    }
+
+    [Fact]
+    public async Task TheUserRemovedFromTheSpaceWhileARunWorks_EndsItBeforeTheNextModelCall()
+    {
+        await RunWhere(() => _gate.Membership.Setup(m => m.IsMemberAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(false));
+
+        _model.Requests.Count.ShouldBe(1);
+        _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.AssistantDisabled);
+        _store.Outcome.ErrorMessage.ShouldContain("no longer a member");
+    }
+
+    [Fact]
+    public async Task TheSpaceDisablingAgentsWhileARunWorks_EndsItBeforeTheNextModelCall()
+    {
+        await RunWhere(() => _gate.Policies.Setup(p => p.GetAsync(It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SpaceAgentPolicyDto { AgentAccess = AgentAccess.Disabled }));
+
+        _model.Requests.Count.ShouldBe(1);
+        _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.AssistantDisabled);
+        _store.Outcome.ErrorMessage.ShouldContain("disabled in this space");
+    }
+
+    [Fact]
+    public async Task AChangedLimit_ReachesARunInFlight_AtItsNextModelCall()
+    {
+        _model = new ScriptedModel((n, _) => ScriptedModel.ToolCalls(null, Call($"c{n}")));
+        _tools.OnCall = () => Configure(new AssistantModelOptions { MaxSteps = 2 });
+
+        await RunAsync();
+
+        _model.Requests.Count.ShouldBe(2, "the limit was lowered to 2 while the first call's tool ran");
+        _store.Outcome.ErrorMessage.ShouldContain("2 model calls");
+    }
+
+    [Fact]
+    public async Task ALongRun_ReadsTheSettingsWithTheKeyOnce_AndTheKeylessStatusBeforeEveryCall()
+    {
+        _model = new ScriptedModel((n, _) => n < 4 ? ScriptedModel.ToolCalls(null, Call($"c{n}")) : ScriptedModel.Text("done"));
+
+        await RunAsync();
+
+        _model.Requests.Count.ShouldBe(4);
+        _settings.Reads.ShouldBe(1, "decrypting the key runs PBKDF2 with 600,000 iterations: once per run");
+        _gate.Status.Reads.ShouldBe(5, "once before the run starts and once before each of the four model calls");
+    }
+
+    [Fact]
+    public void TheGate_DoesNotDependOnTheDecryptingSettingsProvider()
+    {
+        typeof(AssistantRunGate).GetConstructors().Single().GetParameters().Select(p => p.ParameterType).ShouldNotContain(typeof(IAssistantModelDataProvider));
+    }
+
+    [Fact]
+    public async Task ARunWithNoTimeLimit_IsNotCutOffByASilentModel()
+    {
+        _model = new ScriptedModel((_, _) => SilentThenText());
+
+        await RunAsync();
+
+        _store.Outcome.ShouldBe(new RunOutcome(AssistantRunStatus.Completed));
+    }
+
+    private static IEnumerable<ModelStreamEvent> SilentThenText()
+    {
+        Thread.Sleep(1500);
+
+        return ScriptedModel.Text("answered after a long silence");
+    }
+
+    [Fact]
+    public async Task TheConnectionToTheModel_CarriesTheExtraFieldsAndOutputLimit_AndNoRequestTimeout()
+    {
+        Configure(new AssistantModelOptions { MaxOutputTokens = 900, ExtraRequestFields = System.Text.Json.JsonDocument.Parse("{\"reasoning_effort\":\"low\"}").RootElement.Clone() });
+        _model = new ScriptedModel((_, _) => ScriptedModel.Text("ok"));
+
+        await RunAsync();
+
+        _model.Connections.Single().RequestTimeout.ShouldBeNull("a run has no time limit unless the settings set one, and then it is the run's");
+        _model.Connections.Single().ExtraRequestFields["reasoning_effort"].GetValue<string>().ShouldBe("low");
+        _model.Connections.Single().MaxOutputTokens.ShouldBe(900);
+    }
+
     [Fact]
     public async Task ALongConversation_IsTrimmedInTheRequest_ButNothingSavedIsChanged()
     {
-        Configure(new AssistantModelLimits { MaxOutputTokensPerTurn = 100 });
+        Configure(new AssistantModelOptions { ContextWindowTokens = 8_000 });
 
-        var budget = AssistantConversationTrimmer.BudgetCharsFor(new AssistantModelLimits { MaxOutputTokensPerTurn = 100 });
+        var budget = AssistantConversationTrimmer.BudgetTokensFor(AssistantModelOptionCatalog.Resolve(new AssistantModelOptions { ContextWindowTokens = 8_000 }), AssistantConversationTrimmer.EstimateTokens(AssistantSystemPrompt.For("Payments")) + 40);
 
         for (var i = 0; i < 6; i++)
         {
             _store.Messages.AddRange([ModelMessage.FromAssistant($"old answer {i}"), ModelMessage.FromUser($"old question {i}")]);
-            _store.Messages.AddRange([ModelMessage.FromAssistant(null, [new ModelToolCall($"o{i}", "squid_call_read", "{}")]), ModelMessage.FromToolResult($"o{i}", new string('z', budget / 4))]);
+            _store.Messages.AddRange([ModelMessage.FromAssistant(null, [new ModelToolCall($"o{i}", "squid_call_read", "{}")]), ModelMessage.FromToolResult($"o{i}", new string('z', budget))]);
         }
 
         _store.Messages.Add(ModelMessage.FromUser("latest question"));

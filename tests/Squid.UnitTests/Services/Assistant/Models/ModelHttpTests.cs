@@ -22,7 +22,9 @@ public class ModelHttpTests
     [InlineData(500, typeof(ModelServerErrorException))]
     [InlineData(503, typeof(ModelServerErrorException))]
     [InlineData(400, typeof(ModelResponseInvalidException))]
-    [InlineData(302, typeof(ModelResponseInvalidException))]
+    [InlineData(302, typeof(ModelRedirectedException))]
+    [InlineData(307, typeof(ModelRedirectedException))]
+    [InlineData(301, typeof(ModelRedirectedException))]
     public async Task EveryFailureStatus_IsMappedToItsException_WithoutBodyOrKey(int status, Type expected)
     {
         var http = Http((_, _) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent($"{Body} {FakeKey}") }));
@@ -83,6 +85,36 @@ public class ModelHttpTests
     }
 
     [Fact]
+    public async Task WithNoRequestTimeout_ASilentModelIsWaitedFor_NotCutOff()
+    {
+        var http = Http(async (_, ct) =>
+        {
+            await Task.Delay(1500, ct);
+
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("data: late\n\n", Encoding.UTF8, "text/event-stream") };
+        });
+
+        (await Drain(http, timeout: null)).Select(e => e.Data).ShouldBe(["late"]);
+    }
+
+    [Fact]
+    public async Task TheRequest_AsksForHttp2_AndTakesHttp11IfTheServerHasNone_SoThePingsCanRun()
+    {
+        HttpRequestMessage seen = null;
+        var http = Http((request, _) =>
+        {
+            seen = request;
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("data: x\n\n") });
+        });
+
+        await Drain(http);
+
+        seen.Version.ShouldBe(HttpVersion.Version20);
+        seen.VersionPolicy.ShouldBe(HttpVersionPolicy.RequestVersionOrLower);
+    }
+
+    [Fact]
     public async Task ACallerCancellation_StaysACancellation()
     {
         using var cts = new CancellationTokenSource();
@@ -98,25 +130,27 @@ public class ModelHttpTests
     }
 
     [Fact]
-    public async Task ABrokenStream_IsUnreachable()
+    public async Task ABrokenStream_IsAConnectionLost()
     {
         var http = Http((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) }));
 
-        await Should.ThrowAsync<ModelUnreachableException>(() => Drain(http));
+        var ex = await Should.ThrowAsync<ModelConnectionLostException>(() => Drain(http));
+
+        ex.Message.ShouldContain("connection to the model was lost");
     }
 
     private static ModelHttp Http(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond)
     {
-        var factory = new Mock<ISquidHttpClientFactory>();
+        var factory = new Mock<IModelHttpClientFactory>();
 
-        factory.Setup(f => f.CreateClient(It.IsAny<TimeSpan?>(), It.IsAny<bool>(), It.IsAny<Dictionary<string, string>>())).Returns(() => new HttpClient(new StubHandler(respond)));
+        factory.Setup(f => f.Create()).Returns(() => new HttpClient(new StubHandler(respond)));
 
         return new ModelHttp(factory.Object);
     }
 
     private static async Task<List<SseEvent>> Drain(ModelHttp http, Dictionary<string, string> headers = null, TimeSpan? timeout = null, CancellationToken ct = default)
     {
-        var connection = new ModelConnection("https://model.example/v1", FakeKey, "m", timeout ?? TimeSpan.FromSeconds(10));
+        var connection = new ModelConnection("https://model.example/v1", FakeKey, "m", timeout);
         var events = new List<SseEvent>();
 
         await foreach (var sse in http.PostEventsAsync(connection, "https://model.example/v1/x", headers ?? new Dictionary<string, string>(), "{\"a\":1}", ct)) events.Add(sse);

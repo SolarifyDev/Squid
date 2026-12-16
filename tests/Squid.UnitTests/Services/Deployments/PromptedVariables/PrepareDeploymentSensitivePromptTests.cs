@@ -57,6 +57,27 @@ public sealed class PrepareDeploymentSensitivePromptTests
         _seen.Single(v => v.Name == "Db.Password").Value.ShouldBeEmpty();
     }
 
+    // What a REST or CI caller sends for a sensitive prompt in formValues: stored encrypted, and the run reads the very value it read before.
+    [Fact]
+    public async Task APlainValueForASensitivePrompt_StoredEncrypted_IsTheValueTheRunReads()
+    {
+        var variables = new[] { new VariableDto { Name = "Db.Password", IsSensitive = true, PromptLabel = "Database password", PromptRequired = true } };
+        var given = new Dictionary<string, string> { ["Db.Password"] = "s3cret" };
+        _protector.Setup(p => p.Protect("s3cret", PromptedFormValues.Context)).Returns("v2:cipher");
+
+        var (form, sensitive) = PromptedFormValues.SeparateSensitive(given, null, variables);
+        var stored = new DeploymentRequestPayload { EnforcePrompts = true, FormValues = form, SensitiveFormValues = PromptedFormValues.Protected(sensitive, _protector.Object) };
+
+        await RunAsync(new DeploymentRequestPayload { EnforcePrompts = true, FormValues = given }, sensitive: true);
+        var before = _seen.Single(v => v.Name == "Db.Password").Value;
+        await RunAsync(stored, sensitive: true);
+
+        stored.FormValues.ShouldBeEmpty();
+        stored.SensitiveFormValues.Values.ShouldBe(["v2:cipher"]);
+        _seen.Single(v => v.Name == "Db.Password").Value.ShouldBe(before);
+        _seen.Single(v => v.Name == "Db.Password").Value.ShouldBe("s3cret");
+    }
+
     [Fact]
     public async Task AnAgentsDeployment_WithoutTheValue_IsRefused_AndNothingIsDecrypted()
     {

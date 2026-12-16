@@ -13,7 +13,7 @@ public sealed partial class AssistantModelSettingsService
         Endpoint = settings.Endpoint,
         ApiKeyConfigured = !string.IsNullOrEmpty(settings.ApiKey),
         Model = settings.Model,
-        Limits = settings.ToLimits(),
+        Options = settings.ToOptions(),
         TestedSuccessfully = IsTested(settings),
         LastTestedDate = settings.TestedDate
     };
@@ -22,7 +22,7 @@ public sealed partial class AssistantModelSettingsService
     {
         if (string.IsNullOrEmpty(settings.TestedFingerprint)) return false;
 
-        var connection = new ModelConnection(settings.Endpoint, settings.ApiKey, settings.Model, TimeSpan.Zero);
+        var connection = new ModelConnection(settings.Endpoint, settings.ApiKey, settings.Model, null).WithOptions(settings.ToOptions());
 
         return settings.TestedFingerprint == AssistantModelFingerprint.Compute(settings.Format, connection);
     }
@@ -34,20 +34,19 @@ public sealed partial class AssistantModelSettingsService
         Endpoint = endpoint,
         Model = command.Model.Trim(),
         ApiKey = apiKey,
-        MaxConcurrentConversations = command.Limits.MaxConcurrentConversations,
-        MaxTurnsPerRun = command.Limits.MaxTurnsPerRun,
-        MaxOutputTokensPerTurn = command.Limits.MaxOutputTokensPerTurn,
-        MaxRunDurationSeconds = command.Limits.MaxRunDurationSeconds
+        Options = AssistantModelOptionsJson.Serialize(command.Options)
     };
 }
 
 public static class AssistantModelSettingsMapping
 {
-    public static AssistantModelLimits ToLimits(this AssistantModelSettings settings) => new()
+    public static AssistantModelOptions ToOptions(this AssistantModelSettings settings) => AssistantModelOptionsJson.Parse(settings.Options);
+
+    /// <summary>The connection with what the options send to the model: the extra request fields and the output limit.</summary>
+    public static ModelConnection WithOptions(this ModelConnection connection, AssistantModelOptions options)
     {
-        MaxConcurrentConversations = settings.MaxConcurrentConversations,
-        MaxTurnsPerRun = settings.MaxTurnsPerRun,
-        MaxOutputTokensPerTurn = settings.MaxOutputTokensPerTurn,
-        MaxRunDurationSeconds = settings.MaxRunDurationSeconds
-    };
+        var limits = AssistantModelOptionCatalog.Resolve(options);
+
+        return connection with { ExtraRequestFields = limits.ExtraRequestFields, MaxOutputTokens = limits.MaxOutputTokens };
+    }
 }

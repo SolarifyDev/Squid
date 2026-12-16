@@ -12,7 +12,15 @@ internal sealed class FakeAssistantModelDataProvider : IAssistantModelDataProvid
 {
     public AssistantModelSettings Row { get; private set; }
 
-    public Task<AssistantModelSettings> GetAsync(CancellationToken ct) => Task.FromResult(Row == null ? null : Clone(Row));
+    /// <summary>How many times the decrypting read was asked for: a run does it once, whatever its length.</summary>
+    public int Reads { get; private set; }
+
+    public Task<AssistantModelSettings> GetAsync(CancellationToken ct)
+    {
+        Reads++;
+
+        return Task.FromResult(Row == null ? null : Clone(Row));
+    }
 
     public Task SaveAsync(AssistantModelSettings settings, CancellationToken ct)
     {
@@ -38,7 +46,7 @@ internal sealed class FakeAssistantModelDataProvider : IAssistantModelDataProvid
     private static AssistantModelSettings Clone(AssistantModelSettings s) => new()
     {
         Enabled = s.Enabled, Format = s.Format, Endpoint = s.Endpoint, Model = s.Model, ApiKey = s.ApiKey,
-        MaxConcurrentConversations = s.MaxConcurrentConversations, MaxTurnsPerRun = s.MaxTurnsPerRun, MaxOutputTokensPerTurn = s.MaxOutputTokensPerTurn, MaxRunDurationSeconds = s.MaxRunDurationSeconds,
+        Options = s.Options,
         TestedFingerprint = s.TestedFingerprint, TestedDate = s.TestedDate
     };
 }

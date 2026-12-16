@@ -9,15 +9,23 @@ namespace Squid.Core.Services.Assistant.Models.Formats.Anthropic;
 
 /// <summary>
 /// Turns the events of a streamed Messages answer into <see cref="ModelStreamEvent"/>s. A tool call is a <c>tool_use</c> content block whose input arrives as
-/// <c>input_json_delta</c> fragments; it is reported at the block's <c>content_block_stop</c>. Blocks of other types (thinking) are ignored.
+/// <c>input_json_delta</c> fragments; it is reported at the block's <c>content_block_stop</c>. Thinking blocks (<c>thinking_delta</c>, then one <c>signature_delta</c>; <c>redacted_thinking</c> whole) are never answer text: they are kept,
+/// in order, as the message's provider state, because within a tool-use turn they must go back unmodified (https://platform.claude.com/docs/en/build-with-claude/thinking#preserving-thinking-blocks).
 /// </summary>
-public sealed class AnthropicStreamParser
+public sealed class AnthropicStreamParser(string model = null)
 {
     private readonly Dictionary<int, PendingToolUse> _toolUses = new();
     private readonly StringBuilder _text = new();
     private readonly List<ModelToolCall> _completed = new();
+    private readonly List<ThinkingBlock> _thinking = new();
+    private readonly Dictionary<int, ThinkingBlock> _openThinking = new();
 
+    private int _stateChars;
+
+    // input_tokens excludes what was read from or written to the cache (https://platform.claude.com/docs/en/build-with-claude/prompt-caching#tracking-cache-performance), so the three are kept apart and summed.
     private int _inputTokens;
+    private int _cacheWriteTokens;
+    private int _cacheReadTokens;
     private int _outputTokens;
     private string _stopReason;
 
@@ -57,11 +65,11 @@ public sealed class AnthropicStreamParser
     public IEnumerable<ModelStreamEvent> End()
     {
         if (_stopReason == null)
-            throw new ModelResponseInvalidException("the stream ended before the answer finished");
+            throw new ModelStreamEndedEarlyException();
 
-        var message = ModelMessage.FromAssistant(_text.Length == 0 ? null : _text.ToString(), _completed.ToList());
+        var message = ModelMessage.FromAssistant(_text.Length == 0 ? null : _text.ToString(), _completed.ToList(), BuildProviderState());
 
-        return [new ModelFinished(message, MapStopReason(), new ModelUsage(_inputTokens, _outputTokens))];
+        return [new ModelFinished(message, MapStopReason(), new ModelUsage(_inputTokens + _cacheWriteTokens + _cacheReadTokens, _outputTokens))];
     }
 
     private static JsonNode Parse(string data)
@@ -78,17 +86,29 @@ public sealed class AnthropicStreamParser
 
     private IEnumerable<ModelStreamEvent> Started(JsonNode data)
     {
-        _inputTokens = data["message"]?["usage"]?["input_tokens"]?.GetValue<int>() ?? 0;
+        ReadUsage(data["message"]?["usage"]);
 
         return [];
     }
+
+    private ModelProviderState BuildProviderState()
+    {
+        if (_thinking.Count == 0) return null;
+
+        var blocks = new JsonArray(_thinking.Select(b => (JsonNode)b.ToJson()).ToArray());
+
+        return new ModelProviderState(Kind, model, blocks.ToJsonString());
+    }
+
+    private const string Kind = "anthropic";
 
     private IEnumerable<ModelStreamEvent> BlockStarted(JsonNode data)
     {
         var block = data["content_block"];
 
-        if (block?["type"]?.GetValue<string>() == "tool_use")
-            _toolUses[IndexOf(data)] = new PendingToolUse(block["id"]?.GetValue<string>(), block["name"]?.GetValue<string>());
+        if (block?["type"]?.GetValue<string>() == "tool_use") StartToolUse(IndexOf(data), block);
+
+        if (block?["type"]?.GetValue<string>() is "thinking" or "redacted_thinking") StartThinking(IndexOf(data), block);
 
         var initialText = block?["type"]?.GetValue<string>() == "text" ? block["text"]?.GetValue<string>() : null;
 
@@ -104,16 +124,72 @@ public sealed class AnthropicStreamParser
             case "text_delta":
                 return TextEvent(delta["text"]?.GetValue<string>());
             case "input_json_delta" when _toolUses.TryGetValue(IndexOf(data), out var toolUse):
-                toolUse.Input.Append(delta["partial_json"]?.GetValue<string>());
+                AppendInput(toolUse, delta["partial_json"]?.GetValue<string>());
+                return [];
+            case "thinking_delta" when _openThinking.TryGetValue(IndexOf(data), out var thinking):
+                Keep(thinking.Thinking, delta["thinking"]?.GetValue<string>());
+                return [];
+            case "signature_delta" when _openThinking.TryGetValue(IndexOf(data), out var signed):
+                signed.Signature = Keep(signed.Signature, delta["signature"]?.GetValue<string>());
                 return [];
             default:
                 return [];
         }
     }
 
+    private void StartToolUse(int index, JsonNode block)
+    {
+        ModelStreamLimits.EnsureAnotherToolCallFits(_toolUses.Count + _completed.Count);
+
+        _toolUses[index] = new PendingToolUse(block["id"]?.GetValue<string>(), block["name"]?.GetValue<string>());
+    }
+
+    private void StartThinking(int index, JsonNode block)
+    {
+        var redacted = block["type"]?.GetValue<string>() == "redacted_thinking";
+        var kept = new ThinkingBlock(redacted) { Signature = Keep(string.Empty, block["signature"]?.GetValue<string>()), Data = redacted ? Keep(string.Empty, block["data"]?.GetValue<string>()) : null };
+
+        Keep(kept.Thinking, block["thinking"]?.GetValue<string>());
+
+        _thinking.Add(kept);
+
+        if (!redacted) _openThinking[index] = kept;
+    }
+
+    // What is kept of the thinking counts with the answer's text towards the size limit.
+    private void Keep(StringBuilder into, string added)
+    {
+        if (string.IsNullOrEmpty(added)) return;
+
+        ModelStreamLimits.EnsureAnswerTextFits(_text.Length + _stateChars, added.Length);
+
+        _stateChars += added.Length;
+        into.Append(added);
+    }
+
+    private string Keep(string kept, string added)
+    {
+        if (string.IsNullOrEmpty(added)) return kept;
+
+        ModelStreamLimits.EnsureAnswerTextFits(_text.Length + _stateChars, added.Length);
+
+        _stateChars += added.Length;
+
+        return kept + added;
+    }
+
+    private static void AppendInput(PendingToolUse toolUse, string fragment)
+    {
+        ModelStreamLimits.EnsureToolArgumentsFit(toolUse.Input.Length, fragment?.Length ?? 0);
+
+        toolUse.Input.Append(fragment);
+    }
+
     private IEnumerable<ModelStreamEvent> TextEvent(string text)
     {
         if (string.IsNullOrEmpty(text)) return [];
+
+        ModelStreamLimits.EnsureAnswerTextFits(_text.Length, text.Length);
 
         _text.Append(text);
 
@@ -122,6 +198,8 @@ public sealed class AnthropicStreamParser
 
     private IEnumerable<ModelStreamEvent> BlockStopped(JsonNode data)
     {
+        _openThinking.Remove(IndexOf(data));
+
         if (!_toolUses.Remove(IndexOf(data), out var toolUse)) return [];
 
         var call = toolUse.Complete();
@@ -134,9 +212,18 @@ public sealed class AnthropicStreamParser
     private IEnumerable<ModelStreamEvent> MessageDelta(JsonNode data)
     {
         _stopReason = data["delta"]?["stop_reason"]?.GetValue<string>() ?? _stopReason;
-        _outputTokens = data["usage"]?["output_tokens"]?.GetValue<int>() ?? _outputTokens;
+        ReadUsage(data["usage"]);
 
         return [];
+    }
+
+    // The figures of message_delta are cumulative, so a field it carries replaces what message_start said; a field it leaves out keeps it.
+    private void ReadUsage(JsonNode usage)
+    {
+        _inputTokens = usage?["input_tokens"]?.GetValue<int>() ?? _inputTokens;
+        _cacheWriteTokens = usage?["cache_creation_input_tokens"]?.GetValue<int>() ?? _cacheWriteTokens;
+        _cacheReadTokens = usage?["cache_read_input_tokens"]?.GetValue<int>() ?? _cacheReadTokens;
+        _outputTokens = usage?["output_tokens"]?.GetValue<int>() ?? _outputTokens;
     }
 
     private IEnumerable<ModelStreamEvent> Stopped()
@@ -166,6 +253,17 @@ public sealed class AnthropicStreamParser
         _ => ModelStopReason.Other
     };
 
+    private sealed class ThinkingBlock(bool redacted)
+    {
+        public StringBuilder Thinking { get; } = new();
+
+        public string Signature { get; set; } = string.Empty;
+
+        public string Data { get; init; }
+
+        public JsonObject ToJson() => redacted ? new JsonObject { ["type"] = "redacted_thinking", ["data"] = Data } : new JsonObject { ["type"] = "thinking", ["thinking"] = Thinking.ToString(), ["signature"] = Signature };
+    }
+
     private sealed class PendingToolUse(string id, string name)
     {
         public StringBuilder Input { get; } = new();
@@ -174,24 +272,7 @@ public sealed class AnthropicStreamParser
         {
             if (string.IsNullOrEmpty(name)) throw new ModelResponseInvalidException("a tool call has no name");
 
-            var arguments = Input.Length == 0 ? "{}" : Input.ToString();
-
-            EnsureJsonObject(arguments);
-
-            return new ModelToolCall(id, name, arguments);
-        }
-
-        private static void EnsureJsonObject(string arguments)
-        {
-            try
-            {
-                if (JsonNode.Parse(arguments) is JsonObject) return;
-            }
-            catch (JsonException)
-            {
-            }
-
-            throw new ModelResponseInvalidException("the arguments of a tool call are not a JSON object");
+            return ModelToolArguments.ToCall(id, name, Input.ToString());
         }
     }
 }

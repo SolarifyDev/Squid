@@ -11,6 +11,14 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 {
     private const string UniqueViolation = "23505";
 
+    /// <summary>The most runs a person may have in progress at once across their conversations (queued, working, cancelling or waiting for an approval). A message that would be one more is refused.</summary>
+    public const int MaxActiveRunsPerUser = 10;
+
+    /// <summary>Serialises the sends of one person across their conversations (a transaction-scoped lock, released with the transaction), so the cap is exact: two conversations sending at once cannot both take the last place.</summary>
+    public const string LockUserRunsSql = "SELECT pg_advisory_xact_lock(4210731, $1)";
+
+    public const string CountActiveRunsSql = "SELECT count(*) FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE c.user_id = $1 AND r.status IN ('Queued', 'Running', 'Cancelling', 'AwaitingApproval')";
+
     private const string ConversationColumns = "id, space_id, title, created_date, updated_date";
 
     private const string RunColumns = "id, conversation_id, status, error_kind, error_message, input_tokens, output_tokens, created_date, started_date, finished_date";
@@ -46,6 +54,17 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
     private const string RejectAwaitedSql = "UPDATE plan_approval SET status = 3, decided_at = now() WHERE run_id = $1 AND status = 1 AND EXISTS (SELECT 1 FROM assistant_run WHERE id = $1 AND conversation_id = $2 AND status = 'AwaitingApproval')";
 
     private const string InsertFinalEventSql = "INSERT INTO assistant_event (run_id, seq, kind, payload_json) SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3 FROM assistant_event WHERE run_id = $1";
+
+    private const string HasActiveRunSql = "SELECT 1 FROM assistant_run WHERE conversation_id = $1 AND status IN ('Queued', 'Running', 'Cancelling', 'AwaitingApproval') LIMIT 1";
+
+    // plan_approval has no foreign key to the run, so what a run left is removed by its id, whatever the approval's status; the rest of the conversation goes with its row (messages, runs and events cascade).
+    private const string DeleteApprovalsSql = "DELETE FROM plan_approval WHERE run_id IN (SELECT id FROM assistant_run WHERE conversation_id = $1)";
+
+    private const string DeleteConversationSql = "DELETE FROM assistant_conversation WHERE id = $1";
+
+    private const string DeleteSpaceApprovalsSql = "DELETE FROM plan_approval WHERE run_id IN (SELECT r.id FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE c.space_id = $1)";
+
+    private const string DeleteSpaceConversationsSql = "DELETE FROM assistant_conversation WHERE space_id = $1";
 
     private const string EventsSql = "SELECT seq, kind, payload_json, created_date FROM assistant_event WHERE run_id = $1 AND seq > $2 ORDER BY seq LIMIT $3";
 
@@ -85,6 +104,7 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
         await LockOwnConversationAsync(connection, transaction, conversationId, userId, ct).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, LockUserRunsSql, userId).ConfigureAwait(false);
 
         var message = await InsertUserMessageAsync(connection, transaction, conversationId, text, ct).ConfigureAwait(false);
 
@@ -92,6 +112,7 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
         var run = await InsertQueuedRunAsync(connection, transaction, conversationId, ct).ConfigureAwait(false);
 
+        await EnsureWithinRunLimitAsync(connection, transaction, userId, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         return new AssistantMessageSentDto { Message = message, Run = run };
@@ -115,6 +136,28 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         return await FindRunAsync(conversationId, runId, ct).ConfigureAwait(false);
     }
 
+    public async Task DeleteAsync(Guid conversationId, int userId, CancellationToken ct)
+    {
+        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        await LockOwnConversationAsync(connection, transaction, conversationId, userId, ct).ConfigureAwait(false);
+        await EnsureNoActiveRunAsync(connection, transaction, conversationId, ct).ConfigureAwait(false);
+
+        await AssistantDb.ExecuteAsync(connection, transaction, DeleteApprovalsSql, conversationId).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, DeleteConversationSql, conversationId).ConfigureAwait(false);
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteBySpaceAsync(int spaceId, System.Data.Common.DbTransaction transaction, CancellationToken ct)
+    {
+        var npgsql = (NpgsqlTransaction)transaction;
+
+        await AssistantDb.ExecuteAsync(npgsql.Connection, npgsql, DeleteSpaceApprovalsSql, spaceId).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(npgsql.Connection, npgsql, DeleteSpaceConversationsSql, spaceId).ConfigureAwait(false);
+    }
+
     public Task<List<AssistantEventDto>> ListEventsAsync(Guid runId, long after, int take, CancellationToken ct) => db.QueryAsync(EventsSql, [runId, after, take], ReadEvent, ct);
 
     private static async Task LockOwnConversationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid conversationId, int userId, CancellationToken ct)
@@ -123,6 +166,23 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
         if (locked.Count == 0)
             throw new AssistantConversationNotFoundException(conversationId);
+    }
+
+    // After the insert, so a conversation that already has a run answers 409 first; the new run counts itself, and the transaction ends here without committing when it is over the limit.
+    private static async Task EnsureWithinRunLimitAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, int userId, CancellationToken ct)
+    {
+        var active = (await AssistantDb.QueryAsync(connection, transaction, CountActiveRunsSql, [userId], r => r.GetInt64(0), ct).ConfigureAwait(false)).Single();
+
+        if (active > MaxActiveRunsPerUser)
+            throw new AssistantTooManyRunsException(MaxActiveRunsPerUser);
+    }
+
+    private static async Task EnsureNoActiveRunAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid conversationId, CancellationToken ct)
+    {
+        var active = await AssistantDb.QueryAsync(connection, transaction, HasActiveRunSql, [conversationId], r => r.GetInt32(0), ct).ConfigureAwait(false);
+
+        if (active.Count > 0)
+            throw new AssistantRunActiveException(conversationId);
     }
 
     private static async Task<AssistantMessageDto> InsertUserMessageAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid conversationId, string text, CancellationToken ct)

@@ -19,6 +19,7 @@ public class AssistantErrorKindsTests
     {
         { new AssistantNotEnabledException(), "AssistantNotEnabled", HttpStatusCode.Conflict },
         { new AssistantRunActiveException(Guid.NewGuid()), "AssistantRunActive", HttpStatusCode.Conflict },
+        { new AssistantTooManyRunsException(10), "AssistantTooManyRuns", HttpStatusCode.TooManyRequests },
         { new AssistantSpaceDisabledException(1), "AssistantSpaceDisabled", HttpStatusCode.Forbidden },
         { new AssistantSpaceNotAccessibleException(1), "AssistantSpaceNotAccessible", HttpStatusCode.Forbidden },
         { new AssistantSpaceRequiredException(), "AssistantSpaceRequired", HttpStatusCode.BadRequest },
@@ -50,6 +51,7 @@ public class AssistantErrorKindsTests
     {
         AssistantNotEnabledException.ErrorKind.ShouldBe("AssistantNotEnabled");
         AssistantRunActiveException.ErrorKind.ShouldBe("AssistantRunActive");
+        AssistantTooManyRunsException.ErrorKind.ShouldBe("AssistantTooManyRuns");
         AssistantSpaceDisabledException.ErrorKind.ShouldBe("AssistantSpaceDisabled");
         AssistantSpaceNotAccessibleException.ErrorKind.ShouldBe("AssistantSpaceNotAccessible");
         AssistantSpaceRequiredException.ErrorKind.ShouldBe("AssistantSpaceRequired");

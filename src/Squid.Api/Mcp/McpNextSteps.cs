@@ -306,6 +306,7 @@ public static class McpNextSteps
         // The in-product assistant's conversations and settings (a person's own web client; an agent meets them only through a mistaken call)
         [AssistantNotEnabledException.ErrorKind] = TellTheUser,
         [AssistantRunActiveException.ErrorKind] = "The assistant is still answering in this conversation: wait for its run to finish or cancel it, then send again.",
+        [AssistantTooManyRunsException.ErrorKind] = "The user already has the most assistant answers in progress that are allowed at once: tell the user to wait for one to finish or cancel one; do not retry.",
         [AssistantSpaceDisabledException.ErrorKind] = "AI agents are disabled in this space, so the assistant is too; tell the user, and do not retry.",
         [AssistantSpaceNotAccessibleException.ErrorKind] = "The user is not a member of this space: tell the user, and do not retry.",
         [AssistantSpaceRequiredException.ErrorKind] = "Pass spaceId (or the X-Space-Id header), then call again.",

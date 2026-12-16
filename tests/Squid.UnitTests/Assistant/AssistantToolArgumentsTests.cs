@@ -51,4 +51,12 @@ public class AssistantToolArgumentsTests
     {
         Should.Throw<AssistantToolArgumentsInvalidException>(() => AssistantToolArguments.Of("squid_get_context", json, 3)).Tool.ShouldBe("squid_get_context");
     }
+
+    [Theory]
+    [InlineData("{\"a\":1,\"a\":2}")]
+    [InlineData("{\"x\":{\"a\":1,\"a\":2}}")]
+    public void ADuplicateKey_IsAnInvalidArgumentsError_NotAnArgumentException(string json)
+    {
+        Should.Throw<AssistantToolArgumentsInvalidException>(() => AssistantToolArguments.Of("squid_call_read", json, 3));
+    }
 }

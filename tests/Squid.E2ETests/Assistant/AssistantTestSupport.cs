@@ -12,6 +12,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Message.Constants;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
 using Squid.Message.Models.Assistant;
@@ -46,6 +47,52 @@ public static class AssistantTestSupport
         var set = await administrator.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Put, "/api/v2/spaces/agent-policy", new { spaceId, agentAccess = access, mediumRiskMode = 1 }, spaceId: null);
 
         set.Status.ShouldBe(System.Net.HttpStatusCode.OK, set.Raw);
+    }
+
+    // Like ReleaseWorldAsync, but its one step runs on a machine (not on the server) which sits in the environment and in a second one, Production: the test protects it, or not.
+    public static async Task<(DeliveryWorld World, int ReleaseId, int ProductionId)> SharedMachineReleaseWorldAsync<T>(ApiHostE2EFixture<T> fixture)
+    {
+        var world = await DeliverySeed.CreateAsync(fixture, $"sm-{Guid.NewGuid():N}"[..20]);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var production = new Squid.Core.Persistence.Entities.Deployments.Environment { Name = $"Production {suffix}", Slug = $"production-{suffix}", SpaceId = 1 };
+        var snapshotId = 0;
+
+        await fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            await repository.InsertAsync(production);
+            await unitOfWork.SaveChangesAsync();
+            await repository.InsertAsync(new Machine { Name = $"web-{suffix}", Slug = $"web-{suffix}", SpaceId = 1, Roles = "[\"web\"]", EnvironmentIds = $"[{world.EnvironmentId},{production.Id}]", Endpoint = "{\"CommunicationStyle\":\"None\"}" });
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        await fixture.Run<SquidDbContext, IDeploymentSnapshotService>(async (db, snapshots) =>
+        {
+            var processId = await db.Set<Project>().Where(p => p.Id == world.ProjectId).Select(p => p.DeploymentProcessId).SingleAsync();
+            var step = new DeploymentStep { ProcessId = processId, StepOrder = 1, Name = "Say hello", StepType = "Action", Condition = "Success", StartTrigger = "", PackageRequirement = "", IsRequired = true, CreatedDate = DateTimeOffset.UtcNow };
+
+            db.Set<DeploymentStep>().Add(step);
+            await db.SaveChangesAsync();
+
+            var action = new DeploymentAction { StepId = step.Id, ActionOrder = 1, Name = "Say hello", ActionType = SpecialVariables.ActionTypes.Script, IsRequired = true, CreatedDate = DateTimeOffset.UtcNow };
+
+            db.Set<DeploymentAction>().Add(action);
+            db.Set<DeploymentStepProperty>().Add(new DeploymentStepProperty { StepId = step.Id, PropertyName = SpecialVariables.Step.TargetRoles, PropertyValue = "web" });
+            await db.SaveChangesAsync();
+            db.Set<DeploymentActionProperty>().Add(new DeploymentActionProperty { ActionId = action.Id, PropertyName = SpecialVariables.Action.ScriptBody, PropertyValue = "echo hello" });
+            await db.SaveChangesAsync();
+
+            snapshotId = (await snapshots.SnapshotProcessFromIdAsync(processId)).Id;
+        });
+
+        var release = new Release { Version = "1.0.0", ProjectId = world.ProjectId, ChannelId = world.ChannelId, ProjectDeploymentProcessSnapshotId = snapshotId, SpaceId = 1, LastModifiedDate = DateTimeOffset.UtcNow };
+
+        await fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            await repository.InsertAsync(release);
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        return (world, release.Id, production.Id);
     }
 
     // A project with a release of its (empty) deployment process, and an environment its lifecycle allows: deployable.

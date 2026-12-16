@@ -123,7 +123,7 @@ public class RunbookHardeningRegressionTests
             stepReader.Object,
             new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = 10, OutcomeSettleMilliseconds = 0 },
             new McpSetting(),
-            guard.Object);
+            runbookTaskAccessGuard: guard.Object);
 
         var update = await waiter.WaitAsync(new WaitServerTaskProgressRequest { TaskId = 500, WaitSeconds = 5 });
 

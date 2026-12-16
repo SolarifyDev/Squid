@@ -10,8 +10,8 @@ namespace Squid.Core.Services.Assistant.Settings;
 
 public sealed partial class AssistantModelSettingsService(IAssistantModelDataProvider dataProvider, IModelClientRegistry registry, IAssistantModelConnectionTester tester) : IAssistantModelSettingsService
 {
-    /// <summary>A test never waits longer than this, whatever the run duration limit is.</summary>
-    public const int MaxTestSeconds = 60;
+    /// <summary>A test never waits longer than this for one request: a gateway may queue a request for minutes before the model starts.</summary>
+    public const int MaxTestSeconds = 300;
 
     public async Task<AssistantModelSettingsDto> GetAsync(CancellationToken ct)
     {
@@ -27,8 +27,8 @@ public sealed partial class AssistantModelSettingsService(IAssistantModelDataPro
         var endpoint = AssistantModelSettingsRules.NormalizeEndpoint(command.Endpoint);
         var apiKey = AssistantModelSettingsRules.ResolveKey(command.ApiKey, endpoint, stored);
 
-        EnsureValid(client, endpoint, apiKey, command.Model, command.Limits);
-        EnsureTestedWhenEnabled(command.Enabled, client.Kind, BuildConnection(endpoint, apiKey, command.Model, command.Limits), stored);
+        EnsureValid(client, endpoint, apiKey, command.Model, command.Options);
+        EnsureTestedWhenEnabled(command.Enabled, client.Kind, BuildConnection(endpoint, apiKey, command.Model, command.Options), stored);
 
         await dataProvider.SaveAsync(BuildSettings(command, client.Kind, endpoint, apiKey), ct).ConfigureAwait(false);
 
@@ -42,9 +42,11 @@ public sealed partial class AssistantModelSettingsService(IAssistantModelDataPro
         var endpoint = AssistantModelSettingsRules.NormalizeEndpoint(command.Endpoint);
         var apiKey = AssistantModelSettingsRules.ResolveKey(command.ApiKey, endpoint, stored);
 
-        EnsureValid(client, endpoint, apiKey, command.Model, stored?.ToLimits() ?? new AssistantModelLimits());
+        var options = command.Options ?? stored?.ToOptions() ?? new AssistantModelOptions();
 
-        var connection = BuildConnection(endpoint, apiKey, command.Model, stored?.ToLimits());
+        EnsureValid(client, endpoint, apiKey, command.Model, options);
+
+        var connection = BuildConnection(endpoint, apiKey, command.Model, options);
         var result = await tester.TestAsync(client, connection, ct).ConfigureAwait(false);
 
         if (result.Passed) await dataProvider.RecordTestPassedAsync(AssistantModelFingerprint.Compute(client.Kind, connection), ct).ConfigureAwait(false);

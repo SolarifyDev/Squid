@@ -57,7 +57,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
 
         foreach (var step in request.Steps.OrderBy(s => s.StepOrder))
         {
-            var planned = PlanStep(step, request, candidateTargets, blockers);
+            var planned = WithSkippedActions(PlanStep(step, request, candidateTargets, blockers), step, request);
 
             plannedSteps.Add(planned);
         }
@@ -158,6 +158,21 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
             Actions = actions
         };
     }
+
+    // ---------- skipped by request --------------------------------------
+
+    // What the request's skip list did to this step: the actions of it that were skipped, and whether that left the step with nothing to run (a step
+    // that would have run without the list). A step that does not run anyway (disabled, no action for this environment) is not said to be skipped by it.
+    private PlannedStep WithSkippedActions(PlannedStep planned, DeploymentStepDto step, DeploymentPlanRequest request)
+    {
+        var skipped = (step.Actions ?? new List<DeploymentActionDto>()).Where(a => request.SkipActionIds.Contains(a.Id)).Select(a => new PlannedSkippedAction(a.Id, a.Name)).ToList();
+
+        if (skipped.Count == 0) return planned;
+
+        return planned with { SkippedActions = skipped, IsSkippedByRequest = planned.Status == PlannedStepStatus.NoRunnableActions && WouldRunWithoutSkips(step, request) };
+    }
+
+    private bool WouldRunWithoutSkips(DeploymentStepDto step, DeploymentPlanRequest request) => !step.IsDisabled && FilterRunnableActions(step, request with { SkipActionIds = new HashSet<int>() }).Count > 0;
 
     // ---------- runnable action filtering -------------------------------
 

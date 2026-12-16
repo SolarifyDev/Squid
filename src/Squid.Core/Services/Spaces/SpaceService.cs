@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.Runbooks;
@@ -39,6 +40,7 @@ public class SpaceService(
     IUserRoleDataProvider userRoleDataProvider,
     IBuiltInFeedProvisioner builtInFeeds,
     IDefaultMachinePolicyProvisioner defaultMachinePolicies,
+    IAssistantConversationStore assistantConversations = null,
     IRunbookAggregateDataProvider runbookAggregateDataProvider = null,
     IGenericDataProvider genericDataProvider = null) : ISpaceService
 {
@@ -137,7 +139,18 @@ public class SpaceService(
             }
 
             await CleanupSpaceManagersAsync(space, token).ConfigureAwait(false);
-            await spaceDataProvider.DeleteAsync(space, ct: token).ConfigureAwait(false);
+
+            if (assistantConversations != null)
+            {
+                await spaceDataProvider.DeleteWithAsync(
+                    space,
+                    (transaction, innerToken) => assistantConversations.DeleteBySpaceAsync(id, transaction, innerToken),
+                    token).ConfigureAwait(false);
+            }
+            else
+            {
+                await spaceDataProvider.DeleteAsync(space, ct: token).ConfigureAwait(false);
+            }
         }
 
         if (genericDataProvider != null)

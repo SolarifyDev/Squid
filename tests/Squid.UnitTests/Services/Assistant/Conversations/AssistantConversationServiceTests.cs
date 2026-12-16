@@ -4,6 +4,7 @@ using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runs;
 using Squid.Core.Services.Identity;
 using Squid.Message.Commands.Assistant;
 using Squid.Message.Enums.AiAgents;
@@ -26,6 +27,7 @@ public class AssistantConversationServiceTests
     private readonly Mock<ISpaceMembershipResolver> _membership = new();
     private readonly Mock<ICallerOriginAccessor> _origin = new();
     private readonly Mock<ICurrentUser> _user = new();
+    private readonly Mock<IAssistantRunWake> _wake = new();
     private readonly FakeAssistantModelDataProvider _settings = new();
 
     private readonly AssistantConversationDto _own = new() { Id = Guid.NewGuid(), SpaceId = 7, Title = "t" };
@@ -45,11 +47,29 @@ public class AssistantConversationServiceTests
 
     private void Enable(bool enabled) => _settings.SaveAsync(new AssistantModelSettings { Enabled = enabled }, CancellationToken.None).GetAwaiter().GetResult();
 
-    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object);
+    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object, _wake.Object);
 
     private static CreateAssistantConversationCommand Create(int? space = 7) => new() { SpaceId = space, Title = " My chat " };
 
     private SendAssistantMessageCommand Send(string text = " what environments exist ") => new() { ConversationId = _own.Id, Text = text };
+
+    [Fact]
+    public async Task ASentMessage_WakesThisReplicasWorker_SoItsRunDoesNotWaitForTheIdlePolling()
+    {
+        await Service().SendAsync(Send(), CancellationToken.None);
+
+        _wake.Verify(w => w.Signal(), Times.Once);
+    }
+
+    [Fact]
+    public async Task AMessageTheStoreRefuses_WakesNothing()
+    {
+        _store.Setup(s => s.SendAsync(_own.Id, UserId, It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new AssistantTooManyRunsException(10));
+
+        await Should.ThrowAsync<AssistantTooManyRunsException>(() => Service().SendAsync(Send(), CancellationToken.None));
+
+        _wake.Verify(w => w.Signal(), Times.Never);
+    }
 
     [Fact]
     public async Task Create_StartsAConversationOfTheCaller_InAMemberSpaceWhereAgentsAreNotDisabled_WithATrimmedTitle()
@@ -191,5 +211,54 @@ public class AssistantConversationServiceTests
     public async Task Get_OfAConversationThatNeverRan_AnswersNoLastRun()
     {
         (await Service().GetAsync(_own.Id, CancellationToken.None)).LastRun.ShouldBeNull();
+    }
+
+    // ── The space of the conversation ───────────────────────────────────────
+
+    private void LoseTheSpace() => _membership.Setup(m => m.IsMemberAsync(UserId, 7, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+    [Fact]
+    public async Task AnOwnerWhoLostTheirSpace_FindsTheConversationNotFound_ToRead_Send_AndCancel()
+    {
+        LoseTheSpace();
+
+        await Should.ThrowAsync<AssistantConversationNotFoundException>(() => Service().GetAsync(_own.Id, CancellationToken.None));
+        await Should.ThrowAsync<AssistantConversationNotFoundException>(() => Service().GetRunAsync(_own.Id, Guid.NewGuid(), CancellationToken.None));
+        await Should.ThrowAsync<AssistantConversationNotFoundException>(() => Service().SendAsync(Send(), CancellationToken.None));
+        await Should.ThrowAsync<AssistantRunNotFoundException>(() => Service().CancelAsync(new CancelAssistantRunCommand { ConversationId = _own.Id, RunId = Guid.NewGuid() }, CancellationToken.None));
+
+        _store.Verify(s => s.ListMessagesAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _store.Verify(s => s.SendAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _store.Verify(s => s.CancelAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // ── Deleting ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Delete_AsksTheStoreToRemoveTheCallersConversation()
+    {
+        await Service().DeleteAsync(new DeleteAssistantConversationCommand { ConversationId = _own.Id }, CancellationToken.None);
+
+        _store.Verify(s => s.DeleteAsync(_own.Id, UserId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Delete_IsStillAllowed_WhenTheOwnerLostTheirSpace_ItIsTheirOwnData()
+    {
+        LoseTheSpace();
+
+        await Service().DeleteAsync(new DeleteAssistantConversationCommand { ConversationId = _own.Id }, CancellationToken.None);
+
+        _store.Verify(s => s.DeleteAsync(_own.Id, UserId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Delete_WithNoPersonSignedIn_Throws_AndTouchesNothing()
+    {
+        _user.Setup(u => u.Id).Returns((int?)null);
+
+        await Should.ThrowAsync<InteractiveSessionRequiredException>(() => Service().DeleteAsync(new DeleteAssistantConversationCommand { ConversationId = _own.Id }, CancellationToken.None));
+
+        _store.VerifyNoOtherCalls();
     }
 }

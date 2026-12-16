@@ -1,6 +1,7 @@
 using System.Linq;
 using Squid.Api.Assistant.Runs;
 using Autofac;
+using Squid.Message.Models.Assistant;
 using Squid.Core.Services.Assistant.Settings;
 
 namespace Squid.UnitTests.Assistant.Runs;
@@ -64,12 +65,14 @@ public class AssistantWorkerPacingTests
         reads.ShouldBe(2);
     }
 
+    private static AssistantModelStatus Status(bool enabled, int concurrent, bool tested) => new(enabled, AssistantModelOptionCatalog.Resolve(new AssistantModelOptions { MaxConcurrentRuns = concurrent }), tested);
+
     [Theory]
     [InlineData(false, false, 3)]
     [InlineData(true, true, 5)]
     public void SettingsCache_ReadsTheSettingsRow_OnlyAnEnabledOneIsOn(bool storedEnabled, bool expectedEnabled, int concurrent)
     {
-        var settings = AssistantWorkerSettingsCache.From(new AssistantModelStatus(storedEnabled, concurrent, false));
+        var settings = AssistantWorkerSettingsCache.From(Status(storedEnabled, concurrent, false));
 
         settings.ShouldBe(new AssistantWorkerSettings(expectedEnabled, concurrent));
     }
@@ -77,7 +80,7 @@ public class AssistantWorkerPacingTests
     [Fact]
     public void NoSettingsRow_IsOff_WithTheDefaultConcurrency()
     {
-        AssistantWorkerSettingsCache.From(null).ShouldBe(new AssistantWorkerSettings(false, 3));
+        AssistantWorkerSettingsCache.From(null).ShouldBe(new AssistantWorkerSettings(false, 10), "the code default is 10 concurrent runs per replica");
     }
 
     [Theory]
@@ -87,7 +90,7 @@ public class AssistantWorkerPacingTests
     {
         var provider = new Mock<IAssistantModelDataProvider>(MockBehavior.Strict);
         var reader = new Mock<IAssistantModelStatusReader>();
-        reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(enabled, concurrent, true));
+        reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Status(enabled, concurrent, true));
         var builder = new ContainerBuilder();
         builder.RegisterInstance(provider.Object);
         builder.RegisterInstance(reader.Object);

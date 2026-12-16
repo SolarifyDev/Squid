@@ -190,6 +190,7 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Secrets.Exceptions.RevealNeedsAPersonException), HttpStatusCode.Forbidden },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotLimitReachedException), HttpStatusCode.Conflict },
         { typeof(Squid.Api.Mcp.Exceptions.SecretInPlainArgumentException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Core.Services.Assistant.Conversations.Exceptions.AssistantTooManyRunsException), HttpStatusCode.TooManyRequests },
         { typeof(Squid.Core.Services.Assistant.Writes.Exceptions.AssistantOperationNotAllowedException), HttpStatusCode.Forbidden },
         { typeof(Squid.Core.Services.Assistant.Writes.Exceptions.AssistantProtectedEnvironmentException), HttpStatusCode.Forbidden },
     };

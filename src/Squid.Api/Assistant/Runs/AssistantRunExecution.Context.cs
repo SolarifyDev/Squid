@@ -2,6 +2,7 @@ using System.Text;
 using Squid.Core.Persistence.Entities.Assistant;
 using Squid.Core.Services.Assistant.Models;
 using Squid.Core.Services.Assistant.Runs;
+using Squid.Core.Services.Assistant.Settings;
 using Squid.Message.Models.Assistant;
 using Squid.Message.Models.Plans;
 
@@ -33,12 +34,13 @@ public sealed partial class AssistantRunExecution
 
         // What the run works from.
         public AssistantModelSettings Settings { get; set; }
-        public AssistantModelLimits Limits { get; set; }
+        public AssistantRunLimits Limits { get; set; }
         public IModelClient Client { get; set; }
         public ModelConnection Connection { get; set; }
         public RunOwner Owner { get; set; }
         public string SpaceName { get; set; }
         public string SystemPrompt { get; set; }
+        public int FixedTokens { get; set; }
         public IReadOnlyList<ModelToolDefinition> Tools { get; set; }
         public List<ModelMessage> Messages { get; set; }
 
@@ -50,7 +52,26 @@ public sealed partial class AssistantRunExecution
         public StringBuilder PendingText { get; } = new();
         public DateTime LastFlush { get; set; } = DateTime.UtcNow;
 
+        // Whether text of the model call being streamed reached the stream: a retry of that call has to tell the client to drop it.
+        public bool TextShown { get; set; }
+
+        // An answer the output limit cut off, carried until the model has finished it: its text so far, what its calls cost, whether the next request asks to continue, and how many cut-offs in a row added no text.
+        public StringBuilder Carry { get; } = new();
+        public ModelUsage CarryUsage { get; set; }
+        public ModelProviderState CarryState { get; set; }
+        public bool Continuing { get; set; }
+        public int FruitlessContinuations { get; set; }
+
+        public TimeSpan? ArmedRunDuration { get; set; }
         public bool TimedOut => Duration.IsCancellationRequested;
+
+        public void ClearCarry()
+        {
+            Carry.Clear();
+            CarryUsage = null;
+            CarryState = null;
+            FruitlessContinuations = 0;
+        }
 
         public void Dispose()
         {

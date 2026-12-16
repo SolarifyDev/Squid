@@ -296,8 +296,8 @@ public class RunbookConcurrencyAndTxTests
             Mock.Of<IUserRoleDataProvider>(),
             Mock.Of<IBuiltInFeedProvisioner>(),
             Mock.Of<IDefaultMachinePolicyProvisioner>(),
-            Mock.Of<IRunbookAggregateDataProvider>(),
-            genericDataProvider.Object);
+            runbookAggregateDataProvider: Mock.Of<IRunbookAggregateDataProvider>(),
+            genericDataProvider: genericDataProvider.Object);
 
         await sut.DeleteAsync(2);
 

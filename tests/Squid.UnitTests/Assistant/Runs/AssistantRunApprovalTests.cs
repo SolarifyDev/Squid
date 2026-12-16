@@ -17,6 +17,7 @@ using Squid.Message.Enums.Plans;
 using Squid.Message.Models.AiAgents;
 using Squid.Message.Models.Assistant;
 using Squid.Message.Models.Plans;
+using Squid.Core.Services.Assistant.Settings;
 using Squid.UnitTests.Services.Assistant.Settings;
 
 namespace Squid.UnitTests.Assistant.Runs;
@@ -33,8 +34,9 @@ public class AssistantRunApprovalTests
 
     private readonly InMemoryRunStore _store = new();
     private readonly FakeAssistantModelDataProvider _settings = new();
-    private readonly Mock<ISpaceAgentPolicyService> _policies = new();
+    private readonly RunGateKit _gate;
     private readonly Mock<IPlanApprovals> _approvals = new();
+    private readonly ImmediateRetryPacing _pacing = new();
     private readonly ScriptedToolExecutor _tools;
     private readonly Guid _runId = Guid.NewGuid();
 
@@ -48,10 +50,10 @@ public class AssistantRunApprovalTests
     {
         _store.Messages.Add(ModelMessage.FromUser("deploy release 1.0 to Dev"));
         _approvalRunId = _runId;
+        _gate = new RunGateKit(_settings);
         _tools = new ScriptedToolExecutor(call => call.ToolName == McpTools.ApplyPlan ? ApplyAnswer() : new AssistantToolResult("read ok", false, null));
-        _policies.Setup(p => p.GetAsync(It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SpaceAgentPolicyDto { AgentAccess = AgentAccess.Enabled });
-        _approvals.Setup(a => a.GetAsync(PlanId, 42, It.IsAny<CancellationToken>())).ReturnsAsync(() => Approval());
-        _settings.SaveAsync(new AssistantModelSettings { Enabled = true, Format = ScriptedModel.Name, Endpoint = "https://m.example", Model = "m", ApiKey = "test-key-not-real", MaxConcurrentConversations = 2, MaxTurnsPerRun = 10, MaxOutputTokensPerTurn = 1000, MaxRunDurationSeconds = 60 }, CancellationToken.None).GetAwaiter().GetResult();
+                _approvals.Setup(a => a.GetAsync(PlanId, 42, It.IsAny<CancellationToken>())).ReturnsAsync(() => Approval());
+        _settings.SaveAsync(new AssistantModelSettings { Enabled = true, Format = ScriptedModel.Name, Endpoint = "https://m.example", Model = "m", ApiKey = "test-key-not-real", Options = AssistantModelOptionsJson.Serialize(new AssistantModelOptions { MaxConcurrentRuns = 2, MaxSteps = 10, MaxOutputTokens = 1000 }) }, CancellationToken.None).GetAwaiter().GetResult();
     }
 
     // The refusal the apply answers while a person has not approved: the server's own error kind, with the plan in its data.
@@ -66,7 +68,7 @@ public class AssistantRunApprovalTests
         space.Setup(s => s.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 7, Name = "Payments" });
 
         var catalog = new McpToolCatalog(null, null, null, [McpToolDefinition.NamedRead("squid_call_read", "Read", "reads")]);
-        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, catalog, space.Object, _policies.Object, _approvals.Object);
+        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, catalog, space.Object, _gate.Gate, _approvals.Object, _pacing);
 
         await execution.RunAsync(claim, CancellationToken.None);
     }

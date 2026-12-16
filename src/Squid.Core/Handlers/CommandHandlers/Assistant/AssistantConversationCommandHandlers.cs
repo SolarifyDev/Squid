@@ -32,3 +32,13 @@ public class CancelAssistantRunCommandHandler(IAssistantConversationService conv
         return new CancelAssistantRunResponse { Data = run };
     }
 }
+
+public class DeleteAssistantConversationCommandHandler(IAssistantConversationService conversations) : ICommandHandler<DeleteAssistantConversationCommand, DeleteAssistantConversationResponse>
+{
+    public async Task<DeleteAssistantConversationResponse> Handle(IReceiveContext<DeleteAssistantConversationCommand> context, CancellationToken cancellationToken)
+    {
+        await conversations.DeleteAsync(context.Message, cancellationToken).ConfigureAwait(false);
+
+        return new DeleteAssistantConversationResponse();
+    }
+}
