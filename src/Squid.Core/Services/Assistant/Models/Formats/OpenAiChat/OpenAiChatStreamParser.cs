@@ -114,6 +114,8 @@ public sealed class OpenAiChatStreamParser
 
         if (string.IsNullOrEmpty(content)) return;
 
+        ModelStreamLimits.EnsureAnswerTextFits(_text.Length, content.Length);
+
         _text.Append(content);
         events.Add(new ModelTextDelta(content));
     }
@@ -126,7 +128,7 @@ public sealed class OpenAiChatStreamParser
         {
             var slot = ResolveSlot(fragment);
 
-            if (!_calls.TryGetValue(slot, out var call)) _calls[slot] = call = new PendingCall();
+            if (!_calls.TryGetValue(slot, out var call)) _calls[slot] = call = StartCall();
 
             call.Id ??= fragment["id"]?.GetValue<string>();
 
@@ -134,8 +136,19 @@ public sealed class OpenAiChatStreamParser
 
             if (!string.IsNullOrEmpty(function?["name"]?.GetValue<string>())) call.Name = function["name"].GetValue<string>();
 
-            call.Arguments.Append(function?["arguments"]?.GetValue<string>());
+            var arguments = function?["arguments"]?.GetValue<string>();
+
+            ModelStreamLimits.EnsureToolArgumentsFit(call.Arguments.Length, arguments?.Length ?? 0);
+
+            call.Arguments.Append(arguments);
         }
+    }
+
+    private PendingCall StartCall()
+    {
+        ModelStreamLimits.EnsureAnotherToolCallFits(_calls.Count + _completed.Count);
+
+        return new PendingCall();
     }
 
     // Servers that send no "index" (some gateways, Gemini's compatibility layer) are told apart by id: a new id is a new call in the next free slot, a
