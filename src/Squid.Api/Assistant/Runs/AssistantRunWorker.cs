@@ -71,9 +71,9 @@ public sealed class AssistantRunWorker : BackgroundService
     {
         var settings = await _settings.GetAsync(stoppingToken).ConfigureAwait(false);
 
-        if (!settings.Enabled && !settings.LocalEngines) return AssistantRunTimings.SettingsCacheTtl;
+        if (!settings.Enabled && !settings.LocalWork) return AssistantRunTimings.SettingsCacheTtl;
 
-        await FailOfflineRunsIfDueAsync(settings, stoppingToken).ConfigureAwait(false);
+        await LookAfterLocalRunsIfDueAsync(settings, stoppingToken).ConfigureAwait(false);
 
         if (_running.Count >= settings.MaxConcurrent) return AssistantRunTimings.ClaimPoll;
 
@@ -87,16 +87,18 @@ public sealed class AssistantRunWorker : BackgroundService
         return _backoff.OnEmpty();
     }
 
-    // Runs queued for a computer that is not online end after a while: looked for every so often, and only while a computer is paired.
-    private async Task FailOfflineRunsIfDueAsync(AssistantWorkerSettings settings, CancellationToken stoppingToken)
+    // A person's own computer can go away, and the administrator can switch it off, with runs in flight: looked after every so often, whenever a computer is paired or a local run has not ended (the switch decides how they end, not whether they are looked at),
+    // and so whether or not the built-in assistant is on.
+    private async Task LookAfterLocalRunsIfDueAsync(AssistantWorkerSettings settings, CancellationToken stoppingToken)
     {
-        if (!settings.LocalEngines || DateTime.UtcNow - _lastOfflineSweep < AssistantRunnerLimits.OfflineSweepInterval) return;
+        if (!settings.LocalWork || DateTime.UtcNow - _lastOfflineSweep < AssistantRunnerLimits.OfflineSweepInterval) return;
 
         _lastOfflineSweep = DateTime.UtcNow;
 
-        var ended = await _root.Resolve<IAssistantLocalRunStore>().FailOfflineAsync(stoppingToken).ConfigureAwait(false);
+        var store = _root.Resolve<IAssistantLocalRunStore>();
+        var ended = settings.AllowLocalEngines ? await store.FailOfflineAsync(stoppingToken).ConfigureAwait(false) : await store.FailSwitchedOffAsync(stoppingToken).ConfigureAwait(false);
 
-        if (ended > 0) Log.Warning("{Count} assistant run(s) failed because their computer was not online", ended);
+        if (ended > 0) Log.Warning("{Count} assistant run(s) on a person's own computer ended because it went away or was switched off", ended);
     }
 
     private async Task<bool> TryStartAsync(AssistantWorkerSettings settings, CancellationToken stoppingToken)
@@ -128,9 +130,9 @@ public sealed class AssistantRunWorker : BackgroundService
         await using var scope = root.BeginLifetimeScope();
 
         var status = await scope.Resolve<IAssistantModelStatusReader>().GetAsync(ct).ConfigureAwait(false);
-        var paired = status.Limits.AllowLocalEngines && await root.Resolve<IAssistantRunnerStore>().AnyActiveAsync(ct).ConfigureAwait(false);
+        var localWork = await root.Resolve<IAssistantLocalRunStore>().AnyWorkAsync(ct).ConfigureAwait(false);
 
-        return AssistantWorkerSettingsCache.From(status, paired);
+        return AssistantWorkerSettingsCache.From(status, localWork);
     }
 
     private Task<ClaimedRun> ClaimAsync(bool includeBuiltin, CancellationToken ct) => _root.Resolve<IAssistantRunStore>().TryClaimAsync(WorkerId, AssistantRunTimings.Lease, includeBuiltin, ct);

@@ -142,7 +142,7 @@ public class AssistantRunLocalSettlementTests
     [Fact]
     public async Task WhenMyComputerWasSwitchedOff_TheRunEnds_AsAssistantDisabled_NothingIsApplied()
     {
-        await _settings.SaveAsync(new AssistantModelSettings { Enabled = false, Options = AssistantModelOptionsJson.Serialize(new AssistantModelOptions { AllowLocalEngines = false }) }, CancellationToken.None);
+        _gate.Status.AllowLocalEnginesOverride = false;
 
         await RunAsync(Settling());
 

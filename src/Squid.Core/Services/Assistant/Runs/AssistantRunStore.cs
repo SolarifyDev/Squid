@@ -28,8 +28,14 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
     /// </summary>
     public const int MaxTakeovers = 3;
 
-    /// <summary>Ends the runs taken over too often: Failed, the attempt left as it was (so the fence stays: the last holder's late writes are refused). Run before the claim, so such a run is never handed out.</summary>
-    public const string EndExhaustedSql = "UPDATE assistant_run SET status = 'Failed', error_kind = $2, error_message = $3, finished_date = now(), lease_until = now() WHERE id IN (SELECT id FROM assistant_run WHERE status = 'Running' AND lease_until < now() AND takeovers >= $1 ORDER BY created_date FOR UPDATE SKIP LOCKED) RETURNING id, input_tokens, output_tokens";
+    /// <summary>The runs taken over too often, locked: Running, lease run out, taken over <see cref="MaxTakeovers"/> times without a saved turn.</summary>
+    public const string ExhaustedIdsSql = "SELECT id FROM assistant_run WHERE status = 'Running' AND lease_until < now() AND takeovers >= $1 ORDER BY created_date FOR UPDATE SKIP LOCKED";
+
+    /// <summary>Ends them: Failed, the attempt left as it was (so the fence stays: the last holder's late writes are refused), its token dead.</summary>
+    public const string EndExhaustedSql = "UPDATE assistant_run SET status = 'Failed', error_kind = $2, error_message = $3, finished_date = now(), lease_until = now(), run_token_hash = NULL WHERE id = ANY($1) RETURNING id, input_tokens, output_tokens";
+
+    /// <summary>The approvals the ended runs still waited for: nothing is left to apply them, so a person is not left to approve them. Before the runs' own update, as a decision takes its locks (the approval, then the run).</summary>
+    public const string RejectPendingOfSql = "UPDATE plan_approval SET status = 3, decided_at = now() WHERE run_id = ANY($1) AND status = 1";
 
     /// <summary>The pause: the run (still Running, held by the attempt) waits for the approval, holding no lease.</summary>
     public const string PauseSql = "UPDATE assistant_run SET status = 'AwaitingApproval', awaiting_plan_id = $2, awaiting_tool_call_id = $3, awaiting_arguments_json = $4, awaiting_until = $5, lease_owner = NULL, lease_until = NULL, run_token_hash = NULL WHERE id = $1 AND status = 'Running'";
@@ -52,7 +58,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
     private const string ClearAwaitingSql = "UPDATE assistant_run SET awaiting_plan_id = NULL, awaiting_tool_call_id = NULL, awaiting_arguments_json = NULL, awaiting_until = NULL WHERE id = $1";
 
-    /// <summary>A run that ends Cancelled leaves nothing for a person to approve. Run before the fence, so the locks are taken in the order a decision takes them (the approval, then the run).</summary>
+    /// <summary>A run that ends without completing leaves nothing for a person to approve. Run before the fence, so the locks are taken in the order a decision takes them (the approval, then the run).</summary>
     public const string RejectPendingSql = "UPDATE plan_approval SET status = 3, decided_at = now() WHERE run_id = $1 AND status = 1";
 
     /// <summary>The heartbeat: renews the lease only while the attempt still holds the run.</summary>
@@ -71,7 +77,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
     private const string MessagesSql = "SELECT content_json FROM assistant_message WHERE conversation_id = $1 ORDER BY seq";
 
-    private const string InsertMessageSql = "INSERT INTO assistant_message (conversation_id, seq, role, content_json) SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3 FROM assistant_message WHERE conversation_id = $1";
+    internal const string InsertMessageSql = "INSERT INTO assistant_message (conversation_id, seq, role, content_json) SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3 FROM assistant_message WHERE conversation_id = $1";
 
     /// <summary>What a saved turn costs, and the proof that the run is getting somewhere: <c>takeovers</c> counts only the crashes since the last saved turn, so a long run that is taken over now and then never uses it up.</summary>
     public const string AddUsageSql = "UPDATE assistant_run SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3, takeovers = 0 WHERE id = $1";
@@ -98,9 +104,19 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-        var ended = await AssistantDb.QueryAsync(connection, transaction, EndExhaustedSql, [MaxTakeovers, nameof(AssistantRunErrorKind.AttemptsExhausted), ExhaustedMessage], r => (Id: r.GetGuid(0), Totals: (Input: r.GetInt64(1), Output: r.GetInt64(2))), ct).ConfigureAwait(false);
+        var ids = (await AssistantDb.QueryAsync(connection, transaction, ExhaustedIdsSql, [MaxTakeovers], r => r.GetGuid(0), ct).ConfigureAwait(false)).ToArray();
 
-        foreach (var run in ended) await InsertEventsAsync(connection, transaction, run.Id, FinalEvents(ExhaustedOutcome, run.Totals)).ConfigureAwait(false);
+        if (ids.Length == 0) return;
+
+        await AssistantDb.ExecuteAsync(connection, transaction, RejectPendingOfSql, (object)ids).ConfigureAwait(false);
+
+        var ended = await AssistantDb.QueryAsync(connection, transaction, EndExhaustedSql, [ids, nameof(AssistantRunErrorKind.AttemptsExhausted), ExhaustedMessage], r => (Id: r.GetGuid(0), Totals: (Input: r.GetInt64(1), Output: r.GetInt64(2))), ct).ConfigureAwait(false);
+
+        foreach (var run in ended)
+        {
+            await Runners.LocalTurnStorage.SaveAndClearAsync(connection, transaction, run.Id, ct).ConfigureAwait(false);
+            await InsertEventsAsync(connection, transaction, run.Id, FinalEvents(ExhaustedOutcome, run.Totals)).ConfigureAwait(false);
+        }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
@@ -142,7 +158,9 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
         return true;
     }
 
-    public async Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct)
+    public Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct) => CompleteAsync(runId, attempt, new RunCompletion(messages, usage, events), ct);
+
+    public async Task<bool> CompleteAsync(Guid runId, int attempt, RunCompletion completion, CancellationToken ct)
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -153,12 +171,15 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
         var outcome = new RunOutcome(AssistantRunStatus.Completed);
 
-        await WriteTurnAsync(connection, transaction, conversationId.Value, runId, messages, usage).ConfigureAwait(false);
-        await InsertEventsAsync(connection, transaction, runId, events).ConfigureAwait(false);
+        await WriteTurnAsync(connection, transaction, conversationId.Value, runId, completion.Messages, completion.Usage).ConfigureAwait(false);
+        await InsertEventsAsync(connection, transaction, runId, completion.Events).ConfigureAwait(false);
 
         var totals = await AssistantDb.QueryAsync(connection, transaction, FinishSql, [runId, outcome.Status.ToString(), null, null], r => (Input: r.GetInt64(0), Output: r.GetInt64(1)), ct).ConfigureAwait(false);
 
         await InsertEventsAsync(connection, transaction, runId, FinalEvents(outcome, totals.Single())).ConfigureAwait(false);
+
+        if (completion.ClearsLocalTurn) await Runners.LocalTurnStorage.ClearAsync(connection, transaction, runId).ConfigureAwait(false);
+
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         return true;
@@ -201,6 +222,9 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
         await AssistantDb.ExecuteAsync(connection, transaction, AddUsageSql, runId, (long)pause.Usage.InputTokens, (long)pause.Usage.OutputTokens).ConfigureAwait(false);
         await AssistantDb.ExecuteAsync(connection, transaction, TouchConversationSql, conversationId.Value).ConfigureAwait(false);
         await InsertEventsAsync(connection, transaction, runId, pause.Events).ConfigureAwait(false);
+
+        if (pause.ClearsLocalTurn) await Runners.LocalTurnStorage.ClearAsync(connection, transaction, runId).ConfigureAwait(false);
+
         await AssistantDb.ExecuteAsync(connection, transaction, WakeIfDecidedSql, runId, pause.Awaiting.PlanId).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
@@ -232,9 +256,11 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-        if (outcome.Status == AssistantRunStatus.Cancelled) await AssistantDb.ExecuteAsync(connection, transaction, RejectPendingSql, runId).ConfigureAwait(false);
+        if (outcome.Status != AssistantRunStatus.Completed) await AssistantDb.ExecuteAsync(connection, transaction, RejectPendingSql, runId).ConfigureAwait(false);
 
         if (await FenceAsync(connection, transaction, runId, attempt, ct).ConfigureAwait(false) == null) return await RollBackAsync(transaction).ConfigureAwait(false);
+
+        if (outcome.SavesLocalTurn) await Runners.LocalTurnStorage.SaveAndClearAsync(connection, transaction, runId, ct).ConfigureAwait(false);
 
         var totals = await AssistantDb.QueryAsync(connection, transaction, FinishSql, [runId, outcome.Status.ToString(), outcome.ErrorKind?.ToString(), outcome.ErrorMessage], r => (Input: r.GetInt64(0), Output: r.GetInt64(1)), ct).ConfigureAwait(false);
 

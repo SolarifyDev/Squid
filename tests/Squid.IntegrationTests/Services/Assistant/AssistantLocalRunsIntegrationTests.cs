@@ -598,7 +598,7 @@ public class AssistantLocalRunsIntegrationTests : IntegrationTestBase<AssistantL
         (await Local(s => s.HeartbeatAsync(claim.RunId, runner.Id, 1, CancellationToken.None))).ShouldBeNull();
         (await Local(s => s.BeginToolCallAsync(claim.RunId, 1, "c", "squid_get_context", "{}", new RunEvent(AssistantEventKinds.ToolStarted, "{}"), CancellationToken.None))).Held.ShouldBeFalse();
         (await Runs(r => r.CompleteWithTurnAsync(claim.RunId, 1, [ModelMessage.FromAssistant("late")], new ModelUsage(1, 1), [], CancellationToken.None))).ShouldBeFalse();
-        (await Conversations(s => s.ListMessagesAsync(queued.Conversation.Id, CancellationToken.None))).Select(m => m.Role).ShouldBe(["user"], "nothing the computer reported after it was removed was saved");
+        (await Conversations(s => s.ListMessagesAsync(queued.Conversation.Id, CancellationToken.None))).Select(m => m.Role).ShouldBe(["user", "assistant"], "what it reported before it was removed is kept (revoking stores the turn); nothing it sent after was saved");
     }
 
     [Fact]
@@ -679,4 +679,356 @@ public class AssistantLocalRunsIntegrationTests : IntegrationTestBase<AssistantL
         cancelled.Status.ShouldBe(AssistantRunStatus.Cancelled);
         (await Conversations(s => s.ListEventsAsync(queued.Run.Id, 0, 10, CancellationToken.None))).Last().Kind.ShouldBe(AssistantEventKinds.RunFinished);
     }
+
+    // ── A computer gone in the middle of a run ──────────────────────────────
+
+    [Fact]
+    public async Task ARunThatWasAnswering_WhoseComputerWentAway_EndsAsRunnerOffline_WithWhatHappened_NotLeftRunningForever()
+    {
+        var runner = await PairedAsync();
+        var queued = await QueuedAsync(runner);
+        var (claim, _) = await ClaimAsync(runner);
+
+        await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, 1, 1, "Let me look. ", CancellationToken.None));
+        await BeginAsync(claim, "a", "squid_get_context");
+        await FinishCallAsync(claim, "a", "context text");
+        await SqlAsync("UPDATE assistant_run SET lease_until = now() - interval '1 second' WHERE id = $1", claim.RunId);
+
+        (await Local(s => s.FailOfflineAsync(CancellationToken.None))).ShouldBe(0, "the lease lapsed but the computer was seen a moment ago: it may take the run again");
+
+        await SqlAsync("UPDATE assistant_runner SET last_seen_date = now() - interval '121 seconds' WHERE id = $1", runner.Id);
+
+        (await Local(s => s.FailOfflineAsync(CancellationToken.None))).ShouldBe(1);
+
+        var run = await Conversations(s => s.FindRunAsync(queued.Conversation.Id, claim.RunId, CancellationToken.None));
+
+        run.Status.ShouldBe(AssistantRunStatus.Failed);
+        run.ErrorKind.ShouldBe(AssistantRunErrorKind.RunnerOffline);
+        run.ErrorMessage.ShouldStartWith("Your computer went offline while it was answering");
+        (await Conversations(s => s.ListEventsAsync(claim.RunId, 0, 20, CancellationToken.None))).Select(e => e.Kind).TakeLast(2).ShouldBe([AssistantEventKinds.RunFailed, AssistantEventKinds.RunFinished]);
+        (await ShapeOfAsync(queued.Conversation.Id)).ShouldBe("user | assistant:Let me look. [a] | tool:a=context text");
+        (await CountAsync("SELECT count(*) FROM assistant_run_text WHERE run_id = $1", claim.RunId)).ShouldBe(0);
+        (await CountAsync("SELECT count(*) FROM assistant_run_tool_call WHERE run_id = $1", claim.RunId)).ShouldBe(0);
+        (await IdentityOfAsync("never-issued")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ARunWhoseLeaseIsAliveOrWhoseComputerIsLateOrBeingSettled_IsNotEndedAsOffline()
+    {
+        var runner = await PairedAsync();
+        var alive = await QueuedAsync(runner);
+        var (aliveClaim, _) = await ClaimAsync(runner);
+        var settling = await QueuedAsync(runner);
+
+        await SqlAsync("UPDATE assistant_runner SET last_seen_date = now() - interval '10 minutes' WHERE id = $1", runner.Id);
+        await SqlAsync("UPDATE assistant_run SET status = 'Running', attempt = 1, lease_until = now() - interval '1 second', awaiting_plan_id = 'p', awaiting_tool_call_id = 'c', awaiting_arguments_json = '{}', awaiting_until = now() + interval '5 minutes' WHERE id = $1", settling.Run.Id);
+
+        (await Local(s => s.FailOfflineAsync(CancellationToken.None))).ShouldBe(0, "a live lease is its holder's; a run the server is settling is the server's");
+        (await TextAsync("SELECT status FROM assistant_run WHERE id = $1", aliveClaim.RunId)).ShouldBe("Running");
+        (await TextAsync("SELECT status FROM assistant_run WHERE id = $1", settling.Run.Id)).ShouldBe("Running");
+        _ = alive;
+    }
+
+    // ── Every ending but completion rejects what waits for a person ─────────
+
+    private async Task<string> PendingApprovalAsync(Guid runId)
+    {
+        var planId = $"it-local-{Guid.NewGuid():N}";
+
+        await SqlAsync("INSERT INTO plan_approval (plan_id, user_id, api_key_id, space_id, request_hash, state_fingerprint, confirmation_json, status, expires_at, run_id, requester_origin, requester_label) VALUES ($1, $2, 0, 1, repeat('a', 64), 'fp', '{\"planId\":\"x\",\"risk\":3,\"expiresAt\":\"2030-01-01T00:00:00Z\",\"operations\":[]}'::jsonb, 1, now() + interval '10 minutes', $3, 3, 'Squid assistant')", planId, Alice, runId);
+
+        return planId;
+    }
+
+    private async Task AssertRejectedAsync(string planId) => (await CountAsync("SELECT count(*) FROM plan_approval WHERE plan_id = $1 AND status = 3", planId)).ShouldBe(1, "nothing is left to apply it: it can no longer be approved");
+
+    [Fact]
+    public async Task AFailedOrCancelledRun_RejectsTheApprovalItAskedFor_WhereverTheRunnerFailedItAfterTheApplyAsked()
+    {
+        var runner = await PairedAsync();
+
+        foreach (var outcome in new[] { new RunOutcome(AssistantRunStatus.Failed, AssistantRunErrorKind.HarnessCrashed, "boom") { SavesLocalTurn = true }, new RunOutcome(AssistantRunStatus.Cancelled) { SavesLocalTurn = true } })
+        {
+            await QueuedAsync(runner);
+
+            var (claim, _) = await ClaimAsync(runner);
+            var planId = await PendingApprovalAsync(claim.RunId);
+
+            (await Runs(r => r.FinishAsync(claim.RunId, claim.Attempt, outcome, CancellationToken.None))).ShouldBeTrue();
+            await AssertRejectedAsync(planId);
+        }
+    }
+
+    [Fact]
+    public async Task ARunTakenTooOften_RejectsItsApproval_AndKeepsWhatItDid()
+    {
+        var runner = await PairedAsync();
+        var queued = await QueuedAsync(runner);
+        LocalClaim claim = null;
+        string planId = null;
+
+        for (var attempt = 1; attempt <= AssistantRunStore.MaxTakeovers + 1; attempt++)
+        {
+            (claim, _) = await ClaimAsync(runner);
+
+            if (attempt == 1)
+            {
+                planId = await PendingApprovalAsync(claim.RunId);
+                await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, claim.Attempt, 1, "never finished", CancellationToken.None));
+            }
+
+            await ExpireLeaseAsync(claim.RunId);
+        }
+
+        await Run<IAssistantRunStore>(r => r.EndExhaustedAsync(CancellationToken.None));
+
+        (await TextAsync("SELECT status FROM assistant_run WHERE id = $1", claim.RunId)).ShouldBe("Failed");
+        await AssertRejectedAsync(planId);
+        _ = queued;
+    }
+
+    [Fact]
+    public async Task TheSweeps_RejectTheApprovals_AndStoreWhatHappened_WhenTheyEndARun()
+    {
+        var runner = await PairedAsync();
+        var gone = await QueuedAsync(runner);
+        var (goneClaim, _) = await ClaimAsync(runner);
+        var gonePlan = await PendingApprovalAsync(goneClaim.RunId);
+
+        await Local(s => s.AppendTextAsync(goneClaim.RunId, runner.Id, 1, 1, "partial", CancellationToken.None));
+        await SqlAsync("UPDATE assistant_run SET lease_until = now() - interval '1 second' WHERE id = $1", goneClaim.RunId);
+        await SqlAsync("UPDATE assistant_runner SET last_seen_date = now() - interval '5 minutes' WHERE id = $1", runner.Id);
+        (await Local(s => s.FailOfflineAsync(CancellationToken.None))).ShouldBe(1);
+        await AssertRejectedAsync(gonePlan);
+        (await ShapeOfAsync(gone.Conversation.Id)).ShouldBe("user | assistant:partial[]");
+
+        var other = await PairedAsync(Alice, "other");
+        var off = await QueuedAsync(other);
+        var (offClaim, _) = await ClaimAsync(other);
+        var offPlan = await PendingApprovalAsync(offClaim.RunId);
+
+        await Local(s => s.AppendTextAsync(offClaim.RunId, other.Id, 1, 1, "switched off while saying this", CancellationToken.None));
+
+        (await Local(s => s.FailSwitchedOffAsync(CancellationToken.None))).ShouldBe(1);
+        await AssertRejectedAsync(offPlan);
+        (await ShapeOfAsync(off.Conversation.Id)).ShouldBe("user | assistant:switched off while saying this[]");
+    }
+
+    // ── What happened is kept, in order ─────────────────────────────────────
+
+    private async Task BeginAsync(LocalClaim claim, string id, string name) => await Local(s => s.BeginToolCallAsync(claim.RunId, claim.Attempt, id, name, "{}", new RunEvent(AssistantEventKinds.ToolStarted, "{}"), CancellationToken.None));
+
+    private async Task FinishCallAsync(LocalClaim claim, string id, string result) => await Local(s => s.FinishToolCallAsync(claim.RunId, claim.Attempt, id, result, false, null, new RunEvent(AssistantEventKinds.ToolFinished, "{}"), CancellationToken.None));
+
+    private async Task<string> ShapeOfAsync(Guid conversationId) => string.Join(" | ", (await Conversations(s => s.ListMessagesAsync(conversationId, CancellationToken.None))).Select(m => m.Role switch
+    {
+        "assistant" => $"assistant:{m.Text ?? "-"}[{string.Join(",", m.ToolCalls.Select(c => c.Id))}]",
+        "tool" => $"tool:{m.ToolCallId}={m.Text}",
+        _ => "user"
+    }));
+
+    [Theory]
+    [InlineData("cancelled")]
+    [InlineData("failed")]
+    public async Task ARunThatStopsOrFails_KeepsTheTextAndTheCallsTheHarnessMade_InOrder_InTheTransactionThatEndsIt(string ending)
+    {
+        var runner = await PairedAsync();
+        var queued = await QueuedAsync(runner);
+        var (claim, _) = await ClaimAsync(runner);
+
+        await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, 1, 1, "Let me look. ", CancellationToken.None));
+        await BeginAsync(claim, "a", "squid_get_context");
+        await FinishCallAsync(claim, "a", "3 projects");
+        await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, 1, 2, "There are 3 projects. Now checking ", CancellationToken.None));
+        await BeginAsync(claim, "b", "squid_call_read");
+        await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, 1, 3, "the rest", CancellationToken.None));
+
+        var outcome = ending == "cancelled" ? new RunOutcome(AssistantRunStatus.Cancelled) { SavesLocalTurn = true } : new RunOutcome(AssistantRunStatus.Failed, AssistantRunErrorKind.HarnessCrashed, "boom") { SavesLocalTurn = true };
+
+        (await Runs(r => r.FinishAsync(claim.RunId, claim.Attempt, outcome, CancellationToken.None))).ShouldBeTrue();
+
+        (await ShapeOfAsync(queued.Conversation.Id)).ShouldBe($"user | assistant:Let me look. [a] | tool:a=3 projects | assistant:There are 3 projects. Now checking [b] | tool:b={LocalTurnMessages.UnfinishedToolText} | assistant:the rest[]");
+        (await CountAsync("SELECT count(*) FROM assistant_run_text WHERE run_id = $1", claim.RunId)).ShouldBe(0);
+        (await CountAsync("SELECT count(*) FROM assistant_run_tool_call WHERE run_id = $1", claim.RunId)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ParallelCalls_WithNoTextBetweenThem_AreOneAssistantMessage()
+    {
+        var runner = await PairedAsync();
+        var queued = await QueuedAsync(runner);
+        var (claim, _) = await ClaimAsync(runner);
+
+        await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, 1, 1, "Checking. ", CancellationToken.None));
+        await BeginAsync(claim, "a", "squid_call_read");
+        await BeginAsync(claim, "b", "squid_call_read");
+        await FinishCallAsync(claim, "a", "one");
+        await FinishCallAsync(claim, "b", "two");
+        await Runs(r => r.FinishAsync(claim.RunId, claim.Attempt, new RunOutcome(AssistantRunStatus.Cancelled) { SavesLocalTurn = true }, CancellationToken.None));
+
+        (await ShapeOfAsync(queued.Conversation.Id)).ShouldBe("user | assistant:Checking. [a,b] | tool:a=one | tool:b=two");
+    }
+
+    [Fact]
+    public async Task CompletingOrPausing_ClearsWhatTheAttemptReported_InTheSameTransaction()
+    {
+        var runner = await PairedAsync();
+
+        foreach (var pause in new[] { false, true })
+        {
+            await QueuedAsync(runner);
+
+            var (claim, _) = await ClaimAsync(runner);
+
+            await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, claim.Attempt, 1, "text", CancellationToken.None));
+            await BeginAsync(claim, "a", "squid_call_read");
+
+            var done = pause
+                ? await Runs(r => r.PauseAsync(claim.RunId, claim.Attempt, new RunPause([ModelMessage.FromAssistant("a")], new ModelUsage(1, 1), new AwaitingApproval("p-clear", "c", "{}", DateTimeOffset.UtcNow.AddMinutes(5)), []) { ClearsLocalTurn = true }, CancellationToken.None))
+                : await Runs(r => r.CompleteAsync(claim.RunId, claim.Attempt, new RunCompletion([ModelMessage.FromAssistant("a")], new ModelUsage(1, 1), []) { ClearsLocalTurn = true }, CancellationToken.None));
+
+            done.ShouldBeTrue();
+            (await CountAsync("SELECT count(*) FROM assistant_run_text WHERE run_id = $1", claim.RunId)).ShouldBe(0);
+            (await CountAsync("SELECT count(*) FROM assistant_run_tool_call WHERE run_id = $1", claim.RunId)).ShouldBe(0);
+        }
+    }
+
+    [Fact]
+    public async Task RevokingAComputer_KeepsWhatItsRunDidToo()
+    {
+        var runner = await PairedAsync();
+        var queued = await QueuedAsync(runner);
+        var (claim, _) = await ClaimAsync(runner);
+
+        await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, 1, 1, "half an answer", CancellationToken.None));
+        await Runners(s => s.RevokeAsync(runner.Id, Alice, CancellationToken.None));
+
+        (await ShapeOfAsync(queued.Conversation.Id)).ShouldBe("user | assistant:half an answer[]");
+        (await CountAsync("SELECT count(*) FROM assistant_run_text WHERE run_id = $1", claim.RunId)).ShouldBe(0);
+    }
+
+    // ── Every run ends or progresses ────────────────────────────────────────
+
+    public enum Stage { Queued, RunningLive, RunningLapsed, Cancelling, AwaitingOpen, AwaitingExpired }
+
+    public enum Computer { Online, Gone, Revoked }
+
+    public static TheoryData<Stage, Computer, bool, bool> EveryCombination()
+    {
+        var data = new TheoryData<Stage, Computer, bool, bool>();
+
+        foreach (var stage in Enum.GetValues<Stage>())
+        foreach (var computer in Enum.GetValues<Computer>())
+        foreach (var allowed in new[] { true, false })
+        foreach (var builtin in new[] { true, false })
+            data.Add(stage, computer, allowed, builtin);
+
+        return data;
+    }
+
+    /// <summary>
+    /// What the server's worker does on each look, with the time that passes made to pass at once: housekeeping (offline runs, or every run when "My computer" is off), then its claim (settling a decided or expired approval, ending a run being cancelled), and, for a
+    /// computer that is online and allowed to work, its runner's own claim. A local run, whatever state it is in and whichever state its computer, the switch and the built-in assistant are in, ends or moves on: it is never left as it is.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EveryCombination))]
+    public async Task EveryLocalRun_EitherProgressesOrEnds_WithinAFewLooks_WhateverTheStateOfItsComputerAndTheSwitches(Stage stage, Computer computer, bool allowed, bool builtinOn)
+    {
+        var runner = await PairedAsync();
+        var queued = await QueuedAsync(runner);
+        var runId = queued.Run.Id;
+
+        await PutInStageAsync(runner, runId, stage);
+        await PutComputerInStateAsync(runner, computer);
+
+        var before = await TextAsync("SELECT status || '/' || attempt || '/' || COALESCE(awaiting_plan_id, '') FROM assistant_run WHERE id = $1", runId);
+
+        for (var look = 0; look < 4; look++) await OneLookAsync(runner, computer, allowed, builtinOn, stage);
+
+        var after = await TextAsync("SELECT status || '/' || attempt || '/' || COALESCE(awaiting_plan_id, '') FROM assistant_run WHERE id = $1", runId);
+        var status = await TextAsync("SELECT status FROM assistant_run WHERE id = $1", runId);
+        var ended = status is "Completed" or "Failed" or "Cancelled";
+
+        if (stage == Stage.RunningLive && computer == Computer.Online && allowed)
+        {
+            ended.ShouldBeFalse("a runner that holds the run and is working on it is left to work: it progresses by itself");
+
+            return;
+        }
+
+        if (stage == Stage.AwaitingOpen && computer != Computer.Revoked && allowed)
+        {
+            after.ShouldBe(before, "a person is deciding, whatever the computer does: the approval's own expiry bounds the wait (AwaitingExpired)");
+
+            return;
+        }
+
+        (ended || after != before).ShouldBeTrue($"{stage} / {computer} / allowed {allowed} / built-in {builtinOn}: stayed '{before}' for ever");
+
+        if (!allowed) ended.ShouldBeTrue("with the switch off nothing is left running");
+        else if (computer != Computer.Online) ended.ShouldBeTrue("a computer that is gone or removed ends its run");
+    }
+
+    private async Task PutInStageAsync(AssistantRunnerRecord runner, Guid runId, Stage stage)
+    {
+        switch (stage)
+        {
+            case Stage.RunningLive:
+                await SqlAsync("UPDATE assistant_run SET status = 'Running', attempt = 1, lease_owner = $2, lease_until = now() + interval '30 seconds' WHERE id = $1", runId, $"runner:{runner.Id}");
+                break;
+            case Stage.RunningLapsed:
+                await SqlAsync("UPDATE assistant_run SET status = 'Running', attempt = 1, lease_owner = $2, lease_until = now() - interval '1 second' WHERE id = $1", runId, $"runner:{runner.Id}");
+                break;
+            case Stage.Cancelling:
+                await SqlAsync("UPDATE assistant_run SET status = 'Cancelling', attempt = 1, lease_owner = $2, lease_until = now() - interval '1 second' WHERE id = $1", runId, $"runner:{runner.Id}");
+                break;
+            case Stage.AwaitingOpen:
+                await AwaitAsync(runId, planId: "p-open", minutes: 10);
+                break;
+            case Stage.AwaitingExpired:
+                await AwaitAsync(runId, planId: "p-expired", minutes: -1);
+                break;
+            default:
+                await SqlAsync("UPDATE assistant_run SET queued_date = now() - interval '10 minutes', created_date = now() - interval '10 minutes' WHERE id = $1", runId);
+                break;
+        }
+    }
+
+    private Task AwaitAsync(Guid runId, string planId, int minutes) => SqlAsync("UPDATE assistant_run SET status = 'AwaitingApproval', attempt = 1, awaiting_plan_id = $2, awaiting_tool_call_id = 'c', awaiting_arguments_json = '{}', awaiting_until = now() + make_interval(mins => $3) WHERE id = $1", runId, planId, minutes);
+
+    private async Task PutComputerInStateAsync(AssistantRunnerRecord runner, Computer computer)
+    {
+        if (computer == Computer.Online) await SqlAsync("UPDATE assistant_runner SET last_seen_date = now() WHERE id = $1", runner.Id);
+        else await SqlAsync("UPDATE assistant_runner SET last_seen_date = now() - interval '10 minutes' WHERE id = $1", runner.Id);
+
+        if (computer == Computer.Revoked) await Runners(s => s.RevokeAsync(runner.Id, Alice, CancellationToken.None));
+    }
+
+    // Time passes between two looks: what waits in the queue waits longer, and a computer that is gone does not renew a lease.
+    private async Task TimePassesAsync(AssistantRunnerRecord runner, Computer computer)
+    {
+        await SqlAsync("UPDATE assistant_run SET queued_date = now() - interval '10 minutes' WHERE status = 'Queued'");
+
+        if (computer != Computer.Online) await SqlAsync("UPDATE assistant_run SET lease_until = now() - interval '1 second' WHERE status = 'Running' AND lease_owner = $1", $"runner:{runner.Id}");
+    }
+
+    private async Task OneLookAsync(AssistantRunnerRecord runner, Computer computer, bool allowed, bool builtinOn, Stage stage)
+    {
+        await TimePassesAsync(runner, computer);
+
+        if (allowed) await Local(s => s.FailOfflineAsync(CancellationToken.None));
+        else await Local(s => s.FailSwitchedOffAsync(CancellationToken.None));
+
+        var claimed = await Runs(r => r.TryClaimAsync("pod-a", Lease, builtinOn, CancellationToken.None));
+
+        if (claimed is { Local: true, Awaiting: not null }) await SettleAsync(claimed);
+        else if (claimed is { Local: true, Status: AssistantRunStatus.Cancelling }) await Runs(r => r.FinishAsync(claimed.RunId, claimed.Attempt, new RunOutcome(AssistantRunStatus.Cancelled), CancellationToken.None));
+
+        if (allowed && computer == Computer.Online) await ClaimAsync(runner);
+
+        _ = stage;
+    }
+
+    // What the server's worker does with a claimed approval: it settles it (the apply, or the words saying why not) and puts the run back for its computer.
+    private Task SettleAsync(ClaimedRun claimed) => Runs(r => r.ResolveAwaitedAsync(claimed.RunId, claimed.Attempt, new RunResolution(ModelMessage.FromToolResult("c", "settled"), []) { NextInput = "settled" }, CancellationToken.None));
 }

@@ -86,7 +86,9 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
         }
     }
 
-    public Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct)
+    public Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct) => CompleteAsync(runId, attempt, new RunCompletion(messages, usage, events), ct);
+
+    public Task<bool> CompleteAsync(Guid runId, int attempt, RunCompletion completion, CancellationToken ct)
     {
         BeforeTurnWrite?.Invoke();
 
@@ -94,10 +96,10 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
         {
             if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
 
-            Messages.AddRange(messages);
-            Events.AddRange(events);
+            Messages.AddRange(completion.Messages);
+            Events.AddRange(completion.Events);
             Turns++;
-            Usage = new ModelUsage(Usage.InputTokens + usage.InputTokens, Usage.OutputTokens + usage.OutputTokens);
+            Usage = new ModelUsage(Usage.InputTokens + completion.Usage.InputTokens, Usage.OutputTokens + completion.Usage.OutputTokens);
             Ended = true;
             Outcome = new RunOutcome(AssistantRunStatus.Completed);
             CompletedWithTurn++;
@@ -236,6 +238,8 @@ internal sealed class FakeStatusReader(FakeAssistantModelDataProvider settings) 
 {
     public AssistantRunLimits LimitsOverride { get; set; }
 
+    public bool? AllowLocalEnginesOverride { get; set; }
+
     public int Reads { get; private set; }
 
     public Task<AssistantModelStatus> GetAsync(CancellationToken ct)
@@ -244,9 +248,9 @@ internal sealed class FakeStatusReader(FakeAssistantModelDataProvider settings) 
 
         var row = settings.Row;
 
-        if (row == null) return Task.FromResult(AssistantModelStatus.Off);
+        if (row == null) return Task.FromResult(AllowLocalEnginesOverride == null ? AssistantModelStatus.Off : AssistantModelStatus.Off with { AllowLocalEngines = AllowLocalEnginesOverride.Value });
 
-        return Task.FromResult(new AssistantModelStatus(row.Enabled, LimitsOverride ?? AssistantModelOptionCatalog.Resolve(AssistantModelOptionsJson.Parse(row.Options)), true));
+        return Task.FromResult(new AssistantModelStatus(row.Enabled, LimitsOverride ?? AssistantModelOptionCatalog.Resolve(AssistantModelOptionsJson.Parse(row.Options)), true, AllowLocalEnginesOverride ?? true));
     }
 }
 

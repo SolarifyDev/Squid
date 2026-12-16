@@ -43,6 +43,11 @@ public interface IAssistantRunStore : ISingletonDependency
     /// </summary>
     Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct);
 
+    /// <summary>
+    /// <see cref="CompleteWithTurnAsync"/> with the extras of a run of a person's own computer (<see cref="RunCompletion.ClearsLocalTurn"/>). The two are one write.
+    /// </summary>
+    Task<bool> CompleteAsync(Guid runId, int attempt, RunCompletion completion, CancellationToken ct);
+
     /// <summary>Appends events to the run's stream, in order. False when the attempt lost the run.</summary>
     Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct);
 
@@ -55,6 +60,6 @@ public interface IAssistantRunStore : ISingletonDependency
     /// <summary>Replaces the tool message that said the call was waiting with its real result, clears the awaiting state and writes the events, in one transaction. False when the attempt lost the run.</summary>
     Task<bool> ResolveAwaitedAsync(Guid runId, int attempt, RunResolution resolution, CancellationToken ct);
 
-    /// <summary>Ends the run with <paramref name="outcome"/> and writes its final events (<c>run.failed</c> for a failure, then <c>run.finished</c> with the token totals) in the same transaction. A run that ends Cancelled also rejects the approvals still pending for it. False when the attempt lost the run.</summary>
+    /// <summary>Ends the run with <paramref name="outcome"/> and writes its final events (<c>run.failed</c> for a failure, then <c>run.finished</c> with the token totals) in the same transaction. Whatever way a run ends, but completing, the approvals still pending for it are rejected (nothing waits for a person any more). False when the attempt lost the run.</summary>
     Task<bool> FinishAsync(Guid runId, int attempt, RunOutcome outcome, CancellationToken ct);
 }

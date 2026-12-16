@@ -91,7 +91,11 @@ public sealed class AssistantRunnerStore(AssistantDb db) : IAssistantRunnerStore
 
         var ended = await AssistantDb.QueryAsync(connection, transaction, FailRunsSql, [runnerId, nameof(AssistantRunErrorKind.RunnerRevoked), RevokedMessage], r => (Id: r.GetGuid(0), Totals: (Input: r.GetInt64(1), Output: r.GetInt64(2))), ct).ConfigureAwait(false);
 
-        foreach (var run in ended) await AssistantRunStore.InsertEventsAsync(connection, transaction, run.Id, AssistantRunStore.FinalEvents(new RunOutcome(AssistantRunStatus.Failed, AssistantRunErrorKind.RunnerRevoked, RevokedMessage), run.Totals)).ConfigureAwait(false);
+        foreach (var run in ended)
+        {
+            await LocalTurnStorage.SaveAndClearAsync(connection, transaction, run.Id, ct).ConfigureAwait(false);
+            await AssistantRunStore.InsertEventsAsync(connection, transaction, run.Id, AssistantRunStore.FinalEvents(new RunOutcome(AssistantRunStatus.Failed, AssistantRunErrorKind.RunnerRevoked, RevokedMessage), run.Totals)).ConfigureAwait(false);
+        }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 

@@ -10,8 +10,6 @@ namespace Squid.Api.Assistant.Runners;
 
 public sealed partial class AssistantRunnerProtocolService
 {
-    public const string UnfinishedToolText = "The call did not finish: the assistant stopped before the tool answered.";
-
     private static readonly IReadOnlyDictionary<string, AssistantRunErrorKind> HarnessKinds = new Dictionary<string, AssistantRunErrorKind>(StringComparer.Ordinal)
     {
         [nameof(AssistantRunErrorKind.HarnessNotSignedIn)] = AssistantRunErrorKind.HarnessNotSignedIn,
@@ -39,8 +37,6 @@ public sealed partial class AssistantRunnerProtocolService
 
         var status = await EndAsync(state, body, ct).ConfigureAwait(false);
 
-        await localRuns.ClearTurnAsync(runId, ct).ConfigureAwait(false);
-
         return FinishedAs(status);
     }
 
@@ -65,7 +61,7 @@ public sealed partial class AssistantRunnerProtocolService
     private async Task<string> EndAsync(LocalRunState state, RunnerFinishBody body, CancellationToken ct)
     {
         // A run a person stopped ends Cancelled whatever the harness says it did.
-        if (state.Status == nameof(AssistantRunStatus.Cancelling) || body.Outcome == Protocol.OutcomeCancelled) return await FinishRunAsync(state, new RunOutcome(AssistantRunStatus.Cancelled), ct).ConfigureAwait(false);
+        if (state.Status == nameof(AssistantRunStatus.Cancelling) || body.Outcome == Protocol.OutcomeCancelled) return await FinishRunAsync(state, new RunOutcome(AssistantRunStatus.Cancelled) { SavesLocalTurn = true }, ct).ConfigureAwait(false);
 
         if (body.Outcome == Protocol.OutcomeFailed) return await FinishRunAsync(state, FailureOf(body), ct).ConfigureAwait(false);
 
@@ -79,7 +75,7 @@ public sealed partial class AssistantRunnerProtocolService
         var turn = await localRuns.LoadTurnAsync(state.RunId, state.Attempt, ct).ConfigureAwait(false);
         var waiting = turn.ToolCalls.FirstOrDefault(c => c.AwaitingPlanId != null);
         var approval = waiting == null ? null : await approvals.GetAsync(waiting.AwaitingPlanId, state.UserId, ct).ConfigureAwait(false);
-        var messages = MessagesOf(turn, approval == null ? null : waiting);
+        var messages = LocalTurnMessages.Build(turn, approval == null ? null : waiting?.ToolCallId, waiting == null ? null : AssistantApprovalWait.WaitingText(waiting.AwaitingPlanId));
         var usage = UsageOf(body);
 
         if (approval == null) return await CompleteAsync(state, messages, usage, ct).ConfigureAwait(false);
@@ -89,7 +85,7 @@ public sealed partial class AssistantRunnerProtocolService
 
     private async Task<string> CompleteAsync(LocalRunState state, List<ModelMessage> messages, ModelUsage usage, CancellationToken ct)
     {
-        var written = await runs.CompleteWithTurnAsync(state.RunId, state.Attempt, messages, usage, [TurnCompleted()], ct).ConfigureAwait(false);
+        var written = await runs.CompleteAsync(state.RunId, state.Attempt, new RunCompletion(messages, usage, [TurnCompleted()]) { ClearsLocalTurn = true }, ct).ConfigureAwait(false);
 
         return written ? nameof(AssistantRunStatus.Completed) : Protocol.StateLost;
     }
@@ -98,33 +94,12 @@ public sealed partial class AssistantRunnerProtocolService
     private async Task<string> PauseAsync(LocalRunState state, List<ModelMessage> messages, ModelUsage usage, AwaitingApproval awaiting, Squid.Message.Models.Plans.PlanApprovalDto approval, CancellationToken ct)
     {
         var events = new List<RunEvent> { TurnCompleted(), new(AssistantEventKinds.ApprovalRequested, AssistantApprovalWait.RequestedPayload(awaiting, approval.Confirmation)) };
-        var written = await runs.PauseAsync(state.RunId, state.Attempt, new RunPause(messages, usage, awaiting, events), ct).ConfigureAwait(false);
+        var written = await runs.PauseAsync(state.RunId, state.Attempt, new RunPause(messages, usage, awaiting, events) { ClearsLocalTurn = true }, ct).ConfigureAwait(false);
 
         return written ? nameof(AssistantRunStatus.AwaitingApproval) : Protocol.StateLost;
     }
 
     private static RunEvent TurnCompleted() => new(AssistantEventKinds.TurnCompleted, System.Text.Json.JsonSerializer.Serialize(new { turn = 1 }));
-
-    // The turn as a conversation stores it: the assistant's words and the calls it made, then what each call answered. The call that waits for a person is answered with the placeholder the settlement replaces.
-    private static List<ModelMessage> MessagesOf(LocalTurn turn, LocalToolCall waiting)
-    {
-        var calls = turn.ToolCalls.Select(c => new ModelToolCall(c.ToolCallId, c.Name, c.ArgumentsJson)).ToList();
-        var assistant = ModelMessage.FromAssistant(string.IsNullOrEmpty(turn.Text) ? null : turn.Text, calls);
-        var messages = new List<ModelMessage>();
-
-        if (!assistant.IsEmptyAssistant) messages.Add(assistant);
-
-        messages.AddRange(turn.ToolCalls.Select(c => ResultOf(c, waiting)));
-
-        return messages;
-    }
-
-    private static ModelMessage ResultOf(LocalToolCall call, LocalToolCall waiting)
-    {
-        if (call.ToolCallId == waiting?.ToolCallId) return ModelMessage.FromToolResult(call.ToolCallId, AssistantApprovalWait.WaitingText(call.AwaitingPlanId));
-
-        return call.ResultText == null ? ModelMessage.FromToolResult(call.ToolCallId, UnfinishedToolText, true) : ModelMessage.FromToolResult(call.ToolCallId, AssistantToolResultLimits.Cap(call.ResultText), call.IsError);
-    }
 
     private static ModelUsage UsageOf(RunnerFinishBody body) => new((int)Math.Clamp(body.Usage?.InputTokens ?? 0, 0, int.MaxValue), (int)Math.Clamp(body.Usage?.OutputTokens ?? 0, 0, int.MaxValue));
 
@@ -134,7 +109,7 @@ public sealed partial class AssistantRunnerProtocolService
         var kind = body.Error?.Kind != null && HarnessKinds.TryGetValue(body.Error.Kind, out var known) ? known : AssistantRunErrorKind.HarnessFailed;
         var detail = Detail(body.Error?.Message);
 
-        return new RunOutcome(AssistantRunStatus.Failed, kind, detail == null ? SentenceOf(kind) : $"{SentenceOf(kind)} ({detail})");
+        return new RunOutcome(AssistantRunStatus.Failed, kind, detail == null ? SentenceOf(kind) : $"{SentenceOf(kind)} ({detail})") { SavesLocalTurn = true };
     }
 
     private static string Detail(string message)

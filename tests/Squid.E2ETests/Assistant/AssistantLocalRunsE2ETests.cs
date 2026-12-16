@@ -236,8 +236,8 @@ public class AssistantLocalRunsE2ETests : IClassFixture<KestrelApiHostE2EFixture
 
         var messages = await MessagesAsync(conversation);
 
-        messages.Select(m => m["role"]!.GetValue<string>()).ShouldBe(["user", "assistant", "tool", "tool"]);
-        messages[1]["text"]!.GetValue<string>().ShouldBe("There are some environments.");
+        messages.Select(m => m["role"]!.GetValue<string>()).ShouldBe(["user", "assistant", "tool", "tool", "assistant"], "the calls came before the text, so they are stored before it");
+        messages[4]["text"]!.GetValue<string>().ShouldBe("There are some environments.");
         messages[1]["toolCalls"]!.AsArray().Select(c => c!["name"]!.GetValue<string>()).ShouldBe([McpTools.GetContext, McpTools.GetContext]);
         messages[2]["toolCallId"]!.GetValue<string>().ShouldBe(messages[1]["toolCalls"]![0]!["id"]!.GetValue<string>());
         messages[3]["toolCallId"]!.GetValue<string>().ShouldBe(messages[1]["toolCalls"]![1]!["id"]!.GetValue<string>());
@@ -746,6 +746,124 @@ public class AssistantLocalRunsE2ETests : IClassFixture<KestrelApiHostE2EFixture
         }
 
         _ = conversation;
+    }
+
+    // ── Runs that never end, and what happened is kept ──────────────────────
+
+    private async Task<string> ShapeOfAsync(string conversation) => string.Join(" | ", (await MessagesAsync(conversation)).Select(m => m["role"]!.GetValue<string>() switch
+    {
+        "assistant" => $"assistant:{m["text"]?.GetValue<string>() ?? "-"}[{m["toolCalls"]!.AsArray().Count}]",
+        "tool" => "tool",
+        _ => "user"
+    }));
+
+    [Fact]
+    public async Task AComputerThatWentAwayInTheMiddleOfAnAnswer_EndsTheRunAsRunnerOffline_AndKeepsWhatItDid()
+    {
+        var runner = await PairedAsync();
+        var (conversation, runId) = await AskAsync(runner);
+        var run = await runner.NextRunAsync();
+
+        await using (var mcp = await runner.ConnectMcpAsync(run["runToken"]!.GetValue<string>())) await mcp.CallToolAsync(McpTools.GetContext);
+
+        await runner.TextAsync(Guid.Parse(runId), 1, 1, "Let me look. ");
+        await SqlAsync($"UPDATE assistant_run SET lease_until = now() - interval '1 second' WHERE id = '{runId}'");
+        await SqlAsync($"UPDATE assistant_runner SET last_seen_date = now() - interval '10 minutes' WHERE id = '{runner.Id}'");
+        await WaitForStatusAsync(conversation, runId, "Failed", seconds: 60);
+
+        var ended = await RunOfAsync(conversation, runId);
+
+        ended["errorKind"]!.GetValue<string>().ShouldBe("RunnerOffline");
+        ended["errorMessage"]!.GetValue<string>().ShouldStartWith("Your computer went offline while it was answering");
+        (await ShapeOfAsync(conversation)).ShouldBe("user | assistant:-[1] | tool | assistant:Let me look. [0]");
+    }
+
+    [Fact]
+    public async Task WhenAnAdministratorSwitchesMyComputerOff_RunsInFlightEnd_WhetherQueuedOrRunning_AndNothingStaysRunning()
+    {
+        var runner = await PairedAsync();
+        var (queuedConversation, queuedRun) = await AskAsync(runner, "queued");
+        var (runningConversation, runningRun) = await AskAsync(runner, "running");
+
+        await runner.NextRunAsync();
+        await runner.NextRunAsync();
+
+        var third = await AskAsync(runner, "waiting for a computer that is busy");
+
+        (await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, "/api/v2/assistant-engine-settings", new { allowLocalEngines = false })).Status.ShouldBe(HttpStatusCode.OK);
+
+        try
+        {
+            foreach (var (conversation, run) in new[] { (queuedConversation, queuedRun), (runningConversation, runningRun), third })
+            {
+                await WaitForStatusAsync(conversation, run, "Failed", seconds: 60);
+
+                var ended = await RunOfAsync(conversation, run);
+
+                ended["errorKind"]!.GetValue<string>().ShouldBe("AssistantDisabled");
+            }
+        }
+        finally
+        {
+            await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, "/api/v2/assistant-engine-settings", new { allowLocalEngines = true });
+        }
+    }
+
+    [Fact]
+    public async Task AHarnessThatCrashesAfterTheApplyAskedForApproval_LeavesNoCardWaiting_AndNothingIsDeployed()
+    {
+        var runner = await PairedAsync();
+        var (conversation, runId) = await AskAsync(runner, "Deploy Web Shop 1.0.0 to Development");
+        var run = await runner.NextRunAsync();
+
+        await using (var mcp = await runner.ConnectMcpAsync(run["runToken"]!.GetValue<string>())) await PreviewAndApplyAsync(mcp);
+
+        var plan = await PendingPlanOfAsync(runId);
+
+        (await runner.FinishAsync(Guid.Parse(runId), 1, outcome: "failed", error: new { kind = "HarnessCrashed", message = "exited with 1" })).Data!["status"]!.GetValue<string>().ShouldBe("Failed");
+        (await ScalarAsync(_fixture, $"SELECT status FROM plan_approval WHERE plan_id = '{plan}'")).ShouldBe("3", "the card is rejected: nothing waits for the person any more");
+        (await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"/api/v2/plans/{plan}/approve", new { })).Status.ShouldNotBe(HttpStatusCode.OK);
+        (await DeploymentsAsync()).ShouldBe("0");
+        (await RunOfAsync(conversation, runId))["errorKind"]!.GetValue<string>().ShouldBe("HarnessCrashed");
+    }
+
+    [Fact]
+    public async Task AStoppedRun_KeepsTheTextAndTheCallsTheHarnessMade_AfterAReload()
+    {
+        var runner = await PairedAsync();
+        var (conversation, runId) = await AskAsync(runner);
+        var run = await runner.NextRunAsync();
+
+        await runner.TextAsync(Guid.Parse(runId), 1, 1, "Let me look. ");
+
+        await using (var mcp = await runner.ConnectMcpAsync(run["runToken"]!.GetValue<string>())) await mcp.CallToolAsync(McpTools.GetContext);
+
+        await runner.TextAsync(Guid.Parse(runId), 1, 2, "Now the rest");
+        await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/{conversation}/runs/{runId}/cancel", new { });
+        (await runner.FinishAsync(Guid.Parse(runId), 1, outcome: "cancelled")).Data!["status"]!.GetValue<string>().ShouldBe("Cancelled");
+
+        (await ShapeOfAsync(conversation)).ShouldBe("user | assistant:Let me look. [1] | tool | assistant:Now the rest[0]");
+    }
+
+    [Fact]
+    public async Task ATurnIsStoredInTheOrderItHappened_ThoughAllOfItsTextArrivedBeforeItsToolsFinished()
+    {
+        var runner = await PairedAsync();
+        var (conversation, runId) = await AskAsync(runner);
+        var run = await runner.NextRunAsync();
+
+        await runner.TextAsync(Guid.Parse(runId), 1, 1, "Let me look.");
+
+        await using (var mcp = await runner.ConnectMcpAsync(run["runToken"]!.GetValue<string>())) await mcp.CallToolAsync(McpTools.GetContext);
+
+        await runner.TextAsync(Guid.Parse(runId), 1, 2, "There are 3 projects.");
+        await runner.FinishAsync(Guid.Parse(runId), 1);
+
+        var messages = await MessagesAsync(conversation);
+
+        messages.Select(m => m["role"]!.GetValue<string>()).ShouldBe(["user", "assistant", "tool", "assistant"]);
+        messages[1]["text"]!.GetValue<string>().ShouldBe("Let me look.");
+        messages[3]["text"]!.GetValue<string>().ShouldBe("There are 3 projects.");
     }
 
     // ── Behaviours that must stay what they were ────────────────────────────

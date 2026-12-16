@@ -12,7 +12,8 @@ ALTER TABLE assistant_run ADD COLUMN IF NOT EXISTS queued_date timestamptz NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_assistant_run_token_hash ON assistant_run (run_token_hash) WHERE run_token_hash IS NOT NULL;
 
 -- What a runner reported during an attempt, kept until the attempt's turn is saved as messages: its text (seq makes a repeated call a no-op) and the Squid tool calls its harness made
--- through /mcp (the server's own record of them: a runner cannot claim a tool ran).
+-- through /mcp (the server's own record of them: a runner cannot claim a tool ran). text_seq is the last piece of text the runner had sent when the call was made: it orders
+-- the text and the calls when the turn is stored.
 CREATE TABLE IF NOT EXISTS assistant_run_text
 (
     run_id uuid NOT NULL REFERENCES assistant_run (id) ON DELETE CASCADE,
@@ -33,5 +34,6 @@ CREATE TABLE IF NOT EXISTS assistant_run_tool_call
     result_text text NULL,
     is_error boolean NOT NULL DEFAULT false,
     awaiting_plan_id text NULL,
+    text_seq integer NOT NULL DEFAULT 0,
     PRIMARY KEY (run_id, attempt, seq)
 );

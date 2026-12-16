@@ -45,7 +45,7 @@ public sealed class AssistantRunGate(IAssistantModelStatusReader status, IAssist
     {
         var current = await status.GetAsync(ct).ConfigureAwait(false);
 
-        if (!current.Limits.AllowLocalEngines)
+        if (!current.AllowLocalEngines)
             throw new AssistantRunUnavailableException("running the assistant on a person's own computer is switched off");
 
         await EnsureRunnerIsNotRevokedAsync(owner, ct).ConfigureAwait(false);

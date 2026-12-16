@@ -21,7 +21,7 @@ public sealed partial class AssistantRunnerProtocolService(IAssistantLocalRunSto
     public async Task<RunnerWorkDto> GetWorkAsync(AssistantRunnerIdentity runner, int waitSeconds, string mcpUrl, CancellationToken ct)
     {
         var until = DateTime.UtcNow.AddSeconds(Math.Clamp(waitSeconds, 0, AssistantRunnerLimits.MaxWaitSeconds));
-        var allowed = (await status.GetAsync(ct).ConfigureAwait(false)).Limits.AllowLocalEngines;
+        var allowed = (await status.GetAsync(ct).ConfigureAwait(false)).AllowLocalEngines;
 
         try
         {

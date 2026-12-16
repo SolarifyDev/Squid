@@ -40,12 +40,18 @@ public interface IAssistantLocalRunStore : ISingletonDependency
 
     Task<LocalTurn> LoadTurnAsync(Guid runId, int attempt, CancellationToken ct);
 
-    /// <summary>Forgets what the runner and its harness reported for the run, once it became messages.</summary>
-    Task ClearTurnAsync(Guid runId, CancellationToken ct);
-
     /// <summary>Notes which harness version and model answered (for the audit trail), whatever the run's status.</summary>
     Task RecordAnsweredByAsync(Guid runId, string harnessVersion, string model, CancellationToken ct);
 
-    /// <summary>Ends, as Failed with <c>RunnerOffline</c> and with their final events, the runs that waited in the queue for a computer that is not online longer than <see cref="AssistantRunnerLimits.OfflineRunTimeout"/>; how many.</summary>
+    /// <summary>
+    /// Ends, as Failed with <c>RunnerOffline</c>, the runs whose computer went away: one that waited in the queue for it longer than <see cref="AssistantRunnerLimits.OfflineRunTimeout"/> while it was not online, and one that was answering and whose lease ran out while the
+    /// computer has not been seen for that long. In one transaction the approvals they waited for are rejected and what they had reported is stored as messages. How many.
+    /// </summary>
     Task<int> FailOfflineAsync(CancellationToken ct);
+
+    /// <summary>With "My computer" switched off: ends every local run that has not ended, Failed with <c>AssistantDisabled</c>, as <see cref="FailOfflineAsync"/> does. How many.</summary>
+    Task<int> FailSwitchedOffAsync(CancellationToken ct);
+
+    /// <summary>Whether the server's worker has anything of "My computer" to look after: a computer that was not revoked, or a local run that has not ended (whatever the switch says).</summary>
+    Task<bool> AnyWorkAsync(CancellationToken ct);
 }

@@ -21,10 +21,21 @@ public sealed record LocalClaim(Guid RunId, Guid ConversationId, int Attempt, in
 public sealed record LocalRunState(Guid RunId, int Attempt, string Status, int UserId, int SpaceId, Guid ConversationId);
 
 /// <summary>One tool call the harness made through /mcp, as the server recorded it.</summary>
-public sealed record LocalToolCall(string ToolCallId, string Name, string ArgumentsJson, string ResultText, bool IsError, string AwaitingPlanId);
+/// <param name="TextSeq">The last piece of text the runner had sent when the harness made the call: what orders the text and the calls in the stored turn.</param>
+public sealed record LocalToolCall(string ToolCallId, string Name, string ArgumentsJson, string ResultText, bool IsError, string AwaitingPlanId, int TextSeq = 0);
 
-/// <summary>What the runner reported and the harness did during one attempt: its text, in order, and its tool calls, in order.</summary>
-public sealed record LocalTurn(string Text, IReadOnlyList<LocalToolCall> ToolCalls);
+/// <summary>What the runner reported and the harness did during one attempt: its text pieces, in order, and its tool calls, in order.</summary>
+public sealed record LocalTurn(IReadOnlyList<LocalTextPiece> Pieces, IReadOnlyList<LocalToolCall> ToolCalls)
+{
+    public LocalTurn(string text, IReadOnlyList<LocalToolCall> toolCalls) : this(string.IsNullOrEmpty(text) ? [] : [new LocalTextPiece(1, text)], toolCalls)
+    {
+    }
+
+    public string Text => string.Concat(Pieces.Select(p => p.Text));
+}
+
+/// <summary>One piece of text the runner sent, with its sequence number.</summary>
+public sealed record LocalTextPiece(int Seq, string Text);
 
 /// <summary>The harnesses of a runner, parsed from what it reported.</summary>
 public static class AssistantRunnerHarnesses

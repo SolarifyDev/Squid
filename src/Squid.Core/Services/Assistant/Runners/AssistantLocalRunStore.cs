@@ -42,7 +42,7 @@ public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore ru
 
     private const string TextBytesSql = "SELECT COALESCE(SUM(octet_length(text)), 0) FROM assistant_run_text WHERE run_id = $1 AND attempt = $2";
 
-    private const string InsertToolCallSql = "INSERT INTO assistant_run_tool_call (run_id, attempt, seq, tool_call_id, name, arguments_json) SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5 FROM assistant_run_tool_call WHERE run_id = $1 AND attempt = $2";
+    private const string InsertToolCallSql = "INSERT INTO assistant_run_tool_call (run_id, attempt, seq, tool_call_id, name, arguments_json, text_seq) SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5, COALESCE((SELECT MAX(t.seq) FROM assistant_run_text t WHERE t.run_id = $1 AND t.attempt = $2), 0) FROM assistant_run_tool_call WHERE run_id = $1 AND attempt = $2";
 
     private const string AwaitingSql = "SELECT 1 FROM assistant_run_tool_call WHERE run_id = $1 AND attempt = $2 AND awaiting_plan_id IS NOT NULL LIMIT 1";
 
@@ -50,18 +50,30 @@ public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore ru
 
     private const string FenceSql = AssistantRunStore.FenceSql;
 
-    private const string TextsSql = "SELECT text FROM assistant_run_text WHERE run_id = $1 AND attempt = $2 ORDER BY seq";
+    private const string TextsSql = "SELECT seq, text FROM assistant_run_text WHERE run_id = $1 AND attempt = $2 ORDER BY seq";
 
-    private const string ToolCallsSql = "SELECT tool_call_id, name, arguments_json, result_text, is_error, awaiting_plan_id FROM assistant_run_tool_call WHERE run_id = $1 AND attempt = $2 ORDER BY seq";
-
-    private const string ClearTextSql = "DELETE FROM assistant_run_text WHERE run_id = $1";
-
-    private const string ClearToolCallsSql = "DELETE FROM assistant_run_tool_call WHERE run_id = $1";
+    private const string ToolCallsSql = "SELECT tool_call_id, name, arguments_json, result_text, is_error, awaiting_plan_id, text_seq FROM assistant_run_tool_call WHERE run_id = $1 AND attempt = $2 ORDER BY seq";
 
     private const string AnsweredBySql = "UPDATE assistant_run SET harness_version = $2, model = $3 WHERE id = $1";
 
-    /// <summary>The queue wait is measured from when the run last became queued; the computer counts as away when it was not seen within the online window. A run waiting for the server to settle an approval is not waiting for the computer.</summary>
-    public static readonly string OfflineSql = "UPDATE assistant_run r SET status = 'Failed', error_kind = $1, error_message = $2, finished_date = now(), lease_until = now(), run_token_hash = NULL FROM assistant_conversation c, assistant_runner n WHERE c.id = r.conversation_id AND n.id = c.runner_id AND c.engine = 'local' AND r.status = 'Queued' AND r.awaiting_plan_id IS NULL AND COALESCE(r.queued_date, r.created_date) < now() - make_interval(secs => " + AssistantRunnerLimits.OfflineRunTimeoutSeconds + ") AND (n.last_seen_date IS NULL OR n.last_seen_date < now() - make_interval(secs => " + AssistantRunnerLimits.OnlineWindowSeconds + ")) RETURNING r.id, r.input_tokens, r.output_tokens";
+    public const string OfflineWhileAnsweringMessage = "Your computer went offline while it was answering, so the answer stopped. Start the Squid agent on it and send the message again.";
+
+    public const string SwitchedOffMessage = "An administrator switched off running the assistant on your own computer, so this conversation stopped.";
+
+    /// <summary>
+    /// The runs whose computer went away. Queued: it waited longer than <see cref="AssistantRunnerLimits.OfflineRunTimeout"/> (measured from when the run last became queued) and the computer was not seen within the online window; a run waiting for the server to settle an
+    /// approval is not waiting for the computer. Running: its lease ran out and the computer has not been seen for <see cref="AssistantRunnerLimits.OfflineRunTimeout"/> (a runner that is merely late may still take it again; one that is gone never will).
+    /// </summary>
+    public static readonly string OfflineIdsSql = "SELECT r.id FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id JOIN assistant_runner n ON n.id = c.runner_id WHERE c.engine = 'local' AND r.awaiting_plan_id IS NULL AND ((r.status = 'Queued' AND COALESCE(r.queued_date, r.created_date) < now() - make_interval(secs => " + AssistantRunnerLimits.OfflineRunTimeoutSeconds + ") AND (n.last_seen_date IS NULL OR n.last_seen_date < now() - make_interval(secs => " + AssistantRunnerLimits.OnlineWindowSeconds + "))) OR (r.status = 'Running' AND r.lease_until < now() AND (n.last_seen_date IS NULL OR n.last_seen_date < now() - make_interval(secs => " + AssistantRunnerLimits.OfflineRunTimeoutSeconds + "))))";
+
+    /// <summary>With "My computer" switched off nothing is handed to a computer any more, so every local run that has not ended ends (a run being cancelled is ended as cancelled by the server's worker, as always).</summary>
+    public const string SwitchedOffIdsSql = "SELECT r.id FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE c.engine = 'local' AND r.status IN ('Queued', 'Running', 'AwaitingApproval')";
+
+    private const string RejectPendingOfIdsSql = "UPDATE plan_approval SET status = 3, decided_at = now() WHERE status = 1 AND run_id IN (";
+
+    private const string FailIdsSql = "UPDATE assistant_run SET status = 'Failed', error_kind = $1, error_message = CASE WHEN status = 'Queued' THEN $3 ELSE $2 END, finished_date = now(), lease_until = now(), run_token_hash = NULL WHERE status IN ('Queued', 'Running', 'AwaitingApproval') AND id IN (";
+
+    private const string AnyWorkSql = "SELECT EXISTS (SELECT 1 FROM assistant_runner WHERE revoked_date IS NULL) OR EXISTS (SELECT 1 FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE c.engine = 'local' AND r.status IN ('Queued', 'Running', 'Cancelling', 'AwaitingApproval'))";
 
     public async Task<LocalClaim> ClaimAsync(Guid runnerId, string runTokenHash, CancellationToken ct)
     {
@@ -157,29 +169,42 @@ public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore ru
 
     public async Task<LocalTurn> LoadTurnAsync(Guid runId, int attempt, CancellationToken ct)
     {
-        var texts = await db.QueryAsync(TextsSql, [runId, attempt], r => r.GetString(0), ct).ConfigureAwait(false);
-        var calls = await db.QueryAsync(ToolCallsSql, [runId, attempt], r => new LocalToolCall(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetBoolean(4), r.IsDBNull(5) ? null : r.GetString(5)), ct).ConfigureAwait(false);
+        var pieces = await db.QueryAsync(TextsSql, [runId, attempt], r => new LocalTextPiece(r.GetInt32(0), r.GetString(1)), ct).ConfigureAwait(false);
+        var calls = await db.QueryAsync(ToolCallsSql, [runId, attempt], r => new LocalToolCall(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetBoolean(4), r.IsDBNull(5) ? null : r.GetString(5), r.GetInt32(6)), ct).ConfigureAwait(false);
 
-        return new LocalTurn(string.Concat(texts), calls);
-    }
-
-    public async Task ClearTurnAsync(Guid runId, CancellationToken ct)
-    {
-        await db.ExecuteAsync(ClearTextSql, [runId], ct).ConfigureAwait(false);
-        await db.ExecuteAsync(ClearToolCallsSql, [runId], ct).ConfigureAwait(false);
+        return new LocalTurn(pieces, calls);
     }
 
     public async Task RecordAnsweredByAsync(Guid runId, string harnessVersion, string model, CancellationToken ct) => await db.ExecuteAsync(AnsweredBySql, [runId, harnessVersion, model], ct).ConfigureAwait(false);
 
-    public async Task<int> FailOfflineAsync(CancellationToken ct)
+    public Task<int> FailOfflineAsync(CancellationToken ct) => EndAsync(OfflineIdsSql, AssistantRunErrorKind.RunnerOffline, OfflineWhileAnsweringMessage, OfflineMessage, ct);
+
+    public Task<int> FailSwitchedOffAsync(CancellationToken ct) => EndAsync(SwitchedOffIdsSql, AssistantRunErrorKind.AssistantDisabled, SwitchedOffMessage, SwitchedOffMessage, ct);
+
+    public async Task<bool> AnyWorkAsync(CancellationToken ct) => (await db.QueryAsync(AnyWorkSql, [], r => r.GetBoolean(0), ct).ConfigureAwait(false)).Single();
+
+    // One transaction: the approvals the runs waited for are rejected (first, as a decision takes its locks), the runs end Failed, and what each reported and its harness did is stored in order and cleared; then their final events.
+    // A run that had been queued says the queue's sentence; one that was answering says it went away while answering.
+    private async Task<int> EndAsync(string idsSql, AssistantRunErrorKind kind, string answeringMessage, string queuedMessage, CancellationToken ct)
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-        var ended = await AssistantDb.QueryAsync(connection, transaction, OfflineSql, [nameof(AssistantRunErrorKind.RunnerOffline), OfflineMessage], r => (Id: r.GetGuid(0), Totals: (Input: r.GetInt64(1), Output: r.GetInt64(2))), ct).ConfigureAwait(false);
-        var outcome = new RunOutcome(AssistantRunStatus.Failed, AssistantRunErrorKind.RunnerOffline, OfflineMessage);
+        var statuses = (await AssistantDb.QueryAsync(connection, transaction, idsSql.Replace("SELECT r.id FROM", "SELECT r.id, r.status FROM", StringComparison.Ordinal), [], r => (Id: r.GetGuid(0), Status: r.GetString(1)), ct).ConfigureAwait(false)).ToDictionary(x => x.Id, x => x.Status);
 
-        foreach (var run in ended) await AssistantRunStore.InsertEventsAsync(connection, transaction, run.Id, AssistantRunStore.FinalEvents(outcome, run.Totals)).ConfigureAwait(false);
+        if (statuses.Count == 0) return 0;
+
+        await AssistantDb.ExecuteAsync(connection, transaction, RejectPendingOfIdsSql + idsSql + ")").ConfigureAwait(false);
+
+        var ended = await AssistantDb.QueryAsync(connection, transaction, FailIdsSql + idsSql + ") RETURNING id, input_tokens, output_tokens", [kind.ToString(), answeringMessage, queuedMessage], r => (Id: r.GetGuid(0), Totals: (Input: r.GetInt64(1), Output: r.GetInt64(2))), ct).ConfigureAwait(false);
+
+        foreach (var run in ended)
+        {
+            var message = statuses.GetValueOrDefault(run.Id) == "Queued" ? queuedMessage : answeringMessage;
+
+            await LocalTurnStorage.SaveAndClearAsync(connection, transaction, run.Id, ct).ConfigureAwait(false);
+            await AssistantRunStore.InsertEventsAsync(connection, transaction, run.Id, AssistantRunStore.FinalEvents(new RunOutcome(AssistantRunStatus.Failed, kind, message), run.Totals)).ConfigureAwait(false);
+        }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 

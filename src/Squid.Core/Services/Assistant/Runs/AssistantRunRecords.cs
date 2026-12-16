@@ -17,7 +17,17 @@ public sealed record ClaimedRun(Guid RunId, Guid ConversationId, int Attempt, As
 public sealed record AwaitingApproval(string PlanId, string ToolCallId, string ArgumentsJson, DateTimeOffset Until);
 
 /// <summary>What a run writes in the one transaction that pauses it: the turn so far (the assistant message and the tool messages that answer its calls), what the turn cost, the apply it waits for and the events that say so.</summary>
-public sealed record RunPause(IReadOnlyList<ModelMessage> Messages, ModelUsage Usage, AwaitingApproval Awaiting, IReadOnlyList<RunEvent> Events);
+public sealed record RunPause(IReadOnlyList<ModelMessage> Messages, ModelUsage Usage, AwaitingApproval Awaiting, IReadOnlyList<RunEvent> Events)
+{
+    /// <summary>For a run of a person's own computer: what its attempt reported is dropped in the same transaction (it became <see cref="Messages"/>).</summary>
+    public bool ClearsLocalTurn { get; init; }
+}
+
+/// <summary>The last turn of a run: its messages, what it cost and its events. See <see cref="IAssistantRunStore.CompleteAsync"/>.</summary>
+public sealed record RunCompletion(IReadOnlyList<ModelMessage> Messages, ModelUsage Usage, IReadOnlyList<RunEvent> Events)
+{
+    public bool ClearsLocalTurn { get; init; }
+}
 
 /// <summary>What a run writes when the approval it waited for has been answered: the real result that replaces the tool message that said it was waiting, and the events that say so. The awaiting state is cleared in the same transaction.</summary>
 public sealed record RunResolution(ModelMessage Replacement, IReadOnlyList<RunEvent> Events)
@@ -40,7 +50,11 @@ public sealed record RunOwner(int UserId, int SpaceId, string Title)
 }
 
 /// <summary>How a run ended. <see cref="ErrorKind"/> and <see cref="ErrorMessage"/> are set only for <see cref="AssistantRunStatus.Failed"/>.</summary>
-public sealed record RunOutcome(AssistantRunStatus Status, AssistantRunErrorKind? ErrorKind = null, string ErrorMessage = null);
+public sealed record RunOutcome(AssistantRunStatus Status, AssistantRunErrorKind? ErrorKind = null, string ErrorMessage = null)
+{
+    /// <summary>For a run of a person's own computer that ends without finishing its answer: what its attempt reported and its harness did is stored as messages, in order, in the transaction that ends the run.</summary>
+    public bool SavesLocalTurn { get; init; }
+}
 
 /// <summary>An event to write, before it has a sequence number.</summary>
 public sealed record RunEvent(string Kind, string PayloadJson);

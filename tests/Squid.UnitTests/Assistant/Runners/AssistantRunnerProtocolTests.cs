@@ -46,7 +46,7 @@ public class AssistantRunnerProtocolTests
         _spaces.Setup(s => s.GetByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 7, Name = "Payments" });
         _runs.Setup(r => r.AppendEventsAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<RunEvent>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         _runs.Setup(r => r.FinishAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<RunOutcome>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        _runs.Setup(r => r.CompleteWithTurnAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<ModelMessage>>(), It.IsAny<ModelUsage>(), It.IsAny<IReadOnlyList<RunEvent>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _runs.Setup(r => r.CompleteAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<RunCompletion>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         _runs.Setup(r => r.PauseAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<RunPause>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         _runs.Setup(r => r.LoadMessagesAsync(_conversationId, It.IsAny<CancellationToken>())).ReturnsAsync([ModelMessage.FromUser("first"), ModelMessage.FromAssistant("answer"), ModelMessage.FromUser("Deploy Web Shop 1.0.0 to Development")]);
     }
@@ -57,7 +57,8 @@ public class AssistantRunnerProtocolTests
 
     private void Held(string status = "Running", int attempt = 1) => _local.Setup(l => l.FindRunAsync(_runId, _runner.RunnerId, It.IsAny<CancellationToken>())).ReturnsAsync(new LocalRunState(_runId, attempt, status, UserId, 7, _conversationId));
 
-    private void Turn(string text, params LocalToolCall[] calls) => _local.Setup(l => l.LoadTurnAsync(_runId, 1, It.IsAny<CancellationToken>())).ReturnsAsync(new LocalTurn(text, calls));
+    // The harness spoke before it called its tools: every call comes after the text.
+    private void Turn(string text, params LocalToolCall[] calls) => _local.Setup(l => l.LoadTurnAsync(_runId, 1, It.IsAny<CancellationToken>())).ReturnsAsync(new LocalTurn(text, calls.Select(c => c with { TextSeq = string.IsNullOrEmpty(text) ? 0 : 1 }).ToList()));
 
     private static RunnerFinishBody Finish(string outcome = "completed", int attempt = 1, string kind = null, string message = null) => new() { Attempt = attempt, Outcome = outcome, Error = kind == null && message == null ? null : new RunnerErrorDto { Kind = kind, Message = message }, Usage = new RunnerUsageDto { InputTokens = 120, OutputTokens = 45 }, HarnessVersion = "1.5.31", Model = "gemini" };
 
@@ -108,7 +109,7 @@ public class AssistantRunnerProtocolTests
     [Fact]
     public async Task WithMyComputerSwitchedOff_NothingIsClaimed_ForAnyoneAsking()
     {
-        _status.Setup(s => s.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(false, AssistantModelOptionCatalog.Resolve(new AssistantModelOptions { AllowLocalEngines = false }), false));
+        _status.Setup(s => s.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(false, AssistantModelOptionCatalog.Resolve(null), false, false));
         _local.Setup(l => l.ClaimAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(Claim());
 
         (await Protocol().GetWorkAsync(_runner, 0, "u", CancellationToken.None)).Run.ShouldBeNull();
@@ -252,9 +253,8 @@ public class AssistantRunnerProtocolTests
         var finished = await Protocol().FinishAsync(_runner, _runId, Finish(), CancellationToken.None);
 
         finished.Status.ShouldBe("Completed");
-        _runs.Verify(r => r.CompleteWithTurnAsync(_runId, 1, It.Is<IReadOnlyList<ModelMessage>>(m => m.Count == 1 && m[0].Role == ModelRole.Assistant && m[0].Text == "The environments are Dev and Prod."), It.Is<ModelUsage>(u => u.InputTokens == 120 && u.OutputTokens == 45), It.Is<IReadOnlyList<RunEvent>>(e => e.Single().Kind == AssistantEventKinds.TurnCompleted), It.IsAny<CancellationToken>()), Times.Once);
+        _runs.Verify(r => r.CompleteAsync(_runId, 1, It.Is<RunCompletion>(c => c.Messages.Count == 1 && c.Messages[0].Role == ModelRole.Assistant && c.Messages[0].Text == "The environments are Dev and Prod." && c.Usage.InputTokens == 120 && c.Usage.OutputTokens == 45 && c.Events.Single().Kind == AssistantEventKinds.TurnCompleted && c.ClearsLocalTurn), It.IsAny<CancellationToken>()), Times.Once);
         _local.Verify(l => l.RecordAnsweredByAsync(_runId, "1.5.31", "gemini", It.IsAny<CancellationToken>()), Times.Once);
-        _local.Verify(l => l.ClearTurnAsync(_runId, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -265,7 +265,7 @@ public class AssistantRunnerProtocolTests
 
         await Protocol().FinishAsync(_runner, _runId, Finish(), CancellationToken.None);
 
-        _runs.Verify(r => r.CompleteWithTurnAsync(_runId, 1, It.Is<IReadOnlyList<ModelMessage>>(m => m.Count == 4 && m[0].Role == ModelRole.Assistant && m[0].ToolCalls.Count == 3 && m[0].Text == "Here it is." && m[1].ToolCallId == "call_1" && m[1].Text == "context text" && !m[1].IsError && m[2].IsError && m[3].IsError && m[3].Text == AssistantRunnerProtocolService.UnfinishedToolText), It.IsAny<ModelUsage>(), It.IsAny<IReadOnlyList<RunEvent>>(), It.IsAny<CancellationToken>()), Times.Once);
+        _runs.Verify(r => r.CompleteAsync(_runId, 1, It.Is<RunCompletion>(c => c.Messages.Count == 4 && c.Messages[0].Role == ModelRole.Assistant && c.Messages[0].ToolCalls.Count == 3 && c.Messages[0].Text == "Here it is." && c.Messages[1].ToolCallId == "call_1" && c.Messages[1].Text == "context text" && !c.Messages[1].IsError && c.Messages[2].IsError && c.Messages[3].IsError && c.Messages[3].Text == LocalTurnMessages.UnfinishedToolText), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -276,7 +276,7 @@ public class AssistantRunnerProtocolTests
 
         await Protocol().FinishAsync(_runner, _runId, Finish(), CancellationToken.None);
 
-        _runs.Verify(r => r.CompleteWithTurnAsync(_runId, 1, It.Is<IReadOnlyList<ModelMessage>>(m => m.Count == 0), It.IsAny<ModelUsage>(), It.IsAny<IReadOnlyList<RunEvent>>(), It.IsAny<CancellationToken>()), Times.Once);
+        _runs.Verify(r => r.CompleteAsync(_runId, 1, It.Is<RunCompletion>(c => c.Messages.Count == 0), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private PlanApprovalDto Approval(PlanApprovalStatus status = PlanApprovalStatus.Pending) => new() { PlanId = "plan-1", SpaceId = 7, Status = status, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10), RunId = _runId, Confirmation = new PlanConfirmationDto { PlanId = "plan-1", Risk = ChangeRisk.High, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10), Operations = [] } };
@@ -291,8 +291,8 @@ public class AssistantRunnerProtocolTests
         var finished = await Protocol().FinishAsync(_runner, _runId, Finish(), CancellationToken.None);
 
         finished.Status.ShouldBe("AwaitingApproval");
-        _runs.Verify(r => r.CompleteWithTurnAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<ModelMessage>>(), It.IsAny<ModelUsage>(), It.IsAny<IReadOnlyList<RunEvent>>(), It.IsAny<CancellationToken>()), Times.Never);
-        _runs.Verify(r => r.PauseAsync(_runId, 1, It.Is<RunPause>(p => p.Awaiting.PlanId == "plan-1" && p.Awaiting.ToolCallId == "call_2" && p.Awaiting.ArgumentsJson == ApplyArguments && p.Messages.Count == 3 && p.Messages[2].Text == AssistantApprovalWait.WaitingText("plan-1") && p.Messages[1].Text == "preview" && p.Events[0].Kind == AssistantEventKinds.TurnCompleted && p.Events[1].Kind == AssistantEventKinds.ApprovalRequested), It.IsAny<CancellationToken>()), Times.Once);
+        _runs.Verify(r => r.CompleteAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<RunCompletion>(), It.IsAny<CancellationToken>()), Times.Never);
+        _runs.Verify(r => r.PauseAsync(_runId, 1, It.Is<RunPause>(p => p.Awaiting.PlanId == "plan-1" && p.Awaiting.ToolCallId == "call_2" && p.Awaiting.ArgumentsJson == ApplyArguments && p.Messages.Count == 3 && p.Messages[2].Text == AssistantApprovalWait.WaitingText("plan-1") && p.Messages[1].Text == "preview" && p.Events[0].Kind == AssistantEventKinds.TurnCompleted && p.Events[1].Kind == AssistantEventKinds.ApprovalRequested && p.ClearsLocalTurn), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -315,7 +315,7 @@ public class AssistantRunnerProtocolTests
 
         (await Protocol().FinishAsync(_runner, _runId, Finish("completed"), CancellationToken.None)).Status.ShouldBe("Cancelled");
 
-        _runs.Verify(r => r.FinishAsync(_runId, 1, It.Is<RunOutcome>(o => o.Status == AssistantRunStatus.Cancelled), It.IsAny<CancellationToken>()), Times.Once);
+        _runs.Verify(r => r.FinishAsync(_runId, 1, It.Is<RunOutcome>(o => o.Status == AssistantRunStatus.Cancelled && o.SavesLocalTurn), It.IsAny<CancellationToken>()), Times.Once);
         _runs.Verify(r => r.PauseAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<RunPause>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -409,7 +409,7 @@ public class AssistantRunnerProtocolTests
     {
         Held();
         Turn("x");
-        _runs.Setup(r => r.CompleteWithTurnAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<ModelMessage>>(), It.IsAny<ModelUsage>(), It.IsAny<IReadOnlyList<RunEvent>>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _runs.Setup(r => r.CompleteAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<RunCompletion>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
         (await Protocol().FinishAsync(_runner, _runId, Finish(), CancellationToken.None)).Status.ShouldBe("Lost");
     }
