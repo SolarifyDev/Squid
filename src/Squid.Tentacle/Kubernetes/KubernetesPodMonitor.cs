@@ -202,9 +202,14 @@ public class KubernetesPodMonitor
             return;
 
         Log.Information("Cleaning up orphaned pod {PodName} (phase={Phase}, age={AgeMinutes:F0}m)", podName, pod.Status?.Phase, age.TotalMinutes);
+        var hasStopEvidenceFinalizer = pod.Metadata?.Finalizers?.Contains(KubernetesPodManager.ScriptStopEvidenceFinalizer) == true;
         if (ticketId != null)
         {
-            if (!_scriptPodService.RetireTerminatedPod(pod)) return;
+            if (!_scriptPodService.RetireTerminatedPod(pod))
+            {
+                if (hasStopEvidenceFinalizer) return;
+                _podManager.DeleteObservedPod(pod, 0);
+            }
         }
         else
             _podManager.DeleteObservedPod(pod, 0);

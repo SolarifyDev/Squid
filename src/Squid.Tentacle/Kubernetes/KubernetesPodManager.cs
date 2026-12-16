@@ -613,12 +613,22 @@ public partial class KubernetesPodManager
             // The scheduler cannot bind a still-unassigned Pod once deletion starts.
             || (pod.Status?.Phase == "Pending" && pod.Metadata?.DeletionTimestamp != null
                 && pod.Spec is { NodeName: null or "" })
+            || (pod.Status?.Phase == "Pending" && pod.Metadata?.DeletionTimestamp != null
+                && pod.Spec?.RestartPolicy == "Never" && HasNeverStartedPermanentStartupFailure(pod))
             || (pod.Spec?.RestartPolicy == "Never" && pod.Status?.ContainerStatuses?.Any(
                 container => container.Name == "script" && container.State?.Terminated is { Reason: not "ContainerStatusUnknown" }) == true)
             || (pod.Status?.Phase == "Failed" && pod.Spec?.RestartPolicy == "Never" && (
                 pod.Status.InitContainerStatuses?.Any(
                     init => init.State?.Terminated is { ExitCode: not 0, Reason: not "ContainerStatusUnknown" }) == true
-                || (pod.Status.Reason is "Evicted" or "DeadlineExceeded" && HasNeverStartedScriptContainer(pod))));
+                || (pod.Status.Reason is not "NodeLost" && HasNeverStartedScriptContainer(pod))));
+
+    private static bool HasNeverStartedPermanentStartupFailure(V1Pod pod)
+    {
+        if (!HasNeverStartedScriptContainer(pod)) return false;
+
+        var script = pod.Status?.ContainerStatuses?.FirstOrDefault(c => string.Equals(c.Name, "script", StringComparison.Ordinal));
+        return script?.State?.Waiting?.Reason is "CreateContainerConfigError" or "InvalidImageName" or "CreateContainerError";
+    }
 
     private static bool HasNeverStartedScriptContainer(V1Pod pod)
     {

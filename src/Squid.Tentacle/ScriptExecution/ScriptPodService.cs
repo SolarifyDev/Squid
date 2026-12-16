@@ -361,6 +361,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         catch (Exception ex) when (!IsUncertainPodCreate(ex) && !_ticketLedger.HasPodActivationIntent(ticketId)
             && !_scripts.ContainsKey(ticketId))
         {
+            _ticketLedger.ClearLaunchIntent(ticketId);
             RemovePendingSecret(ticketId);
             _keySecrets.Delete(ticketId);
             DeletePersistedStateIfAny(workDir);
@@ -574,6 +575,21 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         var message = $"Script pod {ctx.PodName} stuck in Pending for {age.TotalMinutes:F0} minutes — "
             + (diagnostic?.Message ?? "Likely cause: insufficient cluster resources, image pull failure, or unschedulable node.");
         var exitCode = diagnostic is { IsPermanent: true } ? ScriptExitCodes.PodStartupFailed : ScriptExitCodes.Timeout;
+
+        if (!ctx.RequireProcessTreeStop)
+        {
+            Log.Warning("Pod {PodName} stuck in Pending for {AgeMinutes:F0}m, marking as failed (ticket {TicketId})",
+                ctx.PodName, age.TotalMinutes, ctx.TicketId);
+            _podManager.DeletePod(ctx.PodName, 0);
+            _keySecrets.Delete(ctx.TicketId);
+
+            var errorLog = new ProcessOutput(ProcessOutputSource.StdErr, message);
+            var failed = new ScriptStatusResponse(new ScriptTicket(ctx.TicketId), ProcessState.Complete, exitCode, new List<ProcessOutput> { errorLog }, 0);
+            if (PublishTerminalThenForget(_scripts, ctx.TicketId, ctx, failed))
+                ReleaseMutexForTicket(ctx.TicketId);
+            return;
+        }
+
         var timeout = new PendingPodTimeout(current.Metadata.Uid, exitCode, message);
 
         lock (_ticketLocks.For(ctx.TicketId))
@@ -895,11 +911,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
             var workspaceDir = WorkspaceFor(ticketId);
             var stateFile = ScriptStateFile.TryRead(workspaceDir);
-            var persistedStateExists = _stateStoreFactory.Create(workspaceDir).Exists();
+            var stateStore = _stateStoreFactory.Create(workspaceDir);
+            var persistedStateExists = stateStore.Exists();
+            var tombstone = Tombstones.TryRead(ticketId);
             var hasNormalArtifact = pod != null || queued || stateFile != null || persistedStateExists
-                || Tombstones.TryRead(ticketId) != null;
+                || tombstone != null;
             var requireStrictStop = pod?.RequireProcessTreeStop == true
-                || pod?.PendingTimeout != null
                 || stateFile?.RequireProcessTreeStop == true
                 || _ticketLedger.HasLaunchIntent(ticketId)
                 || _ticketLedger.HasPodActivationIntent(ticketId)
@@ -908,6 +925,23 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
             if (!requireStrictStop && hasNormalArtifact)
             {
+                if (pod == null && !queued)
+                {
+                    if (tombstone != null)
+                        return new ScriptStatusResponse(ticket, ProcessState.Complete, tombstone.ExitCode, new List<ProcessOutput>(), lastLogSequence);
+
+                    if (persistedStateExists)
+                    {
+                        try
+                        {
+                            var persisted = stateStore.Load();
+                            if (persisted.IsComplete())
+                                return new ScriptStatusResponse(ticket, ProcessState.Complete, persisted.ExitCode ?? 0, new List<ProcessOutput>(), persisted.NextLogSequence);
+                        }
+                        catch (Exception ex) { Log.Debug(ex, "Could not load persisted script state for ticket {TicketId}", ticketId); }
+                    }
+                }
+
                 if (pod != null)
                 {
                     StopLogStream(pod);
@@ -1001,6 +1035,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             }
 
             RemovePendingSecret(ticketId);
+            _keySecrets.Delete(ticketId);
             if (pod != null) CleanupWorkspace(pod.WorkDir);
             else if (mayHaveLaunched) CleanupWorkspace(Path.Combine(_tentacleSettings.WorkspacePath, ticketId));
 

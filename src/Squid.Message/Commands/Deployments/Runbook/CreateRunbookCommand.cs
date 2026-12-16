@@ -18,10 +18,11 @@ public class CreateRunbookCommand : ICommand, ISpaceScoped
     [System.Text.Json.Serialization.JsonIgnore]
     public int? ProjectId => Runbook?.ProjectId;
 
-    // Preserve the legacy nested value when it is supplied. Otherwise the middleware can inject the header.
+    // Explicit top-level SpaceId (including middleware header injection) takes precedence;
+    // fall back to a positive legacy nested value when top-level SpaceId is omitted.
     public int? SpaceId
     {
-        get => Runbook?.SpaceId is int nested and not 0 ? nested : _spaceId;
+        get => _spaceId ?? (Runbook?.SpaceId is > 0 ? Runbook.SpaceId : null);
         set => _spaceId = value;
     }
 }

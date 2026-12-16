@@ -3,7 +3,6 @@ using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
-using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.Runbooks;
@@ -11,7 +10,6 @@ using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
-using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums;
 
 namespace Squid.Core.Services.Deployments.ServerTask;
@@ -35,10 +33,7 @@ public class ServerTaskControlService(
     IInFlightScriptCanceller inFlightScriptCanceller = null,
     IAuthorizationService authorization = null,
     ICurrentUser currentUser = null,
-    IDeploymentLogWriter logWriter = null,
-    IServerTaskLeaseKeeper leaseKeeper = null,
-    IServerTaskLeaseDataProvider leaseDataProvider = null,
-    ServerTaskSetting serverTaskSetting = null) : IServerTaskControlService
+    IDeploymentLogWriter logWriter = null) : IServerTaskControlService
 {
     internal static readonly TimeSpan ForceCancelStuckGracePeriod = TimeSpan.FromSeconds(60);
 

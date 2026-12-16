@@ -57,7 +57,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
     public void FailPendingPods_TheTicketIsNeverInNeitherSetWhileItsPodIsDeletedAndItsResultPublished()
     {
         var service = NewService();
-        var command = NewCommand();
+        var command = NewCommand(requireProcessTreeStop: true);
         service.StartScript(command).State.ShouldBe(ScriptStateV2.Running);
         var seen = new List<ScriptStatusResponseV2>();
         var monitor = NewMonitor(service);

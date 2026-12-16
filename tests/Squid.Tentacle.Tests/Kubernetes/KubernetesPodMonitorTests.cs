@@ -238,16 +238,18 @@ public class KubernetesPodMonitorTests : IDisposable
     [Theory]
     [InlineData("DeadlineExceeded", null)]
     [InlineData("Evicted", "worker-1")]
-    public void CleanupOrphanedPods_FailedPodWithNullContainerFinishedAt_FallsBackToPodTimestampAndRemovesFinalizer(string reason, string? nodeName)
+    [InlineData(null, "worker-1")]
+    public void CleanupOrphanedPods_FailedPodWithNullContainerFinishedAt_FallsBackToPodTimestampAndRemovesFinalizer(string? reason, string? nodeName)
     {
+        var suffix = (reason ?? "startupfailed").ToLowerInvariant();
         var pod = new V1Pod
         {
             Metadata = new V1ObjectMeta
             {
-                Name = $"failed-{reason.ToLowerInvariant()}",
-                Uid = $"uid-{reason.ToLowerInvariant()}",
+                Name = $"failed-{suffix}",
+                Uid = $"uid-{suffix}",
                 ResourceVersion = "13",
-                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = $"ticket-{reason.ToLowerInvariant()}" },
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = $"ticket-{suffix}" },
                 Finalizers = new List<string> { KubernetesPodManager.ScriptStopEvidenceFinalizer },
                 CreationTimestamp = DateTime.UtcNow.AddMinutes(-20)
             },
@@ -357,7 +359,7 @@ public class KubernetesPodMonitorTests : IDisposable
 
         _monitor.FailPendingPods();
 
-        _ops.Verify(o => o.DeletePod(podName, "test-ns", 30, pod.Metadata.Uid), Times.Once);
+        _ops.Verify(o => o.DeletePod(podName, "test-ns", 0, pod.Metadata.Uid), Times.Once);
     }
 
     [Theory]
@@ -390,7 +392,10 @@ public class KubernetesPodMonitorTests : IDisposable
     public void FailPendingPods_PodReplacedDuringDelete_RetainsOriginalTicket()
     {
         var command = new StartScriptCommand(new ScriptTicket(Guid.NewGuid().ToString("N")),
-            "echo test", ScriptIsolationLevel.FullIsolation, TimeSpan.FromMinutes(5), "replacement-mutex", [], null, TimeSpan.Zero);
+            "echo test", ScriptIsolationLevel.FullIsolation, TimeSpan.FromMinutes(5), "replacement-mutex", [], null, TimeSpan.Zero)
+        {
+            RequireProcessTreeStop = true
+        };
         _scriptPodService.StartScript(command);
         var ticket = command.ScriptTicket;
         var podName = _scriptPodService.ActiveScripts[ticket.TaskId].PodName;

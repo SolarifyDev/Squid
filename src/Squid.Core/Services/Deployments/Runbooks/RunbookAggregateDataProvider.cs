@@ -478,7 +478,10 @@ public class RunbookAggregateDataProvider(
             variable.Id = ids[variable.Id];
             variable.VariableSetId = targetSetId;
             if (variable.IsSensitive && !string.IsNullOrEmpty(variable.Value))
-                variable.Value = encryption.Value.EncryptAsync(encryption.Value.Decrypt(variable.Value, sourceSetId), targetSetId);
+            {
+                var plainText = encryption.Value.Decrypt(variable.Value, new EncryptionContext(EncryptionPurposes.Variable, sourceSetId));
+                variable.Value = encryption.Value.Encrypt(plainText, new EncryptionContext(EncryptionPurposes.Variable, targetSetId));
+            }
         }
 
         await repository.InsertAllAsync(variables, ct).ConfigureAwait(false);

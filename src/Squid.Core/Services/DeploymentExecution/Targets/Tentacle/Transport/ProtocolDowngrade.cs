@@ -43,7 +43,7 @@ internal static class ProtocolDowngrade
                 || string.Equals(service, ScriptServiceCapabilities.V2, StringComparison.OrdinalIgnoreCase));
 
     internal static async Task<CancelOutcome> CancelObservedAsync(IScriptAgentSession session, ScriptSessionContext context, CancelTarget target,
-        CancellationToken ct, bool allowLegacyStopConfirmation)
+        CancellationToken ct, bool allowLegacyStopConfirmation, bool waitForStop = true)
     {
         var time = context.Downgrade?.Time ?? TimeProvider.System;
         var total = context.Retry.CancelBudget + (context.Downgrade?.Grace ?? HalibutInFlightScriptCanceller.DefaultCancelGrace);
@@ -52,7 +52,7 @@ internal static class ProtocolDowngrade
         var verifyLegacyTicket = allowLegacyStopConfirmation
             && await AgentAllowsLegacyStopConfirmationAsync(context.Downgrade?.Refresher, target.MachineId, target.Endpoint, deadline.Token).ConfigureAwait(false);
 
-        return await CancelAsync(session, context, target, deadline.Token, waitForStop: true, verifyLegacyTicket: verifyLegacyTicket).ConfigureAwait(false);
+        return await CancelAsync(session, context, target, deadline.Token, waitForStop: waitForStop, verifyLegacyTicket: verifyLegacyTicket).ConfigureAwait(false);
     }
 
     /// <summary>What a fall-back cancel needs after the V2 attempt besides the capabilities refresh (which has its own, configurable bound): room for the V1 call to retry a blip or two.</summary>

@@ -1076,7 +1076,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 }
 
                 var hasLaunchIntent = _ticketLedger.HasLaunchIntent(ticket.TaskId);
-                var hasTombstone = _tombstones.TryRead(ticket.TaskId) != null;
+                var tombstone = _tombstones.TryRead(ticket.TaskId);
+                var hasTombstone = tombstone != null;
                 var known = HasKnownLocalTreeExit(ticket.TaskId);
                 var requiresStrictStop = hasLaunchIntent || persistedState?.RequireProcessTreeStop == true;
 
@@ -1093,6 +1094,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
                 if (!known && (stateExists || hasTombstone))
                 {
+                    if (tombstone != null)
+                        return new ScriptStatusResponse(ticket, ProcessState.Complete, tombstone.ExitCode, new List<ProcessOutput>(), lastLogSequence);
+
+                    if (persistedState?.IsComplete() == true)
+                        return new ScriptStatusResponse(ticket, ProcessState.Complete, persistedState.ExitCode ?? 0, new List<ProcessOutput>(), persistedState.NextLogSequence);
+
                     _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: false, unverifiedGroupStop: true);
                     _ticketLedger.ClearLaunchIntent(ticket.TaskId);
                     if (stateExists)
@@ -2195,10 +2202,36 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         if (string.Equals(owner.Epoch, CurrentProcessEpoch, StringComparison.Ordinal)) return false;
 
         // Different agent process epoch: if the OS already recycled the old PID to this process,
-        // or the previous owner process is no longer alive, Windows closed its KillOnJobClose
-        // job handle and terminated the entire script process tree.
+        // or the previous owner process is definitively gone (fail closed on Access Denied / OS error),
+        // Windows closed its KillOnJobClose job handle and terminated the entire script process tree.
         return owner.ProcessId == Environment.ProcessId
-            || !IsSameProcessAlive(owner.ProcessId, owner.ProcessStartedAt);
+            || IsProcessDefinitelyGone(owner.ProcessId, owner.ProcessStartedAt);
+    }
+
+    private static bool IsProcessDefinitelyGone(int processId, DateTimeOffset? expectedStartedAt)
+    {
+        try
+        {
+            using var proc = System.Diagnostics.Process.GetProcessById(processId);
+
+            if (proc.HasExited) return true;
+            if (!expectedStartedAt.HasValue) return false;
+
+            var actualStart = proc.StartTime.ToUniversalTime();
+            var recorded = expectedStartedAt.Value.ToUniversalTime();
+
+            return Math.Abs((actualStart - recorded).TotalSeconds) > 2.0;
+        }
+        catch (ArgumentException)
+        {
+            // GetProcessById throws ArgumentException when no process with this PID exists.
+            return true;
+        }
+        catch
+        {
+            // Fail closed on Win32Exception (e.g. Access Denied) or any other OS query error.
+            return false;
+        }
     }
 
     private static void FinalizeState(RunningScript running, int exitCode)

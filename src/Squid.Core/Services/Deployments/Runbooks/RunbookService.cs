@@ -105,6 +105,13 @@ public class RunbookService(
                 nameof(model.SpaceId),
                 "Runbook space is required.");
         }
+        if (model.SpaceId < 0 || (model.SpaceId > 0 && model.SpaceId != spaceId))
+        {
+            throw new RunbookValidationException(
+                "runbook.space_mismatch",
+                nameof(model.SpaceId),
+                "Runbook space does not match the request space.");
+        }
         var project = await ResolveAuthorizedProjectAsync(model.ProjectId, spaceId, Permission.RunbookEdit, cancellationToken)
             .ConfigureAwait(false);
         var name = RunbookInputNormalizer.NormalizeName(model.Name);

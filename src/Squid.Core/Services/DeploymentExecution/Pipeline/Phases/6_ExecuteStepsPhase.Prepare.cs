@@ -44,7 +44,7 @@ public sealed partial class ExecuteStepsPhase
             if (actionHandlerRegistry.ResolveScope(action) == ExecutionScope.StepLevel)
                 continue;
 
-            if (action.MachineRoles is { Count: > 0 } && !targetRoles.Overlaps(action.MachineRoles))
+            if (tc.CommunicationStyle != Squid.Message.Enums.CommunicationStyle.None && action.MachineRoles is { Count: > 0 } && !targetRoles.Overlaps(action.MachineRoles))
                 continue;
 
             if (IsDispatchBlockedByCapability(planned, action.Id, tc.Machine.Id))

@@ -41,10 +41,10 @@ namespace Squid.Core.Services.DeploymentExecution.Tentacle;
 /// </summary>
 public class HalibutMachineExecutionStrategy : IExecutionStrategy
 {
+    private const string SkipCircuitBreakerKey = "Squid.SkipCircuitBreaker";
     private readonly ICalamariPayloadBuilder _payloadBuilder;
     private readonly IHalibutScriptObserver _observer;
     private readonly IMachineCircuitBreakerRegistry _breakerRegistry;
-    private readonly IMachineRuntimeCapabilitiesCache _capabilitiesCache;
     private readonly IInFlightScriptStore _inFlightStore;
     private readonly RpcRetryHandler _rpcRetry;
     private readonly IScriptDispatcherSelector _dispatcherSelector;
@@ -71,7 +71,6 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         _payloadBuilder = payloadBuilder;
         _observer = observer;
         _breakerRegistry = breakerRegistry;
-        _capabilitiesCache = capabilitiesCache;
         _inFlightStore = inFlightStore;
         _capabilitiesRefresher = capabilitiesRefresher;
         _time = time;
@@ -148,6 +147,12 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             {
                 // This deterministic admission decision is not evidence that the Agent
                 // is unreachable. The breaker is shared with normal Deployments.
+                throw;
+            }
+            catch (InvalidOperationException ex) when (ex.Data.Contains(SkipCircuitBreakerKey))
+            {
+                // Server-side precondition/lease-loss failures occur before reaching the Agent
+                // and must not trip the circuit breaker shared with normal Deployments.
                 throw;
             }
             catch (Exception)
@@ -315,19 +320,27 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
     private async Task RecordDispatchAsync(DispatchContext dispatch, DispatchSlot slot, CancellationToken ct)
     {
-        var owner = dispatch.Request.RequiredDispatchLeaseOwner;
-        if (owner != null && _inFlightStore == null)
-            throw new InvalidOperationException("Dispatch requires a durable script ticket store.");
-
-        if (_inFlightStore == null) return;
-
-        var endpoint = new ScriptDispatchEndpoint(dispatch.Endpoint.BaseUri.AbsoluteUri, dispatch.Endpoint.RemoteThumbprint)
+        try
         {
-            StopFenceEpoch = dispatch.Spec.StopFenceEpoch,
-            StopProofRequired = dispatch.StopProofRequired
-        };
-        await _inFlightStore.RecordEndpointDispatchAsync(dispatch.Request.ServerTaskId, slot, dispatch.Spec.Ticket.TaskId,
-            dispatch.Session.Version, endpoint, owner, ct).ConfigureAwait(false);
+            var owner = dispatch.Request.RequiredDispatchLeaseOwner;
+            if (owner != null && _inFlightStore == null)
+                throw new InvalidOperationException("Dispatch requires a durable script ticket store.");
+
+            if (_inFlightStore == null) return;
+
+            var endpoint = new ScriptDispatchEndpoint(dispatch.Endpoint.BaseUri.AbsoluteUri, dispatch.Endpoint.RemoteThumbprint)
+            {
+                StopFenceEpoch = dispatch.Spec.StopFenceEpoch,
+                StopProofRequired = dispatch.StopProofRequired
+            };
+            await _inFlightStore.RecordEndpointDispatchAsync(dispatch.Request.ServerTaskId, slot, dispatch.Spec.Ticket.TaskId,
+                dispatch.Session.Version, endpoint, owner, ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            ex.Data[SkipCircuitBreakerKey] = true;
+            throw;
+        }
     }
 
     private async Task<DispatchContext> BindFreshDispatchAsync(DispatchContext dispatch, CancellationToken ct)
@@ -370,7 +383,13 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         var version = fresh.SupportsScriptServiceV2 ? ScriptProtocolVersion.V2 : ScriptProtocolVersion.V1;
         var session = _dispatcherSelector.ForVersion(version).Open(dispatch.Endpoint, dispatch.Context);
         dispatch.Request.StopProofRequired = stopProofRequired;
-        return dispatch with { Spec = spec, Session = session, Start = session.PrepareStart(spec), StopProofRequired = stopProofRequired };
+        // For strict Runbooks dispatched to a legacy Agent, persist StopProofRequired = null (not false)
+        // so HalibutInFlightScriptCanceller never treats it as an explicitly non-strict normal deployment
+        // if the Agent is later upgraded or replaced behind the endpoint.
+        var persistedStopProofRequired = dispatch.Request.RequireStrictStopProof && !stopProofRequired
+            ? (bool?)null
+            : stopProofRequired;
+        return dispatch with { Spec = spec, Session = session, Start = session.PrepareStart(spec), StopProofRequired = persistedStopProofRequired };
     }
 
     private async Task ResolveRecordedStopRequirementAsync(ScriptExecutionRequest request, RecordedDispatch recorded, ServiceEndPoint endpoint, CancellationToken ct)
@@ -489,7 +508,11 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         if (recorded == null) return null;
 
         var existingTicket = new ScriptTicket(recorded.TicketId);
-        if (recorded.Endpoint is { } pinned &&
+        var requireEndpointPin = request.RequireStrictStopProof
+            || request.RetainTicketOnTimeout
+            || recorded.Endpoint?.StopProofRequired == true
+            || !string.IsNullOrEmpty(recorded.Endpoint?.StopFenceEpoch);
+        if (requireEndpointPin && recorded.Endpoint is { } pinned &&
             (dispatch.Endpoint.BaseUri.AbsoluteUri != pinned.Uri ||
              !string.Equals(dispatch.Endpoint.RemoteThumbprint, pinned.Thumbprint, StringComparison.OrdinalIgnoreCase)))
             return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());

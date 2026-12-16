@@ -1,4 +1,6 @@
+using Autofac;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
@@ -7,6 +9,7 @@ using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Security;
+using Squid.Core.Settings.Security;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Enums;
@@ -351,6 +354,15 @@ public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookService
     [Fact]
     public async Task CopyRunbook_ReEncryptsSensitiveVariablesForTargetVariableSet()
     {
+        var v3Config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Security:VariableEncryption:MasterKey"] = Convert.ToBase64String(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray()),
+                ["Security:VariableEncryption:WriteFormat"] = "V3"
+            })
+            .Build();
+        var v3Encryption = new VariableEncryptionService(new SecuritySetting(v3Config));
+
         await Run<SquidDbContext>(async db =>
         {
             var project = await SeedProjectAsync(db);
@@ -359,7 +371,8 @@ public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookService
             {
                 var sourceDto = await service.CreateRunbookAsync(CreateCommand(project, "Secret Runbook"));
                 const string plaintext = "super-secret-runbook-password-!@#";
-                var sourceCiphertext = encryption.EncryptAsync(plaintext, sourceDto.VariableSetId);
+                var sourceContext = new EncryptionContext(EncryptionPurposes.Variable, sourceDto.VariableSetId);
+                var sourceCiphertext = encryption.Encrypt(plaintext, sourceContext);
 
                 db.Add(new SquidVariable
                 {
@@ -386,7 +399,12 @@ public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookService
                 copiedVariable.Value.ShouldNotBeNullOrWhiteSpace();
                 copiedVariable.Value.ShouldNotBe(plaintext);
                 copiedVariable.Value.ShouldNotBe(sourceCiphertext);
-                encryption.Decrypt(copiedVariable.Value, copied.VariableSetId).ShouldBe(plaintext);
+                var targetContext = new EncryptionContext(EncryptionPurposes.Variable, copied.VariableSetId);
+                encryption.Decrypt(copiedVariable.Value, targetContext).ShouldBe(plaintext);
+                Should.Throw<InvalidOperationException>(() => encryption.Decrypt(copiedVariable.Value, sourceContext));
+            }, extraRegistration: builder =>
+            {
+                builder.RegisterInstance(v3Encryption).As<IVariableEncryptionService>().SingleInstance();
             });
         });
     }

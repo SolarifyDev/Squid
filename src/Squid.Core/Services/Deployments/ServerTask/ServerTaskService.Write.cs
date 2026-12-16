@@ -16,7 +16,7 @@ public partial class ServerTaskService
         if (task == null)
             throw new ServerTaskNotFoundException(taskId);
 
-        if (string.Equals(task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase))
+        if (!ServerTaskExecutionPolicy.ForTaskType(task.ServerTaskType).AllowGenericTaskMutations)
             throw new RunbookTaskOperationNotSupportedException(taskId, "Deployment execution");
 
         var wasPaused = string.Equals(task.State, TaskState.Paused, StringComparison.OrdinalIgnoreCase);
