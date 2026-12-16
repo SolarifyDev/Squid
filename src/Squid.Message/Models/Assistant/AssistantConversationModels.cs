@@ -109,7 +109,7 @@ public class AssistantEventDto : IBaseModel
 /// <summary>Whether the in-product assistant can be used now, for a client deciding whether to show its button.</summary>
 public class AssistantAvailabilityDto : IBaseModel
 {
-    /// <summary>Some engine can answer: the built-in one (<see cref="Builtin"/>) or a person's own computer (<see cref="LocalEngines"/>).</summary>
+    /// <summary>The built-in engine can answer, as before computers could: a client that does not know <see cref="LocalEngines"/> offers nothing it cannot start. One that does shows the assistant when either is true.</summary>
     public bool Available { get; set; }
 
     /// <summary>The assistant is switched on and its model connection was tested.</summary>

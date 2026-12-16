@@ -16,7 +16,7 @@ public class AssistantAvailabilityServiceTests
     [InlineData(false, false, true, false, true)]
     [InlineData(true, false, true, false, true)]
     [InlineData(false, false, false, false, false)]
-    public async Task Available_WhenTheBuiltInAssistantWorks_OrPeopleMayUseTheirOwnComputer(bool enabled, bool tested, bool allowLocal, bool expectedBuiltin, bool expectedLocal)
+    public async Task Available_SaysTheBuiltInAssistantWorks_AndLocalEnginesSaysPeopleMayUseTheirOwnComputer(bool enabled, bool tested, bool allowLocal, bool expectedBuiltin, bool expectedLocal)
     {
         var reader = new Mock<IAssistantModelStatusReader>();
         reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(enabled, AssistantModelOptionCatalog.Resolve(null), tested, allowLocal));
@@ -25,12 +25,12 @@ public class AssistantAvailabilityServiceTests
 
         dto.Builtin.ShouldBe(expectedBuiltin);
         dto.LocalEngines.ShouldBe(expectedLocal);
-        dto.Available.ShouldBe(expectedBuiltin || expectedLocal);
+        dto.Available.ShouldBe(expectedBuiltin, "a client that does not know localEngines must not offer an assistant it cannot start");
     }
 
     // Nothing saved yet is the default: no built-in assistant, and "My computer" allowed (an unset option stands for yes), so a person can pair a computer without anyone configuring a model.
     [Fact]
-    public async Task NothingSavedYet_OnlyMyComputerIsAvailable()
+    public async Task NothingSavedYet_OnlyMyComputerCanAnswer()
     {
         var reader = new Mock<IAssistantModelStatusReader>();
         reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(AssistantModelStatus.Off);
@@ -39,7 +39,7 @@ public class AssistantAvailabilityServiceTests
 
         dto.Builtin.ShouldBeFalse();
         dto.LocalEngines.ShouldBeTrue();
-        dto.Available.ShouldBeTrue();
+        dto.Available.ShouldBeFalse();
     }
 
     [Fact]

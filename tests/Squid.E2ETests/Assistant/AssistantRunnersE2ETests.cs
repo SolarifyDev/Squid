@@ -288,9 +288,9 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
 
         answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
         _examples.Record("availability", HttpMethod.Get, $"{Conversations}/availability", "Authorization", false, null, new RunnerReply(answer.Status, answer.Body, answer.Raw));
-        answer.Data!["available"]!.GetValue<bool>().ShouldBeTrue("a person can pair a computer without anyone configuring a model");
+        answer.Data!["available"]!.GetValue<bool>().ShouldBeFalse("a client from before computers shows its button by this, and the built-in assistant cannot answer");
         answer.Data["builtin"]!.GetValue<bool>().ShouldBeFalse();
-        answer.Data["localEngines"]!.GetValue<bool>().ShouldBeTrue();
+        answer.Data["localEngines"]!.GetValue<bool>().ShouldBeTrue("a person can pair a computer without anyone configuring a model");
     }
 
     [Fact]

@@ -91,7 +91,7 @@ public class AssistantModelSettingsIntegrationTests : IntegrationTestBase<Assist
     {
         var nothingSaved = await AvailabilityAsync();
 
-        (nothingSaved.Available, nothingSaved.Builtin, nothingSaved.LocalEngines).ShouldBe((true, false, true));
+        (nothingSaved.Available, nothingSaved.Builtin, nothingSaved.LocalEngines).ShouldBe((false, false, true));
         (await EngineSettingsAsync()).AllowLocalEngines.ShouldBeTrue("nothing saved is on");
         (await SwitchAsync(false)).AllowLocalEngines.ShouldBeFalse();
 
