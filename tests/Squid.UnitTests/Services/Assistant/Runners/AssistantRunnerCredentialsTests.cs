@@ -31,6 +31,7 @@ public class AssistantRunnerCredentialsTests
         AssistantRunnerLimits.MaxTextBytesPerCall.ShouldBe(64 * 1024);
         AssistantRunnerLimits.MaxTextBytesPerRun.ShouldBe(2 * 1024 * 1024);
         AssistantRunnerLimits.MaxHistoryBytes.ShouldBe(200 * 1024);
+        AssistantRunnerLimits.MaxRunnersPerUser.ShouldBe(20);
     }
 
     [Fact]

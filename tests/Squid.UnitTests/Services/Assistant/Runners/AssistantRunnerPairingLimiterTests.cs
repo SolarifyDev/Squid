@@ -25,6 +25,20 @@ public class AssistantRunnerPairingLimiterTests
         Should.NotThrow(() => limiter.EnsureAllowed("1.1.1.1"));
     }
 
+    // Behind an ingress everybody shares one address: a few typos by one person must not lock everyone out for ten minutes.
+    [Fact]
+    public void TheAddressLimit_IsTwenty_BecauseEveryoneSharesOneAddressBehindAProxy_AndTheOverallLimitIsTheRealGuard()
+    {
+        AssistantRunnerLimits.PairingFailuresPerAddress.ShouldBe(20);
+        AssistantRunnerLimits.PairingFailuresOverall.ShouldBe(60);
+
+        var limiter = Limiter();
+
+        Fail(limiter, "10.0.0.1", 6);
+
+        Should.NotThrow(() => limiter.EnsureAllowed("10.0.0.1"));
+    }
+
     [Fact]
     public void AnAddressThatFailedTooOften_IsRefused_AndAnotherIsNot()
     {

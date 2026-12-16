@@ -7,6 +7,5 @@ namespace Squid.Message.Enums.Assistant;
 public enum AssistantModelOptionKind
 {
     Integer = 0,
-    JsonObject = 1,
-    Boolean = 2
+    JsonObject = 1
 }

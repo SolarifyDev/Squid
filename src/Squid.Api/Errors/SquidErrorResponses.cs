@@ -211,6 +211,7 @@ public static class SquidErrorResponses
         RunnerRevokedException => HttpStatusCode.Unauthorized,
         RunnerTokenInvalidException => HttpStatusCode.Unauthorized,
         RunnerNotFoundException => HttpStatusCode.NotFound,
+        RunnerLimitReachedException => HttpStatusCode.Conflict,
         AssistantLocalEnginesDisabledException => HttpStatusCode.Conflict,
         AssistantEngineInvalidException => HttpStatusCode.BadRequest,
         _ => HttpStatusCode.InternalServerError
@@ -313,6 +314,7 @@ public static class SquidErrorResponses
         RunnerRevokedException => RunnerRevokedException.ErrorKind,
         RunnerTokenInvalidException => RunnerTokenInvalidException.ErrorKind,
         RunnerNotFoundException => RunnerNotFoundException.ErrorKind,
+        RunnerLimitReachedException => RunnerLimitReachedException.ErrorKind,
         AssistantLocalEnginesDisabledException => AssistantLocalEnginesDisabledException.ErrorKind,
         AssistantEngineInvalidException => AssistantEngineInvalidException.ErrorKind,
         _ => null

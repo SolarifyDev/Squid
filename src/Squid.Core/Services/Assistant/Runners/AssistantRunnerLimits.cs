@@ -41,12 +41,19 @@ public static class AssistantRunnerLimits
     public const int MaxHistoryBytes = 200 * 1024;
 
     /// <summary>The pairing endpoint is refused after this many wrong codes from one address in <see cref="PairingWindow"/>.</summary>
-    public const int PairingFailuresPerAddress = 5;
+    /// <summary>
+    /// Squid has no forwarded-headers handling, so behind an ingress or a load balancer every caller shares one address: a few typos by one person must not lock everyone out. The address limit is therefore generous, and the overall one is the real guard:
+    /// a code has 31^8 (about 8.5 x 10^11) values and lives ten minutes, so <see cref="PairingFailuresOverall"/> wrong guesses in <see cref="PairingWindow"/> leave a guesser no chance.
+    /// </summary>
+    public const int PairingFailuresPerAddress = 20;
 
     /// <summary>The same, from every address together.</summary>
     public const int PairingFailuresOverall = 60;
 
     public static readonly TimeSpan PairingWindow = TimeSpan.FromMinutes(10);
+
+    /// <summary>The most computers one person may have paired and not removed.</summary>
+    public const int MaxRunnersPerUser = 20;
 
     public const int MaxNameLength = 100;
 

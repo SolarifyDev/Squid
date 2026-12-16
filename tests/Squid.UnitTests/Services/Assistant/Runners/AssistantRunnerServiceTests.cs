@@ -36,7 +36,7 @@ public class AssistantRunnerServiceTests
         _repository.Setup(r => r.QueryNoTracking<UserAccount>(It.IsAny<System.Linq.Expressions.Expression<Func<UserAccount, bool>>>())).Returns((System.Linq.Expressions.Expression<Func<UserAccount, bool>> p) => new List<UserAccount> { new() { Id = UserId, UserName = "alice", DisplayName = "Alice A." } }.AsQueryable().Where(p).BuildMock());
     }
 
-    private void AllowLocal(bool allowed) => _status.Setup(s => s.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(false, AssistantModelOptionCatalog.Resolve(new AssistantModelOptions { AllowLocalEngines = allowed }), false));
+    private void AllowLocal(bool allowed) => _status.Setup(s => s.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(false, AssistantModelOptionCatalog.Resolve(null), false, allowed));
 
     private AssistantRunnerService Service() => new(_store.Object, _status.Object, _limiter, _user.Object, _origin.Object, _repository.Object);
 
@@ -80,6 +80,26 @@ public class AssistantRunnerServiceTests
         await Should.ThrowAsync<AssistantLocalEnginesDisabledException>(() => Service().PairAsync(Body(), "1.1.1.1", CancellationToken.None));
 
         _store.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task APersonWithTheMostComputersAllowed_GetsAClearErrorInsteadOfACode()
+    {
+        _store.Setup(s => s.CountActiveAsync(UserId, It.IsAny<CancellationToken>())).ReturnsAsync(AssistantRunnerLimits.MaxRunnersPerUser);
+
+        var refused = await Should.ThrowAsync<RunnerLimitReachedException>(() => Service().CreatePairingAsync(CancellationToken.None));
+
+        refused.Limit.ShouldBe(20);
+        _store.Verify(s => s.SavePairingAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task APersonJustBelowTheLimit_StillGetsACode()
+    {
+        _store.Setup(s => s.CountActiveAsync(UserId, It.IsAny<CancellationToken>())).ReturnsAsync(AssistantRunnerLimits.MaxRunnersPerUser - 1);
+        _store.Setup(s => s.SavePairingAsync(UserId, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(DateTimeOffset.UtcNow.AddMinutes(10));
+
+        (await Service().CreatePairingAsync(CancellationToken.None)).Code.Length.ShouldBe(9);
     }
 
     // ── Exchange ────────────────────────────────────────────────────────────

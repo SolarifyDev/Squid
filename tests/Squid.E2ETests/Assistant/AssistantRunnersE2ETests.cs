@@ -25,6 +25,7 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
     private const string Runners = "/api/v2/assistant-runners";
     private const string Conversations = "/api/v2/assistant-conversations";
     private const string Settings = "/api/v2/assistant-model-settings";
+    private const string EngineSettings = "/api/v2/assistant-engine-settings";
 
     private readonly KestrelApiHostE2EFixture<AssistantRunnersE2ETests> _fixture;
     private readonly ExampleRecorder _examples = new(Environment.GetEnvironmentVariable(RunnerExamples.DirectoryVariable));
@@ -32,7 +33,6 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
     private RoutingCaller _administrator;
     private RoutingCaller _person;
     private RoutingCaller _other;
-    private StubModelServer _stub;
 
     public AssistantRunnersE2ETests(KestrelApiHostE2EFixture<AssistantRunnersE2ETests> fixture)
     {
@@ -44,12 +44,10 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
         _administrator = await PackageCallers.AdministratorAsync(_fixture);
         _person = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
         _other = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
-        _stub = await StubModelServer.StartAsync();
-
         await SetLocalEnginesAsync(true);
     }
 
-    public async Task DisposeAsync() => await _stub.DisposeAsync();
+    public Task DisposeAsync() => Task.CompletedTask;
 
     private FakeRunner NewRunner() => new(_fixture.Client, _fixture.BaseAddress, _examples);
 
@@ -76,15 +74,10 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
 
     private async Task SetLocalEnginesAsync(bool allowed)
     {
-        var form = new { format = "openai-chat", endpoint = $"{_stub.Root}/v1", apiKey = StubModelServer.Key, model = "stub-model" };
-        var tested = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Settings}/connection-tests", form);
-
-        tested.Data!["passed"]!.GetValue<bool>().ShouldBeTrue(tested.Raw);
-
-        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Settings, new { enabled = false, form.format, form.endpoint, form.apiKey, form.model, options = new { allowLocalEngines = allowed } });
+        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, EngineSettings, new { allowLocalEngines = allowed });
 
         saved.Status.ShouldBe(HttpStatusCode.OK, saved.Raw);
-        saved.Data!["options"]!["allowLocalEngines"]!.GetValue<bool>().ShouldBe(allowed);
+        saved.Data!["allowLocalEngines"]!.GetValue<bool>().ShouldBe(allowed);
     }
 
     private Task<RoutingAnswer> StartAsync(RoutingCaller caller, object engine, int spaceId = 1) => caller.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Conversations, engine == null ? new { spaceId } : new { spaceId, engine });
@@ -329,6 +322,52 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
         }
 
         (await StartAsync(_person, new { kind = "local", runnerId = runner.Id, harness = "antigravity" })).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    // ── The administrator's switch is its own resource ──────────────────────
+
+    [Fact]
+    public async Task TheEngineSwitch_IsItsOwnResource_ForAdministratorsOnly_AndLeavesTheModelSettingsAlone()
+    {
+        var modelBefore = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Settings);
+        var read = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, EngineSettings);
+
+        read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
+        _examples.Record("engine-settings-get", HttpMethod.Get, EngineSettings, "Authorization", false, null, new RunnerReply(read.Status, read.Body, read.Raw));
+        read.Data!.AsObject().Select(p => p.Key).ShouldBe(["allowLocalEngines"]);
+        read.Data["allowLocalEngines"]!.GetValue<bool>().ShouldBeTrue("on when nothing was saved");
+
+        var off = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, EngineSettings, new { allowLocalEngines = false });
+
+        off.Status.ShouldBe(HttpStatusCode.OK, off.Raw);
+        _examples.Record("engine-settings-put", HttpMethod.Put, EngineSettings, "Authorization", false, new { allowLocalEngines = false }, new RunnerReply(off.Status, off.Body, off.Raw));
+        (await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, EngineSettings)).Data!["allowLocalEngines"]!.GetValue<bool>().ShouldBeFalse();
+
+        var modelAfter = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Settings);
+
+        modelAfter.Data!.ToJsonString().ShouldBe(modelBefore.Data!.ToJsonString(), "the model connection did not change");
+        modelAfter.Data["options"]!.AsObject().ContainsKey("allowLocalEngines").ShouldBeFalse("it is no model option");
+
+        foreach (var person in new[] { _person, _other })
+        {
+            (await person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, EngineSettings)).Status.ShouldBe(HttpStatusCode.Forbidden);
+            (await person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, EngineSettings, new { allowLocalEngines = true })).Status.ShouldBe(HttpStatusCode.Forbidden);
+        }
+
+        await SetLocalEnginesAsync(true);
+    }
+
+    [Fact]
+    public async Task APersonWithTheMostComputers_IsToldSo_BeforeACodeIsMade()
+    {
+        var capped = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
+
+        for (var i = 0; i < 20; i++) await PairedAsync(capped, $"computer {i}");
+
+        var refused = await capped.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Runners}/pairings", new { });
+
+        refused.Status.ShouldBe(HttpStatusCode.Conflict, refused.Raw);
+        refused.Body!["errorKind"]!.GetValue<string>().ShouldBe("RunnerLimitReached");
     }
 
     // ── Credentials: each one works in its own place only ───────────────────

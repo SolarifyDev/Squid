@@ -24,6 +24,7 @@ public sealed class AssistantRunnerService(IAssistantRunnerStore store, IAssista
         var userId = EnsureInteractiveUser(nameof(CreatePairingAsync));
 
         await EnsureLocalEnginesAllowedAsync(ct).ConfigureAwait(false);
+        await EnsureRoomForAnotherComputerAsync(userId, ct).ConfigureAwait(false);
 
         var code = AssistantRunnerCredentials.NewPairingCode();
         var expires = await store.SavePairingAsync(userId, AssistantRunnerCredentials.Hash(AssistantRunnerCredentials.NormalizeCode(code)), ct).ConfigureAwait(false);
@@ -101,9 +102,15 @@ public sealed class AssistantRunnerService(IAssistantRunnerStore store, IAssista
         return string.IsNullOrWhiteSpace(user?.DisplayName) ? user?.UserName : user.DisplayName;
     }
 
+    private async Task EnsureRoomForAnotherComputerAsync(int userId, CancellationToken ct)
+    {
+        if (await store.CountActiveAsync(userId, ct).ConfigureAwait(false) >= AssistantRunnerLimits.MaxRunnersPerUser)
+            throw new RunnerLimitReachedException(AssistantRunnerLimits.MaxRunnersPerUser);
+    }
+
     private async Task EnsureLocalEnginesAllowedAsync(CancellationToken ct)
     {
-        if (!(await status.GetAsync(ct).ConfigureAwait(false)).Limits.AllowLocalEngines)
+        if (!(await status.GetAsync(ct).ConfigureAwait(false)).AllowLocalEngines)
             throw new AssistantLocalEnginesDisabledException();
     }
 

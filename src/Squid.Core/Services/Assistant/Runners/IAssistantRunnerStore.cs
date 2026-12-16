@@ -11,7 +11,10 @@ public interface IAssistantRunnerStore : ISingletonDependency
     /// <summary>Makes <paramref name="codeHash"/> the person's one open pairing code (an earlier one stops working); answers when it expires, by the database's clock.</summary>
     Task<DateTimeOffset> SavePairingAsync(int userId, string codeHash, CancellationToken ct);
 
-    /// <summary>Spends the code (once, while it is unexpired) and makes the computer it pairs, in one statement. Null when the code is unknown, used or expired.</summary>
+    /// <summary>How many computers of the person are paired and not removed.</summary>
+    Task<int> CountActiveAsync(int userId, CancellationToken ct);
+
+    /// <summary>Spends the code (once, while it is unexpired) and makes the computer it pairs, in one statement. Null when the code is unknown, used or expired, or when its person already has <see cref="AssistantRunnerLimits.MaxRunnersPerUser"/> computers (the code is then not spent).</summary>
     Task<AssistantRunnerRecord> RedeemPairingAsync(string codeHash, Guid runnerId, string name, string platform, string version, string tokenHash, CancellationToken ct);
 
     /// <summary>The computer whose token has this hash (revoked ones too, so the caller can say so); null when none.</summary>

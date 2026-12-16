@@ -19,7 +19,7 @@ public class AssistantAvailabilityServiceTests
     public async Task Available_WhenTheBuiltInAssistantWorks_OrPeopleMayUseTheirOwnComputer(bool enabled, bool tested, bool allowLocal, bool expectedBuiltin, bool expectedLocal)
     {
         var reader = new Mock<IAssistantModelStatusReader>();
-        reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(enabled, AssistantModelOptionCatalog.Resolve(new Squid.Message.Models.Assistant.AssistantModelOptions { AllowLocalEngines = allowLocal }), tested));
+        reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(enabled, AssistantModelOptionCatalog.Resolve(null), tested, allowLocal));
 
         var dto = await new AssistantAvailabilityService(reader.Object).GetAsync(CancellationToken.None);
 

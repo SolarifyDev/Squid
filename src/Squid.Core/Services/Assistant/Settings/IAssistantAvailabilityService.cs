@@ -15,6 +15,6 @@ public sealed class AssistantAvailabilityService(IAssistantModelStatusReader sta
     {
         var current = await status.GetAsync(ct).ConfigureAwait(false);
 
-        return new AssistantAvailabilityDto { Available = current.Available || current.Limits.AllowLocalEngines, Builtin = current.Available, LocalEngines = current.Limits.AllowLocalEngines };
+        return new AssistantAvailabilityDto { Available = current.Available || current.AllowLocalEngines, Builtin = current.Available, LocalEngines = current.AllowLocalEngines };
     }
 }

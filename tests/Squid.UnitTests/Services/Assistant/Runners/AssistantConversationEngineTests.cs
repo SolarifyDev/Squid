@@ -48,7 +48,7 @@ public class AssistantConversationEngineTests
 
     private void BuiltinOn(bool on) => _settings.SaveAsync(new AssistantModelSettings { Enabled = on }, CancellationToken.None).GetAwaiter().GetResult();
 
-    private void AllowLocal(bool allowed) => _status.Setup(s => s.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(false, AssistantModelOptionCatalog.Resolve(new AssistantModelOptions { AllowLocalEngines = allowed }), false));
+    private void AllowLocal(bool allowed) => _status.Setup(s => s.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(false, AssistantModelOptionCatalog.Resolve(null), false, allowed));
 
     private void Runner(bool ready = true, int owner = UserId, bool revoked = false) => _runners.Setup(r => r.FindAsync(_runnerId, It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantRunnerRecord(_runnerId, owner, "Mars's MacBook", "darwin-arm64", "0.1.0", "h", AssistantRunnerHarnesses.Serialize([new AssistantRunnerHarnessDto { Id = "antigravity", DisplayName = "Antigravity", Ready = ready, Problem = ready ? null : "not signed in" }]), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, revoked ? DateTimeOffset.UtcNow : null, !revoked));
 

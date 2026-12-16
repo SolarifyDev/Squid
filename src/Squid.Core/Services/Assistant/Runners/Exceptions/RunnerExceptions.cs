@@ -43,3 +43,11 @@ public sealed class AssistantEngineInvalidException(string reason) : InvalidOper
 {
     public const string ErrorKind = "AssistantEngineInvalid";
 }
+
+/// <summary>The person already has the most computers paired that are allowed; removing one makes room.</summary>
+public sealed class RunnerLimitReachedException(int limit) : InvalidOperationException($"You already have {limit} computers paired, the most allowed. Remove one you no longer use, then pair this one.")
+{
+    public const string ErrorKind = "RunnerLimitReached";
+
+    public int Limit { get; } = limit;
+}

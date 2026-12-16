@@ -40,6 +40,7 @@ public class AssistantErrorKindsTests
         { new RunnerRevokedException(), "RunnerRevoked", HttpStatusCode.Unauthorized },
         { new RunnerTokenInvalidException(), "RunnerTokenInvalid", HttpStatusCode.Unauthorized },
         { new RunnerNotFoundException(Guid.NewGuid()), "RunnerNotFound", HttpStatusCode.NotFound },
+        { new RunnerLimitReachedException(20), "RunnerLimitReached", HttpStatusCode.Conflict },
         { new AssistantLocalEnginesDisabledException(), "AssistantLocalEnginesDisabled", HttpStatusCode.Conflict },
         { new AssistantEngineInvalidException("not yours"), "AssistantEngineInvalid", HttpStatusCode.BadRequest }
     };
@@ -79,6 +80,7 @@ public class AssistantErrorKindsTests
         RunnerRevokedException.ErrorKind.ShouldBe("RunnerRevoked");
         RunnerTokenInvalidException.ErrorKind.ShouldBe("RunnerTokenInvalid");
         RunnerNotFoundException.ErrorKind.ShouldBe("RunnerNotFound");
+        RunnerLimitReachedException.ErrorKind.ShouldBe("RunnerLimitReached");
         AssistantLocalEnginesDisabledException.ErrorKind.ShouldBe("AssistantLocalEnginesDisabled");
         AssistantEngineInvalidException.ErrorKind.ShouldBe("AssistantEngineInvalid");
     }

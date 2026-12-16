@@ -21,7 +21,7 @@ public sealed class AssistantRunnerStore(AssistantDb db) : IAssistantRunnerStore
     private const string InsertPairingSql = "INSERT INTO assistant_runner_pairing (code_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3)) RETURNING expires_at";
 
     /// <summary>The code is spent and the computer made by one statement: two requests with the same code cannot both pair (the second finds the row used), and a code that expired pairs nothing.</summary>
-    public static readonly string RedeemSql = "WITH used AS (UPDATE assistant_runner_pairing SET used_date = now() WHERE code_hash = $1 AND used_date IS NULL AND expires_at > now() RETURNING user_id) INSERT INTO assistant_runner (id, user_id, name, platform, version, token_hash, last_seen_date) SELECT $2, user_id, $3, $4, $5, $6, now() FROM used RETURNING " + Columns;
+    public static readonly string RedeemSql = "WITH used AS (UPDATE assistant_runner_pairing SET used_date = now() WHERE code_hash = $1 AND used_date IS NULL AND expires_at > now() AND (SELECT count(*) FROM assistant_runner n WHERE n.user_id = assistant_runner_pairing.user_id AND n.revoked_date IS NULL) < " + AssistantRunnerLimits.MaxRunnersPerUser + " RETURNING user_id) INSERT INTO assistant_runner (id, user_id, name, platform, version, token_hash, last_seen_date) SELECT $2, user_id, $3, $4, $5, $6, now() FROM used RETURNING " + Columns;
 
     private static readonly string ByTokenSql = "SELECT " + Columns + " FROM assistant_runner WHERE token_hash = $1";
 
@@ -59,6 +59,8 @@ public sealed class AssistantRunnerStore(AssistantDb db) : IAssistantRunnerStore
     }
 
     public async Task<AssistantRunnerRecord> RedeemPairingAsync(string codeHash, Guid runnerId, string name, string platform, string version, string tokenHash, CancellationToken ct) => (await db.QueryAsync(RedeemSql, [codeHash, runnerId, name, platform, version, tokenHash], Read, ct).ConfigureAwait(false)).SingleOrDefault();
+
+    public async Task<int> CountActiveAsync(int userId, CancellationToken ct) => (int)(await db.QueryAsync(CountSql, [userId], r => r.GetInt64(0), ct).ConfigureAwait(false)).Single();
 
     public async Task<AssistantRunnerRecord> FindByTokenHashAsync(string tokenHash, CancellationToken ct) => (await db.QueryAsync(ByTokenSql, [tokenHash], Read, ct).ConfigureAwait(false)).SingleOrDefault();
 

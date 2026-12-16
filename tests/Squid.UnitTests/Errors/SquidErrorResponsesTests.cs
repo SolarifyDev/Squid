@@ -190,6 +190,7 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerRevokedException), HttpStatusCode.Unauthorized },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerTokenInvalidException), HttpStatusCode.Unauthorized },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerNotFoundException), HttpStatusCode.NotFound },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerLimitReachedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantLocalEnginesDisabledException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantEngineInvalidException), HttpStatusCode.BadRequest },
     };
