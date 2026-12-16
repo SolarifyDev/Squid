@@ -44,4 +44,22 @@ public class AssistantHttpContextTests
     {
         Context(4).Request.Headers[Squid.Core.Middlewares.SpaceScope.SpaceScopeHeaders.SpaceId].ToString().ShouldBe("4");
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheRunFeature_SaysWhetherTheCallIsBoundByHttp_ForAHarnessesCalls(bool httpBound)
+    {
+        var context = AssistantHttpContext.Create(new System.Security.Claims.ClaimsPrincipal(), new Moq.Mock<IServiceProvider>().Object, 7, Guid.NewGuid(), httpBound);
+        var accessor = new Squid.Core.Services.AiAgents.HttpAssistantRunAccessor(new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = context });
+
+        accessor.Current.ShouldNotBeNull();
+        accessor.HttpBound.ShouldBe(httpBound);
+    }
+
+    [Fact]
+    public void ACallWithNoRun_IsNeverHttpBound()
+    {
+        new Squid.Core.Services.AiAgents.HttpAssistantRunAccessor(new Microsoft.AspNetCore.Http.HttpContextAccessor()).HttpBound.ShouldBeFalse();
+    }
 }

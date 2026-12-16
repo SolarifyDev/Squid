@@ -51,6 +51,10 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
 
     public Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct) => Task.FromResult<ClaimedRun>(null);
 
+    public Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, bool includeBuiltin, CancellationToken ct) => Task.FromResult<ClaimedRun>(null);
+
+    public Task EndExhaustedAsync(CancellationToken ct) => Task.CompletedTask;
+
     public Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct) => Task.FromResult(attempt == HeldAttempt ? Renewal : null);
 
     public List<int> Released { get; } = [];
@@ -255,7 +259,8 @@ internal sealed class RunGateKit
         Principals.Setup(p => p.BuildAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new System.Security.Claims.ClaimsPrincipal());
         Membership.Setup(m => m.IsMemberAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         Policies.Setup(p => p.GetAsync(It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SpaceAgentPolicyDto { AgentAccess = AgentAccess.Enabled });
-        Gate = new AssistantRunGate(Status, Principals.Object, Membership.Object, Policies.Object);
+        Runners.Setup(r => r.FindAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync((Guid id, CancellationToken _) => new Squid.Core.Services.Assistant.Runners.AssistantRunnerRecord(id, 42, "n", "p", "v", "h", "[]", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, true));
+        Gate = new AssistantRunGate(Status, Principals.Object, Membership.Object, Policies.Object, Runners.Object);
     }
 
     public FakeStatusReader Status { get; }
@@ -265,6 +270,8 @@ internal sealed class RunGateKit
     public Mock<ISpaceMembershipResolver> Membership { get; } = new();
 
     public Mock<ISpaceAgentPolicyService> Policies { get; } = new();
+
+    public Mock<Squid.Core.Services.Assistant.Runners.IAssistantRunnerStore> Runners { get; } = new();
 
     public AssistantRunGate Gate { get; }
 }

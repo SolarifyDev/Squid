@@ -1,3 +1,4 @@
+using Squid.Core.Services.AiAgents;
 using System.Diagnostics;
 using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -38,13 +39,17 @@ public class ServerTaskProgressUntilDoneTests
         _logs.Setup(l => l.GetLastLogPerNodeAsync(TaskId, It.IsAny<IReadOnlyCollection<long>>(), ServerTaskLogCategory.Error, It.IsAny<CancellationToken>())).ReturnsAsync([]);
     }
 
-    private ServerTaskProgressWaiter Waiter(CallerOrigin origin = CallerOrigin.None, int pollMilliseconds = 20)
+    private ServerTaskProgressWaiter Waiter(CallerOrigin origin = CallerOrigin.None, int pollMilliseconds = 20, bool httpBound = false)
     {
+        var run = new Mock<IAssistantRunAccessor>();
+
+        run.Setup(r => r.HttpBound).Returns(httpBound);
+
         var provenance = new Mock<IRequestProvenanceAccessor>();
 
         provenance.Setup(p => p.Current).Returns(RequestProvenance.Server with { Origin = origin });
 
-        return new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting(), provenance.Object);
+        return new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting(), provenance.Object, run.Object);
     }
 
     private static WaitServerTaskProgressRequest Request(int waitSeconds = 20, int? take = null) => new() { TaskId = TaskId, UntilDone = true, WaitSeconds = waitSeconds, Take = take };
@@ -101,6 +106,19 @@ public class ServerTaskProgressUntilDoneTests
 
         var clock = Stopwatch.StartNew();
         var update = await Waiter(CallerOrigin.AiAgentKey).WaitAsync(Request(waitSeconds: 1), CancellationToken.None);
+
+        update.IsCompleted.ShouldBeFalse();
+        clock.Elapsed.ShouldBeInRange(TimeSpan.FromMilliseconds(900), TimeSpan.FromSeconds(4));
+    }
+
+    // A harness on a person's computer calls through /mcp with the assistant's origin, but its proxy and the harness cut a call off: the wait is capped as for any other MCP client ("still running, call again"), never 30 minutes.
+    [Fact]
+    public async Task ForTheAssistantsCallMadeOverHttpByAHarness_TheWaitIsBoundBySeconds_AndAnswersNotCompleted()
+    {
+        _taskReads.Enqueue(TaskIn("Executing"));
+
+        var clock = Stopwatch.StartNew();
+        var update = await Waiter(CallerOrigin.Assistant, httpBound: true).WaitAsync(Request(waitSeconds: 1), CancellationToken.None);
 
         update.IsCompleted.ShouldBeFalse();
         clock.Elapsed.ShouldBeInRange(TimeSpan.FromMilliseconds(900), TimeSpan.FromSeconds(4));

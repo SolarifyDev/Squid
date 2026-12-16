@@ -295,7 +295,7 @@ public class AssistantRunResilienceIntegrationTests(ITestOutputHelper output) : 
 
         (await CountAsync("SELECT count(*) FROM assistant_run")).ShouldBe(100000);
 
-        var plan = string.Join("\n", await Run<AssistantDb, List<string>>(db => db.QueryAsync("EXPLAIN " + AssistantRunStore.ClaimSql, ["pod-a", 30.0], r => r.GetString(0), CancellationToken.None)));
+        var plan = string.Join("\n", await Run<AssistantDb, List<string>>(db => db.QueryAsync("EXPLAIN " + AssistantRunStore.ClaimSql, ["pod-a", 30.0, true], r => r.GetString(0), CancellationToken.None)));
 
         output.WriteLine(plan);
 

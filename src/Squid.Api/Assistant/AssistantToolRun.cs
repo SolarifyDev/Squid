@@ -73,7 +73,7 @@ public sealed class AssistantToolRun(AssistantToolCall call, ILifetimeScope scop
 
     private async Task<AssistantToolResult> InvokeAsync(ILifetimeScope callScope, ClaimsPrincipal principal, CancellationToken ct)
     {
-        httpContextAccessor.HttpContext = AssistantHttpContext.Create(principal, new AutofacServiceProvider(callScope), call.SpaceId, call.RunId);
+        httpContextAccessor.HttpContext = AssistantHttpContext.Create(principal, new AutofacServiceProvider(callScope), call.SpaceId, call.RunId, call.HttpBound);
 
         try
         {

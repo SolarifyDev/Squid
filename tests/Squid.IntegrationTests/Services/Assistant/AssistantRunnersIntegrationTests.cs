@@ -198,6 +198,20 @@ public class AssistantRunnersIntegrationTests : IntegrationTestBase<AssistantRun
         second.TotalCount.ShouldBe(2);
     }
 
+    [Fact]
+    public async Task AnyActive_IsTrueOnlyWhileAComputerIsPairedAndNotRevoked()
+    {
+        (await Runners(s => s.AnyActiveAsync(CancellationToken.None))).ShouldBeFalse();
+
+        var (_, _, runner) = await PairedAsync();
+
+        (await Runners(s => s.AnyActiveAsync(CancellationToken.None))).ShouldBeTrue();
+
+        await Runners(s => s.RevokeAsync(runner.Id, Alice, CancellationToken.None));
+
+        (await Runners(s => s.AnyActiveAsync(CancellationToken.None))).ShouldBeFalse();
+    }
+
     // ── Revoke ──────────────────────────────────────────────────────────────
 
     [Fact]
@@ -285,8 +299,53 @@ public class AssistantRunnersIntegrationTests : IntegrationTestBase<AssistantRun
         var claimed = await Runs(r => r.TryClaimAsync("pod-a", Lease, CancellationToken.None));
 
         claimed.RunId.ShouldBe(builtin.Run.Id);
+        claimed.Local.ShouldBeFalse();
         (await Runs(r => r.TryClaimAsync("pod-b", Lease, CancellationToken.None))).ShouldBeNull("nothing else is the server's to answer");
         (await TextAsync("SELECT status FROM assistant_run WHERE id = $1", local.Run.Id)).ShouldBe("Queued");
     }
 
+    [Fact]
+    public async Task TheServersClaim_WithTheBuiltInAssistantOff_LeavesItsRunsQueued()
+    {
+        await BuiltinQueuedAsync();
+
+        (await Runs(r => r.TryClaimAsync("pod-a", Lease, includeBuiltin: false, CancellationToken.None))).ShouldBeNull();
+        (await Runs(r => r.TryClaimAsync("pod-a", Lease, includeBuiltin: true, CancellationToken.None))).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task TheServersClaim_TakesALocalRunOnlyToSettleItsApproval_Decided_OrToEndOneBeingCancelled()
+    {
+        var (_, _, runner) = await PairedAsync();
+        var settling = await LocalQueuedAsync(runner);
+        var cancelling = await LocalQueuedAsync(runner);
+        var running = await LocalQueuedAsync(runner);
+
+        await SqlAsync("UPDATE assistant_run SET attempt = 1, awaiting_plan_id = 'p-1', awaiting_tool_call_id = 'c', awaiting_arguments_json = '{}', awaiting_until = now() + interval '10 minutes' WHERE id = $1", settling.Run.Id);
+        await SqlAsync("UPDATE assistant_run SET status = 'Cancelling', attempt = 1, lease_owner = 'runner:x', lease_until = now() - interval '1 second' WHERE id = $1", cancelling.Run.Id);
+        await SqlAsync("UPDATE assistant_run SET status = 'Running', attempt = 1, lease_owner = 'runner:x', lease_until = now() - interval '1 second' WHERE id = $1", running.Run.Id);
+
+        var first = await Runs(r => r.TryClaimAsync("pod-a", Lease, false, CancellationToken.None));
+        var second = await Runs(r => r.TryClaimAsync("pod-a", Lease, false, CancellationToken.None));
+
+        new[] { first.RunId, second.RunId }.Order().ShouldBe(new[] { settling.Run.Id, cancelling.Run.Id }.Order());
+        first.Local.ShouldBeTrue();
+        second.Local.ShouldBeTrue();
+        (await Runs(r => r.TryClaimAsync("pod-a", Lease, false, CancellationToken.None))).ShouldBeNull("a local run that merely lost its lease is its runner's to take again, not the server's");
+        (await TextAsync("SELECT status FROM assistant_run WHERE id = $1", running.Run.Id)).ShouldBe("Running");
+    }
+
+    [Fact]
+    public async Task TheServersClaimOfALocalRun_ClearsItsTokenAndRaisesTheAttempt_SoNoHarnessCallsAgainstIt()
+    {
+        var (_, _, runner) = await PairedAsync();
+        var local = await LocalQueuedAsync(runner);
+
+        await SqlAsync("UPDATE assistant_run SET status = 'Queued', attempt = 1, run_token_hash = $2, awaiting_plan_id = 'p-2', awaiting_tool_call_id = 'c', awaiting_arguments_json = '{}', awaiting_until = now() + interval '10 minutes' WHERE id = $1", local.Run.Id, AssistantRunnerCredentials.Hash("sqt_old"));
+
+        var claimed = await Runs(r => r.TryClaimAsync("pod-a", Lease, false, CancellationToken.None));
+
+        claimed.Attempt.ShouldBe(2);
+        (await CountAsync("SELECT count(*) FROM assistant_run WHERE id = $1 AND run_token_hash IS NULL", local.Run.Id)).ShouldBe(1);
+    }
 }

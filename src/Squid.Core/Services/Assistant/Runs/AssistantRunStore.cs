@@ -10,16 +10,16 @@ namespace Squid.Core.Services.Assistant.Runs;
 public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 {
     /// <summary>
-    /// The claim, fairly (of the runs the server answers with its own model: a conversation on a person's own computer is never taken here, whatever its status): among the runs that can be claimed (queued; one a dead worker left, lease expired, in Running or Cancelling; one waiting for an approval whose expiry has passed), first a run woken from an approval
+    /// The claim, fairly: among the runs that can be claimed (queued; one a dead worker left, lease expired, in Running or Cancelling; one waiting for an approval whose expiry has passed), first a run woken from an approval
     /// (it still carries what it waited for, and the person who decided is watching), then the run of the person with the fewest runs in progress (Running or Cancelling with a live lease: so one person's many runs
     /// do not keep everyone else waiting), then the oldest. Queued and AwaitingApproval become Running; a Cancelling run stays Cancelling so its new worker ends it. <c>FOR UPDATE OF r SKIP LOCKED</c> keeps two replicas
     /// from getting the same run; counting the runs in progress once, from the small set that is in progress, keeps the claim on the partial index of the active runs however many runs have finished.
     /// </summary>
     public const string ClaimSql = """
         WITH busy AS (SELECT c2.user_id, count(*) AS runs FROM assistant_run r2 JOIN assistant_conversation c2 ON c2.id = r2.conversation_id WHERE r2.status IN ('Running', 'Cancelling') AND r2.lease_until >= now() AND c2.engine = 'builtin' GROUP BY c2.user_id)
-        UPDATE assistant_run SET status = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN 'Running' ELSE status END, attempt = attempt + 1, takeovers = takeovers + CASE WHEN status IN ('Running', 'Cancelling') THEN 1 ELSE 0 END, lease_owner = $1, lease_until = now() + make_interval(secs => $2), started_date = COALESCE(started_date, now())
-        WHERE id = (SELECT r.id FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id LEFT JOIN busy ON busy.user_id = c.user_id WHERE c.engine = 'builtin' AND (r.status = 'Queued' OR (r.status IN ('Running', 'Cancelling') AND r.lease_until < now()) OR (r.status = 'AwaitingApproval' AND r.awaiting_until < now())) ORDER BY CASE WHEN r.awaiting_plan_id IS NOT NULL THEN 0 ELSE 1 END, COALESCE(busy.runs, 0), r.created_date FOR UPDATE OF r SKIP LOCKED LIMIT 1)
-        RETURNING id, conversation_id, attempt, status, awaiting_plan_id, awaiting_tool_call_id, awaiting_arguments_json, awaiting_until
+        UPDATE assistant_run SET status = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN 'Running' ELSE status END, attempt = attempt + 1, takeovers = takeovers + CASE WHEN status IN ('Running', 'Cancelling') THEN 1 ELSE 0 END, lease_owner = $1, lease_until = now() + make_interval(secs => $2), started_date = COALESCE(started_date, now()), run_token_hash = NULL
+        WHERE id = (SELECT r.id FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id LEFT JOIN busy ON busy.user_id = c.user_id WHERE ((c.engine = 'builtin' AND $3) OR (c.engine <> 'builtin' AND (r.awaiting_plan_id IS NOT NULL OR r.status = 'Cancelling'))) AND (r.status = 'Queued' OR (r.status IN ('Running', 'Cancelling') AND r.lease_until < now()) OR (r.status = 'AwaitingApproval' AND r.awaiting_until < now())) ORDER BY CASE WHEN r.awaiting_plan_id IS NOT NULL THEN 0 ELSE 1 END, COALESCE(busy.runs, 0), r.created_date FOR UPDATE OF r SKIP LOCKED LIMIT 1)
+        RETURNING id, conversation_id, attempt, status, awaiting_plan_id, awaiting_tool_call_id, awaiting_arguments_json, awaiting_until, (SELECT c3.engine <> 'builtin' FROM assistant_conversation c3 WHERE c3.id = assistant_run.conversation_id)
         """;
 
     /// <summary>
@@ -32,7 +32,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
     public const string EndExhaustedSql = "UPDATE assistant_run SET status = 'Failed', error_kind = $2, error_message = $3, finished_date = now(), lease_until = now() WHERE id IN (SELECT id FROM assistant_run WHERE status = 'Running' AND lease_until < now() AND takeovers >= $1 ORDER BY created_date FOR UPDATE SKIP LOCKED) RETURNING id, input_tokens, output_tokens";
 
     /// <summary>The pause: the run (still Running, held by the attempt) waits for the approval, holding no lease.</summary>
-    public const string PauseSql = "UPDATE assistant_run SET status = 'AwaitingApproval', awaiting_plan_id = $2, awaiting_tool_call_id = $3, awaiting_arguments_json = $4, awaiting_until = $5, lease_owner = NULL, lease_until = NULL WHERE id = $1 AND status = 'Running'";
+    public const string PauseSql = "UPDATE assistant_run SET status = 'AwaitingApproval', awaiting_plan_id = $2, awaiting_tool_call_id = $3, awaiting_arguments_json = $4, awaiting_until = $5, lease_owner = NULL, lease_until = NULL, run_token_hash = NULL WHERE id = $1 AND status = 'Running'";
 
     /// <summary>
     /// First statement of the pause, before the run is locked: the pause and a person's decision (the approval row, then the run) serialise on the approval row, in the order the decision takes its locks. A decision then either
@@ -46,6 +46,9 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
     /// <summary>The placeholder that said the call was waiting is the newest tool message of that call id (provider ids repeat across turns); the real result replaces it in place.</summary>
     public const string ReplaceToolMessageSql = "UPDATE assistant_message SET content_json = $3 WHERE conversation_id = $1 AND role = 'tool' AND seq = (SELECT MAX(seq) FROM assistant_message WHERE conversation_id = $1 AND role = 'tool' AND content_json::jsonb ->> 'ToolCallId' = $2)";
+
+    /// <summary>Hands a settled run back to the computer it belongs to, in the transaction that settled it: Queued (a Cancelling one stays Cancelling, and is ended by the server's own worker at once), the approval's outcome as what its next attempt is asked.</summary>
+    public const string RequeueForRunnerSql = "UPDATE assistant_run SET status = CASE WHEN status = 'Running' THEN 'Queued' ELSE status END, lease_owner = NULL, lease_until = now(), run_token_hash = NULL, input_kind = 'approval', input_text = $2, queued_date = now() WHERE id = $1";
 
     private const string ClearAwaitingSql = "UPDATE assistant_run SET awaiting_plan_id = NULL, awaiting_tool_call_id = NULL, awaiting_arguments_json = NULL, awaiting_until = NULL WHERE id = $1";
 
@@ -64,7 +67,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
     /// </summary>
     public const string ReleaseSql = "UPDATE assistant_run SET status = CASE WHEN status = 'Running' THEN 'Queued' ELSE status END, lease_owner = CASE WHEN status = 'Running' THEN NULL ELSE lease_owner END, lease_until = now() WHERE id = $1 AND attempt = $2 AND status IN ('Running', 'Cancelling')";
 
-    private const string OwnerSql = "SELECT user_id, space_id, title FROM assistant_conversation WHERE id = $1";
+    private const string OwnerSql = "SELECT user_id, space_id, title, engine, runner_id, harness FROM assistant_conversation WHERE id = $1";
 
     private const string MessagesSql = "SELECT content_json FROM assistant_message WHERE conversation_id = $1 ORDER BY seq";
 
@@ -77,18 +80,20 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
     internal const string InsertEventSql = "INSERT INTO assistant_event (run_id, seq, kind, payload_json) SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3 FROM assistant_event WHERE run_id = $1";
 
-    private const string FinishSql = "UPDATE assistant_run SET status = $2, error_kind = $3, error_message = $4, finished_date = now(), lease_until = now() WHERE id = $1 RETURNING input_tokens, output_tokens";
+    private const string FinishSql = "UPDATE assistant_run SET status = $2, error_kind = $3, error_message = $4, finished_date = now(), lease_until = now(), run_token_hash = NULL WHERE id = $1 RETURNING input_tokens, output_tokens";
 
-    public async Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct)
+    public Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct) => TryClaimAsync(owner, lease, true, ct);
+
+    public async Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, bool includeBuiltin, CancellationToken ct)
     {
         await EndExhaustedAsync(ct).ConfigureAwait(false);
 
-        var rows = await db.QueryAsync(ClaimSql, [owner, lease.TotalSeconds], ReadClaim, ct).ConfigureAwait(false);
+        var rows = await db.QueryAsync(ClaimSql, [owner, lease.TotalSeconds, includeBuiltin], ReadClaim, ct).ConfigureAwait(false);
 
         return rows.SingleOrDefault();
     }
 
-    private async Task EndExhaustedAsync(CancellationToken ct)
+    public async Task EndExhaustedAsync(CancellationToken ct)
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -115,7 +120,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
     public async Task<RunOwner> FindOwnerAsync(Guid conversationId, CancellationToken ct)
     {
-        var rows = await db.QueryAsync(OwnerSql, [conversationId], r => new RunOwner(r.GetInt32(0), r.GetInt32(1), r.GetString(2)), ct).ConfigureAwait(false);
+        var rows = await db.QueryAsync(OwnerSql, [conversationId], r => new RunOwner(r.GetInt32(0), r.GetInt32(1), r.GetString(2)) { Engine = r.GetString(3), RunnerId = r.IsDBNull(4) ? null : r.GetGuid(4), Harness = r.IsDBNull(5) ? null : r.GetString(5) }, ct).ConfigureAwait(false);
 
         return rows.SingleOrDefault();
     }
@@ -214,6 +219,9 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
         await AssistantDb.ExecuteAsync(connection, transaction, ReplaceToolMessageSql, conversationId.Value, resolution.Replacement.ToolCallId, AssistantMessageJson.Serialize(resolution.Replacement)).ConfigureAwait(false);
         await AssistantDb.ExecuteAsync(connection, transaction, ClearAwaitingSql, runId).ConfigureAwait(false);
         await InsertEventsAsync(connection, transaction, runId, resolution.Events).ConfigureAwait(false);
+
+        if (resolution.NextInput != null) await AssistantDb.ExecuteAsync(connection, transaction, RequeueForRunnerSql, runId, resolution.NextInput).ConfigureAwait(false);
+
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         return true;
@@ -245,7 +253,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
     private static async Task<bool> MarkAwaitingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid runId, AwaitingApproval awaiting) => await AssistantDb.ExecuteAsync(connection, transaction, PauseSql, runId, awaiting.PlanId, awaiting.ToolCallId, awaiting.ArgumentsJson, awaiting.Until.UtcDateTime).ConfigureAwait(false) > 0;
 
-    private static ClaimedRun ReadClaim(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), Enum.Parse<AssistantRunStatus>(r.GetString(3))) { Awaiting = r.IsDBNull(4) ? null : new AwaitingApproval(r.GetString(4), r.GetString(5), r.GetString(6), r.GetFieldValue<DateTimeOffset>(7)) };
+    private static ClaimedRun ReadClaim(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), Enum.Parse<AssistantRunStatus>(r.GetString(3))) { Local = r.GetBoolean(8), Awaiting = r.IsDBNull(4) ? null : new AwaitingApproval(r.GetString(4), r.GetString(5), r.GetString(6), r.GetFieldValue<DateTimeOffset>(7)) };
 
     private static async Task<bool> RollBackAsync(NpgsqlTransaction transaction)
     {

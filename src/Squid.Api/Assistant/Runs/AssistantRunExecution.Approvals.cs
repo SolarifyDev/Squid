@@ -59,7 +59,7 @@ public sealed partial class AssistantRunExecution
 
         var result = await ApplyOrExplainAsync(outcome);
 
-        await ReplaceWaitingAsync(result);
+        await ReplaceWaitingAsync(outcome, result);
     }
 
     private async Task<AssistantApprovalOutcome> ReadOutcomeAsync()
@@ -78,17 +78,20 @@ public sealed partial class AssistantRunExecution
         return await RunToolAsync(new ModelToolCall(awaiting.ToolCallId, McpTools.ApplyPlan, awaiting.ArgumentsJson));
     }
 
-    private async Task ReplaceWaitingAsync(AssistantToolResult result)
+    private async Task ReplaceWaitingAsync(AssistantApprovalOutcome outcome, AssistantToolResult result)
     {
         var awaiting = _ctx.Claim.Awaiting;
         var text = AssistantToolResultLimits.Cap(result.Text);
         var replacement = ModelMessage.FromToolResult(awaiting.ToolCallId, text, result.IsError);
         var finished = Event(AssistantEventKinds.ToolFinished, new { id = awaiting.ToolCallId, name = McpTools.ApplyPlan, isError = result.IsError, preview = AssistantToolResultLimits.Preview(text) });
 
-        Held(await runs.ResolveAwaitedAsync(_ctx.Claim.RunId, _ctx.Claim.Attempt, new RunResolution(replacement, [finished]), _ctx.Token));
+        Held(await runs.ResolveAwaitedAsync(_ctx.Claim.RunId, _ctx.Claim.Attempt, new RunResolution(replacement, [finished]) { NextInput = NextInputFor(outcome, awaiting.PlanId, text) }, _ctx.Token));
 
         ReplaceInMemory(replacement);
     }
+
+    // A run of a person's own computer is put back in the queue by the very write that settles it, with the outcome as what its next attempt is asked; one the server's own worker goes on with needs none.
+    private string NextInputFor(AssistantApprovalOutcome outcome, string planId, string resultText) => _ctx.Owner.IsLocal ? AssistantApprovalWait.RunnerInput(outcome, planId, resultText) : null;
 
     // The conversation the model sees is the one the store now holds: the newest tool message of that call id is the placeholder.
     private void ReplaceInMemory(ModelMessage replacement)

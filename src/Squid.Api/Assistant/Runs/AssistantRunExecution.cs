@@ -2,6 +2,7 @@ using Squid.Api.Assistant.Runs.Exceptions;
 using Squid.Api.Mcp;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Assistant.Models;
+using Squid.Core.Services.Assistant.Runners;
 using Squid.Core.Services.Assistant.Runs;
 using Squid.Core.Services.Assistant.Settings;
 using Squid.Core.Services.Plans.Approvals;
@@ -15,7 +16,7 @@ namespace Squid.Api.Assistant.Runs;
 /// step enriches <c>_ctx</c> or throws the exception of its own exit reason; <see cref="EndAsync"/> turns that into the run's last write. Every write of the run is compare-and-set on the attempt
 /// (see <see cref="IAssistantRunStore"/>): a worker that lost the run learns it from a refused write and writes nothing more.
 /// </summary>
-public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssistantModelDataProvider settingsProvider, IModelClientRegistry clients, IAssistantToolExecutor tools, McpToolCatalog catalog, ISpaceDataProvider spaces, IAssistantRunGate gate, IPlanApprovals approvals, IAssistantRetryPacing pacing)
+public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssistantModelDataProvider settingsProvider, IModelClientRegistry clients, IAssistantToolExecutor tools, McpToolCatalog catalog, ISpaceDataProvider spaces, IAssistantRunGate gate, IPlanApprovals approvals, IAssistantRetryPacing pacing, IAssistantRunnerWake runnerWake)
 {
     private RunContext _ctx;
 
@@ -27,18 +28,7 @@ public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssi
         {
             StartHeartbeat();
             EnsureNotCancelled();
-            await LoadSettingsAsync();
-            EnsureEnabled();
-            await LoadOwnerAsync();
-            await EnsureStillAllowedAsync();
-            ArmRunDuration();
-            await LoadSpaceNameAsync();
-            await LoadMessagesAsync();
-            BuildRequestParts();
-            await EmitStartedAsync();
-            await ResolveAwaitedApprovalAsync();
-            EnsureNotAlreadyAnswered();
-            await RunTurnsAsync();
+            await (claim.Local ? SettleForRunnerAsync() : AnswerWithModelAsync());
         }
         catch (Exception ex)
         {
@@ -49,6 +39,23 @@ public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssi
             await StopHeartbeatAsync();
             _ctx.Dispose();
         }
+    }
+
+    // The run is the server's to answer: its own model, turn after turn, until it answers without a tool.
+    private async Task AnswerWithModelAsync()
+    {
+        await LoadSettingsAsync();
+        EnsureEnabled();
+        await LoadOwnerAsync();
+        await EnsureStillAllowedAsync();
+        ArmRunDuration();
+        await LoadSpaceNameAsync();
+        await LoadMessagesAsync();
+        BuildRequestParts();
+        await EmitStartedAsync();
+        await ResolveAwaitedApprovalAsync();
+        EnsureNotAlreadyAnswered();
+        await RunTurnsAsync();
     }
 
     // ── Preparation ─────────────────────────────────────────────────────────

@@ -15,7 +15,7 @@ using static Squid.E2ETests.Assistant.AssistantTestSupport;
 namespace Squid.E2ETests.Assistant;
 
 /// <summary>
-/// High fidelity: "My computer" through the real API host (on real Kestrel, over a real isolated Postgres): a person makes a one-time code, a small runner in C# that speaks the contract exchanges it for a token and reports what it found; the
+/// High fidelity: "My computer" through the real API host (on real Kestrel, over a real isolated Postgres): a person makes a one-time code, a small runner in C# that speaks the contract exchanges it for a token, reports what it found and asks for work; the
 /// person lists and removes their computers; a conversation starts on one (and keeps its engine) with no model connection configured at all; an administrator can switch it off. Every credential is tried against every other endpoint group and refused: a runner
 /// token works only on <c>assistant-runners/me/**</c>, and nothing else works there. The bodies the runner sent and received are kept as examples for the runner's own contract tests.
 /// </summary>
@@ -114,6 +114,11 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
         presence.Data["protocol"]!.GetValue<int>().ShouldBe(1);
         presence.Data["minProtocol"]!.GetValue<int>().ShouldBe(1);
 
+        var work = await runner.WorkAsync(wait: 0, example: "work-empty");
+
+        work.Status.ShouldBe(HttpStatusCode.OK, work.Raw);
+        work.Data!["run"].ShouldBeNull("nothing was sent to this computer");
+
         var listed = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Runners);
 
         listed.Status.ShouldBe(HttpStatusCode.OK, listed.Raw);
@@ -203,10 +208,11 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
 
         removed.Status.ShouldBe(HttpStatusCode.OK, removed.Raw);
 
-        var refused = await runner.PresenceAsync(example: "presence-revoked");
-
-        refused.Status.ShouldBe(HttpStatusCode.Unauthorized, refused.Raw);
-        refused.ErrorKind.ShouldBe("RunnerRevoked");
+        foreach (var reply in new[] { await runner.PresenceAsync(), await runner.WorkAsync(), await runner.HeartbeatAsync(Guid.NewGuid(), 1), await runner.TextAsync(Guid.NewGuid(), 1, 1, "x"), await runner.FinishAsync(Guid.NewGuid(), 1) })
+        {
+            reply.Status.ShouldBe(HttpStatusCode.Unauthorized, reply.Raw);
+            reply.ErrorKind.ShouldBe("RunnerRevoked");
+        }
 
         (await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Runners)).Data!["items"]!.AsArray().Select(i => i!["id"]!.GetValue<string>()).ShouldNotContain(runner.Id.ToString());
         (await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Delete, $"{Runners}/{runner.Id}")).Status.ShouldBe(HttpStatusCode.NotFound, "removing twice finds nothing the second time");
@@ -321,7 +327,7 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
                 refused.Item2.ShouldBe("AssistantLocalEnginesDisabled");
             }
 
-            (await runner.PresenceAsync()).Status.ShouldBe(HttpStatusCode.OK, "a computer already paired keeps its token");
+            (await runner.WorkAsync(wait: 0)).Data!["run"].ShouldBeNull();
         }
         finally
         {
@@ -371,7 +377,7 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
 
         foreach (var (header, value) in new[] { ("Authorization", $"Bearer {_person.Jwt}"), ("X-API-KEY", apiKey), ("Authorization", $"Bearer {apiKey}"), ("X-Squid-Run-Token", runner.Token), ("Authorization", $"Bearer {runner.Token}"), ("X-API-KEY", runner.Token) })
         {
-            using var request = new HttpRequestMessage(HttpMethod.Put, $"{Runners}/me") { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{Runners}/me/work?wait=0");
 
             request.Headers.TryAddWithoutValidation(header, value);
 
@@ -380,14 +386,14 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
             response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, $"{header}: {await response.Content.ReadAsStringAsync()}");
         }
 
-        var none = await NewRunner().SendAsync(HttpMethod.Put, $"{Runners}/me", new { }, token: null);
-        var unknown = await NewRunner().SendAsync(HttpMethod.Put, $"{Runners}/me", new { }, token: "sqr_" + new string('a', 43));
+        var none = await NewRunner().SendAsync(HttpMethod.Get, $"{Runners}/me/work?wait=0", null, token: null);
+        var unknown = await NewRunner().SendAsync(HttpMethod.Get, $"{Runners}/me/work?wait=0", null, token: "sqr_" + new string('a', 43));
 
         none.ErrorKind.ShouldBe("RunnerTokenInvalid");
         unknown.ErrorKind.ShouldBe("RunnerTokenInvalid");
         none.Status.ShouldBe(HttpStatusCode.Unauthorized);
         unknown.Status.ShouldBe(HttpStatusCode.Unauthorized);
-        _examples.Record("presence-unauthorized", HttpMethod.Put, $"{Runners}/me", "X-Squid-Runner-Token", true, new { }, unknown);
+        _examples.Record("work-unauthorized", HttpMethod.Get, $"{Runners}/me/work?wait=0", "X-Squid-Runner-Token", true, null, unknown);
     }
 }
 

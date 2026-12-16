@@ -20,4 +20,6 @@ public static class AuthenticationSchemeConstants
     /// <summary>A paired computer's runner token in <c>X-Squid-Runner-Token</c>; accepted by the runner protocol (<c>assistant-runners/me/**</c>) only, never by the default policy.</summary>
     public const string AssistantRunnerTokenScheme = "AssistantRunnerToken";
 
+    /// <summary>The token a harness calls <c>/mcp</c> with for one attempt of one assistant run, in <c>X-Squid-Run-Token</c>; accepted by <c>/mcp</c> only, never by the default policy.</summary>
+    public const string AssistantRunTokenScheme = "AssistantRunToken";
 }

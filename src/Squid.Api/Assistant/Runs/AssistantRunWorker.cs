@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Squid.Core.Persistence.Entities.Assistant;
+using Squid.Core.Services.Assistant.Runners;
 using Squid.Core.Services.Assistant.Runs;
 using Squid.Core.Services.Assistant.Settings;
 using Squid.Message.Models.Assistant;
@@ -21,6 +22,7 @@ public sealed class AssistantRunWorker : BackgroundService
     private readonly ConcurrentDictionary<Task, byte> _running = new();
     private readonly AssistantClaimBackoff _backoff = new();
     private readonly AssistantWorkerSettingsCache _settings;
+    private DateTime _lastOfflineSweep = DateTime.MinValue;
 
     public AssistantRunWorker(ILifetimeScope root, IHostApplicationLifetime lifetime, IAssistantRunWake wake)
     {
@@ -64,16 +66,18 @@ public sealed class AssistantRunWorker : BackgroundService
         }
     }
 
-    // How long to wait before the next step. With the assistant off nothing is claimed and nothing is read until the settings are due again; a run that was found starts over at once.
+    // How long to wait before the next step. With the built-in assistant off and no computer paired nothing is claimed and nothing is read until the settings are due again; a run that was found starts over at once.
     private async Task<TimeSpan> NextWaitAsync(CancellationToken stoppingToken)
     {
         var settings = await _settings.GetAsync(stoppingToken).ConfigureAwait(false);
 
-        if (!settings.Enabled) return AssistantRunTimings.SettingsCacheTtl;
+        if (!settings.Enabled && !settings.LocalEngines) return AssistantRunTimings.SettingsCacheTtl;
+
+        await FailOfflineRunsIfDueAsync(settings, stoppingToken).ConfigureAwait(false);
 
         if (_running.Count >= settings.MaxConcurrent) return AssistantRunTimings.ClaimPoll;
 
-        if (await TryStartAsync(stoppingToken).ConfigureAwait(false))
+        if (await TryStartAsync(settings, stoppingToken).ConfigureAwait(false))
         {
             _backoff.OnFound();
 
@@ -83,9 +87,21 @@ public sealed class AssistantRunWorker : BackgroundService
         return _backoff.OnEmpty();
     }
 
-    private async Task<bool> TryStartAsync(CancellationToken stoppingToken)
+    // Runs queued for a computer that is not online end after a while: looked for every so often, and only while a computer is paired.
+    private async Task FailOfflineRunsIfDueAsync(AssistantWorkerSettings settings, CancellationToken stoppingToken)
     {
-        var claimed = await ClaimAsync(stoppingToken).ConfigureAwait(false);
+        if (!settings.LocalEngines || DateTime.UtcNow - _lastOfflineSweep < AssistantRunnerLimits.OfflineSweepInterval) return;
+
+        _lastOfflineSweep = DateTime.UtcNow;
+
+        var ended = await _root.Resolve<IAssistantLocalRunStore>().FailOfflineAsync(stoppingToken).ConfigureAwait(false);
+
+        if (ended > 0) Log.Warning("{Count} assistant run(s) failed because their computer was not online", ended);
+    }
+
+    private async Task<bool> TryStartAsync(AssistantWorkerSettings settings, CancellationToken stoppingToken)
+    {
+        var claimed = await ClaimAsync(settings.Enabled, stoppingToken).ConfigureAwait(false);
 
         if (claimed == null) return false;
 
@@ -111,10 +127,13 @@ public sealed class AssistantRunWorker : BackgroundService
     {
         await using var scope = root.BeginLifetimeScope();
 
-        return AssistantWorkerSettingsCache.From(await scope.Resolve<IAssistantModelStatusReader>().GetAsync(ct).ConfigureAwait(false));
+        var status = await scope.Resolve<IAssistantModelStatusReader>().GetAsync(ct).ConfigureAwait(false);
+        var paired = status.Limits.AllowLocalEngines && await root.Resolve<IAssistantRunnerStore>().AnyActiveAsync(ct).ConfigureAwait(false);
+
+        return AssistantWorkerSettingsCache.From(status, paired);
     }
 
-    private Task<ClaimedRun> ClaimAsync(CancellationToken ct) => _root.Resolve<IAssistantRunStore>().TryClaimAsync(WorkerId, AssistantRunTimings.Lease, ct);
+    private Task<ClaimedRun> ClaimAsync(bool includeBuiltin, CancellationToken ct) => _root.Resolve<IAssistantRunStore>().TryClaimAsync(WorkerId, AssistantRunTimings.Lease, includeBuiltin, ct);
 
     private async Task RunOneAsync(ClaimedRun claimed, CancellationToken stoppingToken)
     {

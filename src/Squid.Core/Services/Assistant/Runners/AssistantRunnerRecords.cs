@@ -11,6 +11,21 @@ public sealed record AssistantRunnerRecord(Guid Id, int UserId, string Name, str
 /// <summary>Who a runner token authenticated as.</summary>
 public sealed record AssistantRunnerIdentity(Guid RunnerId, int UserId, string Name);
 
+/// <summary>What a run token authenticated: the run, the attempt it is for, and whose it is. Everything is the server's own record.</summary>
+public sealed record AssistantRunIdentity(Guid RunId, Guid ConversationId, int Attempt, int UserId, int SpaceId, Guid RunnerId, string Harness);
+
+/// <summary>A run a runner took: the fence (<see cref="Attempt"/>), what it is asked and for whom.</summary>
+public sealed record LocalClaim(Guid RunId, Guid ConversationId, int Attempt, int UserId, int SpaceId, string Title, string Harness, string InputKind, string InputText);
+
+/// <summary>Where a run is, for the runner that holds (or held) it: the status, and whether this attempt is the current one.</summary>
+public sealed record LocalRunState(Guid RunId, int Attempt, string Status, int UserId, int SpaceId, Guid ConversationId);
+
+/// <summary>One tool call the harness made through /mcp, as the server recorded it.</summary>
+public sealed record LocalToolCall(string ToolCallId, string Name, string ArgumentsJson, string ResultText, bool IsError, string AwaitingPlanId);
+
+/// <summary>What the runner reported and the harness did during one attempt: its text, in order, and its tool calls, in order.</summary>
+public sealed record LocalTurn(string Text, IReadOnlyList<LocalToolCall> ToolCalls);
+
 /// <summary>The harnesses of a runner, parsed from what it reported.</summary>
 public static class AssistantRunnerHarnesses
 {

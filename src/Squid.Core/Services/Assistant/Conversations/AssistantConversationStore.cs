@@ -49,7 +49,7 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
     private const string TouchConversationSql = "UPDATE assistant_conversation SET updated_date = now(), title = CASE WHEN title = '' THEN $2 ELSE title END WHERE id = $1";
 
-    private const string InsertRunSql = "INSERT INTO assistant_run (id, conversation_id, status) VALUES ($1, $2, 'Queued') RETURNING " + RunColumns;
+    private const string InsertRunSql = "INSERT INTO assistant_run (id, conversation_id, status, queued_date) VALUES ($1, $2, 'Queued', now()) RETURNING " + RunColumns;
 
     // A queued run, and one waiting for an approval, has no worker: it ends here, with the final event a stream waits for. A running one is only marked: its worker sees the mark at its next heartbeat and ends it.
     private const string CancelSql = "UPDATE assistant_run SET status = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN 'Cancelled' ELSE 'Cancelling' END, finished_date = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN now() ELSE finished_date END WHERE id = $1 AND conversation_id = $2 AND status IN ('Queued', 'Running', 'AwaitingApproval') RETURNING status, input_tokens, output_tokens";

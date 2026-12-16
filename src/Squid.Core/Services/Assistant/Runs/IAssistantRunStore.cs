@@ -15,6 +15,15 @@ public interface IAssistantRunStore : ISingletonDependency
     /// </summary>
     Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct);
 
+    /// <summary>
+    /// The same claim, with <paramref name="includeBuiltin"/> saying whether runs the server answers with its own model may be taken (false while the built-in assistant is switched off: its queued runs then wait, as they always did). Runs of a person's own
+    /// computer are never taken to be answered, only to settle the approval they wait for (once decided or expired) and to end one that is being cancelled: the computer's own runner takes every other.
+    /// </summary>
+    Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, bool includeBuiltin, CancellationToken ct);
+
+    /// <summary>Ends the runs taken over too often (<see cref="AssistantRunStore.MaxTakeovers"/>): Failed with <c>AttemptsExhausted</c>, with their final events. Part of every claim; also run by a runner's.</summary>
+    Task EndExhaustedAsync(CancellationToken ct);
+
     /// <summary>Extends the lease of the attempt; answers the run's status, or null when the attempt no longer holds the run (taken over, or ended).</summary>
     Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct);
 

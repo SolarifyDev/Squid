@@ -39,6 +39,8 @@ public class AssistantErrorKindsTests
         { new RunnerPairingRateLimitedException(), "RunnerPairingRateLimited", HttpStatusCode.TooManyRequests },
         { new RunnerRevokedException(), "RunnerRevoked", HttpStatusCode.Unauthorized },
         { new RunnerTokenInvalidException(), "RunnerTokenInvalid", HttpStatusCode.Unauthorized },
+        { new AssistantRunTokenInvalidException(), "RunTokenInvalid", HttpStatusCode.Unauthorized },
+        { new RunnerTextTooLongException("one call"), "RunnerTextTooLong", HttpStatusCode.RequestEntityTooLarge },
         { new RunnerNotFoundException(Guid.NewGuid()), "RunnerNotFound", HttpStatusCode.NotFound },
         { new AssistantLocalEnginesDisabledException(), "AssistantLocalEnginesDisabled", HttpStatusCode.Conflict },
         { new AssistantEngineInvalidException("not yours"), "AssistantEngineInvalid", HttpStatusCode.BadRequest }
@@ -78,6 +80,8 @@ public class AssistantErrorKindsTests
         RunnerPairingRateLimitedException.ErrorKind.ShouldBe("RunnerPairingRateLimited");
         RunnerRevokedException.ErrorKind.ShouldBe("RunnerRevoked");
         RunnerTokenInvalidException.ErrorKind.ShouldBe("RunnerTokenInvalid");
+        AssistantRunTokenInvalidException.ErrorKind.ShouldBe("RunTokenInvalid");
+        RunnerTextTooLongException.ErrorKind.ShouldBe("RunnerTextTooLong");
         RunnerNotFoundException.ErrorKind.ShouldBe("RunnerNotFound");
         AssistantLocalEnginesDisabledException.ErrorKind.ShouldBe("AssistantLocalEnginesDisabled");
         AssistantEngineInvalidException.ErrorKind.ShouldBe("AssistantEngineInvalid");

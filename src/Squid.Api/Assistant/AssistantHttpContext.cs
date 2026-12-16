@@ -13,12 +13,12 @@ namespace Squid.Api.Assistant;
 /// </summary>
 public static class AssistantHttpContext
 {
-    public static HttpContext Create(ClaimsPrincipal principal, IServiceProvider services, int spaceId, Guid? runId = null)
+    public static HttpContext Create(ClaimsPrincipal principal, IServiceProvider services, int spaceId, Guid? runId = null, bool httpBound = false)
     {
         var context = new DefaultHttpContext { User = principal, RequestServices = services };
 
         context.Features.Set<IAiAgentEntryFeature>(new AiAgentEntryFeature(CallerOrigin.Assistant));
-        if (runId is { } run) context.Features.Set<IAssistantRunFeature>(new AssistantRunFeature(run));
+        if (runId is { } run) context.Features.Set<IAssistantRunFeature>(new AssistantRunFeature(run, httpBound));
 
         context.Request.Headers[SpaceScopeHeaders.SpaceId] = spaceId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 

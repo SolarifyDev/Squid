@@ -40,7 +40,8 @@ public static class AuthenticationExtension
                 AuthenticationSchemeConstants.ApiKeyAuthenticationScheme, _ => { })
             .AddScheme<AuthenticationSchemeOptions, PackageUploadTicketAuthenticationHandler>(AuthenticationSchemeConstants.PackageUploadTicketScheme, _ => { })
             .AddScheme<AuthenticationSchemeOptions, TargetEnrollmentTicketAuthenticationHandler>(AuthenticationSchemeConstants.TargetEnrollmentTicketScheme, _ => { })
-            .AddScheme<AuthenticationSchemeOptions, AssistantRunnerTokenAuthenticationHandler>(AuthenticationSchemeConstants.AssistantRunnerTokenScheme, _ => { });
+            .AddScheme<AuthenticationSchemeOptions, AssistantRunnerTokenAuthenticationHandler>(AuthenticationSchemeConstants.AssistantRunnerTokenScheme, _ => { })
+            .AddScheme<AuthenticationSchemeOptions, AssistantRunTokenAuthenticationHandler>(AuthenticationSchemeConstants.AssistantRunTokenScheme, _ => { });
 
         services.AddAuthorization(options =>
         {

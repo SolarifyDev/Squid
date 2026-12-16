@@ -42,7 +42,9 @@ public sealed class AssistantRunnerStore(AssistantDb db) : IAssistantRunnerStore
     // Before the runs, so the locks are taken in the order a decision takes them (the approval, then the run).
     private const string RejectApprovalsSql = "UPDATE plan_approval SET status = 3, decided_at = now() WHERE status = 1 AND run_id IN (SELECT r.id FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE c.runner_id = $1 AND r.status IN " + ActiveStatuses + ")";
 
-    private const string FailRunsSql = "UPDATE assistant_run r SET status = 'Failed', error_kind = $2, error_message = $3, finished_date = now(), lease_until = now() FROM assistant_conversation c WHERE c.id = r.conversation_id AND c.runner_id = $1 AND r.status IN " + ActiveStatuses + " RETURNING r.id, r.input_tokens, r.output_tokens";
+    private const string FailRunsSql = "UPDATE assistant_run r SET status = 'Failed', error_kind = $2, error_message = $3, finished_date = now(), lease_until = now(), run_token_hash = NULL FROM assistant_conversation c WHERE c.id = r.conversation_id AND c.runner_id = $1 AND r.status IN " + ActiveStatuses + " RETURNING r.id, r.input_tokens, r.output_tokens";
+
+    private const string AnySql = "SELECT EXISTS (SELECT 1 FROM assistant_runner WHERE revoked_date IS NULL)";
 
     public async Task<DateTimeOffset> SavePairingAsync(int userId, string codeHash, CancellationToken ct)
     {
@@ -93,6 +95,8 @@ public sealed class AssistantRunnerStore(AssistantDb db) : IAssistantRunnerStore
 
         return true;
     }
+
+    public async Task<bool> AnyActiveAsync(CancellationToken ct) => (await db.QueryAsync(AnySql, [], r => r.GetBoolean(0), ct).ConfigureAwait(false)).Single();
 
     internal static AssistantRunnerRecord Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetInt32(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5).Trim(), r.GetString(6), r.GetFieldValue<DateTimeOffset>(7), r.IsDBNull(8) ? null : r.GetFieldValue<DateTimeOffset>(8), r.IsDBNull(9) ? null : r.GetFieldValue<DateTimeOffset>(9), r.GetBoolean(10));
 }

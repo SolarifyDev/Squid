@@ -94,11 +94,35 @@ public class AssistantWorkerPacingTests
         var builder = new ContainerBuilder();
         builder.RegisterInstance(provider.Object);
         builder.RegisterInstance(reader.Object);
+        builder.RegisterInstance(new Mock<Squid.Core.Services.Assistant.Runners.IAssistantRunnerStore>().Object);
         await using var root = builder.Build();
 
         var settings = await AssistantRunWorker.LoadSettingsAsync(root, CancellationToken.None);
 
         settings.ShouldBe(new AssistantWorkerSettings(enabled, concurrent));
         provider.VerifyNoOtherCalls();
+    }
+
+    // The worker looks after "My computer" (settling approvals, ending runs whose computer went away) only while it is allowed and a computer is paired: an install with none reads nothing more than it did.
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task TheWorker_LooksAfterLocalEngines_OnlyWhileTheyAreAllowedAndAComputerIsPaired(bool allowed, bool paired, bool expected)
+    {
+        var reader = new Mock<IAssistantModelStatusReader>();
+        var runners = new Mock<Squid.Core.Services.Assistant.Runners.IAssistantRunnerStore>();
+        var limits = Squid.Core.Services.Assistant.Settings.AssistantModelOptionCatalog.Resolve(new Squid.Message.Models.Assistant.AssistantModelOptions { AllowLocalEngines = allowed });
+
+        reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(false, limits, false));
+        runners.Setup(r => r.AnyActiveAsync(It.IsAny<CancellationToken>())).ReturnsAsync(paired);
+
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(reader.Object);
+        builder.RegisterInstance(runners.Object);
+        await using var root = builder.Build();
+
+        (await AssistantRunWorker.LoadSettingsAsync(root, CancellationToken.None)).LocalEngines.ShouldBe(expected);
+        runners.Verify(r => r.AnyActiveAsync(It.IsAny<CancellationToken>()), allowed ? Times.Once : Times.Never);
     }
 }

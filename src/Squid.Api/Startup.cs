@@ -43,6 +43,7 @@ public class Startup
         services.AddSquidMcp();
         services.AddSquidAssistantToolExecutor();
         services.AddSquidAssistantRuns();
+        services.AddScoped<IAssistantRunnerProtocol, AssistantRunnerProtocolService>();
         services.AddSquidAssistantContextProbe();
         services.AddSingleton<AgentAnswerMaskingFilter>();
         services.AddMvc(options =>

@@ -33,4 +33,7 @@ public interface IAssistantRunnerStore : ISingletonDependency
     /// is not the person's or was already revoked.
     /// </summary>
     Task<bool> RevokeAsync(Guid runnerId, int userId, CancellationToken ct);
+
+    /// <summary>Whether any computer is paired and not revoked: what decides if the server's worker has anything of the "My computer" engine to look after.</summary>
+    Task<bool> AnyActiveAsync(CancellationToken ct);
 }
