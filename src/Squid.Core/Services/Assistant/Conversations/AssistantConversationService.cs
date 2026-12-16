@@ -64,8 +64,12 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
     {
         var userId = EnsureInteractiveUser(nameof(CancelAsync));
 
+        await EnsureOwnRunConversationAsync(command.ConversationId, command.RunId, userId, ct).ConfigureAwait(false);
+
         return await store.CancelAsync(command.ConversationId, command.RunId, userId, ct).ConfigureAwait(false) ?? throw new AssistantRunNotFoundException(command.RunId);
     }
+
+    public async Task DeleteAsync(DeleteAssistantConversationCommand command, CancellationToken ct) => await store.DeleteAsync(command.ConversationId, EnsureUser(), ct).ConfigureAwait(false);
 
     public async Task<AssistantRunDto> GetRunAsync(Guid conversationId, Guid runId, CancellationToken ct)
     {
@@ -74,7 +78,25 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
         return await store.FindRunAsync(conversationId, runId, ct).ConfigureAwait(false) ?? throw new AssistantRunNotFoundException(runId);
     }
 
-    private async Task<AssistantConversationDto> FindOwnAsync(Guid conversationId, CancellationToken ct) => await store.FindAsync(conversationId, EnsureUser(), ct).ConfigureAwait(false) ?? throw new AssistantConversationNotFoundException(conversationId);
+    // A conversation is read, written and cancelled only while its owner is still a member of its space: losing the space answers as a conversation that was never there.
+    private async Task<AssistantConversationDto> FindOwnAsync(Guid conversationId, CancellationToken ct)
+    {
+        var userId = EnsureUser();
+        var conversation = await store.FindAsync(conversationId, userId, ct).ConfigureAwait(false) ?? throw new AssistantConversationNotFoundException(conversationId);
+
+        if (!await membership.IsMemberAsync(userId, conversation.SpaceId, ct).ConfigureAwait(false))
+            throw new AssistantConversationNotFoundException(conversationId);
+
+        return conversation;
+    }
+
+    private async Task EnsureOwnRunConversationAsync(Guid conversationId, Guid runId, int userId, CancellationToken ct)
+    {
+        var conversation = await store.FindAsync(conversationId, userId, ct).ConfigureAwait(false);
+
+        if (conversation == null || !await membership.IsMemberAsync(userId, conversation.SpaceId, ct).ConfigureAwait(false))
+            throw new AssistantRunNotFoundException(runId);
+    }
 
     private async Task EnsureEnabledAsync(CancellationToken ct)
     {

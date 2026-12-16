@@ -93,6 +93,57 @@ public class AssistantWriteGatingE2ETests : IClassFixture<ApiHostE2EFixture<Assi
         (await DeploymentsAsync(releaseId, world.EnvironmentId)).ShouldBe("0");
     }
 
+    // A script of the deployment runs on a machine in every environment the machine is in: Development's deployment reaches a protected Production through a shared machine.
+    [Fact]
+    public async Task ADeployment_ToAnUnprotectedEnvironment_WhoseMachineIsAlsoInAProtectedOne_IsRefused_NothingIsAsked_AndThePreviewSaysSo()
+    {
+        var (world, releaseId, production) = await SharedMachineReleaseWorldAsync(_fixture);
+        await _fixture.Run<SquidDbContext>(db => db.Database.ExecuteSqlRawAsync($"UPDATE environment SET is_protected = true WHERE id = {production}"));
+        var run = Guid.NewGuid();
+        var preview = await ExecuteAsync(McpTools.PlanDeploy, new { releaseId, environmentId = world.EnvironmentId }, run);
+
+        var refused = await ExecuteAsync(McpTools.ApplyPlan, StructuredOf(preview)["applyWith"]!, run);
+
+        preview.IsError.ShouldBeFalse(preview.Text);
+        StructuredOf(preview)["data"]!["assistantRefusals"]!.AsArray().Select(r => r!["code"]!.GetValue<string>()).ShouldBe(["AssistantProtectedEnvironment"]);
+        refused.IsError.ShouldBeTrue(refused.Text);
+        StructuredOf(refused)["errorKind"]!.GetValue<string>().ShouldBe("AssistantProtectedEnvironment");
+        (await ScalarAsync(_fixture, $"SELECT count(*) FROM plan_approval WHERE run_id = '{run}'")).ShouldBe("0");
+        (await DeploymentsAsync(releaseId, world.EnvironmentId)).ShouldBe("0");
+    }
+
+    [Fact]
+    public async Task TheSameDeployment_WithNoProtectedEnvironmentAmongItsMachinesEnvironments_StillWaitsForAPerson()
+    {
+        var (world, releaseId, _) = await SharedMachineReleaseWorldAsync(_fixture);
+        var run = Guid.NewGuid();
+        var preview = await ExecuteAsync(McpTools.PlanDeploy, new { releaseId, environmentId = world.EnvironmentId }, run);
+
+        var refused = await ExecuteAsync(McpTools.ApplyPlan, StructuredOf(preview)["applyWith"]!, run);
+
+        StructuredOf(preview)["data"]!["assistantRefusals"]!.AsArray().ShouldBeEmpty();
+        StructuredOf(refused)["errorKind"]!.GetValue<string>().ShouldBe("ConfirmationRequired");
+        (await ScalarAsync(_fixture, $"SELECT count(*) FROM plan_approval WHERE run_id = '{run}'")).ShouldBe("1");
+    }
+
+    // What the person is asked to approve names the values the assistant chose, so a value the model was talked into cannot be approved unseen.
+    [Fact]
+    public async Task TheApproval_NamesEveryPromptedValueTheAssistantGave_AndASensitiveOneOnlyBySetting()
+    {
+        var (world, releaseId) = await WorldAsync();
+        var run = Guid.NewGuid();
+        var preview = await ExecuteAsync(McpTools.PlanDeploy, new { releaseId, environmentId = world.EnvironmentId, formValues = new Dictionary<string, string> { ["Region"] = "eu-west", ["Script"] = new string('x', 1500) } }, run);
+
+        await ExecuteAsync(McpTools.ApplyPlan, StructuredOf(preview)["applyWith"]!, run);
+
+        var confirmation = JsonNode.Parse((await ScalarAsync(_fixture, $"SELECT confirmation_json::text FROM plan_approval WHERE run_id = '{run}'"))!)!;
+        var details = confirmation["operations"]![0]!["details"]!.AsArray().Select(d => d!.GetValue<string>()).ToList();
+
+        details[0].ShouldStartWith("Deploy release 1.0.0 of project");
+        details[1].ShouldBe($"Prompted value \"Region\" = \"eu-west\"");
+        details[2].ShouldBe($"Prompted value \"Script\" = \"{new string('x', 1500)}\"");
+    }
+
     [Fact]
     public async Task AnyOtherOperation_CanBePreviewedButNotApplied_AndNothingIsAsked()
     {

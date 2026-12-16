@@ -31,6 +31,27 @@ public static class PromptedFormValues
     /// <summary>The sensitive values as a stored deployment holds them: encrypted. Null when there are none.</summary>
     public static Dictionary<string, string> Protected(IReadOnlyDictionary<string, string> sensitiveFormValues, IAtRestSecretProtector protector) => sensitiveFormValues is { Count: > 0 } ? sensitiveFormValues.ToDictionary(p => p.Key, p => protector.Protect(p.Value, Context)) : null;
 
+    /// <summary>
+    /// What a deployment stores for its prompted values: a plain value given for a prompt declared sensitive (by any of the values of its name that apply to
+    /// the deployment, <paramref name="applicable"/>) moves to the sensitive values, which are stored encrypted, so the deployment's JSON never holds it. A name
+    /// given in both keeps its sensitive value, as the run takes it. An empty value hides nothing and stays; so does a value for anything that is not a sensitive
+    /// prompt. The run reads <see cref="Effective"/> of the two, which is the same before and after. The inputs are not changed.
+    /// </summary>
+    public static (Dictionary<string, string> FormValues, Dictionary<string, string> SensitiveFormValues) SeparateSensitive(IReadOnlyDictionary<string, string> formValues, IReadOnlyDictionary<string, string> sensitiveFormValues, IEnumerable<VariableDto> applicable)
+    {
+        var declared = (applicable ?? []).Where(v => v.IsPrompted && v.IsSensitive).Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
+        var plain = new Dictionary<string, string>(formValues ?? new Dictionary<string, string>());
+        var sensitive = new Dictionary<string, string>(sensitiveFormValues ?? new Dictionary<string, string>());
+
+        foreach (var (name, value) in plain.Where(p => declared.Contains(p.Key) && !string.IsNullOrEmpty(p.Value)).ToList())
+        {
+            sensitive.TryAdd(name, value);
+            plain.Remove(name);
+        }
+
+        return (plain, sensitive);
+    }
+
     /// <summary>The variables that can apply to a deployment in <paramref name="deployment"/> (its environment and channel), as the run and the imported-secret check scope them.</summary>
     public static List<VariableDto> ApplyingTo(IEnumerable<VariableDto> variables, VariableScopeContext deployment) => (variables ?? []).Where(v => VariableScopeEvaluator.AppliesAtDeploymentLevel(v, deployment)).ToList();
 

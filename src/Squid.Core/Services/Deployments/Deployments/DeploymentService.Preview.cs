@@ -72,6 +72,9 @@ public partial class DeploymentService
 
         var selectedMachines = DeploymentTargetFinder.ApplyMachineSelection(machines, selection);
 
+        result.SpecificMachines = MachinesNamed(context.SpecificMachineIds, machines);
+        result.ExcludedMachines = MachinesNamed(context.ExcludedMachineIds, machines);
+
         // Apply the SAME transient-target eligibility the deployment pipeline applies
         // (phase 4 -> TransientDeploymentTargetEvaluator), so preview's available targets are
         // exactly the targets a real deployment would keep. Unavailable/unhealthy machines are
@@ -132,11 +135,9 @@ public partial class DeploymentService
 
         try
         {
-            var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, cancellationToken).ConfigureAwait(false);
-            var channel = await _prompts.Channels.GetChannelByIdAsync(release.ChannelId, cancellationToken).ConfigureAwait(false);
-            var scope = new VariableScopeContext { EnvironmentId = environment.Id, EnvironmentName = environment.Name, ChannelId = release.ChannelId, ChannelName = channel?.Name };
+            var applicable = await ApplicablePromptVariablesAsync(release, environment, cancellationToken).ConfigureAwait(false);
 
-            return PromptedFormValues.Describe(PromptedFormValues.ApplyingTo(snapshot?.Data?.Variables, scope), PromptedFormValues.Effective(payload.FormValues, payload.SensitiveFormValues));
+            return PromptedFormValues.Describe(applicable, PromptedFormValues.Effective(payload.FormValues, payload.SensitiveFormValues));
         }
         catch (Exception ex)
         {
@@ -144,6 +145,18 @@ public partial class DeploymentService
 
             return null;
         }
+    }
+
+    // The variables of the release's snapshot that can apply to a deployment of it to the environment (its channel too): what its prompts are declared by.
+    private async Task<List<VariableDto>> ApplicablePromptVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, CancellationToken cancellationToken)
+    {
+        if (release.ProjectVariableSetSnapshotId <= 0) return [];
+
+        var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, cancellationToken).ConfigureAwait(false);
+        var channel = await _prompts.Channels.GetChannelByIdAsync(release.ChannelId, cancellationToken).ConfigureAwait(false);
+        var scope = new VariableScopeContext { EnvironmentId = environment.Id, EnvironmentName = environment.Name, ChannelId = release.ChannelId, ChannelName = channel?.Name };
+
+        return PromptedFormValues.ApplyingTo(snapshot?.Data?.Variables, scope);
     }
 
     // ---------- planner adapter ------------------------------------------
@@ -199,6 +212,9 @@ public partial class DeploymentService
         Roles = target.Roles.ToList(),
         HealthStatus = healthByMachineId.TryGetValue(target.MachineId, out var health) ? health : string.Empty
     };
+
+    // The machines a request chose or left out, by id: named when the environment holds them (an id it does not hold has no name, and no effect).
+    private static List<DeploymentPreviewTargetResult> MachinesNamed(IReadOnlyCollection<int> ids, IReadOnlyCollection<Persistence.Entities.Deployments.Machine> machines) => ids.Count == 0 ? null : ids.Order().Select(id => machines.FirstOrDefault(m => m.Id == id) is { } machine ? MapMachineTarget(machine) : new DeploymentPreviewTargetResult { MachineId = id }).ToList();
 
     private static DeploymentPreviewTargetResult MapMachineTarget(Persistence.Entities.Deployments.Machine machine) => new()
     {
@@ -285,7 +301,9 @@ public partial class DeploymentService
             StepName = step.StepName,
             IsDisabled = step.Status == PlannedStepStatus.Disabled,
             RequiredRoles = step.RequiredRoles.ToList(),
-            RunnableActionIds = step.Actions.Select(a => a.ActionId).ToList()
+            RunnableActionIds = step.Actions.Select(a => a.ActionId).ToList(),
+            IsSkippedByRequest = step.IsSkippedByRequest,
+            SkippedActions = step.SkippedActions.Count == 0 ? null : step.SkippedActions.Select(a => new DeploymentPreviewSkippedActionResult { ActionId = a.ActionId, ActionName = a.ActionName }).ToList()
         };
 
         ApplyStatusToPreviewStep(step, result);

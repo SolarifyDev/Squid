@@ -182,4 +182,20 @@ public class DeploymentPreviewStepTests
 
         result.RunnableActionIds.ShouldBe(new[] { 100, 200 });
     }
+
+    [Fact]
+    public void MapPlannedStep_CopiesWhatTheRequestSkipped()
+    {
+        var planned = new PlannedStep
+        {
+            StepId = 1, StepName = "Notify", StepOrder = 1, Status = PlannedStepStatus.NoRunnableActions, IsSkippedByRequest = true,
+            SkippedActions = new List<PlannedSkippedAction> { new(5, "Send mail") }
+        };
+
+        var result = DeploymentService.MapPlannedStep(planned);
+
+        result.IsApplicable.ShouldBeFalse();
+        result.IsSkippedByRequest.ShouldBeTrue();
+        result.SkippedActions.Select(a => (a.ActionId, a.ActionName)).ShouldBe(new[] { (5, "Send mail") });
+    }
 }

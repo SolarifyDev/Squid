@@ -18,7 +18,7 @@ public class CreateDeploymentPreviewerDetailsTests
         CreateDeploymentPreviewer.DetailsOf(Command, result).ToList().ShouldBe([
             "Deploy release 1.1.0 of project \"Web Shop\" (#1) to environment \"Development\" (#1)",
             "Runs on 2 deployment targets: \"web-1\", \"web-2\"",
-            "Steps: 2 will run (\"Deploy web\", \"Smoke\"), 1 skipped (\"Notify\")",
+            "Steps: 2 will run (\"Deploy web\", \"Smoke\"), 1 not applicable (\"Notify\")",
             "Currently in Development: 1.0.0"
         ]);
     }

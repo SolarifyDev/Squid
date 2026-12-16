@@ -4,8 +4,9 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Requests.Assistant;
 
-/// <summary>The caller's own conversations in one space, most recently updated first. Someone else's, and those of other spaces, are never listed.</summary>
+/// <summary>The caller's own conversations in one space, most recently updated first. Someone else's, and those of other spaces, are never listed. A person's own transcripts: an AI agent, the assistant itself included, is refused.</summary>
 [MessageSummary("List your assistant conversations in a space.")]
+[HumanOnly]
 public class ListAssistantConversationsRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
@@ -16,6 +17,7 @@ public class ListAssistantConversationsResponse : SquidResponse<PagedResult<Assi
 }
 
 [MessageSummary("Get one of your assistant conversations with its messages.")]
+[HumanOnly]
 public class GetAssistantConversationRequest : IRequest
 {
     public Guid ConversationId { get; set; }
@@ -26,6 +28,7 @@ public class GetAssistantConversationResponse : SquidResponse<AssistantConversat
 }
 
 [MessageSummary("Get the state of an assistant run.")]
+[HumanOnly]
 public class GetAssistantRunRequest : IRequest
 {
     public Guid ConversationId { get; set; }

@@ -70,6 +70,16 @@ public class AssistantConversationController(IMediator mediator, IAssistantEvent
         return Ok(response);
     }
 
+    /// <summary>Removes the conversation with its messages, runs and events; 409 <c>AssistantRunActive</c> while a run is active in it, 404 when it is not the caller's.</summary>
+    [CanonicalRoute("DELETE", "{conversationId}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteAssistantConversationResponse))]
+    public async Task<IActionResult> DeleteAssistantConversationAsync([FromQuery] DeleteAssistantConversationCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<DeleteAssistantConversationCommand, DeleteAssistantConversationResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [CanonicalRoute("GET", "{conversationId}/runs/{runId}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAssistantRunResponse))]
     public async Task<IActionResult> GetAssistantRunAsync([FromQuery] GetAssistantRunRequest request, CancellationToken ct)

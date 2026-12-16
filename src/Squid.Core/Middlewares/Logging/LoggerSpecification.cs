@@ -21,7 +21,7 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         ReferenceHandler = ReferenceHandler.IgnoreCycles,
         MaxDepth = 16,
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { SecretJson.OmitSecretFields } }
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { SecretJson.OmitSecretFields, NotLoggedJson.ReplaceWithSize } }
     };
 
     private readonly ILogger _logger;
