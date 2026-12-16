@@ -100,7 +100,7 @@ public partial class KubernetesPodManager
                 return existingPod;
             }
 
-            var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels, keySecretName);
+            var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels, keySecretName, attachStopEvidenceFinalizer: ledger != null);
             string? activationName = null;
             if (ledger != null)
             {

@@ -36,9 +36,6 @@ internal static class RunbookTargetEligibility
         if (string.Equals(step.Properties.GetValueOrDefault(SpecialVariables.Step.RunOnServer), "true", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        if (string.Equals(action.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptExecutionLocation), "Server", StringComparison.OrdinalIgnoreCase))
-            return true;
-
         if (actionHandlerRegistry != null)
             return actionHandlerRegistry.ResolveScope(RunbookPublicationValidator.ToActionDto(step.Id, action)) == ExecutionScope.StepLevel;
 

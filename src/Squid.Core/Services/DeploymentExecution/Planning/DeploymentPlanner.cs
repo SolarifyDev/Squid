@@ -122,8 +122,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
         if (AllActionsStepLevel(runnableActions))
             return BuildStepLevelStep(step, runnableActions);
 
-        if (RunOnServerEvaluator.IsRunOnServer(step)
-            || runnableActions.All(a => RunOnServerEvaluator.IsRunOnServer(a) || _actionHandlerRegistry.ResolveScope(a) == ExecutionScope.StepLevel))
+        if (RunOnServerEvaluator.IsRunOnServer(step))
             return BuildRunOnServerStep(step, runnableActions);
 
         var requiredRoles = ExtractRequiredRoles(step);
@@ -265,7 +264,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
         foreach (var action in runnableActions)
         {
             var isStepLevel = _actionHandlerRegistry.ResolveScope(action) == ExecutionScope.StepLevel;
-            var dispatches = isStepLevel || RunOnServerEvaluator.IsRunOnServer(action)
+            var dispatches = isStepLevel
                 ? new List<PlannedTargetDispatch>()
                 : BuildDispatchesForAction(action, matchedTargets, contextsByMachineId, request, step, blockers);
 

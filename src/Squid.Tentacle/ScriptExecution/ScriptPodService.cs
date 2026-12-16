@@ -325,19 +325,23 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             // Script pod always created in agent namespace — PVC, ServiceAccount, and
             // ImagePullSecrets are namespace-scoped and only exist in the agent namespace.
             // TargetNamespace is for kubectl context wrapping (handled by the intent renderer).
+            var requireStrictStop = command.RequireProcessTreeStop;
             WriteStateFile(workDir, ticketId, KubernetesPodManager.GetScriptPodName(ticketId), eosMarkerToken, command, launchPending: true);
             var keySecretName = _keySecrets.TryUpsert(ticketId, password);
             var podName = _podManager.CreatePod(
                 ticketId,
                 targetNamespace: null,
                 additionalLabels: command.Labels,
-                ledger: _ticketLedger,
+                ledger: requireStrictStop ? _ticketLedger : null,
                 keySecretName: keySecretName,
                 onPodAvailable: pod => OwnKeySecretByPod(ticketId, password, pod, keySecretName));
             RemovePendingSecret(ticketId);
             OwnKeySecretByPod(ticketId, password, podName, keySecretName);
 
-            var ctx = new ScriptPodContext(ticketId, podName, workDir, eosMarkerToken);
+            var ctx = new ScriptPodContext(ticketId, podName, workDir, eosMarkerToken)
+            {
+                RequireProcessTreeStop = requireStrictStop
+            };
             ctx.SensitiveValues = SensitiveVariableDecryptor.ExtractSensitiveValues(workDir, password);
             _scripts[ticketId] = ctx;
             TentacleMetrics.ScriptStarted();
@@ -373,7 +377,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
         Log.Information("Cancel requested while ticket {TicketId} was launching, cancelling its pod", ticketId);
 
-        return CancelPodScript(new ScriptTicket(ticketId), 0, processQueue: false).StopConfirmed;
+        return CancelPodScript(new ScriptTicket(ticketId), 0, processQueue: false).State == ProcessState.Complete;
     }
 
     /// <summary>Test-only: runs in the launcher after it checked for a cancel request, with the pod tracked, before the launch is reported finished.</summary>
@@ -425,6 +429,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 Isolation = command.Isolation.ToString(),
                 IsolationMutexName = command.IsolationMutexName,
                 LaunchPending = launchPending,
+                RequireProcessTreeStop = command.RequireProcessTreeStop,
                 CreatedAt = DateTimeOffset.UtcNow
             });
         }
@@ -798,6 +803,13 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
     private void DeleteScriptPod(ScriptPodContext ctx)
     {
+        if (!ctx.RequireProcessTreeStop)
+        {
+            _podManager.DeletePod(ctx.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+            _keySecrets.Delete(ctx.TicketId);
+            return;
+        }
+
         if (_podManager.TryRecordStoppedPodByName(ctx.TicketId, ctx.PodName, _ticketLedger, out var pod))
         {
             _ticketLedger.ClearLaunchIntent(ctx.TicketId);
@@ -881,12 +893,68 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         {
             AfterTicketClaimedHookForTests?.Invoke();
 
+            var workspaceDir = WorkspaceFor(ticketId);
+            var stateFile = ScriptStateFile.TryRead(workspaceDir);
+            var persistedStateExists = _stateStoreFactory.Create(workspaceDir).Exists();
+            var hasNormalArtifact = pod != null || queued || stateFile != null || persistedStateExists
+                || Tombstones.TryRead(ticketId) != null;
+            var requireStrictStop = pod?.RequireProcessTreeStop == true
+                || pod?.PendingTimeout != null
+                || stateFile?.RequireProcessTreeStop == true
+                || _ticketLedger.HasLaunchIntent(ticketId)
+                || _ticketLedger.HasPodActivationIntent(ticketId)
+                || _ticketLedger.ReadPodActivationName(ticketId) != null
+                || legacyFence;
+
+            if (!requireStrictStop && hasNormalArtifact)
+            {
+                if (pod != null)
+                {
+                    StopLogStream(pod);
+                    _podManager.DeletePod(pod.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+                    _keySecrets.Delete(ticketId);
+                }
+                else if (!queued)
+                {
+                    _podManager.DeletePod(stateFile?.PodName ?? KubernetesPodManager.GetScriptPodName(ticketId), _kubernetesSettings.ScriptPodGracePeriodSeconds);
+                    _keySecrets.Delete(ticketId);
+                }
+
+                var bestEffortStopped = pod == null
+                    ? new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), lastLogSequence)
+                    : new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, DrainLogs(pod), pod.LogSequence);
+
+                lock (_ticketLocks.For(ticketId))
+                {
+                    if (_terminalResults.TryGetValue(ticketId, out var existingTerminal) && !_lostResults.ContainsKey(ticketId))
+                        bestEffortStopped = existingTerminal.Response;
+
+                    _terminalResults[ticketId] = (bestEffortStopped, DateTimeOffset.UtcNow);
+                    BetweenPublishAndForgetHookForTests?.Invoke();
+                    _lostResults.TryRemove(ticketId, out _);
+                    if (queued && _pendingScripts.TryRemove(ticketId, out _)) Interlocked.Decrement(ref _pendingCount);
+                    if (pod != null) _scripts.TryRemove(ticketId, out _);
+                    _podStopsRequested.TryRemove(ticketId, out _);
+                }
+
+                RemovePendingSecret(ticketId);
+                DeletePersistedStateIfAny(workspaceDir);
+                CleanupWorkspace(pod?.WorkDir ?? workspaceDir);
+
+                if (processQueue) ReleaseMutexAndProcessPending(ticketId);
+                else ReleaseLaunchMutex(ticketId);
+
+                TentacleMetrics.ScriptCanceled();
+                EvictStaleTerminalResults(TimeSpan.FromHours(1));
+                return bestEffortStopped;
+            }
+
             // An untracked pod may belong to an earlier agent instance. Consult
             // the API directly, even if today's workspace and status cache are empty.
             var mayHaveLaunched = legacyFence || _ticketLedger.HasLaunchIntent(ticketId)
                 || _ticketLedger.HasPodActivationIntent(ticketId)
                 || Tombstones.TryRead(ticketId) != null || _lostResults.ContainsKey(ticketId)
-                || _stateStoreFactory.Create(Path.Combine(_tentacleSettings.WorkspacePath, ticketId)).Exists();
+                || persistedStateExists;
             var timeout = pod?.PendingTimeout;
             var gracePeriod = timeout == null ? _kubernetesSettings.ScriptPodGracePeriodSeconds
                 : _kubernetesSettings.OrphanPodGracePeriodSeconds;

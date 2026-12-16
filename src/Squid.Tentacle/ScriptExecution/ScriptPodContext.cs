@@ -17,6 +17,7 @@ public class ScriptPodContext
     public string PodName { get; }
     public string WorkDir { get; }
     public string EosMarkerToken { get; }
+    public bool RequireProcessTreeStop { get; set; }
     // Set while holding the ticket lock, and restored before the context is published.
     internal volatile PendingPodTimeout? PendingTimeout;
     internal DateTimeOffset? FirstNotFoundAt { get; set; }

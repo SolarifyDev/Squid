@@ -133,14 +133,14 @@ public class RunbookTargetEligibilityTests
     }
 
     [Fact]
-    public void IsEnvironmentEligible_AllowsScriptExecutionLocationServerWithZeroTargets()
+    public void IsEnvironmentEligible_IgnoresActionScriptExecutionLocationServerWithoutStepRunOnServer()
     {
         var (step, action) = CreateStepAction(role: "web", runOnServer: false);
         action.Properties[SpecialVariables.Action.ScriptExecutionLocation] = "Server";
         var process = new DeploymentProcessSnapshotDataDto { StepSnapshots = [step] };
 
         RunbookTargetEligibility.IsEnvironmentEligible(process, spaceId: 1, environmentId: 10, machines: [])
-            .ShouldBeTrue();
+            .ShouldBeFalse();
     }
 
     [Fact]

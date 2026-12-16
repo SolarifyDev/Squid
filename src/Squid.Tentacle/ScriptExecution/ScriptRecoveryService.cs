@@ -176,6 +176,7 @@ public class ScriptRecoveryService
         PendingPodTimeout? timeout = null)
     {
         var ctx = new ScriptPodContext(state.TicketId, state.PodName, workDir, state.EosMarkerToken);
+        ctx.RequireProcessTreeStop = state.RequireProcessTreeStop;
         ctx.PendingTimeout = timeout;
         ctx.LastLogTimestamp = state.LastLogTimestamp;
         ctx.SensitiveValues = service.RecoverSensitiveValues(workDir, state.TicketId, state.PodName);

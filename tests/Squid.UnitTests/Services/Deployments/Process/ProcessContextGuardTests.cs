@@ -111,7 +111,7 @@ public class ProcessContextGuardTests
     }
 
     [Fact]
-    public async Task ResolveForWriteAsync_WrongProjectOrSpace_IsRejected()
+    public async Task ResolveForWriteAsync_WrongProject_IsRejected()
     {
         var project = Project(10, 20, 40);
         var process = Process(40, 10, 20, DeploymentProcessKind.ProjectDeployment, null);
@@ -120,9 +120,42 @@ public class ProcessContextGuardTests
 
         await Should.ThrowAsync<ProcessContextMismatchException>(() =>
             _guard.ResolveForWriteAsync(new ProcessContextRequest(40, 20, 11)));
+    }
 
-        await Should.ThrowAsync<ProcessContextMismatchException>(() =>
-            _guard.ResolveForWriteAsync(new ProcessContextRequest(40, 21, 10)));
+    [Fact]
+    public async Task ResolveForWriteAsync_ProjectProcessWithDifferentRequestSpace_AuthorizesInPersistedSpace()
+    {
+        var project = Project(10, 20, 40);
+        var process = Process(40, 10, 20, DeploymentProcessKind.ProjectDeployment, null);
+
+        SetupQuery(process, project);
+
+        var context = await _guard.ResolveForWriteAsync(new ProcessContextRequest(40, 21, 10));
+
+        context.Kind.ShouldBe(ProcessContextKind.ProjectDeployment);
+        context.SpaceId.ShouldBe(20);
+        _authorizationService.Verify(service => service.EnsurePermissionAsync(
+            It.Is<PermissionCheckRequest>(request =>
+                request.Permission == Permission.ProcessEdit
+                && request.ProjectId == 10
+                && request.SpaceId == 20),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ResolveForWriteAsync_LegacyProjectProcessWithZeroProjectIdOrMismatchedSpace_FallsBackToOwningProject()
+    {
+        var project = Project(10, 20, 40);
+        var process = Process(40, projectId: 0, spaceId: 0, DeploymentProcessKind.ProjectDeployment, null);
+
+        SetupQuery(process, project);
+
+        var context = await _guard.ResolveForWriteAsync(new ProcessContextRequest(40, SpaceId: 20));
+
+        context.Kind.ShouldBe(ProcessContextKind.ProjectDeployment);
+        context.ProjectId.ShouldBe(10);
+        context.SpaceId.ShouldBe(20);
+        context.ProjectGroupId.ShouldBe(project.ProjectGroupId);
     }
 
     [Fact]

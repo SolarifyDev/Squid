@@ -398,20 +398,22 @@ public sealed class ScriptPodKeySecretTests : IDisposable
             Ops.Setup(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>())).Callback((string name, string ns, int? grace) => Pods.Remove(name));
             Ops.Setup(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>())).Callback((string name, string ns, int? grace, string uid) =>
             {
-                if (Phase is "Succeeded" or "Failed")
+                if (!Pods.TryGetValue(name, out var deletedPod) || deletedPod.Metadata.Uid != uid) return;
+
+                var hasFinalizer = deletedPod.Metadata.Finalizers?.Contains(KubernetesPodManager.ScriptStopEvidenceFinalizer) == true;
+                if (!hasFinalizer || Phase is "Succeeded" or "Failed")
                 {
-                    if (Pods.TryGetValue(name, out var deletedPod) && deletedPod.Metadata.Uid == uid)
-                    {
-                        Pods.Remove(name);
-                        var ownedSecrets = Secrets
-                            .Where(pair => pair.Value.Metadata.OwnerReferences?.Any(owner => owner.Uid == uid) == true)
-                            .Select(pair => pair.Key)
-                            .ToArray();
-                        foreach (var secretName in ownedSecrets) Secrets.Remove(secretName);
-                    }
+                    Pods.Remove(name);
+                    var ownedSecrets = Secrets
+                        .Where(pair => pair.Value.Metadata.OwnerReferences?.Any(owner => owner.Uid == uid) == true)
+                        .Select(pair => pair.Key)
+                        .ToArray();
+                    foreach (var secretName in ownedSecrets) Secrets.Remove(secretName);
                 }
                 else
+                {
                     Phase = "Failed";
+                }
             });
             Ops.Setup(o => o.CreateOrReplaceSecret(It.IsAny<V1Secret>(), It.IsAny<string>())).Returns((V1Secret secret, string ns) =>
             {

@@ -480,7 +480,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         SetDirectoryPermissions(workDir);
 
         var stateStore = _stateStoreFactory.Create(workDir);
-        stateStore.Save(new ScriptState { TicketId = command.ScriptTicket.TaskId, Progress = ScriptProgress.Starting, CreatedAt = DateTimeOffset.UtcNow });
+        stateStore.Save(new ScriptState
+        {
+            TicketId = command.ScriptTicket.TaskId,
+            Progress = ScriptProgress.Starting,
+            CreatedAt = DateTimeOffset.UtcNow,
+            RequireProcessTreeStop = command.RequireProcessTreeStop
+        });
 
         WriteScriptFile(workDir, command.ScriptBody, command.ScriptSyntax);
 
@@ -1056,12 +1062,48 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             if (!_scripts.TryGetValue(ticket.TaskId, out var tracked))
             {
-                // A previous agent process may have started it. Its recorded
-                // exit code only describes the main process.
-                var store = _stateStoreFactory.Create(ResolveWorkDir(ticket.TaskId));
+                // A previous agent process may have started it. Only scripts started with
+                // RequireProcessTreeStop write durable process-tree exit proof; normal
+                // deployment scripts settle immediately on cancel after an agent restart.
+                var workDir = ResolveWorkDir(ticket.TaskId);
+                var store = _stateStoreFactory.Create(workDir);
+                var stateExists = store.Exists();
+                ScriptState? persistedState = null;
+                if (stateExists)
+                {
+                    try { persistedState = store.Load(); }
+                    catch (Exception ex) { Log.Debug(ex, "Could not load persisted script state for ticket {TicketId}", ticket.TaskId); }
+                }
+
+                var hasLaunchIntent = _ticketLedger.HasLaunchIntent(ticket.TaskId);
+                var hasTombstone = _tombstones.TryRead(ticket.TaskId) != null;
                 var known = HasKnownLocalTreeExit(ticket.TaskId);
-                if (!known && (store.Exists() || _ticketLedger.HasLaunchIntent(ticket.TaskId) || _tombstones.TryRead(ticket.TaskId) != null))
-                    return PendingStop(ticket, lastLogSequence);
+                var requiresStrictStop = hasLaunchIntent || persistedState?.RequireProcessTreeStop == true;
+
+                if (requiresStrictStop)
+                {
+                    if (!known)
+                        return PendingStop(ticket, lastLogSequence);
+
+                    _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: true);
+                    _ticketLedger.ClearLaunchIntent(ticket.TaskId);
+                    _cancellationRegistry.Cleanup(ticket);
+                    return Stopped(ticket, lastLogSequence, knownTicket: true, fenceEpoch: null);
+                }
+
+                if (!known && (stateExists || hasTombstone))
+                {
+                    _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: false, unverifiedGroupStop: true);
+                    _ticketLedger.ClearLaunchIntent(ticket.TaskId);
+                    if (stateExists)
+                    {
+                        try { store.Delete(); }
+                        catch (Exception ex) { Log.Debug(ex, "Could not delete persisted state for ticket {TicketId}", ticket.TaskId); }
+                    }
+                    CleanupWorkDir(workDir);
+                    _cancellationRegistry.Cleanup(ticket);
+                    return Stopped(ticket, lastLogSequence, knownTicket: false, fenceEpoch: null);
+                }
 
                 if (known) _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: true);
                 else _ticketLedger.ConfirmStartFence(ticket.TaskId);

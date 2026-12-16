@@ -14,7 +14,8 @@ namespace Squid.Core.Services.DeploymentExecution.Lifecycle.Handlers;
 public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 {
     private const string SystemSource = CurrentUsers.InternalUser.DisplayName;
-    private static readonly TimeSpan LogWriteTimeout = TimeSpan.FromSeconds(10);
+    internal const int MaxLogWriteBatchSize = 500;
+    private static readonly TimeSpan LogWriteTimeout = TimeSpan.FromSeconds(30);
 
     private long? _taskNodeId;
     private readonly IDeploymentLogWriter _logWriter;
@@ -664,26 +665,35 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         }
     }
 
-    private Task PersistScriptChunkAsync(IReadOnlyList<ScriptOutputLine> chunk, string source, long? activityNodeId, CancellationToken ct)
+    private async Task PersistScriptChunkAsync(IReadOnlyList<ScriptOutputLine> chunk, string source, long? activityNodeId, CancellationToken ct)
     {
-        if (chunk == null || chunk.Count == 0) return Task.CompletedTask;
+        if (chunk == null || chunk.Count == 0) return;
 
-        return WriteInSequenceAsync(token =>
+        var uncommitted = chunk.Where(line => !line.Committed).ToList();
+        if (uncommitted.Count == 0) return;
+
+        for (var offset = 0; offset < uncommitted.Count; offset += MaxLogWriteBatchSize)
         {
-            var remaining = chunk.Where(line => !line.Committed).ToList();
-            if (remaining.Count == 0) return Task.CompletedTask;
+            var batchCount = Math.Min(MaxLogWriteBatchSize, uncommitted.Count - offset);
+            var batch = uncommitted.GetRange(offset, batchCount);
 
-            return CommitAsync(remaining.Count, remaining, firstSequence => _logWriter.AddLogsAsync(Ctx.ServerTaskId,
-                remaining.Select((line, index) => new ServerTaskLogWriteEntry
-                {
-                    Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
-                    MessageText = MaskSensitiveValues(line.Text),
-                    Source = source,
-                    OccurredAt = DateTimeOffset.UtcNow,
-                    SequenceNumber = firstSequence + index,
-                    ActivityNodeId = activityNodeId
-                }).ToList(), token));
-        }, ct);
+            await WriteInSequenceAsync(token =>
+            {
+                var remaining = batch.Where(line => !line.Committed).ToList();
+                if (remaining.Count == 0) return Task.CompletedTask;
+
+                return CommitAsync(remaining.Count, remaining, firstSequence => _logWriter.AddLogsAsync(Ctx.ServerTaskId,
+                    remaining.Select((line, index) => new ServerTaskLogWriteEntry
+                    {
+                        Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
+                        MessageText = MaskSensitiveValues(line.Text),
+                        Source = source,
+                        OccurredAt = DateTimeOffset.UtcNow,
+                        SequenceNumber = firstSequence + index,
+                        ActivityNodeId = activityNodeId
+                    }).ToList(), token));
+            }, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task PersistScriptOutputAsync(ScriptExecutionResult execResult, string source, long? activityNodeId, CancellationToken ct)

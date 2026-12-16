@@ -10,8 +10,44 @@ namespace Squid.IntegrationTests.Services.Deployments.Runbooks;
 
 public class RunbookUpgradeMigrationTests
 {
+    private const string FoundationScript = "20261104_add_runbook_foundation.sql";
     private const string HardeningScript = "20261202_harden_runbook_run.sql";
     private const string RequestRecordScript = "20261209_record_runbook_run_requests.sql";
+
+    [Fact]
+    public async Task Upgrade_FromMainBaselineWithExistingData_PreservesProjectsProcessesDeploymentsAndCheckpoints()
+    {
+        var configuration = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory).AddJsonFile("appsettings.json").Build();
+        var database = $"squid_it_runbook_main_upgrade_{Guid.NewGuid():N}";
+        var connectionString = new NpgsqlConnectionStringBuilder(new SquidConnectionString(configuration).Value)
+        {
+            Database = database,
+            Pooling = false
+        }.ConnectionString;
+
+        EnsureDatabase.For.PostgresqlDatabase(connectionString);
+        try
+        {
+            UpgradeToBefore(connectionString, FoundationScript);
+
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync();
+            await ExecuteAsync(connection, SeedMainBaselineSchema);
+
+            new DbUpRunner(connectionString).Run();
+
+            (await ReadAsync(connection, "SELECT process_kind FROM deployment_process WHERE id = 11")).ShouldBe(0);
+            (await ReadAsync(connection, "SELECT owner_id FROM deployment_process WHERE id = 11")).ShouldBe(DBNull.Value);
+            (await ReadAsync(connection, "SELECT concurrency_tag FROM server_task WHERE id = 102")).ShouldBe("deployment:10:env-42");
+            (await ReadAsync(connection, "SELECT deployment_id FROM deployment_execution_checkpoint WHERE server_task_id = 102")).ShouldBe(30);
+            (await ReadAsync(connection, "SELECT last_completed_batch_index FROM deployment_execution_checkpoint WHERE server_task_id = 102")).ShouldBe(3);
+            (await ReadAsync(connection, CheckpointNullability)).ShouldBe("YES");
+        }
+        finally
+        {
+            ThrowawayDatabase.Drop(connectionString, database);
+        }
+    }
 
     [Fact]
     public async Task Upgrade_BackfillsPendingRunsAndPreservesExistingDeploymentCheckpoints()
@@ -114,6 +150,28 @@ public class RunbookUpgradeMigrationTests
         WHERE table_schema = current_schema()
           AND table_name = 'deployment_execution_checkpoint'
           AND column_name = 'deployment_id'
+        """;
+
+    private const string SeedMainBaselineSchema = """
+        INSERT INTO space (id, name, slug, is_default, "json", task_queue_stopped, last_modified_date)
+        VALUES (1, 'Existing space', 'existing-space', true, '{}', false, now());
+        INSERT INTO deployment_process (id, space_id, project_id)
+        VALUES (11, 1, 10);
+        INSERT INTO variable_set (id, space_id, owner_type, owner_id)
+        VALUES (13, 1, 1, 10);
+        INSERT INTO project (id, name, slug, is_disabled, variable_set_id, deployment_process_id, project_group_id,
+            lifecycle_id, auto_create_release, "json", included_library_variable_set_ids, discrete_channel_release, space_id)
+        VALUES (10, 'Existing project', 'existing-project', false, 13, 11, 1, 1, false, '', '[]', false, 1);
+        INSERT INTO environment (id, name, slug, space_id, last_modified_date)
+        VALUES (42, 'Existing environment', 'existing-environment', 1, now());
+        INSERT INTO server_task (id, name, description, queue_time, concurrency_tag, state, has_warnings_or_errors,
+            project_id, environment_id, duration_seconds, space_id, server_task_type)
+        VALUES (102, 'Deploy', 'Started before upgrade', now(), 'deployment:10:env-42', 'Executing', false, 10, 42, 0, 1, 'Deploy');
+        INSERT INTO deployment (id, name, task_id, space_id, channel_id, project_id, release_id,
+            environment_id, machine_id, "json", deployed_by, deployed_to_machine_ids, created_date)
+        VALUES (30, 'Existing deployment', 102, 1, 1, 10, 1, 42, 0, '', 8888, '[]', now());
+        INSERT INTO deployment_execution_checkpoint (server_task_id, deployment_id, last_completed_batch_index)
+        VALUES (102, 30, 3);
         """;
 
     private const string SeedPreviousSchema = """

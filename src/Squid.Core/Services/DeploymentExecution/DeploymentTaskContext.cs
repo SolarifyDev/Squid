@@ -30,6 +30,7 @@ public class DeploymentTaskContext
     public string TaskDisplayName { get; init; }
 
     public bool RequireDispatchTicket { get; init; }
+    public bool RequireStrictStopProof { get; init; }
     public bool PersistBatchProgress { get; init; } = true;
 
     // Variables — deployment-level only, not polluted by endpoint variables

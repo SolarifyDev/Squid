@@ -125,7 +125,7 @@ public class RunOnServerEvaluatorTests
     }
 
     [Fact]
-    public void IsRunOnServer_ActionScriptExecutionLocationServer_ReturnsTrue()
+    public void IsRunOnServer_ActionScriptExecutionLocationServer_IsIgnoredWithoutStepRunOnServer()
     {
         var step = MakeStep();
         step.Actions =
@@ -146,42 +146,6 @@ public class RunOnServerEvaluatorTests
             }
         ];
 
-        RunOnServerEvaluator.IsRunOnServer(step.Actions[0]).ShouldBeTrue();
-        RunOnServerEvaluator.IsRunOnServer(step).ShouldBeTrue();
-        RunOnServerEvaluator.IsEntireDeploymentServerOnly([step], _ => ExecutionScope.TargetLevel).ShouldBeTrue();
-    }
-
-    [Fact]
-    public void IsRunOnServer_MixedServerAndTargetActions_StepIsNotEntirelyRunOnServer()
-    {
-        var step = MakeStep();
-        step.Actions =
-        [
-            new DeploymentActionDto
-            {
-                Id = 1,
-                Name = "Server Script",
-                ActionType = SpecialVariables.ActionTypes.Script,
-                Properties =
-                [
-                    new DeploymentActionPropertyDto
-                    {
-                        PropertyName = SpecialVariables.Action.ScriptExecutionLocation,
-                        PropertyValue = "Server"
-                    }
-                ]
-            },
-            new DeploymentActionDto
-            {
-                Id = 2,
-                Name = "Target Script",
-                ActionType = SpecialVariables.ActionTypes.Script,
-                Properties = []
-            }
-        ];
-
-        RunOnServerEvaluator.IsRunOnServer(step.Actions[0]).ShouldBeTrue();
-        RunOnServerEvaluator.IsRunOnServer(step.Actions[1]).ShouldBeFalse();
         RunOnServerEvaluator.IsRunOnServer(step).ShouldBeFalse();
         RunOnServerEvaluator.IsEntireDeploymentServerOnly([step], _ => ExecutionScope.TargetLevel).ShouldBeFalse();
     }

@@ -11,6 +11,7 @@ using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Checkpoints;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
@@ -82,7 +83,7 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
     [InlineData(true, "wrong-epoch")]
     [InlineData(false, "wrong-ticket")]
     [InlineData(true, "wrong-ticket")]
-    public async Task NewAgent_InvalidStopEvidence_RetainsCheckpointAndSlotUntilValidProofArrives(bool v2, string evidence)
+    public async Task RunbookReaper_InvalidStopEvidence_RetainsCheckpointAndSlotUntilValidProofArrives(bool v2, string evidence)
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true);
         var contender = await SeedScriptDeploymentAsync(isRequired: true);
@@ -90,18 +91,22 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
         await Run<IRepository>(db => db.ExecuteUpdateAsync<ServerTask>(
             task => task.Id == seeded.TaskId || task.Id == contender.TaskId,
             setters => setters.SetProperty(task => task.ConcurrencyTag, tag), CancellationToken.None));
-        var agents = new Agents { AgentAdvertisesV2 = v2 };
+        var agents = new Agents { AdvertiseV2For = v2 ? seeded.DispatchSlot.MachineId : -1, AgentAdvertisesV2 = v2 };
         await PauseAsync(seeded, agents);
         var dispatch = InFlightScriptMap.List(await CheckpointAsync(seeded)).ShouldHaveSingleItem();
-        dispatch.Endpoint.StopProofRequired.ShouldBe(true);
+        var strictEndpoint = dispatch.Endpoint! with { StopProofRequired = true, StopFenceEpoch = "published-agent-epoch" };
+        var strictJson = InFlightScriptMap.Add("[]", dispatch.Slot, dispatch.Ticket, dispatch.Protocol!.Value, strictEndpoint);
+        await Run<IRepository>(db => db.ExecuteUpdateAsync<DeploymentExecutionCheckpoint>(
+            checkpoint => checkpoint.ServerTaskId == seeded.TaskId,
+            setters => setters.SetProperty(checkpoint => checkpoint.InFlightScriptsJson, strictJson), CancellationToken.None));
+        await Run<IRepository>(db => db.ExecuteUpdateAsync<ServerTask>(
+            task => task.Id == seeded.TaskId,
+            setters => setters.SetProperty(task => task.ServerTaskType, RunbookTaskTypes.Runbook), CancellationToken.None));
         agents.V1.StopConfirmed = agents.V2.StopConfirmed = evidence != "missing";
         agents.V1.KnownTicketStopConfirmed = agents.V2.KnownTicketStopConfirmed = evidence == "wrong-ticket";
         agents.V1.CancelTicketOverride = agents.V2.CancelTicketOverride = evidence == "wrong-ticket" ? "another-ticket" : null;
         agents.V1.StartFenceEpoch = agents.V2.StartFenceEpoch = evidence == "wrong-epoch" ? "replacement-epoch" : null;
 
-        await Run<IServerTaskControlService>(service => service.CancelTaskAsync(seeded.TaskId), agents.Register);
-        await AssertStateAsync(seeded.TaskId, TaskState.Cancelling);
-        (await CheckpointAsync(seeded)).ShouldNotBeNull();
         await MakeCancellingWithDeadOwnerAsync(seeded.TaskId);
         await Run<IServerTaskLeaseReaperService, int>(service => service.ReapStaleAsync(), agents.Register);
         await AssertStateAsync(seeded.TaskId, TaskState.Cancelling);
@@ -124,7 +129,7 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task LegacyCheckpoint_ReaperReleasesOnlyAfterTheAgentProvesItOwnedTheTicket(bool v2, bool initiallyConfirmed)
+    public async Task RunbookLegacyCheckpoint_ReaperReleasesOnlyAfterTheAgentProvesItOwnedTheTicket(bool v2, bool initiallyConfirmed)
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         var agents = new Agents { AdvertiseV2For = v2 ? seeded.DispatchSlot.MachineId : -1, AgentAdvertisesV2 = v2 };
@@ -137,9 +142,14 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
             checkpoint => checkpoint.ServerTaskId == seeded.TaskId,
             setters => setters.SetProperty(checkpoint => checkpoint.InFlightScriptsJson, legacy),
             CancellationToken.None)).ConfigureAwait(false);
+        await Run<IRepository>(db => db.ExecuteUpdateAsync<ServerTask>(
+            task => task.Id == seeded.TaskId,
+            setters => setters.SetProperty(task => task.ServerTaskType, RunbookTaskTypes.Runbook),
+            CancellationToken.None)).ConfigureAwait(false);
 
         agents.V1.KnownTicketStopConfirmed = agents.V2.KnownTicketStopConfirmed = initiallyConfirmed;
-        await Run<IServerTaskControlService>(s => s.CancelTaskAsync(seeded.TaskId), agents.Register).ConfigureAwait(false);
+        await MakeCancellingWithDeadOwnerAsync(seeded.TaskId).ConfigureAwait(false);
+        await Run<IServerTaskLeaseReaperService, int>(reaper => reaper.ReapStaleAsync(), agents.Register).ConfigureAwait(false);
 
         if (!initiallyConfirmed)
         {
@@ -229,12 +239,12 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
         await Run<IServerTaskControlService>(s => s.CancelTaskAsync(seeded.TaskId), agents.Register).ConfigureAwait(false);
 
         agents.V1.CancelCalls.ShouldBe(0);
-        await AssertStateAsync(seeded.TaskId, TaskState.Cancelling).ConfigureAwait(false);
-        (await CheckpointAsync(seeded).ConfigureAwait(false)).ShouldNotBeNull();
+        await AssertStateAsync(seeded.TaskId, TaskState.Cancelled).ConfigureAwait(false);
+        (await CheckpointAsync(seeded).ConfigureAwait(false)).ShouldBeNull();
     }
 
     [Fact]
-    public async Task UnreachableAgent_ReturnsWithinABoundAndPreservesCancellationStateAndCheckpoint()
+    public async Task UnreachableAgent_DoesNotBlockTheCancel_TaskStillEndsCancelled_WithinABound()
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
         var agents = new Agents();
@@ -245,8 +255,8 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
         await Run<IServerTaskControlService>(s => s.CancelTaskAsync(seeded.TaskId), agents.Register).ConfigureAwait(false);
 
         watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(30), "the cancel budget is bounded; the agent being down must not hold the cancel");
-        await AssertStateAsync(seeded.TaskId, TaskState.Cancelling).ConfigureAwait(false);
-        (await CheckpointAsync(seeded).ConfigureAwait(false)).ShouldNotBeNull();
+        await AssertStateAsync(seeded.TaskId, TaskState.Cancelled).ConfigureAwait(false);
+        (await CheckpointAsync(seeded).ConfigureAwait(false)).ShouldBeNull();
     }
 
     [Fact]

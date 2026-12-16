@@ -17,7 +17,6 @@ using Squid.Message.Constants;
 using Squid.Message.Hardening;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
-using Squid.Core.Services.Deployments.Runbooks;
 
 namespace Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 
@@ -61,78 +60,59 @@ public sealed partial class ExecuteStepsPhase
             }
             else
             {
-                var serverActions = eligibleActions
-                    .Where(a => actionHandlerRegistry.ResolveScope(a) != ExecutionScope.StepLevel && RunOnServerEvaluator.IsRunOnServer(a))
-                    .ToList();
-                var remoteActions = eligibleActions
-                    .Where(a => actionHandlerRegistry.ResolveScope(a) != ExecutionScope.StepLevel && !RunOnServerEvaluator.IsRunOnServer(a))
-                    .ToList();
+                var matchingTargets = ResolveMatchingTargets(step, planned);
+                matchingTargets = FilterAlreadyCompletedTargets(step, matchingTargets);
 
-                if (serverActions.Count > 0)
+                if (matchingTargets.Count == 0)
                 {
-                    var serverResult = await ExecuteStepOnServerAsync(step, serverActions, stepSortOrder, ct).ConfigureAwait(false);
-                    stepResult.Absorb(serverResult);
+                    await lifecycle.EmitAsync(new StepNoMatchingTargetsEvent(new DeploymentEventContext { StepDisplayOrder = stepSortOrder, Roles = ExtractStepRoles(step) }), ct).ConfigureAwait(false);
+                    return stepResult;
                 }
 
-                if (remoteActions.Count > 0 || serverActions.Count == 0)
-                {
-                    var matchingTargets = ResolveMatchingTargets(step, planned);
-                    matchingTargets = FilterAlreadyCompletedTargets(step, matchingTargets);
+                var maxParallelism = TargetParallelExecutor.ParseMaxParallelism(step);
 
-                    if (matchingTargets.Count == 0)
+                using var failFastCts = step.IsRequired ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
+                var effectiveCt = failFastCts?.Token ?? ct;
+
+                var targetResults = await TargetParallelExecutor.ExecuteAsync(
+                    matchingTargets, maxParallelism,
+                    async (tc, targetCt) =>
                     {
-                        await lifecycle.EmitAsync(new StepNoMatchingTargetsEvent(new DeploymentEventContext { StepDisplayOrder = stepSortOrder, Roles = ExtractStepRoles(step) }), ct).ConfigureAwait(false);
-                        if (serverActions.Count == 0)
-                            return stepResult;
-                    }
-                    else
-                    {
-                        var maxParallelism = TargetParallelExecutor.ParseMaxParallelism(step);
+                        StepExecutionResult targetResult = null;
+                        try
+                        {
+                            targetResult = await ExecuteSingleTargetAsync(step, eligibleActions, tc, stepSortOrder, targetCt).ConfigureAwait(false);
+                            return targetResult;
+                        }
+                        catch (Exception ex) when (step.IsRequired)
+                        {
+                            // P1-A.4 (Phase-7): classify the catch instead of
+                            // unconditionally marking failed. Peer-aborted
+                            // targets (OCE from a peer's failFastCts.Cancel)
+                            // must NOT be checkpointed terminal — resume should
+                            // retry them. Real exceptions / user-cancel still
+                            // cascade through MarkTargetCompleted +
+                            // failFastCts.Cancel as before.
+                            var classification = TargetCatchClassifier.Classify(
+                                ex,
+                                failFastCancelled: failFastCts?.IsCancellationRequested ?? false,
+                                parentCtCancelled: ct.IsCancellationRequested);
 
-                        using var failFastCts = step.IsRequired ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
-                        var effectiveCt = failFastCts?.Token ?? ct;
+                            if (classification.MarkFailed)
+                                MarkTargetCompleted(_currentBatchIndex, step.Id, tc.Machine.Id, failed: true);
+                            if (classification.TriggerFailFast)
+                                failFastCts?.Cancel();
+                            throw;
+                        }
+                        finally
+                        {
+                            if (targetResult != null)
+                                MarkTargetCompleted(_currentBatchIndex, step.Id, tc.Machine.Id, failed: targetResult.Failed);
+                        }
+                    }, effectiveCt).ConfigureAwait(false);
 
-                        var targetResults = await TargetParallelExecutor.ExecuteAsync(
-                            matchingTargets, maxParallelism,
-                            async (tc, targetCt) =>
-                            {
-                                StepExecutionResult targetResult = null;
-                                try
-                                {
-                                    targetResult = await ExecuteSingleTargetAsync(step, remoteActions, tc, stepSortOrder, targetCt).ConfigureAwait(false);
-                                    return targetResult;
-                                }
-                                catch (Exception ex) when (step.IsRequired)
-                                {
-                                    // P1-A.4 (Phase-7): classify the catch instead of
-                                    // unconditionally marking failed. Peer-aborted
-                                    // targets (OCE from a peer's failFastCts.Cancel)
-                                    // must NOT be checkpointed terminal — resume should
-                                    // retry them. Real exceptions / user-cancel still
-                                    // cascade through MarkTargetCompleted +
-                                    // failFastCts.Cancel as before.
-                                    var classification = TargetCatchClassifier.Classify(
-                                        ex,
-                                        failFastCancelled: failFastCts?.IsCancellationRequested ?? false,
-                                        parentCtCancelled: ct.IsCancellationRequested);
-
-                                    if (classification.MarkFailed)
-                                        MarkTargetCompleted(_currentBatchIndex, step.Id, tc.Machine.Id, failed: true);
-                                    if (classification.TriggerFailFast)
-                                        failFastCts?.Cancel();
-                                    throw;
-                                }
-                                finally
-                                {
-                                    if (targetResult != null)
-                                        MarkTargetCompleted(_currentBatchIndex, step.Id, tc.Machine.Id, failed: targetResult.Failed);
-                                }
-                            }, effectiveCt).ConfigureAwait(false);
-
-                        foreach (var result in targetResults)
-                            stepResult.Absorb(result);
-                    }
-                }
+                foreach (var result in targetResults)
+                    stepResult.Absorb(result);
             }
         }
 
@@ -398,12 +378,13 @@ public sealed partial class ExecuteStepsPhase
                     new ScriptProgressReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptOutputChunk = lines }), sinkCt);
 
                 request.ShouldCancelRemoteScript = _ctx.ShouldCancelRemoteScript;
-                request.IsRunbook = string.Equals(_ctx.Task?.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase);
-                var requireStrictTicket = request.IsRunbook || _ctx.RequireDispatchTicket;
-                if (requireStrictTicket || _ctx.Lease != null)
-                    request.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;
+                request.RequireStrictStopProof = _ctx.RequireStrictStopProof;
+                var requireStrictTicket = request.RequireStrictStopProof || _ctx.RequireDispatchTicket;
                 if (requireStrictTicket)
+                {
+                    request.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;
                     request.RetainTicketOnTimeout = true;
+                }
 
                 var execResult = await strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
                 stopUnconfirmed = execResult.RemoteStopConfirmed == false && request.RetainTicketOnTimeout;

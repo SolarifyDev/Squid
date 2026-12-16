@@ -132,7 +132,8 @@ public class ScriptPodServiceStatusRaceParityTests : IDisposable
         await completing;
 
         service.BeforeCancelLockHookForTests.ShouldBeNull("the interleaving hook must run inside CancelScript");
-        cancel.StopConfirmed.ShouldBeTrue();
+        cancel.State.ShouldBe(ScriptStateV2.Completed);
+        cancel.ExitCode.ShouldBe(Squid.Message.Constants.ScriptExitCodes.Canceled);
         service.IsRunningScript(waiter.ScriptTicket.TaskId).ShouldBeFalse("a Cancel that lands as the pod is tracked must cancel it, not be answered as if the ticket were gone");
     }
 

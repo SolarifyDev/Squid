@@ -256,4 +256,38 @@ public class DeploymentActivityLoggerStreamingTests
         line.ShouldNotContain("captured-mid-run-secret");
         line.ShouldBe("leak ******** and ********");
     }
+
+    [Fact]
+    public async Task ScriptOutputReceived_LargeBulkOutput_WritesInSequentialBatchesWithContiguousSequenceNumbers()
+    {
+        var batchSizes = new List<int>();
+        var captured = new List<ServerTaskLogWriteEntry>();
+        var writer = new Mock<IDeploymentLogWriter>();
+        writer.Setup(w => w.AddLogsAsync(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<ServerTaskLogWriteEntry>>(), It.IsAny<CancellationToken>()))
+            .Callback<int, IReadOnlyCollection<ServerTaskLogWriteEntry>, CancellationToken>((_, entries, _) =>
+            {
+                batchSizes.Add(entries.Count);
+                captured.AddRange(entries);
+            })
+            .Returns(Task.CompletedTask);
+        writer.Setup(w => w.GetLastLogSequenceAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(0);
+
+        var logger = new DeploymentActivityLogger(writer.Object);
+        logger.Initialize(new DeploymentTaskContext { ServerTaskId = 1 });
+
+        var totalLines = DeploymentActivityLogger.MaxLogWriteBatchSize * 2 + 123;
+        var lines = Enumerable.Range(1, totalLines).Select(i => $"line-{i}").ToList();
+
+        await logger.HandleAsync(new ScriptOutputReceivedEvent(new DeploymentEventContext
+        {
+            StepDisplayOrder = 1,
+            MachineName = "ssh-host",
+            ActionSortOrder = 1,
+            ScriptResult = new ScriptExecutionResult { LogLines = lines, OutputStreamed = false }
+        }), CancellationToken.None);
+
+        batchSizes.ShouldBe([DeploymentActivityLogger.MaxLogWriteBatchSize, DeploymentActivityLogger.MaxLogWriteBatchSize, 123]);
+        captured.Count.ShouldBe(totalLines);
+        captured.Select(e => e.SequenceNumber).ShouldBe(Enumerable.Range(1, totalLines).Select(i => (long)i));
+    }
 }

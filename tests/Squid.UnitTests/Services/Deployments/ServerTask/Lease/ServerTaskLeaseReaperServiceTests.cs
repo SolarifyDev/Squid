@@ -65,13 +65,12 @@ public class ServerTaskLeaseReaperServiceTests
     {
         var task = new StaleServerTask(8, TaskState.Cancelling, "pod-a:1:x");
         Stale(task);
-        ClaimCancelling(task.Id);
-        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(task.Id, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        Recovers(task, TaskState.Cancelled, 1);
 
         (await Service().ReapStaleAsync()).ShouldBe(1);
 
-        _scriptCanceller.Verify(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>()), Times.Once);
-        _scriptCanceller.Verify(c => c.TryCancelAllAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _scriptCanceller.Verify(c => c.CancelAllAsync(8, It.IsAny<CancellationToken>()), Times.Once);
+        _scriptCanceller.Verify(c => c.TryCancelAllAndClearAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         _interruptions.Verify(i => i.CancelPendingInterruptionsAsync(8, It.IsAny<CancellationToken>()), Times.Once);
         _checkpoints.Verify(c => c.DeleteAsync(8, It.IsAny<CancellationToken>()), Times.Once);
         _taskService.Verify(s => s.AddLogAsync(8, It.IsAny<long>(), ServerTaskLogCategory.Warning, It.Is<string>(m => m.Contains("Cancelled")), It.IsAny<string>(), null, null, null, It.IsAny<CancellationToken>()), Times.Once);
@@ -80,7 +79,7 @@ public class ServerTaskLeaseReaperServiceTests
     [Fact]
     public async Task SlowStopConfirmation_DoesNotBlockAnotherRecovery()
     {
-        var slow = new StaleServerTask(8, TaskState.Cancelling, "pod-a");
+        var slow = new StaleServerTask(8, TaskState.Cancelling, "pod-a") { ServerTaskType = RunbookTaskTypes.Runbook };
         var ready = new StaleServerTask(9, TaskState.Executing, "pod-b");
         Stale(slow, ready);
         ClaimCancelling(slow.Id);
@@ -102,7 +101,7 @@ public class ServerTaskLeaseReaperServiceTests
             });
 
         var builder = new ContainerBuilder();
-        builder.Register(context => Service(context.Resolve<ILifetimeScope>())).InstancePerLifetimeScope();
+        builder.Register(context => Service(context.Resolve<ILifetimeScope>(), runs: Mock.Of<IRunbookRunDataProvider>())).InstancePerLifetimeScope();
         await using var container = builder.Build();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var sweep = container.Resolve<ServerTaskLeaseReaperService>().ReapStaleAsync(timeout.Token);
@@ -147,13 +146,13 @@ public class ServerTaskLeaseReaperServiceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ConfirmAndRecover_TransientCancelFailure_DisposesLeaseThenReleasesStaleClaim(bool isRunbook)
+    [InlineData(TaskState.Executing)]
+    [InlineData(TaskState.Cancelling)]
+    public async Task ConfirmAndRecover_TransientCancelFailure_DisposesLeaseThenReleasesStaleClaim(string state)
     {
-        var task = new StaleServerTask(8, isRunbook ? TaskState.Executing : TaskState.Cancelling, "old-worker")
+        var task = new StaleServerTask(8, state, "old-worker")
         {
-            ServerTaskType = isRunbook ? RunbookTaskTypes.Runbook : null
+            ServerTaskType = RunbookTaskTypes.Runbook
         };
         Stale(task);
 
@@ -177,13 +176,10 @@ public class ServerTaskLeaseReaperServiceTests
         _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>()))
             .Callback(() => order.Add("cancel"))
             .ReturnsAsync(false);
-        _scriptCanceller.Setup(c => c.TryCancelAllAsync(8, It.IsAny<CancellationToken>()))
-            .Callback(() => order.Add("cancel"))
-            .ReturnsAsync(false);
 
         var service = new ServerTaskLeaseReaperService(_leases.Object, _taskService.Object, _checkpoints.Object,
             _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object,
-            keeper: _keeper.Object, runs: isRunbook ? Mock.Of<IRunbookRunDataProvider>() : null);
+            keeper: _keeper.Object, runs: Mock.Of<IRunbookRunDataProvider>());
 
         (await service.ReapStaleAsync()).ShouldBe(0);
 
@@ -194,7 +190,7 @@ public class ServerTaskLeaseReaperServiceTests
     [Fact]
     public async Task ConfirmAndRecover_WhenLeaseWasLost_DoesNotReleaseStaleClaim()
     {
-        var task = new StaleServerTask(8, TaskState.Cancelling, "old-worker");
+        var task = new StaleServerTask(8, TaskState.Cancelling, "old-worker") { ServerTaskType = RunbookTaskTypes.Runbook };
         Stale(task);
         ClaimCancelling(task.Id);
 
@@ -204,7 +200,7 @@ public class ServerTaskLeaseReaperServiceTests
         _keeper.Setup(k => k.Start(8, It.IsAny<string>())).Returns(lease.Object);
         _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
-        (await Service().ReapStaleAsync()).ShouldBe(0);
+        (await Service(runs: Mock.Of<IRunbookRunDataProvider>()).ReapStaleAsync()).ShouldBe(0);
 
         _leases.Verify(l => l.ReleaseStaleClaimAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -212,12 +208,12 @@ public class ServerTaskLeaseReaperServiceTests
     [Fact]
     public async Task ConfirmAndRecover_WhenRecoverySucceeds_DoesNotReleaseStaleClaim()
     {
-        var task = new StaleServerTask(8, TaskState.Cancelling, "old-worker");
+        var task = new StaleServerTask(8, TaskState.Cancelling, "old-worker") { ServerTaskType = RunbookTaskTypes.Runbook };
         Stale(task);
         ClaimCancelling(task.Id);
         _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
-        (await Service().ReapStaleAsync()).ShouldBe(1);
+        (await Service(runs: Mock.Of<IRunbookRunDataProvider>()).ReapStaleAsync()).ShouldBe(1);
 
         _leases.Verify(l => l.ReleaseStaleClaimAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -231,14 +227,15 @@ public class ServerTaskLeaseReaperServiceTests
             state: TaskState.Cancelling,
             owner: "dead-pod:1",
             renewedAt: now - StaleAfter - TimeSpan.FromMinutes(1),
-            clock: () => now);
+            clock: () => now,
+            serverTaskType: RunbookTaskTypes.Runbook);
         var attempt = 0;
         _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(42, It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => ++attempt >= 2);
 
         var service = new ServerTaskLeaseReaperService(provider, _taskService.Object, _checkpoints.Object,
             _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object,
-            keeper: _keeper.Object);
+            keeper: _keeper.Object, runs: Mock.Of<IRunbookRunDataProvider>());
 
         // Sweep 1: transient cancel failure claims then releases the lease back to stale.
         (await service.ReapStaleAsync()).ShouldBe(0);
@@ -310,8 +307,8 @@ public class ServerTaskLeaseReaperServiceTests
         var order = new List<string>();
         var task = new StaleServerTask(8, TaskState.Cancelling, "pod-a:1:x");
         Stale(task);
-        ClaimCancelling(task.Id);
-        _scriptCanceller.Setup(c => c.TryCancelAllAndClearAsync(8, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).ReturnsAsync(true);
+        Recovers(task, TaskState.Cancelled, 1);
+        _scriptCanceller.Setup(c => c.CancelAllAsync(8, It.IsAny<CancellationToken>())).Callback(() => order.Add("cancel-scripts")).Returns(Task.CompletedTask);
         _checkpoints.Setup(c => c.DeleteAsync(8, It.IsAny<CancellationToken>())).Callback(() => order.Add("delete-checkpoint")).Returns(Task.CompletedTask);
 
         await Service().ReapStaleAsync();
@@ -389,13 +386,13 @@ public class ServerTaskLeaseReaperServiceTests
     private void Recovers(StaleServerTask task, string to, int rows)
         => _leases.Setup(l => l.RecoverAsync(task, to, StaleAfter, It.IsAny<CancellationToken>())).ReturnsAsync(rows);
 
-    private ServerTaskLeaseReaperService Service(ILifetimeScope scope = null)
-        => new(_leases.Object, _taskService.Object, _checkpoints.Object, _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object, keeper: _keeper.Object, scope: scope);
+    private ServerTaskLeaseReaperService Service(ILifetimeScope scope = null, IRunbookRunDataProvider runs = null)
+        => new(_leases.Object, _taskService.Object, _checkpoints.Object, _interruptions.Object, new ServerTaskLeaseOptions { Stale = StaleAfter }, _scriptCanceller.Object, keeper: _keeper.Object, runs: runs, scope: scope);
 
     private void ClaimCancelling(int taskId)
         => _leases.Setup(l => l.ClaimRunningAsync(taskId, It.IsAny<string>(), StaleAfter, It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
-    private sealed class InMemoryLeaseProvider(int id, string state, string owner, DateTimeOffset? renewedAt, Func<DateTimeOffset> clock)
+    private sealed class InMemoryLeaseProvider(int id, string state, string owner, DateTimeOffset? renewedAt, Func<DateTimeOffset> clock, string serverTaskType = null)
         : IServerTaskLeaseDataProvider
     {
         private string _state = state;
@@ -431,7 +428,7 @@ public class ServerTaskLeaseReaperServiceTests
         {
             var result = new List<StaleServerTask>();
             if (IsRunning() && IsStale(staleAfter))
-                result.Add(new StaleServerTask(id, _state, _owner));
+                result.Add(new StaleServerTask(id, _state, _owner) { ServerTaskType = serverTaskType });
             return Task.FromResult(result);
         }
 

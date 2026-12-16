@@ -381,7 +381,7 @@ public class RunbookTaskExecutorTests
 
         await CreateExecutor(useRealRenderer: true).ProcessAsync(74, CancellationToken.None);
 
-        strategy.Verify(s => s.ExecuteScriptAsync(It.Is<ScriptExecutionRequest>(r => r.IsRunbook && r.RetainTicketOnTimeout && r.Machine.Id == 9), It.IsAny<CancellationToken>()), Times.Once);
+        strategy.Verify(s => s.ExecuteScriptAsync(It.Is<ScriptExecutionRequest>(r => r.RequireStrictStopProof && r.RetainTicketOnTimeout && r.Machine.Id == 9), It.IsAny<CancellationToken>()), Times.Once);
         _runs.Verify(r => r.FailExecutionAsync(74, It.IsAny<string>(), "One or more Runbook actions failed.", It.IsAny<CancellationToken>()), Times.Once);
         _checkpoints.Verify(c => c.DeleteAsync(74, CancellationToken.None), Times.Once);
     }

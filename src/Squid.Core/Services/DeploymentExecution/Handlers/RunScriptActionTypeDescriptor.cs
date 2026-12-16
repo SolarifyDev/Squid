@@ -24,8 +24,7 @@ public sealed class RunScriptActionTypeDescriptor : IActionTypeDescriptor
         Properties =
         [
             ScriptKey(SpecialVariables.Action.ScriptBody, "Enter the script to run; a blank script fails the step.").Required(),
-            EnumKey(SpecialVariables.Action.ScriptSyntax, "Choose the script language; Python runs only on the Server and SSH targets; empty or unknown runs as Bash.", SpecialVariables.ScriptSyntax.Bash, RunnableSyntaxes),
-            EnumKey(SpecialVariables.Action.ScriptExecutionLocation, "Where the script runs: Target (default) or Server (runs once on the Squid server).", "Target", Value("Target"), Value("Server"))
+            EnumKey(SpecialVariables.Action.ScriptSyntax, "Choose the script language; Python runs only on the Server and SSH targets; empty or unknown runs as Bash.", SpecialVariables.ScriptSyntax.Bash, RunnableSyntaxes)
         ],
         Example = new Dictionary<string, string> { [SpecialVariables.Action.ScriptBody] = "echo \"Hello from Squid\"", [SpecialVariables.Action.ScriptSyntax] = SpecialVariables.ScriptSyntax.Bash },
         Status = ActionTypeStatus.Supported

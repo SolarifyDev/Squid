@@ -397,7 +397,7 @@ public class DeploymentTaskExecutorPhase4AcceptanceTests
     }
 
     [Fact]
-    public async Task DeploymentPlanner_BuildStubIntent_ResolvesScriptSyntax_AndPlansScriptExecutionLocationServer()
+    public async Task DeploymentPlanner_BuildStubIntent_ResolvesScriptSyntax_AndPlansStepRunOnServer()
     {
         var actionRegistry = new Mock<IActionHandlerRegistry>();
         actionRegistry.Setup(r => r.ResolveScope(It.IsAny<DeploymentActionDto>())).Returns(ExecutionScope.TargetLevel);
@@ -414,10 +414,10 @@ public class DeploymentTaskExecutorPhase4AcceptanceTests
         });
 
         var serverStep = MakeStep("ServerLocationStep", 2, null, "web", MakeAction("ServerAction"));
-        serverStep.Actions[0].Properties.Add(new DeploymentActionPropertyDto
+        serverStep.Properties.Add(new DeploymentStepPropertyDto
         {
-            PropertyName = SpecialVariables.Action.ScriptExecutionLocation,
-            PropertyValue = "Server"
+            PropertyName = SpecialVariables.Step.RunOnServer,
+            PropertyValue = "true"
         });
 
         var transport = new TestTransport(new RecordingStrategy());

@@ -6,7 +6,7 @@ namespace Squid.Tentacle.Kubernetes;
 
 public partial class KubernetesPodManager
 {
-    private V1Pod BuildPodSpec(string podName, string ticketId, string ns, Dictionary<string, string>? additionalLabels = null, string? keySecretName = null)
+    private V1Pod BuildPodSpec(string podName, string ticketId, string ns, Dictionary<string, string>? additionalLabels = null, string? keySecretName = null, bool attachStopEvidenceFinalizer = false)
     {
         // P0-C.1 (refactored under Phase-3 three-mode hardening pattern): validate
         // ScriptPodImage against the digest-pin requirement. Default mode is Warn —
@@ -57,7 +57,9 @@ public partial class KubernetesPodManager
                 NamespaceProperty = ns,
                 Labels = BuildLabels(ticketId, additionalLabels),
                 Annotations = BuildAnnotations(),
-                Finalizers = _attachStopEvidenceFinalizer ? [KubernetesPodManager.ScriptStopEvidenceFinalizer] : null
+                Finalizers = _attachStopEvidenceFinalizer && attachStopEvidenceFinalizer
+                    ? [KubernetesPodManager.ScriptStopEvidenceFinalizer]
+                    : null
             },
             Spec = new V1PodSpec
             {

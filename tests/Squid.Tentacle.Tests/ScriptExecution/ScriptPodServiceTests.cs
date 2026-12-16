@@ -2302,6 +2302,78 @@ public class ScriptPodServiceTests : IDisposable
         status.Logs.ShouldNotContain(l => l.Source == ProcessOutputSource.StdErr && l.Text.Contains("[K8s Warning]"));
     }
 
+    [Fact]
+    public void StartScript_NormalDeploymentPod_OmitsFinalizerAndActivationVolume_SoCreatePodRetries()
+    {
+        var attempts = 0;
+        V1Pod captured = null;
+        var innerOps = new Mock<IKubernetesPodOperations>();
+        innerOps.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(new V1PodList { Items = new List<V1Pod>() });
+        innerOps.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()))
+            .Returns((V1Pod pod, string _) =>
+            {
+                captured = pod;
+                attempts++;
+                if (attempts == 1)
+                    throw new System.Net.Http.HttpRequestException("transient apiserver blip");
+                return pod;
+            });
+
+        var resilientOps = new ResilientKubernetesPodOperations(innerOps.Object);
+        var podManager = new KubernetesPodManager(resilientOps, _kubernetesSettings, attachStopEvidenceFinalizer: true);
+        var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager);
+
+        var command = MakeCommand("echo hello");
+        var status = service.StartScript(command);
+
+        status.Ticket.ShouldNotBeNull();
+        attempts.ShouldBe(2);
+        captured.ShouldNotBeNull();
+        captured.Metadata.Finalizers.ShouldBeNull();
+        KubernetesPodManager.HasActivationVolume(captured).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void CancelScript_NormalDeploymentPodStuckRunningOnDeadNode_CompletesAndReleasesIsolationMutex()
+    {
+        var service = CreateService();
+        var firstCommand = new StartScriptCommand(
+            new ScriptTicket($"deadnode-1-{Guid.NewGuid():N}"),
+            "sleep 60",
+            ScriptIsolationLevel.FullIsolation,
+            TimeSpan.FromMinutes(1),
+            "machine-1",
+            [],
+            null,
+            TimeSpan.Zero) { RequireProcessTreeStop = false };
+
+        var firstTicket = service.StartScript(firstCommand).Ticket;
+
+        // Simulate a dead K8s node: the pod status stays Running forever even after DELETE.
+        SetupPodWithContainerStates("Running",
+            ("script", new V1ContainerState { Running = new V1ContainerStateRunning() }));
+
+        var cancelStatus = service.CancelScript(new CancelScriptCommand(firstTicket, 0));
+
+        cancelStatus.State.ShouldBe(ProcessState.Complete);
+        cancelStatus.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+
+        // Because the isolation mutex was released immediately, a second FullIsolation script can start without blocking.
+        var secondCommand = new StartScriptCommand(
+            new ScriptTicket($"deadnode-2-{Guid.NewGuid():N}"),
+            "echo next",
+            ScriptIsolationLevel.FullIsolation,
+            TimeSpan.FromMinutes(1),
+            "machine-1",
+            [],
+            null,
+            TimeSpan.Zero) { RequireProcessTreeStop = false };
+
+        var secondTicket = service.StartScript(secondCommand).Ticket;
+        service.ActiveScripts.ContainsKey(secondTicket.TaskId).ShouldBeTrue();
+    }
+
     public void Dispose()
     {
         try

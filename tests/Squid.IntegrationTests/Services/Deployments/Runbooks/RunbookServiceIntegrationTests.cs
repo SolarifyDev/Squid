@@ -6,6 +6,7 @@ using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Events;
+using Squid.Core.Services.Security;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Enums;
@@ -344,6 +345,49 @@ public class RunbookServiceIntegrationTests : IntegrationTestBase<RunbookService
             var source = await db.Set<Runbook>().SingleAsync(r => r.Id == sourceId);
             var source1 = await db.Set<DeploymentStep>().SingleAsync(s => s.ProcessId == source.ProcessId && s.StepOrder == 1);
             source1.Name.ShouldBe("First");
+        });
+    }
+
+    [Fact]
+    public async Task CopyRunbook_ReEncryptsSensitiveVariablesForTargetVariableSet()
+    {
+        await Run<SquidDbContext>(async db =>
+        {
+            var project = await SeedProjectAsync(db);
+
+            await Run<IRunbookService, IVariableEncryptionService>(async (service, encryption) =>
+            {
+                var sourceDto = await service.CreateRunbookAsync(CreateCommand(project, "Secret Runbook"));
+                const string plaintext = "super-secret-runbook-password-!@#";
+                var sourceCiphertext = encryption.EncryptAsync(plaintext, sourceDto.VariableSetId);
+
+                db.Add(new SquidVariable
+                {
+                    VariableSetId = sourceDto.VariableSetId,
+                    Name = "DbPassword",
+                    Value = sourceCiphertext,
+                    IsSensitive = true,
+                    Type = VariableType.String
+                });
+                await db.SaveChangesAsync();
+                db.ChangeTracker.Clear();
+
+                var copied = await service.CopyRunbookAsync(new CopyRunbookCommand
+                {
+                    SourceRunbookId = sourceDto.Id,
+                    ProjectId = project.Id,
+                    SpaceId = project.SpaceId
+                });
+
+                db.ChangeTracker.Clear();
+
+                var copiedVariable = await db.Set<SquidVariable>().SingleAsync(v => v.VariableSetId == copied.VariableSetId);
+                copiedVariable.IsSensitive.ShouldBeTrue();
+                copiedVariable.Value.ShouldNotBeNullOrWhiteSpace();
+                copiedVariable.Value.ShouldNotBe(plaintext);
+                copiedVariable.Value.ShouldNotBe(sourceCiphertext);
+                encryption.Decrypt(copiedVariable.Value, copied.VariableSetId).ShouldBe(plaintext);
+            });
         });
     }
 

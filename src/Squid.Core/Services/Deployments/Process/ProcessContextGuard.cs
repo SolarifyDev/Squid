@@ -141,8 +141,8 @@ public class ProcessContextGuard(
             {
                 UserId = userId.Value,
                 Permission = requiredPermission,
-                SpaceId = context.SpaceId,
-                ProjectId = context.ProjectId,
+                SpaceId = context.SpaceId > 0 ? context.SpaceId : null,
+                ProjectId = context.ProjectId > 0 ? context.ProjectId : null,
                 ProjectGroupId = context.ProjectGroupId
             },
             cancellationToken).ConfigureAwait(false);
@@ -168,6 +168,67 @@ public class ProcessContextGuard(
             throw new DeploymentEntityNotFoundException("DeploymentProcess", request.ProcessId);
         }
 
+        return process.ProcessKind switch
+        {
+            DeploymentProcessKind.ProjectDeployment => await ResolveProjectContextAsync(process, request, cancellationToken).ConfigureAwait(false),
+            DeploymentProcessKind.Runbook => allowRunbook
+                ? await ResolveRunbookContextAsync(process, request, cancellationToken).ConfigureAwait(false)
+                : throw new ProcessContextMismatchException(ContextMismatchMessage),
+            _ => throw new ProcessContextMismatchException(
+                $"Unsupported deployment process kind '{process.ProcessKind}'.")
+        };
+    }
+
+    private async Task<ProcessContext> ResolveProjectContextAsync(
+        DeploymentProcess process,
+        ProcessContextRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.RunbookId.HasValue)
+        {
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
+        }
+
+        if (process.OwnerId.HasValue)
+        {
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
+        }
+
+        Persistence.Entities.Deployments.Project project = null;
+        if (process.ProjectId > 0)
+        {
+            project = await repository.QueryNoTracking<Persistence.Entities.Deployments.Project>(
+                    p => p.Id == process.ProjectId)
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        project ??= await repository.QueryNoTracking<Persistence.Entities.Deployments.Project>(
+                p => p.DeploymentProcessId == process.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var effectiveProjectId = project?.Id ?? process.ProjectId;
+        var effectiveSpaceId = project?.SpaceId ?? (process.SpaceId > 0 ? process.SpaceId : request.SpaceId ?? 0);
+
+        if (request.ProjectId.HasValue && effectiveProjectId > 0 && request.ProjectId.Value != effectiveProjectId)
+        {
+            throw new ProcessContextMismatchException(ContextMismatchMessage);
+        }
+
+        return new ProcessContext(
+            process.Id,
+            effectiveProjectId,
+            effectiveSpaceId,
+            ProcessContextKind.ProjectDeployment,
+            null) { ProjectGroupId = project?.ProjectGroupId };
+    }
+
+    private async Task<ProcessContext> ResolveRunbookContextAsync(
+        DeploymentProcess process,
+        ProcessContextRequest request,
+        CancellationToken cancellationToken)
+    {
         if (request.SpaceId.HasValue && request.SpaceId.Value != process.SpaceId)
         {
             throw new ProcessContextMismatchException(ContextMismatchMessage);
@@ -183,51 +244,6 @@ public class ProcessContextGuard(
             throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
-        return process.ProcessKind switch
-        {
-            DeploymentProcessKind.ProjectDeployment => ResolveProjectContext(process, project, request),
-            DeploymentProcessKind.Runbook => allowRunbook
-                ? await ResolveRunbookContextAsync(process, project, request, cancellationToken).ConfigureAwait(false)
-                : throw new ProcessContextMismatchException(ContextMismatchMessage),
-            _ => throw new ProcessContextMismatchException(
-                $"Unsupported deployment process kind '{process.ProcessKind}'.")
-        };
-    }
-
-    private static ProcessContext ResolveProjectContext(
-        DeploymentProcess process,
-        Persistence.Entities.Deployments.Project project,
-        ProcessContextRequest request)
-    {
-        if (request.RunbookId.HasValue)
-        {
-            throw new ProcessContextMismatchException(ContextMismatchMessage);
-        }
-
-        if (process.OwnerId.HasValue)
-        {
-            throw new ProcessContextMismatchException(ContextMismatchMessage);
-        }
-
-        if (request.ProjectId.HasValue && request.ProjectId.Value != process.ProjectId)
-        {
-            throw new ProcessContextMismatchException(ContextMismatchMessage);
-        }
-
-        return new ProcessContext(
-            process.Id,
-            process.ProjectId,
-            process.SpaceId,
-            ProcessContextKind.ProjectDeployment,
-            null) { ProjectGroupId = project.ProjectGroupId };
-    }
-
-    private async Task<ProcessContext> ResolveRunbookContextAsync(
-        DeploymentProcess process,
-        Persistence.Entities.Deployments.Project project,
-        ProcessContextRequest request,
-        CancellationToken cancellationToken)
-    {
         if (!request.RunbookId.HasValue || request.RunbookId.Value <= 0)
         {
             throw new ProcessContextMismatchException(ContextMismatchMessage);

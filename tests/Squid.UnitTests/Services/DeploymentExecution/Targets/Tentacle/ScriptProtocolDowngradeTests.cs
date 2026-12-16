@@ -75,7 +75,7 @@ public class ScriptProtocolDowngradeTests
             SupportedServices = (v2 ? V2Agent() : V1OnlyAgent()).SupportedServices
         };
         var request = Request();
-        request.IsRunbook = true;
+        request.RequireStrictStopProof = true;
         request.RetainTicketOnTimeout = true;
 
         var error = await Assert.ThrowsAnyAsync<DeploymentTargetException>(() =>
@@ -87,7 +87,7 @@ public class ScriptProtocolDowngradeTests
         _v1.StartCalls.ShouldBe(0);
         _v2.StartCalls.ShouldBe(0);
 
-        request.IsRunbook = false;
+        request.RequireStrictStopProof = false;
         (await Strategy().ExecuteScriptAsync(request, CancellationToken.None)).Success.ShouldBeTrue();
         _v1.StartCalls.ShouldBe(v2 ? 0 : 1);
         _v2.StartCalls.ShouldBe(v2 ? 1 : 0);
@@ -103,7 +103,7 @@ public class ScriptProtocolDowngradeTests
         if (!v2) _cache.Invalidate(MachineId);
         _refresher.AgentAnswer = v2 ? V2Agent() : V1OnlyAgent();
         var request = Request();
-        request.IsRunbook = isRunbook;
+        request.RequireStrictStopProof = isRunbook;
         request.RetainTicketOnTimeout = isRunbook;
 
         (await Strategy().ExecuteScriptAsync(request, CancellationToken.None)).Success.ShouldBeTrue();
@@ -138,7 +138,7 @@ public class ScriptProtocolDowngradeTests
         };
 
         var runbook = Request();
-        runbook.IsRunbook = true;
+        runbook.RequireStrictStopProof = true;
         runbook.RetainTicketOnTimeout = true;
 
         var error = await Assert.ThrowsAnyAsync<DeploymentTargetException>(() =>
@@ -152,8 +152,9 @@ public class ScriptProtocolDowngradeTests
 
         var deploy = Request();
         deploy.RequiredDispatchLeaseOwner = "pod-1:run-deploy";
-        deploy.IsRunbook = false;
+        deploy.RequireStrictStopProof = false;
         deploy.RetainTicketOnTimeout = false;
+        if (v2) _cache.Store(MachineId, new Dictionary<string, string> { ["os"] = _refresher.AgentAnswer.Os ?? "Linux" }, "2.0.0", _refresher.AgentAnswer.SupportedServices.ToList());
         var store = new Moq.Mock<IInFlightScriptStore>();
         ScriptDispatchEndpoint recorded = null;
         store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(),
@@ -390,7 +391,7 @@ public class ScriptProtocolDowngradeTests
 
         var request = Request();
         request.RequiredDispatchLeaseOwner = "pod-1:run-1";
-        request.IsRunbook = false;
+        request.RequireStrictStopProof = false;
         request.RetainTicketOnTimeout = false;
 
         var result = await Strategy(store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
@@ -403,7 +404,7 @@ public class ScriptProtocolDowngradeTests
     }
 
     [Fact]
-    public async Task NormalLeasedDeployment_ColdCacheAgainstFencedAgent_BindsStopProofAndEpoch()
+    public async Task StrictStopProofDispatch_ColdCacheAgainstFencedAgent_BindsStopProofAndEpoch()
     {
         _cache.Invalidate(MachineId);
         var epoch = Guid.NewGuid().ToString("N");
@@ -426,8 +427,8 @@ public class ScriptProtocolDowngradeTests
 
         var request = Request();
         request.RequiredDispatchLeaseOwner = "pod-1:run-1";
-        request.IsRunbook = false;
-        request.RetainTicketOnTimeout = false;
+        request.RequireStrictStopProof = true;
+        request.RetainTicketOnTimeout = true;
 
         var result = await Strategy(new FakeClientFactories(fencedV1.Object, _v2), store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
 
@@ -436,6 +437,36 @@ public class ScriptProtocolDowngradeTests
         recorded.ShouldNotBeNull();
         recorded.StopProofRequired.ShouldBe(true);
         recorded.StopFenceEpoch.ShouldBe(epoch);
+    }
+
+    [Fact]
+    public async Task NormalLeasedDeployment_ColdCacheAgainstFencedAgent_DoesNotBindStopProofOrEpoch()
+    {
+        _cache.Invalidate(MachineId);
+        var epoch = Guid.NewGuid().ToString("N");
+        _refresher.AgentAnswer = new MachineRuntimeCapabilities
+        {
+            Os = AgentOperatingSystems.Linux,
+            SupportedServices = ["IScriptService/v1", ScriptServiceCapabilities.FencedStart, ScriptServiceCapabilities.StopFenceEpochPrefix + epoch]
+        };
+        var store = new Moq.Mock<IInFlightScriptStore>();
+        ScriptDispatchEndpoint recorded = null;
+        store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(), ScriptProtocolVersion.V1, Moq.It.IsAny<ScriptDispatchEndpoint>(), "pod-1:run-1", CancellationToken.None))
+            .Callback<int, DispatchSlot, string, ScriptProtocolVersion, ScriptDispatchEndpoint, string, CancellationToken>((_, _, _, _, ep, _, _) => recorded = ep)
+            .Returns(Task.CompletedTask);
+        store.Setup(s => s.ClearIfCurrentAsync(777, Slot, Moq.It.IsAny<string>(), CancellationToken.None)).Returns(Task.CompletedTask);
+
+        var request = Request();
+        request.RequiredDispatchLeaseOwner = "pod-1:run-1";
+        request.RequireStrictStopProof = false;
+        request.RetainTicketOnTimeout = false;
+
+        var result = await Strategy(store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        recorded.ShouldNotBeNull();
+        recorded.StopProofRequired.ShouldBe(false);
+        recorded.StopFenceEpoch.ShouldBeNull();
     }
 
     [Theory]
@@ -452,6 +483,7 @@ public class ScriptProtocolDowngradeTests
             Os = AgentOperatingSystems.MacOS,
             SupportedServices = services
         };
+        if (v2) _cache.Store(MachineId, new Dictionary<string, string> { ["os"] = _refresher.AgentAnswer.Os ?? "Linux" }, "2.0.0", _refresher.AgentAnswer.SupportedServices.ToList());
         var store = new Moq.Mock<IInFlightScriptStore>();
         ScriptDispatchEndpoint recorded = null;
         store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(),
@@ -462,7 +494,7 @@ public class ScriptProtocolDowngradeTests
 
         var request = Request();
         request.RequiredDispatchLeaseOwner = "pod-1:run-1";
-        request.IsRunbook = false;
+        request.RequireStrictStopProof = false;
         request.RetainTicketOnTimeout = false;
 
         var result = await Strategy(store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
@@ -523,7 +555,7 @@ public class ScriptProtocolDowngradeTests
         var runbookRequest = Request();
         runbookRequest.Machine = machine;
         runbookRequest.RequiredDispatchLeaseOwner = "pod-1:run-rb";
-        runbookRequest.IsRunbook = true;
+        runbookRequest.RequireStrictStopProof = true;
         runbookRequest.RetainTicketOnTimeout = true;
 
         var error = await Assert.ThrowsAnyAsync<DeploymentTargetException>(() =>
@@ -532,6 +564,7 @@ public class ScriptProtocolDowngradeTests
         scriptService.StartCalls.ShouldBe(0);
 
         // Normal leased deployment to the same real macOS Tentacle must succeed (LegacyDispatchOnly = false).
+        if (v2) _cache.Store(MachineId, new Dictionary<string, string> { ["os"] = _refresher.AgentAnswer.Os ?? "Linux" }, "2.0.0", _refresher.AgentAnswer.SupportedServices.ToList());
         var store = new Moq.Mock<IInFlightScriptStore>();
         ScriptDispatchEndpoint recorded = null;
         store.Setup(s => s.RecordEndpointDispatchAsync(777, Slot, Moq.It.IsAny<string>(),
@@ -543,7 +576,7 @@ public class ScriptProtocolDowngradeTests
         var deployRequest = Request();
         deployRequest.Machine = machine;
         deployRequest.RequiredDispatchLeaseOwner = "pod-1:run-deploy";
-        deployRequest.IsRunbook = false;
+        deployRequest.RequireStrictStopProof = false;
         deployRequest.RetainTicketOnTimeout = false;
 
         var result = await Strategy(realFactories, store: store.Object).ExecuteScriptAsync(deployRequest, CancellationToken.None);
@@ -581,7 +614,7 @@ public class ScriptProtocolDowngradeTests
 
         var request = Request();
         request.RequiredDispatchLeaseOwner = "pod-1:run-1";
-        request.IsRunbook = false;
+        request.RequireStrictStopProof = false;
         request.RetainTicketOnTimeout = false;
 
         var result = await Strategy(store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
@@ -613,7 +646,7 @@ public class ScriptProtocolDowngradeTests
         _cache.Invalidate(MachineId);
         var request = Request();
         request.RequiredDispatchLeaseOwner = "pod-1:run-1";
-        request.IsRunbook = false;
+        request.RequireStrictStopProof = false;
         request.RetainTicketOnTimeout = false;
 
         var result = await Strategy(store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
@@ -642,7 +675,7 @@ public class ScriptProtocolDowngradeTests
 
         var request = Request();
         request.RequiredDispatchLeaseOwner = "pod-1:run-1";
-        request.IsRunbook = true;
+        request.RequireStrictStopProof = true;
         request.RetainTicketOnTimeout = true;
 
         var result = await Strategy(store: store.Object).ExecuteScriptAsync(request, CancellationToken.None);
@@ -699,7 +732,7 @@ public class ScriptProtocolDowngradeTests
             SupportedServices = (v2 ? V2Agent() : V1OnlyAgent()).SupportedServices
         };
         var request = Request();
-        request.IsRunbook = true;
+        request.RequireStrictStopProof = true;
         request.RetainTicketOnTimeout = true;
 
         var result = await Strategy().ExecuteScriptAsync(request, CancellationToken.None);

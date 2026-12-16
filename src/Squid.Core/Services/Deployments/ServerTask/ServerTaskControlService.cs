@@ -130,8 +130,8 @@ public class ServerTaskControlService(
         if (task == null)
             throw new ServerTaskNotFoundException(serverTaskId);
 
-        var isRunbook = string.Equals(task.ServerTaskType, RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase);
-        if (isRunbook)
+        var policy = ServerTaskExecutionPolicy.ForTaskType(task.ServerTaskType);
+        if (policy.RequireAdminForForceCancel)
         {
             if (currentUser?.IsInternal != true)
             {
@@ -146,13 +146,13 @@ public class ServerTaskControlService(
             }
         }
 
-        var isLegacyUnleasedRunbook = isRunbook
+        var isLegacyUnleasedStrictTask = policy.RequireVerifiedStopProof
             && string.Equals(task.State, TaskState.Executing, StringComparison.OrdinalIgnoreCase)
             && string.IsNullOrEmpty(task.LeaseOwner);
 
-        if (!string.Equals(task.State, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase) && !isLegacyUnleasedRunbook)
+        if (!string.Equals(task.State, TaskState.Cancelling, StringComparison.OrdinalIgnoreCase) && !isLegacyUnleasedStrictTask)
         {
-            if (isRunbook)
+            if (!policy.AllowGenericTaskMutations)
                 EnsureSupportedTaskType(task);
 
             throw new ServerTaskStateTransitionException(task.State, TaskState.Cancelled);
@@ -164,7 +164,7 @@ public class ServerTaskControlService(
                 $"Task {serverTaskId} has been {task.State} for only {Math.Max(0, (int)age.TotalSeconds)}s; " +
                 $"wait at least {ForceCancelStuckGracePeriod.TotalSeconds:F0}s before forcing completion.");
 
-        if (isLegacyUnleasedRunbook)
+        if (isLegacyUnleasedStrictTask)
         {
             await serverTaskService.TransitionStateAsync(
                 task.Id,
@@ -179,7 +179,7 @@ public class ServerTaskControlService(
             TaskState.Cancelled,
             ct).ConfigureAwait(false);
 
-        if (isRunbook)
+        if (policy.RequireVerifiedStopProof)
         {
             cancellationRegistry.TryCancel(task.Id);
             if (!string.IsNullOrEmpty(task.JobId))
@@ -247,7 +247,7 @@ public class ServerTaskControlService(
         var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct).ConfigureAwait(false);
 
         if (task == null) return;
-        if (string.Equals(task.ServerTaskType, Squid.Core.Services.Deployments.Runbooks.RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase)) return;
+        if (!ServerTaskExecutionPolicy.ForTaskType(task.ServerTaskType).AllowResume) return;
         if (!string.Equals(task.State, TaskState.Paused, StringComparison.OrdinalIgnoreCase)) return;
         if (task.HasPendingInterruptions) return;
 
@@ -270,7 +270,7 @@ public class ServerTaskControlService(
 
     private static void EnsureSupportedTaskType(Persistence.Entities.Deployments.ServerTask task)
     {
-        if (string.Equals(task.ServerTaskType, Squid.Core.Services.Deployments.Runbooks.RunbookTaskTypes.Runbook, StringComparison.OrdinalIgnoreCase))
+        if (!ServerTaskExecutionPolicy.ForTaskType(task.ServerTaskType).AllowGenericTaskMutations)
             throw new RunbookTaskOperationNotSupportedException(task.Id, "Task mutation");
     }
 
@@ -311,49 +311,13 @@ public class ServerTaskControlService(
 
     private async Task CancelPausedTaskAsync(Persistence.Entities.Deployments.ServerTask task, CancellationToken ct)
     {
-        var owner = ServerTaskLeaseOwner.NewRun();
-        await serverTaskService.TransitionStateAsync(task.Id, TaskState.Paused, TaskState.Cancelling, owner, ct).ConfigureAwait(false);
+        await serverTaskService.TransitionStateAsync(task.Id, TaskState.Paused, TaskState.Cancelled, ct).ConfigureAwait(false);
 
-        var cancelled = false;
-        var leaseLost = false;
-        try
-        {
-            await using var lease = leaseKeeper?.Start(task.Id, owner);
-            try
-            {
-                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, lease?.LostToken ?? CancellationToken.None);
-                var leaseToken = cancellation.Token;
+        await interruptionService.CancelPendingInterruptionsAsync(task.Id, ct).ConfigureAwait(false);
+        await CancelInFlightScriptsAsync(task.Id, ct).ConfigureAwait(false);
+        await checkpointService.DeleteAsync(task.Id, ct).ConfigureAwait(false);
 
-                await interruptionService.CancelPendingInterruptionsAsync(task.Id, leaseToken).ConfigureAwait(false);
-                if (inFlightScriptCanceller != null && !await inFlightScriptCanceller.TryCancelAllAndClearAsync(task.Id, leaseToken).ConfigureAwait(false))
-                    return;
-
-                await serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, leaseToken).ConfigureAwait(false);
-                cancelled = true;
-                await checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
-
-                Log.Information("Cancelled paused task {TaskId}", task.Id);
-            }
-            finally
-            {
-                leaseLost = lease?.IsLost == true;
-            }
-        }
-        finally
-        {
-            if (!cancelled && !leaseLost && leaseDataProvider != null)
-            {
-                try
-                {
-                    var staleWindow = ServerTaskLeaseOptions.From(serverTaskSetting).Stale;
-                    await leaseDataProvider.ReleaseStaleClaimAsync(task.Id, owner, staleWindow, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warning(ex, "[Lease] Could not release stale claim for paused-cancel task {TaskId}; the reaper will retry after the stale window", task.Id);
-                }
-            }
-        }
+        Log.Information("Cancelled paused task {TaskId}", task.Id);
     }
 
     // A pause leaves the agent script running and its ticket on the checkpoint; the checkpoint is about to be deleted, so this is the last chance

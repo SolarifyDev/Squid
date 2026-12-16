@@ -105,7 +105,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
     public void CancelV2_LivePod_TheCanceledResultIsPublishedAfterTerminationAndBeforeTheTicketStopsBeingTracked()
     {
         var service = NewService();
-        var command = NewCommand();
+        var command = NewCommand(requireProcessTreeStop: true);
         service.StartScript(command);
         var seen = new List<ScriptStatusResponseV2>();
 
@@ -274,8 +274,8 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
 
     private static string PodOf(StartScriptCommandV2 command) => $"squid-script-{command.ScriptTicket.TaskId[..12]}";
 
-    private static StartScriptCommandV2 NewCommand(ScriptIsolationLevel isolation = ScriptIsolationLevel.NoIsolation, string? mutexName = null)
-        => new() { ScriptTicket = new ScriptTicket(Guid.NewGuid().ToString("N")), ScriptBody = "echo hi", Isolation = isolation, IsolationMutexName = mutexName, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(5) };
+    private static StartScriptCommandV2 NewCommand(ScriptIsolationLevel isolation = ScriptIsolationLevel.NoIsolation, string? mutexName = null, bool requireProcessTreeStop = false)
+        => new() { ScriptTicket = new ScriptTicket(Guid.NewGuid().ToString("N")), ScriptBody = "echo hi", Isolation = isolation, IsolationMutexName = mutexName, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(5), RequireProcessTreeStop = requireProcessTreeStop };
 
     public void Dispose()
     {

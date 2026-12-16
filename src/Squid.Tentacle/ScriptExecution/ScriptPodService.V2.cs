@@ -75,7 +75,7 @@ public partial class ScriptPodService : IScriptServiceV2
         BeforeCancelLockHookForTests?.Invoke();
 
         var response = CancelPodScript(command.Ticket, command.LastLogSequence);
-        return response.StopConfirmed ? ScriptV2Mapping.FromV1Terminal(response)
+        return response.State == ProcessState.Complete ? ScriptV2Mapping.FromV1Terminal(response)
             : ScriptV2Mapping.Pending(command.Ticket, command.LastLogSequence);
     }
 
