@@ -30,6 +30,7 @@ public class AssistantConversationServiceTests
     private readonly Mock<ICallerOriginAccessor> _origin = new();
     private readonly Mock<ICurrentUser> _user = new();
     private readonly Mock<IAssistantRunWake> _wake = new();
+    private readonly Mock<IAssistantRunnerWake> _runnerWake = new();
     private readonly Mock<IAssistantRunnerStore> _runners = new();
     private readonly Mock<IAssistantModelStatusReader> _status = new();
     private readonly FakeAssistantModelDataProvider _settings = new();
@@ -52,7 +53,7 @@ public class AssistantConversationServiceTests
 
     private void Enable(bool enabled) => _settings.SaveAsync(new AssistantModelSettings { Enabled = enabled }, CancellationToken.None).GetAwaiter().GetResult();
 
-    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object, _wake.Object, _runners.Object, _status.Object);
+    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object, _wake.Object, _runnerWake.Object, _runners.Object, _status.Object);
 
     private static CreateAssistantConversationCommand Create(int? space = 7) => new() { SpaceId = space, Title = " My chat " };
 

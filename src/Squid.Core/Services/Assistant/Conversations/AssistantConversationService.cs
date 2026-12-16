@@ -16,7 +16,7 @@ using Squid.Message.Response;
 namespace Squid.Core.Services.Assistant.Conversations;
 
 /// <inheritdoc cref="IAssistantConversationService"/>
-public sealed class AssistantConversationService(IAssistantConversationStore store, IAssistantModelDataProvider settings, ISpaceAgentPolicyService policies, ISpaceMembershipResolver membership, ICallerOriginAccessor origin, ICurrentUser currentUser, IAssistantRunWake wake, IAssistantRunnerStore runners, IAssistantModelStatusReader status) : IAssistantConversationService
+public sealed class AssistantConversationService(IAssistantConversationStore store, IAssistantModelDataProvider settings, ISpaceAgentPolicyService policies, ISpaceMembershipResolver membership, ICallerOriginAccessor origin, ICurrentUser currentUser, IAssistantRunWake wake, IAssistantRunnerWake runnerWake, IAssistantRunnerStore runners, IAssistantModelStatusReader status) : IAssistantConversationService
 {
     /// <summary>The longest message a person may send, in characters.</summary>
     public const int MaxMessageLength = 20000;
@@ -58,7 +58,7 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
 
         var sent = await store.SendAsync(command.ConversationId, userId, command.Text.Trim(), ct).ConfigureAwait(false);
 
-        wake.Signal();
+        WakeEngine(conversation.Engine);
 
         return sent;
     }
@@ -161,6 +161,12 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
     {
         if (!(await status.GetAsync(ct).ConfigureAwait(false)).AllowLocalEngines)
             throw new AssistantLocalEnginesDisabledException();
+    }
+
+    private void WakeEngine(AssistantEngineDto engine)
+    {
+        if (engine.Kind == AssistantEngineKinds.Local && engine.RunnerId != null) runnerWake.Signal(engine.RunnerId.Value);
+        else wake.Signal();
     }
 
     private async Task EnsureEnabledAsync(CancellationToken ct)

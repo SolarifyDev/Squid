@@ -27,6 +27,7 @@ public class AssistantConversationEngineTests
     private readonly Mock<ICallerOriginAccessor> _origin = new();
     private readonly Mock<ICurrentUser> _user = new();
     private readonly Mock<IAssistantRunWake> _wake = new();
+    private readonly Mock<IAssistantRunnerWake> _runnerWake = new();
     private readonly Mock<IAssistantRunnerStore> _runners = new();
     private readonly Mock<IAssistantModelStatusReader> _status = new();
     private readonly FakeAssistantModelDataProvider _settings = new();
@@ -52,7 +53,7 @@ public class AssistantConversationEngineTests
 
     private void Runner(bool ready = true, int owner = UserId, bool revoked = false) => _runners.Setup(r => r.FindAsync(_runnerId, It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantRunnerRecord(_runnerId, owner, "Mars's MacBook", "darwin-arm64", "0.1.0", "h", AssistantRunnerHarnesses.Serialize([new AssistantRunnerHarnessDto { Id = "antigravity", DisplayName = "Antigravity", Ready = ready, Problem = ready ? null : "not signed in" }]), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, revoked ? DateTimeOffset.UtcNow : null, !revoked));
 
-    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object, _wake.Object, _runners.Object, _status.Object);
+    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object, _wake.Object, _runnerWake.Object, _runners.Object, _status.Object);
 
     private CreateAssistantConversationCommand Create(AssistantEngineRequestDto engine) => new() { SpaceId = 7, Engine = engine };
 
@@ -130,7 +131,7 @@ public class AssistantConversationEngineTests
     private AssistantConversationDto OwnLocal() => new() { Id = Guid.NewGuid(), SpaceId = 7, Engine = new AssistantEngineDto { Kind = "local", RunnerId = _runnerId, Harness = "antigravity" } };
 
     [Fact]
-    public async Task AMessageToALocalConversation_NeedsNoBuiltInAssistant()
+    public async Task AMessageToALocalConversation_NeedsNoBuiltInAssistant_AndWakesThatComputer_NotTheServersWorker()
     {
         var conversation = OwnLocal();
 
@@ -138,7 +139,8 @@ public class AssistantConversationEngineTests
 
         await Service().SendAsync(new SendAssistantMessageCommand { ConversationId = conversation.Id, Text = "hi" }, CancellationToken.None);
 
-        _store.Verify(s => s.SendAsync(conversation.Id, UserId, "hi", It.IsAny<CancellationToken>()), Times.Once);
+        _runnerWake.Verify(w => w.Signal(_runnerId), Times.Once);
+        _wake.Verify(w => w.Signal(), Times.Never);
     }
 
     [Fact]
@@ -156,10 +158,11 @@ public class AssistantConversationEngineTests
         await Should.ThrowAsync<AssistantEngineInvalidException>(() => Service().SendAsync(new SendAssistantMessageCommand { ConversationId = conversation.Id, Text = "hi" }, CancellationToken.None));
 
         _store.Verify(s => s.SendAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _runnerWake.VerifyNoOtherCalls();
     }
 
     [Fact]
-    public async Task AMessageToABuiltInConversation_StillNeedsTheBuiltInAssistant()
+    public async Task AMessageToABuiltInConversation_StillNeedsTheBuiltInAssistant_AndWakesTheServersWorker()
     {
         var conversation = new AssistantConversationDto { Id = Guid.NewGuid(), SpaceId = 7 };
 
@@ -172,5 +175,6 @@ public class AssistantConversationEngineTests
         await Service().SendAsync(new SendAssistantMessageCommand { ConversationId = conversation.Id, Text = "hi" }, CancellationToken.None);
 
         _wake.Verify(w => w.Signal(), Times.Once);
+        _runnerWake.VerifyNoOtherCalls();
     }
 }

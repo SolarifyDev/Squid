@@ -40,7 +40,7 @@ public class AssistantRunAnsweredTests
 
         var catalog = new McpToolCatalog(null, null, null, [McpToolDefinition.NamedRead("squid_call_read", "Read", "reads")]);
 
-        await new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, catalog, space.Object, _gate.Gate, new Mock<IPlanApprovals>().Object, new ImmediateRetryPacing()).RunAsync(new ClaimedRun(Guid.NewGuid(), Guid.NewGuid(), attempt, AssistantRunStatus.Running), CancellationToken.None);
+        await new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, catalog, space.Object, _gate.Gate, new Mock<IPlanApprovals>().Object, new ImmediateRetryPacing(), new Squid.Core.Services.Assistant.Runners.AssistantRunnerWake()).RunAsync(new ClaimedRun(Guid.NewGuid(), Guid.NewGuid(), attempt, AssistantRunStatus.Running), CancellationToken.None);
     }
 
     [Fact]

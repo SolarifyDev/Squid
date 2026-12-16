@@ -63,6 +63,13 @@ public static class AssistantApprovalWait
         _ => null
     };
 
+    /// <summary>What a person's own computer is told when the approval it waited for was answered: the server's own account (the apply's own result for a yes), never the runner's or the model's.</summary>
+    public static string RunnerInput(AssistantApprovalOutcome outcome, string planId, string resultText) => outcome switch
+    {
+        AssistantApprovalOutcome.Approved => $"The person approved plan {planId} in Squid, and Squid applied it. What the apply answered:\n{resultText}",
+        _ => $"About plan {planId}: {NotAppliedText(outcome)}"
+    };
+
     public static string RequestedPayload(AwaitingApproval awaiting, PlanConfirmationDto confirmation) => JsonSerializer.Serialize(new { planId = awaiting.PlanId, toolCallId = awaiting.ToolCallId, expiresAt = awaiting.Until, confirmation = JsonSerializer.SerializeToNode(confirmation, Json) });
 
     /// <summary>Only the plan and the outcome, nothing that differs between attempts: a run taken over mid-settlement writes this event again, and a client keys it by <c>planId</c> and <c>outcome</c>.</summary>

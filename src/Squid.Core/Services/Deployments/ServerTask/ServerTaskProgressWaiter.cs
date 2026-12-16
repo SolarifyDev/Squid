@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Identity;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -43,12 +44,14 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     private readonly McpSetting _mcpSetting;
     private readonly IServerTaskStepReader _stepReader;
     private readonly IRequestProvenanceAccessor _provenance;
+    private readonly IAssistantRunAccessor _assistantRun;
 
     /// <summary>The longest one call waits for a task to finish for the in-product assistant, whose calls run in the server and have no HTTP time limit; a longer deployment is waited for again by a second call.</summary>
     public static readonly TimeSpan MaxAssistantUntilDoneWait = TimeSpan.FromMinutes(30);
 
-    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, IRequestProvenanceAccessor provenance = null)
+    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, IRequestProvenanceAccessor provenance = null, IAssistantRunAccessor assistantRun = null)
     {
+        _assistantRun = assistantRun;
         _provenance = provenance;
         _stepReader = stepReader;
         _mcpSetting = mcpSetting;
@@ -113,8 +116,8 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     /// <summary>The end of an until-done wait: the task finished, or waits for a person (an interruption to answer, or paused).</summary>
     internal static bool IsDoneOrNeedsAPerson(Persistence.Entities.Deployments.ServerTask task) => TaskState.IsTerminal(task.State) || task.HasPendingInterruptions || string.Equals(task.State, TaskState.Paused, StringComparison.OrdinalIgnoreCase);
 
-    // The in-product assistant's call runs in the server: it waits as long as the task needs. Anyone else is bound by the HTTP request that carries the call, so by the seconds asked for (at most 25).
-    private TimeSpan UntilDoneLimitOf(WaitServerTaskProgressRequest request) => _provenance?.Current.Origin == CallerOrigin.Assistant ? MaxAssistantUntilDoneWait : TimeSpan.FromSeconds(WaitSecondsOf(request));
+    // The in-product assistant's call runs in the server: it waits as long as the task needs. Anyone else, and the assistant's own call when a harness on a person's computer makes it over HTTP (its proxy and the harness cut a call off), is bound by the HTTP request that carries the call, so by the seconds asked for (at most 25).
+    private TimeSpan UntilDoneLimitOf(WaitServerTaskProgressRequest request) => _provenance?.Current.Origin == CallerOrigin.Assistant && _assistantRun?.HttpBound != true ? MaxAssistantUntilDoneWait : TimeSpan.FromSeconds(WaitSecondsOf(request));
 
     internal static int UntilDoneTakeOf(WaitServerTaskProgressRequest request) => Math.Clamp(request.Take ?? WaitServerTaskProgressRequest.DefaultUntilDoneTake, 1, WaitServerTaskProgressRequest.MaxTake);
 

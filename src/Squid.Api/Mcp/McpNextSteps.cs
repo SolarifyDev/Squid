@@ -325,6 +325,8 @@ public static class McpNextSteps
         [RunnerPairingRateLimitedException.ErrorKind] = TellTheUser,
         [RunnerRevokedException.ErrorKind] = TellTheUser,
         [RunnerTokenInvalidException.ErrorKind] = TellTheUser,
+        [AssistantRunTokenInvalidException.ErrorKind] = TellTheUser,
+        [RunnerTextTooLongException.ErrorKind] = TellTheUser,
         [RunnerLimitReachedException.ErrorKind] = TellTheUser,
         [RunnerNotFoundException.ErrorKind] = "There is no such computer of this user: list the user's computers and use one of those ids.",
         [AssistantLocalEnginesDisabledException.ErrorKind] = TellTheUser,

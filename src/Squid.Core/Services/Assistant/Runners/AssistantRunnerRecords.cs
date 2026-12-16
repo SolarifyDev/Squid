@@ -11,6 +11,32 @@ public sealed record AssistantRunnerRecord(Guid Id, int UserId, string Name, str
 /// <summary>Who a runner token authenticated as.</summary>
 public sealed record AssistantRunnerIdentity(Guid RunnerId, int UserId, string Name);
 
+/// <summary>What a run token authenticated: the run, the attempt it is for, and whose it is. Everything is the server's own record.</summary>
+public sealed record AssistantRunIdentity(Guid RunId, Guid ConversationId, int Attempt, int UserId, int SpaceId, Guid RunnerId, string Harness);
+
+/// <summary>A run a runner took: the fence (<see cref="Attempt"/>), what it is asked and for whom.</summary>
+public sealed record LocalClaim(Guid RunId, Guid ConversationId, int Attempt, int UserId, int SpaceId, string Title, string Harness, string InputKind, string InputText);
+
+/// <summary>Where a run is, for the runner that holds (or held) it: the status, and whether this attempt is the current one.</summary>
+public sealed record LocalRunState(Guid RunId, int Attempt, string Status, int UserId, int SpaceId, Guid ConversationId);
+
+/// <summary>One tool call the harness made through /mcp, as the server recorded it.</summary>
+/// <param name="TextSeq">The last piece of text the runner had sent when the harness made the call: what orders the text and the calls in the stored turn.</param>
+public sealed record LocalToolCall(string ToolCallId, string Name, string ArgumentsJson, string ResultText, bool IsError, string AwaitingPlanId, int TextSeq = 0);
+
+/// <summary>What the runner reported and the harness did during one attempt: its text pieces, in order, and its tool calls, in order.</summary>
+public sealed record LocalTurn(IReadOnlyList<LocalTextPiece> Pieces, IReadOnlyList<LocalToolCall> ToolCalls)
+{
+    public LocalTurn(string text, IReadOnlyList<LocalToolCall> toolCalls) : this(string.IsNullOrEmpty(text) ? [] : [new LocalTextPiece(1, text)], toolCalls)
+    {
+    }
+
+    public string Text => string.Concat(Pieces.Select(p => p.Text));
+}
+
+/// <summary>One piece of text the runner sent, with its sequence number.</summary>
+public sealed record LocalTextPiece(int Seq, string Text);
+
 /// <summary>The harnesses of a runner, parsed from what it reported.</summary>
 public static class AssistantRunnerHarnesses
 {

@@ -49,7 +49,7 @@ public class AssistantRunContinuationTests
 
         var catalog = new McpToolCatalog(null, null, null, [McpToolDefinition.NamedRead("squid_call_read", "Read", "reads")]);
 
-        await new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, catalog, space.Object, _gate.Gate, _approvals.Object, _pacing).RunAsync(_claim, CancellationToken.None);
+        await new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, catalog, space.Object, _gate.Gate, _approvals.Object, _pacing, new Squid.Core.Services.Assistant.Runners.AssistantRunnerWake()).RunAsync(_claim, CancellationToken.None);
     }
 
     private static IEnumerable<ModelStreamEvent> Cut(string text) => ScriptedModel.Text(text, ModelStopReason.MaxTokens);

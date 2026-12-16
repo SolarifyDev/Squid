@@ -24,6 +24,12 @@ public sealed class RunnerTokenInvalidException() : InvalidOperationException("T
     public const string ErrorKind = "RunnerTokenInvalid";
 }
 
+/// <summary>A call carried more text than one call or one run may.</summary>
+public sealed class RunnerTextTooLongException(string reason) : InvalidOperationException($"The text is too long: {reason}.")
+{
+    public const string ErrorKind = "RunnerTextTooLong";
+}
+
 /// <summary>The computer is not one of the caller's, or is not there.</summary>
 public sealed class RunnerNotFoundException(Guid runnerId) : InvalidOperationException($"Computer {runnerId} was not found.")
 {
@@ -42,6 +48,12 @@ public sealed class AssistantLocalEnginesDisabledException() : InvalidOperationE
 public sealed class AssistantEngineInvalidException(string reason) : InvalidOperationException($"The engine cannot be used: {reason}.")
 {
     public const string ErrorKind = "AssistantEngineInvalid";
+}
+
+/// <summary>The run token is not one an attempt that still holds its run has: unknown, for an attempt that ended or was taken over, or its run is no longer allowed to work.</summary>
+public sealed class AssistantRunTokenInvalidException() : InvalidOperationException("The run token is not valid: its attempt no longer holds the run.")
+{
+    public const string ErrorKind = "RunTokenInvalid";
 }
 
 /// <summary>The person already has the most computers paired that are allowed; removing one makes room.</summary>
