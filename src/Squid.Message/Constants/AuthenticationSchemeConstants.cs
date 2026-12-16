@@ -16,4 +16,8 @@ public static class AuthenticationSchemeConstants
 
     /// <summary>A target enrollment ticket in <c>X-API-KEY</c>; accepted by the agent registration routes only, never by the default policy.</summary>
     public const string TargetEnrollmentTicketScheme = "TargetEnrollmentTicket";
+
+    /// <summary>A paired computer's runner token in <c>X-Squid-Runner-Token</c>; accepted by the runner protocol (<c>assistant-runners/me/**</c>) only, never by the default policy.</summary>
+    public const string AssistantRunnerTokenScheme = "AssistantRunnerToken";
+
 }

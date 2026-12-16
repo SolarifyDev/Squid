@@ -2,7 +2,7 @@ using Squid.Message.Models.Assistant;
 
 namespace Squid.Core.Services.Assistant.Settings;
 
-/// <summary>Whether the assistant can be used now. Reads the settings' status only, so asking costs no decryption and exposes nothing of the connection.</summary>
+/// <summary>Whether the assistant can be used now, by the built-in engine, a person's own computer, or either. Reads the settings' status only, so asking costs no decryption and exposes nothing of the connection.</summary>
 public interface IAssistantAvailabilityService : IScopedDependency
 {
     Task<AssistantAvailabilityDto> GetAsync(CancellationToken ct);
@@ -15,6 +15,6 @@ public sealed class AssistantAvailabilityService(IAssistantModelStatusReader sta
     {
         var current = await status.GetAsync(ct).ConfigureAwait(false);
 
-        return new AssistantAvailabilityDto { Available = current.Available };
+        return new AssistantAvailabilityDto { Available = current.Available, Builtin = current.Available, LocalEngines = current.AllowLocalEngines };
     }
 }

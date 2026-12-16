@@ -26,6 +26,9 @@ public class AssistantModelSettings : IEntity<int>, IAuditable
 
     public DateTimeOffset? TestedDate { get; set; }
 
+    /// <summary>Whether people may run the assistant on their own computer. Its own switch, not a model option: saving the model connection never changes it and the other way round. A row nobody wrote is on.</summary>
+    public bool AllowLocalEngines { get; set; } = true;
+
     // IAuditable
     public DateTimeOffset CreatedDate { get; set; }
     public int CreatedBy { get; set; }

@@ -3,10 +3,20 @@ using Squid.Message.Response;
 
 namespace Squid.Core.Services.Assistant.Conversations;
 
+/// <summary>The engine a new conversation is stored with: the built-in one, or a harness on one of the person's computers.</summary>
+public sealed record AssistantEngineSelection(string Kind, Guid? RunnerId, string Harness)
+{
+    public static AssistantEngineSelection Builtin { get; } = new(AssistantEngineKinds.Builtin, null, null);
+}
+
 /// <summary>The only reader and writer of the conversation side of the assistant's tables for a person's requests. Everything is scoped by the owning user: another person's conversation reads as absent (null), never as forbidden.</summary>
 public interface IAssistantConversationStore : ISingletonDependency
 {
+    /// <summary>A conversation answered by the built-in engine.</summary>
     Task<AssistantConversationDto> CreateAsync(int userId, int spaceId, string title, CancellationToken ct);
+
+    /// <summary>A conversation with the engine it keeps for good.</summary>
+    Task<AssistantConversationDto> CreateAsync(int userId, int spaceId, string title, AssistantEngineSelection engine, CancellationToken ct);
 
     Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int spaceId, int skip, int take, CancellationToken ct);
 
