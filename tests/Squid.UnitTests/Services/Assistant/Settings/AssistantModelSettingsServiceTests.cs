@@ -36,7 +36,7 @@ public class AssistantModelSettingsServiceTests
         dto.ApiKeyConfigured.ShouldBeFalse();
         dto.TestedSuccessfully.ShouldBeFalse();
         dto.Format.ShouldBe("openai-chat");
-        dto.Limits.MaxTurnsPerRun.ShouldBe(25);
+        dto.Options.ShouldBeEquivalentTo(new AssistantModelOptions(), "nothing saved: every option is unset, which means its default");
     }
 
     [Fact]
@@ -186,12 +186,64 @@ public class AssistantModelSettingsServiceTests
     }
 
     [Fact]
-    public async Task Test_UsesTheStoredRunDurationAsItsTimeout_CappedAtAMinute()
+    public async Task Test_NeverWaitsMoreThanAMinutePerRequest_WhateverTheRunTimeLimitIs()
     {
-        await _service.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = "needs-key", Endpoint = Endpoint, ApiKey = Key, Model = "m1", Limits = new AssistantModelLimits { MaxRunDurationSeconds = 3600 } }, CancellationToken.None);
+        await _service.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = "needs-key", Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxRunMinutes = 600 } }, CancellationToken.None);
         await _service.TestAsync(Test(), CancellationToken.None);
 
         _client.Connections.First().RequestTimeout.ShouldBe(TimeSpan.FromSeconds(AssistantModelSettingsService.MaxTestSeconds));
+    }
+
+    private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
+
+    [Fact]
+    public async Task Test_SendsTheExtraFieldsAndTheOutputLimitOfTheOptionsItIsGiven_WithoutSavingThem()
+    {
+        var options = new AssistantModelOptions { MaxOutputTokens = 1500, ExtraRequestFields = Json("{\"reasoning_effort\":\"high\"}") };
+
+        await _service.TestAsync(new TestAssistantModelConnectionCommand { Format = "needs-key", Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = options }, CancellationToken.None);
+
+        _client.Connections.ShouldNotBeEmpty();
+        _client.Connections.ShouldAllBe(c => c.MaxOutputTokens == 1500 && c.ExtraRequestFields["reasoning_effort"].GetValue<string>() == "high");
+        _data.Row.Options.ShouldNotContain("reasoning_effort", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Test_WithoutOptions_UsesTheSavedOnes()
+    {
+        await _service.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = "needs-key", Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxOutputTokens = 900, ExtraRequestFields = Json("{\"top_p\":0.5}") } }, CancellationToken.None);
+        await _service.TestAsync(Test(), CancellationToken.None);
+
+        _client.Connections.ShouldAllBe(c => c.MaxOutputTokens == 900 && c.ExtraRequestFields["top_p"].GetValue<double>() == 0.5);
+    }
+
+    [Fact]
+    public async Task Test_RefusesInvalidOptions_BeforeAnythingIsSentToTheModel()
+    {
+        var ex = await Should.ThrowAsync<AssistantModelSettingsInvalidException>(() => _service.TestAsync(new TestAssistantModelConnectionCommand { Format = "needs-key", Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { ExtraRequestFields = Json("{\"tools\":[]}") } }, CancellationToken.None));
+
+        ex.Message.ShouldContain("\"tools\"");
+        _client.Connections.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Update_StoresTheOptionsAsOneDocument_AndReadsThemBack()
+    {
+        var dto = await _service.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = "needs-key", Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxSteps = 9, ExtraRequestFields = Json("{ \"a\" : null }") } }, CancellationToken.None);
+
+        _data.Row.Options.ShouldBe("{\"maxSteps\":9,\"extraRequestFields\":{\"a\":null}}");
+        dto.Options.MaxSteps.ShouldBe(9);
+        dto.Options.ExtraRequestFields.Value.GetRawText().ShouldBe("{\"a\":null}");
+    }
+
+    [Fact]
+    public async Task Update_RefusesInvalidOptions_WithTheirLabels_AndSavesNothing()
+    {
+        var ex = await Should.ThrowAsync<AssistantModelSettingsInvalidException>(() => _service.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = "needs-key", Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxConcurrentRuns = 101, ContextWindowTokens = 100 } }, CancellationToken.None));
+
+        ex.Message.ShouldContain("Max concurrent runs (per replica)");
+        ex.Message.ShouldContain("Context window (tokens)");
+        _data.Row.ShouldBeNull();
     }
 
     private sealed class FormatPage : Squid.Message.Requests.PagedRequest

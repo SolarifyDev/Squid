@@ -74,11 +74,13 @@ public class AssistantRunHelpersTests
     [
         [new ModelUnauthorizedException(401), AssistantRunErrorKind.ModelUnauthorized],
         [new ModelUnreachableException("timed out"), AssistantRunErrorKind.ModelUnreachable],
+        [new ModelConnectionLostException("it broke"), AssistantRunErrorKind.ModelUnreachable],
+        [new ModelRedirectedException(307), AssistantRunErrorKind.ModelUnavailable],
         [new ModelRateLimitedException(), AssistantRunErrorKind.ModelRateLimited],
         [new ModelResponseInvalidException("bad"), AssistantRunErrorKind.ModelInvalidResponse],
         [new ModelServerErrorException(502), AssistantRunErrorKind.ModelUnavailable],
         [new ModelNotFoundException(), AssistantRunErrorKind.ModelUnavailable],
-        [new AssistantRunLimitReachedException("3 turns"), AssistantRunErrorKind.LimitReached],
+        [new AssistantRunLimitReachedException("3 model calls"), AssistantRunErrorKind.LimitReached],
         [new AssistantRunToolRefusedException("squid_apply_plan"), AssistantRunErrorKind.ToolRefused],
         [new AssistantRunUnavailableException("it is switched off"), AssistantRunErrorKind.AssistantDisabled],
         [new InvalidOperationException("secret detail"), AssistantRunErrorKind.Internal]
@@ -92,6 +94,14 @@ public class AssistantRunHelpersTests
 
         said.Kind.ShouldBe(kind);
         said.Message.ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public void ALostConnection_IsSaidAsLost_NotAsAnUnreachableHost_AndARedirectAsARedirect()
+    {
+        AssistantRunErrors.Of(new ModelConnectionLostException("it broke")).Message.ShouldContain("connection to the model was lost");
+        AssistantRunErrors.Of(new ModelRedirectedException(302)).Message.ShouldContain("redirected");
+        AssistantRunErrors.Of(new ModelUnreachableException("x")).Message.ShouldNotContain("lost");
     }
 
     [Fact]

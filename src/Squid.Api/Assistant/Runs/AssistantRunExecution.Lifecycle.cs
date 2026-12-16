@@ -106,7 +106,7 @@ public sealed partial class AssistantRunExecution
     {
         if (_ctx.Cancelling || ex is AssistantRunCancelledException) return new RunOutcome(AssistantRunStatus.Cancelled);
 
-        var failure = _ctx.TimedOut ? new RunFailure(AssistantRunErrorKind.LimitReached, new AssistantRunLimitReachedException($"{_ctx.Limits.MaxRunDurationSeconds} seconds for one run").Message) : AssistantRunErrors.Of(ex);
+        var failure = _ctx.TimedOut ? new RunFailure(AssistantRunErrorKind.LimitReached, new AssistantRunLimitReachedException($"{_ctx.ArmedRunDuration?.TotalMinutes:0.##} minutes for one run").Message) : AssistantRunErrors.Of(ex);
 
         if (failure.Kind == AssistantRunErrorKind.Internal) Log.Error(ex, "Assistant run {RunId} failed", _ctx.Claim.RunId);
         else Log.Warning("Assistant run {RunId} failed: {Kind}", _ctx.Claim.RunId, failure.Kind);

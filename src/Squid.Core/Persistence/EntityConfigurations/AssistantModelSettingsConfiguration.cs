@@ -11,5 +11,7 @@ public class AssistantModelSettingsConfiguration : IEntityTypeConfiguration<Assi
         builder.HasKey(s => s.Id);
 
         builder.Property(s => s.Id).ValueGeneratedNever();
+
+        builder.Property(s => s.Options).HasColumnType("jsonb").IsRequired();
     }
 }

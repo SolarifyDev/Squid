@@ -77,7 +77,7 @@ public class AssistantRunsE2ETests : IClassFixture<ApiHostE2EFixture<AssistantRu
 
         tested.Data!["passed"]!.GetValue<bool>().ShouldBeTrue(tested.Raw);
 
-        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Settings, new { enabled = true, format, endpoint, apiKey = StubModelServer.Key, model = "stub-model", limits = new { maxConcurrentConversations = 3, maxTurnsPerRun = 10, maxOutputTokensPerTurn = 1024, maxRunDurationSeconds = 60 } });
+        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Settings, new { enabled = true, format, endpoint, apiKey = StubModelServer.Key, model = "stub-model", options = new { maxConcurrentRuns = 3, maxSteps = 10, maxOutputTokens = 1024 } });
 
         saved.Status.ShouldBe(HttpStatusCode.OK, saved.Raw);
 
@@ -106,9 +106,9 @@ public class AssistantRunsE2ETests : IClassFixture<ApiHostE2EFixture<AssistantRu
     private sealed record SseEvent(long Id, string Kind, JsonNode Data);
 
     // Reads the stream to its end (the server ends it after run.finished), calling onEvent for each event as it arrives.
-    private async Task<List<SseEvent>> ReadStreamAsync(string conversationId, string runId, long after = 0, RoutingCaller caller = null, Action<SseEvent> onEvent = null)
+    private async Task<List<SseEvent>> ReadStreamAsync(string conversationId, string runId, long after = 0, RoutingCaller caller = null, Action<SseEvent> onEvent = null, TimeSpan? timeout = null)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(60));
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{Base}/{conversationId}/runs/{runId}/events?after={after}");
 
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", (caller ?? _person).Jwt);
@@ -283,6 +283,98 @@ public class AssistantRunsE2ETests : IClassFixture<ApiHostE2EFixture<AssistantRu
         detail["activeRun"].ShouldBeNull();
         detail["lastRun"]!["status"]!.GetValue<string>().ShouldBe("Failed");
         detail["lastRun"]!["errorKind"]!.GetValue<string>().ShouldBe("ModelUnauthorized");
+    }
+
+    // ── No time limit, a real connection ────────────────────────────────────
+
+    [Theory]
+    [InlineData("openai-chat")]
+    [InlineData("anthropic")]
+    public async Task AModelThatStaysSilentForSeconds_IsNotCutOff_ByAnythingButItsOwnAnswer(string format)
+    {
+        await EnableAsync(format);
+
+        _stub.Script = (_, _) => new StubTurn([], Hold: ct => Task.Delay(TimeSpan.FromSeconds(4), ct)) { };
+
+        var conversation = await CreateConversationAsync();
+        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hi"));
+
+        events.Last().Data["payload"]!["status"]!.GetValue<string>().ShouldBe("Completed", "no time limit is set, so only the answer ends the run");
+        events.Select(e => e.Kind).ShouldNotContain("run.failed");
+    }
+
+    [Fact]
+    public async Task AConnectionThatBreaksMidAnswer_EndsTheRunWithTheConnectionLostMessage_AsAnUnreachableModel()
+    {
+        await EnableAsync("openai-chat");
+
+        _stub.Script = (_, _) => new StubTurn(["part of an answer"]) { Abort = true };
+
+        var conversation = await CreateConversationAsync();
+        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hi"));
+        var failed = events.Single(e => e.Kind == "run.failed").Data["payload"]!;
+
+        failed["kind"]!.GetValue<string>().ShouldBe("ModelUnreachable");
+        failed["message"]!.GetValue<string>().ShouldContain("connection to the model was lost");
+        events.Last().Data["payload"]!["status"]!.GetValue<string>().ShouldBe("Failed");
+    }
+
+    [Fact]
+    public async Task AnEndpointThatRedirects_FailsTheRunClearly_AndNeitherTheKeyNorTheConversationReachesTheOtherHost()
+    {
+        await EnableAsync("openai-chat");
+        await using var mover = await StubModelServer.StartAsync();
+
+        mover.RedirectTo = $"{_stub.Root}/v1/chat/completions";
+
+        // The settings cannot be saved with an endpoint that redirects (the test refuses it), so the saved endpoint is moved the way an operator's gateway would be moved under it.
+        await ScalarAsync(_fixture, $"UPDATE assistant_model_settings SET endpoint = '{mover.Root}/v1' WHERE id = 1 RETURNING 1");
+
+        var conversation = await CreateConversationAsync();
+        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "my secret question"));
+        var failed = events.Single(e => e.Kind == "run.failed").Data["payload"]!;
+
+        failed["kind"]!.GetValue<string>().ShouldBe("ModelUnavailable");
+        failed["message"]!.GetValue<string>().ShouldContain("redirected");
+        _stub.Bodies.ShouldBeEmpty("nothing was sent on to the address the redirect named");
+    }
+
+    [Fact]
+    public async Task ARunWithAMaxRunTime_EndsAsLimitReached_WhenItsMinutesArePassed()
+    {
+        await EnableAsync("openai-chat");
+        await ScalarAsync(_fixture, "UPDATE assistant_model_settings SET options = '{\"maxRunMinutes\":1}'::jsonb WHERE id = 1 RETURNING 1");
+
+        _stub.Script = (_, _) => new StubTurn([], Hold: ct => Task.Delay(Timeout.Infinite, ct));
+
+        var conversation = await CreateConversationAsync();
+        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hi"), timeout: TimeSpan.FromSeconds(120));
+        var failed = events.Single(e => e.Kind == "run.failed").Data["payload"]!;
+
+        failed["kind"]!.GetValue<string>().ShouldBe("LimitReached");
+        failed["message"]!.GetValue<string>().ShouldContain("1 minutes for one run");
+    }
+
+    [Fact]
+    public async Task TheAssistantSwitchedOffWhileARunWorks_EndsTheRun_BeforeItsNextModelCall()
+    {
+        await EnableAsync("openai-chat");
+
+        var release = new TaskCompletionSource();
+
+        _stub.Script = (n, _) => n == 1 ? new StubTurn(["looking"], [new StubToolCall("c1", "squid_get_context", "{}")], Hold: ct => release.Task.WaitAsync(ct)) : StubTurn.Say("never");
+
+        var conversation = await CreateConversationAsync();
+        var run = await SendAsync(conversation, "hi");
+
+        await WaitAsync(() => Task.FromResult(_stub.Bodies.Count == 1), "the first model call");
+        await ScalarAsync(_fixture, "UPDATE assistant_model_settings SET enabled = false WHERE id = 1 RETURNING 1");
+        release.TrySetResult();
+
+        var events = await ReadStreamAsync(conversation, run);
+
+        events.Single(e => e.Kind == "run.failed").Data["payload"]!["kind"]!.GetValue<string>().ShouldBe("AssistantDisabled");
+        _stub.Bodies.Count.ShouldBe(1, "the second model call was never made");
     }
 
     // ── Who may do what ─────────────────────────────────────────────────────

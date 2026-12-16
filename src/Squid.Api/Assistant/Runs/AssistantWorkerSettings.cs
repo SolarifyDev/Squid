@@ -1,5 +1,4 @@
 using Squid.Core.Services.Assistant.Settings;
-using Squid.Message.Models.Assistant;
 
 namespace Squid.Api.Assistant.Runs;
 
@@ -22,5 +21,5 @@ public sealed class AssistantWorkerSettingsCache(Func<CancellationToken, Task<As
         return _value;
     }
 
-    public static AssistantWorkerSettings From(AssistantModelStatus stored) => new(stored is { Enabled: true }, Math.Max(1, stored?.MaxConcurrent ?? AssistantModelLimits.DefaultMaxConcurrentConversations));
+    public static AssistantWorkerSettings From(AssistantModelStatus stored) => new(stored is { Enabled: true }, Math.Max(1, stored?.MaxConcurrent ?? AssistantModelOptionCatalog.DefaultMaxConcurrentRuns));
 }

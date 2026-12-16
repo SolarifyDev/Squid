@@ -15,7 +15,7 @@ public class AssistantAvailabilityServiceTests
     public async Task Available_OnlyWhenTheAssistantIsOn_AndItsConnectionWasTested(bool enabled, bool tested, bool expected)
     {
         var reader = new Mock<IAssistantModelStatusReader>();
-        reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(enabled, 3, tested));
+        reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(enabled, AssistantModelOptionCatalog.Resolve(null), tested));
 
         var dto = await new AssistantAvailabilityService(reader.Object).GetAsync(CancellationToken.None);
 

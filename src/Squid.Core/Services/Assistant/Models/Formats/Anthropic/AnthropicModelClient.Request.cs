@@ -7,9 +7,9 @@ namespace Squid.Core.Services.Assistant.Models.Formats.Anthropic;
 public sealed partial class AnthropicModelClient
 {
     /// <summary>The API requires <c>max_tokens</c>, so a request that sets none gets this.</summary>
-    public const int DefaultMaxOutputTokens = 4096;
+    public const int DefaultMaxOutputTokens = 16000;
 
-    public static string BuildRequestJson(string model, ModelRequest request)
+    public static string BuildRequestJson(string model, ModelRequest request, JsonObject extraFields = null)
     {
         var body = new JsonObject
         {
@@ -24,7 +24,7 @@ public sealed partial class AnthropicModelClient
 
         if (request.Tools.Count > 0) body["tools"] = BuildTools(request.Tools);
 
-        return body.ToJsonString();
+        return ModelRequestFields.Merge(body, extraFields).ToJsonString();
     }
 
     // The results of parallel tool calls must all sit in ONE user message, so consecutive tool results are folded together.

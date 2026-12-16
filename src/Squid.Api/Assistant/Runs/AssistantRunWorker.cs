@@ -7,7 +7,7 @@ using Squid.Message.Models.Assistant;
 namespace Squid.Api.Assistant.Runs;
 
 /// <summary>
-/// Runs on every replica: while the assistant is on, claims queued runs (and runs a dead replica left, once their lease ran out) while fewer than the settings' <see cref="AssistantModelLimits.MaxConcurrentConversations"/> run on this replica, and runs each
+/// Runs on every replica: while the assistant is on, claims queued runs (and runs a dead replica left, once their lease ran out) while fewer than the settings' max concurrent runs run on this replica, and runs each
 /// in a scope of its own. The claim is the database's (<see cref="IAssistantRunStore.TryClaimAsync"/>), so replicas need no other coordination. A run that fails is ended by its own pipeline; this loop only survives the database
 /// being away.
 /// </summary>
@@ -131,6 +131,7 @@ public static class AssistantRunRegistration
 {
     public static IServiceCollection AddSquidAssistantRuns(this IServiceCollection services)
     {
+        services.AddScoped<IAssistantRunGate, AssistantRunGate>();
         services.AddScoped<AssistantRunExecution>();
 
         return services.AddHostedService<AssistantRunWorker>();

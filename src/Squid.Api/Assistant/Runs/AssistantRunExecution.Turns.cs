@@ -9,12 +9,14 @@ namespace Squid.Api.Assistant.Runs;
 
 public sealed partial class AssistantRunExecution
 {
-    // Turns until the model answers without asking for a tool. A turn's messages are saved only when the turn is complete, all at once, so a run taken over after a crash starts its unfinished
+    // Model calls until the model answers without asking for a tool. A turn's messages are saved only when the turn is complete, all at once, so a run taken over after a crash starts its unfinished
     // turn again from the saved conversation (the tools are read-only, so asking twice is harmless).
     private async Task RunTurnsAsync()
     {
-        for (var turn = 1; turn <= _ctx.Limits.MaxTurnsPerRun; turn++)
+        for (var turn = 1; turn <= _ctx.Limits.MaxSteps; turn++)
         {
+            await EnsureStillAllowedAsync();
+
             var finished = await StreamTurnAsync();
 
             await EnsureAnswerNotCutOffAsync(turn, finished);
@@ -28,7 +30,7 @@ public sealed partial class AssistantRunExecution
             if (finished.Message.ToolCalls.Count == 0) return;
         }
 
-        throw new AssistantRunLimitReachedException($"{_ctx.Limits.MaxTurnsPerRun} turns");
+        throw new AssistantRunLimitReachedException($"{_ctx.Limits.MaxSteps} model calls");
     }
 
     // An answer cut off by the output limit is saved as far as it went (text only: a tool call cut off in the middle is not a call), and the run ends.
@@ -38,7 +40,7 @@ public sealed partial class AssistantRunExecution
 
         await SaveTurnAsync(turn, TextOnly(finished.Message), finished.Usage);
 
-        throw new AssistantRunLimitReachedException($"{_ctx.Limits.MaxOutputTokensPerTurn} output tokens for one answer");
+        throw new AssistantRunLimitReachedException(_ctx.Limits.MaxOutputTokens is { } tokens ? $"{tokens} output tokens for one answer" : "the output length the model allows for one answer");
     }
 
     private async Task<List<ModelMessage>> AnswerToolCallsAsync(ModelFinished finished)
@@ -73,9 +75,9 @@ public sealed partial class AssistantRunExecution
     private ModelRequest BuildRequest() => new()
     {
         SystemPrompt = _ctx.SystemPrompt,
-        Messages = AssistantConversationTrimmer.Trim(_ctx.Messages, AssistantConversationTrimmer.BudgetCharsFor(_ctx.Limits)),
+        Messages = AssistantConversationTrimmer.Trim(_ctx.Messages, AssistantConversationTrimmer.BudgetTokensFor(_ctx.Limits, _ctx.FixedTokens), _ctx.Token),
         Tools = _ctx.Tools,
-        MaxOutputTokens = _ctx.Limits.MaxOutputTokensPerTurn
+        MaxOutputTokens = _ctx.Limits.MaxOutputTokens ?? 0
     };
 
     private static List<ModelMessage> TextOnly(ModelMessage message) => string.IsNullOrEmpty(message.Text) ? [] : [ModelMessage.FromAssistant(message.Text)];
