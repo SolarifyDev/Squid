@@ -199,11 +199,16 @@ public class AnthropicModelClientTests
     }
 
     [Theory]
-    [InlineData("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{}}\n\n")]
     [InlineData("data: nope\n\n")]
     public async Task TruncatedOrMalformedStreams_AreInvalidResponses(string transcript)
     {
         await Should.ThrowAsync<ModelResponseInvalidException>(() => Parse(transcript));
+    }
+
+    [Fact]
+    public async Task AStreamThatEndsBeforeTheAnswerFinished_IsItsOwnFailure_SoItIsRetriedWhileAMalformedOneIsNot()
+    {
+        await Should.ThrowAsync<ModelStreamEndedEarlyException>(() => Parse("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{}}\n\n"));
     }
 
     private static async Task<List<ModelStreamEvent>> Parse(string transcript)

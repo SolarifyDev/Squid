@@ -11,6 +11,14 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 {
     private const string UniqueViolation = "23505";
 
+    /// <summary>The most runs a person may have in progress at once across their conversations (queued, working, cancelling or waiting for an approval). A message that would be one more is refused.</summary>
+    public const int MaxActiveRunsPerUser = 10;
+
+    /// <summary>Serialises the sends of one person across their conversations (a transaction-scoped lock, released with the transaction), so the cap is exact: two conversations sending at once cannot both take the last place.</summary>
+    public const string LockUserRunsSql = "SELECT pg_advisory_xact_lock(4210731, $1)";
+
+    public const string CountActiveRunsSql = "SELECT count(*) FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE c.user_id = $1 AND r.status IN ('Queued', 'Running', 'Cancelling', 'AwaitingApproval')";
+
     private const string ConversationColumns = "id, space_id, title, created_date, updated_date";
 
     private const string RunColumns = "id, conversation_id, status, error_kind, error_message, input_tokens, output_tokens, created_date, started_date, finished_date";
@@ -96,6 +104,7 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
         await LockOwnConversationAsync(connection, transaction, conversationId, userId, ct).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, LockUserRunsSql, userId).ConfigureAwait(false);
 
         var message = await InsertUserMessageAsync(connection, transaction, conversationId, text, ct).ConfigureAwait(false);
 
@@ -103,6 +112,7 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
         var run = await InsertQueuedRunAsync(connection, transaction, conversationId, ct).ConfigureAwait(false);
 
+        await EnsureWithinRunLimitAsync(connection, transaction, userId, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         return new AssistantMessageSentDto { Message = message, Run = run };
@@ -156,6 +166,15 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
         if (locked.Count == 0)
             throw new AssistantConversationNotFoundException(conversationId);
+    }
+
+    // After the insert, so a conversation that already has a run answers 409 first; the new run counts itself, and the transaction ends here without committing when it is over the limit.
+    private static async Task EnsureWithinRunLimitAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, int userId, CancellationToken ct)
+    {
+        var active = (await AssistantDb.QueryAsync(connection, transaction, CountActiveRunsSql, [userId], r => r.GetInt64(0), ct).ConfigureAwait(false)).Single();
+
+        if (active > MaxActiveRunsPerUser)
+            throw new AssistantTooManyRunsException(MaxActiveRunsPerUser);
     }
 
     private static async Task EnsureNoActiveRunAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid conversationId, CancellationToken ct)

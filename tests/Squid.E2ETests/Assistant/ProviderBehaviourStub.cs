@@ -48,6 +48,9 @@ public sealed class ProviderBehaviourStub : IAsyncDisposable
     /// <summary>When set, the arguments every tool call is made with, instead of valid ones: text a model wrote that is not a JSON object.</summary>
     public string ArgumentsOverride { get; set; }
 
+    /// <summary>When set, the first answer of a turn is cut off by the output limit after its thinking and a few words of text; the request that continues it (its last message asks the model to go on) is then answered as any other.</summary>
+    public bool CutOffFirst { get; set; }
+
     public int Aborted => _aborted;
 
     public static async Task<ProviderBehaviourStub> StartAsync()
@@ -152,7 +155,7 @@ public sealed class ProviderBehaviourStub : IAsyncDisposable
 
         var body = await ReadAsync(context).ConfigureAwait(false);
 
-        if (AnthropicRefusal(body) is { } refusal)
+        if ((AnthropicRefusal(body) ?? ContinuationRefusal(body)) is { } refusal)
         {
             await RefuseAsync(context, 400, $"{{\"type\":\"error\",\"error\":{{\"type\":\"invalid_request_error\",\"message\":\"{refusal}\"}}}}").ConfigureAwait(false);
 
@@ -166,7 +169,8 @@ public sealed class ProviderBehaviourStub : IAsyncDisposable
 
         await WriteAsync(context, "message_start", "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":200,\"output_tokens\":1}}}").ConfigureAwait(false);
 
-        if (answered) await AnthropicTextAsync(context).ConfigureAwait(false);
+        if (CutOffFirst && !answered && !IsContinuation(body)) await AnthropicCutOffAsync(context).ConfigureAwait(false);
+        else if (answered) await AnthropicTextAsync(context).ConfigureAwait(false);
         else await AnthropicThinkingAndToolAsync(context, tool).ConfigureAwait(false);
 
         await WriteAsync(context, "message_stop", "{\"type\":\"message_stop\"}").ConfigureAwait(false);
@@ -178,6 +182,17 @@ public sealed class ProviderBehaviourStub : IAsyncDisposable
         await WriteAsync(context, "content_block_delta", "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"All done.\"}}").ConfigureAwait(false);
         await WriteAsync(context, "content_block_stop", "{\"type\":\"content_block_stop\",\"index\":0}").ConfigureAwait(false);
         await WriteAsync(context, "message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}").ConfigureAwait(false);
+    }
+
+    private static async Task AnthropicCutOffAsync(HttpContext context)
+    {
+        await WriteAsync(context, "content_block_start", "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}").ConfigureAwait(false);
+        await WriteAsync(context, "content_block_delta", $"{{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"thinking_delta\",\"thinking\":\"{ThinkingCanary}\"}}}}").ConfigureAwait(false);
+        await WriteAsync(context, "content_block_delta", $"{{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"signature_delta\",\"signature\":\"{Signature}\"}}}}").ConfigureAwait(false);
+        await WriteAsync(context, "content_block_stop", "{\"type\":\"content_block_stop\",\"index\":0}").ConfigureAwait(false);
+        await WriteAsync(context, "content_block_start", "{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}").ConfigureAwait(false);
+        await WriteAsync(context, "content_block_delta", "{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Half an \"}}").ConfigureAwait(false);
+        await WriteAsync(context, "message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":30}}").ConfigureAwait(false);
     }
 
     private async Task AnthropicThinkingAndToolAsync(HttpContext context, string tool)
@@ -218,7 +233,29 @@ public sealed class ProviderBehaviourStub : IAsyncDisposable
         return null;
     }
 
+    // The request that continues a cut-off answer: its last message is the server's ask to go on.
+    private static bool IsContinuation(JsonNode body) => body["messages"]!.AsArray().LastOrDefault() is { } last && last["role"]!.GetValue<string>() == "user" && last.ToJsonString().Contains("cut off by the output length limit");
+
+    // What the real APIs refuse on a continuation: a thinking block of any message that is not the signature it was given (Anthropic), and an assistant message that comes back without the reasoning it produced (DeepSeek).
+    private static string ContinuationRefusal(JsonNode body)
+    {
+        foreach (var message in body["messages"]!.AsArray().Where(m => m!["role"]!.GetValue<string>() == "assistant" && m["content"] is JsonArray))
+            if (message!["content"]!.AsArray().Any(b => b!["type"]!.GetValue<string>() == "thinking" && b["signature"]!.GetValue<string>() != Signature))
+                return "Invalid `signature` in `thinking` block.";
+
+        return null;
+    }
+
     // ── DeepSeek-style Chat Completions ─────────────────────────────────────
+
+    // A thinking model's assistant message that precedes the request to go on must have its reasoning (the stub is one that insists, as DeepSeek does for the turn in progress).
+    private static bool ContinuedWithoutReasoning(JsonNode body)
+    {
+        var messages = body["messages"]!.AsArray();
+        var before = messages.Count >= 2 ? messages[^2] : null;
+
+        return before is not null && before["role"]!.GetValue<string>() == "assistant" && string.IsNullOrEmpty(before["reasoning_content"]?.GetValue<string>());
+    }
 
     private async Task OpenAiAsync(HttpContext context)
     {
@@ -233,13 +270,26 @@ public sealed class ProviderBehaviourStub : IAsyncDisposable
             return;
         }
 
+        if (IsContinuation(body) && ContinuedWithoutReasoning(body))
+        {
+            await RefuseAsync(context, 400, "{\"error\":{\"message\":\"Missing `reasoning_content` field in the assistant message\",\"type\":\"invalid_request_error\"}}").ConfigureAwait(false);
+
+            return;
+        }
+
         await BeginStreamAsync(context).ConfigureAwait(false);
 
         var tool = ToolToCall(body);
         var messages = body["messages"]!.AsArray();
         var answered = messages.Last()!["role"]!.GetValue<string>() == "tool";
 
-        if (answered)
+        if (CutOffFirst && !answered && !IsContinuation(body))
+        {
+            await WriteAsync(context, null, $"{{\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"{ReasoningCanary}\"}},\"finish_reason\":null}}]}}").ConfigureAwait(false);
+            await WriteAsync(context, null, "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Half an \"},\"finish_reason\":null}]}").ConfigureAwait(false);
+            await WriteAsync(context, null, "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"length\"}]}").ConfigureAwait(false);
+        }
+        else if (answered)
         {
             await WriteAsync(context, null, "{\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"All done.\"},\"finish_reason\":null}]}").ConfigureAwait(false);
             await WriteAsync(context, null, "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"stop\"}]}").ConfigureAwait(false);

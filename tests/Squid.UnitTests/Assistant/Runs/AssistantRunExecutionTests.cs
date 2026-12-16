@@ -1,3 +1,4 @@
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Squid.Api.Assistant;
@@ -29,6 +30,7 @@ public class AssistantRunExecutionTests
     private readonly FakeAssistantModelDataProvider _settings = new();
     private readonly RunGateKit _gate;
     private readonly Mock<IPlanApprovals> _approvals = new();
+    private readonly ImmediateRetryPacing _pacing = new();
     private readonly ScriptedToolExecutor _tools;
     private readonly ClaimedRun _claim = new(Guid.NewGuid(), Guid.NewGuid(), 1, AssistantRunStatus.Running);
 
@@ -55,7 +57,7 @@ public class AssistantRunExecutionTests
 
         space.Setup(s => s.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 7, Name = "Payments" });
 
-        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, Catalog(), space.Object, _gate.Gate, _approvals.Object);
+        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, Catalog(), space.Object, _gate.Gate, _approvals.Object, _pacing);
 
         await execution.RunAsync(claim ?? _claim, workerToken);
     }
@@ -195,10 +197,10 @@ public class AssistantRunExecutionTests
     }
 
     [Fact]
-    public async Task AnAnswerCutOffByTheOutputLimit_IsSavedAsFarAsItWent_AndFailsTheRunAsLimitReached()
+    public async Task AnAnswerCutOffByTheOutputLimit_ThatTheModelCannotContinue_IsSavedAsFarAsItWent_AndFailsTheRunAsLimitReached()
     {
         Configure(new AssistantModelOptions { MaxOutputTokens = 777 });
-        _model = new ScriptedModel((_, _) => ScriptedModel.Text("The projects are alp", ModelStopReason.MaxTokens));
+        _model = new ScriptedModel((n, _) => n == 1 ? ScriptedModel.Text("The projects are alp", ModelStopReason.MaxTokens) : ScriptedModel.Text(string.Empty, ModelStopReason.MaxTokens));
 
         await RunAsync();
 
@@ -287,6 +289,50 @@ public class AssistantRunExecutionTests
         _model.Requests.Count.ShouldBe(1, "and it stopped asking the model");
     }
 
+    public static IEnumerable<object[]> ShortDatabaseFailures() =>
+    [
+        [new Npgsql.NpgsqlException("the connection broke", new IOException("reset by peer"))],
+        [new TimeoutException("the command timed out")],
+        [new InvalidOperationException("wrapped", new Npgsql.NpgsqlException("the connection broke", new IOException("reset by peer")))]
+    ];
+
+    [Theory]
+    [MemberData(nameof(ShortDatabaseFailures))]
+    public async Task AShortDatabaseFailure_WritingAnEvent_DoesNotEndTheRun_ItsLeaseRunsOutAndAnotherWorkerTakesItOver(Exception failure)
+    {
+        _model = new ScriptedModel((_, _) => ScriptedModel.Text("an answer"));
+        _store.BeforeEventWrite = count => { if (count == 1) throw failure; };
+
+        await RunAsync();
+
+        _store.Outcome.ShouldBeNull("the run is not failed as Internal: it continues elsewhere");
+        _store.Ended.ShouldBeFalse();
+        _store.Released.ShouldBeEmpty("nothing is written to a database that just failed; the lease runs out, and the takeover counts toward its bound");
+    }
+
+    [Fact]
+    public async Task AShortDatabaseFailure_SavingATurn_DoesNotEndTheRun_Either()
+    {
+        _model = new ScriptedModel((_, _) => ScriptedModel.Text("an answer"));
+        _store.BeforeTurnWrite = () => throw new Npgsql.NpgsqlException("the connection broke", new IOException("reset by peer"));
+
+        await RunAsync();
+
+        _store.Outcome.ShouldBeNull();
+        _store.Messages.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ADatabaseFailureThatIsNotShort_StillEndsTheRunAsInternal()
+    {
+        _model = new ScriptedModel((_, _) => ScriptedModel.Text("an answer"));
+        _store.BeforeEventWrite = count => { if (count == 1) throw new InvalidOperationException("a constraint failed"); };
+
+        await RunAsync();
+
+        _store.Outcome.ErrorKind.ShouldBe(AssistantRunErrorKind.Internal);
+    }
+
     [Fact]
     public async Task AWorkerThatIsShuttingDown_WritesNothingButReleasesItsLease_SoTheRunIsTakenOverAtOnce()
     {
@@ -326,7 +372,7 @@ public class AssistantRunExecutionTests
     [Fact]
     public async Task AnAssistantWithNoSettingsRowAtAll_FailsTheRunAsDisabled_Too()
     {
-        var execution = new AssistantRunExecution(_store, new FakeAssistantModelDataProvider(), new ModelClientRegistry([new ScriptedModel((_, _) => ScriptedModel.Text("never"))]), _tools, Catalog(), new Mock<ISpaceDataProvider>().Object, _gate.Gate, _approvals.Object);
+        var execution = new AssistantRunExecution(_store, new FakeAssistantModelDataProvider(), new ModelClientRegistry([new ScriptedModel((_, _) => ScriptedModel.Text("never"))]), _tools, Catalog(), new Mock<ISpaceDataProvider>().Object, _gate.Gate, _approvals.Object, _pacing);
 
         await execution.RunAsync(_claim, CancellationToken.None);
 

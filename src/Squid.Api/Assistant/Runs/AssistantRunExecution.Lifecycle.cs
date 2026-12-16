@@ -1,4 +1,5 @@
 using Squid.Api.Assistant.Runs.Exceptions;
+using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Assistant.Runs;
 using Squid.Message.Enums.Assistant;
 
@@ -67,7 +68,7 @@ public sealed partial class AssistantRunExecution
         await runs.FinishAsync(_ctx.Claim.RunId, _ctx.Claim.Attempt, outcome, CancellationToken.None);
     }
 
-    // The run's last write, whatever stopped it. A worker that lost the run, or is shutting down, writes nothing: its lease runs out and another worker finishes the run.
+    // The run's last write, whatever stopped it. A worker that lost the run writes nothing, nor does one that met a short database failure (writing the end would fail the same way, and the run is fine): its lease runs out, another worker takes it over, and the takeovers it causes without progress are bounded like any. A worker that is shutting down gives the run back.
     private async Task EndAsync(Exception ex)
     {
         if (_ctx.Lost || ex is AssistantRunLostException or AssistantRunAwaitingApprovalException) return;
@@ -79,9 +80,16 @@ public sealed partial class AssistantRunExecution
             return;
         }
 
+        if (PostgresTransientFailureClassifier.IsTransient(ex))
+        {
+            Log.Warning(ex, "Assistant run {RunId} met a short database failure; its lease will run out and another worker takes it over", _ctx.Claim.RunId);
+
+            return;
+        }
+
         try
         {
-            await FinishAsync(OutcomeOf(ex));
+            await FinishAsync(ex is AssistantRunAlreadyAnsweredException ? new RunOutcome(AssistantRunStatus.Completed) : OutcomeOf(ex));
         }
         catch (Exception writeFailure)
         {

@@ -28,6 +28,16 @@ public sealed record StubTurn(IReadOnlyList<string> TextDeltas, IReadOnlyList<St
     /// <summary>Reset the connection after the text and the hold, instead of finishing the turn: a peer that vanished mid-answer.</summary>
     public bool Abort { get; init; }
 
+    /// <summary>Finish as an answer the output limit cut off (<c>length</c> / <c>max_tokens</c>) instead of a complete one.</summary>
+    public bool CutOff { get; init; }
+
+    /// <summary>Answer with this HTTP status and no stream at all (a 503, a 429), with <see cref="Headers"/>.</summary>
+    public int? Status { get; init; }
+
+    public IReadOnlyDictionary<string, string> Headers { get; init; }
+
+    public static StubTurn Fail(int status, params (string Name, string Value)[] headers) => new([]) { Status = status, Headers = headers.ToDictionary(h => h.Name, h => h.Value) };
+
     public static StubTurn Say(params string[] deltas) => new(deltas);
 
     public static StubTurn Call(string text, params StubToolCall[] calls) => new(text == null ? [] : [text], calls);
@@ -117,9 +127,11 @@ public sealed class StubModelServer : IAsyncDisposable
 
         if (!await AcceptAsync(context, received).ConfigureAwait(false)) return;
 
-        await StartStreamAsync(context).ConfigureAwait(false);
-
         var turn = ScriptedTurn(context);
+
+        if (await RefuseAsync(context, turn).ConfigureAwait(false)) return;
+
+        await StartStreamAsync(context).ConfigureAwait(false);
 
         if (turn != null) await ScriptedOpenAiAsync(context, turn).ConfigureAwait(false);
         else foreach (var data in Answer == StubAnswer.CallsTool ? OpenAiToolCall() : OpenAiText()) await WriteAsync(context, null, data).ConfigureAwait(false);
@@ -135,9 +147,11 @@ public sealed class StubModelServer : IAsyncDisposable
 
         if (!await AcceptAsync(context, context.Request.Headers["x-api-key"].ToString()).ConfigureAwait(false)) return;
 
-        await StartStreamAsync(context).ConfigureAwait(false);
-
         var turn = ScriptedTurn(context);
+
+        if (await RefuseAsync(context, turn).ConfigureAwait(false)) return;
+
+        await StartStreamAsync(context).ConfigureAwait(false);
 
         if (turn != null) await ScriptedAnthropicAsync(context, turn).ConfigureAwait(false);
         else foreach (var (name, data) in Answer == StubAnswer.CallsTool ? AnthropicToolCall() : AnthropicText()) await WriteAsync(context, name, data).ConfigureAwait(false);
@@ -172,6 +186,18 @@ public sealed class StubModelServer : IAsyncDisposable
         await context.Response.WriteAsync($"{{\"error\":{{\"message\":\"{BodyCanary} bad key {receivedKey}\"}}}}").ConfigureAwait(false);
 
         return false;
+    }
+
+    // A scripted turn that is a failed status: the answer is that status (and its headers) and nothing else.
+    private static Task<bool> RefuseAsync(HttpContext context, StubTurn turn)
+    {
+        if (turn?.Status is not { } status) return Task.FromResult(false);
+
+        context.Response.StatusCode = status;
+
+        foreach (var (name, value) in turn.Headers ?? new Dictionary<string, string>()) context.Response.Headers[name] = value;
+
+        return Task.FromResult(true);
     }
 
     private static Task StartStreamAsync(HttpContext context)
@@ -229,7 +255,7 @@ public sealed class StubModelServer : IAsyncDisposable
             await WriteAsync(context, null, $"{{\"choices\":[{{\"index\":0,\"delta\":{{\"tool_calls\":[{{\"index\":{i},\"function\":{{\"arguments\":{Json(calls[i].ArgumentsJson)}}}}}]}},\"finish_reason\":null}}]}}").ConfigureAwait(false);
         }
 
-        await WriteAsync(context, null, $"{{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"{(calls.Count > 0 ? "tool_calls" : "stop")}\"}}]}}").ConfigureAwait(false);
+        await WriteAsync(context, null, $"{{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"{(turn.CutOff ? "length" : calls.Count > 0 ? "tool_calls" : "stop")}\"}}]}}").ConfigureAwait(false);
         await WriteAsync(context, null, "{\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}").ConfigureAwait(false);
     }
 
@@ -270,7 +296,7 @@ public sealed class StubModelServer : IAsyncDisposable
             index++;
         }
 
-        await WriteAsync(context, "message_delta", $"{{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"{(calls.Count > 0 ? "tool_use" : "end_turn")}\"}},\"usage\":{{\"output_tokens\":5}}}}").ConfigureAwait(false);
+        await WriteAsync(context, "message_delta", $"{{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"{(turn.CutOff ? "max_tokens" : calls.Count > 0 ? "tool_use" : "end_turn")}\"}},\"usage\":{{\"output_tokens\":5}}}}").ConfigureAwait(false);
         await WriteAsync(context, "message_stop", "{\"type\":\"message_stop\"}").ConfigureAwait(false);
     }
 

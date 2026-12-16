@@ -17,7 +17,7 @@ namespace Squid.Api.Controllers;
 [Authorize]
 [Route("api/assistant-conversations")]
 [CanonicalRoutes("2026-12-16")]
-public class AssistantConversationController(IMediator mediator, IAssistantEventStream events) : ControllerBase
+public class AssistantConversationController(IMediator mediator, IAssistantEventStream events, IHostApplicationLifetime lifetime) : ControllerBase
 {
     private static readonly JsonSerializerOptions EventJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -100,7 +100,8 @@ public class AssistantConversationController(IMediator mediator, IAssistantEvent
 
     /// <summary>
     /// The run's events as server-sent events, from the first after <paramref name="after"/> (the <c>id</c> of the last event a client saw), until the run's final event or the client leaves. Read
-    /// from the table, so any replica serves it. The run is looked up first, so a run that is not the caller's answers a plain 404 before the stream starts.
+    /// from the table, so any replica serves it. The run is looked up first, so a run that is not the caller's answers a plain 404 before the stream starts. When the server is stopping the stream ends (the client reconnects, to
+    /// another replica): the host waits for open responses before it stops the background workers, so a stream left open would hold every run of this replica back from being handed over.
     /// </summary>
     [CanonicalRoute("GET", "{conversationId}/runs/{runId}/events")]
     [Produces("text/event-stream")]
@@ -111,7 +112,9 @@ public class AssistantConversationController(IMediator mediator, IAssistantEvent
 
         StartStream();
 
-        await WriteEventsAsync(events.StreamAsync(conversationId, runId, after, ct), ct).ConfigureAwait(false);
+        using var untilStopping = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
+
+        await WriteEventsAsync(events.StreamAsync(conversationId, runId, after, untilStopping.Token), untilStopping.Token).ConfigureAwait(false);
     }
 
     private void StartStream()

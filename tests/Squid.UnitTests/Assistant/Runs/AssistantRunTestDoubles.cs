@@ -47,6 +47,8 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
 
     public Action<int> BeforeEventWrite { get; set; }
 
+    public Action BeforeTurnWrite { get; set; }
+
     public Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct) => Task.FromResult<ClaimedRun>(null);
 
     public Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct) => Task.FromResult(attempt == HeldAttempt ? Renewal : null);
@@ -66,6 +68,8 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
 
     public Task<bool> AppendTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, CancellationToken ct)
     {
+        BeforeTurnWrite?.Invoke();
+
         lock (_lock)
         {
             if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
@@ -77,6 +81,29 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
             return Task.FromResult(true);
         }
     }
+
+    public Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct)
+    {
+        BeforeTurnWrite?.Invoke();
+
+        lock (_lock)
+        {
+            if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
+
+            Messages.AddRange(messages);
+            Events.AddRange(events);
+            Turns++;
+            Usage = new ModelUsage(Usage.InputTokens + usage.InputTokens, Usage.OutputTokens + usage.OutputTokens);
+            Ended = true;
+            Outcome = new RunOutcome(AssistantRunStatus.Completed);
+            CompletedWithTurn++;
+
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <summary>How many runs ended through the one write that saves the last turn and finishes the run.</summary>
+    public int CompletedWithTurn { get; private set; }
 
     public Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct)
     {
@@ -240,4 +267,24 @@ internal sealed class RunGateKit
     public Mock<ISpaceAgentPolicyService> Policies { get; } = new();
 
     public AssistantRunGate Gate { get; }
+}
+
+/// <summary>Retry waits that take no time: each wait is recorded, and a test can make one block until the run is cancelled.</summary>
+internal sealed class ImmediateRetryPacing : IAssistantRetryPacing
+{
+    public List<TimeSpan> Waits { get; } = [];
+
+    public double Jitter() => 0;
+
+    /// <summary>Something that happens during the wait before a retry (a person cancels the run): the way a test changes the world in the middle of a backoff.</summary>
+    public Func<CancellationToken, Task> DuringWait { get; set; }
+
+    public async Task DelayAsync(TimeSpan wait, CancellationToken ct)
+    {
+        Waits.Add(wait);
+
+        if (DuringWait != null) await DuringWait(ct);
+
+        ct.ThrowIfCancellationRequested();
+    }
 }

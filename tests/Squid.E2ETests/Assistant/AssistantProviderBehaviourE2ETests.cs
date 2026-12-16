@@ -278,4 +278,42 @@ public class AssistantProviderBehaviourE2ETests : IClassFixture<ApiHostE2EFixtur
 
         throw new TimeoutException($"Timed out after {seconds}s waiting for: {what}.");
     }
+
+    // ── A cut-off answer of a model that thinks ─────────────────────────────
+
+    [Theory]
+    [InlineData("openai-chat")]
+    [InlineData("anthropic")]
+    public async Task ACutOffAnswerOfAModelThatThinks_IsContinuedWithoutARefusal_AndTheToolTurnThatFollowsIsNotRefused_Either(string format)
+    {
+        await EnableAsync(format);
+
+        _stub.CutOffFirst = true;
+
+        var (conversation, run) = await RunAsync();
+
+        run["status"]!.GetValue<string>().ShouldBe("Completed", run.ToJsonString());
+        _stub.Statuses.ShouldAllBe(s => s == 200, "no request was refused: the continuation carried what the provider insists on, and the saved message is one the next request can carry");
+        _stub.Bodies.Count.ShouldBe(3, "the cut-off call, the continuation (which asks for a tool), the call that follows the tool");
+
+        var continuation = _stub.Bodies[1]!;
+        var messages = continuation["messages"]!.AsArray();
+
+        messages.Last()!.ToJsonString().ShouldContain("cut off by the output length limit");
+
+        var carried = messages[^2]!;
+
+        carried["role"]!.GetValue<string>().ShouldBe("assistant");
+
+        if (format == "openai-chat") carried["reasoning_content"]!.GetValue<string>().ShouldBe(ProviderBehaviourStub.ReasoningCanary, "DeepSeek refuses an assistant message that comes back without its reasoning");
+        else carried.ToJsonString().ShouldNotContain(ProviderBehaviourStub.Signature, Case.Sensitive, "Anthropic takes the thinking back only in the turn in progress; an earlier assistant message goes without it");
+
+        var saved = (await ConversationRawAsync(conversation));
+
+        saved.ShouldContain("Half an ");
+        saved.ShouldContain("All done.");
+        saved.ShouldNotContain("cut off by the output length limit");
+        saved.ShouldNotContain(ProviderBehaviourStub.Signature);
+        saved.ShouldNotContain(ProviderBehaviourStub.ReasoningCanary);
+    }
 }

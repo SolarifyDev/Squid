@@ -10,17 +10,20 @@ namespace Squid.Core.Services.Assistant.Runs;
 public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 {
     /// <summary>
-    /// The claim: the oldest queued run, one a dead worker left (lease expired) in Running or Cancelling, or one waiting for an approval whose expiry has passed. Queued and AwaitingApproval become Running; a Cancelling
-    /// run stays Cancelling so its new worker ends it. A run that was waiting still carries what it waited for (the awaiting columns), which is how its worker knows to settle that first.
+    /// The claim, fairly: among the runs that can be claimed (queued; one a dead worker left, lease expired, in Running or Cancelling; one waiting for an approval whose expiry has passed), first a run woken from an approval
+    /// (it still carries what it waited for, and the person who decided is watching), then the run of the person with the fewest runs in progress (Running or Cancelling with a live lease: so one person's many runs
+    /// do not keep everyone else waiting), then the oldest. Queued and AwaitingApproval become Running; a Cancelling run stays Cancelling so its new worker ends it. <c>FOR UPDATE OF r SKIP LOCKED</c> keeps two replicas
+    /// from getting the same run; counting the runs in progress once, from the small set that is in progress, keeps the claim on the partial index of the active runs however many runs have finished.
     /// </summary>
     public const string ClaimSql = """
+        WITH busy AS (SELECT c2.user_id, count(*) AS runs FROM assistant_run r2 JOIN assistant_conversation c2 ON c2.id = r2.conversation_id WHERE r2.status IN ('Running', 'Cancelling') AND r2.lease_until >= now() GROUP BY c2.user_id)
         UPDATE assistant_run SET status = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN 'Running' ELSE status END, attempt = attempt + 1, takeovers = takeovers + CASE WHEN status IN ('Running', 'Cancelling') THEN 1 ELSE 0 END, lease_owner = $1, lease_until = now() + make_interval(secs => $2), started_date = COALESCE(started_date, now())
-        WHERE id = (SELECT id FROM assistant_run WHERE status = 'Queued' OR (status IN ('Running', 'Cancelling') AND lease_until < now()) OR (status = 'AwaitingApproval' AND awaiting_until < now()) ORDER BY created_date FOR UPDATE SKIP LOCKED LIMIT 1)
+        WHERE id = (SELECT r.id FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id LEFT JOIN busy ON busy.user_id = c.user_id WHERE r.status = 'Queued' OR (r.status IN ('Running', 'Cancelling') AND r.lease_until < now()) OR (r.status = 'AwaitingApproval' AND r.awaiting_until < now()) ORDER BY CASE WHEN r.awaiting_plan_id IS NOT NULL THEN 0 ELSE 1 END, COALESCE(busy.runs, 0), r.created_date FOR UPDATE OF r SKIP LOCKED LIMIT 1)
         RETURNING id, conversation_id, attempt, status, awaiting_plan_id, awaiting_tool_call_id, awaiting_arguments_json, awaiting_until
         """;
 
     /// <summary>
-    /// How many times a run may be taken over from a worker that stopped on it (the lease ran out while it was Running) before the claim ends it instead. Every attempt restarts the turn count and the run's
+    /// How many times in a row, without a saved turn in between, a run may be taken over from a worker that stopped on it (the lease ran out while it was Running) before the claim ends it instead. Every attempt restarts the turn count and the run's
     /// duration, so without a limit a run that keeps crashing its worker is claimed forever and keeps spending model tokens. A wake from an approval is not a takeover; a Cancelling run is always taken over, to end it.
     /// </summary>
     public const int MaxTakeovers = 3;
@@ -55,7 +58,11 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
     /// <summary>The fence: locks the run's row when, and only when, the attempt still holds it. Every write of a run goes through it, in the transaction that makes the write.</summary>
     public const string FenceSql = "SELECT conversation_id FROM assistant_run WHERE id = $1 AND attempt = $2 AND status IN ('Running', 'Cancelling') FOR UPDATE";
 
-    private const string ReleaseSql = "UPDATE assistant_run SET lease_until = now() WHERE id = $1 AND attempt = $2 AND status IN ('Running', 'Cancelling')";
+    /// <summary>
+    /// A clean release: a Running run goes back to Queued with no owner, so the next claim is a plain claim and not a takeover (a worker that is only shutting down has not failed the run, and a rolling deploy must not use up its
+    /// <see cref="MaxTakeovers"/>). A Cancelling run stays Cancelling, with its lease let go, so its next worker ends it. Compare-and-set on the attempt: once Queued the old attempt's writes are refused, as they are after a takeover.
+    /// </summary>
+    public const string ReleaseSql = "UPDATE assistant_run SET status = CASE WHEN status = 'Running' THEN 'Queued' ELSE status END, lease_owner = CASE WHEN status = 'Running' THEN NULL ELSE lease_owner END, lease_until = now() WHERE id = $1 AND attempt = $2 AND status IN ('Running', 'Cancelling')";
 
     private const string OwnerSql = "SELECT user_id, space_id, title FROM assistant_conversation WHERE id = $1";
 
@@ -63,7 +70,8 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
     private const string InsertMessageSql = "INSERT INTO assistant_message (conversation_id, seq, role, content_json) SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3 FROM assistant_message WHERE conversation_id = $1";
 
-    private const string AddUsageSql = "UPDATE assistant_run SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3 WHERE id = $1";
+    /// <summary>What a saved turn costs, and the proof that the run is getting somewhere: <c>takeovers</c> counts only the crashes since the last saved turn, so a long run that is taken over now and then never uses it up.</summary>
+    public const string AddUsageSql = "UPDATE assistant_run SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3, takeovers = 0 WHERE id = $1";
 
     private const string TouchConversationSql = "UPDATE assistant_conversation SET updated_date = now() WHERE id = $1";
 
@@ -123,13 +131,40 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
         if (conversationId == null) return await RollBackAsync(transaction).ConfigureAwait(false);
 
-        foreach (var message in messages) await AssistantDb.ExecuteAsync(connection, transaction, InsertMessageSql, conversationId.Value, AssistantMessageJson.RoleOf(message), AssistantMessageJson.Serialize(message)).ConfigureAwait(false);
-
-        await AssistantDb.ExecuteAsync(connection, transaction, AddUsageSql, runId, (long)usage.InputTokens, (long)usage.OutputTokens).ConfigureAwait(false);
-        await AssistantDb.ExecuteAsync(connection, transaction, TouchConversationSql, conversationId.Value).ConfigureAwait(false);
+        await WriteTurnAsync(connection, transaction, conversationId.Value, runId, messages, usage).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         return true;
+    }
+
+    public async Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct)
+    {
+        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var conversationId = await FenceAsync(connection, transaction, runId, attempt, ct).ConfigureAwait(false);
+
+        if (conversationId == null) return await RollBackAsync(transaction).ConfigureAwait(false);
+
+        var outcome = new RunOutcome(AssistantRunStatus.Completed);
+
+        await WriteTurnAsync(connection, transaction, conversationId.Value, runId, messages, usage).ConfigureAwait(false);
+        await InsertEventsAsync(connection, transaction, runId, events).ConfigureAwait(false);
+
+        var totals = await AssistantDb.QueryAsync(connection, transaction, FinishSql, [runId, outcome.Status.ToString(), null, null], r => (Input: r.GetInt64(0), Output: r.GetInt64(1)), ct).ConfigureAwait(false);
+
+        await InsertEventsAsync(connection, transaction, runId, FinalEvents(outcome, totals.Single())).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        return true;
+    }
+
+    private static async Task WriteTurnAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid conversationId, Guid runId, IReadOnlyList<ModelMessage> messages, ModelUsage usage)
+    {
+        foreach (var message in messages) await AssistantDb.ExecuteAsync(connection, transaction, InsertMessageSql, conversationId, AssistantMessageJson.RoleOf(message), AssistantMessageJson.Serialize(message)).ConfigureAwait(false);
+
+        await AssistantDb.ExecuteAsync(connection, transaction, AddUsageSql, runId, (long)usage.InputTokens, (long)usage.OutputTokens).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, TouchConversationSql, conversationId).ConfigureAwait(false);
     }
 
     public async Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct)

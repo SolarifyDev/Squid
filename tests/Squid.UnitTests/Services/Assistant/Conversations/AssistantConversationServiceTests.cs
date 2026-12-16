@@ -4,6 +4,7 @@ using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runs;
 using Squid.Core.Services.Identity;
 using Squid.Message.Commands.Assistant;
 using Squid.Message.Enums.AiAgents;
@@ -26,6 +27,7 @@ public class AssistantConversationServiceTests
     private readonly Mock<ISpaceMembershipResolver> _membership = new();
     private readonly Mock<ICallerOriginAccessor> _origin = new();
     private readonly Mock<ICurrentUser> _user = new();
+    private readonly Mock<IAssistantRunWake> _wake = new();
     private readonly FakeAssistantModelDataProvider _settings = new();
 
     private readonly AssistantConversationDto _own = new() { Id = Guid.NewGuid(), SpaceId = 7, Title = "t" };
@@ -45,11 +47,29 @@ public class AssistantConversationServiceTests
 
     private void Enable(bool enabled) => _settings.SaveAsync(new AssistantModelSettings { Enabled = enabled }, CancellationToken.None).GetAwaiter().GetResult();
 
-    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object);
+    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object, _wake.Object);
 
     private static CreateAssistantConversationCommand Create(int? space = 7) => new() { SpaceId = space, Title = " My chat " };
 
     private SendAssistantMessageCommand Send(string text = " what environments exist ") => new() { ConversationId = _own.Id, Text = text };
+
+    [Fact]
+    public async Task ASentMessage_WakesThisReplicasWorker_SoItsRunDoesNotWaitForTheIdlePolling()
+    {
+        await Service().SendAsync(Send(), CancellationToken.None);
+
+        _wake.Verify(w => w.Signal(), Times.Once);
+    }
+
+    [Fact]
+    public async Task AMessageTheStoreRefuses_WakesNothing()
+    {
+        _store.Setup(s => s.SendAsync(_own.Id, UserId, It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new AssistantTooManyRunsException(10));
+
+        await Should.ThrowAsync<AssistantTooManyRunsException>(() => Service().SendAsync(Send(), CancellationToken.None));
+
+        _wake.Verify(w => w.Signal(), Times.Never);
+    }
 
     [Fact]
     public async Task Create_StartsAConversationOfTheCaller_InAMemberSpaceWhereAgentsAreNotDisabled_WithATrimmedTitle()

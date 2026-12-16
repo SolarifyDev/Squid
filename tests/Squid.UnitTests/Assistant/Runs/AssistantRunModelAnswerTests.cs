@@ -32,7 +32,7 @@ public class AssistantRunModelAnswerTests
         space.Setup(s => s.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 7, Name = "Payments" });
 
         var catalog = new McpToolCatalog(null, null, null, [McpToolDefinition.NamedRead("squid_call_read", "Read", "reads")]);
-        var execution = new AssistantRunExecution(store, settings, new ModelClientRegistry([model]), tools, catalog, space.Object, new RunGateKit(settings).Gate, new Mock<IPlanApprovals>().Object);
+        var execution = new AssistantRunExecution(store, settings, new ModelClientRegistry([model]), tools, catalog, space.Object, new RunGateKit(settings).Gate, new Mock<IPlanApprovals>().Object, new ImmediateRetryPacing());
 
         await execution.RunAsync(new ClaimedRun(Guid.NewGuid(), Guid.NewGuid(), 1, AssistantRunStatus.Running), CancellationToken.None);
 
@@ -71,10 +71,10 @@ public class AssistantRunModelAnswerTests
     }
 
     [Fact]
-    public async Task AnAnswerCutOffByTheOutputLimit_IsSavedWithoutItsProviderState_ItsThinkingIsUnfinished()
+    public async Task AnAnswerCutOffByTheOutputLimit_ThatCannotBeContinued_IsSavedWithoutItsProviderState_ItsThinkingIsUnfinished()
     {
         var state = new ModelProviderState("scripted", "m", "[{\"type\":\"thinking\",\"thinking\":\"cut\",\"signature\":\"\"}]");
-        var model = new ScriptedModel((_, _) => Finish(ModelMessage.FromAssistant("partial", null, state), ModelStopReason.MaxTokens));
+        var model = new ScriptedModel((n, _) => n == 1 ? Finish(ModelMessage.FromAssistant("partial", null, state), ModelStopReason.MaxTokens) : Finish(ModelMessage.FromAssistant(null), ModelStopReason.MaxTokens));
 
         var (store, _) = await RunAsync(model);
 

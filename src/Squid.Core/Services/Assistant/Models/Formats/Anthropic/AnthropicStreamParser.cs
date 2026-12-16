@@ -65,7 +65,7 @@ public sealed class AnthropicStreamParser(string model = null)
     public IEnumerable<ModelStreamEvent> End()
     {
         if (_stopReason == null)
-            throw new ModelResponseInvalidException("the stream ended before the answer finished");
+            throw new ModelStreamEndedEarlyException();
 
         var message = ModelMessage.FromAssistant(_text.Length == 0 ? null : _text.ToString(), _completed.ToList(), BuildProviderState());
 

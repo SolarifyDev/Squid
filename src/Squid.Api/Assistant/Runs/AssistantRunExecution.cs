@@ -11,11 +11,11 @@ using Squid.Message.Enums.Assistant;
 namespace Squid.Api.Assistant.Runs;
 
 /// <summary>
-/// One run, start to finish, on the worker that claimed it: heartbeat → not already cancelled → settings → owner → still allowed → messages → request parts → started → settle what it waited for → turns → finished. Each
+/// One run, start to finish, on the worker that claimed it: heartbeat → not already cancelled → settings → owner → still allowed → messages → request parts → started → settle what it waited for → not already answered → turns (the last turn finishes the run in the same write). Each
 /// step enriches <c>_ctx</c> or throws the exception of its own exit reason; <see cref="EndAsync"/> turns that into the run's last write. Every write of the run is compare-and-set on the attempt
 /// (see <see cref="IAssistantRunStore"/>): a worker that lost the run learns it from a refused write and writes nothing more.
 /// </summary>
-public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssistantModelDataProvider settingsProvider, IModelClientRegistry clients, IAssistantToolExecutor tools, McpToolCatalog catalog, ISpaceDataProvider spaces, IAssistantRunGate gate, IPlanApprovals approvals)
+public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssistantModelDataProvider settingsProvider, IModelClientRegistry clients, IAssistantToolExecutor tools, McpToolCatalog catalog, ISpaceDataProvider spaces, IAssistantRunGate gate, IPlanApprovals approvals, IAssistantRetryPacing pacing)
 {
     private RunContext _ctx;
 
@@ -37,8 +37,8 @@ public sealed partial class AssistantRunExecution(IAssistantRunStore runs, IAssi
             BuildRequestParts();
             await EmitStartedAsync();
             await ResolveAwaitedApprovalAsync();
+            EnsureNotAlreadyAnswered();
             await RunTurnsAsync();
-            await FinishAsync(new RunOutcome(AssistantRunStatus.Completed));
         }
         catch (Exception ex)
         {

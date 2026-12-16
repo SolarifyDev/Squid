@@ -52,8 +52,26 @@ public sealed partial class AssistantRunExecution
         public StringBuilder PendingText { get; } = new();
         public DateTime LastFlush { get; set; } = DateTime.UtcNow;
 
+        // Whether text of the model call being streamed reached the stream: a retry of that call has to tell the client to drop it.
+        public bool TextShown { get; set; }
+
+        // An answer the output limit cut off, carried until the model has finished it: its text so far, what its calls cost, whether the next request asks to continue, and how many cut-offs in a row added no text.
+        public StringBuilder Carry { get; } = new();
+        public ModelUsage CarryUsage { get; set; }
+        public ModelProviderState CarryState { get; set; }
+        public bool Continuing { get; set; }
+        public int FruitlessContinuations { get; set; }
+
         public TimeSpan? ArmedRunDuration { get; set; }
         public bool TimedOut => Duration.IsCancellationRequested;
+
+        public void ClearCarry()
+        {
+            Carry.Clear();
+            CarryUsage = null;
+            CarryState = null;
+            FruitlessContinuations = 0;
+        }
 
         public void Dispose()
         {
