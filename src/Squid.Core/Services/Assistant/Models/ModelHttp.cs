@@ -110,20 +110,26 @@ public sealed class ModelHttp(IModelHttpClientFactory httpClients) : IScopedDepe
     private static string DescribeTransportFailure(Exception ex) => ex is HttpRequestException { InnerException: System.Security.Authentication.AuthenticationException } ? "the TLS handshake failed" : "the host did not answer (check the address and that it is reachable from the server)";
 
     /// <summary>Maps a non-success status to its typed exception. Public so a format's unit tests pin the mapping.</summary>
-    public static void EnsureSuccess(HttpResponseMessage response) => EnsureSuccess((int)response.StatusCode);
+    public static void EnsureSuccess(HttpResponseMessage response) => EnsureSuccess((int)response.StatusCode, ModelRetryAdvice.Read(response));
 
-    public static void EnsureSuccess(int status)
+    public static void EnsureSuccess(int status, ModelRetryAdvice advice = null)
     {
         if (status is >= 200 and < 300) return;
 
-        throw status switch
-        {
-            >= 300 and < 400 => new ModelRedirectedException(status),
-            401 or 403 => new ModelUnauthorizedException(status),
-            404 => new ModelNotFoundException(),
-            429 => new ModelRateLimitedException(),
-            >= 500 => new ModelServerErrorException(status),
-            _ => new ModelResponseInvalidException($"HTTP {status}", status)
-        };
+        var failure = FailureOf(status);
+
+        failure.RetryAdvice = advice;
+
+        throw failure;
     }
+
+    private static ModelCallException FailureOf(int status) => status switch
+    {
+        >= 300 and < 400 => new ModelRedirectedException(status),
+        401 or 403 => new ModelUnauthorizedException(status),
+        404 => new ModelNotFoundException(),
+        429 => new ModelRateLimitedException(),
+        >= 500 => new ModelServerErrorException(status),
+        _ => new ModelResponseInvalidException($"HTTP {status}", status)
+    };
 }

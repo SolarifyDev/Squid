@@ -236,13 +236,18 @@ public class OpenAiChatModelClientTests
 
     [Theory]
     [InlineData("data: not json\n\n")]
-    [InlineData("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":null}]}\n\ndata: [DONE]\n\n")]
     [InlineData("data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"function\":{\"name\":\"echo\",\"arguments\":\"{broken\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")]
     [InlineData("data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"function\":{\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")]
     [InlineData("data: {\"choices\":\"wrong\"}\n\n")]
     public async Task MalformedOrUnfinishedStreams_AreInvalidResponses(string transcript)
     {
         await Should.ThrowAsync<ModelResponseInvalidException>(() => Parse(transcript));
+    }
+
+    [Fact]
+    public async Task AStreamThatEndsBeforeTheAnswerFinished_IsItsOwnFailure_SoItIsRetriedWhileAMalformedOneIsNot()
+    {
+        await Should.ThrowAsync<ModelStreamEndedEarlyException>(() => Parse("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":null}]}\n\ndata: [DONE]\n\n"));
     }
 
     private static async Task<List<ModelStreamEvent>> Parse(string transcript)

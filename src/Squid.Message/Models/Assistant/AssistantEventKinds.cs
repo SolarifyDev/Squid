@@ -9,6 +9,9 @@ public static class AssistantEventKinds
     /// <summary>A worker took over a run its first worker lost: text streamed since the last <see cref="TurnCompleted"/> belongs to a turn that starts again (payload: <c>attempt</c>).</summary>
     public const string RunResumed = "run.resumed";
 
+    /// <summary>A model call failed in a way worth trying again and will be, after a wait (payload: <c>attempt</c>: which retry it is, from 1; <c>waitSeconds</c>; <c>reason</c>: <c>rate_limited</c>, <c>server_error</c>, <c>unreachable</c>, <c>connection_lost</c>, <c>stream_ended_early</c>, <c>request_timeout</c> or <c>conflict</c>). When text of the turn had already been shown, a <see cref="RunResumed"/> follows at once: the turn starts again.</summary>
+    public const string ModelRetrying = "model.retrying";
+
     public const string TextDelta = "text.delta";
 
     public const string ToolStarted = "tool.started";

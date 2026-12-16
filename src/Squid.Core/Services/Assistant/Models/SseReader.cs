@@ -8,7 +8,7 @@ public sealed record SseEvent(string Event, string Data);
 
 /// <summary>
 /// Reads server-sent events (https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream): comment lines are ignored, an event ends at a blank line.
-/// Memory is bounded while reading: a line longer than <see cref="ModelStreamLimits.MaxSseLineChars"/>, or an event whose data is longer than <see cref="ModelStreamLimits.MaxSseEventChars"/>, fails before more of it is kept.
+/// Memory is bounded while reading, and so is the whole response (<see cref="ModelStreamLimits.MaxResponseBytes"/>, endless small events included): a line longer than <see cref="ModelStreamLimits.MaxSseLineChars"/>, or an event whose data is longer than <see cref="ModelStreamLimits.MaxSseEventChars"/>, fails before more of it is kept.
 /// </summary>
 public static class SseReader
 {
@@ -16,7 +16,7 @@ public static class SseReader
 
     public static async IAsyncEnumerable<SseEvent> ReadAsync(Stream stream, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        using var reader = new StreamReader(stream, Encoding.UTF8);
+        using var reader = new StreamReader(new TotalLimitedStream(stream), Encoding.UTF8);
         var lines = new BoundedLineReader(reader);
 
         string eventName = null;

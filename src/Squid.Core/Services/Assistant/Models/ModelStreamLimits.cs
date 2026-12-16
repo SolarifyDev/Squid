@@ -23,6 +23,15 @@ public static class ModelStreamLimits
     /// <summary>The tool calls of one turn.</summary>
     public const int MaxToolCallsPerTurn = 64;
 
+    /// <summary>Everything one response may carry in total, in bytes, whatever its events: an endpoint that streams endless small events never reaches the limits of one event, line or answer.</summary>
+    public const long MaxResponseBytes = 64L * 1024 * 1024;
+
+    public static void EnsureResponseFits(long readBytes, long maxBytes = MaxResponseBytes)
+    {
+        if (readBytes > maxBytes)
+            throw new ModelResponseInvalidException($"the response is longer than {maxBytes / (1024 * 1024)} MB");
+    }
+
     public static void EnsureAnswerTextFits(int keptChars, int addedChars)
     {
         if (keptChars + (long)addedChars > MaxAnswerTextChars)

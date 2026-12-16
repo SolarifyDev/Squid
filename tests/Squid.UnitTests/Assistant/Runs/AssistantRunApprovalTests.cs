@@ -36,6 +36,7 @@ public class AssistantRunApprovalTests
     private readonly FakeAssistantModelDataProvider _settings = new();
     private readonly RunGateKit _gate;
     private readonly Mock<IPlanApprovals> _approvals = new();
+    private readonly ImmediateRetryPacing _pacing = new();
     private readonly ScriptedToolExecutor _tools;
     private readonly Guid _runId = Guid.NewGuid();
 
@@ -67,7 +68,7 @@ public class AssistantRunApprovalTests
         space.Setup(s => s.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 7, Name = "Payments" });
 
         var catalog = new McpToolCatalog(null, null, null, [McpToolDefinition.NamedRead("squid_call_read", "Read", "reads")]);
-        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, catalog, space.Object, _gate.Gate, _approvals.Object);
+        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, catalog, space.Object, _gate.Gate, _approvals.Object, _pacing);
 
         await execution.RunAsync(claim, CancellationToken.None);
     }

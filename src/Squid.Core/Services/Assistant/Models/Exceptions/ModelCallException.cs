@@ -7,4 +7,7 @@ namespace Squid.Core.Services.Assistant.Models.Exceptions;
 public abstract class ModelCallException(string message, int? statusCode = null) : InvalidOperationException(message)
 {
     public int? StatusCode { get; } = statusCode;
+
+    /// <summary>What the provider said about trying again (<c>Retry-After</c>, <c>x-should-retry</c>); null when the failure did not come from a response or it said nothing.</summary>
+    public ModelRetryAdvice RetryAdvice { get; set; }
 }

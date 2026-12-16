@@ -32,6 +32,7 @@ public sealed partial class AssistantRunExecution
         var text = _ctx.PendingText.ToString();
 
         _ctx.PendingText.Clear();
+        _ctx.TextShown = true;
 
         await EmitAsync(AssistantEventKinds.TextDelta, new { text });
     }

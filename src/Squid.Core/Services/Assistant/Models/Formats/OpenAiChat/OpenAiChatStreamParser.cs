@@ -58,7 +58,7 @@ public sealed class OpenAiChatStreamParser
     public IEnumerable<ModelStreamEvent> End()
     {
         if (_finishReason == null)
-            throw new ModelResponseInvalidException("the stream ended before the answer finished");
+            throw new ModelStreamEndedEarlyException();
 
         var text = _text.Length == 0 ? null : _text.ToString();
         var message = ModelMessage.FromAssistant(text, _completed.ToList());

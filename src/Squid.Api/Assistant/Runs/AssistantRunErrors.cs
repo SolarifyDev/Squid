@@ -12,6 +12,7 @@ public static class AssistantRunErrors
         AssistantRunFailureException known => new RunFailure(known.Kind, known.Message),
         ModelUnauthorizedException => new RunFailure(AssistantRunErrorKind.ModelUnauthorized, "The model provider refused the API key. An administrator needs to check the assistant's settings."),
         ModelConnectionLostException => new RunFailure(AssistantRunErrorKind.ModelUnreachable, "The connection to the model was lost while it was answering. Try again in a moment."),
+        ModelStreamEndedEarlyException => new RunFailure(AssistantRunErrorKind.ModelUnreachable, "The connection to the model ended before it finished answering. Try again in a moment."),
         ModelUnreachableException => new RunFailure(AssistantRunErrorKind.ModelUnreachable, "The model provider could not be reached. Try again in a moment."),
         ModelRedirectedException => new RunFailure(AssistantRunErrorKind.ModelUnavailable, "The model endpoint redirected the request to another address, which the assistant does not follow. An administrator needs to set the final address in the assistant's settings."),
         ModelRateLimitedException => new RunFailure(AssistantRunErrorKind.ModelRateLimited, "The model provider is limiting requests. Try again in a moment."),
