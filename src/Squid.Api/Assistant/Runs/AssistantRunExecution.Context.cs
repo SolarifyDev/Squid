@@ -2,6 +2,7 @@ using System.Text;
 using Squid.Core.Persistence.Entities.Assistant;
 using Squid.Core.Services.Assistant.Models;
 using Squid.Core.Services.Assistant.Runs;
+using Squid.Core.Services.Assistant.Settings;
 using Squid.Message.Models.Assistant;
 using Squid.Message.Models.Plans;
 
@@ -33,12 +34,13 @@ public sealed partial class AssistantRunExecution
 
         // What the run works from.
         public AssistantModelSettings Settings { get; set; }
-        public AssistantModelLimits Limits { get; set; }
+        public AssistantRunLimits Limits { get; set; }
         public IModelClient Client { get; set; }
         public ModelConnection Connection { get; set; }
         public RunOwner Owner { get; set; }
         public string SpaceName { get; set; }
         public string SystemPrompt { get; set; }
+        public int FixedTokens { get; set; }
         public IReadOnlyList<ModelToolDefinition> Tools { get; set; }
         public List<ModelMessage> Messages { get; set; }
 
@@ -50,6 +52,7 @@ public sealed partial class AssistantRunExecution
         public StringBuilder PendingText { get; } = new();
         public DateTime LastFlush { get; set; } = DateTime.UtcNow;
 
+        public TimeSpan? ArmedRunDuration { get; set; }
         public bool TimedOut => Duration.IsCancellationRequested;
 
         public void Dispose()

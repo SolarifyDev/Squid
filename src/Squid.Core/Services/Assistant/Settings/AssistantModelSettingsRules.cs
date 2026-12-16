@@ -4,7 +4,7 @@ using Squid.Message.Models.Assistant;
 
 namespace Squid.Core.Services.Assistant.Settings;
 
-/// <summary>Pure rules for the settings: what a format and the limits allow, and when a stored key may be reused.</summary>
+/// <summary>Pure rules for the settings: what a format and the options allow, and when a stored key may be reused.</summary>
 public static class AssistantModelSettingsRules
 {
     public const int MaxModelLength = 255;
@@ -13,7 +13,7 @@ public static class AssistantModelSettingsRules
     public static string NormalizeEndpoint(string endpoint) => (endpoint ?? string.Empty).Trim().TrimEnd('/');
 
     /// <summary>What is wrong with the settings, empty when they are fine. <paramref name="apiKey"/> is the key that would be used (typed or reused).</summary>
-    public static List<string> Validate(AssistantModelFormatDescriptor format, string endpoint, string apiKey, string model, AssistantModelLimits limits)
+    public static List<string> Validate(AssistantModelFormatDescriptor format, string endpoint, string apiKey, string model, AssistantModelOptions options)
     {
         var problems = new List<string>();
 
@@ -23,7 +23,7 @@ public static class AssistantModelSettingsRules
         if (format.Fields.Any(f => f.Key == "apiKey" && f.Required) && string.IsNullOrEmpty(apiKey))
             problems.Add("\"API key\" is required");
 
-        problems.AddRange(CheckLimits(limits));
+        problems.AddRange(AssistantModelOptionCatalog.Validate(options));
 
         return problems;
     }
@@ -62,16 +62,4 @@ public static class AssistantModelSettingsRules
 
         return model.Length > MaxModelLength ? [$"\"Model\" must be at most {MaxModelLength} characters"] : [];
     }
-
-    private static IEnumerable<string> CheckLimits(AssistantModelLimits limits)
-    {
-        if (limits == null) return ["Limits are required"];
-
-        return Range("Max concurrent conversations", limits.MaxConcurrentConversations, 1, 50)
-            .Concat(Range("Max turns per run", limits.MaxTurnsPerRun, 1, 100))
-            .Concat(Range("Max output tokens per turn", limits.MaxOutputTokensPerTurn, 64, 200000))
-            .Concat(Range("Max run duration (seconds)", limits.MaxRunDurationSeconds, 10, 3600));
-    }
-
-    private static IEnumerable<string> Range(string label, int value, int min, int max) => value >= min && value <= max ? [] : [$"\"{label}\" must be between {min} and {max}"];
 }

@@ -7,9 +7,9 @@ namespace Squid.Core.Services.Assistant.Settings;
 
 public sealed partial class AssistantModelSettingsService
 {
-    private static void EnsureValid(IModelClient client, string endpoint, string apiKey, string model, AssistantModelLimits limits)
+    private static void EnsureValid(IModelClient client, string endpoint, string apiKey, string model, AssistantModelOptions options)
     {
-        var problems = AssistantModelSettingsRules.Validate(client.Describe(), endpoint, apiKey, model?.Trim(), limits);
+        var problems = AssistantModelSettingsRules.Validate(client.Describe(), endpoint, apiKey, model?.Trim(), options);
 
         if (problems.Count > 0) throw new AssistantModelSettingsInvalidException(problems);
     }
@@ -21,10 +21,6 @@ public sealed partial class AssistantModelSettingsService
         if (stored?.TestedFingerprint != AssistantModelFingerprint.Compute(format, connection)) throw new AssistantModelNotTestedException();
     }
 
-    private static ModelConnection BuildConnection(string endpoint, string apiKey, string model, AssistantModelLimits limits)
-    {
-        var seconds = Math.Min((limits ?? new AssistantModelLimits()).MaxRunDurationSeconds, MaxTestSeconds);
-
-        return new ModelConnection(endpoint, apiKey, model?.Trim(), TimeSpan.FromSeconds(seconds));
-    }
+    // A test never waits longer than MaxTestSeconds; a run has no request timeout.
+    private static ModelConnection BuildConnection(string endpoint, string apiKey, string model, AssistantModelOptions options) => new ModelConnection(endpoint, apiKey, model?.Trim(), TimeSpan.FromSeconds(MaxTestSeconds)).WithOptions(options);
 }

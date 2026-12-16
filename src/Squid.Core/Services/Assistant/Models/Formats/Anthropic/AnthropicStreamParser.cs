@@ -87,8 +87,7 @@ public sealed class AnthropicStreamParser
     {
         var block = data["content_block"];
 
-        if (block?["type"]?.GetValue<string>() == "tool_use")
-            _toolUses[IndexOf(data)] = new PendingToolUse(block["id"]?.GetValue<string>(), block["name"]?.GetValue<string>());
+        if (block?["type"]?.GetValue<string>() == "tool_use") StartToolUse(IndexOf(data), block);
 
         var initialText = block?["type"]?.GetValue<string>() == "text" ? block["text"]?.GetValue<string>() : null;
 
@@ -104,16 +103,32 @@ public sealed class AnthropicStreamParser
             case "text_delta":
                 return TextEvent(delta["text"]?.GetValue<string>());
             case "input_json_delta" when _toolUses.TryGetValue(IndexOf(data), out var toolUse):
-                toolUse.Input.Append(delta["partial_json"]?.GetValue<string>());
+                AppendInput(toolUse, delta["partial_json"]?.GetValue<string>());
                 return [];
             default:
                 return [];
         }
     }
 
+    private void StartToolUse(int index, JsonNode block)
+    {
+        ModelStreamLimits.EnsureAnotherToolCallFits(_toolUses.Count + _completed.Count);
+
+        _toolUses[index] = new PendingToolUse(block["id"]?.GetValue<string>(), block["name"]?.GetValue<string>());
+    }
+
+    private static void AppendInput(PendingToolUse toolUse, string fragment)
+    {
+        ModelStreamLimits.EnsureToolArgumentsFit(toolUse.Input.Length, fragment?.Length ?? 0);
+
+        toolUse.Input.Append(fragment);
+    }
+
     private IEnumerable<ModelStreamEvent> TextEvent(string text)
     {
         if (string.IsNullOrEmpty(text)) return [];
+
+        ModelStreamLimits.EnsureAnswerTextFits(_text.Length, text.Length);
 
         _text.Append(text);
 

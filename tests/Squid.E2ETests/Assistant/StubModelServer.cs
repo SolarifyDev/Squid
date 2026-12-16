@@ -25,6 +25,9 @@ public sealed record StubToolCall(string Id, string Name, string ArgumentsJson);
 /// </summary>
 public sealed record StubTurn(IReadOnlyList<string> TextDeltas, IReadOnlyList<StubToolCall> ToolCalls = null, Func<CancellationToken, Task> Hold = null)
 {
+    /// <summary>Reset the connection after the text and the hold, instead of finishing the turn: a peer that vanished mid-answer.</summary>
+    public bool Abort { get; init; }
+
     public static StubTurn Say(params string[] deltas) => new(deltas);
 
     public static StubTurn Call(string text, params StubToolCall[] calls) => new(text == null ? [] : [text], calls);
@@ -58,6 +61,9 @@ public sealed class StubModelServer : IAsyncDisposable
 
     /// <summary>When set, answers every request with the turn it returns (request number from 1, and the request body) instead of the connection-test answers.</summary>
     public Func<int, JsonNode, StubTurn> Script { get; set; }
+
+    /// <summary>When set, every request is answered with a 307 to this address (and nothing else), as a gateway that moved would.</summary>
+    public string RedirectTo { get; set; }
 
     /// <summary>When true every request is refused as a wrong key would be.</summary>
     public bool RejectKey { get; set; }
@@ -150,6 +156,14 @@ public sealed class StubModelServer : IAsyncDisposable
             context.Items["stub.body"] = body;
         }
 
+        if (RedirectTo != null)
+        {
+            context.Response.StatusCode = 307;
+            context.Response.Headers.Location = RedirectTo;
+
+            return false;
+        }
+
         if (receivedKey == Key && !RejectKey) return true;
 
         context.Response.StatusCode = 401;
@@ -200,6 +214,13 @@ public sealed class StubModelServer : IAsyncDisposable
 
         await HoldAsync(context, turn).ConfigureAwait(false);
 
+        if (turn.Abort)
+        {
+            context.Abort();
+
+            return;
+        }
+
         var calls = turn.ToolCalls ?? [];
 
         for (var i = 0; i < calls.Count; i++)
@@ -230,6 +251,13 @@ public sealed class StubModelServer : IAsyncDisposable
         }
 
         await HoldAsync(context, turn).ConfigureAwait(false);
+
+        if (turn.Abort)
+        {
+            context.Abort();
+
+            return;
+        }
 
         var calls = turn.ToolCalls ?? [];
 

@@ -14,7 +14,7 @@ public class AssistantModelSettingsRulesTests
     [Fact]
     public void ValidSettings_HaveNoProblems()
     {
-        AssistantModelSettingsRules.Validate(KeyRequired, "https://api.example.com/v1", "test-key-not-real", "m", new AssistantModelLimits()).ShouldBeEmpty();
+        AssistantModelSettingsRules.Validate(KeyRequired, "https://api.example.com/v1", "test-key-not-real", "m", new AssistantModelOptions()).ShouldBeEmpty();
     }
 
     [Theory]
@@ -25,13 +25,13 @@ public class AssistantModelSettingsRulesTests
     [InlineData("https://api.example.com/v1?key=abc")]
     public void BadEndpoints_AreRefused(string endpoint)
     {
-        AssistantModelSettingsRules.Validate(KeyOptional, endpoint, null, "m", new AssistantModelLimits()).ShouldHaveSingleItem().ShouldContain("Endpoint");
+        AssistantModelSettingsRules.Validate(KeyOptional, endpoint, null, "m", new AssistantModelOptions()).ShouldHaveSingleItem().ShouldContain("Endpoint");
     }
 
     [Fact]
     public void LocalHttpEndpoints_AreAllowed_ForOllama()
     {
-        AssistantModelSettingsRules.Validate(KeyOptional, "http://localhost:11434/v1", null, "llama", new AssistantModelLimits()).ShouldBeEmpty();
+        AssistantModelSettingsRules.Validate(KeyOptional, "http://localhost:11434/v1", null, "llama", new AssistantModelOptions()).ShouldBeEmpty();
     }
 
     [Theory]
@@ -41,38 +41,21 @@ public class AssistantModelSettingsRulesTests
     [InlineData(false, null, 0)]
     public void TheKey_IsRequiredOnlyWhenTheFormatSaysSo(bool required, string key, int problems)
     {
-        AssistantModelSettingsRules.Validate(required ? KeyRequired : KeyOptional, "https://a.example", key, "m", new AssistantModelLimits()).Count.ShouldBe(problems);
+        AssistantModelSettingsRules.Validate(required ? KeyRequired : KeyOptional, "https://a.example", key, "m", new AssistantModelOptions()).Count.ShouldBe(problems);
     }
 
     [Fact]
     public void ModelIsRequired_AndLimited()
     {
-        AssistantModelSettingsRules.Validate(KeyOptional, "https://a.example", null, " ", new AssistantModelLimits()).ShouldHaveSingleItem().ShouldContain("Model");
-        AssistantModelSettingsRules.Validate(KeyOptional, "https://a.example", null, new string('m', 256), new AssistantModelLimits()).ShouldHaveSingleItem().ShouldContain("255");
-    }
-
-    [Theory]
-    [InlineData(0, 25, 4096, 300)]
-    [InlineData(51, 25, 4096, 300)]
-    [InlineData(3, 0, 4096, 300)]
-    [InlineData(3, 101, 4096, 300)]
-    [InlineData(3, 25, 63, 300)]
-    [InlineData(3, 25, 4096, 9)]
-    [InlineData(3, 25, 4096, 3601)]
-    public void LimitsOutsideTheirRange_AreRefused(int conversations, int turns, int tokens, int seconds)
-    {
-        var limits = new AssistantModelLimits { MaxConcurrentConversations = conversations, MaxTurnsPerRun = turns, MaxOutputTokensPerTurn = tokens, MaxRunDurationSeconds = seconds };
-
-        AssistantModelSettingsRules.Validate(KeyOptional, "https://a.example", null, "m", limits).ShouldHaveSingleItem();
+        AssistantModelSettingsRules.Validate(KeyOptional, "https://a.example", null, " ", new AssistantModelOptions()).ShouldHaveSingleItem().ShouldContain("Model");
+        AssistantModelSettingsRules.Validate(KeyOptional, "https://a.example", null, new string('m', 256), new AssistantModelOptions()).ShouldHaveSingleItem().ShouldContain("255");
     }
 
     [Fact]
-    public void DefaultLimits_AreTheCodeDefaults()
+    public void OptionsAreValidatedByTheCatalog_NullOptionsAreAllUnset()
     {
-        var limits = new AssistantModelLimits();
-
-        (limits.MaxConcurrentConversations, limits.MaxTurnsPerRun, limits.MaxOutputTokensPerTurn, limits.MaxRunDurationSeconds).ShouldBe((3, 25, 4096, 300));
-        new AssistantModelSettings().ToLimits().MaxTurnsPerRun.ShouldBe(25);
+        AssistantModelSettingsRules.Validate(KeyOptional, "https://a.example", null, "m", null).ShouldBeEmpty();
+        AssistantModelSettingsRules.Validate(KeyOptional, "https://a.example", null, "m", new AssistantModelOptions { MaxSteps = 0 }).ShouldHaveSingleItem().ShouldContain("Max model calls per run");
     }
 
     [Fact]

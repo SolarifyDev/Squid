@@ -50,10 +50,7 @@ public class AssistantModelDataProvider(IUnitOfWork unitOfWork, IRepository repo
         row.Endpoint = settings.Endpoint;
         row.Model = settings.Model;
         row.ApiKey = protector.Protect(settings.ApiKey, SecretContext);
-        row.MaxConcurrentConversations = settings.MaxConcurrentConversations;
-        row.MaxTurnsPerRun = settings.MaxTurnsPerRun;
-        row.MaxOutputTokensPerTurn = settings.MaxOutputTokensPerTurn;
-        row.MaxRunDurationSeconds = settings.MaxRunDurationSeconds;
+        row.Options = settings.Options;
     }
 
     private async Task<AssistantModelSettings> LoadTrackedOrCreateAsync(CancellationToken ct)

@@ -26,7 +26,8 @@ public class UpdateAssistantModelSettingsCommand : ICommand
 
     public string Model { get; set; }
 
-    public AssistantModelLimits Limits { get; set; } = new();
+    /// <summary>Replaces all optional settings: one left out is unset, which means its default.</summary>
+    public AssistantModelOptions Options { get; set; } = new();
 }
 
 public class UpdateAssistantModelSettingsResponse : SquidResponse<AssistantModelSettingsDto>
@@ -49,6 +50,9 @@ public class TestAssistantModelConnectionCommand : ICommand
     [SecretField] public string ApiKey { get; set; }
 
     public string Model { get; set; }
+
+    /// <summary>The optional settings to test with (the extra request fields and the output limit are sent to the model). Left out means the saved ones.</summary>
+    public AssistantModelOptions Options { get; set; }
 }
 
 public class TestAssistantModelConnectionResponse : SquidResponse<AssistantModelConnectionTestResult>

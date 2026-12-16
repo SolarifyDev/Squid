@@ -43,16 +43,20 @@ public class AssistantModelSettingsIntegrationTests : IntegrationTestBase<Assist
     {
         (await Run<IAssistantModelStatusReader, AssistantModelStatus>(r => r.GetAsync(CancellationToken.None))).ShouldBe(AssistantModelStatus.Off);
 
-        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Limits = new AssistantModelLimits { MaxConcurrentConversations = 6 } }, CancellationToken.None));
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxConcurrentRuns = 6 } }, CancellationToken.None));
         var untested = await Run<IAssistantModelStatusReader, AssistantModelStatus>(r => r.GetAsync(CancellationToken.None));
 
         await Run<IAssistantModelSettingsService>(s => s.TestAsync(Test(), CancellationToken.None));
-        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Enabled = true, Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Limits = new AssistantModelLimits { MaxConcurrentConversations = 6 } }, CancellationToken.None));
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Enabled = true, Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxConcurrentRuns = 6 } }, CancellationToken.None));
         var enabled = await Run<IAssistantModelStatusReader, AssistantModelStatus>(r => r.GetAsync(CancellationToken.None));
 
-        untested.ShouldBe(new AssistantModelStatus(false, 6, false));
+        untested.Enabled.ShouldBeFalse();
+        untested.MaxConcurrent.ShouldBe(6);
+        untested.Tested.ShouldBeFalse();
         untested.Available.ShouldBeFalse();
-        enabled.ShouldBe(new AssistantModelStatus(true, 6, true));
+        enabled.Enabled.ShouldBeTrue();
+        enabled.MaxConcurrent.ShouldBe(6);
+        enabled.Tested.ShouldBeTrue();
         enabled.Available.ShouldBeTrue();
         (await RawRowAsync()).ApiKey.ShouldStartWith("SQUID_ENCRYPTED_V2:", customMessage: "the row stays ciphertext: the reader never needed the key");
     }
@@ -104,14 +108,121 @@ public class AssistantModelSettingsIntegrationTests : IntegrationTestBase<Assist
     [Fact]
     public async Task RoundTrip_ReadsEverythingBack_WithTheKeyDecryptedForTheProviderOnly()
     {
-        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Limits = new AssistantModelLimits { MaxTurnsPerRun = 7, MaxConcurrentConversations = 2, MaxOutputTokensPerTurn = 1000, MaxRunDurationSeconds = 120 } }, CancellationToken.None));
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxSteps = 7, MaxConcurrentRuns = 2, MaxOutputTokens = 1000, MaxRunMinutes = 2 } }, CancellationToken.None));
 
         var dto = await Run<IAssistantModelSettingsService, AssistantModelSettingsDto>(s => s.GetAsync(CancellationToken.None));
         var stored = await Run<IAssistantModelDataProvider, AssistantModelSettings>(p => p.GetAsync(CancellationToken.None));
 
-        (dto.Limits.MaxTurnsPerRun, dto.Limits.MaxConcurrentConversations, dto.Limits.MaxOutputTokensPerTurn, dto.Limits.MaxRunDurationSeconds).ShouldBe((7, 2, 1000, 120));
+        (dto.Options.MaxSteps, dto.Options.MaxConcurrentRuns, dto.Options.MaxOutputTokens, dto.Options.MaxRunMinutes).ShouldBe((7, 2, 1000, 2));
         dto.Model.ShouldBe("m1");
         stored.ApiKey.ShouldBe(Key);
+    }
+
+    private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
+
+    private Task<string> RawOptionsAsync() => Run<SquidDbContext, string>(async db =>
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(db.Database.GetConnectionString());
+        await connection.OpenAsync();
+        await using var command = new Npgsql.NpgsqlCommand("SELECT options::text FROM assistant_model_settings WHERE id = 1", connection);
+
+        return (await command.ExecuteScalarAsync())?.ToString();
+    });
+
+    [Fact]
+    public async Task TheOptions_AreStoredAsOneJsonDocument_OnlyWhatIsSet_AndReadBackExactly()
+    {
+        var extra = Json("{\"reasoning_effort\":\"high\",\"top_p\":null,\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":8000}}");
+
+        var saved = await Run<IAssistantModelSettingsService, AssistantModelSettingsDto>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxRunMinutes = 30, MaxSteps = 50, ExtraRequestFields = extra } }, CancellationToken.None));
+        var read = await Run<IAssistantModelSettingsService, AssistantModelSettingsDto>(s => s.GetAsync(CancellationToken.None));
+
+        System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(await RawOptionsAsync()), System.Text.Json.Nodes.JsonNode.Parse("{\"maxRunMinutes\":30,\"maxSteps\":50,\"extraRequestFields\":{\"reasoning_effort\":\"high\",\"top_p\":null,\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":8000}}}")).ShouldBeTrue("one document, only what is set");
+        read.Options.MaxRunMinutes.ShouldBe(30);
+        read.Options.MaxSteps.ShouldBe(50);
+        read.Options.MaxOutputTokens.ShouldBeNull();
+        saved.Options.ExtraRequestFields.Value.GetProperty("top_p").ValueKind.ShouldBe(JsonValueKind.Null, "a null that removes a field survives the round trip");
+    }
+
+    [Fact]
+    public async Task NothingSet_StoresAnEmptyDocument_AndReadsBackAllUnset()
+    {
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Update(), CancellationToken.None));
+
+        (await RawOptionsAsync()).ShouldBe("{}");
+        (await Run<IAssistantModelSettingsService, AssistantModelSettingsDto>(s => s.GetAsync(CancellationToken.None))).Options.ShouldBeEquivalentTo(new AssistantModelOptions());
+    }
+
+    [Fact]
+    public async Task TheOldColumns_AreLeftAlone_ByTheCurrentVersion()
+    {
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxSteps = 7, MaxConcurrentRuns = 4 } }, CancellationToken.None));
+
+        var legacy = await Run<SquidDbContext, string>(async db =>
+        {
+            await using var connection = new Npgsql.NpgsqlConnection(db.Database.GetConnectionString());
+            await connection.OpenAsync();
+            await using var command = new Npgsql.NpgsqlCommand("SELECT concat_ws(',', max_concurrent_conversations, max_turns_per_run, max_output_tokens_per_turn, max_run_duration_seconds) FROM assistant_model_settings", connection);
+
+            return (await command.ExecuteScalarAsync())?.ToString();
+        });
+
+        legacy.ShouldBe("3,25,4096,300", "the previous version's columns keep their defaults, so a replica of it still runs");
+    }
+
+    [Fact]
+    public async Task InvalidOptions_AreRefused_WithTheLabelAndRange_AndNothingIsSaved()
+    {
+        var ex = await Should.ThrowAsync<AssistantModelSettingsInvalidException>(() => Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxSteps = 5000, ExtraRequestFields = Json("{\"model\":\"other\"}") } }, CancellationToken.None)));
+
+        ex.Message.ShouldContain("Max model calls per run");
+        ex.Message.ShouldContain("between 1 and 1000");
+        ex.Message.ShouldContain("\"model\"");
+        (await Run<IRepository, int>(r => r.QueryNoTracking<AssistantModelSettings>(x => x.Id == 1).CountAsync())).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task TheStatusReader_ResolvesTheLimitsFromTheDocument_WithoutTheKeyBeingOpened()
+    {
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(new UpdateAssistantModelSettingsCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { MaxRunMinutes = 15, ContextWindowTokens = 32_000 } }, CancellationToken.None));
+
+        var status = await Run<IAssistantModelStatusReader, AssistantModelStatus>(r => r.GetAsync(CancellationToken.None));
+
+        status.Limits.MaxRunDuration.ShouldBe(TimeSpan.FromMinutes(15));
+        status.Limits.ContextWindowTokens.ShouldBe(32_000);
+        status.Limits.MaxSteps.ShouldBe(200, "unset means the default");
+        (await RawRowAsync()).ApiKey.ShouldStartWith("SQUID_ENCRYPTED_V2:");
+    }
+
+    [Fact]
+    public async Task ExtraFields_ArePartOfWhatWasTested_SoEnablingNeedsATestWithTheSameOnes()
+    {
+        var extra = Json("{\"reasoning_effort\":\"high\",\"top_p\":null}"); // jsonb stores the shorter name first: the stored text is in another order than the one tested
+        var other = Json("{\"reasoning_effort\":\"low\"}");
+
+        await Run<IAssistantModelSettingsService>(s => s.TestAsync(new TestAssistantModelConnectionCommand { Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { ExtraRequestFields = extra } }, CancellationToken.None));
+
+        UpdateAssistantModelSettingsCommand Enable(JsonElement? fields, bool enabled = true) => new() { Enabled = enabled, Format = ScriptedClient.Name, Endpoint = Endpoint, ApiKey = Key, Model = "m1", Options = new AssistantModelOptions { ExtraRequestFields = fields } };
+
+        await Should.ThrowAsync<AssistantModelNotTestedException>(() => Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Enable(null), CancellationToken.None)));
+        await Should.ThrowAsync<AssistantModelNotTestedException>(() => Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Enable(other), CancellationToken.None)));
+
+        var enabled = await Run<IAssistantModelSettingsService, AssistantModelSettingsDto>(s => s.UpdateAsync(Enable(extra), CancellationToken.None));
+
+        enabled.Enabled.ShouldBeTrue();
+        enabled.TestedSuccessfully.ShouldBeTrue();
+
+        var changed = await Run<IAssistantModelSettingsService, AssistantModelSettingsDto>(s => s.UpdateAsync(Enable(other, enabled: false), CancellationToken.None));
+
+        changed.TestedSuccessfully.ShouldBeFalse("the saved extra fields are no longer what the last test checked");
+    }
+
+    [Fact]
+    public async Task TheFormatsEndpoint_ListsTheOptionsADescribedForm_ForEveryFormat()
+    {
+        var formats = await Run<IMediator, ListAssistantModelFormatsResponse>(m => m.RequestAsync<ListAssistantModelFormatsRequest, ListAssistantModelFormatsResponse>(new ListAssistantModelFormatsRequest()));
+
+        formats.Data.Items.Where(f => f.Kind is "openai-chat" or "anthropic").ShouldAllBe(f => f.Options.Select(o => o.Key).SequenceEqual(AssistantModelOptionCatalog.All.Select(d => d.Key)));
     }
 
     [Fact]

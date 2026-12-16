@@ -59,7 +59,7 @@ public class AssistantAvailabilityE2ETests : IClassFixture<ApiHostE2EFixture<Ass
 
         tested.Data!["passed"]!.GetValue<bool>().ShouldBeTrue(tested.Raw);
 
-        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Settings, new { enabled, form.format, form.endpoint, form.apiKey, form.model, limits = new { maxConcurrentConversations = 3, maxTurnsPerRun = 10, maxOutputTokensPerTurn = 1024, maxRunDurationSeconds = 60 } });
+        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Settings, new { enabled, form.format, form.endpoint, form.apiKey, form.model, options = new { maxConcurrentRuns = 3, maxSteps = 10, maxOutputTokens = 1024 } });
 
         saved.Status.ShouldBe(HttpStatusCode.OK, saved.Raw);
     }

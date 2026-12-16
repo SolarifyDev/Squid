@@ -7,6 +7,7 @@ namespace Squid.Core.Services.Assistant.Settings;
 /// <summary>
 /// Three checks: (1) the endpoint answers and accepts the key, (2) the model answers a one-turn request by calling the one dummy tool offered, (3) the assistant's own
 /// <c>squid_get_context</c> tool runs as the person testing, and the model then answers a turn that carries its result. A check that cannot run because an earlier one failed says so.
+/// Every request carries what a run sends: the connection's extra request fields and output limit.
 /// </summary>
 public sealed class AssistantModelConnectionTester(IAssistantContextProbe contextProbe) : IAssistantModelConnectionTester
 {
@@ -64,12 +65,12 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
 
     private static async Task AnswerAsync(IModelClient client, ModelConnection connection, string contextText, CancellationToken ct)
     {
-        await foreach (var _ in client.StreamAsync(connection, BuildContextRequest(contextText), ct).ConfigureAwait(false))
+        await foreach (var _ in client.StreamAsync(connection, BuildContextRequest(contextText, connection), ct).ConfigureAwait(false))
         {
         }
     }
 
-    private static ModelRequest BuildContextRequest(string contextText)
+    private static ModelRequest BuildContextRequest(string contextText, ModelConnection connection)
     {
         var call = new ModelToolCall("context-check", ContextToolName, "{}");
         var all = contextText ?? string.Empty;
@@ -80,7 +81,7 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
             SystemPrompt = ProbeSystemPrompt,
             Messages = [ModelMessage.FromUser(ContextUserText), ModelMessage.FromAssistant(null, [call]), ModelMessage.FromToolResult(call.Id, text)],
             Tools = [new ModelToolDefinition(ContextToolName, "Describes this Squid instance and the spaces you can work in.", ContextSchema)],
-            MaxOutputTokens = 256
+            MaxOutputTokens = connection.MaxOutputTokens ?? 0
         };
     }
 
@@ -88,18 +89,18 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
     {
         var calledTool = false;
 
-        await foreach (var ev in client.StreamAsync(connection, BuildProbeRequest(), ct).ConfigureAwait(false))
+        await foreach (var ev in client.StreamAsync(connection, BuildProbeRequest(connection), ct).ConfigureAwait(false))
             calledTool |= ev is ModelToolCallCompleted { Call.Name: ProbeToolName };
 
         return calledTool;
     }
 
-    private static ModelRequest BuildProbeRequest() => new()
+    private static ModelRequest BuildProbeRequest(ModelConnection connection) => new()
     {
         SystemPrompt = ProbeSystemPrompt,
         Messages = [ModelMessage.FromUser(ProbeUserText)],
         Tools = [new ModelToolDefinition(ProbeToolName, "Returns the text it is given.", ProbeSchema)],
-        MaxOutputTokens = 256
+        MaxOutputTokens = connection.MaxOutputTokens ?? 0
     };
 
     private static AssistantModelConnectionTestResult Build(params AssistantModelCheckResult[] checks) => new() { Passed = checks.All(c => c.Passed), Checks = checks.ToList() };
@@ -125,7 +126,8 @@ public sealed class AssistantModelConnectionTester(IAssistantContextProbe contex
         ModelNotFoundException => "Check the endpoint URL (the request path is added for you) and the model name.",
         ModelRateLimitedException => "Wait a moment and test again, or check the account's quota.",
         ModelServerErrorException => "Try again later and check the provider's status page.",
-        ModelUnreachableException => "Check the endpoint address, that this server can reach it, and that no proxy or firewall blocks it.",
+        ModelRedirectedException => "The endpoint redirects somewhere else, and the assistant never follows a redirect (it would send the key and the conversation on). Use the address it redirects to as the endpoint.",
+        ModelUnreachableException or ModelConnectionLostException => "Check the endpoint address, that this server can reach it, and that no proxy or firewall blocks it.",
         _ => "Check that the wire format matches what the endpoint speaks (OpenAI-compatible or Anthropic)."
     };
 }

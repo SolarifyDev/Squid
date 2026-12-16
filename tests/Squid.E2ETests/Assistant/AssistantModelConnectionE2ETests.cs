@@ -169,6 +169,84 @@ public class AssistantModelConnectionE2ETests : IClassFixture<ApiHostE2EFixture<
     }
 
     [Fact]
+    public async Task Formats_CarryTheDescribedOptions_TheFormRendersWithoutHardCodingThem()
+    {
+        var answer = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/formats");
+
+        foreach (var format in answer.Data!["items"]!.AsArray())
+        {
+            var options = format!["options"]!.AsArray();
+
+            options.Select(o => o!["key"]!.GetValue<string>()).ShouldBe(["maxRunMinutes", "maxSteps", "maxOutputTokens", "contextWindowTokens", "maxConcurrentRuns", "extraRequestFields"]);
+            options[0]!["min"]!.GetValue<int>().ShouldBe(1);
+            options[0]!["max"]!.GetValue<int>().ShouldBe(1440);
+            options[0]!["defaultText"]!.GetValue<string>().ShouldBe("No limit");
+            options[0]!["defaultValue"].ShouldBeNull();
+            options[1]!["defaultValue"]!.GetValue<int>().ShouldBe(200);
+            options[5]!["kind"]!.GetValue<string>().ShouldBe("JsonObject");
+            options[5]!["maxLength"]!.GetValue<int>().ShouldBe(8192);
+        }
+    }
+
+    [Fact]
+    public async Task TheOptions_AreSavedAndReadBackAsOneObject_UnsetOnesNull()
+    {
+        var options = new { maxRunMinutes = 45, maxSteps = (int?)null, maxOutputTokens = 2000, contextWindowTokens = (int?)null, maxConcurrentRuns = 4, extraRequestFields = new { reasoning_effort = "low", top_p = (string)null } };
+
+        var tested = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/connection-tests", new { format = "openai-chat", endpoint = Endpoint("openai-chat"), apiKey = StubModelServer.Key, model = "stub-model", options });
+
+        tested.Data!["passed"]!.GetValue<bool>().ShouldBeTrue(tested.Raw);
+
+        var saved = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Base, new { enabled = true, format = "openai-chat", endpoint = Endpoint("openai-chat"), apiKey = StubModelServer.Key, model = "stub-model", options });
+
+        saved.Status.ShouldBe(HttpStatusCode.OK, saved.Raw);
+
+        var read = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Base);
+        var back = read.Data!["options"]!;
+
+        back["maxRunMinutes"]!.GetValue<int>().ShouldBe(45);
+        back["maxSteps"].ShouldBeNull();
+        back["maxOutputTokens"]!.GetValue<int>().ShouldBe(2000);
+        back["contextWindowTokens"].ShouldBeNull();
+        back["maxConcurrentRuns"]!.GetValue<int>().ShouldBe(4);
+        back["extraRequestFields"]!["reasoning_effort"]!.GetValue<string>().ShouldBe("low");
+        back["extraRequestFields"]!.AsObject().ContainsKey("top_p").ShouldBeTrue("a null that removes a field is kept");
+        read.Data["testedSuccessfully"]!.GetValue<bool>().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task TheConnectionTest_SendsTheExtraFieldsAndTheOutputLimit_ToTheModel()
+    {
+        lock (_stub.Bodies) _stub.Bodies.Clear();
+
+        var tested = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/connection-tests", new { format = "openai-chat", endpoint = Endpoint("openai-chat"), apiKey = StubModelServer.Key, model = "stub-model", options = new { maxOutputTokens = 1500, extraRequestFields = new { reasoning_effort = "high" } } });
+
+        tested.Data!["passed"]!.GetValue<bool>().ShouldBeTrue(tested.Raw);
+
+        lock (_stub.Bodies)
+        {
+            _stub.Bodies.Count.ShouldBe(2);
+            _stub.Bodies.ShouldAllBe(b => b!["reasoning_effort"]!.GetValue<string>() == "high" && b["max_tokens"]!.GetValue<int>() == 1500 && b["model"]!.GetValue<string>() == "stub-model");
+        }
+    }
+
+    [Theory]
+    [InlineData("{\"maxSteps\":5000}", "Max model calls per run")]
+    [InlineData("{\"maxRunMinutes\":0}", "Max run time (minutes)")]
+    [InlineData("{\"extraRequestFields\":{\"model\":\"other\"}}", "\\\"model\\\"")]
+    [InlineData("{\"extraRequestFields\":[1]}", "JSON object")]
+    public async Task InvalidOptions_Answer400_NamingTheSetting_AndNothingIsSaved(string options, string expected)
+    {
+        var body = System.Text.Json.Nodes.JsonNode.Parse($"{{\"enabled\":false,\"format\":\"openai-chat\",\"endpoint\":\"{Endpoint("openai-chat")}\",\"apiKey\":\"{StubModelServer.Key}\",\"model\":\"invalid-options-model\",\"options\":{options}}}");
+        var answer = await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, Base, body);
+
+        answer.Status.ShouldBe(HttpStatusCode.BadRequest, answer.Raw);
+        answer.Raw.ShouldContain(expected);
+        answer.Raw.ShouldNotContain(StubModelServer.Key);
+        (await _administrator.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Base)).Data!["model"]!.GetValue<string>().ShouldNotBe("invalid-options-model");
+    }
+
+    [Fact]
     public async Task WithoutAdministerSystem_EveryRouteAnswers403()
     {
         foreach (var (method, path, body) in new (HttpMethod, string, object)[] { (HttpMethod.Get, Base, null), (HttpMethod.Get, $"{Base}/formats", null), (HttpMethod.Put, Base, Form("openai-chat")), (HttpMethod.Post, $"{Base}/connection-tests", Form("openai-chat")) })

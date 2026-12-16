@@ -1,8 +1,15 @@
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Squid.Api.Assistant;
+using Squid.Api.Assistant.Runs;
 using Squid.Api.Mcp;
 using Squid.Core.Persistence.Entities.Assistant;
+using Squid.Core.Services.AiAgents;
+using Squid.Core.Services.Assistant.Identity;
+using Squid.Core.Services.Assistant.Settings;
+using Squid.Core.Services.Identity;
+using Squid.Message.Enums.AiAgents;
+using Squid.Message.Models.AiAgents;
 using Squid.Core.Services.Assistant.Models;
 using Squid.Core.Services.Assistant.Runs;
 using Squid.Message.Enums.Assistant;
@@ -138,9 +145,13 @@ internal sealed class ScriptedToolExecutor(Func<AssistantToolCall, AssistantTool
 {
     public List<AssistantToolCall> Calls { get; } = [];
 
+    /// <summary>Something that happens while a tool runs (a setting changes, a person is removed): the way a test changes the world in the middle of a run.</summary>
+    public Action OnCall { get; set; }
+
     public Task<AssistantToolResult> ExecuteAsync(AssistantToolCall call, CancellationToken ct)
     {
         Calls.Add(call);
+        OnCall?.Invoke();
 
         return Task.FromResult(answer(call));
     }
@@ -153,12 +164,15 @@ internal sealed class ScriptedModel(Func<int, ModelRequest, IEnumerable<ModelStr
 
     public List<ModelRequest> Requests { get; } = [];
 
+    public List<ModelConnection> Connections { get; } = [];
+
     public string Kind => Name;
 
     public AssistantModelFormatDescriptor Describe() => new() { Kind = Name, DisplayName = Name };
 
     public async IAsyncEnumerable<ModelStreamEvent> StreamAsync(ModelConnection connection, ModelRequest request, [EnumeratorCancellation] CancellationToken ct)
     {
+        Connections.Add(connection);
         Requests.Add(request with { Messages = request.Messages.ToList() });
 
         foreach (var ev in turn(Requests.Count, request))
@@ -184,4 +198,46 @@ internal sealed class ScriptedModel(Func<int, ModelRequest, IEnumerable<ModelStr
 
         yield return new ModelFinished(ModelMessage.FromAssistant(text, calls), ModelStopReason.ToolUse, new ModelUsage(10, 5));
     }
+}
+
+/// <summary>A status reader over the fake settings row (never the key), whose limits a test may replace.</summary>
+internal sealed class FakeStatusReader(FakeAssistantModelDataProvider settings) : IAssistantModelStatusReader
+{
+    public AssistantRunLimits LimitsOverride { get; set; }
+
+    public int Reads { get; private set; }
+
+    public Task<AssistantModelStatus> GetAsync(CancellationToken ct)
+    {
+        Reads++;
+
+        var row = settings.Row;
+
+        if (row == null) return Task.FromResult(AssistantModelStatus.Off);
+
+        return Task.FromResult(new AssistantModelStatus(row.Enabled, LimitsOverride ?? AssistantModelOptionCatalog.Resolve(AssistantModelOptionsJson.Parse(row.Options)), true));
+    }
+}
+
+/// <summary>The real run gate over a fake status reader and mocks of the person, the membership and the space's policy, all answering "still allowed" until a test says otherwise.</summary>
+internal sealed class RunGateKit
+{
+    public RunGateKit(FakeAssistantModelDataProvider settings)
+    {
+        Status = new FakeStatusReader(settings);
+        Principals.Setup(p => p.BuildAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new System.Security.Claims.ClaimsPrincipal());
+        Membership.Setup(m => m.IsMemberAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        Policies.Setup(p => p.GetAsync(It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SpaceAgentPolicyDto { AgentAccess = AgentAccess.Enabled });
+        Gate = new AssistantRunGate(Status, Principals.Object, Membership.Object, Policies.Object);
+    }
+
+    public FakeStatusReader Status { get; }
+
+    public Mock<IAssistantPrincipalFactory> Principals { get; } = new();
+
+    public Mock<ISpaceMembershipResolver> Membership { get; } = new();
+
+    public Mock<ISpaceAgentPolicyService> Policies { get; } = new();
+
+    public AssistantRunGate Gate { get; }
 }

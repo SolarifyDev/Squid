@@ -8,9 +8,9 @@ public sealed partial class OpenAiChatModelClient
 {
     /// <summary>
     /// The request body. <c>max_tokens</c> (not <c>max_completion_tokens</c>) is what DeepSeek, Ollama, Gemini and gateways accept; <c>stream_options.include_usage</c>
-    /// makes the server send the token usage in a final chunk.
+    /// makes the server send the token usage in a final chunk. <paramref name="extraFields"/> (the settings' extra request fields) are merged last.
     /// </summary>
-    public static string BuildRequestJson(string model, ModelRequest request)
+    public static string BuildRequestJson(string model, ModelRequest request, JsonObject extraFields = null)
     {
         var body = new JsonObject
         {
@@ -24,7 +24,7 @@ public sealed partial class OpenAiChatModelClient
 
         if (request.Tools.Count > 0) body["tools"] = BuildTools(request.Tools);
 
-        return body.ToJsonString();
+        return ModelRequestFields.Merge(body, extraFields).ToJsonString();
     }
 
     private static JsonArray BuildMessages(ModelRequest request)

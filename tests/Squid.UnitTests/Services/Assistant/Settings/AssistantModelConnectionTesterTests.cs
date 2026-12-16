@@ -53,7 +53,24 @@ public class AssistantModelConnectionTesterTests
 
         request.Tools.ShouldHaveSingleItem().Name.ShouldBe("echo");
         request.Messages.ShouldHaveSingleItem().Text.ShouldContain("echo");
-        request.MaxOutputTokens.ShouldBeGreaterThan(0);
+        request.MaxOutputTokens.ShouldBe(0, "no output limit set: the probe sends what a run would, which is nothing");
+    }
+
+    [Fact]
+    public async Task TheProbes_SendTheOutputLimitAndExtraFieldsOfTheConnection_ToEveryRequest()
+    {
+        var requests = new List<ModelRequest>();
+        var connections = new List<ModelConnection>();
+        var client = new Mock<Squid.Core.Services.Assistant.Models.IModelClient>();
+        var connection = Connection with { MaxOutputTokens = 2000, ExtraRequestFields = System.Text.Json.Nodes.JsonNode.Parse("{\"reasoning_effort\":\"low\"}").AsObject() };
+
+        client.Setup(c => c.StreamAsync(It.IsAny<ModelConnection>(), It.IsAny<ModelRequest>(), It.IsAny<CancellationToken>())).Callback<ModelConnection, ModelRequest, CancellationToken>((c, r, _) => { connections.Add(c); requests.Add(r); }).Returns(() => new FakeModelClient("f", FakeModelClient.CallsEcho).StreamAsync(Connection, null, CancellationToken.None));
+
+        await _tester.TestAsync(client.Object, connection, CancellationToken.None);
+
+        requests.Count.ShouldBe(2, "the tool-calling probe and the context turn");
+        requests.ShouldAllBe(r => r.MaxOutputTokens == 2000);
+        connections.ShouldAllBe(c => c.ExtraRequestFields != null && c.ExtraRequestFields["reasoning_effort"].ToString() == "low");
     }
 
     [Theory]
