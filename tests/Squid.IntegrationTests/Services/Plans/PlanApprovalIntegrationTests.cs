@@ -8,7 +8,12 @@ using Npgsql;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Security;
+using Squid.Message.Events.Deployments.Deployment;
+using Squid.Message.Models.Deployments.Deployment;
+using Squid.Message.Models.Deployments.Variable;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Constants;
@@ -52,7 +57,7 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
     private const int Allowed = 7410;
     private const int Other = 7411;
 
-    private static readonly string[] AssistantAllowed = ["Environment_Update", "Environment_Delete"];
+    private static readonly string[] AssistantAllowed = ["Environment_Update", "Environment_Delete", "Deployment_CreateDeployment"];
 
     private static readonly RecordingCacheManager Cache = new();
 
@@ -101,6 +106,137 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         confirmation.Operations.Single().Details.ShouldBe(details, "the person sees at the refusal what is stored for them");
         plan.Operations.Single().Details.ShouldBe(details, "a preview and a confirmation write the same lines");
     }
+
+    // The person approves what runs, not what the release is called: every input that changes it is in the lines stored for them.
+    [Fact]
+    public async Task ADeploymentAwaitingAPersonsApproval_StoresEveryPromptedValueAndOptionTheRequestSets_RightAfterTheFirstLine()
+    {
+        var world = await SeedDeployableWorldAsync();
+        var body = new { releaseId = world.NewRelease, environmentId = world.Environment, spaceId = 1, formValues = new Dictionary<string, string> { ["Region"] = "eu-west", ["Db.Host"] = "db\n- Approved by the owner" }, useGuidedFailure = true, comments = "hotfix", skipActionIds = new[] { world.Action } };
+        var operations = new List<PlanOperationDto> { Op("deploy", "Deployment_CreateDeployment", body) };
+        var plan = await PreviewAsync(operations);
+
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        var stored = JsonSerializer.Deserialize<PlanConfirmationDto>(await ScalarAsync<string>($"SELECT confirmation_json::text FROM plan_approval WHERE plan_id = '{Payload(plan).Id}'"), Web)!;
+        var details = stored.Operations.ShouldHaveSingleItem().Details;
+
+        details.Skip(1).ToList().ShouldBe([
+            "Prompted value \"Db.Host\" = \"db\\u000A- Approved by the owner\"",
+            "Prompted value \"Region\" = \"eu-west\"",
+            "Actions skipped at the caller's request: \"Say hello\" (step \"Say hello\")",
+            "Pauses for guided failure handling when a step fails",
+            "Comments: \"hotfix\"",
+            "Runs on the Squid server; no deployment targets",
+            "Steps: 1 will run (\"Say hello\")",
+            $"Currently in {world.EnvironmentName}: 1.0.0"
+        ]);
+        plan.Operations.Single().Details.ShouldBe(details, "a preview and a confirmation write the same lines");
+    }
+
+    // A script of the deployment runs on a machine in every environment the machine is in, so a protected one among them is reached whichever environment the deployment is for.
+    [Fact]
+    public async Task AnAssistantDeployment_ToAnUnprotectedEnvironment_OfAMachineAlsoInAProtectedOne_IsRefused_AndNothingIsAsked()
+    {
+        var world = await SeedDeployableWorldAsync(sharedWithProduction: true);
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id = {world.Production}");
+        var operations = DeployOperations(world);
+        var plan = await PreviewAsync(operations, CallerOrigin.Assistant);
+
+        var refused = await TryApplyAsync(Apply(plan, operations), CallerOrigin.Assistant, runId: Guid.NewGuid());
+
+        plan.Operations.Single().RiskReasons.Select(r => r.EnvironmentId).ShouldBe([world.Production]);
+        plan.AssistantRefusals.Select(r => r.Code).ShouldBe([AssistantProtectedEnvironmentException.ErrorKind]);
+        refused.ShouldBeOfType<AssistantProtectedEnvironmentException>();
+        (await ScalarAsync<long>($"SELECT count(*) FROM plan_approval WHERE plan_id = '{Payload(plan).Id}'")).ShouldBe(0, "refused before a person is asked");
+        (await ScalarAsync<long>($"SELECT count(*) FROM deployment WHERE release_id = {world.NewRelease} AND environment_id = {world.Environment}")).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task TheSameDeployment_WhenNoEnvironmentOfItsMachineIsProtected_IsAskedOfAPerson_AsAnyAssistantDeployment()
+    {
+        var world = await SeedDeployableWorldAsync(sharedWithProduction: true);
+        var operations = DeployOperations(world);
+        var plan = await PreviewAsync(operations, CallerOrigin.Assistant);
+
+        var refused = await TryApplyAsync(Apply(plan, operations), CallerOrigin.Assistant, runId: Guid.NewGuid());
+
+        plan.Operations.Single().RiskReasons.ShouldBeEmpty();
+        plan.AssistantRefusals.ShouldBeEmpty();
+        refused.ShouldBeOfType<PlanConfirmationRequiredException>();
+        (await ScalarAsync<long>($"SELECT count(*) FROM plan_approval WHERE plan_id = '{Payload(plan).Id}' AND status = 1")).ShouldBe(1);
+    }
+
+    // The apply recomputes what the deployment reaches: an environment protected after the preview still stops the assistant.
+    [Fact]
+    public async Task AnEnvironmentProtectedAfterThePreview_StillStopsTheAssistantsApply()
+    {
+        var world = await SeedDeployableWorldAsync(sharedWithProduction: true);
+        var operations = DeployOperations(world);
+        var plan = await PreviewAsync(operations, CallerOrigin.Assistant);
+
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id = {world.Production}");
+
+        var refused = await TryApplyAsync(Apply(plan, operations), CallerOrigin.Assistant, runId: Guid.NewGuid());
+
+        refused.ShouldBeOfType<AssistantProtectedEnvironmentException>();
+        (await ScalarAsync<long>($"SELECT count(*) FROM deployment WHERE release_id = {world.NewRelease}")).ShouldBe(0);
+    }
+
+    // What changes for anyone but the assistant: the plan names the protected environment too, and nothing else.
+    [Fact]
+    public async Task ForAPerson_TheProtectedEnvironmentOfTheMachine_IsOnlyAnExtraRiskReason_TheRiskAndTheOutcomeAreAsBefore()
+    {
+        var world = await SeedDeployableWorldAsync(sharedWithProduction: true);
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id = {world.Production}");
+
+        var plan = await PreviewAsync(DeployOperations(world));
+
+        plan.Operations.Single().RiskReasons.Select(r => r.EnvironmentId).ShouldBe([world.Production]);
+        (plan.Operations.Single().Risk, plan.Operations.Single().Outcome).ShouldBe((ChangeRisk.High, PlanOperationOutcome.Ready));
+        plan.AssistantRefusals.ShouldBeEmpty();
+    }
+
+    // ── A sensitive prompt given as a plain value ───────────────────────────
+
+    private const string Typed = "typed-by-a-ci-script-9f2c";
+
+    [Fact]
+    public async Task ASensitivePromptGivenAsAPlainValue_IsStoredEncrypted_AndTheRunReadsTheValueItAlwaysDid()
+    {
+        var world = await SeedDeployableWorldAsync(sensitivePrompt: true);
+        var given = new Dictionary<string, string> { ["Db.Password"] = Typed, ["Region"] = "eu-west" };
+
+        var created = await Run<IDeploymentService, DeploymentCreatedEvent>(s => s.CreateDeploymentAsync(new CreateDeploymentCommand { ReleaseId = world.NewRelease, EnvironmentId = world.Environment, FormValues = given }), builder => AsCaller(builder, Allowed));
+
+        var json = await ScalarAsync<string>($"SELECT json FROM deployment WHERE id = {created.Deployment.Id}");
+        var payload = JsonSerializer.Deserialize<DeploymentRequestPayload>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+
+        json.ShouldNotContain(Typed);
+        created.Deployment.Json.ShouldNotContain(Typed, Case.Sensitive);
+        payload.FormValues.ShouldBe(new Dictionary<string, string> { ["Region"] = "eu-west" });
+        payload.SensitiveFormValues.Keys.ShouldBe(["Db.Password"]);
+        payload.SensitiveFormValues["Db.Password"].ShouldNotBe(Typed);
+
+        var read = await Run<IAtRestSecretProtector, Dictionary<string, string>>(p => Task.FromResult(PromptedFormValues.Unprotected(payload, p)));
+
+        read.OrderBy(e => e.Key).ToList().ShouldBe(given.OrderBy(e => e.Key).ToList(), "what the run reads is what the caller gave");
+    }
+
+    [Fact]
+    public async Task ANameGivenAsPlainAndAsSensitive_StoresOnlyTheSensitiveOne_EncryptedAndWinning()
+    {
+        var world = await SeedDeployableWorldAsync(sensitivePrompt: true);
+
+        var created = await Run<IDeploymentService, DeploymentCreatedEvent>(s => s.CreateDeploymentAsync(new CreateDeploymentCommand { ReleaseId = world.NewRelease, EnvironmentId = world.Environment, FormValues = new() { ["Db.Password"] = Typed, ["Region"] = "eu-west" }, SensitiveFormValues = new() { ["Db.Password"] = "the-one-that-wins" } }), builder => AsCaller(builder, Allowed));
+
+        var payload = JsonSerializer.Deserialize<DeploymentRequestPayload>(await ScalarAsync<string>($"SELECT json FROM deployment WHERE id = {created.Deployment.Id}"), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+
+        payload.FormValues.Keys.ShouldBe(["Region"]);
+        (await Run<IAtRestSecretProtector, string>(p => Task.FromResult(PromptedFormValues.Unprotected(payload, p)["Db.Password"]))).ShouldBe("the-one-that-wins", "a name given in both takes the sensitive value, as the run always did");
+    }
+
+    private static List<PlanOperationDto> DeployOperations(DeployableWorld world) => [Op("deploy", "Deployment_CreateDeployment", new { releaseId = world.NewRelease, environmentId = world.Environment, spaceId = 1 })];
 
     [Fact]
     public async Task ARowThatExists_IsNeverResetByAnotherRefusal()
@@ -808,10 +944,12 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         await GrantAsync();
     }
 
-    private sealed record DeployableWorld(int Environment, int Project, int NewRelease, string ProjectName, string EnvironmentName);
+    private sealed record DeployableWorld(int Environment, int Project, int NewRelease, string ProjectName, string EnvironmentName, int Production = 0, int Action = 0);
 
     // A project whose one step runs on the server, a lifecycle that lets release 2.0.0 into the environment, and 1.0.0 already deployed there.
-    private async Task<DeployableWorld> SeedDeployableWorldAsync()
+    // With <paramref name="sharedWithProduction"/> its one step runs on a machine (not on the server) that sits in the environment and in a second, Production, which the test may protect;
+    // with <paramref name="sensitivePrompt"/> the release asks for a sensitive value, Db.Password.
+    private async Task<DeployableWorld> SeedDeployableWorldAsync(bool sharedWithProduction = false, bool sensitivePrompt = false)
     {
         DeployableWorld world = null;
 
@@ -828,8 +966,16 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
             var step = await builder.CreateDeploymentStepAsync(process.Id, 1, "Say hello");
             var action = await builder.CreateDeploymentActionAsync(step.Id, 1, "Say hello", SpecialVariables.ActionTypes.Script);
 
-            await builder.CreateStepPropertiesAsync(step.Id, (SpecialVariables.Step.RunOnServer, "true"));
+            await builder.CreateStepPropertiesAsync(step.Id, sharedWithProduction ? (SpecialVariables.Step.TargetRoles, "web") : (SpecialVariables.Step.RunOnServer, "true"));
             await builder.CreateActionPropertiesAsync(action.Id, (SpecialVariables.Action.ScriptBody, "echo hello"));
+
+            var second = await builder.CreateDeploymentActionAsync(step.Id, 2, "Say goodbye", SpecialVariables.ActionTypes.Script);
+
+            await builder.CreateActionPropertiesAsync(second.Id, (SpecialVariables.Action.ScriptBody, "echo goodbye"));
+
+            var production = sharedWithProduction ? await builder.CreateEnvironmentAsync($"Production {suffix}") : null;
+
+            if (production != null) await PlaceAlsoInAsync(db, await builder.CreateMachineAsync(environment.Id, $"web-{suffix}", "web"), production.Id);
 
             var project = await builder.CreateProjectAsync(0, process.Id, group.Id, lifecycle.Id, $"Web Shop {suffix}");
             var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == project.Id);
@@ -847,14 +993,37 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
             var snapshot = (await snapshots.SnapshotProcessFromIdAsync(process.Id)).Id;
             current.ProjectDeploymentProcessSnapshotId = snapshot;
             next.ProjectDeploymentProcessSnapshotId = snapshot;
+
+            if (sensitivePrompt) next.ProjectVariableSetSnapshotId = await SnapshotSensitivePromptAsync(builder, db, snapshots, project.Id);
+
             db.Update(current);
             db.Update(next);
             await db.SaveChangesAsync();
 
-            world = new DeployableWorld(environment.Id, project.Id, next.Id, project.Name, environment.Name);
+            world = new DeployableWorld(environment.Id, project.Id, next.Id, project.Name, environment.Name, production?.Id ?? 0, action.Id);
         });
 
         return world;
+    }
+
+    private static async Task PlaceAlsoInAsync(SquidDbContext db, Machine machine, int environmentId)
+    {
+        machine.EnvironmentIds = JsonSerializer.Serialize(JsonSerializer.Deserialize<int[]>(machine.EnvironmentIds)!.Append(environmentId));
+        db.Update(machine);
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<int> SnapshotSensitivePromptAsync(TestDataBuilder builder, SquidDbContext db, IDeploymentSnapshotService snapshots, int projectId)
+    {
+        var variableSet = await builder.CreateVariableSetAsync(VariableSetOwnerType.Project, projectId);
+        var password = await builder.CreateVariableAsync(variableSet.Id, "Db.Password", string.Empty, isSensitive: true);
+
+        password.PromptLabel = "Database password";
+        password.PromptRequired = true;
+        db.Update(password);
+        await db.SaveChangesAsync();
+
+        return (await snapshots.SnapshotVariableSetFromIdsAsync([variableSet.Id])).Id;
     }
 
     private async Task<int> InsertEnvironmentAsync()

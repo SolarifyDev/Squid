@@ -33,6 +33,12 @@ public sealed record PlannedStep
     /// <summary>Runnable actions on this step (env/channel/skip-list filtered).</summary>
     public IReadOnlyList<PlannedAction> Actions { get; init; } = Array.Empty<PlannedAction>();
 
+    /// <summary>The step would run, but the request asked to skip every action it would run (<c>SkipActionIds</c>), so it does not.</summary>
+    public bool IsSkippedByRequest { get; init; }
+
+    /// <summary>The actions of this step the request asked to skip.</summary>
+    public IReadOnlyList<PlannedSkippedAction> SkippedActions { get; init; } = Array.Empty<PlannedSkippedAction>();
+
     /// <summary>
     /// All dispatches across all actions on this step. Flattened for callers that don't
     /// need per-action nesting (e.g. per-target log framing in the executor).
@@ -43,3 +49,6 @@ public sealed record PlannedStep
     /// <summary><c>true</c> when <see cref="Status"/> is <see cref="PlannedStepStatus.Applicable"/>.</summary>
     public bool IsApplicable => Status == PlannedStepStatus.Applicable;
 }
+
+/// <summary>An action the request asked to skip.</summary>
+public sealed record PlannedSkippedAction(int ActionId, string ActionName);
