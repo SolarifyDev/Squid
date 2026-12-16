@@ -348,4 +348,27 @@ public class AssistantRunnersIntegrationTests : IntegrationTestBase<AssistantRun
         claimed.Attempt.ShouldBe(2);
         (await CountAsync("SELECT count(*) FROM assistant_run WHERE id = $1 AND run_token_hash IS NULL", local.Run.Id)).ShouldBe(1);
     }
+
+    [Fact]
+    public async Task APersonWithTheMostComputers_CannotPairAnother_AndTheCodeIsNotSpent_UntilOneIsRemoved()
+    {
+        var first = await PairedAsync(Alice, "first");
+
+        for (var i = 1; i < AssistantRunnerLimits.MaxRunnersPerUser; i++) await PairedAsync(Alice, $"computer {i}");
+
+        (await Runners(s => s.CountActiveAsync(Alice, CancellationToken.None))).ShouldBe(20);
+
+        var hash = AssistantRunnerCredentials.Hash("LIMITLIM");
+
+        await Runners(s => s.SavePairingAsync(Alice, hash, CancellationToken.None));
+
+        (await Runners(s => s.RedeemPairingAsync(hash, Guid.NewGuid(), "one too many", "p", "v", AssistantRunnerCredentials.Hash("t-too-many"), CancellationToken.None))).ShouldBeNull();
+        (await CountAsync("SELECT count(*) FROM assistant_runner_pairing WHERE code_hash = $1 AND used_date IS NULL", hash)).ShouldBe(1, "the code was not spent");
+
+        await Runners(s => s.RevokeAsync(first.Runner.Id, Alice, CancellationToken.None));
+
+        (await Runners(s => s.RedeemPairingAsync(hash, Guid.NewGuid(), "room now", "p", "v", AssistantRunnerCredentials.Hash("t-room"), CancellationToken.None))).ShouldNotBeNull();
+        (await Runners(s => s.CountActiveAsync(Alice, CancellationToken.None))).ShouldBe(20);
+        (await Runners(s => s.CountActiveAsync(Bob, CancellationToken.None))).ShouldBe(0, "the limit is per person");
+    }
 }

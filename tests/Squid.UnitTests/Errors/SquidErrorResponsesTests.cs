@@ -192,6 +192,7 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantRunTokenInvalidException), HttpStatusCode.Unauthorized },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerTextTooLongException), HttpStatusCode.RequestEntityTooLarge },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerNotFoundException), HttpStatusCode.NotFound },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerLimitReachedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantLocalEnginesDisabledException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantEngineInvalidException), HttpStatusCode.BadRequest },
     };

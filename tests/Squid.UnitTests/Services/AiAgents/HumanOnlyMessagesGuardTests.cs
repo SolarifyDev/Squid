@@ -40,6 +40,7 @@ public class HumanOnlyMessagesGuardTests
         "SubmitInterruptionCommand",
         "TakeResponsibilityCommand",
         "TestAssistantModelConnectionCommand",
+        "UpdateAssistantEngineSettingsCommand",
         "UpdateAssistantModelSettingsCommand",
         "UpdateEnvironmentProtectionCommand",
         "UpdateRoleScopeCommand",

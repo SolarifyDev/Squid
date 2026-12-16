@@ -159,7 +159,7 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
 
     private async Task EnsureLocalEnginesAllowedAsync(CancellationToken ct)
     {
-        if (!(await status.GetAsync(ct).ConfigureAwait(false)).Limits.AllowLocalEngines)
+        if (!(await status.GetAsync(ct).ConfigureAwait(false)).AllowLocalEngines)
             throw new AssistantLocalEnginesDisabledException();
     }
 

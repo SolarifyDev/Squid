@@ -327,6 +327,7 @@ public static class McpNextSteps
         [RunnerTokenInvalidException.ErrorKind] = TellTheUser,
         [AssistantRunTokenInvalidException.ErrorKind] = TellTheUser,
         [RunnerTextTooLongException.ErrorKind] = TellTheUser,
+        [RunnerLimitReachedException.ErrorKind] = TellTheUser,
         [RunnerNotFoundException.ErrorKind] = "There is no such computer of this user: list the user's computers and use one of those ids.",
         [AssistantLocalEnginesDisabledException.ErrorKind] = TellTheUser,
         [AssistantEngineInvalidException.ErrorKind] = "The engine cannot be used (the message says why): list the user's computers and pick a ready harness, or start the conversation without an engine.",

@@ -82,22 +82,54 @@ public class AssistantModelSettingsIntegrationTests : IntegrationTestBase<Assist
 
     private Task<Squid.Message.Models.Assistant.AssistantAvailabilityDto> AvailabilityAsync() => Run<IMediator, Squid.Message.Models.Assistant.AssistantAvailabilityDto>(async m => (await m.RequestAsync<GetAssistantAvailabilityRequest, GetAssistantAvailabilityResponse>(new GetAssistantAvailabilityRequest(), CancellationToken.None)).Data);
 
+    private Task<AssistantEngineSettingsDto> SwitchAsync(bool allowed) => Run<IAssistantEngineSettingsService, AssistantEngineSettingsDto>(s => s.UpdateAsync(new UpdateAssistantEngineSettingsCommand { AllowLocalEngines = allowed }, CancellationToken.None));
+
+    private Task<AssistantEngineSettingsDto> EngineSettingsAsync() => Run<IAssistantEngineSettingsService, AssistantEngineSettingsDto>(s => s.GetAsync(CancellationToken.None));
+
     [Fact]
-    public async Task Availability_MyComputerNeedsNoModelConnection_AndTheAdministratorSwitchesItOff()
+    public async Task Availability_MyComputerNeedsNoModelConnection_AndTheAdministratorSwitchesItOff_WithNoModelEverSaved()
     {
         var nothingSaved = await AvailabilityAsync();
 
         (nothingSaved.Available, nothingSaved.Builtin, nothingSaved.LocalEngines).ShouldBe((true, false, true));
-
-        var switchedOff = Update();
-
-        switchedOff.Options = new Squid.Message.Models.Assistant.AssistantModelOptions { AllowLocalEngines = false };
-
-        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(switchedOff, CancellationToken.None));
+        (await EngineSettingsAsync()).AllowLocalEngines.ShouldBeTrue("nothing saved is on");
+        (await SwitchAsync(false)).AllowLocalEngines.ShouldBeFalse();
 
         var off = await AvailabilityAsync();
 
         (off.Available, off.Builtin, off.LocalEngines).ShouldBe((false, false, false));
+        (await Run<IRepository, bool>(async r => (await r.QueryNoTracking<AssistantModelSettings>(x => x.Id == 1).SingleAsync()).Enabled)).ShouldBeFalse("the row was created with everything else at its defaults");
+        (await SwitchAsync(true)).AllowLocalEngines.ShouldBeTrue();
+        (await AvailabilityAsync()).LocalEngines.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task SavingTheModelConnection_NeverTouchesTheEngineSwitch_AndTheOtherWayRound()
+    {
+        await SwitchAsync(false);
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Update(), CancellationToken.None));
+        await Run<IAssistantModelSettingsService>(s => s.TestAsync(Test(), CancellationToken.None));
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Update(enabled: true), CancellationToken.None));
+
+        (await EngineSettingsAsync()).AllowLocalEngines.ShouldBeFalse("saving the model connection left the switch where the administrator put it");
+
+        var before = await RawRowAsync();
+
+        await SwitchAsync(true);
+
+        var after = await RawRowAsync();
+
+        (after.Enabled, after.Format, after.Endpoint, after.Model, after.ApiKey, after.Options, after.TestedFingerprint).ShouldBe((before.Enabled, before.Format, before.Endpoint, before.Model, before.ApiKey, before.Options, before.TestedFingerprint), "the switch wrote only its own column");
+        (await Run<IAssistantModelSettingsService, AssistantModelSettingsDto>(s => s.GetAsync(CancellationToken.None))).TestedSuccessfully.ShouldBeTrue();
+        (await AvailableAsync()).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task AModelRowThatExistedBeforeTheColumn_IsOn()
+    {
+        await Run<IAssistantModelSettingsService>(s => s.UpdateAsync(Update(), CancellationToken.None));
+
+        (await EngineSettingsAsync()).AllowLocalEngines.ShouldBeTrue();
     }
 
     [Fact]
