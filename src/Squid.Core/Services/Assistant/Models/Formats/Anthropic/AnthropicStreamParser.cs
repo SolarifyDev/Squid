@@ -17,7 +17,10 @@ public sealed class AnthropicStreamParser
     private readonly StringBuilder _text = new();
     private readonly List<ModelToolCall> _completed = new();
 
+    // input_tokens excludes what was read from or written to the cache (https://platform.claude.com/docs/en/build-with-claude/prompt-caching#tracking-cache-performance), so the three are kept apart and summed.
     private int _inputTokens;
+    private int _cacheWriteTokens;
+    private int _cacheReadTokens;
     private int _outputTokens;
     private string _stopReason;
 
@@ -61,7 +64,7 @@ public sealed class AnthropicStreamParser
 
         var message = ModelMessage.FromAssistant(_text.Length == 0 ? null : _text.ToString(), _completed.ToList());
 
-        return [new ModelFinished(message, MapStopReason(), new ModelUsage(_inputTokens, _outputTokens))];
+        return [new ModelFinished(message, MapStopReason(), new ModelUsage(_inputTokens + _cacheWriteTokens + _cacheReadTokens, _outputTokens))];
     }
 
     private static JsonNode Parse(string data)
@@ -78,7 +81,7 @@ public sealed class AnthropicStreamParser
 
     private IEnumerable<ModelStreamEvent> Started(JsonNode data)
     {
-        _inputTokens = data["message"]?["usage"]?["input_tokens"]?.GetValue<int>() ?? 0;
+        ReadUsage(data["message"]?["usage"]);
 
         return [];
     }
@@ -149,9 +152,18 @@ public sealed class AnthropicStreamParser
     private IEnumerable<ModelStreamEvent> MessageDelta(JsonNode data)
     {
         _stopReason = data["delta"]?["stop_reason"]?.GetValue<string>() ?? _stopReason;
-        _outputTokens = data["usage"]?["output_tokens"]?.GetValue<int>() ?? _outputTokens;
+        ReadUsage(data["usage"]);
 
         return [];
+    }
+
+    // The figures of message_delta are cumulative, so a field it carries replaces what message_start said; a field it leaves out keeps it.
+    private void ReadUsage(JsonNode usage)
+    {
+        _inputTokens = usage?["input_tokens"]?.GetValue<int>() ?? _inputTokens;
+        _cacheWriteTokens = usage?["cache_creation_input_tokens"]?.GetValue<int>() ?? _cacheWriteTokens;
+        _cacheReadTokens = usage?["cache_read_input_tokens"]?.GetValue<int>() ?? _cacheReadTokens;
+        _outputTokens = usage?["output_tokens"]?.GetValue<int>() ?? _outputTokens;
     }
 
     private IEnumerable<ModelStreamEvent> Stopped()

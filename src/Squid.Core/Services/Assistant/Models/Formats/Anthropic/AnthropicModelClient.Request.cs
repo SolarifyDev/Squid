@@ -9,13 +9,17 @@ public sealed partial class AnthropicModelClient
     /// <summary>The API requires <c>max_tokens</c>, so a request that sets none gets this.</summary>
     public const int DefaultMaxOutputTokens = 16000;
 
+    /// <summary>The top-level request field of automatic prompt caching. Removable through the settings' extra request fields (<c>{"cache_control": null}</c>) for an endpoint that rejects it.</summary>
+    public const string CacheControlField = "cache_control";
+
     public static string BuildRequestJson(string model, ModelRequest request, JsonObject extraFields = null)
     {
         var body = new JsonObject
         {
             ["model"] = model,
             ["max_tokens"] = request.MaxOutputTokens > 0 ? request.MaxOutputTokens : DefaultMaxOutputTokens,
-            ["stream"] = true
+            ["stream"] = true,
+            [CacheControlField] = new JsonObject { ["type"] = "ephemeral" }
         };
 
         if (!string.IsNullOrEmpty(request.SystemPrompt)) body["system"] = request.SystemPrompt;
