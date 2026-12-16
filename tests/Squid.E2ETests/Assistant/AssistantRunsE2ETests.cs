@@ -779,4 +779,114 @@ public class AssistantRunsE2ETests : IClassFixture<AssistantRunsHostFixture<Assi
         _stub.Bodies.Count.ShouldBe(3);
         (await GetConversationAsync(conversation))["messages"]!.AsArray().Last()!["text"]!.GetValue<string>().ShouldBe("Half an ans");
     }
+
+    // ── Waiting for a deployment ────────────────────────────────────────────
+
+    private async Task<int> SeedExecutingTaskAsync()
+    {
+        var task = new Squid.Core.Persistence.Entities.Deployments.ServerTask
+        {
+            Name = $"assistant wait {Guid.NewGuid():N}"[..24], Description = "assistant wait", QueueTime = DateTimeOffset.UtcNow, StartTime = DateTimeOffset.UtcNow, State = "Executing", ServerTaskType = "Deploy", ProjectId = _visible.ProjectId, EnvironmentId = _visible.EnvironmentId, SpaceId = _visible.SpaceId,
+            LastModifiedDate = DateTimeOffset.UtcNow, BusinessProcessState = "Queued", StateOrder = 1, Weight = 1, BatchId = 0, JSON = string.Empty, ServerNodeId = Guid.NewGuid(), DataVersion = []
+        };
+
+        await _fixture.Run<Squid.Core.Persistence.SquidDbContext>(async db =>
+        {
+            db.Set<Squid.Core.Persistence.Entities.Deployments.ServerTask>().Add(task);
+
+            await db.SaveChangesAsync();
+        });
+
+        return task.Id;
+    }
+
+    [Fact]
+    public async Task AnAssistantFollowingADeployment_WithUntilDone_UsesOneToolCall_NotOnePerLogLine_AndAnswersWhenTheTaskFinishes()
+    {
+        await EnableAsync("openai-chat");
+
+        var taskId = await SeedExecutingTaskAsync();
+
+        _stub.Script = (n, _) => n == 1 ? StubTurn.Call(null, new StubToolCall("c1", "squid_wait_task", $"{{\"taskId\":{taskId},\"untilDone\":true}}")) : StubTurn.Say("It finished.");
+
+        var conversation = await CreateConversationAsync();
+        var run = await SendAsync(conversation, "follow the deployment");
+        var started = new TaskCompletionSource();
+        var streamed = ReadStreamAsync(conversation, run, onEvent: e => { if (e.Kind == "tool.started") started.TrySetResult(); });
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        for (var i = 1; i <= 3; i++)
+        {
+            await ScalarAsync(_fixture, $"INSERT INTO server_task_log (id, server_task_id, sequence_number, category, message_text, occurred_at, source) VALUES (nextval('server_task_log_id_seq'), {taskId}, {i}, 0, 'progress line {i}', now(), 'e2e') RETURNING 1");
+            await Task.Delay(1500);
+        }
+
+        _stub.Bodies.Count.ShouldBe(1, "new log lines did not bring the model back: it waits for the end");
+
+        await ScalarAsync(_fixture, $"UPDATE server_task SET state = 'Success', completed_time = now() WHERE id = {taskId} RETURNING 1");
+
+        var events = await streamed;
+
+        events.Last().Data["payload"]!["status"]!.GetValue<string>().ShouldBe("Completed");
+        _stub.Bodies.Count.ShouldBe(2);
+        _stub.Bodies[1]!.ToJsonString().ShouldContain("Success");
+        _stub.Bodies[1]!.ToJsonString().ShouldContain("progress line 3");
+    }
+
+    [Fact]
+    public async Task Cancelling_TheRun_WhileItWaitsForADeployment_EndsTheWaitAtOnce()
+    {
+        await EnableAsync("openai-chat");
+
+        var taskId = await SeedExecutingTaskAsync();
+
+        _stub.Script = (n, _) => n == 1 ? StubTurn.Call(null, new StubToolCall("c1", "squid_wait_task", $"{{\"taskId\":{taskId},\"untilDone\":true}}")) : StubTurn.Say("never");
+
+        var conversation = await CreateConversationAsync();
+        var run = await SendAsync(conversation, "follow the deployment");
+        var started = new TaskCompletionSource();
+        var streamed = ReadStreamAsync(conversation, run, onEvent: e => { if (e.Kind == "tool.started") started.TrySetResult(); });
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(1500);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        (await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/{conversation}/runs/{run}/cancel", new { })).Status.ShouldBe(HttpStatusCode.OK);
+
+        var events = await streamed;
+
+        events.Last().Data["payload"]!["status"]!.GetValue<string>().ShouldBe("Cancelled");
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(15));
+        _stub.Bodies.Count.ShouldBe(1);
+    }
+
+    // ── A faster start ──────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ANewRun_StartsAtOnce_EvenAfterTheWorkerHasBeenIdleLongEnoughToPollSlowly()
+    {
+        await EnableAsync("openai-chat");
+
+        _stub.Script = (_, _) => StubTurn.Say("ok");
+
+        var conversation = await CreateConversationAsync();
+        var latencies = new List<TimeSpan>();
+
+        for (var trial = 0; trial < 3; trial++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8), CancellationToken.None);
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var run = await SendAsync(conversation, $"hello {trial}");
+            var first = new TaskCompletionSource<TimeSpan>();
+            var events = await ReadStreamAsync(conversation, run, onEvent: e => { if (e.Kind == "run.started") first.TrySetResult(clock.Elapsed); });
+
+            latencies.Add(await first.Task);
+            events.Last().Data["payload"]!["status"]!.GetValue<string>().ShouldBe("Completed");
+        }
+
+        latencies.ShouldAllBe(l => l < TimeSpan.FromSeconds(3), $"idle polling backs off to 5 s (about 1.8 s of every start is the request, the stream's own poll and the run's first reads); a sent message wakes the worker: {string.Join(", ", latencies.Select(l => l.TotalSeconds.ToString("0.00")))}");
+    }
 }
