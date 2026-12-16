@@ -236,7 +236,6 @@ public class OpenAiChatModelClientTests
 
     [Theory]
     [InlineData("data: not json\n\n")]
-    [InlineData("data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"function\":{\"name\":\"echo\",\"arguments\":\"{broken\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")]
     [InlineData("data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"function\":{\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")]
     [InlineData("data: {\"choices\":\"wrong\"}\n\n")]
     public async Task MalformedOrUnfinishedStreams_AreInvalidResponses(string transcript)

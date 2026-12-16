@@ -71,7 +71,7 @@ public class AssistantRunRetryTests
 
         var retries = _store.Events.Where(e => e.Kind == AssistantEventKinds.ModelRetrying).ToList();
 
-        retries.Select(r => r.PayloadJson).ShouldBe(["{\"attempt\":1,\"waitSeconds\":1,\"reason\":\"server_error\"}", "{\"attempt\":2,\"waitSeconds\":2,\"reason\":\"server_error\"}"]);
+        retries.Select(r => r.PayloadJson).ShouldBe(["{\"attempt\":1,\"maxAttempts\":5,\"waitSeconds\":1,\"reason\":\"server_error\"}", "{\"attempt\":2,\"maxAttempts\":5,\"waitSeconds\":2,\"reason\":\"server_error\"}"]);
         _pacing.Waits.ShouldBe([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)]);
         _store.Kinds.ShouldNotContain(AssistantEventKinds.RunResumed, "no text was shown, so there is nothing for a client to drop");
     }

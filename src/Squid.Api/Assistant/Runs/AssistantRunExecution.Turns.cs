@@ -28,11 +28,16 @@ public sealed partial class AssistantRunExecution
 
             await PauseIfWaitingAsync(turn, messages, finished.Usage);
 
+            if (finished.Message.ToolCalls.Count == 0)
+            {
+                await CompleteTurnAsync(turn, messages, finished.Usage);
+
+                return;
+            }
+
             await SaveTurnAsync(turn, messages, finished.Usage);
 
             _ctx.ClearCarry();
-
-            if (finished.Message.ToolCalls.Count == 0) return;
         }
 
         await SaveCarriedTextAsync(_ctx.Limits.MaxSteps);
@@ -56,6 +61,7 @@ public sealed partial class AssistantRunExecution
 
         _ctx.Carry.Append(added);
         _ctx.CarryUsage = Add(_ctx.CarryUsage, finished.Usage);
+        _ctx.CarryState = finished.Message.ProviderState ?? _ctx.CarryState;
         _ctx.FruitlessContinuations = added.Length == 0 ? _ctx.FruitlessContinuations + 1 : 0;
 
         if (_ctx.FruitlessContinuations >= AssistantContinuation.MaxFruitless) await SaveCarriedAndEndAsync(turn);
@@ -117,7 +123,7 @@ public sealed partial class AssistantRunExecution
     private async Task BackOffAsync(Exception failure, int retry)
     {
         var wait = AssistantModelRetry.WaitFor(failure, retry, pacing.Jitter());
-        var events = new List<RunEvent> { Event(AssistantEventKinds.ModelRetrying, new { attempt = retry, waitSeconds = Math.Round(wait.TotalSeconds, 1), reason = AssistantModelRetry.ReasonOf(failure) }) };
+        var events = new List<RunEvent> { Event(AssistantEventKinds.ModelRetrying, new { attempt = retry, maxAttempts = AssistantModelRetry.MaxRetries, waitSeconds = Math.Round(wait.TotalSeconds, 1), reason = AssistantModelRetry.ReasonOf(failure) }) };
 
         if (_ctx.TextShown) events.Add(Event(AssistantEventKinds.RunResumed, new { attempt = _ctx.Claim.Attempt }));
 
@@ -158,14 +164,15 @@ public sealed partial class AssistantRunExecution
         MaxOutputTokens = _ctx.Limits.MaxOutputTokens ?? 0
     };
 
-    // After a cut-off answer: what it said so far, then the request to go on. Both for this request only.
+    // After a cut-off answer: what it said so far with the provider state of its latest call (a model that thinks refuses an assistant message that comes back without it; each format sends only the state it can use, and drops
+    // thinking that was cut off before it was signed), then the request to go on. Both for this request only. What is finally saved keeps the state of the call that finished the answer: the one a tool call it made must be sent with.
     private IReadOnlyList<ModelMessage> WithContinuation(IReadOnlyList<ModelMessage> trimmed)
     {
         if (!_ctx.Continuing) return trimmed;
 
         var messages = trimmed.ToList();
 
-        if (_ctx.Carry.Length > 0) messages.Add(ModelMessage.FromAssistant(_ctx.Carry.ToString()));
+        if (_ctx.Carry.Length > 0) messages.Add(ModelMessage.FromAssistant(_ctx.Carry.ToString(), null, _ctx.CarryState));
 
         messages.Add(ModelMessage.FromUser(AssistantContinuation.Prompt));
 
@@ -173,6 +180,25 @@ public sealed partial class AssistantRunExecution
     }
 
     private static List<ModelMessage> TextOnly(ModelMessage message) => string.IsNullOrEmpty(message.Text) ? [] : [ModelMessage.FromAssistant(message.Text)];
+
+    // The answer's turn and the end of the run in one write: a run is never left with its answer saved and itself not finished.
+    private async Task CompleteTurnAsync(int turn, List<ModelMessage> messages, ModelUsage usage)
+    {
+        _ctx.Heartbeat.Cancel();
+
+        Held(await runs.CompleteWithTurnAsync(_ctx.Claim.RunId, _ctx.Claim.Attempt, messages, usage, [Event(AssistantEventKinds.TurnCompleted, new { turn })], _ctx.Token));
+
+        _ctx.Messages.AddRange(messages);
+        _ctx.ClearCarry();
+    }
+
+    // A run taken over whose conversation already ends with the model's answer (no tool call left to answer) had that answer saved and was not finished: it is finished now, and the model is not asked again (it would answer twice, or a provider
+    // would refuse a conversation that ends with an assistant message). A run that waited for an approval has its tool result as the last message once settled, so it carries on.
+    private void EnsureNotAlreadyAnswered()
+    {
+        if (_ctx.Messages.LastOrDefault() is { Role: Squid.Message.Enums.Assistant.ModelRole.Assistant, ToolCalls.Count: 0, IsEmptyAssistant: false })
+            throw new AssistantRunAlreadyAnsweredException();
+    }
 
     private async Task SaveTurnAsync(int turn, List<ModelMessage> messages, ModelUsage usage)
     {

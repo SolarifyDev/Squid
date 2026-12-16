@@ -183,6 +183,63 @@ public class AssistantRunContinuationTests
         _store.Messages.Last().Text.ShouldBe("part one. part two.");
     }
 
+    private static ModelProviderState State(string data) => new("scripted", "m", data);
+
+    private static IEnumerable<ModelStreamEvent> Finish(ModelMessage message, ModelStopReason stop)
+    {
+        foreach (var call in message.ToolCalls) yield return new ModelToolCallCompleted(call);
+
+        yield return new ModelFinished(message, stop, new ModelUsage(10, 5));
+    }
+
+    [Fact]
+    public async Task TheRequestThatContinues_CarriesTheProviderStateOfTheLatestCutOffCall_SoAModelThatThinksDoesNotRefuseIt()
+    {
+        _model = new ScriptedModel((n, _) => n switch
+        {
+            1 => Finish(ModelMessage.FromAssistant("one ", null, State("S1")), ModelStopReason.MaxTokens),
+            2 => Finish(ModelMessage.FromAssistant("two ", null, State("S2")), ModelStopReason.MaxTokens),
+            _ => ScriptedModel.Text("end")
+        });
+
+        await RunAsync();
+
+        _model.Requests[1].Messages[1].ProviderState.ShouldBe(State("S1"));
+        _model.Requests[2].Messages[1].Text.ShouldBe("one two ");
+        _model.Requests[2].Messages[1].ProviderState.ShouldBe(State("S2"), "the latest call's: what a model that thinks needs back is what it last produced");
+    }
+
+    [Fact]
+    public async Task TheSavedMessage_HoldsTheProviderStateOfTheCallThatFinishedTheAnswer_NotAMixOfSeveral()
+    {
+        var call = new ModelToolCall("c1", "squid_call_read", "{}");
+
+        _model = new ScriptedModel((n, _) => n switch
+        {
+            1 => Finish(ModelMessage.FromAssistant("part ", null, State("S1")), ModelStopReason.MaxTokens),
+            2 => Finish(ModelMessage.FromAssistant("two", [call], State("S2")), ModelStopReason.ToolUse),
+            _ => ScriptedModel.Text("done")
+        });
+
+        await RunAsync();
+
+        var saved = _store.Messages.First(m => m.Role == ModelRole.Assistant);
+
+        saved.Text.ShouldBe("part two");
+        saved.ToolCalls.Single().Id.ShouldBe("c1");
+        saved.ProviderState.ShouldBe(State("S2"), "the tool call it made is sent back with the thinking that produced it; the first call's thinking belongs to text that was cut off");
+    }
+
+    [Fact]
+    public async Task ACutOffThatEndsInAnAnswerWithNoState_SavesNoState_WhateverTheCutOffCarried()
+    {
+        _model = new ScriptedModel((n, _) => n == 1 ? Finish(ModelMessage.FromAssistant("part ", null, State("S1")), ModelStopReason.MaxTokens) : ScriptedModel.Text("end"));
+
+        await RunAsync();
+
+        _store.Messages.Last().ProviderState.ShouldBeNull();
+    }
+
     private static IEnumerable<ModelStreamEvent> Fail(Exception failure, string textFirst = null)
     {
         if (textFirst != null) yield return new ModelTextDelta(textFirst);

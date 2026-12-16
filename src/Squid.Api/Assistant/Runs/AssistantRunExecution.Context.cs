@@ -58,6 +58,7 @@ public sealed partial class AssistantRunExecution
         // An answer the output limit cut off, carried until the model has finished it: its text so far, what its calls cost, whether the next request asks to continue, and how many cut-offs in a row added no text.
         public StringBuilder Carry { get; } = new();
         public ModelUsage CarryUsage { get; set; }
+        public ModelProviderState CarryState { get; set; }
         public bool Continuing { get; set; }
         public int FruitlessContinuations { get; set; }
 
@@ -68,6 +69,7 @@ public sealed partial class AssistantRunExecution
         {
             Carry.Clear();
             CarryUsage = null;
+            CarryState = null;
             FruitlessContinuations = 0;
         }
 

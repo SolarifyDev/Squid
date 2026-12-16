@@ -43,6 +43,7 @@ public sealed class AssistantRunWorker : BackgroundService
         await Task.WhenAll(_running.Keys).ConfigureAwait(false);
     }
 
+    // stoppingToken here is the linked one of ExecuteAsync (the host's stop and ApplicationStopping), so an idle worker's wait ends at once too.
     private async Task StepAsync(CancellationToken stoppingToken)
     {
         try

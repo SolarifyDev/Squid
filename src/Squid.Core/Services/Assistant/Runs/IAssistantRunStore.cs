@@ -28,6 +28,12 @@ public interface IAssistantRunStore : ISingletonDependency
     /// <summary>Saves one finished turn: its messages in order (an assistant message and the tool results that answer its calls), and what it cost. All or nothing. False when the attempt lost the run.</summary>
     Task<bool> AppendTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, CancellationToken ct);
 
+    /// <summary>
+    /// The last turn of a run and its end in one transaction: the turn's messages and cost, <paramref name="events"/> (the turn's own), then the run finished Completed with its final <c>run.finished</c> event. Nothing can stop between the answer being saved
+    /// and the run being finished, so a run is never taken over with its answer already given. False when the attempt lost the run.
+    /// </summary>
+    Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct);
+
     /// <summary>Appends events to the run's stream, in order. False when the attempt lost the run.</summary>
     Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct);
 

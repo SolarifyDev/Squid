@@ -89,7 +89,7 @@ public sealed partial class AssistantRunExecution
 
         try
         {
-            await FinishAsync(OutcomeOf(ex));
+            await FinishAsync(ex is AssistantRunAlreadyAnsweredException ? new RunOutcome(AssistantRunStatus.Completed) : OutcomeOf(ex));
         }
         catch (Exception writeFailure)
         {

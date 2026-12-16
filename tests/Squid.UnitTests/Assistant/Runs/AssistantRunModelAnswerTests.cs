@@ -71,10 +71,10 @@ public class AssistantRunModelAnswerTests
     }
 
     [Fact]
-    public async Task AnAnswerCutOffByTheOutputLimit_IsSavedWithoutItsProviderState_ItsThinkingIsUnfinished()
+    public async Task AnAnswerCutOffByTheOutputLimit_ThatCannotBeContinued_IsSavedWithoutItsProviderState_ItsThinkingIsUnfinished()
     {
         var state = new ModelProviderState("scripted", "m", "[{\"type\":\"thinking\",\"thinking\":\"cut\",\"signature\":\"\"}]");
-        var model = new ScriptedModel((_, _) => Finish(ModelMessage.FromAssistant("partial", null, state), ModelStopReason.MaxTokens));
+        var model = new ScriptedModel((n, _) => n == 1 ? Finish(ModelMessage.FromAssistant("partial", null, state), ModelStopReason.MaxTokens) : Finish(ModelMessage.FromAssistant(null), ModelStopReason.MaxTokens));
 
         var (store, _) = await RunAsync(model);
 

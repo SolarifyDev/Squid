@@ -82,6 +82,29 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
         }
     }
 
+    public Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct)
+    {
+        BeforeTurnWrite?.Invoke();
+
+        lock (_lock)
+        {
+            if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
+
+            Messages.AddRange(messages);
+            Events.AddRange(events);
+            Turns++;
+            Usage = new ModelUsage(Usage.InputTokens + usage.InputTokens, Usage.OutputTokens + usage.OutputTokens);
+            Ended = true;
+            Outcome = new RunOutcome(AssistantRunStatus.Completed);
+            CompletedWithTurn++;
+
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <summary>How many runs ended through the one write that saves the last turn and finishes the run.</summary>
+    public int CompletedWithTurn { get; private set; }
+
     public Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct)
     {
         BeforeEventWrite?.Invoke(Events.Count);

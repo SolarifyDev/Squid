@@ -641,7 +641,7 @@ public class AssistantRunsE2ETests : IClassFixture<AssistantRunsHostFixture<Assi
 
         _stub.Bodies.Count.ShouldBe(3);
         events.Last().Data["payload"]!["status"]!.GetValue<string>().ShouldBe("Completed");
-        events.Where(e => e.Kind == "model.retrying").Select(e => e.Data["payload"]!.ToJsonString()).ShouldBe(["{\"attempt\":1,\"waitSeconds\":1,\"reason\":\"server_error\"}", "{\"attempt\":2,\"waitSeconds\":2,\"reason\":\"server_error\"}"]);
+        events.Where(e => e.Kind == "model.retrying").Select(e => e.Data["payload"]!.ToJsonString()).ShouldBe(["{\"attempt\":1,\"maxAttempts\":5,\"waitSeconds\":1,\"reason\":\"server_error\"}", "{\"attempt\":2,\"maxAttempts\":5,\"waitSeconds\":2,\"reason\":\"server_error\"}"]);
         events.Select(e => e.Kind).ShouldNotContain("run.failed");
         TextOf(events).ShouldBe("Back again.");
         (await GetConversationAsync(conversation))["messages"]!.AsArray().Select(m => m!["text"]!.GetValue<string>()).ShouldBe(["hi", "Back again."]);

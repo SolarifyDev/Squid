@@ -131,13 +131,40 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
         if (conversationId == null) return await RollBackAsync(transaction).ConfigureAwait(false);
 
-        foreach (var message in messages) await AssistantDb.ExecuteAsync(connection, transaction, InsertMessageSql, conversationId.Value, AssistantMessageJson.RoleOf(message), AssistantMessageJson.Serialize(message)).ConfigureAwait(false);
-
-        await AssistantDb.ExecuteAsync(connection, transaction, AddUsageSql, runId, (long)usage.InputTokens, (long)usage.OutputTokens).ConfigureAwait(false);
-        await AssistantDb.ExecuteAsync(connection, transaction, TouchConversationSql, conversationId.Value).ConfigureAwait(false);
+        await WriteTurnAsync(connection, transaction, conversationId.Value, runId, messages, usage).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         return true;
+    }
+
+    public async Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct)
+    {
+        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var conversationId = await FenceAsync(connection, transaction, runId, attempt, ct).ConfigureAwait(false);
+
+        if (conversationId == null) return await RollBackAsync(transaction).ConfigureAwait(false);
+
+        var outcome = new RunOutcome(AssistantRunStatus.Completed);
+
+        await WriteTurnAsync(connection, transaction, conversationId.Value, runId, messages, usage).ConfigureAwait(false);
+        await InsertEventsAsync(connection, transaction, runId, events).ConfigureAwait(false);
+
+        var totals = await AssistantDb.QueryAsync(connection, transaction, FinishSql, [runId, outcome.Status.ToString(), null, null], r => (Input: r.GetInt64(0), Output: r.GetInt64(1)), ct).ConfigureAwait(false);
+
+        await InsertEventsAsync(connection, transaction, runId, FinalEvents(outcome, totals.Single())).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        return true;
+    }
+
+    private static async Task WriteTurnAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid conversationId, Guid runId, IReadOnlyList<ModelMessage> messages, ModelUsage usage)
+    {
+        foreach (var message in messages) await AssistantDb.ExecuteAsync(connection, transaction, InsertMessageSql, conversationId, AssistantMessageJson.RoleOf(message), AssistantMessageJson.Serialize(message)).ConfigureAwait(false);
+
+        await AssistantDb.ExecuteAsync(connection, transaction, AddUsageSql, runId, (long)usage.InputTokens, (long)usage.OutputTokens).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, TouchConversationSql, conversationId).ConfigureAwait(false);
     }
 
     public async Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct)

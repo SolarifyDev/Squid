@@ -386,4 +386,42 @@ public class AssistantRunResilienceIntegrationTests(ITestOutputHelper output) : 
         outcomes.Count(o => o).ShouldBe(AssistantConversationStore.MaxActiveRunsPerUser, "the sends of one person are serialised, so the limit is exact");
         (await CountAsync("SELECT count(*) FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE c.user_id = $1", Alice)).ShouldBe(AssistantConversationStore.MaxActiveRunsPerUser);
     }
+
+    // ── The last turn and the end of the run are one write ──────────────────
+
+    [Fact]
+    public async Task CompletingWithTheLastTurn_SavesTheAnswer_ItsEvents_AndFinishesTheRun_InOneTransaction()
+    {
+        var queued = await QueuedAsync(Alice);
+        var claim = await ClaimAsync();
+
+        (await Runs(r => r.CompleteWithTurnAsync(claim.RunId, claim.Attempt, OneAnswer, new ModelUsage(7, 3), [new RunEvent(AssistantEventKinds.TurnCompleted, "{\"turn\":1}")], CancellationToken.None))).ShouldBeTrue();
+
+        (await CountAsync("SELECT count(*) FROM assistant_run WHERE id = $1 AND status = 'Completed' AND input_tokens = 7 AND output_tokens = 3 AND finished_date IS NOT NULL AND error_kind IS NULL", queued.Id)).ShouldBe(1);
+        (await CountAsync("SELECT count(*) FROM assistant_message WHERE conversation_id = $1 AND role = 'assistant'", queued.ConversationId)).ShouldBe(1);
+
+        var events = await Conversations(s => s.ListEventsAsync(queued.Id, 0, 10, CancellationToken.None));
+
+        events.Select(e => e.Kind).ShouldBe([AssistantEventKinds.TurnCompleted, AssistantEventKinds.RunFinished]);
+        events[1].PayloadJson.ShouldContain("\"status\":\"Completed\"");
+        (await ClaimAsync("pod-b")).ShouldBeNull("a finished run is not claimed again, so nobody asks the model for its answer a second time");
+    }
+
+    [Fact]
+    public async Task CompletingWithTheLastTurn_ByAnAttemptThatLostTheRun_WritesNothing_NotTheAnswerNotTheEnd()
+    {
+        var queued = await QueuedAsync(Alice);
+        var stale = await ClaimAsync();
+
+        await ExpireAsync(queued.Id);
+
+        var holder = await ClaimAsync("pod-b");
+
+        (await Runs(r => r.CompleteWithTurnAsync(stale.RunId, stale.Attempt, OneAnswer, new ModelUsage(7, 3), [new RunEvent(AssistantEventKinds.TurnCompleted, "{}")], CancellationToken.None))).ShouldBeFalse();
+
+        (await CountAsync("SELECT count(*) FROM assistant_message WHERE conversation_id = $1", queued.ConversationId)).ShouldBe(1);
+        (await CountAsync("SELECT count(*) FROM assistant_event WHERE run_id = $1", queued.Id)).ShouldBe(0);
+        (await StatusOfAsync(queued.Id)).ShouldBe("Running");
+        holder.Attempt.ShouldBe(2);
+    }
 }
