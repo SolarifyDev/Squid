@@ -15,6 +15,7 @@ public class CreateAssistantConversationCommand : ICommand, ISpaceScoped
     public int? SpaceId { get; set; }
 
     /// <summary>Optional; the first message names the conversation when it is left out.</summary>
+    [NotLogged]
     public string Title { get; set; }
 }
 
@@ -31,6 +32,7 @@ public class SendAssistantMessageCommand : ICommand
 {
     public Guid ConversationId { get; set; }
 
+    [NotLogged]
     public string Text { get; set; }
 }
 
@@ -51,5 +53,18 @@ public class CancelAssistantRunCommand : ICommand
 }
 
 public class CancelAssistantRunResponse : SquidResponse<AssistantRunDto>
+{
+}
+
+/// <summary>Deletes one of the caller's conversations with its messages, runs and events, and any approval its runs left pending. Refused with 409 while a run is active in it; a conversation that is not the caller's is not found.</summary>
+[MessageSummary("Delete an assistant conversation.")]
+[ChangeRisk(ChangeRisk.High)]
+[HumanOnly]
+public class DeleteAssistantConversationCommand : ICommand
+{
+    public Guid ConversationId { get; set; }
+}
+
+public class DeleteAssistantConversationResponse : SquidResponse
 {
 }

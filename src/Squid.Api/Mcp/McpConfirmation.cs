@@ -58,7 +58,7 @@ public static class McpConfirmation
     {
         text.Append($"{number}. {PersonText.Line(operation.Summary)} ({PersonText.Value(operation.OperationId)}, {operation.Risk?.ToString() ?? "undeclared"} risk)\n");
 
-        foreach (var detail in operation.Details) text.Append($"   - {PersonText.Line(detail)}\n");
+        foreach (var detail in operation.Details) text.Append($"   - {PersonText.Detail(detail)}\n");
 
         foreach (var reason in operation.RiskReasons) text.Append($"   - touches protected environment {PersonText.Value(reason.EnvironmentName)} (#{reason.EnvironmentId})\n");
 

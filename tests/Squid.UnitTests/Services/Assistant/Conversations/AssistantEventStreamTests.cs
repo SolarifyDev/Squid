@@ -11,6 +11,7 @@ public class AssistantEventStreamTests
 {
     private readonly Mock<IAssistantConversationStore> _store = new();
     private readonly Mock<ICurrentUser> _user = new();
+    private readonly Mock<ISpaceMembershipResolver> _membership = new();
     private readonly Guid _conversation = Guid.NewGuid();
     private readonly Guid _run = Guid.NewGuid();
     private AssistantRunStatus _status = AssistantRunStatus.Running;
@@ -18,13 +19,16 @@ public class AssistantEventStreamTests
     public AssistantEventStreamTests()
     {
         _user.Setup(u => u.Id).Returns(5);
-        _store.Setup(s => s.FindAsync(_conversation, 5, It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantConversationDto { Id = _conversation });
+        _membership.Setup(m => m.IsMemberAsync(5, 7, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _store.Setup(s => s.FindAsync(_conversation, 5, It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantConversationDto { Id = _conversation, SpaceId = 7 });
         _store.Setup(s => s.FindRunAsync(_conversation, _run, It.IsAny<CancellationToken>())).ReturnsAsync(() => new AssistantRunDto { Id = _run, Status = _status });
     }
 
     private static AssistantEventDto Event(long seq, string kind = AssistantEventKinds.TextDelta) => new() { Seq = seq, Kind = kind, PayloadJson = "{}" };
 
-    private Task<List<AssistantEventDto>> ReadAsync(long after = 0, CancellationToken ct = default) => new AssistantEventStream(_store.Object, _user.Object).StreamAsync(_conversation, _run, after, ct).ToListAsync(ct).AsTask();
+    private AssistantEventStream Stream(TimeSpan? recheck = null) => new(_store.Object, _user.Object, _membership.Object, recheck ?? AssistantEventStream.MembershipRecheckInterval);
+
+    private Task<List<AssistantEventDto>> ReadAsync(long after = 0, CancellationToken ct = default) => Stream().StreamAsync(_conversation, _run, after, ct).ToListAsync(ct).AsTask();
 
     [Fact]
     public async Task Streams_EventsInOrder_AndEndsAfterTheFinalEvent_WithoutWaiting()
@@ -113,5 +117,36 @@ public class AssistantEventStreamTests
         _store.SetupSequence(s => s.ListEventsAsync(_run, 1, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([Event(2, AssistantEventKinds.ApprovalDecided), Event(3, AssistantEventKinds.RunFinished)]);
 
         (await ReadAsync(ct: cts.Token)).Select(e => e.Kind).ShouldBe([AssistantEventKinds.ApprovalRequested, AssistantEventKinds.ApprovalDecided, AssistantEventKinds.RunFinished]);
+    }
+
+    [Fact]
+    public async Task AnOwnerWhoLostTheSpace_FindsTheRunNotFound_BeforeAnythingIsRead()
+    {
+        _membership.Setup(m => m.IsMemberAsync(5, 7, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        await Should.ThrowAsync<AssistantConversationNotFoundException>(() => ReadAsync());
+
+        _store.Verify(s => s.ListEventsAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AStreamAlreadyOpen_EndsWhenTheOwnerLosesTheSpace_AtTheNextRecheck()
+    {
+        var reads = 0;
+
+        _store.Setup(s => s.ListEventsAsync(_run, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => [Event(++reads)]);
+        _membership.SetupSequence(m => m.IsMemberAsync(5, 7, It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(true).ReturnsAsync(false);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var events = await Stream(TimeSpan.Zero).StreamAsync(_conversation, _run, 0, cts.Token).ToListAsync(cts.Token);
+
+        events.Count.ShouldBeLessThan(5, "the stream ended by itself, not by the client leaving");
+        cts.IsCancellationRequested.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void TheRecheck_IsAboutEveryThirtySeconds()
+    {
+        AssistantEventStream.MembershipRecheckInterval.ShouldBe(TimeSpan.FromSeconds(30));
     }
 }

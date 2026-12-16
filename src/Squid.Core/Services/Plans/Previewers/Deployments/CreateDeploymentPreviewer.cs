@@ -2,6 +2,7 @@ using System.Text.Json;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Message.Commands.Deployments.Deployment;
+using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Plans;
 
@@ -11,11 +12,11 @@ namespace Squid.Core.Services.Plans.Previewers.Deployments;
 /// A deployment's preview: the checks creating it makes before it writes anything (the release and environment exist, the lifecycle lets the
 /// release go to the environment, the targets and roles its steps need, which steps run or are skipped), run by the deployment service on the
 /// payload it would store. Each blocking reason is a blocker under a stable code and the whole preview is the rich content. Its environment is
-/// a declared target, so it adds no other. A prompted variable the run would refuse the deployment without blocks the plan (the deployment
-/// service only describes it, so a direct create keeps failing at the run as it always did), and an AI agent that wrote a sensitive prompted
+/// a declared target, and it adds the environments of every machine it would run on (a machine in a protected environment too is reached by it).
+/// A prompted variable the run would refuse the deployment without blocks the plan (the deployment service only describes it, so a direct create keeps failing at the run as it always did), and an AI agent that wrote a sensitive prompted
 /// variable's value into <c>formValues</c> is refused: that value went through the model.
 /// </summary>
-public sealed class CreateDeploymentPreviewer(IDeploymentService deployments, ICallerOriginAccessor origin) : OperationPreviewer<CreateDeploymentCommand>
+public sealed class CreateDeploymentPreviewer(IDeploymentService deployments, ICallerOriginAccessor origin, IEnvironmentReach reach) : OperationPreviewer<CreateDeploymentCommand>
 {
     private static readonly JsonSerializerOptions RichOptions = new(JsonSerializerDefaults.Web);
 
@@ -28,7 +29,18 @@ public sealed class CreateDeploymentPreviewer(IDeploymentService deployments, IC
         preview.Blockers.AddRange(PromptBlockersOf(command, result, origin.IsAiAgent));
         preview.Rich = JsonSerializer.SerializeToElement(result, RichOptions);
 
-        return [];
+        return await ReachedEnvironmentsAsync(result, ct).ConfigureAwait(false);
+    }
+
+    // A machine is in every environment it is placed in, and a script of the deployment runs on it whichever environment the deployment is for: the machines it would really run
+    // on (the targets its applicable steps matched, after the machines chosen or left out) reach those environments, as the same reach answers for a machine anywhere else.
+    private async Task<IReadOnlyCollection<int>> ReachedEnvironmentsAsync(DeploymentPreviewResult result, CancellationToken ct)
+    {
+        var machines = result.Steps.Where(step => step.IsApplicable).SelectMany(step => step.MatchedTargets).Select(target => target.MachineId).Distinct().ToList();
+
+        if (machines.Count == 0) return [];
+
+        return await reach.EnvironmentIdsAsync(machines.Select(id => (ResourceKind.Machine, id)), ct).ConfigureAwait(false);
     }
 
     /// <summary>What the deployment will do, one line each, as a person reads it before confirming: from what the server holds, every value cleaned and cut. A release or environment that is missing is left to its blocker.</summary>
@@ -37,6 +49,8 @@ public sealed class CreateDeploymentPreviewer(IDeploymentService deployments, IC
         if (result.ReleaseVersion == null || result.EnvironmentName == null) yield break;
 
         yield return $"Deploy release {V(result.ReleaseVersion)} of project \"{V(result.ProjectName)}\" (#{result.ProjectId}) to environment \"{V(result.EnvironmentName)}\" (#{command.EnvironmentId})";
+
+        foreach (var line in DeploymentRequestDetails.Of(command, result)) yield return line;
 
         var targets = TargetsLine(result);
 
@@ -64,15 +78,15 @@ public sealed class CreateDeploymentPreviewer(IDeploymentService deployments, IC
         if (result.Steps.Count == 0) return null;
 
         var runs = result.Steps.Where(step => step.IsApplicable).Select(step => step.StepName).ToList();
-        var skipped = result.Steps.Where(step => !step.IsApplicable).Select(step => step.StepName).ToList();
+        var notApplicable = result.Steps.Where(step => !step.IsApplicable && !step.IsSkippedByRequest).Select(step => step.StepName).ToList();
 
         var parts = new List<string>();
 
         if (runs.Count > 0) parts.Add($"{runs.Count} will run ({NamesOf(runs)})");
 
-        if (skipped.Count > 0) parts.Add($"{skipped.Count} skipped ({NamesOf(skipped)})");
+        if (notApplicable.Count > 0) parts.Add($"{notApplicable.Count} not applicable ({AllNamesOf(notApplicable)})");
 
-        return $"Steps: {string.Join(", ", parts)}";
+        return parts.Count == 0 ? null : $"Steps: {string.Join(", ", parts)}";
     }
 
     private const int NamesListed = 3;
@@ -83,6 +97,9 @@ public sealed class CreateDeploymentPreviewer(IDeploymentService deployments, IC
 
         return names.Count > NamesListed ? $"{listed} and {names.Count - NamesListed} more" : listed;
     }
+
+    // Every step that is left out is named: what a deployment does not do is as much a part of what it does as what it does.
+    private static string AllNamesOf(IReadOnlyList<string> names) => string.Join(", ", names.Select(name => $"\"{V(name)}\""));
 
     private static string V(string value) => PersonText.Value(value);
 

@@ -29,6 +29,7 @@ public class AgentSpaceRuleGuardTests
         "CreateUserApiKeyCommand",
         "CreateUserCommand",
         "DeleteApiKeyCommand",
+        "DeleteAssistantConversationCommand",
         "DeletePackageStoreCommand",
         "DeleteUserApiKeyCommand",
         "DescribeOperationRequest",
