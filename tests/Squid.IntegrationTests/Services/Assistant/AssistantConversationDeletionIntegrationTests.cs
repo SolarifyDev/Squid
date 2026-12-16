@@ -155,11 +155,13 @@ public class AssistantConversationDeletionIntegrationTests : IntegrationTestBase
         var ended = await ConversationAsync(Bob, 55);
         var otherSpace = await ConversationAsync(Alice, 56);
 
-        await Conversations(async s =>
+        await Run<AssistantDb, IAssistantConversationStore>(async (db, s) =>
         {
-            await s.DeleteBySpaceAsync(55, CancellationToken.None);
+            await using var connection = await db.OpenAsync(CancellationToken.None);
+            await using var transaction = await connection.BeginTransactionAsync();
 
-            return 0;
+            await s.DeleteBySpaceAsync(55, transaction, CancellationToken.None);
+            await transaction.CommitAsync();
         });
 
         (await RowsOfAsync(active.Conversation.Id)).ShouldBe(0);

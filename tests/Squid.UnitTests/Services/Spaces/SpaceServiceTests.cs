@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
@@ -136,21 +137,23 @@ public class SpaceServiceTests
 
         await _sut.DeleteAsync(2);
 
-        _spaceDataProvider.Verify(p => p.DeleteAsync(space, true, It.IsAny<CancellationToken>()), Times.Once);
+        _spaceDataProvider.Verify(p => p.DeleteWithAsync(space, It.IsAny<Func<DbTransaction, CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task Delete_ExistingSpace_DeletesItsAssistantConversations()
+    public async Task Delete_ExistingSpace_DeletesItsAssistantConversations_InTheTransactionThatDeletesTheSpace()
     {
         var space = new Space { Id = 2 };
+        var transaction = new Mock<DbTransaction>().Object;
 
         _spaceDataProvider.Setup(p => p.GetByIdAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(space);
         SetupScopedRoleIdsQuery(new List<ScopedUserRole>());
         SetupSpaceScopedTeamsQuery(new List<Team>());
+        _spaceDataProvider.Setup(p => p.DeleteWithAsync(space, It.IsAny<Func<DbTransaction, CancellationToken, Task>>(), It.IsAny<CancellationToken>())).Returns((Space _, Func<DbTransaction, CancellationToken, Task> also, CancellationToken ct) => also(transaction, ct));
 
         await _sut.DeleteAsync(2);
 
-        _assistantConversations.Verify(s => s.DeleteBySpaceAsync(2, It.IsAny<CancellationToken>()), Times.Once);
+        _assistantConversations.Verify(s => s.DeleteBySpaceAsync(2, transaction, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -162,7 +165,7 @@ public class SpaceServiceTests
         await Should.ThrowAsync<InvalidOperationException>(() => _sut.DeleteAsync(1));
         await Should.ThrowAsync<InvalidOperationException>(() => _sut.DeleteAsync(99));
 
-        _assistantConversations.Verify(s => s.DeleteBySpaceAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _assistantConversations.Verify(s => s.DeleteBySpaceAsync(It.IsAny<int>(), It.IsAny<DbTransaction>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -182,7 +185,7 @@ public class SpaceServiceTests
         var ex = await Should.ThrowAsync<InvalidOperationException>(() => _sut.DeleteAsync(1));
 
         ex.Message.ShouldContain("default");
-        _spaceDataProvider.Verify(p => p.DeleteAsync(It.IsAny<Space>(), true, It.IsAny<CancellationToken>()), Times.Never);
+        _spaceDataProvider.Verify(p => p.DeleteWithAsync(It.IsAny<Space>(), It.IsAny<Func<DbTransaction, CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -417,7 +420,7 @@ public class SpaceServiceTests
         _repository.Verify(r => r.ExecuteDeleteAsync<ScopedUserRole>(It.IsAny<Expression<Func<ScopedUserRole, bool>>>(), It.IsAny<CancellationToken>()), Times.Once);
         _teamDataProvider.Verify(p => p.DeleteMembersByTeamIdAsync(100, It.IsAny<CancellationToken>()), Times.Once);
         _teamDataProvider.Verify(p => p.DeleteAsync(autoTeam, true, It.IsAny<CancellationToken>()), Times.Once);
-        _spaceDataProvider.Verify(p => p.DeleteAsync(space, true, It.IsAny<CancellationToken>()), Times.Once);
+        _spaceDataProvider.Verify(p => p.DeleteWithAsync(space, It.IsAny<Func<DbTransaction, CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

@@ -40,8 +40,11 @@ public interface IAssistantConversationStore : ISingletonDependency
     /// </summary>
     Task DeleteAsync(Guid conversationId, int userId, CancellationToken ct);
 
-    /// <summary>Removes every conversation of a space, whoever owns it and whatever its runs do, with what <see cref="DeleteAsync"/> removes. For a space that is itself being deleted.</summary>
-    Task DeleteBySpaceAsync(int spaceId, CancellationToken ct);
+    /// <summary>
+    /// Removes every conversation of a space, whoever owns it and whatever its runs do, with what <see cref="DeleteAsync"/> removes, inside <paramref name="transaction"/> (the one that deletes the space): nothing is committed here,
+    /// so a failure on either side leaves both the space and its conversations.
+    /// </summary>
+    Task DeleteBySpaceAsync(int spaceId, System.Data.Common.DbTransaction transaction, CancellationToken ct);
 
     /// <summary>The run's events after <paramref name="after"/>, in order.</summary>
     Task<List<AssistantEventDto>> ListEventsAsync(Guid runId, long after, int take, CancellationToken ct);

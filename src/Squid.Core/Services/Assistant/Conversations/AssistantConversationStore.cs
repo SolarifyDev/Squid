@@ -140,15 +140,12 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task DeleteBySpaceAsync(int spaceId, CancellationToken ct)
+    public async Task DeleteBySpaceAsync(int spaceId, System.Data.Common.DbTransaction transaction, CancellationToken ct)
     {
-        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var npgsql = (NpgsqlTransaction)transaction;
 
-        await AssistantDb.ExecuteAsync(connection, transaction, DeleteSpaceApprovalsSql, spaceId).ConfigureAwait(false);
-        await AssistantDb.ExecuteAsync(connection, transaction, DeleteSpaceConversationsSql, spaceId).ConfigureAwait(false);
-
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(npgsql.Connection, npgsql, DeleteSpaceApprovalsSql, spaceId).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(npgsql.Connection, npgsql, DeleteSpaceConversationsSql, spaceId).ConfigureAwait(false);
     }
 
     public Task<List<AssistantEventDto>> ListEventsAsync(Guid runId, long after, int take, CancellationToken ct) => db.QueryAsync(EventsSql, [runId, after, take], ReadEvent, ct);

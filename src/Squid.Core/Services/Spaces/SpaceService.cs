@@ -70,8 +70,7 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
             throw new DefaultSpaceDeletionException();
 
         await CleanupSpaceManagersAsync(space, ct).ConfigureAwait(false);
-        await assistantConversations.DeleteBySpaceAsync(id, ct).ConfigureAwait(false);
-        await spaceDataProvider.DeleteAsync(space, ct: ct).ConfigureAwait(false);
+        await spaceDataProvider.DeleteWithAsync(space, (transaction, token) => assistantConversations.DeleteBySpaceAsync(id, transaction, token), ct).ConfigureAwait(false);
     }
 
     public async Task<SpaceDto> GetByIdAsync(int id, CancellationToken ct = default)
