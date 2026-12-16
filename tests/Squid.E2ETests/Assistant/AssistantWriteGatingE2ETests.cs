@@ -132,7 +132,7 @@ public class AssistantWriteGatingE2ETests : IClassFixture<ApiHostE2EFixture<Assi
     {
         var (world, releaseId) = await WorldAsync();
         var run = Guid.NewGuid();
-        var preview = await ExecuteAsync(McpTools.PlanDeploy, new { releaseId, environmentId = world.EnvironmentId, formValues = new Dictionary<string, string> { ["Region"] = "eu-west", ["Script"] = new string('x', 300) } }, run);
+        var preview = await ExecuteAsync(McpTools.PlanDeploy, new { releaseId, environmentId = world.EnvironmentId, formValues = new Dictionary<string, string> { ["Region"] = "eu-west", ["Script"] = new string('x', 1500) } }, run);
 
         await ExecuteAsync(McpTools.ApplyPlan, StructuredOf(preview)["applyWith"]!, run);
 
@@ -141,7 +141,7 @@ public class AssistantWriteGatingE2ETests : IClassFixture<ApiHostE2EFixture<Assi
 
         details[0].ShouldStartWith("Deploy release 1.0.0 of project");
         details[1].ShouldBe($"Prompted value \"Region\" = \"eu-west\"");
-        details[2].ShouldBe($"Prompted value \"Script\" = \"{new string('x', 120)}…\" (cut: the full value is 300 characters)");
+        details[2].ShouldBe($"Prompted value \"Script\" = \"{new string('x', 1500)}\"");
     }
 
     [Fact]

@@ -49,24 +49,44 @@ public class CreateDeploymentPreviewerRequestDetailsTests
     }
 
     [Fact]
-    public void AFormValueThatIsCut_SaysSo_AndHowLongTheFullValueIs()
+    public void AFormValueUpTo2000Characters_IsShownWhole_NotCutAt120()
     {
-        var line = Lines(Command(c => c.FormValues = new() { ["Script"] = new string('x', 300) }))[1];
+        var line = Lines(Command(c => c.FormValues = new() { ["Script"] = new string('x', 1500) + "TAIL" }))[1];
 
-        line.ShouldContain("…");
-        line.ShouldEndWith("(cut: the full value is 300 characters)");
+        line.ShouldBe($"Prompted value \"Script\" = \"{new string('x', 1500)}TAIL\"");
     }
 
     [Fact]
-    public void AFormValueThatFits_IsNotSaidToBeCut()
+    public void AFormValueBeyond2000Characters_IsCutThere_AndSaysHowLongItIsAndThatTheRestIsNotShown()
     {
-        Lines(Command(c => c.FormValues = new() { ["Script"] = new string('x', 120) }))[1].ShouldNotContain("cut");
+        var line = Lines(Command(c => c.FormValues = new() { ["Script"] = new string('x', 5000) }))[1];
+
+        line.ShouldBe($"Prompted value \"Script\" = \"{new string('x', 2000)}…\" (cut: the full value is 5000 characters; the rest is not shown)");
+    }
+
+    [Fact]
+    public void AValueExactlyAtTheLimit_IsNotSaidToBeCut()
+    {
+        Lines(Command(c => c.FormValues = new() { ["Script"] = new string('x', 2000) }))[1].ShouldNotContain("cut");
     }
 
     [Fact]
     public void AValueThatGrowsPastTheLimitWhenCleaned_IsSaidToBeCut()
     {
-        Lines(Command(c => c.FormValues = new() { ["Script"] = new string('\n', 40) }))[1].ShouldEndWith("(cut: the full value is 40 characters)");
+        Lines(Command(c => c.FormValues = new() { ["Script"] = new string('\n', 400) }))[1].ShouldEndWith("(cut: the full value is 400 characters; the rest is not shown)");
+    }
+
+    [Fact]
+    public void Comments_AreShownWholeUpTo2000_AndCutBeyondWithTheLength()
+    {
+        Lines(Command(c => c.Comments = new string('c', 1500)))[1].ShouldBe($"Comments: \"{new string('c', 1500)}\"");
+        Lines(Command(c => c.Comments = new string('c', 3000)))[1].ShouldEndWith("(cut: the full text is 3000 characters; the rest is not shown)");
+    }
+
+    [Fact]
+    public void ANameOfAVariable_StaysCutAt120()
+    {
+        Lines(Command(c => c.FormValues = new() { [new string('n', 300)] = "v" }))[1].ShouldStartWith($"Prompted value \"{new string('n', 120)}…\" = ");
     }
 
     [Fact]

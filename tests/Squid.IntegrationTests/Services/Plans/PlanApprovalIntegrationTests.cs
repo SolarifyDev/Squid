@@ -134,6 +134,24 @@ public class PlanApprovalIntegrationTests : IntegrationTestBase<PlanApprovalInte
         plan.Operations.Single().Details.ShouldBe(details, "a preview and a confirmation write the same lines");
     }
 
+    // A person approves a value they can read: whole up to 2000 characters in the stored confirmation, and the length stated beyond.
+    [Fact]
+    public async Task ALongPromptedValue_IsStoredWholeInTheConfirmation_UpTo2000Characters_AndItsLengthIsStatedBeyond()
+    {
+        var world = await SeedDeployableWorldAsync();
+        var body = new { releaseId = world.NewRelease, environmentId = world.Environment, spaceId = 1, formValues = new Dictionary<string, string> { ["A"] = new string('a', 1499) + "Z", ["B"] = new string('b', 5000) } };
+        var operations = new List<PlanOperationDto> { Op("deploy", "Deployment_CreateDeployment", body) };
+        var plan = await PreviewAsync(operations);
+
+        await TryApplyAsync(Apply(plan, operations), entry: CallerOrigin.Mcp);
+
+        var stored = JsonSerializer.Deserialize<PlanConfirmationDto>(await ScalarAsync<string>($"SELECT confirmation_json::text FROM plan_approval WHERE plan_id = '{Payload(plan).Id}'"), Web)!;
+        var details = stored.Operations.ShouldHaveSingleItem().Details;
+
+        details[1].ShouldBe($"Prompted value \"A\" = \"{new string('a', 1499)}Z\"");
+        details[2].ShouldBe($"Prompted value \"B\" = \"{new string('b', 2000)}…\" (cut: the full value is 5000 characters; the rest is not shown)");
+    }
+
     // A script of the deployment runs on a machine in every environment the machine is in, so a protected one among them is reached whichever environment the deployment is for.
     [Fact]
     public async Task AnAssistantDeployment_ToAnUnprotectedEnvironment_OfAMachineAlsoInAProtectedOne_IsRefused_AndNothingIsAsked()

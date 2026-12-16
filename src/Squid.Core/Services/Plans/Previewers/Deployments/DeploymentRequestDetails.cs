@@ -46,7 +46,7 @@ public static class DeploymentRequestDetails
 
         if (declaredSensitive) return string.IsNullOrEmpty(plainValue) ? null : SensitiveLine(name);
 
-        return $"Prompted value \"{V(name)}\" = {Quoted(plainValue, "value")}";
+        return $"Prompted value \"{V(name)}\" = {QuotedLong(plainValue, "value")}";
     }
 
     private static string SensitiveLine(string name) => $"Sensitive prompted value \"{V(name)}\" is set (value not shown)";
@@ -128,20 +128,29 @@ public static class DeploymentRequestDetails
     {
         if (!string.IsNullOrWhiteSpace(command.Name)) yield return $"Named {Quoted(command.Name, "text")}";
 
-        if (!string.IsNullOrWhiteSpace(command.Comments)) yield return $"Comments: {Quoted(command.Comments, "text")}";
+        if (!string.IsNullOrWhiteSpace(command.Comments)) yield return $"Comments: {QuotedLong(command.Comments, "text")}";
     }
 
     // ── Text ────────────────────────────────────────────────────────────────
 
     private static string V(string value) => PersonText.Value(value);
 
-    /// <summary>The text in quotes, cleaned and cut; when the cleaned text is longer than a person can read, the line says it was cut and how long the whole is.</summary>
+    /// <summary>A name or label in quotes, cleaned and cut at what a person reads as a name; the line says how long the whole is when it was cut.</summary>
     private static string Quoted(string text, string noun)
     {
         var quoted = $"\"{V(text)}\"";
 
-        return IsCut(text) ? $"{quoted} (cut: the full {noun} is {text.Length} characters)" : quoted;
+        return PersonText.Clean(text, int.MaxValue).Length > PersonText.MaxValueLength ? $"{quoted} (cut: the full {noun} is {text.Length} characters)" : quoted;
     }
 
-    private static bool IsCut(string text) => PersonText.Clean(text, int.MaxValue).Length > PersonText.MaxValueLength;
+    /// <summary>
+    /// A value a person approves, in quotes, cleaned and whole up to <see cref="PersonText.MaxLongValueLength"/>: a payload hidden after a short cut would be approved unseen.
+    /// Beyond it the line says it was cut, how long the whole is, and that the rest was not shown.
+    /// </summary>
+    private static string QuotedLong(string text, string noun)
+    {
+        var quoted = $"\"{PersonText.LongValue(text)}\"";
+
+        return PersonText.Clean(text, int.MaxValue).Length > PersonText.MaxLongValueLength ? $"{quoted} (cut: the full {noun} is {text.Length} characters; the rest is not shown)" : quoted;
+    }
 }
