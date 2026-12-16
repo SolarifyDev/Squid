@@ -1,3 +1,4 @@
+using Squid.Message.Attributes;
 using Squid.Message.Enums.Assistant;
 
 namespace Squid.Message.Models.Assistant;
@@ -16,7 +17,7 @@ public sealed record ModelToolCall(string Id, string Name, string ArgumentsJson)
 /// What a provider needs back, beyond the text and tool calls, to continue the answer it gave: the thinking blocks and signatures of Anthropic, the <c>reasoning_content</c> of DeepSeek. Opaque to everything but the format
 /// that wrote it: <see cref="Format"/> is that format's kind and <see cref="Model"/> the model it came from, and only that format sends it back, and only to that model. It is never shown to a person, logged or given to a tool.
 /// </summary>
-public sealed record ModelProviderState(string Format, string Model, string Data);
+public sealed record ModelProviderState(string Format, string Model, [property: NotLogged] string Data);
 
 /// <summary>A tool offered to the model; <see cref="InputSchemaJson"/> is a JSON Schema object (<c>{"type":"object",...}</c>).</summary>
 public sealed record ModelToolDefinition(string Name, string Description, string InputSchemaJson);
@@ -39,6 +40,7 @@ public sealed record ModelMessage
     public bool IsError { get; init; }
 
     /// <summary>Null for every message that carries none, and for every message stored before this existed.</summary>
+    [NotLogged]
     public ModelProviderState ProviderState { get; init; }
 
     /// <summary>An assistant message with neither text nor tool calls: a provider refuses it on the next request (<c>content: []</c>, or a null content without calls), so it is never saved and never sent.</summary>

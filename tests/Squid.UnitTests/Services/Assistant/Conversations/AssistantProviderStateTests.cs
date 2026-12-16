@@ -64,4 +64,17 @@ public class AssistantProviderStateTests
 
         kept.Select(m => m.Text).ShouldBe(["new", "answer"]);
     }
+
+    [Fact]
+    public void ProviderState_IsMarkedNotLogged_AndTheServersLogSerializerWritesOnlyANoteOfIt()
+    {
+        typeof(ModelMessage).GetProperty(nameof(ModelMessage.ProviderState))!.IsDefined(typeof(Squid.Message.Attributes.NotLoggedAttribute), true).ShouldBeTrue();
+        typeof(ModelProviderState).GetProperty(nameof(ModelProviderState.Data))!.IsDefined(typeof(Squid.Message.Attributes.NotLoggedAttribute), true).ShouldBeTrue();
+
+        var options = new JsonSerializerOptions { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver { Modifiers = { Squid.Core.Middlewares.Logging.NotLoggedJson.ReplaceWithSize } } };
+        var logged = JsonSerializer.Serialize(ModelMessage.FromAssistant("hi", null, State()), options);
+
+        logged.ShouldNotContain(Canary);
+        logged.ShouldContain("not logged");
+    }
 }
