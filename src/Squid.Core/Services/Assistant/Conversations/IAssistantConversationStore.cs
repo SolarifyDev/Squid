@@ -34,6 +34,15 @@ public interface IAssistantConversationStore : ISingletonDependency
     /// </summary>
     Task<AssistantRunDto> CancelAsync(Guid conversationId, Guid runId, int userId, CancellationToken ct);
 
+    /// <summary>
+    /// Removes the user's conversation with its messages, runs and events, and the approvals its runs left, in one transaction under the conversation's row lock (a send waits for it, then finds nothing).
+    /// Throws <c>AssistantConversationNotFoundException</c> for a conversation that is not the user's and <c>AssistantRunActiveException</c> while a run is active in it.
+    /// </summary>
+    Task DeleteAsync(Guid conversationId, int userId, CancellationToken ct);
+
+    /// <summary>Removes every conversation of a space, whoever owns it and whatever its runs do, with what <see cref="DeleteAsync"/> removes. For a space that is itself being deleted.</summary>
+    Task DeleteBySpaceAsync(int spaceId, CancellationToken ct);
+
     /// <summary>The run's events after <paramref name="after"/>, in order.</summary>
     Task<List<AssistantEventDto>> ListEventsAsync(Guid runId, long after, int take, CancellationToken ct);
 }

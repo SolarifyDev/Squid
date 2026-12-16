@@ -5,6 +5,7 @@ using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.BuiltIn;
@@ -25,13 +26,14 @@ public class SpaceServiceTests
     private readonly Mock<IUserRoleDataProvider> _userRoleDataProvider = new();
     private readonly Mock<IBuiltInFeedProvisioner> _builtInFeeds = new();
     private readonly Mock<IDefaultMachinePolicyProvisioner> _defaultMachinePolicies = new();
+    private readonly Mock<IAssistantConversationStore> _assistantConversations = new();
     private readonly SpaceService _sut;
 
     private readonly UserRole _spaceOwnerRole = new() { Id = 10, Name = "Space Owner", IsBuiltIn = true };
 
     public SpaceServiceTests()
     {
-        _sut = new SpaceService(_mapper.Object, _spaceDataProvider.Object, _repository.Object, _teamDataProvider.Object, _scopedUserRoleDataProvider.Object, _userRoleDataProvider.Object, _builtInFeeds.Object, _defaultMachinePolicies.Object);
+        _sut = new SpaceService(_mapper.Object, _spaceDataProvider.Object, _repository.Object, _teamDataProvider.Object, _scopedUserRoleDataProvider.Object, _userRoleDataProvider.Object, _builtInFeeds.Object, _defaultMachinePolicies.Object, _assistantConversations.Object);
         _userRoleDataProvider.Setup(p => p.GetByNameAsync("Space Owner", It.IsAny<CancellationToken>())).ReturnsAsync(_spaceOwnerRole);
     }
 
@@ -135,6 +137,32 @@ public class SpaceServiceTests
         await _sut.DeleteAsync(2);
 
         _spaceDataProvider.Verify(p => p.DeleteAsync(space, true, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Delete_ExistingSpace_DeletesItsAssistantConversations()
+    {
+        var space = new Space { Id = 2 };
+
+        _spaceDataProvider.Setup(p => p.GetByIdAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(space);
+        SetupScopedRoleIdsQuery(new List<ScopedUserRole>());
+        SetupSpaceScopedTeamsQuery(new List<Team>());
+
+        await _sut.DeleteAsync(2);
+
+        _assistantConversations.Verify(s => s.DeleteBySpaceAsync(2, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Delete_ASpaceThatIsNotDeleted_KeepsItsAssistantConversations()
+    {
+        _spaceDataProvider.Setup(p => p.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 1, IsDefault = true });
+        _spaceDataProvider.Setup(p => p.GetByIdAsync(99, It.IsAny<CancellationToken>())).ReturnsAsync((Space)null);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => _sut.DeleteAsync(1));
+        await Should.ThrowAsync<InvalidOperationException>(() => _sut.DeleteAsync(99));
+
+        _assistantConversations.Verify(s => s.DeleteBySpaceAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
