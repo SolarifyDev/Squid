@@ -19,7 +19,7 @@ public class ModelStreamTotalLimitTests
 
         var ex = await Should.ThrowAsync<ModelResponseInvalidException>(async () =>
         {
-            await foreach (var _ in SseReader.ReadAsync(endless, CancellationToken.None)) events++;
+            await foreach (var _ in SseReader.ReadAsync(endless, CancellationToken.None).WithCancellation(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token)) events++;
         });
 
         ex.Message.ShouldContain("longer than 64 MB");
