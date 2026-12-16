@@ -7,8 +7,9 @@ namespace Squid.Core.Services.Assistant.Models.Formats.OpenAiChat;
 public sealed partial class OpenAiChatModelClient
 {
     /// <summary>
-    /// The request body. <c>max_tokens</c> (not <c>max_completion_tokens</c>) is what DeepSeek, Ollama, Gemini and gateways accept; <c>stream_options.include_usage</c>
-    /// makes the server send the token usage in a final chunk. <paramref name="extraFields"/> (the settings' extra request fields) are merged last.
+    /// The request body. The output limit is <c>max_tokens</c>: DeepSeek documents only that field (https://api-docs.deepseek.com/api/create-chat-completion) and Ollama accepts it
+    /// (https://docs.ollama.com/api/openai-compatibility). OpenAI deprecated it and its reasoning models refuse it for <c>max_completion_tokens</c> (https://developers.openai.com/api/reference/resources/chat), so
+    /// no one field serves both; the extra request fields swap it (<c>{"max_tokens": null, "max_completion_tokens": N}</c>). <c>stream_options.include_usage</c> makes the server send the token usage in a final chunk. <paramref name="extraFields"/> (the settings' extra request fields) are merged last.
     /// </summary>
     public static string BuildRequestJson(string model, ModelRequest request, JsonObject extraFields = null)
     {
