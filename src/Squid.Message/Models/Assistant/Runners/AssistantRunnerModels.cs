@@ -16,6 +16,21 @@ public class AssistantRunnerHarnessDto : IBaseModel
 
     /// <summary>Why it is not ready, in a few words; null when it is.</summary>
     public string Problem { get; set; }
+
+    /// <summary>What the person has to do on the computer to make it ready, one of <see cref="AssistantRunnerHarnessActions"/>; null when it is ready or no such step helps.</summary>
+    public string Action { get; set; }
+}
+
+/// <summary>The steps a runner can ask of the person for a harness. A client shows the matching command; a value that is not one of these is dropped, so a runner cannot put words of its own into that command.</summary>
+public static class AssistantRunnerHarnessActions
+{
+    public const string SignIn = "sign-in";
+
+    public const string Check = "check";
+
+    public const string InstallAdapter = "install-adapter";
+
+    public static IReadOnlyList<string> All { get; } = [SignIn, Check, InstallAdapter];
 }
 
 /// <summary>A paired computer as its owner sees it.</summary>

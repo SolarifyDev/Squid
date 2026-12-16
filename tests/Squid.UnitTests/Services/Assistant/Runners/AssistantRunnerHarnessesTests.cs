@@ -9,7 +9,7 @@ public class AssistantRunnerHarnessesTests
     [Fact]
     public void WhatARunnerReports_IsCutToWhatIsStorable()
     {
-        var reported = Enumerable.Range(0, 40).Select(i => new AssistantRunnerHarnessDto { Id = $"h{i}", DisplayName = new string('x', 500), Version = "1.\n0", Ready = false, Problem = "not\u0007 signed in" }).Append(new AssistantRunnerHarnessDto { Id = " " }).Append(null).ToList();
+        var reported = Enumerable.Range(0, AssistantRunnerLimits.MaxHarnesses + 10).Select(i => new AssistantRunnerHarnessDto { Id = $"h{i}", DisplayName = new string('x', 500), Version = "1.\n0", Ready = false, Problem = "not\u0007 signed in" }).Append(new AssistantRunnerHarnessDto { Id = " " }).Append(null).ToList();
 
         var clean = AssistantRunnerHarnesses.Clean(reported);
 
@@ -25,6 +25,21 @@ public class AssistantRunnerHarnessesTests
         var clean = AssistantRunnerHarnesses.Clean([new AssistantRunnerHarnessDto { Id = "antigravity", DisplayName = "Antigravity", Version = "1.5.31", Ready = true, Problem = "ignored" }]);
 
         clean.Single().Problem.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("sign-in", false, "sign-in")]
+    [InlineData("check", false, "check")]
+    [InlineData("install-adapter", false, "install-adapter")]
+    [InlineData("check; rm -rf ~", false, null)]
+    [InlineData("Sign-In", false, null)]
+    [InlineData(null, false, null)]
+    [InlineData("sign-in", true, null)]
+    public void TheStepToTake_IsOneSquidKnows_AndOnlyForAHarnessThatIsNotReady(string reported, bool ready, string expected)
+    {
+        var clean = AssistantRunnerHarnesses.Clean([new AssistantRunnerHarnessDto { Id = "codex", Ready = ready, Action = reported }]);
+
+        clean.Single().Action.ShouldBe(expected, "a client turns it into a command a person copies, so no other text may reach it");
     }
 
     [Fact]

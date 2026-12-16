@@ -165,7 +165,7 @@ public class AssistantRunnersIntegrationTests : IntegrationTestBase<AssistantRun
     public async Task Presence_StoresWhatTheComputerSays_AndNothingForARevokedOne()
     {
         var (_, _, runner) = await PairedAsync(Alice);
-        var harnesses = AssistantRunnerHarnesses.Serialize([new AssistantRunnerHarnessDto { Id = "antigravity", DisplayName = "Antigravity", Version = "1.5.31", Ready = true }]);
+        var harnesses = AssistantRunnerHarnesses.Serialize([new AssistantRunnerHarnessDto { Id = "antigravity", DisplayName = "Antigravity", Version = "1.5.31", Ready = false, Action = AssistantRunnerHarnessActions.Check }]);
 
         (await Runners(s => s.UpdatePresenceAsync(runner.Id, "Renamed", "linux-x64", "0.2.0", harnesses, CancellationToken.None))).ShouldBeTrue();
 
@@ -173,6 +173,7 @@ public class AssistantRunnersIntegrationTests : IntegrationTestBase<AssistantRun
 
         (stored.Name, stored.Platform, stored.Version).ShouldBe(("Renamed", "linux-x64", "0.2.0"));
         AssistantRunnerHarnesses.Find(stored.HarnessesJson, "antigravity").Version.ShouldBe("1.5.31");
+        AssistantRunnerHarnesses.Find(stored.HarnessesJson, "antigravity").Action.ShouldBe("check");
 
         await Runners(s => s.RevokeAsync(runner.Id, Alice, CancellationToken.None));
 

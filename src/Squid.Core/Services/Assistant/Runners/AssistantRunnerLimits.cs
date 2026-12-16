@@ -59,7 +59,7 @@ public static class AssistantRunnerLimits
 
     public const int MaxFieldLength = 64;
 
-    public const int MaxHarnesses = 20;
+    public const int MaxHarnesses = 50;
 
     public const int MaxErrorMessageLength = 200;
 

@@ -61,7 +61,9 @@ public static class AssistantRunnerHarnesses
     public static AssistantRunnerHarnessDto Find(string json, string harness) => Parse(json).FirstOrDefault(h => string.Equals(h.Id, harness, StringComparison.Ordinal));
 
     /// <summary>What a runner reported, cut to what is storable: at most <see cref="AssistantRunnerLimits.MaxHarnesses"/> harnesses, every text short and without control characters.</summary>
-    public static List<AssistantRunnerHarnessDto> Clean(IEnumerable<AssistantRunnerHarnessDto> reported) => (reported ?? []).Where(h => !string.IsNullOrWhiteSpace(h?.Id)).Take(AssistantRunnerLimits.MaxHarnesses).Select(h => new AssistantRunnerHarnessDto { Id = Short(h.Id), DisplayName = Short(h.DisplayName ?? h.Id), Version = Short(h.Version), Ready = h.Ready, Problem = h.Ready ? null : Short(h.Problem) }).ToList();
+    public static List<AssistantRunnerHarnessDto> Clean(IEnumerable<AssistantRunnerHarnessDto> reported) => (reported ?? []).Where(h => !string.IsNullOrWhiteSpace(h?.Id)).Take(AssistantRunnerLimits.MaxHarnesses).Select(h => new AssistantRunnerHarnessDto { Id = Short(h.Id), DisplayName = Short(h.DisplayName ?? h.Id), Version = Short(h.Version), Ready = h.Ready, Problem = h.Ready ? null : Short(h.Problem), Action = h.Ready ? null : KnownAction(h.Action) }).ToList();
+
+    private static string KnownAction(string action) => AssistantRunnerHarnessActions.All.FirstOrDefault(known => known == action);
 
     public static string Short(string text)
     {
