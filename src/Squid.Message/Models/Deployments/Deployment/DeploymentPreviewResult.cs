@@ -43,11 +43,13 @@ public class DeploymentPreviewResult
 
     public List<DeploymentPreviewStepResult> Steps { get; set; } = [];
 
-    /// <summary>The machines the request asks to deploy to alone (<c>specificMachineIds</c>), one per id, by name when the environment holds it (the name is absent for an id it does not).</summary>
-    public List<DeploymentPreviewTargetResult> SpecificMachines { get; set; } = [];
+    /// <summary>The machines the request asks to deploy to alone (<c>specificMachineIds</c>), one per id, by name when the environment holds it (the name is absent for an id it does not). Absent when the request names none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DeploymentPreviewTargetResult> SpecificMachines { get; set; }
 
-    /// <summary>The machines the request leaves out (<c>excludedMachineIds</c>), one per id, by name when the environment holds it (the name is absent for an id it does not).</summary>
-    public List<DeploymentPreviewTargetResult> ExcludedMachines { get; set; } = [];
+    /// <summary>The machines the request leaves out (<c>excludedMachineIds</c>), one per id, by name when the environment holds it (the name is absent for an id it does not). Absent when the request names none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DeploymentPreviewTargetResult> ExcludedMachines { get; set; }
 
     /// <summary>
     /// The release's prompted variables, one per name, each with whether this request gives it a value and whether the deployment would fail
@@ -114,10 +116,12 @@ public class DeploymentPreviewStepResult
     public string Reason { get; set; }
 
     /// <summary>The step does not run because the request asked to skip (<c>skipActionIds</c>) every action it would otherwise run; false for a step that does not apply for any other reason.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsSkippedByRequest { get; set; }
 
-    /// <summary>The actions of this step the request asks to skip.</summary>
-    public List<DeploymentPreviewSkippedActionResult> SkippedActions { get; set; } = [];
+    /// <summary>The actions of this step the request asks to skip. Absent when it asks for none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DeploymentPreviewSkippedActionResult> SkippedActions { get; set; }
 
     public List<int> RunnableActionIds { get; set; } = [];
 

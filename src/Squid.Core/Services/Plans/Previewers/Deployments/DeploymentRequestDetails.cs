@@ -97,7 +97,7 @@ public static class DeploymentRequestDetails
 
     private static string SkippedActionText(int id, DeploymentPreviewResult result)
     {
-        var found = result.Steps.SelectMany(step => step.SkippedActions.Select(action => (Step: step, Action: action))).FirstOrDefault(pair => pair.Action.ActionId == id);
+        var found = result.Steps.SelectMany(step => (step.SkippedActions ?? []).Select(action => (Step: step, Action: action))).FirstOrDefault(pair => pair.Action.ActionId == id);
 
         if (found.Action != null) return $"\"{V(found.Action.ActionName)}\" (step \"{V(found.Step.StepName)}\")";
 

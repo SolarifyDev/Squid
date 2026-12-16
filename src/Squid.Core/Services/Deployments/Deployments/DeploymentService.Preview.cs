@@ -214,7 +214,7 @@ public partial class DeploymentService
     };
 
     // The machines a request chose or left out, by id: named when the environment holds them (an id it does not hold has no name, and no effect).
-    private static List<DeploymentPreviewTargetResult> MachinesNamed(IEnumerable<int> ids, IReadOnlyCollection<Persistence.Entities.Deployments.Machine> machines) => ids.Order().Select(id => machines.FirstOrDefault(m => m.Id == id) is { } machine ? MapMachineTarget(machine) : new DeploymentPreviewTargetResult { MachineId = id }).ToList();
+    private static List<DeploymentPreviewTargetResult> MachinesNamed(IReadOnlyCollection<int> ids, IReadOnlyCollection<Persistence.Entities.Deployments.Machine> machines) => ids.Count == 0 ? null : ids.Order().Select(id => machines.FirstOrDefault(m => m.Id == id) is { } machine ? MapMachineTarget(machine) : new DeploymentPreviewTargetResult { MachineId = id }).ToList();
 
     private static DeploymentPreviewTargetResult MapMachineTarget(Persistence.Entities.Deployments.Machine machine) => new()
     {
@@ -303,7 +303,7 @@ public partial class DeploymentService
             RequiredRoles = step.RequiredRoles.ToList(),
             RunnableActionIds = step.Actions.Select(a => a.ActionId).ToList(),
             IsSkippedByRequest = step.IsSkippedByRequest,
-            SkippedActions = step.SkippedActions.Select(a => new DeploymentPreviewSkippedActionResult { ActionId = a.ActionId, ActionName = a.ActionName }).ToList()
+            SkippedActions = step.SkippedActions.Count == 0 ? null : step.SkippedActions.Select(a => new DeploymentPreviewSkippedActionResult { ActionId = a.ActionId, ActionName = a.ActionName }).ToList()
         };
 
         ApplyStatusToPreviewStep(step, result);
