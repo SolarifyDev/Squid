@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Squid.Api.Assistant.Exceptions;
 using Squid.Api.Mcp;
+using Squid.Core.Services.Assistant.Models;
 
 namespace Squid.Api.Assistant;
 
@@ -25,13 +26,9 @@ public static class AssistantToolArguments
     {
         if (string.IsNullOrWhiteSpace(argumentsJson)) return new JsonObject();
 
-        try
-        {
-            return JsonNode.Parse(argumentsJson) as JsonObject ?? throw new AssistantToolArgumentsInvalidException(tool, "the value is not an object");
-        }
-        catch (JsonException ex)
-        {
-            throw new AssistantToolArgumentsInvalidException(tool, ex.Message);
-        }
+        if (ModelToolArguments.FindProblem(argumentsJson) is { } problem)
+            throw new AssistantToolArgumentsInvalidException(tool, problem);
+
+        return (JsonObject)JsonNode.Parse(argumentsJson);
     }
 }

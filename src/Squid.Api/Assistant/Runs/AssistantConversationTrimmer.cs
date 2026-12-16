@@ -28,6 +28,9 @@ public static class AssistantConversationTrimmer
     /// <summary>The room kept for the answer when no output limit is set (a format that requires one sends 16000).</summary>
     public const int DefaultAnswerReserveTokens = 16_000;
 
+    /// <summary>Once over budget the conversation is cut down to this share of it, so the next calls have room to grow before the next cut.</summary>
+    public const int StepTargetPercent = 75;
+
     public const int MinBudgetTokens = 1_000;
 
     public const int ShortenedToolResultChars = 500;
@@ -64,20 +67,20 @@ public static class AssistantConversationTrimmer
 
         if (total <= budgetTokens) return messages;
 
-        var kept = messages.ToArray();
-        var first = 0;
+        var cut = new StepCut(messages.ToArray(), sizes, budgetTokens, ct);
 
-        Shorten(kept, sizes, ref total, 0, ShortenedToolResultChars, budgetTokens, ct);
-        DropOldestTurns(kept, sizes, ref total, ref first, budgetTokens, ct);
-        Shorten(kept, sizes, ref total, first, NewestTurnToolResultChars, budgetTokens, ct);
-        Shorten(kept, sizes, ref total, first, 0, budgetTokens, ct);
+        cut.ReplayAppends();
 
-        return kept[first..];
+        // What the steps could not shrink is the newest turn's own results: shortened further here, and only here, since it is the one place the cut has to be decided for the call at hand.
+        Shorten(cut.Kept, cut.Sizes, ref cut.Running, cut.First, NewestTurnToolResultChars, budgetTokens, ct);
+        Shorten(cut.Kept, cut.Sizes, ref cut.Running, cut.First, 0, budgetTokens, ct);
+
+        return cut.Kept[cut.First..];
     }
 
     public static int Size(IEnumerable<ModelMessage> messages) => messages.Sum(Size);
 
-    public static int Size(ModelMessage message) => MessageOverheadTokens + EstimateTokens(message.Text) + message.ToolCalls.Sum(c => EstimateTokens(c.Name) + EstimateTokens(c.ArgumentsJson));
+    public static int Size(ModelMessage message) => MessageOverheadTokens + EstimateTokens(message.Text) + message.ToolCalls.Sum(c => EstimateTokens(c.Name) + EstimateTokens(c.ArgumentsJson)) + EstimateTokens(message.ProviderState?.Data);
 
     private static int[] Measure(IReadOnlyList<ModelMessage> messages, CancellationToken ct, out long total)
     {
@@ -124,27 +127,83 @@ public static class AssistantConversationTrimmer
         return headChars == 0 ? $"[removed to fit the conversation: {removed} characters]" : new StringBuilder(text, 0, headChars, headChars + 100).Append($"\n[shortened to fit the conversation: {removed} more characters removed]").ToString();
     }
 
-    // Drops whole oldest turns, one running total, until the total fits or only the newest turn is left (which is never dropped).
-    private static void DropOldestTurns(ModelMessage[] kept, int[] sizes, ref long total, ref int first, int budgetTokens, CancellationToken ct)
+    /// <summary>
+    /// The conversation as it would have been cut had it been trimmed after every message that was ever appended. Appending message <c>i</c> that takes what is kept over the budget makes one step: the older tool results are
+    /// shortened and then the oldest whole turns dropped until the rest is down to <see cref="StepTargetPercent"/> of the budget. Replaying that from the first message gives the same cut every time for the same messages, and the
+    /// same start of the conversation for as long as nothing overflows, which is what a provider's prefix cache needs. Both the cut and the shortening only move forward, so the replay is linear.
+    /// </summary>
+    private sealed class StepCut(ModelMessage[] kept, int[] sizes, int budgetTokens, CancellationToken ct)
     {
-        while (total > budgetTokens && NextTurnStart(kept, first) is var next and > 0)
+        public readonly ModelMessage[] Kept = kept;
+        public readonly int[] Sizes = sizes;
+        public long Running;
+        public int First;
+
+        private int _shortenedUpTo;
+        private int _turnStart;
+
+        public void ReplayAppends()
         {
-            ct.ThrowIfCancellationRequested();
+            for (var i = 0; i < Kept.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
 
-            for (var i = first; i < next; i++) total -= sizes[i];
+                if (Kept[i].Role == ModelRole.User) _turnStart = i;
 
-            first = next;
+                Running += Sizes[i];
+
+                if (Running > budgetTokens) Step(i);
+            }
         }
-    }
 
-    // The index where the turn after the one starting at `first` begins; 0 when there is none.
-    private static int NextTurnStart(ModelMessage[] kept, int first)
-    {
-        for (var i = first + 1; i < kept.Length; i++)
+        private void Step(int last)
         {
-            if (kept[i].Role == ModelRole.User) return i;
+            var target = (long)budgetTokens * StepTargetPercent / 100;
+
+            ShortenOlderResults(last, target);
+            DropOldestTurns(target);
         }
 
-        return 0;
+        // One pass over what is not yet shortened, oldest first: a result longer than the shortened form is cut to a head and a marker, until the total is down to the target.
+        private void ShortenOlderResults(int last, long target)
+        {
+            _shortenedUpTo = Math.Max(_shortenedUpTo, First);
+
+            for (; _shortenedUpTo <= last && Running > target; _shortenedUpTo++)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var i = _shortenedUpTo;
+
+                if (Kept[i].Role != ModelRole.ToolResult || Kept[i].Text is not { } text || text.Length <= ShortenedToolResultChars) continue;
+
+                var shortened = Kept[i] with { Text = ShortenedText(text, ShortenedToolResultChars) };
+
+                if (shortened.Text.Length >= text.Length) continue;
+
+                var size = Size(shortened);
+
+                Running += size - Sizes[i];
+                Sizes[i] = size;
+                Kept[i] = shortened;
+            }
+        }
+
+        // Whole oldest turns, never the turn the appended message belongs to: a call is never separated from its result and the newest turn is never dropped.
+        private void DropOldestTurns(long target)
+        {
+            while (Running > target && First < _turnStart)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var next = First + 1;
+
+                while (Kept[next].Role != ModelRole.User) next++;
+
+                for (var i = First; i < next; i++) Running -= Sizes[i];
+
+                First = next;
+            }
+        }
     }
 }

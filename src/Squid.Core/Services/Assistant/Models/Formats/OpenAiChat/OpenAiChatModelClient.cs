@@ -15,6 +15,9 @@ public sealed partial class OpenAiChatModelClient(ModelHttp http) : IModelClient
 {
     public const string KindName = "openai-chat";
 
+    /// <summary>DeepSeek's field for the thinking of a message, in a streamed delta and in the assistant message sent back.</summary>
+    public const string ReasoningField = "reasoning_content";
+
     public string Kind => KindName;
 
     public AssistantModelFormatDescriptor Describe() => new()
@@ -33,7 +36,7 @@ public sealed partial class OpenAiChatModelClient(ModelHttp http) : IModelClient
 
     public async IAsyncEnumerable<ModelStreamEvent> StreamAsync(ModelConnection connection, ModelRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        var parser = new OpenAiChatStreamParser();
+        var parser = new OpenAiChatStreamParser(connection.Model);
         var url = ModelHttp.CombineUrl(connection.Endpoint, "chat/completions");
 
         await foreach (var sse in http.PostEventsAsync(connection, url, BuildHeaders(connection), BuildRequestJson(connection.Model, request, connection.ExtraRequestFields), ct).ConfigureAwait(false))

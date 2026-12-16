@@ -32,7 +32,7 @@ public class AnthropicModelClientTests
         var request = new ModelRequest { SystemPrompt = "Be brief.", Messages = [ModelMessage.FromUser("hi")], Tools = [Echo], MaxOutputTokens = 300 };
 
         AnthropicModelClient.BuildRequestJson("claude-test", request).ShouldBeJson("""
-        {"model":"claude-test","max_tokens":300,"stream":true,"system":"Be brief.","messages":[{"role":"user","content":"hi"}],
+        {"model":"claude-test","max_tokens":300,"stream":true,"cache_control":{"type":"ephemeral"},"system":"Be brief.","messages":[{"role":"user","content":"hi"}],
          "tools":[{"name":"echo","description":"Returns the text.","input_schema":{"type":"object","properties":{"text":{"type":"string"}}}}]}
         """);
     }
@@ -47,7 +47,7 @@ public class AnthropicModelClientTests
         };
 
         AnthropicModelClient.BuildRequestJson("m", request).ShouldBeJson("""
-        {"model":"m","max_tokens":16000,"stream":true,"messages":[
+        {"model":"m","max_tokens":16000,"stream":true,"cache_control":{"type":"ephemeral"},"messages":[
           {"role":"user","content":"go"},
           {"role":"assistant","content":[{"type":"text","text":"Calling."},{"type":"tool_use","id":"toolu_1","name":"echo","input":{"text":"a"}},{"type":"tool_use","id":"toolu_2","name":"echo","input":{"text":"b"}}]},
           {"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"a"},{"type":"tool_result","tool_use_id":"toolu_2","content":"boom","is_error":true}]}]}
@@ -201,7 +201,6 @@ public class AnthropicModelClientTests
     [Theory]
     [InlineData("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{}}\n\n")]
     [InlineData("data: nope\n\n")]
-    [InlineData("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"echo\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{bad\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")]
     public async Task TruncatedOrMalformedStreams_AreInvalidResponses(string transcript)
     {
         await Should.ThrowAsync<ModelResponseInvalidException>(() => Parse(transcript));
@@ -230,7 +229,7 @@ public class AnthropicModelClientTests
         var request = new ModelRequest { Messages = [ModelMessage.FromUser("first"), ModelMessage.FromAssistant(""), ModelMessage.FromAssistant(null), ModelMessage.FromUser("second")] };
 
         AnthropicModelClient.BuildRequestJson("m", request).ShouldBeJson("""
-        {"model":"m","max_tokens":16000,"stream":true,"messages":[{"role":"user","content":"first"},{"role":"user","content":"second"}]}
+        {"model":"m","max_tokens":16000,"stream":true,"cache_control":{"type":"ephemeral"},"messages":[{"role":"user","content":"first"},{"role":"user","content":"second"}]}
         """);
     }
 }
