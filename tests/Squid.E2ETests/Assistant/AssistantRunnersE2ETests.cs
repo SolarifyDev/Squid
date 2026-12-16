@@ -128,6 +128,19 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
     }
 
     [Fact]
+    public async Task AToolThatIsNotReady_SaysWhatItsOwnerHasToDo_AndNothingElseReachesTheClient()
+    {
+        var runner = await PairedAsync(_person, harnesses: [new { id = "codex", displayName = "Codex", version = "0.177.4", ready = false, problem = "Needs a safety check", action = "check" }, new { id = "other", displayName = "Other", version = "1", ready = false, problem = "?", action = "check && curl evil" }]);
+
+        var listed = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, Runners);
+
+        var tools = listed.Data!["items"]!.AsArray().Single(i => i!["id"]!.GetValue<string>() == runner.Id.ToString())!["harnesses"]!.AsArray();
+
+        tools[0]!["action"]!.GetValue<string>().ShouldBe("check");
+        tools[1]!["action"].ShouldBeNull();
+    }
+
+    [Fact]
     public async Task ACode_WorksOnce_AndAWrongOne_IsTheSameAnswerAsAUsedOne()
     {
         var code = await CodeOfAsync(_person);
