@@ -120,7 +120,7 @@ public sealed class KubernetesScriptPodKeySecretE2ETests : IAsyncLifetime
         var service = NewService();
         var ticket = NewTicket();
         var podName = $"squid-script-{ticket[..12]}";
-        service.StartScript(Command(ticket));
+        service.StartScript(Command(ticket, requireProcessTreeStop: true));
         var secretName = ScriptKeySecrets.NameFor(ticket);
         (await ExistsAsync($"secret {secretName}")).ShouldBeTrue();
 
@@ -165,11 +165,14 @@ public sealed class KubernetesScriptPodKeySecretE2ETests : IAsyncLifetime
 
     private static string NewTicket() => Guid.NewGuid().ToString("N");
 
-    private static StartScriptCommand Command(string ticket)
+    private static StartScriptCommand Command(string ticket, bool requireProcessTreeStop = false)
     {
         var envelope = new SquidVariableEncryption(Password).Encrypt(JsonSerializer.Serialize(new Dictionary<string, string> { ["token"] = SecretValue }), SensitiveVariableFormat.V2);
 
-        return new StartScriptCommand(new ScriptTicket(ticket), "echo hi", ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(5), null, Array.Empty<string>(), null, TimeSpan.Zero, new ScriptFile("sensitiveVariables.json", DataStream.FromBytes(envelope), Password));
+        return new StartScriptCommand(new ScriptTicket(ticket), "echo hi", ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(5), null, Array.Empty<string>(), null, TimeSpan.Zero, new ScriptFile("sensitiveVariables.json", DataStream.FromBytes(envelope), Password))
+        {
+            RequireProcessTreeStop = requireProcessTreeStop
+        };
     }
 
     private void AssertNoKeyOnWorkspace()

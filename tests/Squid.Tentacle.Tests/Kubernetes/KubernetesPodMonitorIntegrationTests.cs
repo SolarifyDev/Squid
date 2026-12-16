@@ -57,10 +57,13 @@ public class KubernetesPodMonitorIntegrationTests : IDisposable
         var service = new ScriptPodService(tentacleSettings, kubernetesSettings, podManager);
         var monitor = new KubernetesPodMonitor(podManager, service, tentacleSettings, kubernetesSettings);
 
-        // Step 1: Start an isolated script — acquires mutex
+        // Step 1: Start an isolated strict-stop script (Runbook mode) — acquires mutex and attaches stop-evidence finalizer
         var command1 = new StartScriptCommand(
             new ScriptTicket(Guid.NewGuid().ToString("N")),
-            "echo first", ScriptIsolationLevel.FullIsolation, TimeSpan.FromMinutes(5), "integration-mutex", Array.Empty<string>(), null, TimeSpan.Zero);
+            "echo first", ScriptIsolationLevel.FullIsolation, TimeSpan.FromMinutes(5), "integration-mutex", Array.Empty<string>(), null, TimeSpan.Zero)
+        {
+            RequireProcessTreeStop = true
+        };
         service.StartScript(command1);
         var ticket1 = command1.ScriptTicket;
         var ticketId1 = ticket1.TaskId;

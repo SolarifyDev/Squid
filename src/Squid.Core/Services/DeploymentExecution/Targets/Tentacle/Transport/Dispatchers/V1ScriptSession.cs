@@ -49,7 +49,7 @@ internal sealed class V1ScriptSession : IScriptAgentSession
         => _dispatcher.IsUnknownTicket(probe == null ? null : V1ScriptAgentClient.ToV1(probe));
 
     public Task<ScriptExecutionResult> ObserveAsync(ScriptExecutionRequest request, ServiceEndPoint endpoint, ScriptTicket ticket, AgentScriptStatus initial)
-        => request.StopProofRequired == false
+        => (request.RequireStrictStopProof || request.RetainTicketOnTimeout) && request.StopProofRequired == false
             ? _context.Observer.ObserveAgentScriptAsync(request.Machine, ObservedClient(request, endpoint), ticket, _context.ScriptTimeout, _context.Ct,
                 request.Masker, initial, endpoint, request.OutputSink, request.ShouldCancelRemoteScript)
             : _context.Observer.ObserveAndCompleteAsync(request.Machine, _retrying, ticket, _context.ScriptTimeout, _context.Ct,
