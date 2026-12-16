@@ -34,7 +34,7 @@ public sealed partial class AnthropicModelClient(ModelHttp http) : IModelClient,
 
     public async IAsyncEnumerable<ModelStreamEvent> StreamAsync(ModelConnection connection, ModelRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        var parser = new AnthropicStreamParser();
+        var parser = new AnthropicStreamParser(connection.Model);
 
         await foreach (var sse in http.PostEventsAsync(connection, BuildUrl(connection.Endpoint), BuildHeaders(connection), BuildRequestJson(connection.Model, request, connection.ExtraRequestFields), ct).ConfigureAwait(false))
         {

@@ -80,7 +80,7 @@ public static class AssistantConversationTrimmer
 
     public static int Size(IEnumerable<ModelMessage> messages) => messages.Sum(Size);
 
-    public static int Size(ModelMessage message) => MessageOverheadTokens + EstimateTokens(message.Text) + message.ToolCalls.Sum(c => EstimateTokens(c.Name) + EstimateTokens(c.ArgumentsJson));
+    public static int Size(ModelMessage message) => MessageOverheadTokens + EstimateTokens(message.Text) + message.ToolCalls.Sum(c => EstimateTokens(c.Name) + EstimateTokens(c.ArgumentsJson)) + EstimateTokens(message.ProviderState?.Data);
 
     private static int[] Measure(IReadOnlyList<ModelMessage> messages, CancellationToken ct, out long total)
     {

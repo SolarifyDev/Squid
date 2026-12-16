@@ -12,6 +12,12 @@ public sealed record ModelToolCall(string Id, string Name, string ArgumentsJson)
     public string ArgumentsError { get; init; }
 }
 
+/// <summary>
+/// What a provider needs back, beyond the text and tool calls, to continue the answer it gave: the thinking blocks and signatures of Anthropic, the <c>reasoning_content</c> of DeepSeek. Opaque to everything but the format
+/// that wrote it: <see cref="Format"/> is that format's kind and <see cref="Model"/> the model it came from, and only that format sends it back, and only to that model. It is never shown to a person, logged or given to a tool.
+/// </summary>
+public sealed record ModelProviderState(string Format, string Model, string Data);
+
 /// <summary>A tool offered to the model; <see cref="InputSchemaJson"/> is a JSON Schema object (<c>{"type":"object",...}</c>).</summary>
 public sealed record ModelToolDefinition(string Name, string Description, string InputSchemaJson);
 
@@ -32,12 +38,15 @@ public sealed record ModelMessage
 
     public bool IsError { get; init; }
 
+    /// <summary>Null for every message that carries none, and for every message stored before this existed.</summary>
+    public ModelProviderState ProviderState { get; init; }
+
     /// <summary>An assistant message with neither text nor tool calls: a provider refuses it on the next request (<c>content: []</c>, or a null content without calls), so it is never saved and never sent.</summary>
     public bool IsEmptyAssistant => Role == ModelRole.Assistant && string.IsNullOrEmpty(Text) && ToolCalls.Count == 0;
 
     public static ModelMessage FromUser(string text) => new() { Role = ModelRole.User, Text = text };
 
-    public static ModelMessage FromAssistant(string text, IReadOnlyList<ModelToolCall> toolCalls = null) => new() { Role = ModelRole.Assistant, Text = text, ToolCalls = toolCalls ?? [] };
+    public static ModelMessage FromAssistant(string text, IReadOnlyList<ModelToolCall> toolCalls = null, ModelProviderState providerState = null) => new() { Role = ModelRole.Assistant, Text = text, ToolCalls = toolCalls ?? [], ProviderState = providerState };
 
     public static ModelMessage FromToolResult(string toolCallId, string text, bool isError = false) => new() { Role = ModelRole.ToolResult, ToolCallId = toolCallId, Text = text, IsError = isError };
 }
