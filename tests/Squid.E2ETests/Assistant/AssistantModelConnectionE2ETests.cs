@@ -145,7 +145,7 @@ public class AssistantModelConnectionE2ETests : IClassFixture<ApiHostE2EFixture<
 
         var turn = _stub.Bodies.Last()!.ToJsonString();
 
-        turn.ShouldContain("squid_get_context");
+        turn.ShouldContain("echo", Case.Sensitive, "the model's real first answer (its call of the test tool) is replayed, not an invented call");
         turn.ShouldContain("agentContractVersion", Case.Insensitive);
     }
 
