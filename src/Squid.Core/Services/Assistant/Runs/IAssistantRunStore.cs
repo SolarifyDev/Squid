@@ -18,7 +18,7 @@ public interface IAssistantRunStore : ISingletonDependency
     /// <summary>Extends the lease of the attempt; answers the run's status, or null when the attempt no longer holds the run (taken over, or ended).</summary>
     Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct);
 
-    /// <summary>Lets go of the run's lease at once, for a worker that is shutting down, so another replica claims the run without waiting for the lease to run out. Compare-and-set on the attempt; false when the attempt no longer holds the run.</summary>
+    /// <summary>Gives the run back at once, for a worker that is shutting down: a Running run is Queued again, so another replica claims it without waiting for the lease to run out and without it counting as a takeover; a Cancelling run keeps that status. Compare-and-set on the attempt; false when the attempt no longer holds the run.</summary>
     Task<bool> ReleaseLeaseAsync(Guid runId, int attempt, CancellationToken ct);
 
     Task<RunOwner> FindOwnerAsync(Guid conversationId, CancellationToken ct);

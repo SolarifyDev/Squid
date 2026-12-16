@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Npgsql;
+using Squid.Core.Services.Assistant.Runs;
 using Squid.Core.Settings.Idempotency;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Plans;
@@ -9,8 +10,8 @@ using Squid.Message.Response;
 
 namespace Squid.Core.Services.Plans.Approvals;
 
-/// <summary><see cref="IPlanApprovals"/> as rows of <c>plan_approval</c>, keyed by the token's id (unique), each statement on a connection of its own.</summary>
-public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting setting) : IPlanApprovals
+/// <summary><see cref="IPlanApprovals"/> as rows of <c>plan_approval</c>, keyed by the token's id (unique), each statement on a connection of its own. A decision on a plan an assistant run waits for wakes this replica's run worker (<paramref name="wake"/>) once it is committed.</summary>
+public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting setting, IAssistantRunWake wake = null) : IPlanApprovals
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -64,6 +65,8 @@ public sealed class PostgresPlanApprovals(SquidDbContext db, IdempotencySetting 
         if (decided.Found && decided.RunId != null) await WakeRunAsync(connection, transaction, decided.RunId.Value, planId, ct).ConfigureAwait(false);
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        if (decided.RunId != null) wake?.Signal();
 
         return decided.Found;
     }

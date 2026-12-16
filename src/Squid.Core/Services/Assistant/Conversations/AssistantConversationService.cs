@@ -1,6 +1,7 @@
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runs;
 using Squid.Core.Services.Assistant.Settings;
 using Squid.Core.Services.Identity;
 using Squid.Message.Commands.Assistant;
@@ -13,7 +14,7 @@ using Squid.Message.Response;
 namespace Squid.Core.Services.Assistant.Conversations;
 
 /// <inheritdoc cref="IAssistantConversationService"/>
-public sealed class AssistantConversationService(IAssistantConversationStore store, IAssistantModelDataProvider settings, ISpaceAgentPolicyService policies, ISpaceMembershipResolver membership, ICallerOriginAccessor origin, ICurrentUser currentUser) : IAssistantConversationService
+public sealed class AssistantConversationService(IAssistantConversationStore store, IAssistantModelDataProvider settings, ISpaceAgentPolicyService policies, ISpaceMembershipResolver membership, ICallerOriginAccessor origin, ICurrentUser currentUser, IAssistantRunWake wake) : IAssistantConversationService
 {
     /// <summary>The longest message a person may send, in characters.</summary>
     public const int MaxMessageLength = 20000;
@@ -52,7 +53,11 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
 
         await EnsureSpaceUsableAsync(userId, conversation.SpaceId, ct).ConfigureAwait(false);
 
-        return await store.SendAsync(command.ConversationId, userId, command.Text.Trim(), ct).ConfigureAwait(false);
+        var sent = await store.SendAsync(command.ConversationId, userId, command.Text.Trim(), ct).ConfigureAwait(false);
+
+        wake.Signal();
+
+        return sent;
     }
 
     public async Task<AssistantRunDto> CancelAsync(CancelAssistantRunCommand command, CancellationToken ct)

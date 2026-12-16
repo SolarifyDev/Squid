@@ -199,6 +199,7 @@ public static class SquidErrorResponses
         AssistantConversationNotFoundException => HttpStatusCode.NotFound,
         AssistantRunNotFoundException => HttpStatusCode.NotFound,
         AssistantRunActiveException => HttpStatusCode.Conflict,
+        AssistantTooManyRunsException => HttpStatusCode.TooManyRequests,
         AssistantNotEnabledException => HttpStatusCode.Conflict,
         AssistantSpaceDisabledException => HttpStatusCode.Forbidden,
         AssistantSpaceNotAccessibleException => HttpStatusCode.Forbidden,
@@ -287,6 +288,7 @@ public static class SquidErrorResponses
     {
         AssistantSpaceRequiredException => AssistantSpaceRequiredException.ErrorKind,
         AssistantRunActiveException => AssistantRunActiveException.ErrorKind,
+        AssistantTooManyRunsException => AssistantTooManyRunsException.ErrorKind,
         AssistantMessageInvalidException => AssistantMessageInvalidException.ErrorKind,
         AssistantSpaceDisabledException => AssistantSpaceDisabledException.ErrorKind,
         AssistantSpaceNotAccessibleException => AssistantSpaceNotAccessibleException.ErrorKind,
