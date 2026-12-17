@@ -4,7 +4,7 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Requests.ProjectTriggers;
 
-[RequiresPermission(Permission.ProcessView)]
+[RequiresPermission(Permission.ProjectView)]
 [MessageSummary("List the Git repository sources referenced by a project's deployment process.")]
 public sealed class GetGitTriggerSourcesRequest : IRequest, ISpaceScoped
 {

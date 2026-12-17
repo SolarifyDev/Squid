@@ -87,6 +87,10 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
             entry.Status.ShouldBe(ProjectTriggerRunStatuses.ReleaseCreated);
 
             var detail = await scope.Resolve<IProjectTriggerDataProvider>().DetailAsync(project, seed.TriggerId, default);
+            detail.Model.ChannelId.ShouldBe(seed.ChannelId);
+            detail.Model.ChannelName.ShouldBe("Git releases");
+            var list = await scope.Resolve<IProjectTriggerDataProvider>().ListAsync(project, 0, 10, default);
+            list.Items.Single().ChannelId.ShouldBe(seed.ChannelId);
             detail.Model.LastReleaseId.ShouldBe(release.Id);
             detail.Model.LastReleaseVersion.ShouldBe("1.0.0");
             detail.Model.LastReleaseCreatedAt.ShouldNotBeNull();
@@ -103,7 +107,7 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
             (await db.Set<Release>().CountAsync()).ShouldBe(1);
             AssertCursor(await db.Set<ProjectTriggerState>().AsNoTracking().SingleAsync(), ChangedCommit);
         });
-        VerifyReads(null, BaselineCommit, ChangedCommit);
+        VerifyReads(1, null, BaselineCommit, ChangedCommit);
     }
 
     [Theory]
@@ -137,7 +141,7 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
             history.Items.Single().GitBranch.ShouldBe(Branch);
             history.Items.Single().GitCommit.ShouldBe(ChangedCommit);
         });
-        VerifyReads(null, BaselineCommit);
+        VerifyReads(0, null, BaselineCommit);
     }
 
     [Fact]
@@ -153,7 +157,7 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
         (await PollAsync()).ShouldBe(0);
         (await ExecuteAsync()).ShouldBe(0);
         await AssertBaselineAsync(seed);
-        VerifyReads((string)null);
+        VerifyReads(0, (string)null);
     }
 
     private ILifetimeScope OpenScope() => CurrentScope.BeginLifetimeScope(builder =>
@@ -185,11 +189,11 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
         .Setup(c => c.ReadAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), previous, It.IsAny<CancellationToken>()))
         .ReturnsAsync(new GitRepositorySnapshot(commit, paths));
 
-    private void VerifyReads(params string[] previousCommits)
+    private void VerifyReads(int accountChecks, params string[] previousCommits)
     {
         foreach (var previous in previousCommits)
             _client.Verify(c => c.ReadAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), previous, It.IsAny<CancellationToken>()), Times.Once);
-        _client.Verify(c => c.ValidateAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _client.Verify(c => c.ValidateAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), It.IsAny<CancellationToken>()), Times.Exactly(accountChecks));
         _client.VerifyNoOtherCalls();
     }
 

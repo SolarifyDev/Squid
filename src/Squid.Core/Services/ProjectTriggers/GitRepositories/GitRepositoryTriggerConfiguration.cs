@@ -1,11 +1,13 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Squid.Core.Services.Git;
 using Squid.Message.Json;
 
 namespace Squid.Core.Services.ProjectTriggers.GitRepositories;
 
 public sealed class GitRepositoryTriggerConfiguration
 {
+    internal const int MaxPathFilters = 100;
     public int SchemaVersion { get; set; } = 1;
     public int ChannelId { get; set; }
     public GitRepositoryTriggerRepository[] Repositories { get; set; } = [];
@@ -25,13 +27,12 @@ public sealed class GitRepositoryTriggerConfiguration
             var identities = new HashSet<string>(StringComparer.Ordinal);
             foreach (var repository in configuration.Repositories)
             {
-                if (repository == null || !Uri.TryCreate(repository.Url, UriKind.Absolute, out var uri)
-                    || uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo)
-                    || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)
-                    || repository.Url.Length > 2048 || !ValidBranch(repository.Branch)
+                if (repository == null || !GitProcess.IsHttpsRepositoryUrl(repository.Url) || !GitProcess.IsShortReference(repository.Branch)
                     || repository.AccountId is <= 0 || repository.IncludePaths == null || repository.ExcludePaths == null
-                    || !identities.Add(repository.Url + "\n" + repository.Branch))
+                    || !identities.Add(NormalizeUrl(repository.Url) + "\n" + repository.Branch))
                     throw new ArgumentException("Git repositories require a unique HTTPS URL, branch and optional positive account ID.");
+                if (repository.IncludePaths.Length > MaxPathFilters || repository.ExcludePaths.Length > MaxPathFilters)
+                    throw new ArgumentException($"Each Git repository supports up to {MaxPathFilters} include and {MaxPathFilters} exclude path patterns.");
                 foreach (var pattern in repository.IncludePaths.Concat(repository.ExcludePaths)) GitPathFilter.Compile(pattern);
             }
             foreach (var repository in document.RootElement.EnumerateObject().Single(p => p.Name.Equals("repositories", StringComparison.OrdinalIgnoreCase)).Value.EnumerateArray())
@@ -42,11 +43,7 @@ public sealed class GitRepositoryTriggerConfiguration
         catch (JsonException) { throw new ArgumentException("Invalid Git repository trigger configuration."); }
     }
 
-    internal static bool ValidBranch(string branch) => !string.IsNullOrWhiteSpace(branch) && branch.Length <= 255
-        && !branch.StartsWith('-') && !branch.StartsWith('/') && !branch.StartsWith("refs/", StringComparison.Ordinal)
-        && !branch.EndsWith('/') && !branch.EndsWith('.') && !branch.Contains("..") && !branch.Contains("@{")
-        && branch != "@" && !branch.Split('/').Any(p => p.Length == 0 || p.StartsWith('.') || p.EndsWith(".lock", StringComparison.Ordinal))
-        && !branch.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || "~^:?*[\\".Contains(c));
+    internal static string NormalizeUrl(string url) => url.Trim().TrimEnd('/');
 
     private static readonly HashSet<string> Fields = new(StringComparer.OrdinalIgnoreCase) { "schemaVersion", "channelId", "repositories" };
     private static readonly HashSet<string> RepositoryFields = new(StringComparer.OrdinalIgnoreCase) { "url", "branch", "accountId", "includePaths", "excludePaths" };
@@ -102,6 +99,9 @@ internal static class GitPathFilter
         }
         expression.Append('$');
         try { return new Regex(expression.ToString(), RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1)); }
-        catch (ArgumentException) { throw new ArgumentException("Invalid path filter pattern."); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            throw new ArgumentException("Invalid path filter pattern.");
+        }
     }
 }

@@ -138,6 +138,18 @@ public sealed partial class ProjectTriggerManagementService
         var resources = await ValidatedScopeAsync(definition, ct).ConfigureAwait(false);
 
         await _access.EnsureActionAsync(UserId, definition, resources, ct).ConfigureAwait(false);
+
+        if (_registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator)
+        {
+            try
+            {
+                await validator.ValidateForWriteAsync(definition, ct).ConfigureAwait(false);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new ValidationException(ex.Message);
+            }
+        }
     }
 
     private static ProjectTriggerDefinition Definition(Project project, ProjectTriggerWriteCommand command)

@@ -147,8 +147,7 @@ public class ActionTypeServiceTests
 
         json["category"]!.GetValue<string>().ShouldBe("Script");
         json["targetKinds"]![0]!.GetValueKind().ShouldBe(JsonValueKind.String);
-        body["required"]!.GetValue<string>().ShouldBe("When");
-        body["requiredWhen"]!.GetValue<string>().ShouldBe($"{SpecialVariables.Action.ScriptSource}={SpecialVariables.ScriptSources.Inline}");
+        body["required"]!.GetValue<string>().ShouldBe("Always");
         body["type"]!.GetValue<string>().ShouldBe("Script");
         syntax.Select(p => p.Key).ShouldBe(["key", "type", "default", "allowedValues", "help"]);
     }

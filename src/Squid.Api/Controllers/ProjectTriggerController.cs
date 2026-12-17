@@ -103,9 +103,11 @@ public class ProjectTriggerController : ControllerBase
     [CanonicalRoute("GET", "/api/v2/projects/{projectId:int}/git-trigger-sources")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetGitTriggerSourcesResponse))]
     public async Task<IActionResult> GetGitTriggerSourcesAsync(
-        [FromRoute] int projectId, [FromQuery] GetGitTriggerSourcesRequest request, CancellationToken cancellationToken)
+        [FromRoute] int projectId, [FromQuery] GetGitTriggerSourcesRequest request,
+        [FromHeader(Name = "X-Space-Id")] int? spaceId, CancellationToken cancellationToken)
     {
         request.ProjectId = projectId;
+        if (spaceId.HasValue) request.SpaceId = spaceId;
         var response = await _mediator.RequestAsync<GetGitTriggerSourcesRequest, GetGitTriggerSourcesResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);

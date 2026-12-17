@@ -1,5 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Git;
+using Squid.Message.Constants;
 using Squid.Message.Requests.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.GitRepositories;
@@ -7,7 +9,7 @@ namespace Squid.Core.Services.ProjectTriggers.GitRepositories;
 public interface IGitTriggerSourceService : IScopedDependency
 {
     Task<IReadOnlyList<GitTriggerSourceItem>> ListAsync(
-        int projectId, string keyword, CancellationToken ct);
+        int projectId, int spaceId, string keyword, CancellationToken ct);
 }
 
 /// <summary>
@@ -33,10 +35,10 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
     }
 
     public async Task<IReadOnlyList<GitTriggerSourceItem>> ListAsync(
-        int projectId, string keyword, CancellationToken ct)
+        int projectId, int spaceId, string keyword, CancellationToken ct)
     {
         var processId = await _repository.QueryNoTracking<DeploymentProcess>()
-            .Where(p => p.ProjectId == projectId)
+            .Where(p => p.ProjectId == projectId && p.SpaceId == spaceId)
             .Select(p => (int?)p.Id)
             .FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
@@ -80,14 +82,24 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
                 var values = actionPropertiesByAction[action.Id]
                     .Select(p => (p.PropertyName, p.PropertyValue)).ToList();
 
+                var scriptSource = values.FirstOrDefault(p => string.Equals(p.PropertyName,
+                    SpecialVariables.Action.ScriptSource, StringComparison.OrdinalIgnoreCase)).PropertyValue?.Trim();
+                if (string.Equals(scriptSource, "Inline", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(scriptSource, "Package", StringComparison.OrdinalIgnoreCase)) continue;
+
                 var url = ReadProperty(values, RepositoryUrlProperty, RepositoryUrlSuffixes, RepositoryUrlShortNames)
                     ?? ReadProperty(stepValues, RepositoryUrlProperty, RepositoryUrlSuffixes, RepositoryUrlShortNames);
 
                 if (string.IsNullOrWhiteSpace(url)) continue;
+                url = GitRepositoryTriggerConfiguration.NormalizeUrl(url);
+                // Project viewers may read source metadata. Embedded credentials and query tokens are not metadata.
+                if (Uri.TryCreate(url, UriKind.Absolute, out var address)
+                    && (address.Scheme == Uri.UriSchemeHttps || address.Scheme == Uri.UriSchemeHttp)
+                    && (!string.IsNullOrEmpty(address.UserInfo) || !string.IsNullOrEmpty(address.Query))) continue;
 
-                var branch = ReadProperty(values, RepositoryReferenceProperty, ReferenceSuffixes, ReferenceShortNames)
+                var branch = (ReadProperty(values, RepositoryReferenceProperty, ReferenceSuffixes, ReferenceShortNames)
                     ?? ReadProperty(stepValues, RepositoryReferenceProperty, ReferenceSuffixes, ReferenceShortNames)
-                    ?? DefaultBranch;
+                    ?? DefaultBranch).Trim();
 
                 var key = url + "\n" + branch;
 
@@ -114,7 +126,7 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
             p.Name != null && suffixes.Any(s => p.Name.EndsWith(s, StringComparison.OrdinalIgnoreCase))).Value;
         if (!string.IsNullOrWhiteSpace(suffix)) return suffix;
 
-        return properties.FirstOrDefault(p =>
+        return properties.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Value) &&
             shortNames.Any(s => string.Equals(p.Name, s, StringComparison.OrdinalIgnoreCase))).Value;
     }
 
@@ -128,16 +140,6 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
 
     private static bool Contains(string value, string keyword)
         => value != null && value.Contains(keyword.Trim(), StringComparison.OrdinalIgnoreCase);
-
-    internal static bool IsSupportedRepositoryUrl(string url)
-    {
-        return !string.IsNullOrWhiteSpace(url) && url.Length <= 2048
-            && !url.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))
-            && !url.Contains('\\') && !url.Contains('@') && !url.Contains('?') && !url.Contains('#')
-            && Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            && uri.Scheme == Uri.UriSchemeHttps && !string.IsNullOrEmpty(uri.Host)
-            && string.IsNullOrEmpty(uri.UserInfo);
-    }
 
     private sealed class SourceBuilder
     {
@@ -161,8 +163,8 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
 
         public GitTriggerSourceItem Build()
         {
-            var urlAvailable = IsSupportedRepositoryUrl(Url);
-            var branchAvailable = GitRepositoryTriggerConfiguration.ValidBranch(Branch);
+            var urlAvailable = GitProcess.IsHttpsRepositoryUrl(Url);
+            var branchAvailable = GitProcess.IsShortReference(Branch);
             var reason = !urlAvailable ? "Only absolute HTTPS repository URLs are supported."
                 : !branchAvailable ? "The branch must be a short branch name."
                 : null;

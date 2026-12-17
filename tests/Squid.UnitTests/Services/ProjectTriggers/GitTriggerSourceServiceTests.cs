@@ -30,7 +30,7 @@ public class GitTriggerSourceServiceTests
     {
         var (step, action) = AddAction(includeRepository: true);
 
-        var sources = await _sut.ListAsync(ProjectId, null, CancellationToken.None);
+        var sources = await _sut.ListAsync(ProjectId, 1, null, CancellationToken.None);
 
         var source = sources.ShouldHaveSingleItem();
         source.RepositoryUrl.ShouldBe("https://example.com/team/repo.git");
@@ -50,7 +50,7 @@ public class GitTriggerSourceServiceTests
         var (step, _) = AddAction(includeRepository: false);
         Seed(new DeploymentStepProperty { StepId = step.Id, PropertyName = "Git.RepositoryUrl", PropertyValue = "https://example.com/team/from-step.git" });
 
-        var source = (await _sut.ListAsync(ProjectId, null, CancellationToken.None)).ShouldHaveSingleItem();
+        var source = (await _sut.ListAsync(ProjectId, 1, null, CancellationToken.None)).ShouldHaveSingleItem();
 
         source.RepositoryUrl.ShouldBe("https://example.com/team/from-step.git");
         source.DefaultBranch.ShouldBe("main");
@@ -61,12 +61,42 @@ public class GitTriggerSourceServiceTests
     public async Task TheSameRepositoryAcrossActions_IsMerged()
     {
         var (firstStep, firstAction) = AddAction(includeRepository: true);
-        var (secondStep, secondAction) = AddAction(includeRepository: true);
+        var (secondStep, secondAction) = AddAction(includeRepository: true,
+            url: " https://example.com/team/repo.git/ ", branch: " release ");
 
-        var source = (await _sut.ListAsync(ProjectId, null, CancellationToken.None)).ShouldHaveSingleItem();
+        var source = (await _sut.ListAsync(ProjectId, 1, null, CancellationToken.None)).ShouldHaveSingleItem();
 
         source.DeploymentActionIds.ShouldBe([firstAction.Id, secondAction.Id], ignoreOrder: true);
         source.StepIds.ShouldBe([firstStep.Id, secondStep.Id], ignoreOrder: true);
+    }
+
+    [Theory]
+    [InlineData("Inline")]
+    [InlineData("Package")]
+    public async Task AStepWithAnExplicitNonGitScriptSource_IsNotOffered(string scriptSource)
+    {
+        var (_, action) = AddAction(includeRepository: true);
+        Seed(new DeploymentActionProperty { ActionId = action.Id, PropertyName = "Squid.Action.Script.ScriptSource", PropertyValue = scriptSource });
+
+        (await _sut.ListAsync(ProjectId, 1, null, default)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AProcessInAnotherSpace_IsNotRead()
+    {
+        AddAction(includeRepository: true);
+
+        (await _sut.ListAsync(ProjectId, 2, null, default)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("https://example.com/team/repo.git?token=secret")]
+    [InlineData("https://user:secret@example.com/team/repo.git")]
+    public async Task ARepositoryUrlWithEmbeddedCredentials_IsNotReturnedToProjectViewers(string url)
+    {
+        AddAction(includeRepository: true, url: url);
+
+        (await _sut.ListAsync(ProjectId, 1, null, default)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -77,7 +107,7 @@ public class GitTriggerSourceServiceTests
         var (step, _) = AddAction(includeRepository: true);
         step.IsDisabled = true;
 
-        (await _sut.ListAsync(ProjectId, null, CancellationToken.None)).ShouldBeEmpty();
+        (await _sut.ListAsync(ProjectId, 1, null, CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Theory]
@@ -89,7 +119,7 @@ public class GitTriggerSourceServiceTests
     {
         AddAction(includeRepository: true, url: url);
 
-        var source = (await _sut.ListAsync(ProjectId, null, CancellationToken.None)).ShouldHaveSingleItem();
+        var source = (await _sut.ListAsync(ProjectId, 1, null, CancellationToken.None)).ShouldHaveSingleItem();
 
         source.IsAvailable.ShouldBeFalse();
         source.UnavailableReason.ShouldNotBeNullOrWhiteSpace();
@@ -100,7 +130,7 @@ public class GitTriggerSourceServiceTests
     {
         AddAction(includeRepository: true, branch: "refs/heads/main");
 
-        var source = (await _sut.ListAsync(ProjectId, null, CancellationToken.None)).ShouldHaveSingleItem();
+        var source = (await _sut.ListAsync(ProjectId, 1, null, CancellationToken.None)).ShouldHaveSingleItem();
 
         source.IsAvailable.ShouldBeFalse();
         source.UnavailableReason.ShouldContain("branch");
@@ -111,15 +141,15 @@ public class GitTriggerSourceServiceTests
     {
         AddAction(includeRepository: true);
 
-        (await _sut.ListAsync(ProjectId, "repo.git", CancellationToken.None)).Count.ShouldBe(1);
-        (await _sut.ListAsync(ProjectId, "deploy-web", CancellationToken.None)).Count.ShouldBe(1);
-        (await _sut.ListAsync(ProjectId, "nothing-matches", CancellationToken.None)).ShouldBeEmpty();
+        (await _sut.ListAsync(ProjectId, 1, "repo.git", CancellationToken.None)).Count.ShouldBe(1);
+        (await _sut.ListAsync(ProjectId, 1, "deploy-web", CancellationToken.None)).Count.ShouldBe(1);
+        (await _sut.ListAsync(ProjectId, 1, "nothing-matches", CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Fact]
     public async Task AProjectWithoutADeploymentProcess_HasNoSources()
     {
-        (await _sut.ListAsync(999, null, CancellationToken.None)).ShouldBeEmpty();
+        (await _sut.ListAsync(999, 1, null, CancellationToken.None)).ShouldBeEmpty();
     }
 
     private (DeploymentStep Step, DeploymentAction Action) AddAction(

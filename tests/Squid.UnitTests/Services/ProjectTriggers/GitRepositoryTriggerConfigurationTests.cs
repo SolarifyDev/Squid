@@ -11,7 +11,7 @@ public class GitRepositoryTriggerConfigurationTests
     private const string Configuration = """{"schemaVersion":1,"channelId":23,"repositories":[{"url":"https://example.com/app.git","branch":"main","accountId":19}]}""";
 
     [Fact]
-    public async Task ValidConfigurationValidatesEveryRepositoryAndReturnsChannel()
+    public async Task ValidationReturnsChannelAndWriteValidationChecksEveryRepository()
     {
         var configuration = JsonNode.Parse(Configuration);
         configuration["repositories"].AsArray().Add(JsonNode.Parse("""{"url":"https://example.com/other.git","branch":"feature/release"}"""));
@@ -24,6 +24,8 @@ public class GitRepositoryTriggerConfigurationTests
         var scope = await handler.ValidateAsync(Definition(configuration.ToJsonString()), cancellation.Token);
 
         scope.ChannelId.ShouldBe(23);
+        client.VerifyNoOtherCalls();
+        await handler.ValidateForWriteAsync(Definition(configuration.ToJsonString()), cancellation.Token);
         client.VerifyAll();
         client.VerifyNoOtherCalls();
     }
@@ -34,6 +36,7 @@ public class GitRepositoryTriggerConfigurationTests
     [InlineData("git@example.com:app.git")]
     [InlineData("/tmp/app.git")]
     [InlineData("https://user:password@example.com/app.git")]
+    [InlineData("https://example.com/team@app.git")]
     [InlineData("https://example.com/app.git?token=secret")]
     [InlineData("https://example.com/app.git#main")]
     [InlineData("")]
@@ -123,7 +126,21 @@ public class GitRepositoryTriggerConfigurationTests
         var config = JsonNode.Parse(Configuration);
         var duplicate = config["repositories"][0].DeepClone();
         duplicate["accountId"] = 20;
+        duplicate["url"] = "https://example.com/app.git/";
         config["repositories"].AsArray().Add(duplicate);
+        await Reject(config.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("includePaths")]
+    [InlineData("excludePaths")]
+    public async Task PathFilterCountsAreCappedPerList(string field)
+    {
+        var config = JsonNode.Parse(Configuration);
+        var patterns = new JsonArray();
+        for (var i = 0; i <= GitRepositoryTriggerConfiguration.MaxPathFilters; i++) patterns.Add($"src/{i}/**");
+        config["repositories"][0][field] = patterns;
+
         await Reject(config.ToJsonString());
     }
 

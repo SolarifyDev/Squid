@@ -5,6 +5,7 @@ using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Git;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
 using Squid.Message.Enums;
 using Xunit;
@@ -78,7 +79,7 @@ public class GitRepositoryClientTests
         var directory = Directory.CreateTempSubdirectory("squid-git-test-").FullName;
         try
         {
-            async Task<string> Git(params string[] arguments) => (await GitRepositoryClient.RunGitAsync(directory, arguments, null, default)).Output.Trim();
+            async Task<string> Git(params string[] arguments) => (await GitProcess.RunAsync(directory, arguments, null, default)).Output.Trim();
             await Git("init", "--template=");
             await File.WriteAllTextAsync(Path.Combine(directory, "old name.txt"), "original");
             await File.WriteAllTextAsync(Path.Combine(directory, "deleted.txt"), "deleted");
@@ -89,9 +90,9 @@ public class GitRepositoryClientTests
             File.Delete(Path.Combine(directory, "deleted.txt"));
             await Git("add", "--all");
             await Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "second");
-            var diff = await GitRepositoryClient.RunGitAsync(directory, ["diff", "--name-only", "-z", "--no-renames", previous, "HEAD", "--"], null, default);
+            var diff = await GitProcess.RunAsync(directory, ["diff", "--name-only", "-z", "--no-renames", previous, "HEAD", "--"], null, default);
             Assert.Equal(new[] { "deleted.txt", "new name.txt", "old name.txt" }, diff.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => GitRepositoryClient.RunGitAsync(directory, ["fetch", "--", directory, "HEAD"], null, default));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => GitProcess.RunAsync(directory, ["fetch", "--", directory, "HEAD"], null, default));
         }
         finally { Directory.Delete(directory, true); }
     }

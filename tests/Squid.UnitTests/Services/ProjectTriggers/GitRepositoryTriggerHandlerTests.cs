@@ -16,6 +16,20 @@ public class GitRepositoryTriggerHandlerTests
     private GitRepositoryTriggerHandler Handler => new(_client.Object, _packages.Object);
 
     [Fact]
+    public async Task DetailValidationDoesNotReadTheConfiguredAccount()
+    {
+        var repository = Repository();
+        var definition = Definition(repository);
+
+        (await Handler.ValidateAsync(definition, default)).ChannelId.ShouldBe(23);
+        _client.VerifyNoOtherCalls();
+        _client.Setup(x => x.ValidateAsync(new(repository.Url, repository.Branch, repository.AccountId, 7), default))
+            .Returns(Task.CompletedTask);
+        await Handler.ValidateForWriteAsync(definition, default);
+        _client.VerifyAll();
+    }
+
+    [Fact]
     public async Task FirstPollRecordsBaselineWithoutPreparingRelease()
     {
         var definition = Definition(Repository());
@@ -73,6 +87,26 @@ public class GitRepositoryTriggerHandlerTests
         result.Occurrences.ShouldBeEmpty();
         result.NextCursor.ShouldBe(cursor);
         _packages.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task MissingHistoryResetsTheBaselineAndTheNextMatchingCommitCreatesAnOccurrence()
+    {
+        var repository = Repository();
+        var definition = Definition(repository);
+        var cursor = await Baseline(definition);
+        _client.Setup(x => x.ReadAsync(It.IsAny<GitRepositoryReadRequest>(), First, default))
+            .ReturnsAsync(new GitRepositorySnapshot(Second, [], BaselineReset: true));
+
+        var reset = await Observe(definition, cursor);
+
+        reset.Occurrences.ShouldHaveSingleItem().SkipReason.ShouldContain("baseline was reset");
+        _packages.VerifyNoOtherCalls();
+        var third = new string('3', 40);
+        Read(repository.Url, Second, third, "src/app.cs");
+        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), default)).Returns(Task.CompletedTask);
+
+        (await Observe(definition, reset.NextCursor)).Occurrences.ShouldHaveSingleItem().Action.ShouldNotBeNull();
     }
 
     [Fact]

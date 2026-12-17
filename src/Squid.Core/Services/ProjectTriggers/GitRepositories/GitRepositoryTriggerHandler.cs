@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Git;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.Message.Json;
@@ -9,32 +11,39 @@ using Squid.Message.Models.ProjectTriggers;
 namespace Squid.Core.Services.ProjectTriggers.GitRepositories;
 
 public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITriggerReleasePackageResolver packages)
-    : IProjectTriggerHandler, IProjectTriggerPollingSource
+    : IProjectTriggerHandler, IProjectTriggerPollingSource, IProjectTriggerWriteValidator
 {
     public string TriggerType => ProjectTriggerTypes.GitRepository;
     public string SourceKey => "git-repositories";
     public IReadOnlyList<string> ActionTypes { get; } = [ProjectTriggerActions.CreateRelease];
 
-    public async Task<TriggerResourceScope> ValidateAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    public Task<TriggerResourceScope> ValidateAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+        => Task.FromResult(new TriggerResourceScope(ChannelId: GitRepositoryTriggerConfiguration.Read(definition.ConfigurationJson).ChannelId));
+
+    public async Task ValidateForWriteAsync(ProjectTriggerDefinition definition, CancellationToken ct)
     {
         var configuration = GitRepositoryTriggerConfiguration.Read(definition.ConfigurationJson);
         foreach (var repository in configuration.Repositories)
             await client.ValidateAsync(Request(repository, definition), ct).ConfigureAwait(false);
-        return new TriggerResourceScope(ChannelId: configuration.ChannelId);
     }
 
     public async Task<TriggerObservation> PollAsync(ProjectTriggerDefinition definition, string cursor, DateTimeOffset now, CancellationToken ct)
     {
         var configuration = GitRepositoryTriggerConfiguration.Read(definition.ConfigurationJson);
         var previous = ReadCursor(cursor);
-        var observations = new List<RepositoryObservation>();
-        foreach (var repository in configuration.Repositories)
+        using var gate = new SemaphoreSlim(4);
+        var observations = await Task.WhenAll(configuration.Repositories.Select(async repository =>
         {
-            var identity = Identity(repository);
-            previous.TryGetValue(identity, out var commit);
-            var snapshot = await client.ReadAsync(Request(repository, definition), commit, ct).ConfigureAwait(false);
-            observations.Add(new RepositoryObservation(identity, repository.Branch, snapshot.Commit, snapshot.ChangedPaths));
-        }
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var identity = Identity(repository);
+                previous.TryGetValue(identity, out var commit);
+                var snapshot = await client.ReadAsync(Request(repository, definition), commit, ct).ConfigureAwait(false);
+                return new RepositoryObservation(identity, repository.Branch, snapshot.Commit, snapshot.ChangedPaths, snapshot.BaselineReset);
+            }
+            finally { gate.Release(); }
+        })).ConfigureAwait(false);
         return new TriggerObservation(SourceKey, JsonSerializer.Serialize(observations), now);
     }
 
@@ -52,7 +61,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
         {
             var identity = Identity(repository);
             var found = observations.Single(o => o.Identity == identity);
-            if (found.Branch != repository.Branch || !IsCommit(found.Commit) || found.ChangedPaths == null)
+            if (found.Branch != repository.Branch || !GitProcess.IsCommit(found.Commit) || found.ChangedPaths == null)
                 throw new ArgumentException("Invalid Git commit observation.");
             next.Add(identity, found.Commit);
             if (!previous.TryGetValue(identity, out var old) || old == found.Commit) continue;
@@ -65,6 +74,12 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
                 previousCommit = old
             });
             var key = $"git:{identity}:{found.Commit}";
+            if (found.BaselineReset)
+            {
+                occurrences.Add(new TriggerOccurrence($"{key}:baseline:{old}", evidence,
+                    SkipReason: "The previous commit is outside the fetched branch history. The Git baseline was reset."));
+                continue;
+            }
             var matches = GitPathFilter.Matches(repository, found.ChangedPaths);
             if (!matches)
             {
@@ -78,6 +93,21 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
         return new TriggerEvaluation(JsonSerializer.Serialize(next), occurrences,
             previous.Count == 0 ? "Git repository baseline recorded." : occurrences.Count == 0 ? "No new Git commits." : "New Git commits evaluated.",
             observation.ObservedAt.AddMinutes(3));
+    }
+
+    public async Task<TriggerPreExecutionResult> PrepareExecutionAsync(
+        ProjectTriggerDefinition definition, ProjectTriggerRun run,
+        TriggerActionPlan plan, CancellationToken ct)
+    {
+        var configuration = GitRepositoryTriggerConfiguration.Read(definition.ConfigurationJson);
+        using var evidence = JsonDocument.Parse(run.EvidenceJson);
+        var identity = EvidenceString(evidence.RootElement, "repository");
+        var repository = configuration.Repositories.FirstOrDefault(candidate => Identity(candidate) == identity);
+        if (repository == null)
+            return TriggerPreExecutionResult.Skip("The observed Git repository is no longer configured.");
+
+        await client.ValidateAsync(Request(repository, definition), ct).ConfigureAwait(false);
+        return TriggerPreExecutionResult.Continue();
     }
 
     public void EnrichHistoryItem(ProjectTriggerRunDto model, string evidenceJson, string actionPlanJson)
@@ -106,8 +136,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
         => new(repository.Url, repository.Branch, repository.AccountId, definition.SpaceId);
     internal static string Identity(GitRepositoryTriggerRepository repository)
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(repository.Url + "\n" + repository.Branch))).ToLowerInvariant();
-    private static bool IsCommit(string value) => value != null && value.Length is 40 or 64 && value.All(char.IsAsciiHexDigit);
     private static Dictionary<string, string> ReadCursor(string cursor) => string.IsNullOrEmpty(cursor)
         ? new(StringComparer.Ordinal) : JsonSerializer.Deserialize<Dictionary<string, string>>(cursor) ?? throw new ArgumentException("Invalid Git cursor.");
-    private sealed record RepositoryObservation(string Identity, string Branch, string Commit, string[] ChangedPaths);
+    private sealed record RepositoryObservation(string Identity, string Branch, string Commit, string[] ChangedPaths, bool BaselineReset = false);
 }

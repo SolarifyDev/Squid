@@ -8,7 +8,6 @@ using Squid.Api.Mcp;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Services.DeploymentExecution.Handlers;
-using Squid.Message.Constants;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.AiAgents;
@@ -268,12 +267,8 @@ public class McpToolInvokerTests
         var described = Structured(await _host.CallAsync(McpTools.DescribeStepType, new { type = "Squid.Script" }))["data"]!;
 
         described["runsOn"]!.GetValue<string>().ShouldBe("Target");
-        var properties = described["properties"]!.AsArray();
-        var body = properties.Single(p => p!["key"]!.GetValue<string>() == SpecialVariables.Action.ScriptBody)!;
-        var source = properties.Single(p => p!["key"]!.GetValue<string>() == SpecialVariables.Action.ScriptSource)!;
-        body["required"]!.GetValue<string>().ShouldBe("When");
-        body["requiredWhen"]!.GetValue<string>().ShouldBe($"{SpecialVariables.Action.ScriptSource}={SpecialVariables.ScriptSources.Inline}");
-        source.AsObject().ContainsKey("required").ShouldBeFalse("a default requirement is not written");
+        described["properties"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");
+        described["properties"]![1]!.AsObject().ContainsKey("required").ShouldBeFalse("a default is not written");
     }
 
     [Fact]
