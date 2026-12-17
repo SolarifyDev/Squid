@@ -63,6 +63,9 @@ public static class PlanIssueCodes
 
     public const string ReleaseNotFound = "ReleaseNotFound";
 
+    /// <summary>The deployment named a <c>releaseVersion</c> and its <c>releaseId</c> is a release of another version; the message names the release of the version asked for.</summary>
+    public const string ReleaseVersionMismatch = "ReleaseVersionMismatch";
+
     public const string EnvironmentNotFound = "EnvironmentNotFound";
 
     public const string EnvironmentNotAllowedByLifecycle = "EnvironmentNotAllowedByLifecycle";

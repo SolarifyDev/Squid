@@ -46,6 +46,17 @@ public class McpNextStepsTests
         [new InvalidOperationException("boom"), HttpStatusCode.InternalServerError, "do not retry blindly"]
     ];
 
+    [Fact]
+    public void TheReleaseIssues_SendTheAgentToTheReleaseList_NeverToAGuess()
+    {
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseNotFound).ShouldContain(McpTools.ListReleases);
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseNotFound).ShouldContain("never guess a releaseId");
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseVersionMismatch).ShouldContain(McpTools.ListReleases);
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseVersionMismatch).ShouldContain("never deploy another version");
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseVersionExists).ShouldContain("deploy that release");
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseVersionExists).ShouldContain("do not create it again");
+    }
+
     [Theory]
     [MemberData(nameof(Rows))]
     public void EachFailure_HasItsCodeAndNextStep(Exception exception, HttpStatusCode code, string nextStep)

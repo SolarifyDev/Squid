@@ -46,7 +46,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_enroll_target", "squid_plan_publish"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_releases", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_enroll_target", "squid_plan_publish"]);
     }
 
     [Fact]
@@ -213,7 +213,39 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void ThereAre24Tools() => McpTools.All.Count.ShouldBe(24);
+    public void TheListReleasesTool_SendsTheReleaseList_FilterableByProjectChannelAndVersion()
+    {
+        var tool = McpTools.Find(McpTools.ListReleases);
+        var properties = Schema(McpTools.ListReleases)["properties"]!.AsObject().Select(p => p.Key).ToList();
+
+        tool.MessageType.ShouldBe(typeof(Squid.Message.Requests.Deployments.Release.ListReleasesRequest));
+        tool.Title.ShouldBe("List releases");
+        tool.Kind.ShouldBe(AgentCallKind.Read);
+        properties.ShouldContain("projectId");
+        properties.ShouldContain("version");
+        properties.ShouldContain("channelId");
+        tool.Usage.ShouldContain("newest first");
+        tool.Usage.ShouldContain("never guess an id");
+    }
+
+    [Fact]
+    public void ThePlanDeployTool_SaysWhereReleaseIdComesFrom_AndToPassTheVersionTheUserNamed()
+    {
+        var description = _host.Catalog.Find(McpTools.PlanDeploy).ProtocolTool.Description;
+
+        description.ShouldContain($"releaseId comes from {McpTools.ListReleases} or from a release you just created");
+        description.ShouldContain("whenever the user names a version, pass it as releaseVersion");
+        description.ShouldContain("refuses a releaseId that is another version");
+    }
+
+    [Fact]
+    public void TheReleaseVersionField_IsAStringInThePlanDeployInputSchema()
+    {
+        Schema(McpTools.PlanDeploy)["properties"]!["releaseVersion"]!["type"]!.GetValue<string>().ShouldBe("string");
+    }
+
+    [Fact]
+    public void ThereAre25Tools() => McpTools.All.Count.ShouldBe(25);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()

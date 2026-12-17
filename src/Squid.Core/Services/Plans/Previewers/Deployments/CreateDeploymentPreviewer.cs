@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Deployments.Deployments;
+using Squid.Core.Services.Deployments.Deployments.Exceptions;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Deployment;
@@ -9,7 +10,7 @@ using Squid.Message.Models.Plans;
 namespace Squid.Core.Services.Plans.Previewers.Deployments;
 
 /// <summary>
-/// A deployment's preview: the checks creating it makes before it writes anything (the release and environment exist, the lifecycle lets the
+/// A deployment's preview: the checks creating it makes before it writes anything (the release is the version the caller named, the release and environment exist, the lifecycle lets the
 /// release go to the environment, the targets and roles its steps need, which steps run or are skipped), run by the deployment service on the
 /// payload it would store. Each blocking reason is a blocker under a stable code and the whole preview is the rich content. Its environment is
 /// a declared target, and it adds the environments of every machine it would run on (a machine in a protected environment too is reached by it).
@@ -22,7 +23,9 @@ public sealed class CreateDeploymentPreviewer(IDeploymentService deployments, IC
 
     protected override async Task<IReadOnlyCollection<int>> PreviewCommandAsync(CreateDeploymentCommand command, PlanOperationPreviewDto preview, CancellationToken ct)
     {
-        var result = await deployments.PreviewCreateDeploymentAsync(command, ct).ConfigureAwait(false);
+        var result = await PreviewOrRefuseAsync(command, preview, ct).ConfigureAwait(false);
+
+        if (result == null) return [];
 
         preview.Details.AddRange(DetailsOf(command, result));
         preview.Blockers.AddRange(BlockersOf(command, result));
@@ -30,6 +33,21 @@ public sealed class CreateDeploymentPreviewer(IDeploymentService deployments, IC
         preview.Rich = JsonSerializer.SerializeToElement(result, RichOptions);
 
         return await ReachedEnvironmentsAsync(result, ct).ConfigureAwait(false);
+    }
+
+    // The release is another version than the caller named: the one blocker, as the create would refuse it, and nothing more is read.
+    private async Task<DeploymentPreviewResult> PreviewOrRefuseAsync(CreateDeploymentCommand command, PlanOperationPreviewDto preview, CancellationToken ct)
+    {
+        try
+        {
+            return await deployments.PreviewCreateDeploymentAsync(command, ct).ConfigureAwait(false);
+        }
+        catch (ReleaseVersionMismatchException ex)
+        {
+            preview.Blockers.Add(new PlanIssueDto { Code = PlanIssueCodes.ReleaseVersionMismatch, Field = nameof(CreateDeploymentCommand.ReleaseId), Message = ex.Message });
+
+            return null;
+        }
     }
 
     // A machine is in every environment it is placed in, and a script of the deployment runs on it whichever environment the deployment is for: the machines it would really run

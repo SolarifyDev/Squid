@@ -10,7 +10,7 @@ public class AssistantToolAllowlistTests
     private static readonly string[] Pinned =
     [
         "squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan",
-        "squid_list_projects", "squid_list_environments", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task",
+        "squid_list_projects", "squid_list_environments", "squid_list_releases", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task",
         "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type",
         "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_wait_upload", "squid_recommend_recipes",
         "squid_plan_enroll_target", "squid_plan_publish"

@@ -149,10 +149,15 @@ public class RunnerHeartbeatBody : IBaseModel
     public int Attempt { get; set; }
 }
 
-/// <summary><see cref="Status"/> is Running, Cancelling or Lost (<see cref="AssistantRunnerProtocol"/>).</summary>
+/// <summary>
+/// <see cref="Status"/> is Running, Cancelling or Lost (<see cref="AssistantRunnerProtocol"/>). <see cref="AwaitingApproval"/> is true while the current attempt has an apply that waits for a person: the answer to
+/// a runner that tells it the turn can end now (finishing it completed pauses the run and shows the person the approval). An older runner ignores it.
+/// </summary>
 public class RunnerRunStateDto : IBaseModel
 {
     public string Status { get; set; }
+
+    public bool AwaitingApproval { get; set; }
 }
 
 public class RunnerErrorDto : IBaseModel

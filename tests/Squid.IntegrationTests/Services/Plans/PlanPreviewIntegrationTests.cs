@@ -370,6 +370,147 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         plan.Operations.SelectMany(o => o.RiskReasons).ShouldBeEmpty();
     }
 
+    // ── The version the caller named ────────────────────────────────────────
+
+    [Fact]
+    public async Task ADeploymentOfAReleaseOfAnotherVersion_IsBlocked_NamingTheReleaseOfTheVersionAsked_InEveryChannel()
+    {
+        var world = await SeedAsync();
+        var (inDefault, inBeta) = await AddReleasesAsync(world, "1.1.0");
+
+        var plan = await PreviewAsync(Allowed, Binder(world), null, "deploy-version-other");
+
+        var blocker = plan.Operations.Single().Blockers.Single();
+        blocker.Code.ShouldBe(PlanIssueCodes.ReleaseVersionMismatch);
+        blocker.Field.ShouldBe("ReleaseId");
+        blocker.Message.ShouldStartWith($"Release {world.Release} of project \"Project ");
+        blocker.Message.ShouldContain($"is version 1.0.0, not 1.1.0; version 1.1.0 is release {inDefault} (channel \"Default\"), release {inBeta} (channel \"Beta\").");
+        plan.Operations.Single().Outcome.ShouldBe(PlanOperationOutcome.Blocked);
+        plan.Token.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ADeploymentOfAReleaseWhenTheProjectHasNoSuchVersion_SaysSo_AndNamesNothingOfAnotherProject()
+    {
+        var world = await SeedAsync();
+        await AddReleaseOfAnotherProjectAsync(world, "7.7.7");
+
+        var message = (await PreviewAsync(Allowed, Binder(world), null, "deploy-version-unknown")).Operations.Single().Blockers.Single().Message;
+
+        message.ShouldEndWith("is version 1.0.0, not 7.7.7; the project has no release of version 7.7.7.");
+    }
+
+    [Theory]
+    [InlineData("deploy")]
+    [InlineData("deploy-version-matching")]
+    [InlineData("deploy-version-padded")]
+    [InlineData("deploy-version-blank")]
+    public async Task ADeploymentThatNamesTheRightVersion_OrNone_IsReady(string operation)
+    {
+        var world = await SeedAsync();
+
+        var plan = await PreviewAsync(Allowed, Binder(world), null, operation);
+
+        plan.Operations.Single().Outcome.ShouldBe(PlanOperationOutcome.Ready, string.Join("; ", plan.Operations.Single().Blockers.Select(b => b.Message)));
+        plan.Operations.Single().Details.ShouldContain(d => d.StartsWith("Deploy release 1.0.0 of project"));
+    }
+
+    [Fact]
+    public async Task TheVersionIsComparedIgnoringCase()
+    {
+        var world = await SeedAsync();
+        await ExecuteSqlAsync($"UPDATE release SET version = '1.0.0-RC' WHERE id = {world.Release}");
+
+        await CreateDeploymentAsync(world, "1.0.0-rc");
+    }
+
+    [Fact]
+    public async Task ACallerWithoutThePermission_IsToldNothingOfTheVersions()
+    {
+        var world = await SeedAsync();
+        await AddReleasesAsync(world, "1.1.0");
+
+        var deploy = (await PreviewAsync(Unprivileged, Binder(world), null, "deploy-version-other")).Operations.Single();
+
+        deploy.Blockers.Select(b => b.Code).ShouldBe([PlanIssueCodes.PermissionDenied]);
+        JsonSerializer.Serialize(deploy).ShouldNotContain("1.1.0");
+    }
+
+    [Fact]
+    public async Task TheCreate_RefusesAReleaseOfAnotherVersion_WritesNothing_AndAcceptsAMatchOrNone()
+    {
+        var world = await SeedAsync();
+        var (inDefault, _) = await AddReleasesAsync(world, "1.1.0");
+
+        var refused = await Should.ThrowAsync<Squid.Core.Services.Deployments.Deployments.Exceptions.ReleaseVersionMismatchException>(() => CreateDeploymentAsync(world, "1.1.0"));
+
+        refused.Message.ShouldContain($"is version 1.0.0, not 1.1.0; version 1.1.0 is release {inDefault}");
+        (await ScalarAsync<long>("SELECT count(*) FROM deployment")).ShouldBe(1L, "only the seeded deployment");
+
+        await CreateDeploymentAsync(world, " 1.0.0 ");
+        await CreateDeploymentAsync(world, null);
+
+        (await ScalarAsync<long>("SELECT count(*) FROM deployment")).ShouldBe(3L);
+    }
+
+    [Fact]
+    public async Task AReleaseWhoseVersionChangedAfterThePreview_IsRefusedByTheCreate()
+    {
+        var world = await SeedAsync();
+
+        (await PreviewAsync(Allowed, Binder(world), null, "deploy-version-matching")).Operations.Single().Outcome.ShouldBe(PlanOperationOutcome.Ready);
+        await ExecuteSqlAsync($"UPDATE release SET version = '9.9.9' WHERE id = {world.Release}");
+
+        var refused = await Should.ThrowAsync<Squid.Core.Services.Deployments.Deployments.Exceptions.ReleaseVersionMismatchException>(() => CreateDeploymentAsync(world, "1.0.0"));
+
+        refused.Message.ShouldContain("is version 9.9.9, not 1.0.0; the project has no release of version 1.0.0.");
+    }
+
+    [Fact]
+    public async Task TheCreateOfAReleaseTheCallerMayNotDeploy_IsRefusedByAuthorization_BeforeAnyVersionIsRead()
+    {
+        var world = await SeedAsync();
+        await AddReleasesAsync(world, "1.1.0");
+
+        var refused = await Should.ThrowAsync<Exception>(() => CreateDeploymentAsync(world, "1.1.0", Unprivileged));
+
+        refused.ShouldBeOfType<Squid.Core.Services.Authorization.Exceptions.PermissionDeniedException>();
+        refused.Message.ShouldNotContain("1.1.0");
+    }
+
+    private Task CreateDeploymentAsync(World world, string releaseVersion, int userId = Allowed)
+    {
+        var command = new CreateDeploymentCommand { SpaceId = 1, ReleaseId = world.Release, EnvironmentId = world.Environment, ReleaseVersion = releaseVersion };
+
+        return Run<IMediator, CreateDeploymentResponse>(m => m.SendAsync<CreateDeploymentCommand, CreateDeploymentResponse>(command), builder => AsCaller(builder, userId, Binder(world)));
+    }
+
+    // Release 1.0.0 is the seeded one in the project's default channel: the same version is added to it as a later release and to a second channel.
+    private async Task<(int InDefault, int InBeta)> AddReleasesAsync(World world, string version)
+    {
+        var ids = (0, 0);
+
+        await Run<IRepository, IUnitOfWork, SquidDbContext>(async (repository, unitOfWork, db) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == world.Project);
+            var beta = await builder.CreateChannelAsync(world.Project, world.Lifecycle, "Beta");
+
+            ids = ((await builder.CreateReleaseAsync(world.Project, channel.Id, version)).Id, (await builder.CreateReleaseAsync(world.Project, beta.Id, version)).Id);
+        });
+
+        return ids;
+    }
+
+    private Task AddReleaseOfAnotherProjectAsync(World world, string version) => Run<IRepository, IUnitOfWork, SquidDbContext>(async (repository, unitOfWork, db) =>
+    {
+        var builder = new TestDataBuilder(repository, unitOfWork);
+        var other = await builder.CreateProjectAsync(0, world.Process, world.Group, world.Lifecycle, $"Other {Guid.NewGuid():N}");
+        var channel = await db.Set<Channel>().SingleAsync(c => c.ProjectId == other.Id);
+
+        await builder.CreateReleaseAsync(other.Id, channel.Id, version);
+    });
+
     // ── Guard: every environment reference of a previewed command ───────────
 
     public static IEnumerable<object[]> PreviewedCommands() => typeof(IOperationPreviewer).Assembly.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IOperationPreviewer).IsAssignableFrom(t)).Select(t => new object[] { ((IOperationPreviewer)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)).MessageType });
@@ -505,6 +646,11 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         ["update"] = () => new BoundOperation(new UpdateEnvironmentCommand { Id = world.Environment, Name = "Renamed", Slug = "staging" }, "PUT", typeof(UpdateEnvironmentResponse), ["Id"], [], Read(world.Environment)),
         ["delete"] = () => new BoundOperation(new DeleteEnvironmentsCommand { Ids = [world.Doomed] }, "DELETE", typeof(DeleteEnvironmentsResponse), ["Ids"], [], Read(world.Doomed)),
         ["deploy"] = () => new BoundOperation(new CreateDeploymentCommand { ReleaseId = world.Release, EnvironmentId = world.Environment }, "POST", typeof(CreateDeploymentResponse), [], []),
+        ["deploy-version-matching"] = () => Deploy(world, "1.0.0"),
+        ["deploy-version-padded"] = () => Deploy(world, "  1.0.0 "),
+        ["deploy-version-blank"] = () => Deploy(world, "  "),
+        ["deploy-version-other"] = () => Deploy(world, "1.1.0"),
+        ["deploy-version-unknown"] = () => Deploy(world, "7.7.7"),
         ["submit"] = () => new BoundOperation(new SubmitInterruptionCommand { InterruptionId = world.Interruption, Values = new() { ["Result"] = "Proceed" } }, "POST", typeof(SubmitInterruptionResponse), ["InterruptionId"], []),
         ["protect"] = () => new BoundOperation(new UpdateEnvironmentProtectionCommand { Id = world.Environment, IsProtected = false }, "PUT", typeof(UpdateEnvironmentProtectionResponse), ["Id"], []),
         ["deploy-missing"] = () => new BoundOperation(new CreateDeploymentCommand { ReleaseId = 987_654_321, EnvironmentId = world.Environment }, "POST", typeof(CreateDeploymentResponse), [], []),
@@ -520,6 +666,8 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         ["create-project-foreign"] = () => CreateProject(world.ForeignGroup, world.Lifecycle),
         ["update-project-foreign"] = () => new BoundOperation(new UpdateProjectCommand { Id = world.Project, Project = ProjectBody(world.Group, world.ForeignLifecycle) }, "PUT", typeof(UpdateProjectResponse), ["Id"], [])
     });
+
+    private static BoundOperation Deploy(World world, string releaseVersion) => new(new CreateDeploymentCommand { ReleaseId = world.Release, EnvironmentId = world.Environment, ReleaseVersion = releaseVersion }, "POST", typeof(CreateDeploymentResponse), [], []);
 
     // A project's body as an AI agent sends it: no space of its own, the plan's is meant.
     private static BoundOperation CreateProject(int groupId, int lifecycleId) => new(new CreateProjectCommand { Project = ProjectBody(groupId, lifecycleId) }, "POST", typeof(CreateProjectResponse), [], []);
