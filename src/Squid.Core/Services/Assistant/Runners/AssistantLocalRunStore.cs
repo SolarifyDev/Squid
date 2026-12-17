@@ -32,9 +32,12 @@ public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore ru
 
     private const string RunStateSql = "SELECT r.id, r.attempt, r.status, c.user_id, c.space_id, c.id FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE r.id = $1 AND c.runner_id = $2";
 
-    private const string HeartbeatSql = "UPDATE assistant_run r SET lease_until = now() + make_interval(secs => $4) FROM assistant_conversation c WHERE c.id = r.conversation_id AND r.id = $1 AND r.attempt = $2 AND c.runner_id = $3 AND r.status IN " + Active + " RETURNING r.status";
+    // Whether the attempt has an apply that waits for a person (the same test as AwaitingSql), read by the statement that answers, so telling the runner costs no round trip.
+    private const string AwaitingOfAttemptSql = "EXISTS (SELECT 1 FROM assistant_run_tool_call t WHERE t.run_id = r.id AND t.attempt = r.attempt AND t.awaiting_plan_id IS NOT NULL)";
 
-    private const string FenceRunnerSql = "SELECT r.status FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE r.id = $1 AND r.attempt = $2 AND c.runner_id = $3 AND r.status IN " + Active + " FOR UPDATE OF r";
+    private const string HeartbeatSql = "UPDATE assistant_run r SET lease_until = now() + make_interval(secs => $4) FROM assistant_conversation c WHERE c.id = r.conversation_id AND r.id = $1 AND r.attempt = $2 AND c.runner_id = $3 AND r.status IN " + Active + " RETURNING r.status, " + AwaitingOfAttemptSql;
+
+    private const string FenceRunnerSql = "SELECT r.status, " + AwaitingOfAttemptSql + " FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE r.id = $1 AND r.attempt = $2 AND c.runner_id = $3 AND r.status IN " + Active + " FOR UPDATE OF r";
 
     private const string RenewSql = "UPDATE assistant_run SET lease_until = now() + make_interval(secs => $2) WHERE id = $1";
 
@@ -101,16 +104,16 @@ public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore ru
 
     public async Task<LocalRunState> FindRunAsync(Guid runId, Guid runnerId, CancellationToken ct) => (await db.QueryAsync(RunStateSql, [runId, runnerId], r => new LocalRunState(r.GetGuid(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3), r.GetInt32(4), r.GetGuid(5)), ct).ConfigureAwait(false)).SingleOrDefault();
 
-    public async Task<string> HeartbeatAsync(Guid runId, Guid runnerId, int attempt, CancellationToken ct) => (await db.QueryAsync(HeartbeatSql, [runId, attempt, runnerId, AssistantRunnerLimits.Lease.TotalSeconds], r => r.GetString(0), ct).ConfigureAwait(false)).SingleOrDefault();
+    public async Task<RunPulse> HeartbeatAsync(Guid runId, Guid runnerId, int attempt, CancellationToken ct) => (await db.QueryAsync(HeartbeatSql, [runId, attempt, runnerId, AssistantRunnerLimits.Lease.TotalSeconds], r => new RunPulse(r.GetString(0), r.GetBoolean(1)), ct).ConfigureAwait(false)).SingleOrDefault();
 
     public async Task<TextAppended> AppendTextAsync(Guid runId, Guid runnerId, int attempt, int seq, string text, CancellationToken ct)
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-        var status = (await AssistantDb.QueryAsync(connection, transaction, FenceRunnerSql, [runId, attempt, runnerId], r => r.GetString(0), ct).ConfigureAwait(false)).SingleOrDefault();
+        var held = (await AssistantDb.QueryAsync(connection, transaction, FenceRunnerSql, [runId, attempt, runnerId], r => new RunPulse(r.GetString(0), r.GetBoolean(1)), ct).ConfigureAwait(false)).SingleOrDefault();
 
-        if (status == null) return new TextAppended(null, false);
+        if (held == null) return new TextAppended(null, false);
 
         await AssistantDb.ExecuteAsync(connection, transaction, RenewSql, runId, AssistantRunnerLimits.Lease.TotalSeconds).ConfigureAwait(false);
 
@@ -122,7 +125,7 @@ public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore ru
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
-        return new TextAppended(status, !stored);
+        return new TextAppended(held.Status, !stored, held.AwaitingApproval);
     }
 
     private static async Task EnsureWithinRunLimitAsync(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction transaction, Guid runId, int attempt, CancellationToken ct)

@@ -2,8 +2,11 @@ using Squid.Core.Services.Assistant.Runs;
 
 namespace Squid.Core.Services.Assistant.Runners;
 
-/// <summary>What <see cref="IAssistantLocalRunStore.AppendTextAsync"/> found: the run's status for the runner (null when the attempt no longer holds the run) and whether the call repeated a sequence number it had already stored.</summary>
-public sealed record TextAppended(string Status, bool Duplicate);
+/// <summary>What <see cref="IAssistantLocalRunStore.AppendTextAsync"/> found: the run's status for the runner (null when the attempt no longer holds the run), whether the call repeated a sequence number it had already stored, and whether the attempt has an apply that waits for a person.</summary>
+public sealed record TextAppended(string Status, bool Duplicate, bool AwaitingApproval = false);
+
+/// <summary>What <see cref="IAssistantLocalRunStore.HeartbeatAsync"/> found: the run's status (Running or Cancelling) and whether the attempt has an apply that waits for a person.</summary>
+public sealed record RunPulse(string Status, bool AwaitingApproval);
 
 /// <summary>What <see cref="IAssistantLocalRunStore.BeginToolCallAsync"/> found: whether the attempt still holds the run, and whether an apply of this attempt already waits for a person.</summary>
 public sealed record ToolCallBegun(bool Held, bool AlreadyAwaiting);
@@ -26,8 +29,8 @@ public interface IAssistantLocalRunStore : ISingletonDependency
     /// <summary>The run if it belongs to a conversation bound to <paramref name="runnerId"/>, whatever its status; null otherwise.</summary>
     Task<LocalRunState> FindRunAsync(Guid runId, Guid runnerId, CancellationToken ct);
 
-    /// <summary>Extends the lease of the attempt; the run's status (Running or Cancelling), or null when the attempt no longer holds the run.</summary>
-    Task<string> HeartbeatAsync(Guid runId, Guid runnerId, int attempt, CancellationToken ct);
+    /// <summary>Extends the lease of the attempt; the run's status (Running or Cancelling) and whether an apply of the attempt waits for a person, or null when the attempt no longer holds the run.</summary>
+    Task<RunPulse> HeartbeatAsync(Guid runId, Guid runnerId, int attempt, CancellationToken ct);
 
     /// <summary>Stores a piece of the harness's text and, once, its <c>text.delta</c> event; also extends the lease. Throws <c>RunnerTextTooLongException</c> when the run's text would pass its limit (nothing is written then).</summary>
     Task<TextAppended> AppendTextAsync(Guid runId, Guid runnerId, int attempt, int seq, string text, CancellationToken ct);

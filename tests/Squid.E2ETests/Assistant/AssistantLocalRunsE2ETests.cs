@@ -338,6 +338,27 @@ public class AssistantLocalRunsE2ETests : IClassFixture<KestrelApiHostE2EFixture
         (await MessagesAsync(conversation)).Select(m => m["role"]!.GetValue<string>()).ShouldBe(["user", "assistant", "tool", "tool", "assistant"]);
     }
 
+    // The runner learns from the answers it already gets that the turn can end now (finishing it completed pauses the run and shows the card): the status stays Running.
+    [Fact]
+    public async Task OnceAnApplyWaits_TheHeartbeatAndTheTextAnswerAwaitingApproval_WithTheStatusStillRunning()
+    {
+        var runner = await PairedAsync();
+        var (_, runId) = await AskAsync(runner, "Deploy Web Shop 1.0.0 to Development");
+        var run = await runner.NextRunAsync();
+
+        await using var mcp = await runner.ConnectMcpAsync(run["runToken"]!.GetValue<string>());
+
+        (await runner.HeartbeatAsync(Guid.Parse(runId), 1)).Data!["awaitingApproval"]!.GetValue<bool>().ShouldBeFalse();
+        (await PreviewAndApplyAsync(mcp)).IsError.ShouldBe(true);
+
+        var heartbeat = await runner.HeartbeatAsync(Guid.Parse(runId), 1, example: "heartbeat-awaiting-approval");
+        var text = await runner.TextAsync(Guid.Parse(runId), 1, 1, "Waiting for you. ");
+
+        (heartbeat.Data!["status"]!.GetValue<string>(), heartbeat.Data["awaitingApproval"]!.GetValue<bool>()).ShouldBe(("Running", true));
+        (text.Data!["status"]!.GetValue<string>(), text.Data["awaitingApproval"]!.GetValue<bool>()).ShouldBe(("Running", true));
+        (await runner.FinishAsync(Guid.Parse(runId), 1)).Data!["status"]!.GetValue<string>().ShouldBe("AwaitingApproval");
+    }
+
     [Fact]
     public async Task OnceAnApplyWaits_ASecondApplyOfTheTurn_IsNotRun_AndIsToldWhy()
     {

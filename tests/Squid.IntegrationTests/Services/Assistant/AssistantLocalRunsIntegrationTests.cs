@@ -229,11 +229,56 @@ public class AssistantLocalRunsIntegrationTests : IntegrationTestBase<AssistantL
 
         await SqlAsync("UPDATE assistant_run SET lease_until = now() + interval '2 seconds' WHERE id = $1", claim.RunId);
 
-        (await Local(s => s.HeartbeatAsync(claim.RunId, runner.Id, 1, CancellationToken.None))).ShouldBe("Running");
+        (await Local(s => s.HeartbeatAsync(claim.RunId, runner.Id, 1, CancellationToken.None))).ShouldBe(new RunPulse("Running", false));
         (await CountAsync("SELECT count(*) FROM assistant_run WHERE id = $1 AND lease_until > now() + interval '20 seconds'", claim.RunId)).ShouldBe(1);
         (await Local(s => s.HeartbeatAsync(claim.RunId, runner.Id, 2, CancellationToken.None))).ShouldBeNull("a different attempt");
         (await Local(s => s.HeartbeatAsync(claim.RunId, stranger.Id, 1, CancellationToken.None))).ShouldBeNull("another computer's run");
         (await Local(s => s.HeartbeatAsync(Guid.NewGuid(), runner.Id, 1, CancellationToken.None))).ShouldBeNull();
+    }
+
+    // The runner is told in the answers it already gets (heartbeat and text), read by the same statement: no extra round trip.
+    [Fact]
+    public async Task AnApplyThatWaits_IsToldToTheRunner_ByTheHeartbeatAndTheText_ForThatAttemptOnly()
+    {
+        var runner = await PairedAsync();
+
+        await QueuedAsync(runner);
+
+        var (claim, _) = await ClaimAsync(runner);
+
+        (await Local(s => s.HeartbeatAsync(claim.RunId, runner.Id, 1, CancellationToken.None))).AwaitingApproval.ShouldBeFalse("nothing waits yet");
+        (await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, 1, 1, "Checking. ", CancellationToken.None))).AwaitingApproval.ShouldBeFalse();
+
+        await Local(s => s.BeginToolCallAsync(claim.RunId, 1, "call_a", "squid_apply_plan", "{}", new RunEvent(AssistantEventKinds.ToolStarted, "{}"), CancellationToken.None));
+
+        (await Local(s => s.HeartbeatAsync(claim.RunId, runner.Id, 1, CancellationToken.None))).AwaitingApproval.ShouldBeFalse("a call that has not been answered does not wait for a person");
+
+        await Local(s => s.FinishToolCallAsync(claim.RunId, 1, "call_a", "Nothing changed.", true, "plan-x", new RunEvent(AssistantEventKinds.ToolFinished, "{}"), CancellationToken.None));
+
+        (await Local(s => s.HeartbeatAsync(claim.RunId, runner.Id, 1, CancellationToken.None))).ShouldBe(new RunPulse("Running", true));
+        (await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, 1, 2, "Waiting. ", CancellationToken.None))).ShouldBe(new TextAppended("Running", false, true));
+    }
+
+    [Fact]
+    public async Task ANewAttempt_IsNotToldOfAnApplyThatAnEarlierAttemptWaitedFor()
+    {
+        var runner = await PairedAsync();
+
+        await QueuedAsync(runner);
+
+        var (first, _) = await ClaimAsync(runner);
+
+        await Local(s => s.BeginToolCallAsync(first.RunId, 1, "call_a", "squid_apply_plan", "{}", new RunEvent(AssistantEventKinds.ToolStarted, "{}"), CancellationToken.None));
+        await Local(s => s.FinishToolCallAsync(first.RunId, 1, "call_a", "Nothing changed.", true, "plan-x", new RunEvent(AssistantEventKinds.ToolFinished, "{}"), CancellationToken.None));
+        await ExpireLeaseAsync(first.RunId);
+
+        var (second, _) = await ClaimAsync(runner);
+
+        second.Attempt.ShouldBe(2);
+        await SqlAsync("INSERT INTO assistant_run_tool_call (run_id, attempt, seq, tool_call_id, name, arguments_json, awaiting_plan_id) VALUES ($1, 1, 1, 'call_old', 'squid_apply_plan', '{}', 'plan-old')", first.RunId);
+
+        (await Local(s => s.HeartbeatAsync(second.RunId, runner.Id, 2, CancellationToken.None))).ShouldBe(new RunPulse("Running", false));
+        (await Local(s => s.AppendTextAsync(second.RunId, runner.Id, 2, 1, "Again. ", CancellationToken.None))).AwaitingApproval.ShouldBeFalse();
     }
 
     [Fact]
@@ -245,7 +290,7 @@ public class AssistantLocalRunsIntegrationTests : IntegrationTestBase<AssistantL
 
         await Conversations(s => s.CancelAsync(queued.Conversation.Id, claim.RunId, Alice, CancellationToken.None));
 
-        (await Local(s => s.HeartbeatAsync(claim.RunId, runner.Id, 1, CancellationToken.None))).ShouldBe("Cancelling");
+        (await Local(s => s.HeartbeatAsync(claim.RunId, runner.Id, 1, CancellationToken.None))).Status.ShouldBe("Cancelling");
         (await Local(s => s.AppendTextAsync(claim.RunId, runner.Id, 1, 1, "partial", CancellationToken.None))).Status.ShouldBe("Cancelling");
     }
 
