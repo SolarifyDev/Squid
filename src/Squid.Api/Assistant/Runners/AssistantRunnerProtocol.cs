@@ -131,7 +131,7 @@ public sealed partial class AssistantRunnerProtocolService(IAssistantLocalRunSto
 
         var appended = await localRuns.AppendTextAsync(runId, runner.RunnerId, body.Attempt, body.Seq, body.Text ?? string.Empty, ct).ConfigureAwait(false);
 
-        return StateOf(appended.Status);
+        return StateOf(appended.Status, appended.AwaitingApproval);
     }
 
     public async Task<RunnerRunStateDto> HeartbeatAsync(AssistantRunnerIdentity runner, Guid runId, RunnerHeartbeatBody body, CancellationToken ct) => StateOf(await localRuns.HeartbeatAsync(runId, runner.RunnerId, body.Attempt, ct).ConfigureAwait(false));
@@ -145,5 +145,7 @@ public sealed partial class AssistantRunnerProtocolService(IAssistantLocalRunSto
             throw new RunnerTextTooLongException($"one call carries at most {AssistantRunnerLimits.MaxTextBytesPerCall} bytes");
     }
 
-    private static RunnerRunStateDto StateOf(string status) => new() { Status = status switch { nameof(AssistantRunStatus.Running) => Protocol.StateRunning, nameof(AssistantRunStatus.Cancelling) => Protocol.StateCancelling, _ => Protocol.StateLost } };
+    private static RunnerRunStateDto StateOf(RunPulse pulse) => StateOf(pulse?.Status, pulse?.AwaitingApproval ?? false);
+
+    private static RunnerRunStateDto StateOf(string status, bool awaitingApproval) => new() { AwaitingApproval = awaitingApproval, Status = status switch { nameof(AssistantRunStatus.Running) => Protocol.StateRunning, nameof(AssistantRunStatus.Cancelling) => Protocol.StateCancelling, _ => Protocol.StateLost } };
 }

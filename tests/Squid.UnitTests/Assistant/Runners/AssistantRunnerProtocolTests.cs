@@ -216,9 +216,33 @@ public class AssistantRunnerProtocolTests
     [InlineData("Failed", "Lost")]
     public async Task TheState_IsRunningCancellingOrLost(string stored, string expected)
     {
-        _local.Setup(l => l.HeartbeatAsync(_runId, _runner.RunnerId, 1, It.IsAny<CancellationToken>())).ReturnsAsync(stored);
+        _local.Setup(l => l.HeartbeatAsync(_runId, _runner.RunnerId, 1, It.IsAny<CancellationToken>())).ReturnsAsync(stored == null ? null : new RunPulse(stored, false));
 
-        (await Protocol().HeartbeatAsync(_runner, _runId, new RunnerHeartbeatBody { Attempt = 1 }, CancellationToken.None)).Status.ShouldBe(expected);
+        var state = await Protocol().HeartbeatAsync(_runner, _runId, new RunnerHeartbeatBody { Attempt = 1 }, CancellationToken.None);
+
+        state.Status.ShouldBe(expected);
+        state.AwaitingApproval.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnApplyThatWaitsForAPerson_IsToldByTheHeartbeatAndTheText_WithTheStatusUnchanged(bool waiting)
+    {
+        _local.Setup(l => l.HeartbeatAsync(_runId, _runner.RunnerId, 1, It.IsAny<CancellationToken>())).ReturnsAsync(new RunPulse("Running", waiting));
+        _local.Setup(l => l.AppendTextAsync(_runId, _runner.RunnerId, 1, 4, "hello", It.IsAny<CancellationToken>())).ReturnsAsync(new TextAppended("Running", false, waiting));
+
+        var heartbeat = await Protocol().HeartbeatAsync(_runner, _runId, new RunnerHeartbeatBody { Attempt = 1 }, CancellationToken.None);
+        var text = await Protocol().AppendTextAsync(_runner, _runId, new RunnerTextBody { Attempt = 1, Seq = 4, Text = "hello" }, CancellationToken.None);
+
+        (heartbeat.Status, heartbeat.AwaitingApproval).ShouldBe(("Running", waiting));
+        (text.Status, text.AwaitingApproval).ShouldBe(("Running", waiting));
+    }
+
+    [Fact]
+    public void TheState_IsOnTheWireAsAwaitingApproval_AndAnOldRunnerThatIgnoresItSeesTheSameStatus()
+    {
+        System.Text.Json.JsonSerializer.Serialize(new RunnerRunStateDto { Status = "Running", AwaitingApproval = true }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)).ShouldBe("{\"status\":\"Running\",\"awaitingApproval\":true}");
     }
 
     [Fact]
