@@ -164,7 +164,8 @@ public class AssistantConversationPrivacyE2ETests : IClassFixture<ApiHostE2EFixt
 
         foreach (var canary in new[] { title, question, answer }) _logs.Messages.Where(m => m.Contains(canary, StringComparison.Ordinal)).ShouldBeEmpty($"a captured log line carries {canary}");
 
-        var handled = _logs.Messages.Where(m => m.Contains("Message \"GetAssistantConversationRequest\" handled", StringComparison.Ordinal)).ToList();
+        // This conversation's reads only: the capturing sink hears every host of the run, and other classes read their own conversations at the same time.
+        var handled = _logs.Messages.Where(m => m.Contains("Message \"GetAssistantConversationRequest\" handled", StringComparison.Ordinal) && m.Contains(conversation, StringComparison.Ordinal)).ToList();
 
         handled.ShouldNotBeEmpty("the pipeline logged the read of the conversation");
         handled.ShouldAllBe(m => m.Contains("[not logged, 4 items]") && m.Contains("Completed"), "the log shows how many messages, and how the run ended");

@@ -116,7 +116,7 @@ public class AssistantConversationLoggingTests
     private static readonly string[] ConversationMessages = ["CreateAssistantConversationCommand", "SendAssistantMessageCommand", "CancelAssistantRunCommand", "ListAssistantConversationsRequest", "GetAssistantConversationRequest", "GetAssistantRunRequest"];
 
     // Ids, kinds, statuses and counters say nothing of what was said; ErrorMessage is "a short, safe sentence; never a key or a provider's answer".
-    private static readonly string[] NotContent = ["Id", "ConversationId", "ToolCallId", "Role", "Name", "Kind", "ErrorMessage", "Msg", "ErrorKind", "MissingPermission"];
+    private static readonly string[] NotContent = ["Id", "ConversationId", "ToolCallId", "Role", "Name", "Kind", "ErrorMessage", "Msg", "ErrorKind", "MissingPermission", "RunnerName", "Harness", "HarnessName"];
 
     [Fact]
     public void EveryTextOfAConversationMessage_ThatCarriesWhatWasSaid_IsMarkedNotLogged()

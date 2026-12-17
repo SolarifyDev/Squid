@@ -1,4 +1,5 @@
 using Npgsql;
+using Squid.Core.Services.Assistant.Runners;
 using Squid.Message.Enums.Assistant;
 using Squid.Message.Models.Assistant;
 using Squid.Message.Response;
@@ -19,17 +20,20 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
     public const string CountActiveRunsSql = "SELECT count(*) FROM assistant_run r JOIN assistant_conversation c ON c.id = r.conversation_id WHERE c.user_id = $1 AND r.status IN ('Queued', 'Running', 'Cancelling', 'AwaitingApproval')";
 
-    private const string ConversationColumns = "id, space_id, title, created_date, updated_date";
+    // The conversation with what a person sees of its engine: the computer's name, whether it was seen recently, and the harnesses it reported (for the harness's display name).
+    private static readonly string ConversationColumns = "c.id, c.space_id, c.title, c.created_date, c.updated_date, c.engine, c.runner_id, c.harness, n.name, n.harnesses_json, (n.revoked_date IS NULL AND n.last_seen_date IS NOT NULL AND n.last_seen_date > now() - make_interval(secs => " + AssistantRunnerLimits.OnlineWindowSeconds + "))";
+
+    private const string ConversationFrom = " FROM assistant_conversation c LEFT JOIN assistant_runner n ON n.id = c.runner_id";
 
     private const string RunColumns = "id, conversation_id, status, error_kind, error_message, input_tokens, output_tokens, created_date, started_date, finished_date";
 
-    private const string CreateSql = "INSERT INTO assistant_conversation (id, user_id, space_id, title) VALUES ($1, $2, $3, $4) RETURNING " + ConversationColumns;
+    private static readonly string CreateSql = "INSERT INTO assistant_conversation (id, user_id, space_id, title, engine, runner_id, harness) VALUES ($1, $2, $3, $4, $5, $6, $7)";
 
-    private const string ListSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE user_id = $1 AND space_id = $2 ORDER BY updated_date DESC, id LIMIT $3 OFFSET $4";
+    private static readonly string ListSql = "SELECT " + ConversationColumns + ConversationFrom + " WHERE c.user_id = $1 AND c.space_id = $2 ORDER BY c.updated_date DESC, c.id LIMIT $3 OFFSET $4";
 
     private const string CountSql = "SELECT count(*) FROM assistant_conversation WHERE user_id = $1 AND space_id = $2";
 
-    private const string FindSql = "SELECT " + ConversationColumns + " FROM assistant_conversation WHERE id = $1 AND user_id = $2";
+    private static readonly string FindSql = "SELECT " + ConversationColumns + ConversationFrom + " WHERE c.id = $1 AND c.user_id = $2";
 
     private const string MessagesSql = "SELECT seq, content_json, created_date FROM assistant_message WHERE conversation_id = $1 ORDER BY seq";
 
@@ -45,7 +49,7 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
     private const string TouchConversationSql = "UPDATE assistant_conversation SET updated_date = now(), title = CASE WHEN title = '' THEN $2 ELSE title END WHERE id = $1";
 
-    private const string InsertRunSql = "INSERT INTO assistant_run (id, conversation_id, status) VALUES ($1, $2, 'Queued') RETURNING " + RunColumns;
+    private const string InsertRunSql = "INSERT INTO assistant_run (id, conversation_id, status, queued_date) VALUES ($1, $2, 'Queued', now()) RETURNING " + RunColumns;
 
     // A queued run, and one waiting for an approval, has no worker: it ends here, with the final event a stream waits for. A running one is only marked: its worker sees the mark at its next heartbeat and ends it.
     private const string CancelSql = "UPDATE assistant_run SET status = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN 'Cancelled' ELSE 'Cancelling' END, finished_date = CASE WHEN status IN ('Queued', 'AwaitingApproval') THEN now() ELSE finished_date END WHERE id = $1 AND conversation_id = $2 AND status IN ('Queued', 'Running', 'AwaitingApproval') RETURNING status, input_tokens, output_tokens";
@@ -68,11 +72,15 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
 
     private const string EventsSql = "SELECT seq, kind, payload_json, created_date FROM assistant_event WHERE run_id = $1 AND seq > $2 ORDER BY seq LIMIT $3";
 
-    public async Task<AssistantConversationDto> CreateAsync(int userId, int spaceId, string title, CancellationToken ct)
-    {
-        var rows = await db.QueryAsync(CreateSql, [Guid.NewGuid(), userId, spaceId, title ?? string.Empty], ReadConversation, ct).ConfigureAwait(false);
+    public Task<AssistantConversationDto> CreateAsync(int userId, int spaceId, string title, CancellationToken ct) => CreateAsync(userId, spaceId, title, AssistantEngineSelection.Builtin, ct);
 
-        return rows.Single();
+    public async Task<AssistantConversationDto> CreateAsync(int userId, int spaceId, string title, AssistantEngineSelection engine, CancellationToken ct)
+    {
+        var id = Guid.NewGuid();
+
+        await db.ExecuteAsync(CreateSql, [id, userId, spaceId, title ?? string.Empty, engine.Kind, engine.RunnerId, engine.Harness], ct).ConfigureAwait(false);
+
+        return (await db.QueryAsync(FindSql, [id, userId], ReadConversation, ct).ConfigureAwait(false)).Single();
     }
 
     public async Task<PagedResult<AssistantConversationDto>> ListAsync(int userId, int spaceId, int skip, int take, CancellationToken ct)
@@ -214,7 +222,17 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         return single.Length <= 60 ? single : single[..60].TrimEnd() + "…";
     }
 
-    private static AssistantConversationDto ReadConversation(NpgsqlDataReader r) => new() { Id = r.GetGuid(0), SpaceId = r.GetInt32(1), Title = r.GetString(2), CreatedDate = r.GetFieldValue<DateTimeOffset>(3), UpdatedDate = r.GetFieldValue<DateTimeOffset>(4) };
+    private static AssistantConversationDto ReadConversation(NpgsqlDataReader r) => new() { Id = r.GetGuid(0), SpaceId = r.GetInt32(1), Title = r.GetString(2), CreatedDate = r.GetFieldValue<DateTimeOffset>(3), UpdatedDate = r.GetFieldValue<DateTimeOffset>(4), Engine = ReadEngine(r) };
+
+    private static AssistantEngineDto ReadEngine(NpgsqlDataReader r)
+    {
+        if (r.GetString(5) != AssistantEngineKinds.Local) return new AssistantEngineDto { Kind = AssistantEngineKinds.Builtin };
+
+        var harness = r.IsDBNull(7) ? null : r.GetString(7);
+        var harnesses = r.IsDBNull(9) ? null : r.GetString(9);
+
+        return new AssistantEngineDto { Kind = AssistantEngineKinds.Local, RunnerId = r.IsDBNull(6) ? null : r.GetGuid(6), RunnerName = r.IsDBNull(8) ? null : r.GetString(8), Harness = harness, HarnessName = AssistantRunnerHarnesses.Find(harnesses, harness)?.DisplayName ?? harness, Online = !r.IsDBNull(10) && r.GetBoolean(10) };
+    }
 
     private static AssistantMessageDto ReadMessage(NpgsqlDataReader r) => AssistantMessageJson.ToDto(r.GetInt32(0), AssistantMessageJson.Deserialize(r.GetString(1)), r.GetFieldValue<DateTimeOffset>(2));
 

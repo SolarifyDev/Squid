@@ -1,6 +1,8 @@
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runners;
+using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Runs;
 using Squid.Core.Services.Assistant.Settings;
 using Squid.Core.Services.Identity;
@@ -14,7 +16,7 @@ using Squid.Message.Response;
 namespace Squid.Core.Services.Assistant.Conversations;
 
 /// <inheritdoc cref="IAssistantConversationService"/>
-public sealed class AssistantConversationService(IAssistantConversationStore store, IAssistantModelDataProvider settings, ISpaceAgentPolicyService policies, ISpaceMembershipResolver membership, ICallerOriginAccessor origin, ICurrentUser currentUser, IAssistantRunWake wake) : IAssistantConversationService
+public sealed class AssistantConversationService(IAssistantConversationStore store, IAssistantModelDataProvider settings, ISpaceAgentPolicyService policies, ISpaceMembershipResolver membership, ICallerOriginAccessor origin, ICurrentUser currentUser, IAssistantRunWake wake, IAssistantRunnerWake runnerWake, IAssistantRunnerStore runners, IAssistantModelStatusReader status) : IAssistantConversationService
 {
     /// <summary>The longest message a person may send, in characters.</summary>
     public const int MaxMessageLength = 20000;
@@ -24,10 +26,11 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
         var userId = EnsureInteractiveUser(nameof(CreateAsync));
         var spaceId = command.SpaceId ?? throw new AssistantSpaceRequiredException();
 
-        await EnsureEnabledAsync(ct).ConfigureAwait(false);
+        var engine = await ResolveEngineAsync(userId, command.Engine, ct).ConfigureAwait(false);
+
         await EnsureSpaceUsableAsync(userId, spaceId, ct).ConfigureAwait(false);
 
-        return await store.CreateAsync(userId, spaceId, command.Title?.Trim(), ct).ConfigureAwait(false);
+        return await store.CreateAsync(userId, spaceId, command.Title?.Trim(), engine, ct).ConfigureAwait(false);
     }
 
     public async Task<PagedResult<AssistantConversationDto>> ListAsync(ListAssistantConversationsRequest request, CancellationToken ct) => await store.ListAsync(EnsureUser(), request.SpaceId ?? throw new AssistantSpaceRequiredException(), request.Skip, Math.Clamp(request.Take, 1, PagedRequest.MaxTake), ct).ConfigureAwait(false);
@@ -39,7 +42,7 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
         var active = await store.FindActiveRunAsync(conversationId, ct).ConfigureAwait(false);
         var last = await store.FindLastRunAsync(conversationId, ct).ConfigureAwait(false);
 
-        return new AssistantConversationDetailDto { Id = conversation.Id, SpaceId = conversation.SpaceId, Title = conversation.Title, CreatedDate = conversation.CreatedDate, UpdatedDate = conversation.UpdatedDate, Messages = messages, ActiveRun = active, LastRun = last };
+        return new AssistantConversationDetailDto { Id = conversation.Id, SpaceId = conversation.SpaceId, Title = conversation.Title, CreatedDate = conversation.CreatedDate, UpdatedDate = conversation.UpdatedDate, Engine = conversation.Engine, Messages = messages, ActiveRun = active, LastRun = last };
     }
 
     public async Task<AssistantMessageSentDto> SendAsync(SendAssistantMessageCommand command, CancellationToken ct)
@@ -47,15 +50,15 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
         var userId = EnsureInteractiveUser(nameof(SendAsync));
 
         EnsureMessageValid(command.Text);
-        await EnsureEnabledAsync(ct).ConfigureAwait(false);
 
         var conversation = await FindOwnAsync(command.ConversationId, ct).ConfigureAwait(false);
 
+        await EnsureEngineEnabledAsync(conversation.Engine, ct).ConfigureAwait(false);
         await EnsureSpaceUsableAsync(userId, conversation.SpaceId, ct).ConfigureAwait(false);
 
         var sent = await store.SendAsync(command.ConversationId, userId, command.Text.Trim(), ct).ConfigureAwait(false);
 
-        wake.Signal();
+        WakeEngine(conversation.Engine);
 
         return sent;
     }
@@ -96,6 +99,74 @@ public sealed class AssistantConversationService(IAssistantConversationStore sto
 
         if (conversation == null || !await membership.IsMemberAsync(userId, conversation.SpaceId, ct).ConfigureAwait(false))
             throw new AssistantRunNotFoundException(runId);
+    }
+
+    // Who answers is fixed when the conversation starts, and so is what has to be switched on for it: the built-in assistant for the built-in engine, "My computer" for a person's own.
+    private async Task<AssistantEngineSelection> ResolveEngineAsync(int userId, AssistantEngineRequestDto requested, CancellationToken ct)
+    {
+        if (requested == null || string.Equals(requested.Kind, AssistantEngineKinds.Builtin, StringComparison.OrdinalIgnoreCase))
+        {
+            if (requested?.RunnerId != null || !string.IsNullOrWhiteSpace(requested?.Harness))
+                throw new AssistantEngineInvalidException("the built-in engine takes no computer or harness");
+
+            await EnsureEnabledAsync(ct).ConfigureAwait(false);
+
+            return AssistantEngineSelection.Builtin;
+        }
+
+        if (!string.Equals(requested.Kind, AssistantEngineKinds.Local, StringComparison.OrdinalIgnoreCase))
+            throw new AssistantEngineInvalidException($"\"{requested.Kind}\" is not an engine");
+
+        await EnsureLocalEnginesAllowedAsync(ct).ConfigureAwait(false);
+
+        return await ResolveLocalEngineAsync(userId, requested, ct).ConfigureAwait(false);
+    }
+
+    private async Task<AssistantEngineSelection> ResolveLocalEngineAsync(int userId, AssistantEngineRequestDto requested, CancellationToken ct)
+    {
+        var runner = requested.RunnerId == null ? null : await runners.FindAsync(requested.RunnerId.Value, ct).ConfigureAwait(false);
+
+        if (runner == null || runner.UserId != userId || runner.Revoked)
+            throw new AssistantEngineInvalidException("that computer is not paired with you, or was removed");
+
+        var harness = AssistantRunnerHarnesses.Find(runner.HarnessesJson, requested.Harness?.Trim());
+
+        if (harness == null)
+            throw new AssistantEngineInvalidException($"that computer does not have \"{requested.Harness}\"");
+
+        if (!harness.Ready)
+            throw new AssistantEngineInvalidException($"\"{harness.DisplayName}\" is not ready on that computer: {harness.Problem ?? "it reported a problem"}");
+
+        return new AssistantEngineSelection(AssistantEngineKinds.Local, runner.Id, harness.Id);
+    }
+
+    private async Task EnsureEngineEnabledAsync(AssistantEngineDto engine, CancellationToken ct)
+    {
+        if (engine.Kind != AssistantEngineKinds.Local)
+        {
+            await EnsureEnabledAsync(ct).ConfigureAwait(false);
+
+            return;
+        }
+
+        await EnsureLocalEnginesAllowedAsync(ct).ConfigureAwait(false);
+
+        var runner = engine.RunnerId == null ? null : await runners.FindAsync(engine.RunnerId.Value, ct).ConfigureAwait(false);
+
+        if (runner == null || runner.Revoked)
+            throw new AssistantEngineInvalidException("the computer this conversation runs on was removed");
+    }
+
+    private async Task EnsureLocalEnginesAllowedAsync(CancellationToken ct)
+    {
+        if (!(await status.GetAsync(ct).ConfigureAwait(false)).AllowLocalEngines)
+            throw new AssistantLocalEnginesDisabledException();
+    }
+
+    private void WakeEngine(AssistantEngineDto engine)
+    {
+        if (engine.Kind == AssistantEngineKinds.Local && engine.RunnerId != null) runnerWake.Signal(engine.RunnerId.Value);
+        else wake.Signal();
     }
 
     private async Task EnsureEnabledAsync(CancellationToken ct)

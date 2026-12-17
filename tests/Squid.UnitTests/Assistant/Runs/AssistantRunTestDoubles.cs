@@ -51,6 +51,10 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
 
     public Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct) => Task.FromResult<ClaimedRun>(null);
 
+    public Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, bool includeBuiltin, CancellationToken ct) => Task.FromResult<ClaimedRun>(null);
+
+    public Task EndExhaustedAsync(CancellationToken ct) => Task.CompletedTask;
+
     public Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct) => Task.FromResult(attempt == HeldAttempt ? Renewal : null);
 
     public List<int> Released { get; } = [];
@@ -82,7 +86,9 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
         }
     }
 
-    public Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct)
+    public Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct) => CompleteAsync(runId, attempt, new RunCompletion(messages, usage, events), ct);
+
+    public Task<bool> CompleteAsync(Guid runId, int attempt, RunCompletion completion, CancellationToken ct)
     {
         BeforeTurnWrite?.Invoke();
 
@@ -90,10 +96,10 @@ internal sealed class InMemoryRunStore : IAssistantRunStore
         {
             if (attempt != HeldAttempt || Ended) return Task.FromResult(false);
 
-            Messages.AddRange(messages);
-            Events.AddRange(events);
+            Messages.AddRange(completion.Messages);
+            Events.AddRange(completion.Events);
             Turns++;
-            Usage = new ModelUsage(Usage.InputTokens + usage.InputTokens, Usage.OutputTokens + usage.OutputTokens);
+            Usage = new ModelUsage(Usage.InputTokens + completion.Usage.InputTokens, Usage.OutputTokens + completion.Usage.OutputTokens);
             Ended = true;
             Outcome = new RunOutcome(AssistantRunStatus.Completed);
             CompletedWithTurn++;
@@ -232,6 +238,8 @@ internal sealed class FakeStatusReader(FakeAssistantModelDataProvider settings) 
 {
     public AssistantRunLimits LimitsOverride { get; set; }
 
+    public bool? AllowLocalEnginesOverride { get; set; }
+
     public int Reads { get; private set; }
 
     public Task<AssistantModelStatus> GetAsync(CancellationToken ct)
@@ -240,9 +248,9 @@ internal sealed class FakeStatusReader(FakeAssistantModelDataProvider settings) 
 
         var row = settings.Row;
 
-        if (row == null) return Task.FromResult(AssistantModelStatus.Off);
+        if (row == null) return Task.FromResult(AllowLocalEnginesOverride == null ? AssistantModelStatus.Off : AssistantModelStatus.Off with { AllowLocalEngines = AllowLocalEnginesOverride.Value });
 
-        return Task.FromResult(new AssistantModelStatus(row.Enabled, LimitsOverride ?? AssistantModelOptionCatalog.Resolve(AssistantModelOptionsJson.Parse(row.Options)), true));
+        return Task.FromResult(new AssistantModelStatus(row.Enabled, LimitsOverride ?? AssistantModelOptionCatalog.Resolve(AssistantModelOptionsJson.Parse(row.Options)), true, AllowLocalEnginesOverride ?? true));
     }
 }
 
@@ -255,7 +263,8 @@ internal sealed class RunGateKit
         Principals.Setup(p => p.BuildAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new System.Security.Claims.ClaimsPrincipal());
         Membership.Setup(m => m.IsMemberAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         Policies.Setup(p => p.GetAsync(It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SpaceAgentPolicyDto { AgentAccess = AgentAccess.Enabled });
-        Gate = new AssistantRunGate(Status, Principals.Object, Membership.Object, Policies.Object);
+        Runners.Setup(r => r.FindAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync((Guid id, CancellationToken _) => new Squid.Core.Services.Assistant.Runners.AssistantRunnerRecord(id, 42, "n", "p", "v", "h", "[]", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, true));
+        Gate = new AssistantRunGate(Status, Principals.Object, Membership.Object, Policies.Object, Runners.Object);
     }
 
     public FakeStatusReader Status { get; }
@@ -265,6 +274,8 @@ internal sealed class RunGateKit
     public Mock<ISpaceMembershipResolver> Membership { get; } = new();
 
     public Mock<ISpaceAgentPolicyService> Policies { get; } = new();
+
+    public Mock<Squid.Core.Services.Assistant.Runners.IAssistantRunnerStore> Runners { get; } = new();
 
     public AssistantRunGate Gate { get; }
 }

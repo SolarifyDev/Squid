@@ -32,7 +32,7 @@ public class AssistantRunModelAnswerTests
         space.Setup(s => s.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 7, Name = "Payments" });
 
         var catalog = new McpToolCatalog(null, null, null, [McpToolDefinition.NamedRead("squid_call_read", "Read", "reads")]);
-        var execution = new AssistantRunExecution(store, settings, new ModelClientRegistry([model]), tools, catalog, space.Object, new RunGateKit(settings).Gate, new Mock<IPlanApprovals>().Object, new ImmediateRetryPacing());
+        var execution = new AssistantRunExecution(store, settings, new ModelClientRegistry([model]), tools, catalog, space.Object, new RunGateKit(settings).Gate, new Mock<IPlanApprovals>().Object, new ImmediateRetryPacing(), new Squid.Core.Services.Assistant.Runners.AssistantRunnerWake());
 
         await execution.RunAsync(new ClaimedRun(Guid.NewGuid(), Guid.NewGuid(), 1, AssistantRunStatus.Running), CancellationToken.None);
 

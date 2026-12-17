@@ -57,7 +57,7 @@ public class AssistantRunExecutionTests
 
         space.Setup(s => s.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Space { Id = 7, Name = "Payments" });
 
-        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, Catalog(), space.Object, _gate.Gate, _approvals.Object, _pacing);
+        var execution = new AssistantRunExecution(_store, _settings, new ModelClientRegistry([_model]), _tools, Catalog(), space.Object, _gate.Gate, _approvals.Object, _pacing, new Squid.Core.Services.Assistant.Runners.AssistantRunnerWake());
 
         await execution.RunAsync(claim ?? _claim, workerToken);
     }
@@ -372,7 +372,7 @@ public class AssistantRunExecutionTests
     [Fact]
     public async Task AnAssistantWithNoSettingsRowAtAll_FailsTheRunAsDisabled_Too()
     {
-        var execution = new AssistantRunExecution(_store, new FakeAssistantModelDataProvider(), new ModelClientRegistry([new ScriptedModel((_, _) => ScriptedModel.Text("never"))]), _tools, Catalog(), new Mock<ISpaceDataProvider>().Object, _gate.Gate, _approvals.Object, _pacing);
+        var execution = new AssistantRunExecution(_store, new FakeAssistantModelDataProvider(), new ModelClientRegistry([new ScriptedModel((_, _) => ScriptedModel.Text("never"))]), _tools, Catalog(), new Mock<ISpaceDataProvider>().Object, _gate.Gate, _approvals.Object, _pacing, new Squid.Core.Services.Assistant.Runners.AssistantRunnerWake());
 
         await execution.RunAsync(_claim, CancellationToken.None);
 

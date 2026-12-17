@@ -94,11 +94,37 @@ public class AssistantWorkerPacingTests
         var builder = new ContainerBuilder();
         builder.RegisterInstance(provider.Object);
         builder.RegisterInstance(reader.Object);
+        builder.RegisterInstance(new Mock<Squid.Core.Services.Assistant.Runners.IAssistantLocalRunStore>().Object);
         await using var root = builder.Build();
 
         var settings = await AssistantRunWorker.LoadSettingsAsync(root, CancellationToken.None);
 
         settings.ShouldBe(new AssistantWorkerSettings(enabled, concurrent));
         provider.VerifyNoOtherCalls();
+    }
+
+    // The worker looks after "My computer" whenever a computer is paired or a local run has not ended, whatever the switch says; the switch only decides how those runs end. With none, it reads nothing more than it did.
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public async Task TheWorker_LooksAfterLocalRuns_WheneverThereIsSomething_WhateverTheSwitchSays(bool allowed, bool anyWork, bool expected)
+    {
+        var reader = new Mock<IAssistantModelStatusReader>();
+        var local = new Mock<Squid.Core.Services.Assistant.Runners.IAssistantLocalRunStore>();
+
+        reader.Setup(r => r.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(false, Squid.Core.Services.Assistant.Settings.AssistantModelOptionCatalog.Resolve(null), false, allowed));
+        local.Setup(r => r.AnyWorkAsync(It.IsAny<CancellationToken>())).ReturnsAsync(anyWork);
+
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(reader.Object);
+        builder.RegisterInstance(local.Object);
+        await using var root = builder.Build();
+
+        var settings = await AssistantRunWorker.LoadSettingsAsync(root, CancellationToken.None);
+
+        settings.LocalWork.ShouldBe(expected);
+        settings.AllowLocalEngines.ShouldBe(allowed);
     }
 }

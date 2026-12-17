@@ -15,6 +15,15 @@ public interface IAssistantRunStore : ISingletonDependency
     /// </summary>
     Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, CancellationToken ct);
 
+    /// <summary>
+    /// The same claim, with <paramref name="includeBuiltin"/> saying whether runs the server answers with its own model may be taken (false while the built-in assistant is switched off: its queued runs then wait, as they always did). Runs of a person's own
+    /// computer are never taken to be answered, only to settle the approval they wait for (once decided or expired) and to end one that is being cancelled: the computer's own runner takes every other.
+    /// </summary>
+    Task<ClaimedRun> TryClaimAsync(string owner, TimeSpan lease, bool includeBuiltin, CancellationToken ct);
+
+    /// <summary>Ends the runs taken over too often (<see cref="AssistantRunStore.MaxTakeovers"/>): Failed with <c>AttemptsExhausted</c>, with their final events. Part of every claim; also run by a runner's.</summary>
+    Task EndExhaustedAsync(CancellationToken ct);
+
     /// <summary>Extends the lease of the attempt; answers the run's status, or null when the attempt no longer holds the run (taken over, or ended).</summary>
     Task<AssistantRunStatus?> RenewLeaseAsync(Guid runId, int attempt, TimeSpan lease, CancellationToken ct);
 
@@ -34,6 +43,11 @@ public interface IAssistantRunStore : ISingletonDependency
     /// </summary>
     Task<bool> CompleteWithTurnAsync(Guid runId, int attempt, IReadOnlyList<ModelMessage> messages, ModelUsage usage, IReadOnlyList<RunEvent> events, CancellationToken ct);
 
+    /// <summary>
+    /// <see cref="CompleteWithTurnAsync"/> with the extras of a run of a person's own computer (<see cref="RunCompletion.ClearsLocalTurn"/>). The two are one write.
+    /// </summary>
+    Task<bool> CompleteAsync(Guid runId, int attempt, RunCompletion completion, CancellationToken ct);
+
     /// <summary>Appends events to the run's stream, in order. False when the attempt lost the run.</summary>
     Task<bool> AppendEventsAsync(Guid runId, int attempt, IReadOnlyList<RunEvent> events, CancellationToken ct);
 
@@ -46,6 +60,6 @@ public interface IAssistantRunStore : ISingletonDependency
     /// <summary>Replaces the tool message that said the call was waiting with its real result, clears the awaiting state and writes the events, in one transaction. False when the attempt lost the run.</summary>
     Task<bool> ResolveAwaitedAsync(Guid runId, int attempt, RunResolution resolution, CancellationToken ct);
 
-    /// <summary>Ends the run with <paramref name="outcome"/> and writes its final events (<c>run.failed</c> for a failure, then <c>run.finished</c> with the token totals) in the same transaction. A run that ends Cancelled also rejects the approvals still pending for it. False when the attempt lost the run.</summary>
+    /// <summary>Ends the run with <paramref name="outcome"/> and writes its final events (<c>run.failed</c> for a failure, then <c>run.finished</c> with the token totals) in the same transaction. Whatever way a run ends, but completing, the approvals still pending for it are rejected (nothing waits for a person any more). False when the attempt lost the run.</summary>
     Task<bool> FinishAsync(Guid runId, int attempt, RunOutcome outcome, CancellationToken ct);
 }

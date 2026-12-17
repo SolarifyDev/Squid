@@ -71,7 +71,7 @@ public sealed partial class AssistantRunExecution
     // The run's last write, whatever stopped it. A worker that lost the run writes nothing, nor does one that met a short database failure (writing the end would fail the same way, and the run is fine): its lease runs out, another worker takes it over, and the takeovers it causes without progress are bounded like any. A worker that is shutting down gives the run back.
     private async Task EndAsync(Exception ex)
     {
-        if (_ctx.Lost || ex is AssistantRunLostException or AssistantRunAwaitingApprovalException) return;
+        if (_ctx.Lost || ex is AssistantRunLostException or AssistantRunAwaitingApprovalException or AssistantRunHandedToRunnerException) return;
 
         if (_ctx.WorkerToken.IsCancellationRequested)
         {

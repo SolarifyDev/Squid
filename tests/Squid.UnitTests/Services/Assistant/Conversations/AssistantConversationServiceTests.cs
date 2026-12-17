@@ -4,7 +4,9 @@ using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runners;
 using Squid.Core.Services.Assistant.Runs;
+using Squid.Core.Services.Assistant.Settings;
 using Squid.Core.Services.Identity;
 using Squid.Message.Commands.Assistant;
 using Squid.Message.Enums.AiAgents;
@@ -28,6 +30,9 @@ public class AssistantConversationServiceTests
     private readonly Mock<ICallerOriginAccessor> _origin = new();
     private readonly Mock<ICurrentUser> _user = new();
     private readonly Mock<IAssistantRunWake> _wake = new();
+    private readonly Mock<IAssistantRunnerWake> _runnerWake = new();
+    private readonly Mock<IAssistantRunnerStore> _runners = new();
+    private readonly Mock<IAssistantModelStatusReader> _status = new();
     private readonly FakeAssistantModelDataProvider _settings = new();
 
     private readonly AssistantConversationDto _own = new() { Id = Guid.NewGuid(), SpaceId = 7, Title = "t" };
@@ -39,7 +44,8 @@ public class AssistantConversationServiceTests
         _membership.Setup(m => m.IsMemberAsync(UserId, 7, It.IsAny<CancellationToken>())).ReturnsAsync(true);
         _policies.Setup(p => p.GetAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new SpaceAgentPolicyDto { SpaceId = 7, AgentAccess = AgentAccess.ReadOnly });
         _store.Setup(s => s.FindAsync(_own.Id, UserId, It.IsAny<CancellationToken>())).ReturnsAsync(_own);
-        _store.Setup(s => s.CreateAsync(UserId, 7, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(_own);
+        _store.Setup(s => s.CreateAsync(UserId, 7, It.IsAny<string>(), It.IsAny<AssistantEngineSelection>(), It.IsAny<CancellationToken>())).ReturnsAsync(_own);
+        _status.Setup(s => s.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantModelStatus(false, AssistantModelOptionCatalog.Resolve(null), false));
         _store.Setup(s => s.SendAsync(_own.Id, UserId, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantMessageSentDto());
 
         Enable(true);
@@ -47,7 +53,7 @@ public class AssistantConversationServiceTests
 
     private void Enable(bool enabled) => _settings.SaveAsync(new AssistantModelSettings { Enabled = enabled }, CancellationToken.None).GetAwaiter().GetResult();
 
-    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object, _wake.Object);
+    private AssistantConversationService Service() => new(_store.Object, _settings, _policies.Object, _membership.Object, _origin.Object, _user.Object, _wake.Object, _runnerWake.Object, _runners.Object, _status.Object);
 
     private static CreateAssistantConversationCommand Create(int? space = 7) => new() { SpaceId = space, Title = " My chat " };
 
@@ -76,7 +82,7 @@ public class AssistantConversationServiceTests
     {
         await Service().CreateAsync(Create(), CancellationToken.None);
 
-        _store.Verify(s => s.CreateAsync(UserId, 7, "My chat", It.IsAny<CancellationToken>()), Times.Once);
+        _store.Verify(s => s.CreateAsync(UserId, 7, "My chat", AssistantEngineSelection.Builtin, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

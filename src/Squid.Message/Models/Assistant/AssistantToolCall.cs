@@ -4,4 +4,7 @@ namespace Squid.Message.Models.Assistant;
 public sealed record AssistantToolCall(int UserId, int SpaceId, string ToolName, string ArgumentsJson)
 {
     public Guid? RunId { get; init; }
+
+    /// <summary>The call comes from a harness over HTTP (see <c>IAssistantRunFeature.HttpBound</c>): a wait inside a tool is capped like any other MCP client's.</summary>
+    public bool HttpBound { get; init; }
 }

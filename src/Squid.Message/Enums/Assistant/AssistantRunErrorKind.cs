@@ -15,5 +15,12 @@ public enum AssistantRunErrorKind
     ToolRefused = 6,
     AssistantDisabled = 7,
     Internal = 8,
-    AttemptsExhausted = 9
+    AttemptsExhausted = 9,
+    RunnerRevoked = 10,
+    RunnerOffline = 11,
+    HarnessNotSignedIn = 12,
+    HarnessCrashed = 13,
+    HarnessUnavailable = 14,
+    HarnessLimitReached = 15,
+    HarnessFailed = 16
 }

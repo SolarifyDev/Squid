@@ -6,6 +6,10 @@ using Squid.Core.Services.AiAgents.Contract;
 using Squid.Core.Settings.Mcp;
 using Squid.Api.AiAgents;
 using Squid.Message.Enums.AiAgents;
+using Squid.Api.Assistant.Runners;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Squid.Message.Constants;
 
 namespace Squid.Api.Mcp;
 
@@ -22,7 +26,8 @@ public static class McpEndpoint
 
     public static IServiceCollection AddSquidMcp(this IServiceCollection services)
     {
-        services.AddMcpServer().WithHttpTransport(ConfigureTransport);
+        services.AddMcpServer().WithHttpTransport(ConfigureTransport).WithAssistantRunFilters();
+        services.AddScoped<AssistantRunToolCalls>();
         services.AddSingleton(sp => new McpToolCatalog(sp.GetRequiredService<CanonicalOperations>(), sp.GetRequiredService<IOperationCatalog>(), sp.GetRequiredService<McpSetting>(), McpTools.All));
         services.AddScoped<IMcpToolInvoker, McpToolInvoker>();
 
@@ -30,6 +35,9 @@ public static class McpEndpoint
 
         return services;
     }
+
+    /// <summary>The default policy's schemes (a JWT or an API key) and the run token of an assistant run on a person's own computer. The run token is accepted here and nowhere else.</summary>
+    public static AuthorizationPolicy AcceptedSchemes() => new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme, AuthenticationSchemeConstants.ApiKeyAuthenticationScheme, AuthenticationSchemeConstants.AssistantRunTokenScheme).RequireAuthenticatedUser().Build();
 
     /// <summary>Stateless, set explicitly rather than taken from the SDK's default: a session would need sticky routing across pods.</summary>
     public static void ConfigureTransport(HttpServerTransportOptions options) => options.SessionMode = HttpServerSessionMode.Stateless;
@@ -43,7 +51,7 @@ public static class McpEndpoint
         group.MapMcp();
         group.MapMethods(string.Empty, [HttpMethods.Get, HttpMethods.Delete], MethodNotAllowed);
 
-        group.RequireAuthorization().WithMetadata(new AiAgentEntryMetadata(CallerOrigin.Mcp)).ExcludeFromDescription();
+        group.RequireAuthorization(AcceptedSchemes()).WithMetadata(new AiAgentEntryMetadata(CallerOrigin.Mcp)).ExcludeFromDescription();
         ((IEndpointConventionBuilder)group).Add(McpOriginCheck.Require);
 
         return group;

@@ -3,6 +3,7 @@ using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
@@ -318,6 +319,18 @@ public static class McpNextSteps
         [AssistantModelKeyNeedsReentryException.ErrorKind] = "The endpoint moved to another host, so its API key must be typed again: ask the user for it, do not reuse the old one.",
         [AssistantModelNotTestedException.ErrorKind] = "Run the connection test for exactly these settings, then save again.",
         [AssistantModelSettingsConcurrentChangeException.ErrorKind] = "The settings changed at the same moment: read them again, then retry.",
+
+        // "My computer": a person's own paired computers and the runner protocol (a person's web client and the runner; an agent meets them only through a mistaken call)
+        [RunnerPairingInvalidException.ErrorKind] = TellTheUser,
+        [RunnerPairingRateLimitedException.ErrorKind] = TellTheUser,
+        [RunnerRevokedException.ErrorKind] = TellTheUser,
+        [RunnerTokenInvalidException.ErrorKind] = TellTheUser,
+        [AssistantRunTokenInvalidException.ErrorKind] = TellTheUser,
+        [RunnerTextTooLongException.ErrorKind] = TellTheUser,
+        [RunnerLimitReachedException.ErrorKind] = TellTheUser,
+        [RunnerNotFoundException.ErrorKind] = "There is no such computer of this user: list the user's computers and use one of those ids.",
+        [AssistantLocalEnginesDisabledException.ErrorKind] = TellTheUser,
+        [AssistantEngineInvalidException.ErrorKind] = "The engine cannot be used (the message says why): list the user's computers and pick a ready harness, or start the conversation without an engine.",
 
         // Package uploads
         [PackageUploadTicketExpiredException.ErrorKind] = ResendUpload,
