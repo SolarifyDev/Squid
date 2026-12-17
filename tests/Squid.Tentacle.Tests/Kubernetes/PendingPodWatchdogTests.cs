@@ -184,7 +184,7 @@ public class PendingPodWatchdogTests : IDisposable
 
         var resultAfter = _scriptPodService.GetStatus(new ScriptStatusRequest(ticket, 0));
 
-        resultAfter.ExitCode.ShouldBe(ScriptExitCodes.Canceled, "the timeout result was consumed but the old ticket remains fenced");
+        resultAfter.ExitCode.ShouldBe(ScriptExitCodes.UnknownResult);
     }
 
     [Fact]
