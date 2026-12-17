@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
@@ -87,6 +90,35 @@ public class GitRepositoryTriggerHandlerTests
         result.Occurrences.ShouldBeEmpty();
         result.NextCursor.ShouldBe(cursor);
         _packages.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task TrailingSlashUsesNormalizedUrlAndPreservesTheExistingCursorAndRunKeys()
+    {
+        var repository = Repository("https://example.com/app.git/");
+        var normalized = Repository();
+        var definition = Definition(repository);
+        var legacyIdentity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(repository.Url + "\n" + repository.Branch))).ToLowerInvariant();
+        var identity = GitRepositoryTriggerHandler.Identity(normalized);
+        var cursor = JsonSerializer.Serialize(new Dictionary<string, string> { [legacyIdentity] = First });
+        Read(normalized.Url, First, Second, "src/app.cs");
+        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), default)).Returns(Task.CompletedTask);
+
+        var result = await Observe(definition, cursor);
+
+        var occurrence = result.Occurrences.ShouldHaveSingleItem();
+        occurrence.OccurrenceKey.ShouldBe($"git:{legacyIdentity}:{Second}");
+        using var evidence = JsonDocument.Parse(occurrence.EvidenceJson);
+        evidence.RootElement.GetProperty("repository").GetString().ShouldBe(identity);
+        evidence.RootElement.GetProperty("repositoryUrl").GetString().ShouldBe(normalized.Url);
+        JsonSerializer.Deserialize<Dictionary<string, string>>(result.NextCursor)
+            .ShouldBe(new Dictionary<string, string> { [identity] = Second });
+
+        _client.Setup(x => x.ValidateAsync(new(normalized.Url, repository.Branch, repository.AccountId, 7), default))
+            .Returns(Task.CompletedTask);
+        var queued = new ProjectTriggerRun { EvidenceJson = JsonSerializer.Serialize(new { repository = legacyIdentity }) };
+        (await Handler.PrepareExecutionAsync(definition, queued, occurrence.Action, default)).Reason.ShouldBeNull();
+        _client.VerifyAll();
     }
 
     [Fact]

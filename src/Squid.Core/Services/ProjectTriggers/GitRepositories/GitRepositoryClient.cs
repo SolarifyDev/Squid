@@ -54,12 +54,13 @@ public sealed class GitRepositoryClient(
             if (!string.IsNullOrEmpty(previousCommit) && !GitProcess.IsCommit(previousCommit))
                 throw new InvalidOperationException(ErrorMessage);
 
+            var url = GitRepositoryTriggerConfiguration.NormalizeUrl(request.Url);
             var header = await ResolveAuthorizationAsync(request, ct).ConfigureAwait(false);
             var directory = Directory.CreateTempSubdirectory("squid-git-").FullName;
             try
             {
                 var reference = "refs/heads/" + request.Branch;
-                var remote = await GitProcess.RunAsync(directory, ["ls-remote", "--exit-code", "--heads", "--", request.Url, reference], header, ct).ConfigureAwait(false);
+                var remote = await GitProcess.RunAsync(directory, ["ls-remote", "--exit-code", "--heads", "--", url, reference], header, ct).ConfigureAwait(false);
                 var matches = remote.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
                     .Select(line => line.TrimEnd('\r').Split('\t'))
                     .Where(parts => parts.Length == 2 && parts[1] == reference).ToArray();
@@ -70,7 +71,7 @@ public sealed class GitRepositoryClient(
 
                 await GitProcess.RunAsync(directory, ["init", "--bare", "--template="], header, ct).ConfigureAwait(false);
                 // Standard servers need not serve raw unadvertised commit IDs. Fetch a bounded history of the branch.
-                await GitProcess.RunAsync(directory, ["fetch", $"--depth={HistoryDepth}", "--no-tags", "--", request.Url, reference], header, ct).ConfigureAwait(false);
+                await GitProcess.RunAsync(directory, ["fetch", $"--depth={HistoryDepth}", "--no-tags", "--", url, reference], header, ct).ConfigureAwait(false);
                 var head = (await GitProcess.RunAsync(directory, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], header, ct).ConfigureAwait(false)).Output.Trim();
                 if (!GitProcess.IsCommit(head)) throw new InvalidOperationException(ErrorMessage);
 

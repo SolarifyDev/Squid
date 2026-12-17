@@ -38,7 +38,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
             try
             {
                 var identity = Identity(repository);
-                previous.TryGetValue(identity, out var commit);
+                var commit = PreviousCommit(previous, identity, repository);
                 var snapshot = await client.ReadAsync(Request(repository, definition), commit, ct).ConfigureAwait(false);
                 return new RepositoryObservation(identity, repository.Branch, snapshot.Commit, snapshot.ChangedPaths, snapshot.BaselineReset);
             }
@@ -60,20 +60,23 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
         foreach (var repository in configuration.Repositories)
         {
             var identity = Identity(repository);
-            var found = observations.Single(o => o.Identity == identity);
+            var legacyIdentity = LegacyIdentity(repository);
+            var found = observations.Single(o => o.Identity == identity || o.Identity == legacyIdentity);
             if (found.Branch != repository.Branch || !GitProcess.IsCommit(found.Commit) || found.ChangedPaths == null)
                 throw new ArgumentException("Invalid Git commit observation.");
             next.Add(identity, found.Commit);
-            if (!previous.TryGetValue(identity, out var old) || old == found.Commit) continue;
+            var old = PreviousCommit(previous, identity, repository);
+            if (old == null || old == found.Commit) continue;
             var evidence = JsonSerializer.Serialize(new
             {
                 repository = identity,
-                repositoryUrl = repository.Url,
+                repositoryUrl = GitRepositoryTriggerConfiguration.NormalizeUrl(repository.Url),
                 branch = found.Branch,
                 commit = found.Commit,
                 previousCommit = old
             });
-            var key = $"git:{identity}:{found.Commit}";
+            // Keep occurrence keys compatible with earlier runs for the stored configuration.
+            var key = $"git:{legacyIdentity}:{found.Commit}";
             if (found.BaselineReset)
             {
                 occurrences.Add(new TriggerOccurrence($"{key}:baseline:{old}", evidence,
@@ -102,7 +105,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
         var configuration = GitRepositoryTriggerConfiguration.Read(definition.ConfigurationJson);
         using var evidence = JsonDocument.Parse(run.EvidenceJson);
         var identity = EvidenceString(evidence.RootElement, "repository");
-        var repository = configuration.Repositories.FirstOrDefault(candidate => Identity(candidate) == identity);
+        var repository = configuration.Repositories.FirstOrDefault(candidate => Identity(candidate) == identity || LegacyIdentity(candidate) == identity);
         if (repository == null)
             return TriggerPreExecutionResult.Skip("The observed Git repository is no longer configured.");
 
@@ -133,9 +136,20 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
         => evidence.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     private static GitRepositoryReadRequest Request(GitRepositoryTriggerRepository repository, ProjectTriggerDefinition definition)
-        => new(repository.Url, repository.Branch, repository.AccountId, definition.SpaceId);
+        => new(GitRepositoryTriggerConfiguration.NormalizeUrl(repository.Url), repository.Branch, repository.AccountId, definition.SpaceId);
+
     internal static string Identity(GitRepositoryTriggerRepository repository)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(repository.Url + "\n" + repository.Branch))).ToLowerInvariant();
+        => HashIdentity(GitRepositoryTriggerConfiguration.NormalizeUrl(repository.Url), repository.Branch);
+
+    private static string LegacyIdentity(GitRepositoryTriggerRepository repository)
+        => HashIdentity(repository.Url, repository.Branch);
+
+    private static string HashIdentity(string url, string branch)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url + "\n" + branch))).ToLowerInvariant();
+
+    private static string PreviousCommit(Dictionary<string, string> cursor, string identity, GitRepositoryTriggerRepository repository)
+        => cursor.TryGetValue(identity, out var commit) ? commit : cursor.GetValueOrDefault(LegacyIdentity(repository));
+
     private static Dictionary<string, string> ReadCursor(string cursor) => string.IsNullOrEmpty(cursor)
         ? new(StringComparer.Ordinal) : JsonSerializer.Deserialize<Dictionary<string, string>>(cursor) ?? throw new ArgumentException("Invalid Git cursor.");
     private sealed record RepositoryObservation(string Identity, string Branch, string Commit, string[] ChangedPaths, bool BaselineReset = false);
