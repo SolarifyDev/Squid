@@ -93,6 +93,8 @@ public partial class DeploymentService : IDeploymentService
     {
         Log.Information("Creating deployment for release {ReleaseId} to environment {EnvironmentId}", command.ReleaseId, command.EnvironmentId);
 
+        await EnsureReleaseVersionAsync(command, cancellationToken).ConfigureAwait(false);
+
         var deploymentRequestPayload = BuildDeploymentRequestPayload(command);
         var queueTime = deploymentRequestPayload.QueueTime;
 
@@ -204,7 +206,12 @@ public partial class DeploymentService : IDeploymentService
     }
 
     // The checks CreateDeploymentAsync makes before it writes anything, on the very payload it would store; nothing is created.
-    public Task<DeploymentPreviewResult> PreviewCreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default) => PreviewInternalAsync(BuildDeploymentRequestPayload(command), DeploymentValidationStage.Create, cancellationToken);
+    public async Task<DeploymentPreviewResult> PreviewCreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default)
+    {
+        await EnsureReleaseVersionAsync(command, cancellationToken).ConfigureAwait(false);
+
+        return await PreviewInternalAsync(BuildDeploymentRequestPayload(command), DeploymentValidationStage.Create, cancellationToken).ConfigureAwait(false);
+    }
 
     private static DeploymentRequestPayload BuildDeploymentRequestPayload(CreateDeploymentCommand command) => BuildDeploymentRequestPayload(command, NormalizeUtc(command.QueueTime), NormalizeUtc(command.QueueTimeExpiry), NormalizeMachineIds(command.SpecificMachineIds), NormalizeMachineIds(command.ExcludedMachineIds), NormalizePositiveIds(command.SkipActionIds));
 
