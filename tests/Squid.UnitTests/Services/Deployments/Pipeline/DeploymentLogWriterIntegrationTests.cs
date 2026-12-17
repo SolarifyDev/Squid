@@ -25,7 +25,7 @@ namespace Squid.UnitTests.Services.Deployments.Pipeline;
 /// Note: ActivityLog status update assertions are excluded because InMemory provider
 /// does not reliably support ExecuteUpdateAsync. Status updates are covered by mock-based tests.
 /// </summary>
-public class DeploymentLogWriterIntegrationTests
+public class DeploymentLogWriterIntegrationTests : IAsyncDisposable
 {
     private readonly DbContextOptions<SquidDbContext> _dbOptions;
     private readonly DeploymentLogWriter _logWriter;
@@ -42,6 +42,8 @@ public class DeploymentLogWriterIntegrationTests
         var logger = new DeploymentActivityLogger(_logWriter);
         _lifecycle = new DeploymentLifecyclePublisher(new IDeploymentLifecycleHandler[] { logger });
     }
+
+    public async ValueTask DisposeAsync() => await _logWriter.DisposeAsync();
 
     [Theory]
     [InlineData(null, false)]

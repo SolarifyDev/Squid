@@ -44,6 +44,7 @@ internal sealed class UnixScriptProcessGroup(int id)
 
         Process? process = null;
         UnixScriptProcessGroup? group = null;
+        var runPathCreated = false;
         try
         {
             process = StartProcess(startInfo);
@@ -60,14 +61,16 @@ internal sealed class UnixScriptProcessGroup(int id)
             }
             if (group == null) throw new IOException("Could not start a separate script process group.");
 
+            runPathCreated = true;
             using (File.Create(runPath)) { }
-            while (File.Exists(runPath) && !process.HasExited && started.Elapsed < TimeSpan.FromSeconds(5))
+            var accepted = Stopwatch.StartNew();
+            while (File.Exists(runPath) && !process.HasExited && accepted.Elapsed < TimeSpan.FromSeconds(5))
                 Thread.Sleep(10);
             if (File.Exists(runPath)) throw new IOException("The script process group did not accept the launch.");
 
             return (process, group);
         }
-        catch
+        catch (Exception ex)
         {
             try { group?.Kill(); }
             catch { /* Best-effort cleanup of process group before killing outer launcher */ }
@@ -83,6 +86,7 @@ internal sealed class UnixScriptProcessGroup(int id)
                 process?.Dispose();
             }
 
+            if (!runPathCreated) throw new NotStartedException(ex);
             throw;
         }
         finally
@@ -152,7 +156,12 @@ internal sealed class UnixScriptProcessGroup(int id)
 
         using var ps = Process.Start(info)!;
         var output = ps.StandardOutput.ReadToEndAsync();
-        if (!ps.WaitForExit(TimeSpan.FromSeconds(1)) || ps.ExitCode != 0) return null;
+        if (!ps.WaitForExit(TimeSpan.FromSeconds(1)))
+        {
+            try { ps.Kill(); } catch { }
+            return null;
+        }
+        if (ps.ExitCode != 0) return null;
 
         var members = new List<char>();
         foreach (var row in output.GetAwaiter().GetResult().Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -163,6 +172,8 @@ internal sealed class UnixScriptProcessGroup(int id)
         }
         return members;
     }
+
+    internal sealed class NotStartedException(Exception cause) : Exception(cause.Message, cause);
 
     private static Process StartProcess(ProcessStartInfo startInfo)
     {

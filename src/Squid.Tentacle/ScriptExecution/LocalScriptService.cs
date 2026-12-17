@@ -315,12 +315,22 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         // per-ticket soft-cancel token from the registry: a CancelScript RPC arriving mid-acquire
         // short-circuits the polling loop instead of waiting for the full configured timeout.
         var softCancelToken = _cancellationRegistry.GetOrCreate(command.ScriptTicket);
-        var isolationHandle = _isolationMutex.TryAcquireBlocking(command, softCancelToken);
+        IDisposable? isolationHandle = null;
+        try
+        {
+            isolationHandle = _isolationMutex.TryAcquireBlocking(command, softCancelToken);
 
-        if (isolationHandle == null)
-            throw new InvalidOperationException("Failed to acquire script isolation mutex within the configured timeout");
+            if (isolationHandle == null)
+                throw new InvalidOperationException("Failed to acquire script isolation mutex within the configured timeout");
 
-        StartUnderwayHookForTests?.Invoke();
+            StartUnderwayHookForTests?.Invoke();
+        }
+        catch
+        {
+            isolationHandle?.Dispose();
+            _cancellationRegistry.Cleanup(command.ScriptTicket);
+            throw;
+        }
 
         return StartTrackedProcess(command, isolationHandle, softCancelToken);
     }
@@ -400,13 +410,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                     try
                     {
                         ConfigureUnixStartInfoForTests?.Invoke(startInfo);
-                        (process, processGroup) = UnixScriptProcessGroup.Start(startInfo);
                     }
                     catch
                     {
                         launchNotStarted = true;
                         throw;
                     }
+                    (process, processGroup) = UnixScriptProcessGroup.Start(startInfo);
                 }
                 else
                     process = StartDirectProcess(startInfo);
@@ -444,7 +454,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         }
         catch (Exception ex)
         {
-            if (ex is WindowsScriptJob.NotStartedException || launchNotStarted)
+            if (ex is WindowsScriptJob.NotStartedException or UnixScriptProcessGroup.NotStartedException || launchNotStarted)
             {
                 try
                 {
@@ -458,6 +468,10 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 {
                     Log.Warning(fenceError, "Could not finish recording failed launch for ticket {TicketId}", ticketId);
                 }
+            }
+            else if (!requireProcessTreeStop)
+            {
+                _cancellationRegistry.Cleanup(command.ScriptTicket);
             }
             isolationHandle?.Dispose();
             if (!keepWorkspaceOnFailure) CleanupWorkDir(workDir);
@@ -1089,8 +1103,25 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
                     _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: true);
                     _ticketLedger.ClearLaunchIntent(ticket.TaskId);
+                    if (stateExists)
+                    {
+                        try { store.Delete(); }
+                        catch (Exception ex) { Log.Debug(ex, "Could not delete persisted state for ticket {TicketId}", ticket.TaskId); }
+                    }
+                    CleanupWorkDir(workDir);
                     _cancellationRegistry.Cleanup(ticket);
-                    return Stopped(ticket, lastLogSequence, knownTicket: true, fenceEpoch: null);
+
+                    var strictExitCode = tombstone != null
+                        ? (tombstone.State == ScriptStateV2.Completed ? tombstone.ExitCode : ScriptExitCodes.UnknownResult)
+                        : persistedState?.IsComplete() == true
+                            ? persistedState.ExitCode ?? ScriptExitCodes.UnknownResult
+                            : ScriptExitCodes.Canceled;
+                    var strictNextSeq = persistedState?.IsComplete() == true ? persistedState.NextLogSequence : lastLogSequence;
+                    return new ScriptStatusResponse(ticket, ProcessState.Complete, strictExitCode, new List<ProcessOutput>(), strictNextSeq)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = true
+                    };
                 }
 
                 if (!known && (stateExists || hasTombstone))

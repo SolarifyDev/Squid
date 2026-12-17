@@ -305,11 +305,8 @@ public class SshExecutionStrategy : IExecutionStrategy
 
         var stdoutLines = SplitLines(result.Output);
         var stderrLines = SplitLines(result.Error);
-        var logLines = new List<string>(stdoutLines.Count + stderrLines.Count);
-        logLines.AddRange(stdoutLines);
-        logLines.AddRange(stderrLines);
 
-        var outputLines = new List<ScriptOutputLine>(logLines.Count);
+        var outputLines = new List<ScriptOutputLine>(stdoutLines.Count + stderrLines.Count);
         foreach (var line in stdoutLines)
             outputLines.Add(new ScriptOutputLine(line, IsStdErr: false));
         foreach (var line in stderrLines)
@@ -319,7 +316,7 @@ public class SshExecutionStrategy : IExecutionStrategy
         {
             Success = result.ExitCode == 0,
             ExitCode = result.ExitCode,
-            LogLines = logLines,
+            LogLines = stdoutLines,
             StderrLines = stderrLines,
             UnacknowledgedOutput = outputLines
         };

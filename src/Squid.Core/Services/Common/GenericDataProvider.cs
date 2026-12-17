@@ -11,17 +11,6 @@ public interface IGenericDataProvider : IScopedDependency
         => ExecuteInTransactionAsync(action, cancellationToken);
     
     Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken = default);
-
-    Task<T> ExecuteInTransactionAsync<T>(
-        Func<CancellationToken, Task<T>> action,
-        Func<CancellationToken, Task> beforeSave,
-        CancellationToken cancellationToken = default)
-        => ExecuteInTransactionAsync(async ct =>
-        {
-            var result = await action(ct).ConfigureAwait(false);
-            await beforeSave(ct).ConfigureAwait(false);
-            return result;
-        }, cancellationToken);
 }
 
 public class GenericDataProvider : IGenericDataProvider
@@ -86,37 +75,6 @@ public class GenericDataProvider : IGenericDataProvider
             await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             _unitOfWork.ShouldSaveChanges = false;
-        }
-        catch
-        {
-            _unitOfWork.ShouldSaveChanges = false;
-            await RollbackQuietlyAsync(transaction).ConfigureAwait(false);
-            throw;
-        }
-    }
-
-    public async Task<T> ExecuteInTransactionAsync<T>(
-        Func<CancellationToken, Task<T>> action,
-        Func<CancellationToken, Task> beforeSave,
-        CancellationToken cancellationToken = default)
-    {
-        if (_repository.Database.CurrentTransaction != null)
-        {
-            T nestedResult = await action(cancellationToken).ConfigureAwait(false);
-            await beforeSave(cancellationToken).ConfigureAwait(false);
-            await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            return nestedResult;
-        }
-
-        using var transaction = await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            T result = await action(cancellationToken).ConfigureAwait(false);
-            await beforeSave(cancellationToken).ConfigureAwait(false);
-            await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            _unitOfWork.ShouldSaveChanges = false;
-            return result;
         }
         catch
         {

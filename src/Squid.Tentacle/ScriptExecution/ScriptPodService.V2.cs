@@ -318,6 +318,9 @@ public partial class ScriptPodService : IScriptServiceV2
 
     private CompleteScriptResponseV2 CompleteNotLiveV2(ScriptTicket ticket)
     {
+        if (_ticketLedger.IsStartFenced(ticket.TaskId))
+            return ScriptV2Mapping.AlreadyReleased(ticket);
+
         if (!TryBuildPersistedStatusV2(ticket, out var persisted))
             return Tombstones.TryRead(ticket.TaskId) != null ? ScriptV2Mapping.AlreadyReleased(ticket) : ScriptV2Mapping.NotKnown(ticket);
 

@@ -19,7 +19,6 @@ public class RunbookUpgradeMigrationTests
         "20261104_add_runbook_foundation.sql",
         "20261120_add_runbook_publication.sql",
         "20261123_add_runbook_run.sql",
-        "20261128_index_active_runbook_tasks.sql",
         "20261202_harden_runbook_run.sql",
         "20261208_add_runbook_retention_policy.sql",
         "20261209_record_runbook_run_requests.sql",

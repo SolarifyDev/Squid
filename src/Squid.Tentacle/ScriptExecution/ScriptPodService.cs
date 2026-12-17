@@ -4,6 +4,7 @@ using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Kubernetes;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Contracts.Tentacle.V2;
 using Serilog;
 using Squid.Tentacle.Abstractions;
 using Squid.Tentacle.Health;
@@ -1029,6 +1030,19 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                     var previous = terminal.Response;
                     stopped = new ScriptStatusResponse(ticket, previous.State, previous.ExitCode,
                         previous.Logs, previous.NextLogSequence)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = knownTicket,
+                        StartFenceEpoch = knownTicket ? null : ScriptTombstoneStore.StopFenceEpoch
+                    };
+                }
+                else if (pod == null && Tombstones.TryRead(ticketId) is { } existingTombstone)
+                {
+                    var tombstoneExitCode = existingTombstone.State == ScriptStateV2.Completed
+                        ? existingTombstone.ExitCode
+                        : ScriptExitCodes.UnknownResult;
+                    stopped = new ScriptStatusResponse(ticket, ProcessState.Complete, tombstoneExitCode,
+                        new List<ProcessOutput>(), lastLogSequence)
                     {
                         StopConfirmed = true,
                         KnownTicketStopConfirmed = knownTicket,

@@ -66,7 +66,11 @@ public sealed class RunbookRetentionService(
         }
 
         EnsureValid(policy, nameof(Runbook.RunRetentionPolicy));
-        if (policy.Mode == RunbookRunRetentionMode.Forever) return;
+        if (policy.Mode == RunbookRunRetentionMode.Forever)
+        {
+            await history.DeleteUnreferencedSnapshotsAsync(runbook, ct).ConfigureAwait(false);
+            return;
+        }
 
         var now = DateTimeOffset.UtcNow;
         var byCount = policy.Mode == RunbookRunRetentionMode.Runs;

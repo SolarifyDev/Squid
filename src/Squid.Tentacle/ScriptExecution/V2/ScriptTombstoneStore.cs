@@ -116,8 +116,15 @@ public sealed class ScriptTombstoneStore
     {
         if (!HasMarker(ticketId, ".start-fenced")) return null;
 
-        var epoch = File.ReadAllText(Path.Combine(_directory, ticketId + ".start-fenced"));
-        return Guid.TryParseExact(epoch, "N", out _) ? epoch : null;
+        try
+        {
+            var epoch = File.ReadAllText(Path.Combine(_directory, ticketId + ".start-fenced"));
+            return Guid.TryParseExact(epoch, "N", out _) ? epoch : null;
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
     }
 
     internal void ConfirmStartFence(string ticketId)
@@ -144,8 +151,15 @@ public sealed class ScriptTombstoneStore
     internal string? ReadPodActivationName(string ticketId)
     {
         if (!HasMarker(ticketId, ".pod-activation-name")) return null;
-        var name = File.ReadAllText(Path.Combine(_directory, ticketId + ".pod-activation-name"));
-        return IsValidTicketId(name) ? name : null;
+        try
+        {
+            var name = File.ReadAllText(Path.Combine(_directory, ticketId + ".pod-activation-name"));
+            return IsValidTicketId(name) ? name : null;
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
     }
 
     internal bool HasPodActivationIntent(string ticketId) => HasMarker(ticketId, ".pod-activate");
@@ -155,16 +169,33 @@ public sealed class ScriptTombstoneStore
     internal void BlockPodActivation(string ticketId) => WriteMarker(ticketId, ".pod-blocked");
 
     internal PendingPodTimeout? ReadPendingPodTimeout(string ticketId)
-        => HasMarker(ticketId, ".pod-timeout")
-            ? JsonSerializer.Deserialize<PendingPodTimeout>(File.ReadAllText(Path.Combine(_directory, ticketId + ".pod-timeout")), JsonOptions)
-                ?? throw new IOException("Missing pending pod timeout.")
-            : null;
+    {
+        if (!HasMarker(ticketId, ".pod-timeout")) return null;
+
+        try
+        {
+            return JsonSerializer.Deserialize<PendingPodTimeout>(File.ReadAllText(Path.Combine(_directory, ticketId + ".pod-timeout")), JsonOptions)
+                ?? throw new IOException("Missing pending pod timeout.");
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
 
     internal void RecordPendingPodTimeout(string ticketId, PendingPodTimeout timeout)
-        => AtomicFileWriter.WriteAllText(Path.Combine(_directory, ticketId + ".pod-timeout"), JsonSerializer.Serialize(timeout, JsonOptions));
+    {
+        if (!IsValidTicketId(ticketId)) throw new ArgumentException("Invalid script ticket.", nameof(ticketId));
+        AtomicFileWriter.WriteAllText(Path.Combine(_directory, ticketId + ".pod-timeout"), JsonSerializer.Serialize(timeout, JsonOptions));
+    }
 
     internal void ClearPendingPodTimeout(string ticketId)
-        => File.Delete(Path.Combine(_directory, ticketId + ".pod-timeout"));
+    {
+        if (!IsValidTicketId(ticketId) || !Directory.Exists(_directory)) return;
+
+        var path = Path.Combine(_directory, ticketId + ".pod-timeout");
+        if (File.Exists(path)) File.Delete(path);
+    }
 
     private const string LocalExitReceiptSuffix = ".local-tree-exited";
     private const string WindowsJobOwnerSuffix = ".windows-job-owner";
@@ -230,18 +261,38 @@ public sealed class ScriptTombstoneStore
     internal PodStopObservation[] ReadPodStopObservations(string ticketId)
     {
         var path = PodStopPath(ticketId);
-        var legacy = File.Exists(path)
-            ? JsonSerializer.Deserialize<PodStopObservation[]>(File.ReadAllText(path), JsonOptions)
-                ?? throw new IOException("Missing pod stop observations.")
-            : [];
+        PodStopObservation[] legacy = [];
+        if (File.Exists(path))
+        {
+            try
+            {
+                legacy = JsonSerializer.Deserialize<PodStopObservation[]>(File.ReadAllText(path), JsonOptions)
+                    ?? throw new IOException("Missing pod stop observations.");
+            }
+            catch (FileNotFoundException)
+            {
+                legacy = [];
+            }
+        }
 
         if (!Directory.Exists(_directory)) return legacy;
 
-        return Directory.EnumerateFiles(_directory, ticketId + ".pod-observed-*")
-            .Where(file => !file.EndsWith(".tmp", StringComparison.Ordinal))
-            .Select(file => JsonSerializer.Deserialize<PodStopObservation>(File.ReadAllText(file), JsonOptions)
-                ?? throw new IOException("Missing pod stop observation."))
-            .Concat(legacy).DistinctBy(observation => observation.Uid).ToArray();
+        var observed = new List<PodStopObservation>();
+        foreach (var file in Directory.EnumerateFiles(_directory, ticketId + ".pod-observed-*")
+                     .Where(file => !file.EndsWith(".tmp", StringComparison.Ordinal)))
+        {
+            try
+            {
+                observed.Add(JsonSerializer.Deserialize<PodStopObservation>(File.ReadAllText(file), JsonOptions)
+                    ?? throw new IOException("Missing pod stop observation."));
+            }
+            catch (FileNotFoundException)
+            {
+                // Pruned concurrently between enumeration and read.
+            }
+        }
+
+        return observed.Concat(legacy).DistinctBy(observation => observation.Uid).ToArray();
     }
 
     internal void RecordPodObservation(string ticketId, PodStopObservation observation)
@@ -519,5 +570,6 @@ public sealed class ScriptTombstoneStore
     {
         try { file.Delete(); return true; }
         catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 }

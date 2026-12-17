@@ -277,7 +277,7 @@ public class GlobalExceptionFilterTests
         context.ExceptionHandled.ShouldBeTrue();
         var result = context.Result.ShouldBeOfType<OkObjectResult>();
         result.StatusCode.ShouldBe(StatusCodes.Status200OK);
-        var response = result.Value.ShouldBeAssignableTo<SquidResponse>();
+        var response = result.Value.ShouldBeOfType<SquidResponse>();
         response.Code.ShouldBe(expectedCode);
         response.Msg.ShouldBe(expectedMessage);
     }

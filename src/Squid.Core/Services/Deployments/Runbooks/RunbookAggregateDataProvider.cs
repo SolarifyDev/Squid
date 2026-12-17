@@ -174,11 +174,15 @@ public class RunbookAggregateDataProvider(
                     ct).ConfigureAwait(false);
             }
 
+            if (writeObserver != null)
+            {
+                await writeObserver.BeforeBusinessSaveAsync(
+                    RunbookAggregateCreateStage.RunbookInserted,
+                    ct).ConfigureAwait(false);
+            }
+
             return runbook;
         },
-        ct => writeObserver?.BeforeBusinessSaveAsync(
-            RunbookAggregateCreateStage.RunbookInserted,
-            ct) ?? Task.CompletedTask,
         cancellationToken).ConfigureAwait(false);
     }
 

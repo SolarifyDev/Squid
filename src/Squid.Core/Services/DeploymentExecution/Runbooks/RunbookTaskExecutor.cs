@@ -125,9 +125,10 @@ public sealed class RunbookTaskExecutor(
     {
         var serverTaskId = run.ServerTaskId;
         var lifecycleStarted = false;
+        DeploymentTaskContext context = null;
         try
         {
-            var context = await LoadExecutionContextAsync(run, owner, cancellationToken).ConfigureAwait(false);
+            context = await LoadExecutionContextAsync(run, owner, cancellationToken).ConfigureAwait(false);
             lifecycle.Initialize(context);
 
             // Prepare targets before announcing setup so sensitive endpoint credentials
@@ -161,11 +162,12 @@ public sealed class RunbookTaskExecutor(
                 var stopped = await scripts.TryCancelAllAndClearAsync(serverTaskId, ct).ConfigureAwait(false);
                 if (lease.IsLost || lease.LostToken.IsCancellationRequested) return;
 
-                var message = timeoutToken.IsCancellationRequested
+                var rawMessage = timeoutToken.IsCancellationRequested
                     ? "Runbook execution timed out."
                     : exception is OperationCanceledException || cancellationToken.IsCancellationRequested
                         ? "Runbook execution was interrupted. The task will not be replayed."
                         : exception.Message;
+                var message = MaskFailureMessage(context, rawMessage);
                 if (!stopped)
                 {
                     Log.Warning("[Runbook] Task {TaskId} left active for recovery: agent has not confirmed the script stopped", serverTaskId);
@@ -200,7 +202,8 @@ public sealed class RunbookTaskExecutor(
             }
             catch (OperationCanceledException) when (completion.IsCancellationRequested)
             {
-                Log.Warning("[Runbook] Task {TaskId} cleanup timed out after 90s; leaving active for lease reaper recovery", serverTaskId);
+                Log.Warning("[Runbook] Task {TaskId} cleanup timed out after {TimeoutSeconds:0}s; leaving active for lease reaper recovery",
+                    serverTaskId, CleanupTimeout.TotalSeconds);
                 return;
             }
         }
@@ -326,6 +329,33 @@ public sealed class RunbookTaskExecutor(
         variables.Add(new VariableDto { Name = SpecialVariables.Runbook.SnapshotVersion, Value = snapshotVersion.ToString() });
 
         return variables;
+    }
+
+    private static string MaskFailureMessage(DeploymentTaskContext context, string message)
+    {
+        if (string.IsNullOrEmpty(message) || context == null) return message;
+
+        var secrets = new List<string>();
+        if (context.Variables != null)
+            secrets.AddRange(context.Variables.Where(v => v.IsSensitive && !string.IsNullOrEmpty(v.Value)).Select(v => v.Value));
+        if (context.AllTargetsContext != null)
+        {
+            foreach (var target in context.AllTargetsContext)
+            {
+                if (target.EndpointVariables != null)
+                    secrets.AddRange(target.EndpointVariables.Where(v => v.IsSensitive && !string.IsNullOrEmpty(v.Value)).Select(v => v.Value));
+            }
+        }
+        if (context.Steps != null)
+        {
+            foreach (var prop in context.Steps.SelectMany(s => s.Actions ?? []).SelectMany(a => a.Properties ?? []))
+            {
+                if (SecretActionProperties.IsSecret(prop.PropertyName) && !string.IsNullOrEmpty(prop.PropertyValue))
+                    secrets.Add(prop.PropertyValue);
+            }
+        }
+
+        return secrets.Count == 0 ? message : new SensitiveValueMasker(secrets).Mask(message);
     }
 
     private async Task AnnounceOutcomeAsync(DeploymentLifecycleEvent outcome)

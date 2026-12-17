@@ -485,6 +485,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
     protected override async Task OnDeploymentCancelledAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
         await LogWarningAsync(Ctx.TaskDisplayName == null ? "Deployment was cancelled" : "Task was cancelled", SystemSource, ct).ConfigureAwait(false);
+        await FlushLogWriterAsync(ct).ConfigureAwait(false);
         await UpdateActivityNodeStatusAsync(_taskNodeId, DeploymentActivityLogNodeStatus.Failed, ct).ConfigureAwait(false);
     }
 
@@ -682,16 +683,20 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
                 var remaining = batch.Where(line => !line.Committed).ToList();
                 if (remaining.Count == 0) return Task.CompletedTask;
 
-                return CommitAsync(remaining.Count, remaining, firstSequence => _logWriter.AddLogsAsync(Ctx.ServerTaskId,
-                    remaining.Select((line, index) => new ServerTaskLogWriteEntry
-                    {
-                        Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
-                        MessageText = MaskSensitiveValues(line.Text),
-                        Source = source,
-                        OccurredAt = DateTimeOffset.UtcNow,
-                        SequenceNumber = firstSequence + index,
-                        ActivityNodeId = activityNodeId
-                    }).ToList(), token));
+                return CommitAsync(remaining.Count, remaining, async firstSequence =>
+                {
+                    await _logWriter.AddLogsAsync(Ctx.ServerTaskId,
+                        remaining.Select((line, index) => new ServerTaskLogWriteEntry
+                        {
+                            Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
+                            MessageText = MaskSensitiveValues(line.Text),
+                            Source = source,
+                            OccurredAt = DateTimeOffset.UtcNow,
+                            SequenceNumber = firstSequence + index,
+                            ActivityNodeId = activityNodeId
+                        }).ToList(), token).ConfigureAwait(false);
+                    await _logWriter.FlushAsync(token).ConfigureAwait(false);
+                });
             }, ct).ConfigureAwait(false);
         }
     }

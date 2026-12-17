@@ -60,6 +60,9 @@ internal static class RunbookPublicationValidator
                 if (HasPackageBacking(action))
                     throw Invalid($"Action '{action.Name}' references a package, which is not supported in Runbooks.");
 
+                if (action.WorkerPoolId.HasValue)
+                    throw Invalid($"Action '{action.Name}' uses a worker pool, which is not supported in Runbooks.");
+
                 var executionLocation = action.Properties?.GetValueOrDefault(SpecialVariables.Action.ScriptExecutionLocation);
                 if (string.Equals(executionLocation, "WorkerPool", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(executionLocation, "WorkerPoolForRoles", StringComparison.OrdinalIgnoreCase))
@@ -70,14 +73,13 @@ internal static class RunbookPublicationValidator
                 if (string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase))
                 {
                     var scriptSource = action.Properties?.GetValueOrDefault(SpecialVariables.Action.ScriptSource);
-                    if (string.Equals(scriptSource, "GitRepository", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(scriptSource, "Package", StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(scriptSource)
+                        && !string.Equals(scriptSource, "Inline", StringComparison.OrdinalIgnoreCase))
                     {
                         throw Invalid($"Action '{action.Name}' uses unsupported script source '{scriptSource}'.");
                     }
 
-                    if ((string.IsNullOrEmpty(scriptSource) || string.Equals(scriptSource, "Inline", StringComparison.OrdinalIgnoreCase))
-                        && string.IsNullOrWhiteSpace(action.Properties?.GetValueOrDefault(SpecialVariables.Action.ScriptBody)))
+                    if (string.IsNullOrWhiteSpace(action.Properties?.GetValueOrDefault(SpecialVariables.Action.ScriptBody)))
                     {
                         throw Invalid($"Action '{action.Name}' must have a non-empty inline script body.");
                     }

@@ -75,7 +75,6 @@ public class RunbookPublicationValidatorTests
                             Id = 10,
                             Name = "Run Script",
                             ActionType = SpecialVariables.ActionTypes.Script,
-                            WorkerPoolId = 3,
                             Properties = new Dictionary<string, string>
                             {
                                 [SpecialVariables.Action.ScriptSource] = "Inline",
@@ -89,6 +88,42 @@ public class RunbookPublicationValidatorTests
         };
 
         Should.NotThrow(() => RunbookPublicationValidator.EnsureSupported(draft, registry.Object));
+    }
+
+    [Fact]
+    public void EnsureSupported_RejectsWorkerPoolId()
+    {
+        var registry = MockRegistry(SpecialVariables.ActionTypes.Script);
+        var draft = new DeploymentProcessSnapshotDataDto
+        {
+            StepSnapshots =
+            [
+                new DeploymentStepSnapshotDataDto
+                {
+                    Id = 1,
+                    Name = "Ops Step",
+                    ActionSnapshots =
+                    [
+                        new DeploymentActionSnapshotDataDto
+                        {
+                            Id = 10,
+                            Name = "Run Script",
+                            ActionType = SpecialVariables.ActionTypes.Script,
+                            WorkerPoolId = 3,
+                            Properties = new Dictionary<string, string>
+                            {
+                                [SpecialVariables.Action.ScriptSource] = "Inline",
+                                [SpecialVariables.Action.ScriptBody] = "echo ok"
+                            }
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var ex = Should.Throw<RunbookValidationException>(() => RunbookPublicationValidator.EnsureSupported(draft, registry.Object));
+        ex.Code.ShouldBe("runbook.unsupported_draft");
+        ex.Message.ShouldContain("worker pool");
     }
 
     [Fact]

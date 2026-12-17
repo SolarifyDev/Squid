@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Squid.Api.Routing;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Requests.Deployments.Runbook;
 
@@ -26,7 +27,7 @@ public class RunbookController : ControllerBase
         CancellationToken cancellationToken)
     {
         if (command != null && !command.HasExplicitSpaceId
-            && Request?.Headers.TryGetValue("X-Space-Id", out var headerValues) == true
+            && Request?.Headers.TryGetValue(SpaceScopeHeaders.SpaceId, out var headerValues) == true
             && int.TryParse(headerValues.FirstOrDefault(), out var headerSpaceId))
             command.SpaceId = headerSpaceId;
 

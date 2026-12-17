@@ -2,11 +2,13 @@ using System.Linq;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Identity;
 using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 using SquidProject = Squid.Core.Persistence.Entities.Deployments.Project;
 
 namespace Squid.UnitTests.Services.Deployments.Process;
@@ -22,6 +24,10 @@ public class ProcessContextGuardTests
     {
         _currentUser.Setup(user => user.Id).Returns(42);
         _currentUser.Setup(user => user.IsInternal).Returns(false);
+        _authorizationService.Setup(service => service.GetScopeGrantsAsync(
+                It.IsAny<ResourceScopeRequest>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync([RoleScopeGrant.Unrestricted]);
         _guard = new ProcessContextGuard(
             _repository.Object,
             _authorizationService.Object,
@@ -55,6 +61,24 @@ public class ProcessContextGuardTests
         _authorizationService.Verify(service => service.EnsurePermissionAsync(
             It.Is<PermissionCheckRequest>(request => request.Permission == Permission.ProcessEdit),
             It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ResolveForWriteAsync_RunbookProcess_RejectsWhenGrantDoesNotCoverAllowedEnvironments()
+    {
+        var project = Project(10, 20, 40);
+        var runbook = Runbook(30, 10, 20, 40);
+        runbook.AllowedEnvironmentIds = [100, 200];
+        var process = Process(40, 10, 20, DeploymentProcessKind.Runbook, 30);
+
+        SetupQuery(process, project, runbook);
+        _authorizationService.Setup(service => service.GetScopeGrantsAsync(
+                It.IsAny<ResourceScopeRequest>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new RoleScopeGrant(new HashSet<int>(), new HashSet<int>(), new HashSet<int> { 100 })]);
+
+        await Should.ThrowAsync<PermissionDeniedException>(() =>
+            _guard.ResolveForWriteAsync(new ProcessContextRequest(40, 20, 10, 30)));
     }
 
     [Fact]

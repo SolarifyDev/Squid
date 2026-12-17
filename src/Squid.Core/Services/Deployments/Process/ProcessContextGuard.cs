@@ -2,9 +2,11 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Deployments.Process;
 
@@ -22,6 +24,7 @@ public sealed record ProcessContext(
     int? RunbookId)
 {
     public int? ProjectGroupId { get; init; }
+    public int[] AllowedEnvironmentIds { get; init; }
 }
 
 public sealed record ProcessContextRequest(
@@ -88,7 +91,9 @@ public class ProcessContextGuard(
         ProcessContextRequest request,
         CancellationToken cancellationToken = default)
     {
-        var context = await ResolveAsync(request, allowRunbook: true, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(request);
+
+        var context = await ResolveCoreAsync(request, allowRunbook: true, cancellationToken, lockRunbookForShare: true).ConfigureAwait(false);
         await EnsurePermissionAsync(context, write: true, cancellationToken).ConfigureAwait(false);
         return context;
     }
@@ -146,12 +151,36 @@ public class ProcessContextGuard(
                 ProjectGroupId = context.ProjectGroupId
             },
             cancellationToken).ConfigureAwait(false);
+
+        if (write && context.Kind == ProcessContextKind.Runbook && context.AllowedEnvironmentIds != null)
+        {
+            var grants = await authorizationService.GetScopeGrantsAsync(
+                new ResourceScopeRequest
+                {
+                    UserId = userId.Value,
+                    Permission = requiredPermission,
+                    SpaceId = context.SpaceId > 0 ? context.SpaceId : null
+                },
+                cancellationToken).ConfigureAwait(false);
+            var projectScope = new ResourceScopeTarget(context.ProjectId, context.ProjectGroupId);
+            var allowed = context.AllowedEnvironmentIds.Length == 0
+                ? grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, projectScope))
+                : ResourceScopeRules.Covers(grants, context.AllowedEnvironmentIds.Select(id => new ResourceScopeTarget(context.ProjectId, context.ProjectGroupId, id)).ToArray());
+
+            if (!allowed)
+            {
+                throw new PermissionDeniedException(
+                    requiredPermission,
+                    "Runbook edit permission does not cover all environments allowed by this Runbook.");
+            }
+        }
     }
 
     private async Task<ProcessContext> ResolveCoreAsync(
         ProcessContextRequest request,
         bool allowRunbook,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool lockRunbookForShare = false)
     {
         if (request.ProcessId <= 0)
         {
@@ -172,7 +201,7 @@ public class ProcessContextGuard(
         {
             DeploymentProcessKind.ProjectDeployment => await ResolveProjectContextAsync(process, request, cancellationToken).ConfigureAwait(false),
             DeploymentProcessKind.Runbook => allowRunbook
-                ? await ResolveRunbookContextAsync(process, request, cancellationToken).ConfigureAwait(false)
+                ? await ResolveRunbookContextAsync(process, request, lockRunbookForShare, cancellationToken).ConfigureAwait(false)
                 : throw new ProcessContextMismatchException(ContextMismatchMessage),
             _ => throw new ProcessContextMismatchException(
                 $"Unsupported deployment process kind '{process.ProcessKind}'.")
@@ -227,6 +256,7 @@ public class ProcessContextGuard(
     private async Task<ProcessContext> ResolveRunbookContextAsync(
         DeploymentProcess process,
         ProcessContextRequest request,
+        bool lockRunbookForShare,
         CancellationToken cancellationToken)
     {
         if (request.SpaceId.HasValue && request.SpaceId.Value != process.SpaceId)
@@ -259,6 +289,14 @@ public class ProcessContextGuard(
             throw new ProcessContextMismatchException(ContextMismatchMessage);
         }
 
+        if (lockRunbookForShare && repository.Database?.CurrentTransaction != null && repository.Database.IsRelational())
+        {
+            await repository.Database.ExecuteSqlRawAsync(
+                "SELECT id FROM runbook WHERE id = {0} FOR SHARE",
+                [request.RunbookId.Value],
+                cancellationToken).ConfigureAwait(false);
+        }
+
         var runbook = await repository.QueryNoTracking<Runbook>(
                 r => r.Id == request.RunbookId.Value
                      && r.ProcessId == process.Id
@@ -277,7 +315,11 @@ public class ProcessContextGuard(
             runbook.ProjectId,
             runbook.SpaceId,
             ProcessContextKind.Runbook,
-            runbook.Id) { ProjectGroupId = project.ProjectGroupId };
+            runbook.Id)
+        {
+            ProjectGroupId = project.ProjectGroupId,
+            AllowedEnvironmentIds = runbook.AllowedEnvironmentIds ?? []
+        };
     }
 
     private static Permission ResolvePermission(ProcessContext context, bool write)

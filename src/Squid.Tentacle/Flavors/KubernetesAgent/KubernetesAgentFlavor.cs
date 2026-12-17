@@ -98,7 +98,7 @@ public sealed class KubernetesAgentFlavor : ITentacleFlavor
             var templateProvider = new ScriptPodTemplateProvider(k8sClient, kubernetesSettings, podOps);
             var pullSecretManager = new ImagePullSecretManager(podOps, kubernetesSettings);
             if (!canPatchPods)
-                Log.Warning("Kubernetes ServiceAccount lacks 'patch pods' RBAC permission — disabling script pod stop-evidence finalizers so normal deployments do not stick in Terminating. Upgrade the Kubernetes Agent Helm chart RBAC to enable Runbook verified stop proof.");
+                Log.Warning("Kubernetes ServiceAccount lacks 'patch pods' RBAC permission — disabling script pod stop-evidence finalizers so normal deployments do not stick in Terminating. Upgrade the Kubernetes Agent Helm chart RBAC to enable verified script stop proof.");
             var podMgr = new KubernetesPodManager(podOps, kubernetesSettings, templateProvider, pullSecretManager, podStateCache, attachStopEvidenceFinalizer: canPatchPods);
             var scriptPodService = new ScriptPodService(tentacleSettings, kubernetesSettings, podMgr, podOps);
 

@@ -168,13 +168,6 @@ public class DeploymentProcessService : IDeploymentProcessService
                 cancellationToken).ConfigureAwait(false);
         }
 
-        if (!request.RunbookId.HasValue
-            && (process.ProcessKind != DeploymentProcessKind.ProjectDeployment || process.OwnerId.HasValue))
-        {
-            throw new ProcessContextMismatchException(
-                $"DeploymentProcess {request.Id} is not a project deployment process.");
-        }
-
         return await BuildDeploymentProcessDtoAsync(process, cancellationToken).ConfigureAwait(false);
     }
 

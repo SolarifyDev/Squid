@@ -43,7 +43,7 @@ public class RunbookDataProvider(IRepository repository, SquidDbContext dbContex
         int projectId,
         CancellationToken cancellationToken = default)
     {
-        return await repository.Query<Runbook>(r => r.Id == id && r.ProjectId == projectId)
+        return await repository.QueryNoTracking<Runbook>(r => r.Id == id && r.ProjectId == projectId)
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
     }
@@ -70,7 +70,7 @@ public class RunbookDataProvider(IRepository repository, SquidDbContext dbContex
         int pageSize,
         CancellationToken cancellationToken = default)
     {
-        var query = repository.Query<Runbook>()
+        var query = repository.QueryNoTracking<Runbook>()
             .Where(r => r.ProjectId == projectId && r.SpaceId == spaceId);
 
         var count = await query.CountAsync(cancellationToken).ConfigureAwait(false);
@@ -97,8 +97,8 @@ public class RunbookDataProvider(IRepository repository, SquidDbContext dbContex
         CancellationToken cancellationToken = default)
     {
         return await (
-                from runbook in repository.Query<Runbook>()
-                join process in repository.Query<DeploymentProcess>()
+                from runbook in repository.QueryNoTracking<Runbook>()
+                join process in repository.QueryNoTracking<DeploymentProcess>()
                     on runbook.ProcessId equals process.Id
                 where runbook.Id == runbookId
                       && process.Id == processId
@@ -119,8 +119,8 @@ public class RunbookDataProvider(IRepository repository, SquidDbContext dbContex
         CancellationToken cancellationToken = default)
     {
         return await (
-                from runbook in repository.Query<Runbook>()
-                join variableSet in repository.Query<VariableSet>()
+                from runbook in repository.QueryNoTracking<Runbook>()
+                join variableSet in repository.QueryNoTracking<VariableSet>()
                     on runbook.VariableSetId equals variableSet.Id
                 where runbook.Id == runbookId
                       && runbook.SpaceId == spaceId

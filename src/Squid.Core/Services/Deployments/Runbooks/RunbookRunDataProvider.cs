@@ -37,9 +37,6 @@ public interface IRunbookRunDataProvider : IScopedDependency
 
     Task<bool> FailExecutionAsync(int serverTaskId, string owner, string message, CancellationToken cancellationToken = default);
 
-    Task RecoverUndispatchedAsync(DateTimeOffset dispatchCutoff,
-        CancellationToken cancellationToken = default);
-
     Task RecoverUndispatchedAsync(TimeSpan dispatchGracePeriod,
         CancellationToken cancellationToken = default);
 
@@ -171,19 +168,6 @@ public sealed class RunbookRunDataProvider(
         await MarkFailedAsync(task => task.Id == serverTaskId && task.ServerTaskType == RunbookTaskTypes.Runbook
                                                        && task.State == TaskState.Executing && task.LeaseOwner == owner,
             message, cancellationToken).ConfigureAwait(false) == 1;
-
-    public async Task RecoverUndispatchedAsync(DateTimeOffset dispatchCutoff,
-        CancellationToken cancellationToken = default)
-    {
-        // Running tasks (including unleased legacy Runbooks) go through the
-        // lease reaper, which verifies outstanding script tickets before close.
-        await MarkFailedAsync(task => task.ServerTaskType == RunbookTaskTypes.Runbook
-                                      && task.State == TaskState.Pending
-                                      && (task.JobId == null || task.JobId == "")
-                                      && task.QueueTime < dispatchCutoff,
-            "Runbook dispatch was not confirmed. The task was closed and will not be replayed.",
-            cancellationToken).ConfigureAwait(false);
-    }
 
     public async Task RecoverUndispatchedAsync(TimeSpan dispatchGracePeriod,
         CancellationToken cancellationToken = default)

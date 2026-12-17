@@ -14,18 +14,18 @@ namespace Squid.Core.Services.DeploymentExecution.Runbooks;
 internal static class RunbookTargetEligibility
 {
     public static IEnumerable<(DeploymentStepSnapshotDataDto Step, DeploymentActionSnapshotDataDto Action)> GetEnabledActions(
-        DeploymentProcessSnapshotDataDto process) => process.StepSnapshots
+        DeploymentProcessSnapshotDataDto process) => (process?.StepSnapshots ?? [])
         .Where(step => !step.IsDisabled)
         .OrderBy(step => step.StepOrder)
-        .SelectMany(step => step.ActionSnapshots.Where(action => !action.IsDisabled)
+        .SelectMany(step => (step.ActionSnapshots ?? []).Where(action => !action.IsDisabled)
             .OrderBy(action => action.ActionOrder).Select(action => (step, action)));
 
     public static bool AppliesToEnvironment(DeploymentActionSnapshotDataDto action, int environmentId)
     {
-        if (action.ExcludedEnvironments.Contains(environmentId))
+        if (action.ExcludedEnvironments?.Contains(environmentId) == true)
             return false;
 
-        return action.Environments.Count == 0 || action.Environments.Contains(environmentId);
+        return action.Environments is not { Count: > 0 } || action.Environments.Contains(environmentId);
     }
 
     public static bool IsServerOrStepLevel(
@@ -33,7 +33,7 @@ internal static class RunbookTargetEligibility
         DeploymentActionSnapshotDataDto action,
         IActionHandlerRegistry actionHandlerRegistry = null)
     {
-        if (string.Equals(step.Properties.GetValueOrDefault(SpecialVariables.Step.RunOnServer), "true", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(step.Properties?.GetValueOrDefault(SpecialVariables.Step.RunOnServer), "true", StringComparison.OrdinalIgnoreCase))
             return true;
 
         if (actionHandlerRegistry != null)
@@ -76,7 +76,7 @@ internal static class RunbookTargetEligibility
             return [];
 
         var stepRoles = StepRoleMatcher.RequiredRolesSet(step.Properties);
-        var actionRoles = action.MachineRoles.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var actionRoles = (action.MachineRoles ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         return machines.Where(machine =>
             machine.SpaceId == spaceId

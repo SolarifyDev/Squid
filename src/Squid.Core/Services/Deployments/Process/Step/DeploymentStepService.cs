@@ -117,7 +117,7 @@ public class DeploymentStepService : IDeploymentStepService
     }
 
     public Task<DeploymentStepCreatedEvent> InsertDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken) =>
-        SaveDraftEditAsync(command.RunbookId, ct => InsertStepCoreAsync(command, stepOrder, ct), cancellationToken);
+        InsertStepCoreAsync(command, stepOrder, cancellationToken);
 
     private async Task<DeploymentStepCreatedEvent> InsertStepCoreAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
     {
@@ -199,7 +199,7 @@ public class DeploymentStepService : IDeploymentStepService
 
         await ValidateSubmittedActionIdsAsync(
             step.Id,
-            command.Step.Actions,
+            command.Step?.Actions,
             cancellationToken).ConfigureAwait(false);
 
         await _spaceReferences.EnsureInStepSpaceAsync(step.Id, command.Step?.Actions, cancellationToken).ConfigureAwait(false);

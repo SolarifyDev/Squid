@@ -43,12 +43,12 @@ internal sealed class WindowsScriptJob : IDisposable
 
     internal static (Process Process, WindowsScriptJob Job) Start(ProcessStartInfo info)
     {
-        var processMayHaveBeenCreated = false;
+        var processMayHaveRun = false;
         try
         {
-            return StartCore(info, ref processMayHaveBeenCreated);
+            return StartCore(info, ref processMayHaveRun);
         }
-        catch (Exception ex) when (!processMayHaveBeenCreated)
+        catch (Exception ex) when (!processMayHaveRun)
         {
             throw new NotStartedException(ex);
         }
@@ -56,7 +56,7 @@ internal sealed class WindowsScriptJob : IDisposable
 
     internal sealed class NotStartedException(Exception cause) : Exception(cause.Message, cause);
 
-    private static (Process Process, WindowsScriptJob Job) StartCore(ProcessStartInfo info, ref bool processMayHaveBeenCreated)
+    private static (Process Process, WindowsScriptJob Job) StartCore(ProcessStartInfo info, ref bool processMayHaveRun)
     {
         var job = CreateJobObjectW(0, null);
         try
@@ -77,7 +77,7 @@ internal sealed class WindowsScriptJob : IDisposable
                     using var errorHandleOwner = childStderr;
                     using var childStdin = OpenInputHandle();
                     var process = StartInJob(info, job, childStdin, childStdout.SafePipeHandle, childStderr.SafePipeHandle,
-                        ref processMayHaveBeenCreated);
+                        ref processMayHaveRun);
                     return (process, new WindowsScriptJob(job, stdout, stderr));
                 }
                 catch
@@ -100,7 +100,7 @@ internal sealed class WindowsScriptJob : IDisposable
     }
 
     private static Process StartInJob(ProcessStartInfo info, SafeFileHandle job, SafeFileHandle input,
-        SafePipeHandle output, SafePipeHandle error, ref bool processMayHaveBeenCreated)
+        SafePipeHandle output, SafePipeHandle error, ref bool processMayHaveRun)
     {
         var size = (nuint)0;
         InitializeProcThreadAttributeList(0, 2, 0, ref size);
@@ -116,7 +116,7 @@ internal sealed class WindowsScriptJob : IDisposable
             try
             {
                 values = Marshal.AllocHGlobal(4 * IntPtr.Size);
-                return StartWithAttributes(info, job, input, output, error, attributes, values, ref processMayHaveBeenCreated);
+                return StartWithAttributes(info, job, input, output, error, attributes, values, ref processMayHaveRun);
             }
             finally
             {
@@ -128,7 +128,7 @@ internal sealed class WindowsScriptJob : IDisposable
     }
 
     private static Process StartWithAttributes(ProcessStartInfo info, SafeFileHandle job, SafeFileHandle input,
-        SafePipeHandle output, SafePipeHandle error, nint attributes, nint values, ref bool processMayHaveBeenCreated)
+        SafePipeHandle output, SafePipeHandle error, nint attributes, nint values, ref bool processMayHaveRun)
     {
         nint environment = 0;
         try
@@ -164,12 +164,9 @@ internal sealed class WindowsScriptJob : IDisposable
 
             var flags = CreateSuspended | CreateUnicodeEnvironment | ExtendedStartupInfoPresent;
             if (info.CreateNoWindow) flags |= CreateNoWindow;
-            // Once the call is made, only an explicit failure return proves that no process was created.
-            processMayHaveBeenCreated = true;
             var workingDirectory = string.IsNullOrEmpty(info.WorkingDirectory) ? null : info.WorkingDirectory;
             if (!CreateProcessW(null, command, 0, 0, true, flags, environment, workingDirectory, ref startup, out var native))
             {
-                processMayHaveBeenCreated = false;
                 throw NativeError("CreateProcess (script job)");
             }
 
@@ -179,8 +176,15 @@ internal sealed class WindowsScriptJob : IDisposable
             try
             {
                 // Open the managed process handle while the original is still suspended and pinned.
+                // Any failure before ResumeThread leaves the child suspended in a KillOnJobClose job,
+                // which StartCore disposes to guarantee no script code ever runs.
                 _ = process.SafeHandle;
-                if (ResumeThread(threadHandle) == uint.MaxValue) throw NativeError("ResumeThread");
+                processMayHaveRun = true;
+                if (ResumeThread(threadHandle) == uint.MaxValue)
+                {
+                    processMayHaveRun = false;
+                    throw NativeError("ResumeThread");
+                }
                 return process;
             }
             catch

@@ -114,6 +114,7 @@ public class RunbookService(
         }
         var project = await ResolveAuthorizedProjectAsync(model.ProjectId, spaceId, Permission.RunbookEdit, cancellationToken)
             .ConfigureAwait(false);
+        await EnsureEnvironmentScopeForPermissionAsync(project, [], Permission.RunbookEdit, cancellationToken).ConfigureAwait(false);
         var name = RunbookInputNormalizer.NormalizeName(model.Name);
         var description = RunbookInputNormalizer.NormalizeDescription(model.Description);
         var tags = RunbookInputNormalizer.NormalizeTags(model.Tags);
@@ -256,6 +257,8 @@ public class RunbookService(
             command.ProjectId,
             spaceId,
             cancellationToken).ConfigureAwait(false);
+        await EnsureEnvironmentScopeForPermissionAsync(project, source.AllowedEnvironmentIds ?? [], Permission.RunbookEdit, cancellationToken)
+            .ConfigureAwait(false);
         var name = RunbookInputNormalizer.NormalizeCopyName(source.Name, command.Name);
 
         try
@@ -300,6 +303,9 @@ public class RunbookService(
             ?? throw new RunbookValidationException(
                 "runbook.space_required", nameof(command.SpaceId), "Runbook space is required.");
         var project = await ResolveAuthorizedProjectAsync(command.ProjectId, spaceId, Permission.RunbookPublish, cancellationToken).ConfigureAwait(false);
+        var runbook = await GetOwnedRunbookAsync(command.Id, command.ProjectId, spaceId, cancellationToken).ConfigureAwait(false);
+        await EnsureEnvironmentScopeForPermissionAsync(project, runbook.AllowedEnvironmentIds ?? [], Permission.RunbookPublish, cancellationToken)
+            .ConfigureAwait(false);
 
         return await publicationDataProvider.PublishAsync(
             command.Id, project.Id, project.SpaceId,
@@ -591,8 +597,9 @@ public class RunbookService(
         }
         catch (Exception exception)
         {
+            Log.Warning(exception, "[Runbook] Failed to enqueue execution job for task {TaskId}", task.Id);
             var markedFailed = await serverTaskDataProvider.FailPendingRunbookDispatchAsync(task.Id,
-                    $"Runbook execution could not be dispatched: {exception.Message}", CancellationToken.None)
+                    "Runbook execution could not be dispatched.", CancellationToken.None)
                 .ConfigureAwait(false);
             var currentTask = await serverTaskDataProvider
                 .GetServerTaskByIdNoTrackingAsync(task.Id, CancellationToken.None)
@@ -614,7 +621,7 @@ public class RunbookService(
 
         var snapshot = await publicationDataProvider.GetPublishedAsync(run.RunbookId, run.SnapshotId, ct).ConfigureAwait(false)
             ?? throw new RunbookEntityNotFoundException("Runbook Snapshot", run.SnapshotId);
-        return new RunbookRunSubmission(ToRunDto(run, snapshot.Version, run.Task.State), DispatchFailed: IsDispatchFailed(run.Task));
+        return new RunbookRunSubmission(ToRunDto(run, snapshot.Version, run.Task?.State ?? TaskState.Failed), DispatchFailed: IsDispatchFailed(run.Task));
     }
 
     private static bool IsDispatchFailed(Persistence.Entities.Deployments.ServerTask task) =>
@@ -726,6 +733,26 @@ public class RunbookService(
         }
 
         return runbook;
+    }
+
+    private async Task EnsureEnvironmentScopeForPermissionAsync(
+        Persistence.Entities.Deployments.Project project, int[] allowedEnvironmentIds, Permission permission, CancellationToken ct)
+    {
+        if (currentUser.IsInternal) return;
+
+        var grants = await authorizationService.GetScopeGrantsAsync(new ResourceScopeRequest
+        {
+            UserId = currentUser.Id.Value,
+            Permission = permission,
+            SpaceId = project.SpaceId
+        }, ct).ConfigureAwait(false);
+        var projectScope = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
+        var allowed = allowedEnvironmentIds.Length == 0
+            ? grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, projectScope))
+            : ResourceScopeRules.Covers(grants, allowedEnvironmentIds.Select(id => new ResourceScopeTarget(project.Id, project.ProjectGroupId, id)).ToArray());
+
+        if (!allowed)
+            throw new PermissionDeniedException(permission, "Permission does not cover all environments allowed by this Runbook.");
     }
 
     private async Task EnsureCanChangeAllowedEnvironmentsAsync(

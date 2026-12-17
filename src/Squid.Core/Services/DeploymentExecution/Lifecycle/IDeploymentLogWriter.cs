@@ -6,7 +6,9 @@ namespace Squid.Core.Services.DeploymentExecution.Lifecycle;
 
 /// <summary>
 /// Thread-safe writer for deployment activity nodes and task logs.
-/// Writes complete only once the database has saved the entries.
+/// Log writes are buffered in a Channel and batch-flushed to DB every 300ms. AddLogAsync/AddLogsAsync enqueue before they return, in call order,
+/// and a flush commits a prefix of the queue: a caller that numbers lines and enqueues them under one lock gets commits in number order.
+/// Activity node operations write synchronously (must return IDs / timely status).
 /// </summary>
 public interface IDeploymentLogWriter : ISingletonDependency
 {

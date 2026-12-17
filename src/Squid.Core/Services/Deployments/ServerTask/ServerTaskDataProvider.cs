@@ -159,14 +159,7 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
         try
         {
             var row = ExpectedRow(taskId, expectedCurrentState, leaseOwner);
-            rowsAffected = expectedCurrentState == TaskState.Paused && newState == TaskState.Cancelling && leaseOwner != null
-                ? await _repository.ExecuteUpdateAsync<Persistence.Entities.Deployments.ServerTask>(row, setters => setters
-                    .SetProperty(t => t.State, newState)
-                    .SetProperty(t => t.DataVersion, dataVersion)
-                    .SetProperty(t => t.LastModifiedDate, now)
-                    .SetProperty(t => t.LeaseOwner, leaseOwner)
-                    .SetProperty(t => t.LeaseRenewedAt, t => DateTimeOffset.UtcNow), cancellationToken).ConfigureAwait(false)
-                : await ExecuteStateUpdateAsync(row, newState, leaseOwner, now, dataVersion, cancellationToken).ConfigureAwait(false);
+            rowsAffected = await ExecuteStateUpdateAsync(row, newState, leaseOwner, now, dataVersion, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsActiveSlotConflict(ex, newState))
         {

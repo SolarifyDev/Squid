@@ -143,7 +143,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             {
                 throw;
             }
-            catch (RunbookTargetCapabilityRejectedException)
+            catch (StrictStopProofCapabilityRejectedException)
             {
                 // This deterministic admission decision is not evidence that the Agent
                 // is unreachable. The breaker is shared with normal Deployments.
@@ -257,7 +257,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         public bool? StopProofRequired { get; init; }
     }
 
-    private sealed class RunbookTargetCapabilityRejectedException(string message)
+    private sealed class StrictStopProofCapabilityRejectedException(string message)
         : Exceptions.DeploymentTargetException(message);
 
     /// <summary>A ticket a prior run recorded, with the protocol version it was dispatched with.</summary>
@@ -359,11 +359,11 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             throw new HalibutClientException("Could not confirm the Agent's script dispatch identity.");
 
         if (dispatch.Request.RequireStrictStopProof && fresh.IsMacOS)
-            throw new RunbookTargetCapabilityRejectedException(
+            throw new StrictStopProofCapabilityRejectedException(
                 $"Agent '{dispatch.Request.Machine.Name}' cannot run with verified stop proof on macOS: it cannot verify that all script descendants stopped. Use a supported target.");
 
         if (dispatch.Request.RequireStrictStopProof && fresh.LacksKubernetesPodStopProof)
-            throw new RunbookTargetCapabilityRejectedException(
+            throw new StrictStopProofCapabilityRejectedException(
                 $"Agent '{dispatch.Request.Machine.Name}' cannot run with verified stop proof in ScriptPod mode: its ServiceAccount lacks 'patch pods' RBAC permission required for verified pod stop proof. Upgrade the Kubernetes Agent Helm chart RBAC.");
 
         var fencedStart = fresh.SupportedServices.Contains(ScriptServiceCapabilities.FencedStart);

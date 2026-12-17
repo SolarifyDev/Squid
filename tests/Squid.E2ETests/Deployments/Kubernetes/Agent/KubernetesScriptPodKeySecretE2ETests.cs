@@ -115,6 +115,20 @@ public sealed class KubernetesScriptPodKeySecretE2ETests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DeletingThePodBehindTheAgentsBack_LetsKubernetesGarbageCollectTheSecret()
+    {
+        var service = NewService();
+        var ticket = NewTicket();
+        service.StartScript(Command(ticket));
+        var secretName = ScriptKeySecrets.NameFor(ticket);
+        (await ExistsAsync($"secret {secretName}")).ShouldBeTrue();
+
+        await _cluster.KubectlAsync($"delete pod squid-script-{ticket[..12]} -n {_ns} --wait=true --grace-period=0 --force");
+
+        await WaitUntilAsync(async () => !await ExistsAsync($"secret {secretName}"), "the ownerReference must make Kubernetes delete the Secret with its pod", 120);
+    }
+
+    [Fact]
     public async Task ExternalPodDeletion_RemainsFinalizedUntilStopIsConfirmed_ThenGarbageCollectsTheSecret()
     {
         var service = NewService();
