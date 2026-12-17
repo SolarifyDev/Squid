@@ -16,6 +16,7 @@ public class CreateDeploymentCommandDetailsCoverageTests
     private static readonly Dictionary<string, string> Exempt = new()
     {
         [nameof(CreateDeploymentCommand.SpaceId)] = "routing: the space is what the plan and its approval are made in, and the release must be in it; it is not an input of the deployment",
+        [nameof(CreateDeploymentCommand.ReleaseVersion)] = "a check, not a choice: the first line already names the release's version as the server holds it, and a release of another version is refused as a blocker, so a plan that shows the deployment only ever holds the version named",
         [nameof(CreateDeploymentCommand.ReleaseId)] = "named by what the server holds for it (its version and project in the first line), never by the id a caller sent"
     };
 

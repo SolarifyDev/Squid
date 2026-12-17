@@ -269,7 +269,8 @@ public static class McpNextSteps
         [PlanIssueCodes.MissingRouteValue] = "Fix the arguments (squid_describe_operation shows them), then call again.",
         [PlanIssueCodes.InvalidReference] = "A {\"$ref\": \"<ref>\", \"path\": \"<JSON pointer>\"} must name an EARLIER operation's ref and a path into its result (squid_describe_operation's dataSchema), such as \"/id\"; fix it and preview again.",
         [PlanIssueCodes.UnresolvedReference] = "Nothing to fix: this field waits for an earlier operation's result and is checked when the plan is applied.",
-        [PlanIssueCodes.ReleaseNotFound] = "Check the releaseId (read the project's releases with squid_call_read), or plan a new release first.",
+        [PlanIssueCodes.ReleaseNotFound] = "Find the release with squid_list_releases (the project's releases, filtered by version); never guess a releaseId. Or plan a new release first.",
+        [PlanIssueCodes.ReleaseVersionMismatch] = "The releaseId is a release of another version than the one the user named: use the release the message names for that version (squid_list_releases finds it by version), then preview again. If the project has no release of that version, tell the user, and plan it first only if they want it; never deploy another version in its place.",
         [PlanIssueCodes.EnvironmentNotFound] = "Check the environment id with squid_list_environments, then preview again.",
         [PlanIssueCodes.EnvironmentNotAllowedByLifecycle] = "The lifecycle does not let this release reach that environment yet: ask the user for another environment; do not change the lifecycle unasked.",
         [PlanIssueCodes.DeploymentBlocked] = "Squid would refuse this deployment (the message says why); explain it to the user.",
@@ -299,7 +300,7 @@ public static class McpNextSteps
 
         // Releases
         [PlanIssueCodes.ReleaseVersionRequired] = "The channel has no release to count on from: ask the user for the version (for a first release, suggest 1.0.0), then preview again with version.",
-        [PlanIssueCodes.ReleaseVersionExists] = "The channel already has a release of this version: use that release (read the project's releases with squid_call_read, filtered by version), or ask the user for a new version.",
+        [PlanIssueCodes.ReleaseVersionExists] = "The channel already has a release of this version (the message says which one): if the user wants to deploy that version, deploy that release (squid_plan_deploy with its id and releaseVersion); do not create it again. Otherwise ask the user for a new version.",
         [PlanIssueCodes.PackageVersionNotFound] = "Squid read the step's feed but found no version it may choose (none, only tags that are not versions, or none the channel's rules allow; the message says which): ask the user which version to use and pass it in selectedPackages, or, for the built-in feed, upload one with squid_prepare_package_upload; do not change the channel's rules unasked.",
         [PlanIssueCodes.FeedUnreachable] = "Squid could not read the step's feed (the message names the HTTP error or why): its address or credentials are wrong, or it is down. Tell the user, and do not retry until they fixed it; if they name a version, pass it in selectedPackages.",
         [PlanIssueCodes.ChannelRuleViolation] = "A package version breaks the channel's version rules: pick an allowed version in selectedPackages, or ask the user; do not change the rules unasked.",

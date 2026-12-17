@@ -167,7 +167,7 @@ public partial class ReleaseService : IReleaseService
         var existingRelease = await _releaseDataProvider.GetReleaseByVersionAsync(command.ProjectId, command.ChannelId, command.Version, cancellationToken).ConfigureAwait(false);
 
         if (existingRelease != null)
-            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version);
+            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version, existingRelease.Id);
     }
 
     // Returns the process snapshot it took, or null when a historical import reused the snapshots of its earlier release.

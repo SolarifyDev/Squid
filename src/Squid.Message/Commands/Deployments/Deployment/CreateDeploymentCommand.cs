@@ -15,6 +15,9 @@ public class CreateDeploymentCommand : ICommand, ISpaceScoped
     [ResourceScope(ResourceKind.Release)]
     public int ReleaseId { get; set; }
 
+    /// <summary>The version the caller means; the deployment is refused when <see cref="ReleaseId"/> is not a release of that version. Empty: not checked.</summary>
+    public string ReleaseVersion { get; set; }
+
     [ResourceScope(ResourceKind.Environment)]
     public int EnvironmentId { get; set; }
 
