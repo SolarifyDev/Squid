@@ -7,6 +7,7 @@ using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.DeploymentExecution.Validation;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
+using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Process;
 
 namespace Squid.Core.Services.DeploymentExecution.Planning;
@@ -425,7 +426,9 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
             StepName = step.Name,
             ActionName = action.Name,
             ScriptBody = string.Empty,
-            InjectRuntimeBundle = false
+            InjectRuntimeBundle = false,
+            Syntax = action.ActionType == SpecialVariables.ActionTypes.Script
+                ? RunScriptActionHandler.ResolvePlanningSyntax(action) : ScriptSyntax.Bash
         };
     }
 

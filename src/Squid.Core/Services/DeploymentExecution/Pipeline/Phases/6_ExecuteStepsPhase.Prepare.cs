@@ -97,7 +97,8 @@ public sealed partial class ExecuteStepsPhase
                         ActionName = sp.ActionName,
                         PackageReferenceName = sp.PackageReferenceName,
                         Version = sp.Version
-                    }).ToList() ?? new()
+                    }).ToList() ?? new(),
+                AcquiredPackagePaths = BuildAcquiredPackagePaths(action.Name)
             };
 
             stepResults.Add(new PreparedAction(actionVariables, handler, context, variableDictionary));
@@ -150,6 +151,27 @@ public sealed partial class ExecuteStepsPhase
         return _ctx.AcquiredPackages
             .FirstOrDefault(kv => string.Equals(kv.Key, packageReferenceName, StringComparison.OrdinalIgnoreCase))
             .Value;
+    }
+
+    /// <summary>
+    /// The acquired package files this action referenced, keyed by package reference name (the package id). Lets a
+    /// package-sourced action read its script from the archive during intent generation.
+    /// </summary>
+    private Dictionary<string, string> BuildAcquiredPackagePaths(string? actionName)
+    {
+        var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        if (string.IsNullOrEmpty(actionName)) return paths;
+
+        foreach (var selected in _ctx.SelectedPackages.Where(p => string.Equals(p.ActionName, actionName, StringComparison.OrdinalIgnoreCase)))
+        {
+            var acquired = FindAcquiredPackage(selected.PackageReferenceName);
+
+            if (!string.IsNullOrWhiteSpace(acquired?.LocalPath))
+                paths[selected.PackageReferenceName] = acquired.LocalPath;
+        }
+
+        return paths;
     }
 
     private static SensitiveValueMasker BuildSensitiveMasker(List<VariableDto> variables)
