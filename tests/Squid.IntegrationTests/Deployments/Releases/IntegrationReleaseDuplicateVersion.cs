@@ -57,6 +57,43 @@ public class IntegrationReleaseDuplicateVersion : IntegrationTestBase<Integratio
     }
 
     [Fact]
+    public async Task APreviewOfAVersionThatExists_NamesTheReleaseHoldingIt_AndSaysToDeployThatOne_WhileTheExceptionKeepsItsSentence()
+    {
+        int projectId = 0, channelId = 0, existingId = 0;
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var lifecycle = await builder.CreateLifecycleAsync().ConfigureAwait(false);
+            var env = await builder.CreateEnvironmentAsync("Development").ConfigureAwait(false);
+            await builder.CreateLifecyclePhaseAsync(lifecycle.Id, env.Id, "Dev Phase").ConfigureAwait(false);
+            var group = await builder.CreateProjectGroupAsync().ConfigureAwait(false);
+            var varSet = await builder.CreateVariableSetAsync().ConfigureAwait(false);
+            var project = await builder.CreateProjectAsync(varSet.Id, 0, group.Id, lifecycle.Id).ConfigureAwait(false);
+            var channel = await builder.CreateChannelAsync(project.Id, lifecycle.Id).ConfigureAwait(false);
+
+            projectId = project.Id;
+            channelId = channel.Id;
+            existingId = (await builder.CreateReleaseAsync(project.Id, channel.Id, "1.1.0").ConfigureAwait(false)).Id;
+        }).ConfigureAwait(false);
+
+        await Run<IReleaseService>(async service =>
+        {
+            var command = new CreateReleaseCommand { Version = "1.1.0", ProjectId = projectId, ChannelId = channelId };
+
+            var preview = await service.PreviewCreateReleaseAsync(command, ReleaseDraftOptions.Default, CancellationToken.None).ConfigureAwait(false);
+            var thrown = await Should.ThrowAsync<ReleaseDuplicateVersionException>(() => service.CreateReleaseAsync(command, CancellationToken.None)).ConfigureAwait(false);
+
+            var problem = preview.Problems.Single(p => p.Kind == Squid.Message.Models.Deployments.Release.ReleasePreviewProblemKind.VersionExists);
+            var sentence = $"Release version '1.1.0' already exists for project {projectId} in channel {channelId}";
+
+            problem.Message.ShouldBe($"{sentence}; that is release {existingId}. To deploy that version, deploy release {existingId}; do not create it again.");
+            thrown.Message.ShouldBe(sentence);
+            thrown.ExistingReleaseId.ShouldBe(existingId);
+        }).ConfigureAwait(false);
+    }
+
+    [Fact]
     public async Task GetReleaseByVersion_SameVersionDifferentChannel_ReturnsNull()
     {
         await Run<IRepository, IUnitOfWork, IReleaseDataProvider>(async (repository, unitOfWork, releaseDataProvider) =>
