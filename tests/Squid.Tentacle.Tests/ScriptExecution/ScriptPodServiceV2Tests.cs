@@ -524,8 +524,8 @@ public class ScriptPodServiceV2Tests : IDisposable
         var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
         var podManager = new KubernetesPodManager(_ops.Object, _kubernetesSettings) { ClockForTests = () => now };
         var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager) { ClockForTests = () => now };
-        var running = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "force-delete-mutex");
-        var queued = NewCommand("echo next", ScriptIsolationLevel.FullIsolation, "force-delete-mutex");
+        var running = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "force-delete-mutex", requireProcessTreeStop: true);
+        var queued = NewCommand("echo next", ScriptIsolationLevel.FullIsolation, "force-delete-mutex", requireProcessTreeStop: true);
 
         service.StartScript(running).State.ShouldBe(ScriptStateV2.Running);
         service.StartScript(queued).State.ShouldBe(ScriptStateV2.Pending);

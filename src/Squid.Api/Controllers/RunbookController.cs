@@ -25,6 +25,11 @@ public class RunbookController : ControllerBase
         [FromBody] CreateRunbookCommand command,
         CancellationToken cancellationToken)
     {
+        if (command != null && !command.HasExplicitSpaceId
+            && Request?.Headers.TryGetValue("X-Space-Id", out var headerValues) == true
+            && int.TryParse(headerValues.FirstOrDefault(), out var headerSpaceId))
+            command.SpaceId = headerSpaceId;
+
         var response = await _mediator
             .SendAsync<CreateRunbookCommand, CreateRunbookResponse>(command, cancellationToken)
             .ConfigureAwait(false);

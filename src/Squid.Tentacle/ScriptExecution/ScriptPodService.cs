@@ -662,7 +662,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         // Leave the ticket and mutex for verified cancellation/recovery during
         // the bounded grace window, then settle cleanly if still absent (e.g.
         // externally force-deleted or created without stop-evidence finalizer).
-        if (phase == KubernetesPodManager.PhaseNotFound && containerTermination == null)
+        if (ctx.RequireProcessTreeStop && phase == KubernetesPodManager.PhaseNotFound && containerTermination == null)
         {
             var now = ClockForTests();
             ctx.FirstNotFoundAt ??= now;
@@ -928,7 +928,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 if (pod == null && !queued)
                 {
                     if (tombstone != null)
-                        return new ScriptStatusResponse(ticket, ProcessState.Complete, tombstone.ExitCode, new List<ProcessOutput>(), lastLogSequence);
+                        return new ScriptStatusResponse(
+                            ticket,
+                            ProcessState.Complete,
+                            tombstone.State == Squid.Message.Contracts.Tentacle.V2.ScriptStateV2.Completed ? tombstone.ExitCode : ScriptExitCodes.UnknownResult,
+                            new List<ProcessOutput>(),
+                            lastLogSequence);
 
                     if (persistedStateExists)
                     {
@@ -936,7 +941,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                         {
                             var persisted = stateStore.Load();
                             if (persisted.IsComplete())
-                                return new ScriptStatusResponse(ticket, ProcessState.Complete, persisted.ExitCode ?? 0, new List<ProcessOutput>(), persisted.NextLogSequence);
+                                return new ScriptStatusResponse(
+                                    ticket,
+                                    ProcessState.Complete,
+                                    persisted.ExitCode ?? ScriptExitCodes.UnknownResult,
+                                    new List<ProcessOutput>(),
+                                    persisted.NextLogSequence);
                         }
                         catch (Exception ex) { Log.Debug(ex, "Could not load persisted script state for ticket {TicketId}", ticketId); }
                     }
@@ -1236,6 +1246,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         {
             "Succeeded" => ProcessState.Complete,
             "Failed" => ProcessState.Complete,
+            KubernetesPodManager.PhaseNotFound => ProcessState.Complete,
             _ => ProcessState.Running
         };
     }

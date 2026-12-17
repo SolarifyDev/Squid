@@ -14,6 +14,18 @@ public class RunbookUpgradeMigrationTests
     private const string HardeningScript = "20261202_harden_runbook_run.sql";
     private const string RequestRecordScript = "20261209_record_runbook_run_requests.sql";
 
+    private static readonly HashSet<string> RunbookMigrationScripts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "20261104_add_runbook_foundation.sql",
+        "20261120_add_runbook_publication.sql",
+        "20261123_add_runbook_run.sql",
+        "20261128_index_active_runbook_tasks.sql",
+        "20261202_harden_runbook_run.sql",
+        "20261208_add_runbook_retention_policy.sql",
+        "20261209_record_runbook_run_requests.sql",
+        "20261217_add_runbook_query_indexes.sql"
+    };
+
     [Fact]
     public async Task Upgrade_FromMainBaselineWithExistingData_PreservesProjectsProcessesDeploymentsAndCheckpoints()
     {
@@ -28,7 +40,7 @@ public class RunbookUpgradeMigrationTests
         EnsureDatabase.For.PostgresqlDatabase(connectionString);
         try
         {
-            UpgradeToBefore(connectionString, FoundationScript);
+            UpgradeMainBaselineWithoutRunbookScripts(connectionString);
 
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync();
@@ -116,6 +128,21 @@ public class RunbookUpgradeMigrationTests
         {
             ThrowawayDatabase.Drop(connectionString, database);
         }
+    }
+
+    private static void UpgradeMainBaselineWithoutRunbookScripts(string connectionString)
+    {
+        var upgrade = DeployChanges.To.PostgresqlDatabase(connectionString)
+            .WithScriptsFromFileSystem(Path.Combine(AppContext.BaseDirectory, DbUpRunner.ScriptFolder),
+                new FileSystemScriptOptions
+                {
+                    IncludeSubDirectories = true,
+                    Filter = file => !RunbookMigrationScripts.Contains(Path.GetFileName(file))
+                })
+            .WithTransaction()
+            .Build()
+            .PerformUpgrade();
+        if (!upgrade.Successful) throw upgrade.Error;
     }
 
     private static void UpgradeToBefore(string connectionString, string script)

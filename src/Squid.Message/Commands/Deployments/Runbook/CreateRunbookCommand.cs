@@ -18,7 +18,10 @@ public class CreateRunbookCommand : ICommand, ISpaceScoped
     [System.Text.Json.Serialization.JsonIgnore]
     public int? ProjectId => Runbook?.ProjectId;
 
-    // Explicit top-level SpaceId (including middleware header injection) takes precedence;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasExplicitSpaceId => _spaceId.HasValue;
+
+    // Explicit top-level SpaceId (including middleware/controller header injection) takes precedence;
     // fall back to a positive legacy nested value when top-level SpaceId is omitted.
     public int? SpaceId
     {

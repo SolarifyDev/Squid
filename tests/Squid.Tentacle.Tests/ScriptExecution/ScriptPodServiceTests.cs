@@ -125,10 +125,30 @@ public class ScriptPodServiceTests : IDisposable
     }
 
     [Fact]
-    public void GetStatus_TrackedPodNotFound_RetainsTheTicketForVerifiedStop()
+    public void GetStatus_PodNotFound_ReturnsComplete()
     {
         var service = CreateService();
         var ticket = service.StartScript(MakeCommand("echo test")).Ticket;
+
+        _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
+            .Throws(new k8s.Autorest.HttpOperationException
+            {
+                Response = new k8s.Autorest.HttpResponseMessageWrapper(
+                    new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound), string.Empty)
+            });
+        SetupPodLogs("");
+
+        var status = service.GetStatus(new ScriptStatusRequest(ticket, 0));
+
+        status.State.ShouldBe(ProcessState.Complete);
+        status.ExitCode.ShouldBe(ScriptExitCodes.PodNotFound);
+    }
+
+    [Fact]
+    public void GetStatus_TrackedPodNotFound_RetainsTheTicketForVerifiedStop()
+    {
+        var service = CreateService();
+        var ticket = service.StartScript(MakeCommand("echo test", requireProcessTreeStop: true)).Ticket;
 
         _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
             .Throws(new k8s.Autorest.HttpOperationException
@@ -1818,7 +1838,7 @@ public class ScriptPodServiceTests : IDisposable
         return new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager, _ops.Object);
     }
 
-    private static StartScriptCommand MakeCommand(string scriptBody, string? mutexName = null, string? targetNamespace = null)
+    private static StartScriptCommand MakeCommand(string scriptBody, string? mutexName = null, string? targetNamespace = null, bool requireProcessTreeStop = false)
     {
         return new StartScriptCommand(
             new ScriptTicket(Guid.NewGuid().ToString("N")),
@@ -1830,7 +1850,8 @@ public class ScriptPodServiceTests : IDisposable
             null,
             TimeSpan.Zero)
         {
-            TargetNamespace = targetNamespace
+            TargetNamespace = targetNamespace,
+            RequireProcessTreeStop = requireProcessTreeStop
         };
     }
 

@@ -432,7 +432,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             _scripts[ticketId] = running;
             BeginReadOutput(process, running);
 
-            SaveRunningState(stateStore, ticketId, process);
+            SaveRunningState(stateStore, ticketId, process, command.RequireProcessTreeStop);
 
             // MUST come after the Running save above: a script that exits immediately would otherwise have
             // its Complete record overwritten by the stale Running snapshot.
@@ -496,7 +496,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         return stateStore;
     }
 
-    private static void SaveRunningState(IScriptStateStore stateStore, string ticketId, Process process)
+    private static void SaveRunningState(IScriptStateStore stateStore, string ticketId, Process process, bool requireProcessTreeStop)
     {
         stateStore.Save(new ScriptState
         {
@@ -507,7 +507,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             // can tell "same process still running" from "PID got recycled to an unrelated process".
             ProcessStartedAt = TryGetProcessStartTime(process),
             CreatedAt = DateTimeOffset.UtcNow,
-            StartedAt = DateTimeOffset.UtcNow
+            StartedAt = DateTimeOffset.UtcNow,
+            RequireProcessTreeStop = requireProcessTreeStop
         });
     }
 
@@ -1095,10 +1096,20 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 if (!known && (stateExists || hasTombstone))
                 {
                     if (tombstone != null)
-                        return new ScriptStatusResponse(ticket, ProcessState.Complete, tombstone.ExitCode, new List<ProcessOutput>(), lastLogSequence);
+                        return new ScriptStatusResponse(
+                            ticket,
+                            ProcessState.Complete,
+                            tombstone.State == ScriptStateV2.Completed ? tombstone.ExitCode : ScriptExitCodes.UnknownResult,
+                            new List<ProcessOutput>(),
+                            lastLogSequence);
 
                     if (persistedState?.IsComplete() == true)
-                        return new ScriptStatusResponse(ticket, ProcessState.Complete, persistedState.ExitCode ?? 0, new List<ProcessOutput>(), persistedState.NextLogSequence);
+                        return new ScriptStatusResponse(
+                            ticket,
+                            ProcessState.Complete,
+                            persistedState.ExitCode ?? ScriptExitCodes.UnknownResult,
+                            new List<ProcessOutput>(),
+                            persistedState.NextLogSequence);
 
                     _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: false, unverifiedGroupStop: true);
                     _ticketLedger.ClearLaunchIntent(ticket.TaskId);

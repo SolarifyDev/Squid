@@ -68,9 +68,13 @@ public partial class LocalScriptService
     public ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command)
     {
         var status = CancelLocal(command.Ticket, command.LastLogSequence, reportNaturalExit: true);
-        return status.State == ProcessState.Complete
-            ? ScriptV2Mapping.FromV1Terminal(status)
-            : ScriptV2Mapping.Pending(command.Ticket, command.LastLogSequence);
+        if (status.State != ProcessState.Complete)
+            return ScriptV2Mapping.Pending(command.Ticket, command.LastLogSequence);
+
+        if (status.ExitCode == ScriptExitCodes.UnknownResult && !status.StopConfirmed)
+            return ScriptV2Mapping.Lost(command.Ticket, status.Logs, status.NextLogSequence);
+
+        return ScriptV2Mapping.FromV1Terminal(status);
     }
 
     public CompleteScriptResponseV2 CompleteScript(CompleteScriptCommandV2 command)
