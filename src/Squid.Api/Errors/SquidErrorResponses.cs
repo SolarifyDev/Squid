@@ -241,11 +241,7 @@ public static class SquidErrorResponses
     private static string RunbookErrorKind(Exception exception) => exception is RunbookValidationException validation ? validation.Code : null;
 
     // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
-    private static SquidResponse ResponseFor(Exception exception) => exception switch
-    {
-        PlanConfirmationRequiredException confirmation => new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation },
-        _ => new SquidResponse()
-    };
+    private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();
 
     private static string IdempotencyErrorKind(Exception exception) => exception switch
     {

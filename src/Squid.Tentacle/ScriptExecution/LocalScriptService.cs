@@ -378,9 +378,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
                 if (OperatingSystem.IsWindows() && requireProcessTreeStop)
                 {
-                    _ticketLedger.RecordWindowsJobOwner(ticketId, CurrentProcessEpoch, Environment.ProcessId, CurrentProcessStartedAt);
                     try
                     {
+                        _ticketLedger.RecordWindowsJobOwner(ticketId, CurrentProcessEpoch, Environment.ProcessId, CurrentProcessStartedAt);
                         ConfigureWindowsStartInfoForTests?.Invoke(startInfo);
                     }
                     catch
@@ -439,8 +439,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             isolationHandle = null;
 
-            _scripts[ticketId] = running;
             BeginReadOutput(process, running);
+            _scripts[ticketId] = running;
 
             SaveRunningState(stateStore, ticketId, process, command.RequireProcessTreeStop);
 
@@ -469,7 +469,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                     Log.Warning(fenceError, "Could not finish recording failed launch for ticket {TicketId}", ticketId);
                 }
             }
-            else if (!requireProcessTreeStop)
+            else if (!keepWorkspaceOnFailure)
             {
                 _cancellationRegistry.Cleanup(command.ScriptTicket);
             }
@@ -1047,7 +1047,11 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     }
 
     private ScriptStatusResponse CancelLocal(ScriptTicket ticket, long lastLogSequence, bool reportNaturalExit = false)
+        => CancelLocal(ticket, lastLogSequence, reportNaturalExit, out _);
+
+    private ScriptStatusResponse CancelLocal(ScriptTicket ticket, long lastLogSequence, bool reportNaturalExit, out bool resultLost)
     {
+        resultLost = false;
         if (TryHandCancelToStarter(ticket)) return PendingStop(ticket, lastLogSequence);
 
         RunningScript running;
@@ -1111,6 +1115,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                     CleanupWorkDir(workDir);
                     _cancellationRegistry.Cleanup(ticket);
 
+                    resultLost = tombstone != null
+                        ? tombstone.State == ScriptStateV2.ResultLost
+                        : persistedState?.IsComplete() == true && !persistedState.ExitCode.HasValue;
                     var strictExitCode = tombstone != null
                         ? (tombstone.State == ScriptStateV2.Completed ? tombstone.ExitCode : ScriptExitCodes.UnknownResult)
                         : persistedState?.IsComplete() == true
@@ -1127,20 +1134,26 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 if (!known && (stateExists || hasTombstone))
                 {
                     if (tombstone != null)
+                    {
+                        resultLost = tombstone.State == ScriptStateV2.ResultLost;
                         return new ScriptStatusResponse(
                             ticket,
                             ProcessState.Complete,
                             tombstone.State == ScriptStateV2.Completed ? tombstone.ExitCode : ScriptExitCodes.UnknownResult,
                             new List<ProcessOutput>(),
                             lastLogSequence);
+                    }
 
                     if (persistedState?.IsComplete() == true)
+                    {
+                        resultLost = !persistedState.ExitCode.HasValue;
                         return new ScriptStatusResponse(
                             ticket,
                             ProcessState.Complete,
                             persistedState.ExitCode ?? ScriptExitCodes.UnknownResult,
                             new List<ProcessOutput>(),
                             persistedState.NextLogSequence);
+                    }
 
                     _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: false, unverifiedGroupStop: true);
                     _ticketLedger.ClearLaunchIntent(ticket.TaskId);
@@ -1158,6 +1171,23 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 else _ticketLedger.ConfirmStartFence(ticket.TaskId);
                 _ticketLedger.ClearLaunchIntent(ticket.TaskId);
                 _cancellationRegistry.Cleanup(ticket);
+
+                if (known && (tombstone != null || persistedState?.IsComplete() == true))
+                {
+                    resultLost = tombstone != null
+                        ? tombstone.State == ScriptStateV2.ResultLost
+                        : !persistedState!.ExitCode.HasValue;
+                    var preservedExitCode = tombstone != null
+                        ? (tombstone.State == ScriptStateV2.Completed ? tombstone.ExitCode : ScriptExitCodes.UnknownResult)
+                        : persistedState!.ExitCode ?? ScriptExitCodes.UnknownResult;
+                    var preservedNextSeq = persistedState?.IsComplete() == true ? persistedState.NextLogSequence : lastLogSequence;
+                    return new ScriptStatusResponse(ticket, ProcessState.Complete, preservedExitCode, new List<ProcessOutput>(), preservedNextSeq)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = true
+                    };
+                }
+
                 return Stopped(ticket, lastLogSequence, known, known ? null : ScriptTombstoneStore.StopFenceEpoch);
             }
 

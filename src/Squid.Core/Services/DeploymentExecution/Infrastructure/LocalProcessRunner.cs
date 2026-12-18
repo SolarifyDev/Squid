@@ -87,14 +87,26 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         catch (OperationCanceledException) when (timeoutCts is { IsCancellationRequested: true } && !ct.IsCancellationRequested)
         {
             TryKillProcess(process);
+            try { process.CancelOutputRead(); } catch { }
+            try { process.CancelErrorRead(); } catch { }
             Log.Warning("[Deploy] Local process timed out after {Timeout}", timeout!.Value);
+
+            List<string> logSnapshot;
+            List<string> stderrSnapshot;
+            List<ScriptOutputLine> outputSnapshot;
+            lock (logLock)
+            {
+                logSnapshot = logLines.ToList();
+                stderrSnapshot = stderrLines.ToList();
+                outputSnapshot = outputLines.ToList();
+            }
 
             return new ScriptExecutionResult
             {
                 Success = false,
-                LogLines = logLines,
-                StderrLines = stderrLines,
-                UnacknowledgedOutput = outputLines,
+                LogLines = logSnapshot,
+                StderrLines = stderrSnapshot,
+                UnacknowledgedOutput = outputSnapshot,
                 ExitCode = ScriptExitCodes.Timeout
             };
         }

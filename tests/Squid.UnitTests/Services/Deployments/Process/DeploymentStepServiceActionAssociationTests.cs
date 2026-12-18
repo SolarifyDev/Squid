@@ -88,13 +88,7 @@ public class DeploymentStepServiceActionAssociationTests
         mocks.ActionEnvironment.Setup(p => p.GetActionEnvironmentsByActionIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionEnvironment> { new() { ActionId = 1, EnvironmentId = 5 }, new() { ActionId = 1, EnvironmentId = 10 } });
 
-        var result = await service.GetDeploymentStepAsync(
-            new Squid.Message.Requests.Deployments.Process.Step.GetDeploymentStepRequest
-            {
-                Id = 1,
-                ProcessId = 1
-            },
-            CancellationToken.None);
+        var result = await service.GetDeploymentStepByIdAsync(1, CancellationToken.None);
 
         result.Data.Actions[0].Environments.ShouldBe(new List<int> { 5, 10 });
     }
@@ -107,13 +101,7 @@ public class DeploymentStepServiceActionAssociationTests
         mocks.ActionExcludedEnvironment.Setup(p => p.GetActionExcludedEnvironmentsByActionIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionExcludedEnvironment> { new() { ActionId = 1, EnvironmentId = 99 } });
 
-        var result = await service.GetDeploymentStepAsync(
-            new Squid.Message.Requests.Deployments.Process.Step.GetDeploymentStepRequest
-            {
-                Id = 1,
-                ProcessId = 1
-            },
-            CancellationToken.None);
+        var result = await service.GetDeploymentStepByIdAsync(1, CancellationToken.None);
 
         result.Data.Actions[0].ExcludedEnvironments.ShouldBe(new List<int> { 99 });
     }
@@ -126,13 +114,7 @@ public class DeploymentStepServiceActionAssociationTests
         mocks.ActionChannel.Setup(p => p.GetActionChannelsByActionIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionChannel> { new() { ActionId = 1, ChannelId = 20 } });
 
-        var result = await service.GetDeploymentStepAsync(
-            new Squid.Message.Requests.Deployments.Process.Step.GetDeploymentStepRequest
-            {
-                Id = 1,
-                ProcessId = 1
-            },
-            CancellationToken.None);
+        var result = await service.GetDeploymentStepByIdAsync(1, CancellationToken.None);
 
         result.Data.Actions[0].Channels.ShouldBe(new List<int> { 20 });
     }

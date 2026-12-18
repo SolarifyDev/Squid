@@ -35,6 +35,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
     // Tickets whose injected terminal result means "the agent lost track of this script" (V2 reports ResultLost, not a real exit code).
     private readonly ConcurrentDictionary<string, byte> _lostResults = new();
+    // Normal-deployment tickets already settled via best-effort cancel (so repeated CancelScript returns immediately without entering strict pod-stop verification).
+    private readonly ConcurrentDictionary<string, byte> _bestEffortCanceled = new();
 
     // Tickets being launched right now (a V1/V2 Start, or a queued script leaving the pending queue), from the claim until the launch ends.
     private readonly ConcurrentDictionary<string, byte> _startsInFlight = new();
@@ -359,7 +361,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
             return !cancelled;
         }
-        catch (Exception ex) when (!IsUncertainPodCreate(ex) && !_ticketLedger.HasPodActivationIntent(ticketId)
+        catch (Exception ex) when ((!_ticketLedger.HasLaunchIntent(ticketId)
+            || (!IsUncertainPodCreate(ex) && !_ticketLedger.HasPodActivationIntent(ticketId)))
             && !_scripts.ContainsKey(ticketId))
         {
             _ticketLedger.ClearLaunchIntent(ticketId);
@@ -641,6 +644,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         _podStopsRequested[ticketId] = 0;
     }
 
+    internal bool HasPendingPodStop(string ticketId) => _podStopsRequested.ContainsKey(ticketId);
+
     internal bool HasInterruptedLaunch(ScriptStateFile state)
         => state.LaunchPending && _ticketLedger.HasLaunchIntent(state.TicketId);
 
@@ -706,7 +711,29 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             {
                 if (startupDiag.IsPermanent)
                 {
-                    logs.Insert(0, new ProcessOutput(ProcessOutputSource.StdErr, $"Pod startup failed — {startupDiag.Message}"));
+                    var failureMessage = $"Pod startup failed — {startupDiag.Message}";
+                    if (ctx.RequireProcessTreeStop)
+                    {
+                        var podUid = _podManager.TryGetPodUid(ctx.PodName);
+                        var timeout = new PendingPodTimeout(podUid ?? string.Empty, ScriptExitCodes.PodStartupFailed, failureMessage);
+                        lock (_ticketLocks.For(ctx.TicketId))
+                        {
+                            if (_scripts.TryGetValue(ctx.TicketId, out var tracked) && tracked == ctx && ctx.PendingTimeout == null
+                                && !_startsInFlight.ContainsKey(ctx.TicketId) && !_podStopsInProgress.ContainsKey(ctx.TicketId)
+                                && !_podStopsRequested.ContainsKey(ctx.TicketId))
+                            {
+                                _ticketLedger.RecordPendingPodTimeout(ctx.TicketId, timeout);
+                                _podStopsRequested[ctx.TicketId] = 0;
+                                ctx.PendingTimeout = timeout;
+                            }
+                        }
+
+                        var stopped = CancelPodScript(request.Ticket, request.LastLogSequence);
+                        if (stopped.State == ProcessState.Complete) return stopped;
+                        return new ScriptStatusResponse(request.Ticket, ProcessState.Running, 0, logs, ctx.LogSequence);
+                    }
+
+                    logs.Insert(0, new ProcessOutput(ProcessOutputSource.StdErr, failureMessage));
 
                     return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ScriptExitCodes.PodStartupFailed, logs, ctx.LogSequence);
                 }
@@ -776,6 +803,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private ScriptStatusResponse CompleteTerminal(ScriptTicket ticket, ScriptStatusResponse terminal, Func<ScriptStatusResponse, bool>? recordFinal)
     {
         _lostResults.TryRemove(ticket.TaskId, out _);
+        _bestEffortCanceled.TryRemove(ticket.TaskId, out _);
 
         if (recordFinal?.Invoke(terminal) ?? true)
             DeletePersistedStateIfAny(WorkspaceFor(ticket.TaskId));
@@ -878,7 +906,11 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     internal Action? BeforeCancelCoreHookForTests { get; set; }
 
     private ScriptStatusResponse CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue = true)
+        => CancelPodScript(ticket, lastLogSequence, processQueue, out _);
+
+    private ScriptStatusResponse CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue, out bool resultLost)
     {
+        resultLost = false;
         var ticketId = ticket.TaskId;
         if (!ScriptTombstoneStore.IsValidTicketId(ticketId))
             throw new ArgumentException("Invalid script ticket.", nameof(ticket));
@@ -915,8 +947,9 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             var stateStore = _stateStoreFactory.Create(workspaceDir);
             var persistedStateExists = stateStore.Exists();
             var tombstone = Tombstones.TryRead(ticketId);
+            var isBestEffortCanceled = _bestEffortCanceled.ContainsKey(ticketId);
             var hasNormalArtifact = pod != null || queued || stateFile != null || persistedStateExists
-                || tombstone != null;
+                || tombstone != null || isBestEffortCanceled;
             var requireStrictStop = pod?.RequireProcessTreeStop == true
                 || stateFile?.RequireProcessTreeStop == true
                 || _ticketLedger.HasLaunchIntent(ticketId)
@@ -928,13 +961,22 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             {
                 if (pod == null && !queued)
                 {
+                    if (_terminalResults.TryGetValue(ticketId, out var cachedTerminal))
+                    {
+                        resultLost = _lostResults.ContainsKey(ticketId);
+                        return cachedTerminal.Response;
+                    }
+
                     if (tombstone != null)
+                    {
+                        resultLost = tombstone.State == ScriptStateV2.ResultLost;
                         return new ScriptStatusResponse(
                             ticket,
                             ProcessState.Complete,
-                            tombstone.State == Squid.Message.Contracts.Tentacle.V2.ScriptStateV2.Completed ? tombstone.ExitCode : ScriptExitCodes.UnknownResult,
+                            tombstone.State == ScriptStateV2.Completed ? tombstone.ExitCode : ScriptExitCodes.UnknownResult,
                             new List<ProcessOutput>(),
                             lastLogSequence);
+                    }
 
                     if (persistedStateExists)
                     {
@@ -942,12 +984,15 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                         {
                             var persisted = stateStore.Load();
                             if (persisted.IsComplete())
+                            {
+                                resultLost = !persisted.ExitCode.HasValue;
                                 return new ScriptStatusResponse(
                                     ticket,
                                     ProcessState.Complete,
                                     persisted.ExitCode ?? ScriptExitCodes.UnknownResult,
                                     new List<ProcessOutput>(),
                                     persisted.NextLogSequence);
+                            }
                         }
                         catch (Exception ex) { Log.Debug(ex, "Could not load persisted script state for ticket {TicketId}", ticketId); }
                     }
@@ -975,6 +1020,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                         bestEffortStopped = existingTerminal.Response;
 
                     _terminalResults[ticketId] = (bestEffortStopped, DateTimeOffset.UtcNow);
+                    _bestEffortCanceled[ticketId] = 0;
                     BetweenPublishAndForgetHookForTests?.Invoke();
                     _lostResults.TryRemove(ticketId, out _);
                     if (queued && _pendingScripts.TryRemove(ticketId, out _)) Interlocked.Decrement(ref _pendingCount);
@@ -1038,6 +1084,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 }
                 else if (pod == null && Tombstones.TryRead(ticketId) is { } existingTombstone)
                 {
+                    resultLost = existingTombstone.State == ScriptStateV2.ResultLost;
                     var tombstoneExitCode = existingTombstone.State == ScriptStateV2.Completed
                         ? existingTombstone.ExitCode
                         : ScriptExitCodes.UnknownResult;
@@ -1052,7 +1099,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
                 _terminalResults[ticketId] = (stopped, DateTimeOffset.UtcNow);
                 BetweenPublishAndForgetHookForTests?.Invoke();
-                _lostResults.TryRemove(ticketId, out _);
+                if (resultLost) _lostResults[ticketId] = 0;
+                else _lostResults.TryRemove(ticketId, out _);
                 if (queued && _pendingScripts.TryRemove(ticketId, out _)) Interlocked.Decrement(ref _pendingCount);
                 if (pod != null) _scripts.TryRemove(ticketId, out _);
                 _podStopsRequested.TryRemove(ticketId, out _);
@@ -1136,7 +1184,10 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         foreach (var kvp in _terminalResults)
         {
             if (kvp.Value.CreatedAt < cutoff && _terminalResults.TryRemove(kvp.Key, out _))
+            {
                 _lostResults.TryRemove(kvp.Key, out _);
+                _bestEffortCanceled.TryRemove(kvp.Key, out _);
+            }
         }
     }
 

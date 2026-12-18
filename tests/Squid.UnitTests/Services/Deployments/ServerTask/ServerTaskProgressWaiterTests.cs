@@ -2,7 +2,6 @@ using System.Linq;
 using System.Diagnostics;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
-using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Settings.ServerTask;
@@ -244,7 +243,7 @@ public class ServerTaskProgressWaiterTests
         _taskReads.Enqueue(TaskIn("Failed"));
 
         var clock = Stopwatch.StartNew();
-        var update = await new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = 50, OutcomeSettleMilliseconds = 300 }, new McpSetting(), runbookTaskAccessGuard: Mock.Of<IRunbookTaskAccessGuard>()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 20 });
+        var update = await new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = 50, OutcomeSettleMilliseconds = 300 }, new McpSetting()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 20 });
 
         update.IsCompleted.ShouldBeTrue();
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2));
@@ -281,7 +280,7 @@ public class ServerTaskProgressWaiterTests
         new ServerTaskProgressWaitSetting().OutcomeSettleMilliseconds.ShouldBe(3000);
     }
 
-    private ServerTaskProgressWaiter WaiterWith(int pollMilliseconds, int maxResultChars = McpSetting.DefaultMaxResultChars) => new(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting { MaxResultChars = maxResultChars }, runbookTaskAccessGuard: Mock.Of<IRunbookTaskAccessGuard>());
+    private ServerTaskProgressWaiter WaiterWith(int pollMilliseconds, int maxResultChars = McpSetting.DefaultMaxResultChars) => new(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting { MaxResultChars = maxResultChars });
 
     private async Task<(Squid.Message.Models.Deployments.ServerTask.ServerTaskProgressUpdateDto Update, TimeSpan Elapsed)> TimedWaitAsync(WaitServerTaskProgressRequest request)
     {

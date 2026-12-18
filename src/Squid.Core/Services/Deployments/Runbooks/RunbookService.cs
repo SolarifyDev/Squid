@@ -183,6 +183,9 @@ public class RunbookService(
                 spaceId,
                 ct).ConfigureAwait(false);
 
+            await EnsureEnvironmentScopeForPermissionAsync(project, runbook.AllowedEnvironmentIds ?? [], Permission.RunbookEdit, ct)
+                .ConfigureAwait(false);
+
             var currentPolicy = runbook.RunRetentionPolicy ?? new(RunbookRunRetentionMode.Default);
             if (model.RunRetentionPolicy is { } policy && currentPolicy != policy)
             {
@@ -193,6 +196,8 @@ public class RunbookService(
 
             if (requestedAllowedEnvironmentIds != null)
             {
+                await EnsureEnvironmentScopeForPermissionAsync(project, requestedAllowedEnvironmentIds, Permission.RunbookEdit, ct)
+                    .ConfigureAwait(false);
                 await EnsureCanChangeAllowedEnvironmentsAsync(project, runbook.AllowedEnvironmentIds, requestedAllowedEnvironmentIds, ct)
                     .ConfigureAwait(false);
 
@@ -663,6 +668,7 @@ public class RunbookService(
             SortOrder = environment.SortOrder,
             UseGuidedFailure = environment.UseGuidedFailure,
             AllowDynamicInfrastructure = environment.AllowDynamicInfrastructure,
+            IsProtected = environment.IsProtected,
             LastModifiedDate = environment.LastModifiedDate,
             LastModifiedBy = environment.LastModifiedBy
         };

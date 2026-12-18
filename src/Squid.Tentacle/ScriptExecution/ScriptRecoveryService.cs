@@ -104,12 +104,12 @@ public class ScriptRecoveryService
         }
     }
 
-    // A Secret can outlive its queued ticket (the agent stopped before deleting it): a ticket whose pod RecoverScripts re-attached is running, not lost.
+    // A Secret can outlive its queued ticket (the agent stopped before deleting it): a ticket whose pod RecoverScripts re-attached or scheduled for verified stop is not lost.
     private static void InjectFailureUnlessReattached(string ticketId, ScriptPodService service)
     {
-        if (service.ActiveScripts.ContainsKey(ticketId))
+        if (service.ActiveScripts.ContainsKey(ticketId) || service.HasPendingPodStop(ticketId))
         {
-            Log.Information("Pending script Secret for {TicketId} is stale: its pod was re-attached, keeping it running", ticketId);
+            Log.Information("Pending script Secret for {TicketId} is stale: its pod was re-attached or pending verified stop, skipping failure injection", ticketId);
             return;
         }
 

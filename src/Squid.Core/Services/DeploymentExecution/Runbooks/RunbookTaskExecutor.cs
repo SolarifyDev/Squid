@@ -125,6 +125,7 @@ public sealed class RunbookTaskExecutor(
     {
         var serverTaskId = run.ServerTaskId;
         var lifecycleStarted = false;
+        var succeeded = false;
         DeploymentTaskContext context = null;
         try
         {
@@ -146,9 +147,7 @@ public sealed class RunbookTaskExecutor(
             await serverTaskService
                 .TransitionStateAsync(serverTaskId, TaskState.Executing, TaskState.Success, owner, cancellationToken)
                 .ConfigureAwait(false);
-
-            await AnnounceOutcomeAsync(new DeploymentSucceededEvent(new DeploymentEventContext())).ConfigureAwait(false);
-            await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            succeeded = true;
         }
         catch (Exception exception)
         {
@@ -205,6 +204,20 @@ public sealed class RunbookTaskExecutor(
                 Log.Warning("[Runbook] Task {TaskId} cleanup timed out after {TimeoutSeconds:0}s; leaving active for lease reaper recovery",
                     serverTaskId, CleanupTimeout.TotalSeconds);
                 return;
+            }
+        }
+
+        if (succeeded && lifecycleStarted)
+        {
+            try
+            {
+                await AnnounceOutcomeAsync(new DeploymentSucceededEvent(new DeploymentEventContext())).ConfigureAwait(false);
+                await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "[Runbook] Failed to announce success outcome for task {TaskId}", serverTaskId);
+                await logWriter.TryCloseRunningNodesAsync(serverTaskId).ConfigureAwait(false);
             }
         }
 
@@ -338,6 +351,7 @@ public sealed class RunbookTaskExecutor(
         var secrets = new List<string>();
         if (context.Variables != null)
             secrets.AddRange(context.Variables.Where(v => v.IsSensitive && !string.IsNullOrEmpty(v.Value)).Select(v => v.Value));
+        secrets.AddRange(context.CapturedSensitiveValues.Where(v => !string.IsNullOrEmpty(v)));
         if (context.AllTargetsContext != null)
         {
             foreach (var target in context.AllTargetsContext)
@@ -350,8 +364,16 @@ public sealed class RunbookTaskExecutor(
         {
             foreach (var prop in context.Steps.SelectMany(s => s.Actions ?? []).SelectMany(a => a.Properties ?? []))
             {
-                if (SecretActionProperties.IsSecret(prop.PropertyName) && !string.IsNullOrEmpty(prop.PropertyValue))
-                    secrets.Add(prop.PropertyValue);
+                if (prop == null
+                    || !SecretActionProperties.IsSecret(prop.PropertyName)
+                    || string.IsNullOrWhiteSpace(prop.PropertyValue)
+                    || SecretActionProperties.LooksEncrypted(prop.PropertyValue)
+                    || SecretActionProperties.HoldsNoSecret(prop.PropertyValue))
+                {
+                    continue;
+                }
+
+                secrets.AddRange(Lifecycle.Handlers.DeploymentActivityLogger.ExtractActionPropertySecrets(prop.PropertyValue));
             }
         }
 

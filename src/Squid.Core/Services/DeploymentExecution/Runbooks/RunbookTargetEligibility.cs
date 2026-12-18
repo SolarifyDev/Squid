@@ -104,7 +104,7 @@ internal static class RunbookTargetEligibility
                 continue;
 
             var stepRoles = StepRoleMatcher.RequiredRolesSet(step.Properties);
-            var actionRoles = action.MachineRoles.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var actionRoles = (action.MachineRoles ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             foreach (var machine in machineList)
             {

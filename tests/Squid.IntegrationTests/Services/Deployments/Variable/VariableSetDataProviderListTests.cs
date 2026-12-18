@@ -44,28 +44,18 @@ public class VariableSetDataProviderListTests : IntegrationTestBase<VariableSetD
             ---
             SELECT count(*)::int
             FROM variable_set AS v
-            WHERE v.owner_type <> 4 AND v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (CASE
+            WHERE v.owner_type <> 4 AND v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (v.owner_type <> 1 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
-                WHEN v.owner_type = 4 THEN 2147483647
-            END IS NULL OR CASE
-                WHEN v.owner_type = 1 THEN v.owner_id
-                WHEN v.owner_type = 4 THEN 2147483647
             END <= 0 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
-                WHEN v.owner_type = 4 THEN 2147483647
             END = 301)
             ---
             SELECT v.id, v.created_by, v.created_date, v.description, v.last_modified_by, v.last_modified_date, v.name, v.owner_id, v.owner_type, v.related_document_ids, v.space_id, v.version
             FROM variable_set AS v
-            WHERE v.owner_type <> 4 AND v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (CASE
+            WHERE v.owner_type <> 4 AND v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (v.owner_type <> 1 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
-                WHEN v.owner_type = 4 THEN 2147483647
-            END IS NULL OR CASE
-                WHEN v.owner_type = 1 THEN v.owner_id
-                WHEN v.owner_type = 4 THEN 2147483647
             END <= 0 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
-                WHEN v.owner_type = 4 THEN 2147483647
             END = 301)
             LIMIT @__p_3 OFFSET @__p_3
             """

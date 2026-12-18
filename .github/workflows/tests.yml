@@ -163,4 +163,4 @@ jobs:
       - name: Run Runbook HTTP and Tentacle E2E
         run: >-
           dotnet test tests/Squid.E2ETests/Squid.E2ETests.csproj --configuration Release --no-restore
-          --filter 'FullyQualifiedName~RunbookApiE2ETests|FullyQualifiedName~RunbookExecutionE2ETests|FullyQualifiedName~TentaclePollingE2ETests'
+          --filter 'FullyQualifiedName~RunbookApiE2ETests|FullyQualifiedName~RunbookExecutionE2ETests|FullyQualifiedName~RunbookPollingE2ETests'

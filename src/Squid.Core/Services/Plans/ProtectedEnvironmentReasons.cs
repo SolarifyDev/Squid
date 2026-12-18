@@ -93,7 +93,10 @@ public sealed class ProtectedEnvironmentReasons(IRepository repository, IResourc
     {
         var referenced = MessageScopeDeclarations.ReferencesFor(message.GetType()).SelectMany(declaration => MessageScopeDeclarations.ReadIds(declaration, message).Select(id => (declaration.Kind, id)));
 
-        return targets.Where(t => t.Found).Select(t => (t.Kind, t.Id)).Concat(referenced);
+        // Executing a Runbook only affects the explicit EnvironmentId target, not every environment in AllowedEnvironmentIds.
+        var foundTargets = targets.Where(t => t.Found && !(message is RunRunbookCommand && t.Kind == Squid.Message.Enums.ResourceKind.Runbook));
+
+        return foundTargets.Select(t => (t.Kind, t.Id)).Concat(referenced);
     }
 
     /// <summary>The spaces an operation's resolved targets are in (a target that matches nothing, or of no space, adds none).</summary>

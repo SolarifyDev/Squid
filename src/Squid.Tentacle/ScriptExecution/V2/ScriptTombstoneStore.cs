@@ -462,6 +462,16 @@ public sealed class ScriptTombstoneStore
     {
         if (!Directory.Exists(_directory)) return 0;
 
+        var removed = PruneTombstonesOnly();
+        removed += PruneSettledMarkers(LocalMarkerSuffixes, protectedTickets);
+
+        return removed;
+    }
+
+    private int PruneTombstonesOnly()
+    {
+        if (!Directory.Exists(_directory)) return 0;
+
         var files = new DirectoryInfo(_directory).GetFiles("*.json").OrderBy(f => f.LastWriteTimeUtc).ToList();
         var cutoff = _clock() - _retention;
         var doomed = files.Where(f => f.LastWriteTimeUtc < cutoff.UtcDateTime).ToList();
@@ -469,10 +479,7 @@ public sealed class ScriptTombstoneStore
 
         doomed.AddRange(survivors.Take(Math.Max(0, survivors.Count - _maxEntries)));
 
-        var removed = doomed.Count(TryDelete);
-        removed += PruneSettledMarkers(LocalMarkerSuffixes, protectedTickets);
-
-        return removed;
+        return doomed.Count(TryDelete);
     }
 
     private int PruneSettledMarkers(HashSet<string> targetSuffixes, IReadOnlySet<string>? protectedTickets)
@@ -559,7 +566,7 @@ public sealed class ScriptTombstoneStore
             _lastPrune = _clock();
         }
 
-        Prune();
+        PruneTombstonesOnly();
     }
 
     private string PathFor(string ticketId) => Path.Combine(_directory, ticketId + ".json");

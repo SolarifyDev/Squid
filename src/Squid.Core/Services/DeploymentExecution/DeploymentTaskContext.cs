@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Packages;
@@ -35,6 +36,7 @@ public class DeploymentTaskContext
 
     // Variables — deployment-level only, not polluted by endpoint variables
     public List<VariableDto> Variables { get; set; }
+    internal ConcurrentBag<string> CapturedSensitiveValues { get; } = new();
 
     // Targets
     public List<Machine> AllTargets { get; set; } = new();

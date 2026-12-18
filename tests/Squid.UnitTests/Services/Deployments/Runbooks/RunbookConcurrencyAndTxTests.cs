@@ -259,7 +259,10 @@ public class RunbookConcurrencyAndTxTests
                 loadedInsideTx = txStarted;
                 return space;
             });
-        spaceDataProvider.Setup(s => s.DeleteAsync(space, true, It.IsAny<CancellationToken>()))
+        spaceDataProvider.Setup(s => s.DeleteWithAsync(
+                space,
+                It.IsAny<Func<System.Data.Common.DbTransaction, CancellationToken, Task>>(),
+                It.IsAny<CancellationToken>()))
             .Returns(() =>
             {
                 deletedInsideTx = txStarted;
@@ -296,6 +299,7 @@ public class RunbookConcurrencyAndTxTests
             Mock.Of<IUserRoleDataProvider>(),
             Mock.Of<IBuiltInFeedProvisioner>(),
             Mock.Of<IDefaultMachinePolicyProvisioner>(),
+            Mock.Of<Squid.Core.Services.Assistant.Conversations.IAssistantConversationStore>(),
             runbookAggregateDataProvider: Mock.Of<IRunbookAggregateDataProvider>(),
             genericDataProvider: genericDataProvider.Object);
 

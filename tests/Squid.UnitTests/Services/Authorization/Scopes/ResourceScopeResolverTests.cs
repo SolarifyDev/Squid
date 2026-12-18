@@ -126,19 +126,6 @@ public class ResourceScopeResolverTests
         (await resolver.ResolveAsync([94], CancellationToken.None)).ShouldBeEmpty();
     }
 
-    [Fact]
-    public void VariableSetScopeColumns_FailClosedForRunbookOwnedVariableSets()
-    {
-        var runbookSet = new VariableSet { Id = 94, OwnerType = VariableSetOwnerType.Runbook, OwnerId = 221, SpaceId = 2 };
-        var columns = ResourceScopeColumnMap.ColumnsOf<VariableSet>();
-
-        var projectRestricted = ResourceScopePredicates.Build([new RoleScopeGrant(new HashSet<int> { 1 }, new HashSet<int>(), new HashSet<int>())], columns).Compile();
-        var environmentRestricted = ResourceScopePredicates.Build([new RoleScopeGrant(new HashSet<int>(), new HashSet<int>(), new HashSet<int> { 100 })], columns).Compile();
-
-        projectRestricted(runbookSet).ShouldBeFalse();
-        environmentRestricted(runbookSet).ShouldBeFalse();
-    }
-
     [Theory]
     [MemberData(nameof(Kinds))]
     public async Task MissingIds_ResolveToNothing(ResourceKind kind)

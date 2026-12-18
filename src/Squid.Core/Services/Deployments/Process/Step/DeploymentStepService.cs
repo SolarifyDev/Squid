@@ -116,10 +116,7 @@ public class DeploymentStepService : IDeploymentStepService
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
     }
 
-    public Task<DeploymentStepCreatedEvent> InsertDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken) =>
-        InsertStepCoreAsync(command, stepOrder, cancellationToken);
-
-    private async Task<DeploymentStepCreatedEvent> InsertStepCoreAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
+    public async Task<DeploymentStepCreatedEvent> InsertDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
     {
         // The importer and deployment-plan applier have already authorized the parent operation.
         await _processContextGuard.ResolveProjectDeploymentAsync(command.ProcessId, command.ProjectId, NormalizeSpaceId(command.SpaceId), command.RunbookId,
@@ -696,7 +693,7 @@ public class DeploymentStepService : IDeploymentStepService
         if (action.Id is > 0)
         {
             if (!existingActionsById.TryGetValue(action.Id.Value, out var existingAction))
-                throw new InvalidOperationException($"DeploymentAction {action.Id.Value} does not belong to DeploymentStep {stepId}.");
+                throw new ProcessContextMismatchException($"DeploymentAction {action.Id.Value} does not belong to DeploymentStep {stepId}.");
 
             if (!retainedActionIds.Add(existingAction.Id))
                 throw new ProcessContextMismatchException("A deployment action cannot be submitted more than once.");

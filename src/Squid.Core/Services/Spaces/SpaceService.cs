@@ -40,7 +40,7 @@ public class SpaceService(
     IUserRoleDataProvider userRoleDataProvider,
     IBuiltInFeedProvisioner builtInFeeds,
     IDefaultMachinePolicyProvisioner defaultMachinePolicies,
-    IAssistantConversationStore assistantConversations = null,
+    IAssistantConversationStore assistantConversations,
     IRunbookAggregateDataProvider runbookAggregateDataProvider = null,
     IGenericDataProvider genericDataProvider = null) : ISpaceService
 {
@@ -140,17 +140,10 @@ public class SpaceService(
 
             await CleanupSpaceManagersAsync(space, token).ConfigureAwait(false);
 
-            if (assistantConversations != null)
-            {
-                await spaceDataProvider.DeleteWithAsync(
-                    space,
-                    (transaction, innerToken) => assistantConversations.DeleteBySpaceAsync(id, transaction, innerToken),
-                    token).ConfigureAwait(false);
-            }
-            else
-            {
-                await spaceDataProvider.DeleteAsync(space, ct: token).ConfigureAwait(false);
-            }
+            await spaceDataProvider.DeleteWithAsync(
+                space,
+                (transaction, innerToken) => assistantConversations.DeleteBySpaceAsync(id, transaction, innerToken),
+                token).ConfigureAwait(false);
         }
 
         if (genericDataProvider != null)

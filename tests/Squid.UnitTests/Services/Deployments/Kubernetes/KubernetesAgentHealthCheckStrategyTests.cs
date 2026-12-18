@@ -318,7 +318,7 @@ public class KubernetesAgentHealthCheckStrategyTests
     }
 
     [Fact]
-    public void InspectRbacMetadata_MultipleDeniedPermissions_ReportsAccurateVerbsAndResources()
+    public void InspectRbacMetadata_MultipleDeniedPermissions_ReportsAccurateResources()
     {
         var detail = KubernetesAgentHealthCheckStrategy.InspectRbacMetadata(new Dictionary<string, string>
         {
@@ -329,25 +329,24 @@ public class KubernetesAgentHealthCheckStrategyTests
         });
 
         detail.ShouldNotBeNull();
-        detail.ShouldContain("create pods");
+        detail.ShouldContain("pods");
         detail.ShouldNotContain("patch pods");
-        detail.ShouldContain("create secrets");
+        detail.ShouldContain("secrets");
         detail.ShouldNotContain("configmaps");
     }
 
     [Theory]
-    [InlineData("kubernetes.canCreatePods", "create pods")]
-    [InlineData("kubernetes.canCreateConfigMaps", "create configmaps")]
-    [InlineData("kubernetes.canCreateSecrets", "create secrets")]
-    public async Task CheckHealth_AnyDeployCriticalRbacFalse_ReportsUnhealthy(string failingKey, string expectedPermission)
+    [InlineData("kubernetes.canCreatePods")]
+    [InlineData("kubernetes.canCreateConfigMaps")]
+    [InlineData("kubernetes.canCreateSecrets")]
+    public async Task CheckHealth_AnyDeployCriticalRbacFalse_ReportsUnhealthy(string failingKey)
     {
         // Each of these permissions is critical for at least one of Squid's
-        // normal deploy paths (RunScript / DeployYaml / DeployContainers / Helm).
+        // deploy paths (RunScript / DeployYaml / DeployContainers / Helm).
         // Failing ANY of them → unhealthy.
         var allPerms = new Dictionary<string, string>
         {
             ["kubernetes.canCreatePods"] = "yes",
-            ["kubernetes.canPatchPods"] = "yes",
             ["kubernetes.canCreateConfigMaps"] = "yes",
             ["kubernetes.canCreateSecrets"] = "yes",
         };
@@ -373,7 +372,7 @@ public class KubernetesAgentHealthCheckStrategyTests
         var result = await _strategy.CheckHealthAsync(machine, null, CancellationToken.None);
 
         result.Healthy.ShouldBeFalse();
-        result.Detail.ShouldContain(expectedPermission,
-            customMessage: $"Failure detail must name the missing permission ({expectedPermission}) for actionable diagnostic.");
+        result.Detail.ShouldContain(failingKey.Replace("kubernetes.canCreate", "").ToLowerInvariant(),
+            customMessage: $"Failure detail must name the missing resource ({failingKey}) for actionable diagnostic.");
     }
 }

@@ -595,7 +595,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         }
     }
 
-    private static IEnumerable<string> ExtractActionPropertySecrets(string value)
+    internal static IEnumerable<string> ExtractActionPropertySecrets(string value)
     {
         yield return value;
 
@@ -685,17 +685,25 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
                 return CommitAsync(remaining.Count, remaining, async firstSequence =>
                 {
-                    await _logWriter.AddLogsAsync(Ctx.ServerTaskId,
-                        remaining.Select((line, index) => new ServerTaskLogWriteEntry
-                        {
-                            Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
-                            MessageText = MaskSensitiveValues(line.Text),
-                            Source = source,
-                            OccurredAt = DateTimeOffset.UtcNow,
-                            SequenceNumber = firstSequence + index,
-                            ActivityNodeId = activityNodeId
-                        }).ToList(), token).ConfigureAwait(false);
-                    await _logWriter.FlushAsync(token).ConfigureAwait(false);
+                    var entries = remaining.Select((line, index) => new ServerTaskLogWriteEntry
+                    {
+                        Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
+                        MessageText = MaskSensitiveValues(line.Text),
+                        Source = source,
+                        OccurredAt = DateTimeOffset.UtcNow,
+                        SequenceNumber = firstSequence + index,
+                        ActivityNodeId = activityNodeId
+                    }).ToList();
+
+                    if (_logWriter is DeploymentLogWriter concreteWriter)
+                    {
+                        await concreteWriter.CommitLogsAsync(Ctx.ServerTaskId, entries, token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _logWriter.AddLogsAsync(Ctx.ServerTaskId, entries, token).ConfigureAwait(false);
+                        await _logWriter.FlushAsync(token).ConfigureAwait(false);
+                    }
                 });
             }, ct).ConfigureAwait(false);
         }

@@ -117,8 +117,7 @@ public class ServerTaskControlService(
     /// </summary>
     public async Task ForceCancelStuckTaskAsync(int serverTaskId, CancellationToken ct = default)
     {
-        if (await serverTaskDataProvider.IsImportedAsync(serverTaskId, ct).ConfigureAwait(false))
-            throw new ImportedServerTaskReadOnlyException(serverTaskId);
+        await EnsureNotImportedAsync(serverTaskId, ct).ConfigureAwait(false);
 
         var task = await serverTaskDataProvider.GetServerTaskByIdAsync(serverTaskId, ct).ConfigureAwait(false);
 
@@ -131,7 +130,7 @@ public class ServerTaskControlService(
             if (currentUser?.IsInternal != true)
             {
                 if (currentUser?.Id is not int userId || authorization == null)
-                    throw new PermissionDeniedException(Permission.AdministerSystem, "Force-cancelling a Runbook requires a system administrator.");
+                    throw new PermissionDeniedException(Permission.AdministerSystem, "Force-cancelling this task requires a system administrator.");
 
                 await authorization.EnsurePermissionAsync(new PermissionCheckRequest
                 {
@@ -257,10 +256,6 @@ public class ServerTaskControlService(
     {
         if (await serverTaskDataProvider.IsImportedAsync(serverTaskId, ct).ConfigureAwait(false))
             throw new ImportedServerTaskReadOnlyException(serverTaskId);
-
-        var task = await serverTaskDataProvider.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
-        if (task != null)
-            EnsureSupportedTaskType(task);
     }
 
     private static void EnsureSupportedTaskType(Persistence.Entities.Deployments.ServerTask task)

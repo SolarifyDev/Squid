@@ -38,11 +38,11 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
     /// for normal deployments (with finalizers disabled and a warning logged),
     /// while Runbooks enforce it at dispatch time.
     /// </summary>
-    private static readonly (string Key, string Verb, string Resource)[] DeployCriticalPermissions =
+    private static readonly (string Key, string Resource)[] DeployCriticalPermissions =
     {
-        (RbacCanCreatePodsKey, "create", "pods"),
-        (RbacCanCreateConfigMapsKey, "create", "configmaps"),
-        (RbacCanCreateSecretsKey, "create", "secrets"),
+        (RbacCanCreatePodsKey, "pods"),
+        (RbacCanCreateConfigMapsKey, "configmaps"),
+        (RbacCanCreateSecretsKey, "secrets"),
     };
 
     private readonly IHalibutClientFactory _halibutClientFactory;
@@ -125,22 +125,22 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
     {
         if (metadata == null || metadata.Count == 0) return null;
 
-        var deniedPermissions = new List<string>();
+        var deniedResources = new List<string>();
 
-        foreach (var (key, verb, resource) in DeployCriticalPermissions)
+        foreach (var (key, resource) in DeployCriticalPermissions)
         {
             if (metadata.TryGetValue(key, out var value) &&
                 string.Equals(value, "no", StringComparison.OrdinalIgnoreCase))
             {
-                deniedPermissions.Add($"{verb} {resource}");
+                deniedResources.Add(resource);
             }
         }
 
-        if (deniedPermissions.Count == 0) return null;
+        if (deniedResources.Count == 0) return null;
 
-        var permissionList = string.Join(", ", deniedPermissions);
-        return $"Agent RBAC dry-run failed — cannot {permissionList}. " +
-               $"Grant the agent's ServiceAccount these RBAC permissions " +
+        var resourceList = string.Join(", ", deniedResources);
+        return $"Agent RBAC dry-run failed — cannot create {resourceList}. " +
+               $"Grant the agent's ServiceAccount RBAC permissions to create these resources " +
                $"in the target namespace, or check the namespace still exists.";
     }
 

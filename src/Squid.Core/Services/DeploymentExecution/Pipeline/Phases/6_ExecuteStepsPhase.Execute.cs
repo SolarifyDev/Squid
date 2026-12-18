@@ -400,6 +400,9 @@ public sealed partial class ExecuteStepsPhase
                     .Where(value => !string.IsNullOrEmpty(value))
                     .ToList();
 
+                foreach (var value in sensitiveOutputValues)
+                    _ctx.CapturedSensitiveValues.Add(value);
+
                 await lifecycle.EmitAsync(new ScriptOutputReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptResult = execResult, SensitiveOutputValues = sensitiveOutputValues }), ct).ConfigureAwait(false);
 
                 if (!execResult.Success)

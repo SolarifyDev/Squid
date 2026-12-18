@@ -57,6 +57,28 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
     public void FailPendingPods_TheTicketIsNeverInNeitherSetWhileItsPodIsDeletedAndItsResultPublished()
     {
         var service = NewService();
+        var command = NewCommand();
+        service.StartScript(command).State.ShouldBe(ScriptStateV2.Running);
+        var seen = new List<ScriptStatusResponseV2>();
+        var monitor = NewMonitor(service);
+        SetupStuckPendingPod(command);
+
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => seen.Add(ReadV2(service, command)));
+        service.BetweenPublishAndForgetHookForTests = () => seen.Add(ReadV2(service, command));
+
+        monitor.FailPendingPods();
+
+        seen.Count.ShouldBe(2, "the pod delete and the publish-then-forget step must both have been observed");
+        seen.ShouldAllBe(s => s.State == ScriptStateV2.Running || s.State == ScriptStateV2.Completed, "a status read mid-transition must not see the ticket as lost or unknown");
+        seen[1].State.ShouldBe(ScriptStateV2.Completed);
+        seen[1].ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+        ReadV2(service, command).ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+    }
+
+    [Fact]
+    public void FailPendingPods_WithStrictStopProof_TheTicketRemainsPendingUntilPodTerminationIsConfirmed()
+    {
+        var service = NewService();
         var command = NewCommand(requireProcessTreeStop: true);
         service.StartScript(command).State.ShouldBe(ScriptStateV2.Running);
         var seen = new List<ScriptStatusResponseV2>();
@@ -102,7 +124,27 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
     // ── (b) V2 Cancel of a live pod and of a queued script ──────────────────
 
     [Fact]
-    public void CancelV2_LivePod_TheCanceledResultIsPublishedAfterTerminationAndBeforeTheTicketStopsBeingTracked()
+    public void CancelV2_LivePod_TheCanceledResultIsPublishedBeforeTheTicketStopsBeingTracked_AndBeforeTheTeardown()
+    {
+        var service = NewService();
+        var command = NewCommand();
+        service.StartScript(command);
+        var seen = new List<ScriptStatusResponseV2>();
+
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => seen.Add(ReadV2(service, command)));
+        service.BetweenPublishAndForgetHookForTests = () => seen.Add(ReadV2(service, command));
+
+        service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
+
+        seen.Count.ShouldBe(2);
+        seen.ShouldAllBe(s => s.State == ScriptStateV2.Completed || s.State == ScriptStateV2.Pending, "a status read during a Cancel must not see lost or unknown");
+        seen[1].State.ShouldBe(ScriptStateV2.Completed);
+        seen[1].ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        ReadV2(service, command).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+    }
+
+    [Fact]
+    public void CancelV2_LivePod_WithStrictStopProof_TheCanceledResultIsPublishedAfterTerminationAndBeforeTheTicketStopsBeingTracked()
     {
         var service = NewService();
         var command = NewCommand(requireProcessTreeStop: true);

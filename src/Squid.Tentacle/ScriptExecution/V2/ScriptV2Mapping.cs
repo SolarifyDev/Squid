@@ -39,6 +39,14 @@ public static class ScriptV2Mapping
     public static ScriptStatusResponseV2 Lost(ScriptTicket ticket, List<ProcessOutput> logs, long next)
         => new(ticket, ScriptStateV2.ResultLost, 0, logs, next);
 
+    public static ScriptStatusResponseV2 Lost(ScriptTicket ticket, ScriptStatusResponse v1)
+        => new(ticket, ScriptStateV2.ResultLost, 0, v1.Logs, v1.NextLogSequence)
+        {
+            StopConfirmed = v1.StopConfirmed,
+            KnownTicketStopConfirmed = v1.KnownTicketStopConfirmed,
+            StartFenceEpoch = v1.StartFenceEpoch
+        };
+
     public static ScriptStatusResponseV2 Unknown(ScriptTicket ticket, long next)
         => new(ticket, ScriptStateV2.UnknownTicket, 0, new List<ProcessOutput>(), next);
 

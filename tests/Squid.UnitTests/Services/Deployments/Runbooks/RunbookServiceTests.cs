@@ -136,6 +136,7 @@ public class RunbookServiceTests
             ProjectId = ProjectId,
             SpaceId = SpaceId,
             Name = "Backup",
+            AllowedEnvironmentIds = [100],
             RunRetentionPolicy = existingPolicy
         });
         SetupEditScopeGrants(new RoleScopeGrant(new HashSet<int> { ProjectId }, new HashSet<int>(), new HashSet<int> { 100 }));
@@ -153,9 +154,6 @@ public class RunbookServiceTests
         });
 
         result.Name.ShouldBe("Backup Renamed");
-        _authorizationService.Verify(
-            a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>()),
-            Times.Never);
     }
 
     // === EnsureCanChangeAllowedEnvironmentsAsync ===
@@ -251,7 +249,7 @@ public class RunbookServiceTests
     }
 
     [Fact]
-    public async Task UpdateRunbookAsync_EnvironmentScopedUserSendingUnchangedAllowedEnvironments_Allowed()
+    public async Task UpdateRunbookAsync_EnvironmentScopedUserSendingUnchangedAllowedEnvironments_AllowedWhenCovered()
     {
         SetupRunbook(new Runbook
         {
@@ -261,7 +259,7 @@ public class RunbookServiceTests
             Name = "Deploy",
             AllowedEnvironmentIds = [100, 200]
         });
-        SetupEditScopeGrants(new RoleScopeGrant(new HashSet<int> { ProjectId }, new HashSet<int>(), new HashSet<int> { 100 }));
+        SetupEditScopeGrants(new RoleScopeGrant(new HashSet<int> { ProjectId }, new HashSet<int>(), new HashSet<int> { 100, 200 }));
         _environmentDataProvider
             .Setup(e => e.GetEnvironmentsByIdsAsync(It.Is<List<int>>(ids => ids.SequenceEqual(new[] { 100, 200 })), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<Environment>
@@ -283,9 +281,33 @@ public class RunbookServiceTests
         });
 
         result.AllowedEnvironmentIds.ShouldBe([100, 200]);
-        _authorizationService.Verify(
-            a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateRunbookAsync_EnvironmentScopedUserWithoutCoverageOfExistingEnvironments_Denied()
+    {
+        SetupRunbook(new Runbook
+        {
+            Id = RunbookId,
+            ProjectId = ProjectId,
+            SpaceId = SpaceId,
+            Name = "Deploy",
+            AllowedEnvironmentIds = [100, 200]
+        });
+        SetupEditScopeGrants(new RoleScopeGrant(new HashSet<int> { ProjectId }, new HashSet<int>(), new HashSet<int> { 100 }));
+
+        var ex = await Should.ThrowAsync<PermissionDeniedException>(() => _service.UpdateRunbookAsync(new UpdateRunbookCommand
+        {
+            Id = RunbookId,
+            ProjectId = ProjectId,
+            SpaceId = SpaceId,
+            Runbook = new UpdateRunbookModel
+            {
+                Name = "Deploy Renamed"
+            }
+        }));
+
+        ex.Permission.ShouldBe(Permission.RunbookEdit);
     }
 
     [Fact]

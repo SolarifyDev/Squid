@@ -220,7 +220,40 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
 
         try
         {
-            await DrainAndWriteAsync(ct).ConfigureAwait(false);
+            await DrainAndWriteAsync(_cts.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _flushLock.Release();
+        }
+    }
+
+    internal async Task CommitLogsAsync(int taskId, IReadOnlyCollection<ServerTaskLogWriteEntry> entries, CancellationToken ct = default)
+    {
+        if (entries == null || entries.Count == 0) return;
+
+        await _flushLock.WaitAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            // Drain any previously buffered entries first so sequence numbers remain strictly ordered.
+            await DrainAndWriteAsync(_cts.Token).ConfigureAwait(false);
+
+            var logs = entries.Select(entry => new ServerTaskLog
+            {
+                ServerTaskId = taskId,
+                ActivityNodeId = entry.ActivityNodeId,
+                Category = entry.Category,
+                MessageText = entry.MessageText,
+                Detail = entry.Detail,
+                Source = entry.Source,
+                OccurredAt = entry.OccurredAt ?? DateTimeOffset.UtcNow,
+                SequenceNumber = entry.SequenceNumber
+            }).ToList();
+
+            await using var db = CreateContext();
+            await db.AddRangeAsync(logs, ct).ConfigureAwait(false);
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
         }
         finally
         {
@@ -318,9 +351,12 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
 
         if (batch.Count == 0) return;
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+
         await using var db = CreateContext();
-        await db.AddRangeAsync(batch, ct).ConfigureAwait(false);
-        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        await db.AddRangeAsync(batch, timeout.Token).ConfigureAwait(false);
+        await db.SaveChangesAsync(timeout.Token).ConfigureAwait(false);
     }
 
     private SquidDbContext CreateContext() => new(_dbOptions);

@@ -115,6 +115,7 @@ public class EnvironmentService(
                             "SELECT * FROM runbook WHERE space_id = ANY({0}) AND allowed_environment_ids && {1} ORDER BY id FOR UPDATE",
                             affectedSpaces.ToArray(),
                             deletingIdList.ToArray())
+                        .AsNoTracking()
                         .ToListAsync(ct).ConfigureAwait(false)
                     : (await repository.Query<Runbook>(r => affectedSpaces.Contains(r.SpaceId))
                             .OrderBy(r => r.Id)
@@ -136,6 +137,7 @@ public class EnvironmentService(
                         "Cannot delete an environment while a Runbook has an active run in it.");
                 }
 
+                var updatedRunbooks = new List<(Runbook Runbook, int[] Remaining)>();
                 foreach (var runbook in runbooks)
                 {
                     if (runbook.AllowedEnvironmentIds.Length == 0 || !runbook.AllowedEnvironmentIds.Any(deletingIds.Contains))
@@ -149,7 +151,22 @@ public class EnvironmentService(
                             "Cannot delete environment because one or more Runbooks are restricted exclusively to it. Update the Runbook allowed environments first.");
                     }
 
-                    runbook.AllowedEnvironmentIds = remaining;
+                    updatedRunbooks.Add((runbook, remaining));
+                }
+
+                foreach (var (runbook, remaining) in updatedRunbooks)
+                {
+                    if (isRelational)
+                    {
+                        await repository.ExecuteUpdateAsync<Runbook>(
+                            r => r.Id == runbook.Id,
+                            s => s.SetProperty(r => r.AllowedEnvironmentIds, remaining),
+                            ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        runbook.AllowedEnvironmentIds = remaining;
+                    }
                 }
             }
 
