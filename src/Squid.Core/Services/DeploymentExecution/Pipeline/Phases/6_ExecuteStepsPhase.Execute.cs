@@ -252,12 +252,12 @@ public sealed partial class ExecuteStepsPhase
     {
         return new VariableScopeContext
         {
-            EnvironmentId = _ctx.Deployment.EnvironmentId,
+            EnvironmentId = _ctx.ExecutionEnvironmentId,
             EnvironmentName = _ctx.Environment?.Name,
             MachineId = tc.Machine.Id,
             MachineName = tc.Machine.Name,
             Roles = targetRoles,
-            ChannelId = _ctx.Deployment.ChannelId,
+            ChannelId = _ctx.ExecutionChannelId,
             ChannelName = _ctx.Channel?.Name,
             ProcessId = _ctx.ProcessSnapshot?.OriginalProcessId,
         };
@@ -309,12 +309,12 @@ public sealed partial class ExecuteStepsPhase
     {
         return new VariableScopeContext
         {
-            EnvironmentId = _ctx.Deployment.EnvironmentId,
+            EnvironmentId = _ctx.ExecutionEnvironmentId,
             EnvironmentName = _ctx.Environment?.Name,
             MachineId = 0,
             MachineName = "Squid Server",
             Roles = null,
-            ChannelId = _ctx.Deployment.ChannelId,
+            ChannelId = _ctx.ExecutionChannelId,
             ChannelName = _ctx.Channel?.Name,
             ProcessId = _ctx.ProcessSnapshot?.OriginalProcessId,
         };
@@ -362,6 +362,7 @@ public sealed partial class ExecuteStepsPhase
 
         for (var attempt = 1; attempt <= retryPolicy.MaxAttempts; attempt++)
         {
+            var stopUnconfirmed = false;
             try
             {
                 var strategy = tc.Transport?.Strategy;
@@ -377,8 +378,16 @@ public sealed partial class ExecuteStepsPhase
                     new ScriptProgressReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptOutputChunk = lines }), sinkCt);
 
                 request.ShouldCancelRemoteScript = _ctx.ShouldCancelRemoteScript;
+                request.RequireStrictStopProof = _ctx.RequireStrictStopProof;
+                var requireStrictTicket = request.RequireStrictStopProof || _ctx.RequireDispatchTicket;
+                if (requireStrictTicket)
+                {
+                    request.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;
+                    request.RetainTicketOnTimeout = true;
+                }
 
                 var execResult = await strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
+                stopUnconfirmed = execResult.RemoteStopConfirmed == false && request.RetainTicketOnTimeout;
 
                 // P1-B.7: cross-reference output-variable values against the
                 // sensitive values that flowed INTO this script, so an agent that
@@ -386,18 +395,25 @@ public sealed partial class ExecuteStepsPhase
                 // be caught by the three-mode guard.
                 var knownSensitiveValues = ExtractSensitiveValues(effectiveVariables);
                 var outputCapture = CaptureOutputVariables(execResult.LogLines, knownSensitiveValues);
+                var sensitiveOutputValues = outputCapture.SensitiveNames
+                    .Select(name => outputCapture.Variables.GetValueOrDefault(name))
+                    .Where(value => !string.IsNullOrEmpty(value))
+                    .ToList();
 
-                await lifecycle.EmitAsync(new ScriptOutputReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptResult = execResult }), ct).ConfigureAwait(false);
+                foreach (var value in sensitiveOutputValues)
+                    _ctx.CapturedSensitiveValues.Add(value);
+
+                await lifecycle.EmitAsync(new ScriptOutputReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptResult = execResult, SensitiveOutputValues = sensitiveOutputValues }), ct).ConfigureAwait(false);
 
                 if (!execResult.Success)
-                    throw new DeploymentScriptException(execResult.BuildErrorSummary(), _ctx.Deployment.Id);
+                    throw new DeploymentScriptException(execResult.BuildErrorSummary(), _ctx.Deployment?.Id);
 
                 await lifecycle.EmitAsync(new ActionSucceededEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ActionName = actionName, ExitCode = execResult.ExitCode }), ct).ConfigureAwait(false);
 
                 var collectedNames = CollectOutputVariables(result, step.Name, tc.Machine?.Name, outputCapture);
 
                 if (collectedNames.Count > 0)
-                    await lifecycle.EmitAsync(new OutputVariablesCapturedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine?.Name, ActionSortOrder = actionSortOrder, OutputVariableNames = collectedNames }), ct).ConfigureAwait(false);
+                    await lifecycle.EmitAsync(new OutputVariablesCapturedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine?.Name, ActionSortOrder = actionSortOrder, OutputVariableNames = collectedNames, SensitiveOutputValues = sensitiveOutputValues }), ct).ConfigureAwait(false);
 
                 break;
             }
@@ -425,7 +441,7 @@ public sealed partial class ExecuteStepsPhase
                 // action failure, so no retry, no guided-failure interruption for a task that is being cancelled.
                 throw;
             }
-            catch (Exception ex) when (attempt < retryPolicy.MaxAttempts && StepRetryPolicy.IsRetryable(ex, ct))
+            catch (Exception ex) when (!stopUnconfirmed && attempt < retryPolicy.MaxAttempts && StepRetryPolicy.IsRetryable(ex, ct))
             {
                 Log.Warning(ex, "[Deploy] Step {StepName} action {ActionName} failed attempt {Attempt}/{MaxAttempts}; retrying",
                     step.Name, actionName, attempt, retryPolicy.MaxAttempts);
@@ -437,6 +453,9 @@ public sealed partial class ExecuteStepsPhase
                 Log.Error(ex, "[Deploy] Action failed in step {StepName}", step.Name);
 
                 await lifecycle.EmitAsync(new ActionFailedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, Error = ex.Message }), ct).ConfigureAwait(false);
+
+                if (stopUnconfirmed && !step.IsRequired)
+                    throw new DeploymentSuspendedException(_ctx.ServerTaskId, "The agent could not confirm that the script stopped. The checkpoint is kept for recovery.");
 
                 if (step.IsRequired && _ctx.UseGuidedFailure)
                 {
@@ -522,7 +541,7 @@ public sealed partial class ExecuteStepsPhase
 
             var ctx = new StepActionContext
             {
-                ServerTaskId = _ctx.ServerTaskId, DeploymentId = _ctx.Deployment.Id, SpaceId = _ctx.Deployment.SpaceId,
+                ServerTaskId = _ctx.ServerTaskId, DeploymentId = _ctx.Deployment?.Id ?? 0, SpaceId = _ctx.Deployment?.SpaceId ?? _ctx.Project?.SpaceId ?? 0,
                 Step = step, Action = action, Variables = _ctx.Variables, ReleaseVersion = _ctx.Release?.Version,
                 StepDisplayOrder = stepDisplayOrder, ActionSortOrder = actionSortOrder,
                 DeploymentContext = _ctx
@@ -768,7 +787,7 @@ public sealed partial class ExecuteStepsPhase
 
             try
             {
-                var result = await packageAcquisitionService.AcquireAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment.Id, ct).ConfigureAwait(false);
+                var result = await packageAcquisitionService.AcquireAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment?.Id ?? 0, ct).ConfigureAwait(false);
 
                 _ctx.AcquiredPackages[pkg.PackageReferenceName] = result;
                 totalSize += result.SizeBytes;
@@ -882,8 +901,8 @@ public sealed partial class ExecuteStepsPhase
     private ActionEvaluationContext BuildActionEvaluationContext()
     {
         return new ActionEvaluationContext(
-            _ctx.Deployment.EnvironmentId,
-            _ctx.Deployment.ChannelId,
+            _ctx.ExecutionEnvironmentId,
+            _ctx.ExecutionChannelId ?? 0,
             _ctx.Deployment?.DeploymentRequestPayload?.SkipActionIds?.ToHashSet());
     }
 

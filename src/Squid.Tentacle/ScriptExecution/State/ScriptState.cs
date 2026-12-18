@@ -43,6 +43,9 @@ public sealed class ScriptState
 
     public string? ProcessOwnerSignature { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RequireProcessTreeStop { get; set; }
+
     public bool HasStarted() => Progress is ScriptProgress.Starting or ScriptProgress.Running or ScriptProgress.Complete;
 
     public bool IsComplete() => Progress == ScriptProgress.Complete;

@@ -36,7 +36,7 @@ public class ScriptPodServicePendingSecretTests : IDisposable
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Returns((V1Pod pod, string ns) => pod);
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1PodList { Items = new List<V1Pod>() });
         _ops.Setup(o => o.ReadPodLog(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>())).Returns(() => new MemoryStream());
-        _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1Pod { Status = new V1PodStatus { Phase = "Running" } });
+        _ops.SetupTermination("Running");
         _ops.Setup(o => o.CreateOrReplaceSecret(It.IsAny<V1Secret>(), It.IsAny<string>())).Returns((V1Secret secret, string ns) => { _secrets[secret.Metadata.Name] = 0; return secret; });
         _ops.Setup(o => o.DeleteSecret(It.IsAny<string>(), It.IsAny<string>())).Callback((string name, string ns) => _secrets.TryRemove(name, out _));
     }

@@ -13,6 +13,8 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
+using Squid.Core.Services.Deployments.Process;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
@@ -58,6 +60,8 @@ public static class SquidErrorResponses
         if (exception is PermissionDeniedException permissionEx) EnrichForPermissionDenial(response, permissionEx);
 
         if (exception is ValidationException validationEx) response.FieldErrors = FieldErrorsOf(validationEx);
+        else if (exception is RunbookValidationException runbookValidationEx && !string.IsNullOrWhiteSpace(runbookValidationEx.Field))
+            response.FieldErrors = [new SquidFieldError(runbookValidationEx.Field, response.Msg)];
 
         return response;
     }
@@ -72,6 +76,11 @@ public static class SquidErrorResponses
     public static HttpStatusCode StatusFor(Exception exception) => exception switch
     {
         ValidationException => HttpStatusCode.BadRequest,
+        RunbookNameConflictException => HttpStatusCode.Conflict,
+        RunbookConflictException => HttpStatusCode.Conflict,
+        RunbookValidationException => HttpStatusCode.BadRequest,
+        RunbookEntityNotFoundException => HttpStatusCode.NotFound,
+        ProcessContextMismatchException => HttpStatusCode.BadRequest,
         UnauthorizedAccessException => HttpStatusCode.Unauthorized,
         PermissionDeniedException => HttpStatusCode.Forbidden,
         ResourceNotFoundException => HttpStatusCode.NotFound,
@@ -92,6 +101,7 @@ public static class SquidErrorResponses
         OctopusImportSessionConcurrencyException => HttpStatusCode.Conflict,
         OctopusImportSessionExpiredException => HttpStatusCode.Conflict,
         ImportedServerTaskReadOnlyException => HttpStatusCode.Conflict,
+        RunbookTaskOperationNotSupportedException => HttpStatusCode.Conflict,
         VariableSetVersionConflictException => HttpStatusCode.Conflict,
         OctopusRestException => HttpStatusCode.BadRequest,
         OctopusImportSessionNotServerSourceException => HttpStatusCode.BadRequest,
@@ -219,9 +229,16 @@ public static class SquidErrorResponses
         _ => HttpStatusCode.InternalServerError
     };
 
-    private static string MessageFor(Exception exception) => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message;
+    private static string MessageFor(Exception exception) => exception switch
+    {
+        // Keep missing Runbook / Runbook Run responses indistinguishable from cross-space ResourceNotFoundException.
+        RunbookEntityNotFoundException => ResourceNotFoundException.PublicMessage,
+        _ => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message
+    };
 
-    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception);
+
+    private static string RunbookErrorKind(Exception exception) => exception is RunbookValidationException validation ? validation.Code : null;
 
     // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
     private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();

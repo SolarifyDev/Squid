@@ -2,8 +2,13 @@ using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Common;
+using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Spaces.Exceptions;
@@ -26,7 +31,18 @@ public interface ISpaceService : IScopedDependency
     Task<SpaceManagersDto> GetManagersAsync(int spaceId, CancellationToken ct = default);
 }
 
-public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, IRepository repository, ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IBuiltInFeedProvisioner builtInFeeds, IDefaultMachinePolicyProvisioner defaultMachinePolicies, IAssistantConversationStore assistantConversations) : ISpaceService
+public class SpaceService(
+    IMapper mapper,
+    ISpaceDataProvider spaceDataProvider,
+    IRepository repository,
+    ITeamDataProvider teamDataProvider,
+    IScopedUserRoleDataProvider scopedUserRoleDataProvider,
+    IUserRoleDataProvider userRoleDataProvider,
+    IBuiltInFeedProvisioner builtInFeeds,
+    IDefaultMachinePolicyProvisioner defaultMachinePolicies,
+    IAssistantConversationStore assistantConversations,
+    IRunbookAggregateDataProvider runbookAggregateDataProvider = null,
+    IGenericDataProvider genericDataProvider = null) : ISpaceService
 {
     private const string SpaceOwnerRoleName = "Space Owner";
 
@@ -50,6 +66,12 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
         if (space == null)
             throw new SpaceNotFoundException(command.Id);
 
+        if (command.DefaultRunbookRunRetentionPolicy is { } policy)
+        {
+            RunbookRetentionService.EnsureValid(policy, nameof(command.DefaultRunbookRunRetentionPolicy));
+            space.DefaultRunbookRunRetentionPolicy = policy;
+        }
+
         mapper.Map(command, space);
 
         await spaceDataProvider.UpdateAsync(space, ct: ct).ConfigureAwait(false);
@@ -61,16 +83,73 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
 
     public async Task DeleteAsync(int id, CancellationToken ct = default)
     {
-        var space = await spaceDataProvider.GetByIdAsync(id, ct).ConfigureAwait(false);
+        async Task DeleteSpaceCoreAsync(CancellationToken token)
+        {
+            var isRelational = repository.Database != null && repository.Database.IsRelational();
 
-        if (space == null)
-            throw new SpaceNotFoundException(id);
+            if (isRelational)
+            {
+                await repository.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM space WHERE id = {id} FOR UPDATE",
+                    token).ConfigureAwait(false);
+            }
 
-        if (space.IsDefault)
-            throw new DefaultSpaceDeletionException();
+            var space = await spaceDataProvider.GetByIdAsync(id, token).ConfigureAwait(false);
 
-        await CleanupSpaceManagersAsync(space, ct).ConfigureAwait(false);
-        await spaceDataProvider.DeleteWithAsync(space, (transaction, token) => assistantConversations.DeleteBySpaceAsync(id, transaction, token), ct).ConfigureAwait(false);
+            if (space == null)
+                throw new SpaceNotFoundException(id);
+
+            if (space.IsDefault)
+                throw new DefaultSpaceDeletionException();
+
+            if (runbookAggregateDataProvider != null)
+            {
+                if (isRelational)
+                {
+                    await repository.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM runbook WHERE space_id = {space.Id} ORDER BY id FOR UPDATE",
+                        token).ConfigureAwait(false);
+                }
+
+                var hasActiveRun = await (
+                    from run in repository.QueryNoTracking<RunbookRun>(r => r.SpaceId == space.Id)
+                    join task in repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>()
+                        on run.ServerTaskId equals task.Id
+                    where TaskState.NonTerminalStates.Contains(task.State)
+                    select run.Id).AnyAsync(token).ConfigureAwait(false);
+
+                if (hasActiveRun)
+                {
+                    throw new RunbookConflictException(
+                        "runbook.active_run_exists",
+                        "Cannot delete a space while one of its Runbooks has an active run.");
+                }
+
+                var ownedRunbooks = await repository.QueryNoTracking<Runbook>(r => r.SpaceId == space.Id)
+                    .OrderBy(r => r.Id)
+                    .Select(r => new { r.Id, r.ProjectId, r.SpaceId })
+                    .ToListAsync(token).ConfigureAwait(false);
+
+                foreach (var runbook in ownedRunbooks)
+                {
+                    await runbookAggregateDataProvider
+                        .DeleteAsync(runbook.Id, runbook.ProjectId, runbook.SpaceId, token)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            await CleanupSpaceManagersAsync(space, token).ConfigureAwait(false);
+
+            await spaceDataProvider.DeleteWithAsync(
+                space,
+                (transaction, innerToken) => assistantConversations.DeleteBySpaceAsync(id, transaction, innerToken),
+                token).ConfigureAwait(false);
+        }
+
+        if (genericDataProvider != null)
+            await genericDataProvider.ExecuteInTransactionAsync(DeleteSpaceCoreAsync, ct).ConfigureAwait(false);
+        else
+            await DeleteSpaceCoreAsync(ct).ConfigureAwait(false);
     }
 
     public async Task<SpaceDto> GetByIdAsync(int id, CancellationToken ct = default)

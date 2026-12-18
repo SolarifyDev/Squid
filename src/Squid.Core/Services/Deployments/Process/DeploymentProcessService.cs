@@ -4,6 +4,7 @@ using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Deployments.Process.Step;
 using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process;
+using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.Process;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Requests.Deployments.Process;
@@ -20,6 +21,10 @@ public interface IDeploymentProcessService : IScopedDependency
     Task DeleteDeploymentProcessAsync(int id, CancellationToken cancellationToken);
     
     Task<DeploymentProcessDto> GetDeploymentProcessByIdAsync(int id, CancellationToken cancellationToken);
+
+    Task<DeploymentProcessDto> GetDeploymentProcessAsync(
+        GetDeploymentProcessRequest request,
+        CancellationToken cancellationToken);
     
     Task<GetDeploymentProcessesResponse> GetDeploymentProcessesAsync(GetDeploymentProcessesRequest request, CancellationToken cancellationToken);
 
@@ -35,6 +40,7 @@ public class DeploymentProcessService : IDeploymentProcessService
     private readonly IDeploymentActionPropertyDataProvider _actionPropertyDataProvider;
     private readonly IMapper _mapper;
     private readonly Lazy<IAtRestSecretProtector> _protector;
+    private readonly IProcessContextGuard _processContextGuard;
 
     public DeploymentProcessService(
         IMapper mapper,
@@ -43,7 +49,8 @@ public class DeploymentProcessService : IDeploymentProcessService
         IDeploymentProcessDataProvider processDataProvider,
         IDeploymentStepPropertyDataProvider stepPropertyDataProvider,
         IDeploymentActionPropertyDataProvider actionPropertyDataProvider,
-        Lazy<IAtRestSecretProtector> protector)
+        Lazy<IAtRestSecretProtector> protector,
+        IProcessContextGuard processContextGuard)
     {
         _mapper = mapper;
         _stepDataProvider = stepDataProvider;
@@ -52,6 +59,7 @@ public class DeploymentProcessService : IDeploymentProcessService
         _stepPropertyDataProvider = stepPropertyDataProvider;
         _actionPropertyDataProvider = actionPropertyDataProvider;
         _protector = protector;
+        _processContextGuard = processContextGuard;
     }
 
     public async Task<DeploymentProcessCreatedEvent> CreateDeploymentProcessAsync(CreateDeploymentProcessCommand command, CancellationToken cancellationToken)
@@ -78,6 +86,12 @@ public class DeploymentProcessService : IDeploymentProcessService
             throw new DeploymentEntityNotFoundException("DeploymentProcess", command.Id);
         }
 
+        if (process.ProcessKind != DeploymentProcessKind.ProjectDeployment || process.OwnerId.HasValue)
+        {
+            throw new ProcessContextMismatchException(
+                $"DeploymentProcess {command.Id} is not a project deployment process.");
+        }
+
         _mapper.Map(command, process);
 
         await _processDataProvider.UpdateDeploymentProcessAsync(process, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -96,6 +110,12 @@ public class DeploymentProcessService : IDeploymentProcessService
             throw new DeploymentEntityNotFoundException("DeploymentProcess", id);
         }
 
+        if (process.ProcessKind != DeploymentProcessKind.ProjectDeployment || process.OwnerId.HasValue)
+        {
+            throw new ProcessContextMismatchException(
+                $"DeploymentProcess {id} is not a project deployment process.");
+        }
+
         await _stepDataProvider.DeleteDeploymentStepsByProcessIdAsync(id, cancellationToken).ConfigureAwait(false);
         await _processDataProvider.DeleteDeploymentProcessAsync(process, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
@@ -106,6 +126,46 @@ public class DeploymentProcessService : IDeploymentProcessService
         if (process == null)
         {
             throw new DeploymentEntityNotFoundException("DeploymentProcess", id);
+        }
+
+        if (process.ProcessKind != DeploymentProcessKind.ProjectDeployment || process.OwnerId.HasValue)
+        {
+            throw new ProcessContextMismatchException(
+                $"DeploymentProcess {id} is not a project deployment process.");
+        }
+
+        return await BuildDeploymentProcessDtoAsync(process, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<DeploymentProcessDto> GetDeploymentProcessAsync(
+        GetDeploymentProcessRequest request,
+        CancellationToken cancellationToken)
+    {
+        var process = await _processDataProvider.GetDeploymentProcessByIdAsync(request.Id, cancellationToken).ConfigureAwait(false)
+            ?? throw new DeploymentEntityNotFoundException("DeploymentProcess", request.Id);
+
+        if (request.RunbookId.HasValue)
+        {
+            await _processContextGuard.ResolveForReadAsync(
+                new ProcessContextRequest(
+                    request.Id,
+                    NormalizeSpaceId(request.SpaceId),
+                    request.ProjectId,
+                    request.RunbookId),
+                cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var context = await _processContextGuard.ResolveProjectDeploymentAsync(
+                request.Id,
+                request.ProjectId,
+                NormalizeSpaceId(request.SpaceId),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            await _processContextGuard.EnsurePermissionAsync(
+                context,
+                write: false,
+                cancellationToken).ConfigureAwait(false);
         }
 
         return await BuildDeploymentProcessDtoAsync(process, cancellationToken).ConfigureAwait(false);
@@ -191,4 +251,6 @@ public class DeploymentProcessService : IDeploymentProcessService
 
         return actionDto;
     }
+
+    private static int? NormalizeSpaceId(int? spaceId) => spaceId is > 0 ? spaceId : null;
 }

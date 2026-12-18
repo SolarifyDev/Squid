@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Plans.Previewers;
+using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Models.Plans;
 using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
@@ -39,11 +40,21 @@ public sealed class ProtectedEnvironmentReasons(IRepository repository, IResourc
 
     public async Task<List<PlanRiskReasonDto>> OfOperationAsync(IReadOnlyCollection<int> spaceIds, object message, IReadOnlyCollection<PlanTargetDto> targets, IEnumerable<int> previewedEnvironmentIds, CancellationToken ct)
     {
+        var spaces = SpacesOf(targets).Concat(spaceIds).ToList();
+
+        if (WidensToAllEnvironmentsInSpace(message))
+            return await LookUpAllProtectedAsync(spaces, ct).ConfigureAwait(false);
+
         var reached = await reach.EnvironmentIdsAsync(ReferencesOf(message, targets), ct).ConfigureAwait(false);
         var environmentIds = PlacementsOf(targets).Concat(reached).Concat(previewedEnvironmentIds);
 
-        return await LookUpAsync(SpacesOf(targets).Concat(spaceIds).ToList(), environmentIds, ct).ConfigureAwait(false);
+        return await LookUpAsync(spaces, environmentIds, ct).ConfigureAwait(false);
     }
+
+    // Setting AllowedEnvironmentIds to an empty array clears the Runbook's restriction and permits every environment in its space,
+    // yet [ReferencesResource] extracts zero ids from it; check every protected environment in the operation's spaces.
+    private static bool WidensToAllEnvironmentsInSpace(object message) =>
+        message is UpdateRunbookCommand { Runbook.AllowedEnvironmentIds: { Length: 0 } };
 
     // What the previewer finds goes to a preview nobody reads: only the environments it reports matter here. The previewers are built only when
     // asked for: they pull in the deployment services (and the variable encryption), which the pipe around every message must not build.
@@ -52,6 +63,17 @@ public sealed class ProtectedEnvironmentReasons(IRepository repository, IResourc
         if (previewers.Value.SingleOrDefault(p => p.MessageType == message.GetType()) is not { } previewer) return [];
 
         return await previewer.PreviewAsync(message, new PlanOperationPreviewDto(), ct).ConfigureAwait(false);
+    }
+
+    private async Task<List<PlanRiskReasonDto>> LookUpAllProtectedAsync(IReadOnlyCollection<int> spaceIds, CancellationToken ct)
+    {
+        var spaces = spaceIds.Where(id => id > 0).Distinct().ToList();
+
+        if (spaces.Count == 0) return [];
+
+        var protectedOnes = await repository.QueryNoTracking<DeploymentEnvironment>(e => spaces.Contains(e.SpaceId) && e.IsProtected).OrderBy(e => e.Id).Select(e => new { e.Id, e.Name }).ToListAsync(ct).ConfigureAwait(false);
+
+        return protectedOnes.Select(e => new PlanRiskReasonDto { Code = PlanRiskReasonDto.ProtectedEnvironment, EnvironmentId = e.Id, EnvironmentName = e.Name }).ToList();
     }
 
     private async Task<List<PlanRiskReasonDto>> LookUpAsync(IReadOnlyCollection<int> spaceIds, IEnumerable<int> environmentIds, CancellationToken ct)
@@ -71,7 +93,10 @@ public sealed class ProtectedEnvironmentReasons(IRepository repository, IResourc
     {
         var referenced = MessageScopeDeclarations.ReferencesFor(message.GetType()).SelectMany(declaration => MessageScopeDeclarations.ReadIds(declaration, message).Select(id => (declaration.Kind, id)));
 
-        return targets.Where(t => t.Found).Select(t => (t.Kind, t.Id)).Concat(referenced);
+        // Executing a Runbook only affects the explicit EnvironmentId target, not every environment in AllowedEnvironmentIds.
+        var foundTargets = targets.Where(t => t.Found && !(message is RunRunbookCommand && t.Kind == Squid.Message.Enums.ResourceKind.Runbook));
+
+        return foundTargets.Select(t => (t.Kind, t.Id)).Concat(referenced);
     }
 
     /// <summary>The spaces an operation's resolved targets are in (a target that matches nothing, or of no space, adds none).</summary>

@@ -278,7 +278,10 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
 
         foreach (var action in runnableActions)
         {
-            var dispatches = BuildDispatchesForAction(action, matchedTargets, contextsByMachineId, request, step, blockers);
+            var isStepLevel = _actionHandlerRegistry.ResolveScope(action) == ExecutionScope.StepLevel;
+            var dispatches = isStepLevel
+                ? new List<PlannedTargetDispatch>()
+                : BuildDispatchesForAction(action, matchedTargets, contextsByMachineId, request, step, blockers);
 
             result.Add(new PlannedAction
             {
@@ -286,7 +289,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
                 ActionName = action.Name,
                 ActionType = action.ActionType,
                 ActionOrder = action.ActionOrder,
-                IsStepLevel = false,
+                IsStepLevel = isStepLevel,
                 Dispatches = dispatches
             });
         }
@@ -425,6 +428,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
             StepName = step.Name,
             ActionName = action.Name,
             ScriptBody = string.Empty,
+            Syntax = Infrastructure.ScriptSyntaxHelper.ResolveSyntax(action),
             InjectRuntimeBundle = false
         };
     }

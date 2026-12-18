@@ -67,6 +67,7 @@ public class DeploymentEventContext
 
     // Output variables
     public List<string> OutputVariableNames { get; init; }
+    public IReadOnlyList<string> SensitiveOutputValues { get; init; }
 
     // Guided failure / Manual intervention
     public string GuidedFailureResolution { get; init; }

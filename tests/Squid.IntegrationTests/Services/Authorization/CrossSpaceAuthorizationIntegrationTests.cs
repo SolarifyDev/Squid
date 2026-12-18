@@ -7,6 +7,7 @@ using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Deployments.Environments;
+using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.IntegrationTests.Helpers;
@@ -53,7 +54,7 @@ public class CrossSpaceAuthorizationIntegrationTests : IntegrationTestBase<Cross
 {
     public enum Caller { SpaceOne, BothSpaces, Administrator, Internal }
 
-    public enum Outcome { Authorized, NotFound, Denied }
+    public enum Outcome { Authorized, NotFound, Denied, BadRequest }
 
     private sealed record Space(int Id, int Group, int Environment, int Project, int Process, int Step, int Channel, int Release, int Deployment, int Task, int VariableSet, int Machine, int Interruption, int Lifecycle = 0);
 
@@ -303,6 +304,10 @@ public class CrossSpaceAuthorizationIntegrationTests : IntegrationTestBase<Cross
         catch (ResourceNotFoundException)
         {
             return Outcome.NotFound;
+        }
+        catch (ProcessContextMismatchException)
+        {
+            return Outcome.BadRequest;
         }
         catch (Exception ex) when (!RaisedByAuthorization(ex))
         {

@@ -25,14 +25,18 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
     /// Pinned literals — operators reference these in alerting rules.
     /// </summary>
     public const string RbacCanCreatePodsKey = "kubernetes.canCreatePods";
+    public const string RbacCanPatchPodsKey = "kubernetes.canPatchPods";
     public const string RbacCanCreateConfigMapsKey = "kubernetes.canCreateConfigMaps";
     public const string RbacCanCreateSecretsKey = "kubernetes.canCreateSecrets";
 
     /// <summary>
-    /// Resources whose CREATE permission is required for Squid's K8s deploy
-    /// paths (RunScript, DeployYaml, DeployContainers, Helm). Loss of any one
-    /// silently breaks at least one deploy flavor — strict-fail health check
-    /// catches the regression BEFORE the deploy fails.
+    /// Permissions required for Squid's K8s deploy paths (RunScript,
+    /// DeployYaml, DeployContainers, Helm). Loss of any one silently breaks
+    /// normal deployments — strict-fail health check catches the regression
+    /// BEFORE execution fails. <c>patch pods</c> is intentionally NOT in this
+    /// list so pre-upgrade Helm charts without <c>patch pods</c> remain healthy
+    /// for normal deployments (with finalizers disabled and a warning logged),
+    /// while Runbooks enforce it at dispatch time.
     /// </summary>
     private static readonly (string Key, string Resource)[] DeployCriticalPermissions =
     {
@@ -79,13 +83,22 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
                 await _certificateAnnouncer.AnnounceIfNeededAsync(machine.Id, endpoint, response, ct).ConfigureAwait(false);
 
             // P0-Phase10.1: RBAC dry-run inspection. Agent populates these
-            // metadata keys via `kubectl auth can-i create <resource>` at
+            // metadata keys via `kubectl auth can-i <verb> <resource>` at
             // startup; we fail fast if ANY deploy-critical permission is
             // missing. Older agents that don't surface these keys are
             // tolerated (no metadata → assume backward compat).
             var rbacFailure = InspectRbacMetadata(response.Metadata);
             if (rbacFailure != null)
                 return new HealthCheckResult(false, rbacFailure);
+
+            if (response.Metadata != null
+                && response.Metadata.TryGetValue(RbacCanPatchPodsKey, out var canPatchPods)
+                && string.Equals(canPatchPods, "no", StringComparison.OrdinalIgnoreCase))
+            {
+                Log.Warning(
+                    "[K8S-RBAC] Agent {MachineName} lacks 'patch pods' RBAC permission — normal deployments remain healthy (pod finalizers disabled), while Runbooks requiring verified pod stop proof will be rejected until the Kubernetes Agent Helm RBAC is upgraded.",
+                    machine?.Name ?? "unknown");
+            }
 
             return new HealthCheckResult(true, $"Agent connected — version {response.AgentVersion}, services: {string.Join(", ", response.SupportedServices)}");
         }

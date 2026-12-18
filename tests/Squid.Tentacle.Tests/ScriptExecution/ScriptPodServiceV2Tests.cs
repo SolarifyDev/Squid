@@ -2,10 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using k8s.Models;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
+using Squid.Message.Models.Deployments.Execution;
 using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Health;
 using Squid.Tentacle.Kubernetes;
@@ -50,6 +53,7 @@ public class ScriptPodServiceV2Tests : IDisposable
 
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Returns((V1Pod pod, string ns) => pod);
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1PodList { Items = new List<V1Pod>() });
+        _ops.SetupTermination();
         SetupPodLogs("");
     }
 
@@ -100,14 +104,15 @@ public class ScriptPodServiceV2Tests : IDisposable
     }
 
     [Fact]
-    public void UnknownTicket_GetStatusCancelComplete_AreExplicit()
+    public void CancelOfAnUnknownTicket_FencesDelayedStartAcrossRestart()
     {
         var service = NewService();
         var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
 
         service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.UnknownTicket);
-        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).State.ShouldBe(ScriptStateV2.UnknownTicket);
         service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.UnknownTicket);
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).StopConfirmed.ShouldBeTrue();
+        NewService().GetStatus(new ScriptStatusRequestV2(ticket, 0)).StopConfirmed.ShouldBeTrue();
     }
 
     [Fact]
@@ -142,7 +147,7 @@ public class ScriptPodServiceV2Tests : IDisposable
         first.FinalStatus.ExitCode.ShouldBe(0);
         second.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
         afterRestart.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -216,7 +221,221 @@ public class ScriptPodServiceV2Tests : IDisposable
         second.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
         complete.FinalStatus!.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public void Cancel_AnAcceptedDeleteDoesNotReleaseTheMutexWhileThePodIsRunning()
+    {
+        var terminated = false;
+        _ops.SetupTermination(acknowledgeTermination: () => terminated);
+        var service = NewService();
+        var running = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "stop-proof", requireProcessTreeStop: true);
+        var waiting = NewCommand("echo next", ScriptIsolationLevel.FullIsolation, "stop-proof", requireProcessTreeStop: true);
+        service.StartScript(running).State.ShouldBe(ScriptStateV2.Running);
+        service.StartScript(waiting).State.ShouldBe(ScriptStateV2.Pending);
+
+        var v1 = service.CancelScript(new CancelScriptCommand(running.ScriptTicket, 0));
+        v1.State.ShouldBe(ProcessState.Pending);
+        v1.StopConfirmed.ShouldBeFalse();
+        var v2 = service.CancelScript(new CancelScriptCommandV2(running.ScriptTicket, 0));
+        v2.State.ShouldBe(ScriptStateV2.Pending);
+        v2.StopConfirmed.ShouldBeFalse();
+        service.CompleteScript(new CompleteScriptCommandV2(running.ScriptTicket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.NotYetComplete);
+        service.ActiveScripts.ContainsKey(running.ScriptTicket.TaskId).ShouldBeTrue();
+        service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeTrue();
+        service.PendingScripts.ContainsKey(waiting.ScriptTicket.TaskId).ShouldBeTrue();
+
+        terminated = true;
+        service.CancelScript(new CancelScriptCommandV2(running.ScriptTicket, 0)).StopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(waiting.ScriptTicket.TaskId).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cancel_RecoversTheOriginalExitEventAfterThePodWasDeleted(bool sameUid)
+    {
+        var service = NewService();
+        var ticket = NewCommand("sleep 999", requireProcessTreeStop: true);
+        var podName = $"squid-script-{ticket.ScriptTicket.TaskId[..12]}";
+        service.StartScript(ticket);
+        var pod = new V1Pod
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = podName, Uid = "original", ResourceVersion = "41",
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticket.ScriptTicket.TaskId }
+            },
+            Status = new V1PodStatus { Phase = "Running" }
+        };
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Returns(pod);
+        _ops.Setup(o => o.WatchPodsAsync("test-ns", It.IsAny<string>(), It.IsAny<CancellationToken>(), "41"))
+            .Returns(Watch(null));
+
+        service.CancelScript(new CancelScriptCommand(ticket.ScriptTicket, 0)).StopConfirmed.ShouldBeFalse();
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Throws(new k8s.Autorest.HttpOperationException
+        {
+            Response = new k8s.Autorest.HttpResponseMessageWrapper(
+                new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound), null)
+        });
+        pod.Metadata.Uid = sameUid ? "original" : "other";
+        pod.Metadata.ResourceVersion = "42";
+        pod.Status.Phase = "Succeeded";
+        _ops.Setup(o => o.WatchPodsAsync("test-ns", It.IsAny<string>(), It.IsAny<CancellationToken>(), "41"))
+            .Returns(Watch(pod));
+
+        var stop = NewService().CancelScript(new CancelScriptCommandV2(ticket.ScriptTicket, 0));
+        stop.StopConfirmed.ShouldBe(sameUid);
+        stop.KnownTicketStopConfirmed.ShouldBe(sameUid);
+        _ops.Verify(o => o.DeletePod(podName, "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
+    }
+
+    private static async IAsyncEnumerable<(k8s.WatchEventType, V1Pod)> Watch(V1Pod? pod)
+    {
+        await Task.Yield();
+        if (pod != null) yield return (k8s.WatchEventType.Deleted, pod);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cancel_AfterWatchCompaction_RequiresTheOriginalUidInTheRelist(bool foundOriginal)
+    {
+        var service = NewService();
+        var command = NewCommand("sleep 999", requireProcessTreeStop: true);
+        service.StartScript(command);
+        var name = $"squid-script-{command.ScriptTicket.TaskId[..12]}";
+        var pod = _ops.ReadScriptPod(name, "Running");
+        var uid = pod.Metadata.Uid;
+        var label = $"squid.io/ticket-id={command.ScriptTicket.TaskId}";
+        var reads = 0;
+        _ops.Setup(o => o.ReadPodStatus(name, "test-ns")).Returns(() =>
+        {
+            if (++reads == 1) return pod;
+            throw PodApiError(System.Net.HttpStatusCode.NotFound);
+        });
+        var stopped = _ops.ReadScriptPod(name, "Succeeded");
+        stopped.Metadata.Uid = foundOriginal ? uid : "different-uid";
+        stopped.Metadata.ResourceVersion = "904";
+        stopped.Metadata.DeletionTimestamp = DateTime.UtcNow;
+        _ops.Setup(o => o.WatchPodsAsync("test-ns", label, It.IsAny<CancellationToken>(), pod.Metadata.ResourceVersion))
+            .Throws(PodApiError(System.Net.HttpStatusCode.Gone));
+        _ops.Setup(o => o.ListPods("test-ns", label)).Returns(new V1PodList { Items = [stopped] });
+        var ledger = ScriptTombstoneStore.ForWorkspace(_workspace);
+        _ops.Setup(o => o.RemovePodFinalizer(name, "test-ns", uid, KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Callback(() => ledger.HasPodExit(command.ScriptTicket.TaskId, uid).ShouldBeTrue())
+            .Returns(true);
+
+        service.CancelScript(new CancelScriptCommand(command.ScriptTicket, 0)).KnownTicketStopConfirmed.ShouldBe(foundOriginal);
+        _ops.Verify(o => o.DeletePod(name, "test-ns", It.IsAny<int?>(), uid), Times.Once);
+        _ops.Verify(o => o.DeletePod(name, "test-ns", It.IsAny<int?>(), "different-uid"), Times.Never);
+        if (foundOriginal)
+            NewService().CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+    }
+
+    private static k8s.Autorest.HttpOperationException PodApiError(System.Net.HttpStatusCode status)
+        => new() { Response = new k8s.Autorest.HttpResponseMessageWrapper(new System.Net.Http.HttpResponseMessage(status), null) };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancel_AfterAnUncertainCreate_FencesLatePodAndReleasesMutex(bool restart)
+    {
+        var service = NewService();
+        var command = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "unknown-create", requireProcessTreeStop: true);
+        var peer = NewCommand("echo peer", ScriptIsolationLevel.FullIsolation, "unknown-create", requireProcessTreeStop: true);
+        using var inCreate = new ManualResetEventSlim();
+        using var allowTimeout = new ManualResetEventSlim();
+        V1Pod? delayed = null;
+        _ops.Setup(o => o.CreatePod(It.Is<V1Pod>(pod => pod.Metadata.Labels["squid.io/ticket-id"] == command.ScriptTicket.TaskId),
+                It.IsAny<string>()))
+            .Returns((V1Pod pod, string _) =>
+            {
+                delayed = pod;
+                inCreate.Set();
+                if (!allowTimeout.Wait(TimeSpan.FromSeconds(10))) throw new InvalidOperationException("test timed out");
+                throw new TimeoutException("create outcome unknown");
+            });
+        var start = Task.Run(() => service.StartScript(command));
+        try
+        {
+            inCreate.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+            service.CancelScript(new CancelScriptCommand(command.ScriptTicket, 0)).StopConfirmed.ShouldBeFalse();
+            service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue();
+        }
+        finally { allowTimeout.Set(); }
+        (await start.WaitAsync(TimeSpan.FromSeconds(10))).State.ShouldBe(ScriptStateV2.Pending);
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue();
+
+        if (restart)
+        {
+            service = NewService();
+            new ScriptRecoveryService().RecoverScripts(_workspace, service,
+                new KubernetesPodManager(_ops.Object, _kubernetesSettings), service.IsolationMutex).ShouldBe(1);
+        }
+
+        service.StartScript(peer).State.ShouldBe(ScriptStateV2.Pending);
+        service.RetryPendingPodStops();
+        service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(peer.ScriptTicket.TaskId).ShouldBeTrue();
+
+        delayed!.Spec.Volumes.ShouldContain(volume => volume.Name == "squid-script-activation" && volume.ConfigMap.Optional == false);
+        delayed.Metadata.Uid = "delayed-uid";
+        service.RetireBlockedScriptPod(delayed, command.ScriptTicket.TaskId).ShouldBeTrue();
+        _ops.Verify(o => o.ActivateScriptPod(delayed, It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(delayed.Metadata.Name, "test-ns", 0, "delayed-uid"), Times.Once);
+    }
+
+    [Fact]
+    public void Cancel_FinalizerPatchFailureKeepsStopPendingUntilRetrySucceeds()
+    {
+        var service = NewService();
+        var command = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "patch-retry", requireProcessTreeStop: true);
+        service.StartScript(command).State.ShouldBe(ScriptStateV2.Running);
+        var ticket = command.ScriptTicket;
+        var name = $"squid-script-{ticket.TaskId[..12]}";
+        var patched = false;
+        _ops.Setup(o => o.RemovePodFinalizer(name, "test-ns", "uid-" + name, KubernetesPodManager.ScriptStopEvidenceFinalizer))
+            .Returns(() => patched ? true : throw PodApiError(System.Net.HttpStatusCode.Forbidden));
+
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).StopConfirmed.ShouldBeFalse();
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeTrue();
+        ScriptTombstoneStore.ForWorkspace(_workspace).HasPodExit(ticket.TaskId, "uid-" + name).ShouldBeTrue();
+
+        patched = true;
+        service.RetryPendingPodStops();
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Cancel_AfterUncertainActivation_HoldsMutexUntilTheOriginalUidStops()
+    {
+        var service = NewService();
+        var command = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "unknown-activation", requireProcessTreeStop: true);
+        V1Pod? created = null;
+        _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns")).Returns((V1Pod pod, string _) =>
+        {
+            pod.Metadata.Uid = "uid-" + pod.Metadata.Name;
+            pod.Metadata.ResourceVersion = "1";
+            created = pod;
+            return pod;
+        });
+        _ops.Setup(o => o.ActivateScriptPod(It.IsAny<V1Pod>(), "test-ns", It.IsAny<string>()))
+            .Throws(new TimeoutException("activation outcome unknown"));
+
+        service.StartScript(command).State.ShouldBe(ScriptStateV2.Pending);
+        service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)).StopConfirmed.ShouldBeFalse();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue();
+
+        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={command.ScriptTicket.TaskId}"))
+            .Returns(new V1PodList { Items = [created!] });
+        service.RetryPendingPodStops();
+        service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeFalse();
     }
 
     [Fact]
@@ -232,6 +451,53 @@ public class ScriptPodServiceV2Tests : IDisposable
         status.ExitCode.ShouldBe(ScriptExitCodes.Fatal);
         service.StartScript(command).ExitCode.ShouldBe(ScriptExitCodes.Fatal, "a repeated Start returns the same result without another launch attempt");
         _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public void Cancel_RejectedPreLaunchTicketInTerminalResults_PreservesStartFenceEpochAndSatisfiesConfirmsStopFor()
+    {
+        _kubernetesSettings.MaxPendingScripts = 0;
+        var service = NewService();
+        var holder = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "full-queue-mutex");
+        service.StartScript(holder).State.ShouldBe(ScriptStateV2.Running);
+
+        // Second isolated script is rejected pre-launch (queue full) -> placed in _terminalResults with no pod launched.
+        var rejected = NewCommand("echo rejected", ScriptIsolationLevel.FullIsolation, "full-queue-mutex");
+        var startResponse = service.StartScript(rejected);
+        startResponse.State.ShouldBe(ScriptStateV2.Completed);
+        startResponse.ExitCode.ShouldBe(ScriptExitCodes.Fatal);
+
+        var cancel = service.CancelScript(new CancelScriptCommandV2(rejected.ScriptTicket, 0));
+
+        cancel.State.ShouldBe(ScriptStateV2.Completed);
+        cancel.ExitCode.ShouldBe(ScriptExitCodes.Fatal);
+        cancel.StopConfirmed.ShouldBeTrue();
+        cancel.KnownTicketStopConfirmed.ShouldBeFalse();
+        cancel.StartFenceEpoch.ShouldBe(ScriptTombstoneStore.StopFenceEpoch);
+        cancel.Logs.ShouldContain(l => l.Text.Contains("pending queue full"));
+
+        var status = new AgentScriptStatus(cancel.Ticket, AgentScriptState.Completed, cancel.ExitCode, cancel.Logs, cancel.NextLogSequence)
+        {
+            StopConfirmed = cancel.StopConfirmed,
+            KnownTicketStopConfirmed = cancel.KnownTicketStopConfirmed,
+            StartFenceEpoch = cancel.StartFenceEpoch
+        };
+        status.ConfirmsStopFor(rejected.ScriptTicket, ScriptTombstoneStore.StopFenceEpoch).ShouldBeTrue();
+        status.ConfirmsStopFor(rejected.ScriptTicket).ShouldBeFalse();
+        status.ConfirmsStopFor(rejected.ScriptTicket, Guid.NewGuid().ToString("N")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Cancel_LostResultTicketInTerminalResults_StaysPendingWithoutStopConfirmation()
+    {
+        var service = NewService();
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        service.InjectLostResult(ticket.TaskId, [new ProcessOutput(ProcessOutputSource.StdErr, "Pod not found after agent restart")]);
+
+        var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+
+        cancel.State.ShouldBe(ScriptStateV2.Pending);
+        cancel.StopConfirmed.ShouldBeFalse();
     }
 
     [Fact]
@@ -252,6 +518,109 @@ public class ScriptPodServiceV2Tests : IDisposable
         Directory.Exists(tombstones).ShouldBeTrue("the pod monitor's age-based orphan sweep must not delete the completion tombstones");
     }
 
+    [Fact]
+    public void GetStatus_ExternallyForceDeletedPod_StaysPendingDuringGraceWindowThenSettlesAsPodNotFoundAndReleasesMutex()
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var podManager = new KubernetesPodManager(_ops.Object, _kubernetesSettings) { ClockForTests = () => now };
+        var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager) { ClockForTests = () => now };
+        var running = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "force-delete-mutex", requireProcessTreeStop: true);
+        var queued = NewCommand("echo next", ScriptIsolationLevel.FullIsolation, "force-delete-mutex", requireProcessTreeStop: true);
+
+        service.StartScript(running).State.ShouldBe(ScriptStateV2.Running);
+        service.StartScript(queued).State.ShouldBe(ScriptStateV2.Pending);
+
+        var podName = $"squid-script-{running.ScriptTicket.TaskId[..12]}";
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Throws(PodApiError(System.Net.HttpStatusCode.NotFound));
+        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={running.ScriptTicket.TaskId}"))
+            .Returns(new V1PodList { Items = [] });
+
+        // During the grace window, transient 404 stays Pending and holds the mutex.
+        service.GetStatus(new ScriptStatusRequestV2(running.ScriptTicket, 0)).State.ShouldBe(ScriptStateV2.Pending);
+        service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeTrue();
+
+        // After the 30s grace window, the missing pod settles as PodNotFound and releases the mutex.
+        now += TimeSpan.FromSeconds(31);
+        var settled = service.GetStatus(new ScriptStatusRequestV2(running.ScriptTicket, 0));
+        settled.State.ShouldBe(ScriptStateV2.Completed);
+        settled.ExitCode.ShouldBe(ScriptExitCodes.PodNotFound);
+        service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(queued.ScriptTicket.TaskId).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Cancel_ExternallyForceDeletedObservedPod_StaysPendingDuringGraceWindowThenSettlesAndReleasesMutex()
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var podManager = new KubernetesPodManager(_ops.Object, _kubernetesSettings) { ClockForTests = () => now };
+        var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager) { ClockForTests = () => now };
+        var command = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "cancel-force-delete-mutex", requireProcessTreeStop: true);
+        var podName = $"squid-script-{command.ScriptTicket.TaskId[..12]}";
+        service.StartScript(command);
+
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Throws(PodApiError(System.Net.HttpStatusCode.NotFound));
+        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={command.ScriptTicket.TaskId}"))
+            .Returns(new V1PodList { Items = [] });
+        _ops.Setup(o => o.WatchPodsAsync("test-ns", It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+            .Returns(Watch(null));
+
+        // First cancel within grace window stays Pending.
+        var initial = service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
+        initial.State.ShouldBe(ScriptStateV2.Pending);
+        initial.StopConfirmed.ShouldBeFalse();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue();
+
+        // Once absent past the 30s grace window, cancel settles cleanly and releases the mutex.
+        now += TimeSpan.FromSeconds(31);
+        var settled = service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
+        settled.State.ShouldBe(ScriptStateV2.Completed);
+        settled.StopConfirmed.ShouldBeTrue();
+        settled.KnownTicketStopConfirmed.ShouldBeTrue();
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Cancel_PreUpgradeMissingPodWithoutObservation_StaysPendingDuringGraceWindowThenSettles()
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var podManager = new KubernetesPodManager(_ops.Object, _kubernetesSettings) { ClockForTests = () => now };
+        var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager) { ClockForTests = () => now };
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        service.InjectLostResult(ticket.TaskId, [new ProcessOutput(ProcessOutputSource.StdErr, "Pod not found after agent restart")]);
+
+        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={ticket.TaskId}"))
+            .Returns(new V1PodList { Items = [] });
+
+        var initial = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+        initial.State.ShouldBe(ScriptStateV2.Pending);
+        initial.StopConfirmed.ShouldBeFalse();
+
+        now += TimeSpan.FromSeconds(31);
+        var settled = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+        settled.State.ShouldBe(ScriptStateV2.Completed);
+        settled.StopConfirmed.ShouldBeTrue();
+        settled.KnownTicketStopConfirmed.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(ScriptStateV2.Completed, 42)]
+    [InlineData(ScriptStateV2.ResultLost, 0)]
+    public void GetStatusV2_WhenTicketIsStartFencedWithTombstone_PreservesRecordedOutcome(ScriptStateV2 expectedState, int expectedExitCode)
+    {
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        var ledger = ScriptTombstoneStore.ForWorkspace(_workspace);
+        ledger.Write(new ScriptTombstone(ticket.TaskId, expectedState, expectedExitCode, DateTimeOffset.UtcNow));
+        ledger.FenceStart(ticket.TaskId, knownTicket: true);
+
+        var service = NewService();
+        var status = service.GetStatus(new ScriptStatusRequestV2(ticket, 0));
+
+        status.State.ShouldBe(expectedState);
+        status.ExitCode.ShouldBe(expectedExitCode);
+        status.StopConfirmed.ShouldBeTrue();
+        status.KnownTicketStopConfirmed.ShouldBeTrue();
+    }
+
     private static void InvokeOrphanSweep(KubernetesPodMonitor monitor)
     {
         var method = typeof(KubernetesPodMonitor).GetMethod("CleanupOrphanedWorkspaces", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
@@ -268,8 +637,8 @@ public class ScriptPodServiceV2Tests : IDisposable
         return new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager);
     }
 
-    private static StartScriptCommandV2 NewCommand(string body, ScriptIsolationLevel isolation = ScriptIsolationLevel.NoIsolation, string? mutexName = null)
-        => new() { ScriptTicket = new ScriptTicket(Guid.NewGuid().ToString("N")), ScriptBody = body, Isolation = isolation, IsolationMutexName = mutexName, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(5) };
+    private static StartScriptCommandV2 NewCommand(string body, ScriptIsolationLevel isolation = ScriptIsolationLevel.NoIsolation, string? mutexName = null, bool requireProcessTreeStop = false)
+        => new() { ScriptTicket = new ScriptTicket(Guid.NewGuid().ToString("N")), ScriptBody = body, Isolation = isolation, IsolationMutexName = mutexName, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(5), RequireProcessTreeStop = requireProcessTreeStop };
 
     private ScriptTicket SaveState(ScriptState state)
     {
@@ -288,7 +657,12 @@ public class ScriptPodServiceV2Tests : IDisposable
             : new V1ContainerState { Running = new V1ContainerStateRunning() };
 
         _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = phase, ContainerStatuses = new List<V1ContainerStatus> { new() { Name = "script", State = state } } } });
+            .Returns((string name, string _) =>
+            {
+                var pod = _ops.ReadScriptPod(name, phase);
+                pod.Status.ContainerStatuses = [new V1ContainerStatus { Name = "script", State = state }];
+                return pod;
+            });
     }
 
     private void SetupPodLogs(string logs)

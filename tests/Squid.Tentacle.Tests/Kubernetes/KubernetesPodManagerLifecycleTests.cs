@@ -136,15 +136,17 @@ public class KubernetesPodManagerLifecycleTests
     [Fact]
     public void DeletePod_Success_CallsOps()
     {
+        _ops.Setup(o => o.ReadPodStatus("pod-1", "test-ns"))
+            .Returns(new V1Pod { Metadata = new V1ObjectMeta { Uid = "original-uid" } });
         _manager.DeletePod("pod-1");
 
-        _ops.Verify(o => o.DeletePod("pod-1", "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("pod-1", "test-ns", It.IsAny<int?>(), "original-uid"), Times.Once);
     }
 
     [Fact]
     public void DeletePod_NotFound_DoesNotThrow()
     {
-        _ops.Setup(o => o.DeletePod("missing", "test-ns", It.IsAny<int?>()))
+        _ops.Setup(o => o.ReadPodStatus("missing", "test-ns"))
             .Throws(CreateHttpOperationException(HttpStatusCode.NotFound));
 
         Should.NotThrow(() => _manager.DeletePod("missing"));
@@ -153,7 +155,9 @@ public class KubernetesPodManagerLifecycleTests
     [Fact]
     public void DeletePod_OtherException_DoesNotThrow()
     {
-        _ops.Setup(o => o.DeletePod("pod-1", "test-ns", It.IsAny<int?>()))
+        _ops.Setup(o => o.ReadPodStatus("pod-1", "test-ns"))
+            .Returns(new V1Pod { Metadata = new V1ObjectMeta { Uid = "original-uid" } });
+        _ops.Setup(o => o.DeletePod("pod-1", "test-ns", It.IsAny<int?>(), "original-uid"))
             .Throws(new Exception("network error"));
 
         Should.NotThrow(() => _manager.DeletePod("pod-1"));
@@ -236,11 +240,11 @@ public class KubernetesPodManagerLifecycleTests
     }
 
     [Theory]
-    [InlineData("Running", false)]
-    [InlineData("Pending", false)]
-    [InlineData("Succeeded", true)]
-    [InlineData("Failed", true)]
-    public void CreatePod_PodAlreadyExists_ChecksPhaseBeforeReuse(string phase, bool shouldRecreate)
+    [InlineData("Running")]
+    [InlineData("Pending")]
+    [InlineData("Succeeded")]
+    [InlineData("Failed")]
+    public void CreatePod_PodAlreadyExists_ReusesTheOriginalExecution(string phase)
     {
         var ticketId = "abcdef123456extra";
 
@@ -261,18 +265,9 @@ public class KubernetesPodManagerLifecycleTests
 
         var podName = _manager.CreatePod(ticketId);
 
-        if (shouldRecreate)
-        {
-            _ops.Verify(o => o.DeletePod("squid-script-existing", "test-ns", It.IsAny<int?>()), Times.Once);
-            _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns"), Times.Once);
-            podName.ShouldStartWith("squid-script-");
-        }
-        else
-        {
-            podName.ShouldBe("squid-script-existing");
-            _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()), Times.Never);
-            _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
-        }
+        podName.ShouldBe("squid-script-existing");
+        _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -367,9 +362,11 @@ public class KubernetesPodManagerLifecycleTests
     [Fact]
     public void DeletePod_WithOverride_UsesProvided()
     {
+        _ops.Setup(o => o.ReadPodStatus("pod-1", "custom-ns"))
+            .Returns(new V1Pod { Metadata = new V1ObjectMeta { Uid = "original-uid" } });
         _manager.DeletePod("pod-1", targetNamespace: "custom-ns");
 
-        _ops.Verify(o => o.DeletePod("pod-1", "custom-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("pod-1", "custom-ns", It.IsAny<int?>(), "original-uid"), Times.Once);
     }
 
     [Fact]
@@ -726,54 +723,58 @@ public class KubernetesPodManagerLifecycleTests
         _manager.GetContainerDiagnostics("pod-1").ShouldBeNull();
     }
 
-    // === P0-2: Semaphore Timeout and Disposal ===
+    // === P0-2 & M-7: Reference-Counted Semaphore Cleanup and Timeout ===
 
     [Fact]
-    public void CreatePod_AfterCompletion_SemaphoreIsReleased()
+    public void CreatePod_AfterCompletion_DisposesAndRemovesLockEntry()
     {
         SetupNoPodFound();
 
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()))
             .Returns((V1Pod pod, string ns) => pod);
 
-        var podName = _manager.CreatePod("ticket123456789");
+        for (var i = 0; i < 200; i++)
+        {
+            var ticketId = $"ticket{i:D10}abcd";
+            var podName = _manager.CreatePod(ticketId);
+            podName.ShouldNotBeNullOrEmpty();
+        }
 
-        podName.ShouldNotBeNullOrEmpty();
-
-        // The semaphore should be released (available for next caller)
-        var locksField = typeof(KubernetesPodManager).GetField("_createLocks",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        var locks = (System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>)locksField.GetValue(_manager);
-
-        locks.ContainsKey("ticket123456789").ShouldBeTrue();
-        locks["ticket123456789"].CurrentCount.ShouldBe(1);
+        // All per-ticket locks must be cleaned up when no create is in flight (O(1) memory/handles).
+        _manager.ActiveCreateLockCountForTests.ShouldBe(0);
     }
 
     [Fact]
-    public void CreatePod_SemaphoreTimeout_ThrowsTimeoutException()
+    public async Task CreatePod_SemaphoreTimeout_ThrowsTimeoutExceptionAndCleansUpAfterHolderExits()
     {
-        // Hold the semaphore externally so CreatePod cannot acquire it within 60s
-        var locksField = typeof(KubernetesPodManager).GetField("_createLocks",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        var locks = (System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>)locksField.GetValue(_manager);
+        _manager.CreateLockTimeoutForTests = TimeSpan.FromMilliseconds(100);
+        SetupNoPodFound();
 
-        var semaphore = locks.GetOrAdd("blocked-ticket12", _ => new SemaphoreSlim(1, 1));
-        semaphore.Wait(); // Hold the lock
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()))
+            .Returns((V1Pod pod, string _) =>
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+                return pod;
+            });
+
+        var holder = Task.Run(() => _manager.CreatePod("blocked-ticket12"));
+        entered.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+        _manager.ActiveCreateLockCountForTests.ShouldBe(1);
 
         try
         {
-            // Verify the semaphore is indeed held (count = 0)
-            semaphore.CurrentCount.ShouldBe(0);
-
-            // We can't wait 60s in a test, but we can verify the method signature
-            // accepts a timeout via the implementation. The actual timeout behavior
-            // is validated by the code change from Wait() to Wait(TimeSpan).
-            // This test verifies the lock is properly held.
+            Should.Throw<TimeoutException>(() => _manager.CreatePod("blocked-ticket12"));
         }
         finally
         {
-            semaphore.Release();
+            release.Set();
         }
+
+        await holder.WaitAsync(TimeSpan.FromSeconds(10));
+        _manager.ActiveCreateLockCountForTests.ShouldBe(0);
     }
 
     // === GetPodStartupDiagnostics ===

@@ -55,6 +55,7 @@ public class ScriptPodServiceTests : IDisposable
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new V1PodList { Items = new List<V1Pod>() });
 
+        _ops.SetupTermination();
     }
 
     [Fact]
@@ -140,6 +141,28 @@ public class ScriptPodServiceTests : IDisposable
         var status = service.GetStatus(new ScriptStatusRequest(ticket, 0));
 
         status.State.ShouldBe(ProcessState.Complete);
+        status.ExitCode.ShouldBe(ScriptExitCodes.PodNotFound);
+    }
+
+    [Fact]
+    public void GetStatus_TrackedPodNotFound_RetainsTheTicketForVerifiedStop()
+    {
+        var service = CreateService();
+        var ticket = service.StartScript(MakeCommand("echo test", requireProcessTreeStop: true)).Ticket;
+
+        _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
+            .Throws(new k8s.Autorest.HttpOperationException
+            {
+                Response = new k8s.Autorest.HttpResponseMessageWrapper(
+                    new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound), string.Empty)
+            });
+        SetupPodLogs("");
+
+        var status = service.GetStatus(new ScriptStatusRequest(ticket, 0));
+
+        status.State.ShouldBe(ProcessState.Pending);
+        status.StopConfirmed.ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(ticket.TaskId).ShouldBeTrue();
     }
 
     [Fact]
@@ -165,7 +188,7 @@ public class ScriptPodServiceTests : IDisposable
 
         service.CompleteScript(new CompleteScriptCommand(ticket, 0));
 
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -197,7 +220,7 @@ public class ScriptPodServiceTests : IDisposable
         status.State.ShouldBe(ProcessState.Complete);
         status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
 
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -488,7 +511,10 @@ public class ScriptPodServiceTests : IDisposable
         if (viaComplete)
             service.CompleteScript(new CompleteScriptCommand(ticket1, 0));
         else
+        {
+            _ops.SetupTermination();
             service.CancelScript(new CancelScriptCommand(ticket1, 0));
+        }
 
         service.PendingScripts.ShouldBeEmpty();
         service.ActiveScripts.ContainsKey(ticket2.TaskId).ShouldBeTrue();
@@ -510,7 +536,7 @@ public class ScriptPodServiceTests : IDisposable
 
         status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         service.PendingScripts.ShouldBeEmpty();
-        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()), Times.Never);
+        _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -1812,7 +1838,7 @@ public class ScriptPodServiceTests : IDisposable
         return new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager, _ops.Object);
     }
 
-    private static StartScriptCommand MakeCommand(string scriptBody, string? mutexName = null, string? targetNamespace = null)
+    private static StartScriptCommand MakeCommand(string scriptBody, string? mutexName = null, string? targetNamespace = null, bool requireProcessTreeStop = false)
     {
         return new StartScriptCommand(
             new ScriptTicket(Guid.NewGuid().ToString("N")),
@@ -1824,7 +1850,8 @@ public class ScriptPodServiceTests : IDisposable
             null,
             TimeSpan.Zero)
         {
-            TargetNamespace = targetNamespace
+            TargetNamespace = targetNamespace,
+            RequireProcessTreeStop = requireProcessTreeStop
         };
     }
 
@@ -1884,12 +1911,10 @@ public class ScriptPodServiceTests : IDisposable
     private void SetupPodExitCode(int exitCode)
     {
         _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>()))
-            .Returns(new V1Pod
+            .Returns((string name, string _) =>
             {
-                Status = new V1PodStatus
-                {
-                    Phase = "Succeeded",
-                    ContainerStatuses = new List<V1ContainerStatus>
+                var pod = _ops.ReadScriptPod(name, "Succeeded");
+                pod.Status.ContainerStatuses = new List<V1ContainerStatus>
                     {
                         new()
                         {
@@ -1899,8 +1924,8 @@ public class ScriptPodServiceTests : IDisposable
                                 Terminated = new V1ContainerStateTerminated { ExitCode = exitCode }
                             }
                         }
-                    }
-                }
+                    };
+                return pod;
             });
     }
 
@@ -2296,6 +2321,78 @@ public class ScriptPodServiceTests : IDisposable
         status.State.ShouldBe(ProcessState.Running);
         status.Logs.ShouldNotContain(l => l.Source == ProcessOutputSource.StdErr && l.Text.Contains("Pod startup failed"));
         status.Logs.ShouldNotContain(l => l.Source == ProcessOutputSource.StdErr && l.Text.Contains("[K8s Warning]"));
+    }
+
+    [Fact]
+    public void StartScript_NormalDeploymentPod_OmitsFinalizerAndActivationVolume_SoCreatePodRetries()
+    {
+        var attempts = 0;
+        V1Pod captured = null;
+        var innerOps = new Mock<IKubernetesPodOperations>();
+        innerOps.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(new V1PodList { Items = new List<V1Pod>() });
+        innerOps.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()))
+            .Returns((V1Pod pod, string _) =>
+            {
+                captured = pod;
+                attempts++;
+                if (attempts == 1)
+                    throw new System.Net.Http.HttpRequestException("transient apiserver blip");
+                return pod;
+            });
+
+        var resilientOps = new ResilientKubernetesPodOperations(innerOps.Object);
+        var podManager = new KubernetesPodManager(resilientOps, _kubernetesSettings, attachStopEvidenceFinalizer: true);
+        var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, podManager);
+
+        var command = MakeCommand("echo hello");
+        var status = service.StartScript(command);
+
+        status.Ticket.ShouldNotBeNull();
+        attempts.ShouldBe(2);
+        captured.ShouldNotBeNull();
+        captured.Metadata.Finalizers.ShouldBeNull();
+        KubernetesPodManager.HasActivationVolume(captured).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void CancelScript_NormalDeploymentPodStuckRunningOnDeadNode_CompletesAndReleasesIsolationMutex()
+    {
+        var service = CreateService();
+        var firstCommand = new StartScriptCommand(
+            new ScriptTicket($"deadnode-1-{Guid.NewGuid():N}"),
+            "sleep 60",
+            ScriptIsolationLevel.FullIsolation,
+            TimeSpan.FromMinutes(1),
+            "machine-1",
+            [],
+            null,
+            TimeSpan.Zero) { RequireProcessTreeStop = false };
+
+        var firstTicket = service.StartScript(firstCommand).Ticket;
+
+        // Simulate a dead K8s node: the pod status stays Running forever even after DELETE.
+        SetupPodWithContainerStates("Running",
+            ("script", new V1ContainerState { Running = new V1ContainerStateRunning() }));
+
+        var cancelStatus = service.CancelScript(new CancelScriptCommand(firstTicket, 0));
+
+        cancelStatus.State.ShouldBe(ProcessState.Complete);
+        cancelStatus.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+
+        // Because the isolation mutex was released immediately, a second FullIsolation script can start without blocking.
+        var secondCommand = new StartScriptCommand(
+            new ScriptTicket($"deadnode-2-{Guid.NewGuid():N}"),
+            "echo next",
+            ScriptIsolationLevel.FullIsolation,
+            TimeSpan.FromMinutes(1),
+            "machine-1",
+            [],
+            null,
+            TimeSpan.Zero) { RequireProcessTreeStop = false };
+
+        var secondTicket = service.StartScript(secondCommand).Ticket;
+        service.ActiveScripts.ContainsKey(secondTicket.TaskId).ShouldBeTrue();
     }
 
     public void Dispose()

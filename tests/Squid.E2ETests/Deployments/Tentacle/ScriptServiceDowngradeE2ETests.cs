@@ -331,6 +331,9 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
             return Task.CompletedTask;
         }
 
+        public Task ClearIfCurrentAsync(int serverTaskId, DispatchSlot slot, string ticket, CancellationToken ct = default)
+            => _record?.Ticket == ticket ? ClearAsync(serverTaskId, slot, ct) : Task.CompletedTask;
+
         public Task<string> TryGetTicketAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default) => Task.FromResult(_record?.Ticket);
 
         public Task<ScriptProtocolVersion?> TryGetProtocolAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default) => Task.FromResult<ScriptProtocolVersion?>(_record?.Version);

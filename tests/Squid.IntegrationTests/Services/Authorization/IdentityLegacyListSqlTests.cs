@@ -85,7 +85,7 @@ public class IdentityLegacyListSqlTests : IntegrationTestBase<IdentityLegacyList
         var sql = await CaptureAsync<ISpaceDataProvider>(provider => provider.GetAllAsync());
 
         sql.ShouldBe("""
-            SELECT s.id, s.created_by, s.created_date, s.description, s.is_default, s.is_private, s.json, s.last_modified_by, s.last_modified_date, s.name, s.owner_team_id, s.slug, s.task_queue_stopped
+            SELECT s.id, s.created_by, s.created_date, s.default_runbook_run_retention_policy, s.description, s.is_default, s.is_private, s.json, s.last_modified_by, s.last_modified_date, s.name, s.owner_team_id, s.slug, s.task_queue_stopped
             FROM space AS s
             """);
     }

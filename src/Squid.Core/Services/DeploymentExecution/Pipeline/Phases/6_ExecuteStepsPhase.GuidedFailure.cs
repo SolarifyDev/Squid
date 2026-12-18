@@ -66,11 +66,11 @@ public sealed partial class ExecuteStepsPhase
 
         await interruptionService.CreateInterruptionAsync(new CreateInterruptionRequest
         {
-            ServerTaskId = _ctx.ServerTaskId, DeploymentId = _ctx.Deployment.Id,
+            ServerTaskId = _ctx.ServerTaskId, DeploymentId = _ctx.Deployment?.Id ?? 0,
             InterruptionType = InterruptionType.GuidedFailure, StepDisplayOrder = stepDisplayOrder,
             StepName = step.Name, ActionName = actionName,
             MachineName = tc.Machine.Name, ErrorMessage = ex.Message,
-            Form = form, SpaceId = _ctx.Deployment.SpaceId
+            Form = form, SpaceId = _ctx.Deployment?.SpaceId ?? _ctx.Project?.SpaceId ?? 0
         }, ct).ConfigureAwait(false);
 
         // Save checkpoint with the last *completed* batch index, not the current (failing) one.

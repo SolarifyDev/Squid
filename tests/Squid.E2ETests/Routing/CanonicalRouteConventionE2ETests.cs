@@ -127,11 +127,11 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     [Theory]
     [MemberData(nameof(CanonicalControllers))]
-    public void CanonicalController_EveryCanonicalRouteDeclaresATyped200Response(string controller)
+    public void CanonicalController_EveryCanonicalRouteDeclaresATypedSuccessResponse(string controller)
     {
-        var untyped = CanonicalEndpointsOf(controller).Where(e => Typed200Response(e) == null).Select(Describe).ToList();
+        var untyped = CanonicalEndpointsOf(controller).Where(e => TypedSuccessResponse(e) == null).Select(Describe).ToList();
 
-        untyped.ShouldBeEmpty("declare [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(XResponse))]");
+        untyped.ShouldBeEmpty("declare a typed [ProducesResponseType] for the success status");
     }
 
     [Fact]
@@ -202,13 +202,13 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         };
     }
 
-    private bool IsList(RouteEndpoint endpoint) => IsSuccessorOfLegacyList(endpoint) || IsCollection(EnvelopeDataType(Typed200Response(endpoint)));
+    private bool IsList(RouteEndpoint endpoint) => IsSuccessorOfLegacyList(endpoint) || IsCollection(EnvelopeDataType(TypedSuccessResponse(endpoint)));
 
     private bool IsSuccessorOfLegacyList(RouteEndpoint endpoint) => _fixture.ControllerEndpoints().Where(IsLegacy).Any(l => l.RoutePattern.RawText!.EndsWith("/list", StringComparison.Ordinal) && SuccessorOf(l) == Describe(endpoint));
 
     private bool ReturnsPagedResult(RouteEndpoint endpoint)
     {
-        var data = EnvelopeDataType(Typed200Response(endpoint));
+        var data = EnvelopeDataType(TypedSuccessResponse(endpoint));
 
         return data is { IsGenericType: true } && data.GetGenericTypeDefinition() == typeof(PagedResult<>);
     }
@@ -227,12 +227,11 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     private ApiDescription DescriptionOf(Endpoint endpoint) => _fixture.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items.SelectMany(g => g.Items).Single(d => d.ActionDescriptor.Id == ActionOf(endpoint).Id);
 
-    private Type Typed200Response(Endpoint endpoint)
-    {
-        var ok = DescriptionOf(endpoint).SupportedResponseTypes.SingleOrDefault(r => r.StatusCode == StatusCodes.Status200OK)?.Type;
-
-        return ok == null || ok == typeof(void) || ok == typeof(object) ? null : ok;
-    }
+    private Type TypedSuccessResponse(Endpoint endpoint) => DescriptionOf(endpoint).SupportedResponseTypes
+        .Where(r => r.StatusCode >= 200 && r.StatusCode < 300)
+        .OrderBy(r => r.StatusCode)
+        .Select(r => r.Type)
+        .FirstOrDefault(type => type != null && type != typeof(void) && type != typeof(object));
 
     private OpenApiOperation OperationOf(OpenApiDocument document, Endpoint endpoint)
     {

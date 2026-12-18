@@ -5,6 +5,7 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Deployments;
@@ -45,11 +46,12 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     private readonly IServerTaskStepReader _stepReader;
     private readonly IRequestProvenanceAccessor _provenance;
     private readonly IAssistantRunAccessor _assistantRun;
+    private readonly IRunbookTaskAccessGuard _runbookTaskAccessGuard;
 
     /// <summary>The longest one call waits for a task to finish for the in-product assistant, whose calls run in the server and have no HTTP time limit; a longer deployment is waited for again by a second call.</summary>
     public static readonly TimeSpan MaxAssistantUntilDoneWait = TimeSpan.FromMinutes(30);
 
-    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, IRequestProvenanceAccessor provenance = null, IAssistantRunAccessor assistantRun = null)
+    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, IRequestProvenanceAccessor provenance = null, IAssistantRunAccessor assistantRun = null, IRunbookTaskAccessGuard runbookTaskAccessGuard = null)
     {
         _assistantRun = assistantRun;
         _provenance = provenance;
@@ -59,6 +61,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         _logDataProvider = logDataProvider;
         _activityLogDataProvider = activityLogDataProvider;
         _setting = setting;
+        _runbookTaskAccessGuard = runbookTaskAccessGuard;
     }
 
     public async Task<ServerTaskProgressUpdateDto> WaitAsync(WaitServerTaskProgressRequest request, CancellationToken ct = default)
@@ -68,7 +71,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         var clock = Stopwatch.StartNew();
         var take = TakeOf(request);
 
-        var baseline = await ObserveAsync(request, take, ct).ConfigureAwait(false);
+        var baseline = await ObserveAsync(request, take, checkAccess: true, ct).ConfigureAwait(false);
 
         if (baseline == null) return null;
 
@@ -103,6 +106,9 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         var clock = Stopwatch.StartNew();
         var task = await _taskDataProvider.GetServerTaskByIdNoTrackingAsync(request.TaskId, ct).ConfigureAwait(false);
 
+        if (task != null && _runbookTaskAccessGuard != null)
+            await _runbookTaskAccessGuard.EnsureCanViewAsync(task, ct).ConfigureAwait(false);
+
         while (task != null && !IsDoneOrNeedsAPerson(task) && clock.Elapsed < limit)
         {
             await Task.Delay(NextSleep(clock.Elapsed, limit), ct).ConfigureAwait(false);
@@ -132,7 +138,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         {
             await Task.Delay(NextSleep(clock.Elapsed, limit), ct).ConfigureAwait(false);
 
-            latest = await ObserveAsync(request, take, ct).ConfigureAwait(false);
+            latest = await ObserveAsync(request, take, checkAccess: false, ct).ConfigureAwait(false);
         }
 
         return latest;
@@ -149,7 +155,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         {
             await Task.Delay(NextSleep(clock.Elapsed, limit), ct).ConfigureAwait(false);
 
-            latest = await ObserveAsync(request, take, ct).ConfigureAwait(false);
+            latest = await ObserveAsync(request, take, checkAccess: false, ct).ConfigureAwait(false);
         }
 
         return latest;
@@ -165,11 +171,14 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     internal static bool IsOutcomePending(IReadOnlyCollection<Persistence.Entities.Deployments.ActivityLog> nodes) => nodes.FirstOrDefault(n => n.NodeType == DeploymentActivityLogNodeType.Task && n.ParentId == null)?.Status == DeploymentActivityLogNodeStatus.Running;
 
     // One more line than the page, so the answer knows whether more follow.
-    private async Task<Observation> ObserveAsync(WaitServerTaskProgressRequest request, int take, CancellationToken ct)
+    private async Task<Observation> ObserveAsync(WaitServerTaskProgressRequest request, int take, bool checkAccess, CancellationToken ct)
     {
         var task = await _taskDataProvider.GetServerTaskByIdNoTrackingAsync(request.TaskId, ct).ConfigureAwait(false);
 
         if (task == null) return null;
+
+        if (checkAccess && _runbookTaskAccessGuard != null)
+            await _runbookTaskAccessGuard.EnsureCanViewAsync(task, ct).ConfigureAwait(false);
 
         var lines = await _logDataProvider.GetLogsByTaskIdAfterSequenceAsync(request.TaskId, request.AfterSequenceNumber, take + 1, ct).ConfigureAwait(false);
 

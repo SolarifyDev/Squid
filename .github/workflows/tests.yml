@@ -135,16 +135,6 @@ jobs:
           command -v sshd >/dev/null && command -v ssh-keygen >/dev/null || sudo apt-get install -y openssh-server openssh-client
           /usr/sbin/sshd -V 2>&1 | head -1 || true
 
-      - name: Raise Postgres max_connections (margin only; the suite bounds its own pools)
-        run: |
-          docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_connections = 300"
-          docker restart ${{ job.services.postgres.id }}
-          for i in $(seq 1 30); do
-            docker exec ${{ job.services.postgres.id }} pg_isready -U postgres && break
-            sleep 2
-          done
-          docker exec ${{ job.services.postgres.id }} psql -U postgres -tAc "SHOW max_connections"
-
       - name: Disable unreachable NuGet source
         run: dotnet nuget disable source SJ.Nuget --configfile "$NUGET_CONFIG"
 
@@ -166,3 +156,11 @@ jobs:
 
       - name: Run Squid.IntegrationTests
         run: dotnet test tests/Squid.IntegrationTests/Squid.IntegrationTests.csproj --configuration Release --no-build --verbosity normal
+
+      - name: Restore Runbook E2E tests
+        run: dotnet restore tests/Squid.E2ETests/Squid.E2ETests.csproj --configfile "$NUGET_CONFIG"
+
+      - name: Run Runbook HTTP and Tentacle E2E
+        run: >-
+          dotnet test tests/Squid.E2ETests/Squid.E2ETests.csproj --configuration Release --no-restore
+          --filter 'FullyQualifiedName~RunbookApiE2ETests|FullyQualifiedName~RunbookExecutionE2ETests|FullyQualifiedName~RunbookPollingE2ETests'

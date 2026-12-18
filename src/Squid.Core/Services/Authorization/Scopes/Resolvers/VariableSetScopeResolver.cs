@@ -14,7 +14,7 @@ public sealed class VariableSetScopeResolver(IRepository repository) : LocatingR
     {
         var idList = ids.ToList();
 
-        var rows = await (from set in repository.QueryNoTracking<VariableSet>(v => idList.Contains(v.Id))
+        var rows = await (from set in repository.QueryNoTracking<VariableSet>(v => idList.Contains(v.Id) && v.OwnerType != VariableSetOwnerType.Runbook)
             join project in repository.QueryNoTracking<Project>() on set.OwnerId equals project.Id into projects
             from project in projects.DefaultIfEmpty()
             select new { set.Id, set.SpaceId, set.OwnerType, set.OwnerId, ProjectGroupId = project == null ? (int?)null : project.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);

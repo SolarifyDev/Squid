@@ -241,6 +241,9 @@ public class DeploymentCompletionHandlerTerminalRetryTests
             return result;
         }
 
+        public Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> action, System.Data.IsolationLevel isolationLevel, CancellationToken cancellationToken = default)
+            => ExecuteInTransactionAsync(action, cancellationToken);
+
         public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken = default)
         {
             Calls++;

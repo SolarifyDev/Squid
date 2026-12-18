@@ -31,7 +31,7 @@ namespace Squid.Calamari.Commands.Conventions;
 /// signal that the deploy isn't actually healthy yet.</para>
 ///
 /// <para><b>Bootstrapping</b>: same primitive as the main script —
-/// <c>VariableBootstrapper.GeneratePreamble</c> prepends <c>export</c> lines
+/// <c>VariableBootstrapper.GenerateScriptPreamble</c> prepends variable definitions
 /// for every variable, then the convention's content is appended. Temp
 /// script lands in <c>context.WorkingDirectory</c> with a unique
 /// suffix; tracked in <c>context.TemporaryFiles</c> for cleanup.</para>

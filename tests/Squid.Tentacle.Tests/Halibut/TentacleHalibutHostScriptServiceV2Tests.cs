@@ -90,6 +90,134 @@ public sealed class TentacleHalibutHostScriptServiceV2Tests : IAsyncLifetime
         unknown.State.ShouldBe(ScriptStateV2.UnknownTicket);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FencedStartForAnotherAgentEpoch_DoesNotReachTheBackend(bool v2)
+    {
+        var ticket = NewTicket();
+        var endpoint = Endpoint(_bothHost);
+        var wrongEpoch = Guid.NewGuid().ToString("N");
+        if (v2)
+        {
+            var client = _server.CreateAsyncClient<IScriptServiceV2, IAsyncScriptServiceV2>(endpoint);
+            var command = new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = "exit 0" };
+            await Should.ThrowAsync<HalibutClientException>(() => client.StartScriptWithFenceAsync(command, wrongEpoch));
+            (await client.GetStatusAsync(new ScriptStatusRequestV2(ticket, 0))).State.ShouldBe(ScriptStateV2.UnknownTicket);
+        }
+        else
+        {
+            var client = _server.CreateAsyncClient<IScriptService, IAsyncScriptService>(endpoint);
+            var command = new StartScriptCommand(ticket, "exit 0", ScriptIsolationLevel.NoIsolation,
+                TimeSpan.FromSeconds(5), null, [], null, TimeSpan.Zero);
+            await Should.ThrowAsync<HalibutClientException>(() => client.StartScriptWithFenceAsync(command, wrongEpoch));
+            (await client.GetStatusAsync(new ScriptStatusRequest(ticket, 0))).ExitCode.ShouldBe(Squid.Message.Constants.ScriptExitCodes.UnknownResult);
+        }
+        new ScriptTombstoneStore(_tombstoneDir).HasLaunchIntent(ticket.TaskId).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LegacyDispatchOnly_IsRejectedByCurrentHost_WithoutReachingBackend(bool v2)
+    {
+        var ticket = NewTicket();
+        var endpoint = Endpoint(_bothHost);
+        if (v2)
+        {
+            var client = _server.CreateAsyncClient<IScriptServiceV2, IAsyncScriptServiceV2>(endpoint);
+            var rejected = new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = "exit 0", LegacyDispatchOnly = true };
+            var ex = await Should.ThrowAsync<HalibutClientException>(() => client.StartScriptAsync(rejected));
+            ex.Message.ShouldContain("Agent changed before script dispatch.");
+            (await client.GetStatusAsync(new ScriptStatusRequestV2(ticket, 0))).State.ShouldBe(ScriptStateV2.UnknownTicket);
+        }
+        else
+        {
+            var client = _server.CreateAsyncClient<IScriptService, IAsyncScriptService>(endpoint);
+            var rejected = new StartScriptCommand(ticket, "exit 0", ScriptIsolationLevel.NoIsolation,
+                TimeSpan.FromSeconds(5), null, [], null, TimeSpan.Zero)
+            {
+                LegacyDispatchOnly = true
+            };
+            var ex = await Should.ThrowAsync<HalibutClientException>(() => client.StartScriptAsync(rejected));
+            ex.Message.ShouldContain("Agent changed before script dispatch.");
+            (await client.GetStatusAsync(new ScriptStatusRequest(ticket, 0))).ExitCode.ShouldBe(Squid.Message.Constants.ScriptExitCodes.UnknownResult);
+        }
+        new ScriptTombstoneStore(_tombstoneDir).HasLaunchIntent(ticket.TaskId).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NonLegacyStartScript_ReachesBackend_WhileLegacyDispatchOnlyIsRejected(bool v2)
+    {
+        var stub = new CountingScriptService();
+        await using var host = StartHost(stub);
+        var endpoint = Endpoint(host);
+        var ticket = NewTicket();
+
+        if (v2)
+        {
+            var client = _server.CreateAsyncClient<IScriptServiceV2, IAsyncScriptServiceV2>(endpoint);
+            var ex = await Should.ThrowAsync<HalibutClientException>(() =>
+                client.StartScriptAsync(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = "exit 0", LegacyDispatchOnly = true }));
+            ex.Message.ShouldContain("Agent changed before script dispatch.");
+            stub.V2StartCalls.ShouldBe(0);
+
+            var ok = await client.StartScriptAsync(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = "exit 0", LegacyDispatchOnly = false });
+            ok.State.ShouldBe(ScriptStateV2.Completed);
+            stub.V2StartCalls.ShouldBe(1);
+        }
+        else
+        {
+            var client = _server.CreateAsyncClient<IScriptService, IAsyncScriptService>(endpoint);
+            var rejected = new StartScriptCommand(ticket, "exit 0", ScriptIsolationLevel.NoIsolation,
+                TimeSpan.FromSeconds(5), null, [], null, TimeSpan.Zero)
+            {
+                LegacyDispatchOnly = true
+            };
+            var ex = await Should.ThrowAsync<HalibutClientException>(() => client.StartScriptAsync(rejected));
+            ex.Message.ShouldContain("Agent changed before script dispatch.");
+            stub.V1StartCalls.ShouldBe(0);
+
+            var allowed = new StartScriptCommand(ticket, "exit 0", ScriptIsolationLevel.NoIsolation,
+                TimeSpan.FromSeconds(5), null, [], null, TimeSpan.Zero)
+            {
+                LegacyDispatchOnly = false
+            };
+            var ok = await client.StartScriptAsync(allowed);
+            ok.State.ShouldBe(ProcessState.Complete);
+            stub.V1StartCalls.ShouldBe(1);
+        }
+    }
+
+    private sealed class CountingScriptService : IScriptService, IScriptServiceV2
+    {
+        public int V1StartCalls { get; private set; }
+        public int V2StartCalls { get; private set; }
+
+        public ScriptStatusResponse StartScript(StartScriptCommand command)
+        {
+            V1StartCalls++;
+            return new ScriptStatusResponse(command.ScriptTicket, ProcessState.Complete, 0, [], 0);
+        }
+
+        public ScriptStatusResponse GetStatus(ScriptStatusRequest request) => new(request.Ticket, ProcessState.Complete, 0, [], 0);
+        public ScriptStatusResponse CompleteScript(CompleteScriptCommand command) => new(command.Ticket, ProcessState.Complete, 0, [], 0);
+        public ScriptStatusResponse CancelScript(CancelScriptCommand command) => new(command.Ticket, ProcessState.Complete, 0, [], 0);
+
+        public ScriptStatusResponseV2 StartScript(StartScriptCommandV2 command)
+        {
+            V2StartCalls++;
+            return new ScriptStatusResponseV2(command.ScriptTicket, ScriptStateV2.Completed, 0, [], 0);
+        }
+
+        public ScriptStatusResponseV2 GetStatus(ScriptStatusRequestV2 request) => new(request.Ticket, ScriptStateV2.Completed, 0, [], 0);
+        public ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command) => new(command.Ticket, ScriptStateV2.Completed, 0, [], 0);
+        public CompleteScriptResponseV2 CompleteScript(CompleteScriptCommandV2 command)
+            => new(command.Ticket, CompleteScriptOutcomeV2.Completed, new ScriptStatusResponseV2(command.Ticket, ScriptStateV2.Completed, 0, [], 0));
+    }
+
     [Fact]
     public async Task V2_CompleteOfAScriptStillRunning_ReturnsNotYetCompleteOverHalibut_NotAServiceException()
     {

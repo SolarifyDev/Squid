@@ -3,6 +3,7 @@ using Squid.Core.Middlewares.Authorization;
 using Squid.Core.Middlewares.DryRun;
 using Squid.Core.Middlewares.Idempotency;
 using Squid.Core.Middlewares.PersonReveal;
+using Squid.Core.Middlewares.ProcessContext;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Middlewares.TargetEnrollment;
 using Squid.Core.Middlewares.UnifyResponse;
@@ -33,6 +34,7 @@ public class MediatorModule : Module
             c.UseUnitOfWork();
             c.UseUnifyResponse();
             c.UseMessageValidator();
+            c.UseProcessContextValidation();
             c.UseTargetEnrollment();
             // Anything that may refuse a call goes before idempotency: a refused call must not reserve its key.
             c.UseAgentGate();

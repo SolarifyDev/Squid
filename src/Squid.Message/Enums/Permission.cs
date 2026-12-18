@@ -106,4 +106,13 @@ public enum Permission
     // Interruption (appended — permissions persist by name, but ordinals stay stable for any int consumer)
     // Approve / take responsibility for a manual intervention on behalf of its responsible teams.
     [PermissionScope(PermissionScope.SpaceOnly)] InterruptionSubmitOverride,
+
+    // Runbook (appended to preserve existing ordinals)
+    [PermissionScope(PermissionScope.SpaceOnly)] RunbookView,
+    [PermissionScope(PermissionScope.SpaceOnly)] RunbookEdit,
+    [PermissionScope(PermissionScope.SpaceOnly)] RunbookPublish,
+
+    // Runbook execution is intentionally separate from publishing. Operators can
+    // run a published version without being allowed to replace it.
+    [PermissionScope(PermissionScope.SpaceOnly)] RunbookRun,
 }

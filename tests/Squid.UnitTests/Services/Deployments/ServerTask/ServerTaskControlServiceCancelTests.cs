@@ -1,11 +1,19 @@
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using System;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.ServerTask.Lease;
+using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
+using Squid.Core.Settings.ServerTask;
+using Squid.Message.Enums;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.UnitTests.Services.Deployments.ServerTask;
@@ -121,7 +129,7 @@ public class ServerTaskControlServiceCancelTests
     }
 
     [Fact]
-    public async Task CancelPaused_TransitionsDirectlyToCancelled()
+    public async Task CancelPaused_TransitionsDirectlyToCancelled_CancelsInterruptionsAndDeletesCheckpoint()
     {
         var task = new ServerTaskEntity { Id = 1, State = TaskState.Paused };
         _dataProvider.Setup(d => d.GetServerTaskByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(task);
@@ -130,6 +138,8 @@ public class ServerTaskControlServiceCancelTests
 
         _serverTaskService.Verify(s => s.TransitionStateAsync(1, TaskState.Paused, TaskState.Cancelled, It.IsAny<CancellationToken>()), Times.Once);
         _interruptionService.Verify(i => i.CancelPendingInterruptionsAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+        _scriptCanceller.Verify(c => c.CancelAllAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+        _checkpointService.Verify(c => c.DeleteAsync(1, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -175,5 +185,96 @@ public class ServerTaskControlServiceCancelTests
         _registry.Verify(r => r.TryCancel(It.IsAny<int>()), Times.Never);
         _jobClient.Verify(j => j.DeleteJob(It.IsAny<string>()), Times.Never);
         _interruptionService.Verify(i => i.CancelPendingInterruptionsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("Runbook", TaskState.Executing)]
+    [InlineData("runbook", TaskState.Success)]
+    [InlineData("RUNBOOK", TaskState.Cancelling)]
+    public async Task ForceCancelRunbook_ChecksAdminPermissionBeforeState_CaseInsensitive(string serverTaskType, string state)
+    {
+        var auth = new Mock<IAuthorizationService>();
+        auth.Setup(a => a.EnsurePermissionAsync(It.Is<PermissionCheckRequest>(r => r.Permission == Permission.AdministerSystem), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PermissionDeniedException(Permission.AdministerSystem, "denied"));
+        var user = new Mock<ICurrentUser>();
+        user.SetupGet(u => u.Id).Returns(7);
+        user.SetupGet(u => u.IsInternal).Returns(false);
+
+        var sut = new ServerTaskControlService(
+            _dataProvider.Object, _serverTaskService.Object, _registry.Object,
+            _interruptionService.Object, _checkpointService.Object, _jobClient.Object,
+            _scriptCanceller.Object, auth.Object, user.Object);
+
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ServerTaskEntity { Id = 10, ServerTaskType = serverTaskType, State = state, LastModifiedDate = DateTimeOffset.UtcNow.AddMinutes(-5) });
+
+        await Should.ThrowAsync<PermissionDeniedException>(() => sut.ForceCancelStuckTaskAsync(10, CancellationToken.None));
+
+        _serverTaskService.Verify(s => s.TransitionStateAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ForceCancelRunbook_CancelsRegistryAndDeletesJob()
+    {
+        var auth = new Mock<IAuthorizationService>();
+        var user = new Mock<ICurrentUser>();
+        user.SetupGet(u => u.Id).Returns(1);
+        user.SetupGet(u => u.IsInternal).Returns(false);
+        var logWriter = new Mock<IDeploymentLogWriter>();
+
+        var sut = new ServerTaskControlService(
+            _dataProvider.Object, _serverTaskService.Object, _registry.Object,
+            _interruptionService.Object, _checkpointService.Object, _jobClient.Object,
+            _scriptCanceller.Object, auth.Object, user.Object, logWriter.Object);
+
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(11, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ServerTaskEntity
+            {
+                Id = 11,
+                ServerTaskType = "runbook",
+                State = TaskState.Cancelling,
+                JobId = "rb-job-11",
+                LastModifiedDate = DateTimeOffset.UtcNow.AddMinutes(-5)
+            });
+
+        await sut.ForceCancelStuckTaskAsync(11, CancellationToken.None);
+
+        _serverTaskService.Verify(s => s.TransitionStateAsync(11, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<CancellationToken>()), Times.Once);
+        _registry.Verify(r => r.TryCancel(11), Times.Once);
+        _jobClient.Verify(j => j.DeleteJob("rb-job-11"), Times.Once);
+        _checkpointService.Verify(c => c.DeleteAsync(11, CancellationToken.None), Times.Once);
+        logWriter.Verify(w => w.TryCloseRunningNodesAsync(11), Times.Once);
+    }
+
+    [Fact]
+    public async Task ForceCancelRunbook_LegacyUnleasedExecutingPastGrace_TransitionsAndCleansUp()
+    {
+        var auth = new Mock<IAuthorizationService>();
+        var user = new Mock<ICurrentUser>();
+        user.SetupGet(u => u.Id).Returns(1);
+        user.SetupGet(u => u.IsInternal).Returns(false);
+
+        var sut = new ServerTaskControlService(
+            _dataProvider.Object, _serverTaskService.Object, _registry.Object,
+            _interruptionService.Object, _checkpointService.Object, _jobClient.Object,
+            _scriptCanceller.Object, auth.Object, user.Object);
+
+        _dataProvider.Setup(d => d.GetServerTaskByIdAsync(12, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ServerTaskEntity
+            {
+                Id = 12,
+                ServerTaskType = RunbookTaskTypes.Runbook,
+                State = TaskState.Executing,
+                LeaseOwner = null,
+                JobId = "legacy-job-12",
+                LastModifiedDate = DateTimeOffset.UtcNow.AddMinutes(-5)
+            });
+
+        await sut.ForceCancelStuckTaskAsync(12, CancellationToken.None);
+
+        _serverTaskService.Verify(s => s.TransitionStateAsync(12, TaskState.Executing, TaskState.Cancelling, It.IsAny<CancellationToken>()), Times.Once);
+        _serverTaskService.Verify(s => s.TransitionStateAsync(12, TaskState.Cancelling, TaskState.Cancelled, It.IsAny<CancellationToken>()), Times.Once);
+        _registry.Verify(r => r.TryCancel(12), Times.Once);
+        _jobClient.Verify(j => j.DeleteJob("legacy-job-12"), Times.Once);
     }
 }

@@ -33,7 +33,7 @@ internal static class ConventionBootstrap
         var preamble = resolved.Syntax switch
         {
             ScriptSyntax.PowerShell => PowerShellVariableBootstrapper.GeneratePreamble(context.Variables!),
-            _ => VariableBootstrapper.GeneratePreamble(context.Variables!)
+            _ => VariableBootstrapper.GenerateScriptPreamble(context.Variables!)
         };
         var bootstrappedScript = preamble + originalScript;
 

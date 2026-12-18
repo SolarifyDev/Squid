@@ -26,6 +26,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
     {
         var logLines = new List<string>();
         var stderrLines = new List<string>();
+        var outputLines = new List<ScriptOutputLine>();
         var logLock = new object();
 
         var psi = new ProcessStartInfo
@@ -48,7 +49,11 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         {
             if (e.Data == null) return;
 
-            lock (logLock) { logLines.Add(e.Data); }
+            lock (logLock)
+            {
+                logLines.Add(e.Data);
+                outputLines.Add(new ScriptOutputLine(e.Data, IsStdErr: false));
+            }
             Log.Information("[Deploy:stdout] {Line}", masker?.Mask(e.Data) ?? e.Data);
         };
 
@@ -60,6 +65,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
             {
                 logLines.Add(e.Data);
                 stderrLines.Add(e.Data);
+                outputLines.Add(new ScriptOutputLine(e.Data, IsStdErr: true));
             }
 
             Log.Warning("[Deploy:stderr] {Line}", masker?.Mask(e.Data) ?? e.Data);
@@ -81,13 +87,26 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         catch (OperationCanceledException) when (timeoutCts is { IsCancellationRequested: true } && !ct.IsCancellationRequested)
         {
             TryKillProcess(process);
+            try { process.CancelOutputRead(); } catch { }
+            try { process.CancelErrorRead(); } catch { }
             Log.Warning("[Deploy] Local process timed out after {Timeout}", timeout!.Value);
+
+            List<string> logSnapshot;
+            List<string> stderrSnapshot;
+            List<ScriptOutputLine> outputSnapshot;
+            lock (logLock)
+            {
+                logSnapshot = logLines.ToList();
+                stderrSnapshot = stderrLines.ToList();
+                outputSnapshot = outputLines.ToList();
+            }
 
             return new ScriptExecutionResult
             {
                 Success = false,
-                LogLines = logLines,
-                StderrLines = stderrLines,
+                LogLines = logSnapshot,
+                StderrLines = stderrSnapshot,
+                UnacknowledgedOutput = outputSnapshot,
                 ExitCode = ScriptExitCodes.Timeout
             };
         }
@@ -100,7 +119,10 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         var exitCode = process.ExitCode;
 
         if (RunnerPermissionHint.Applies(ranAsRunner, exitCode, logLines))
+        {
             logLines.Add(RunnerPermissionHint.Message);
+            outputLines.Add(new ScriptOutputLine(RunnerPermissionHint.Message, IsStdErr: false));
+        }
 
         Log.Information("[Deploy] Local process exited with code {ExitCode}", exitCode);
 
@@ -109,6 +131,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
             Success = exitCode == 0,
             LogLines = logLines,
             StderrLines = stderrLines,
+            UnacknowledgedOutput = outputLines,
             ExitCode = exitCode
         };
     }

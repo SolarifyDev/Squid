@@ -12,14 +12,18 @@ public sealed class NfsWatchdog : ITentacleBackgroundTask
     private readonly string _workspacePath;
     private readonly IKubernetesPodOperations _podOps;
     private readonly KubernetesSettings _settings;
+    private readonly Func<string?> _hostnameProvider;
+    private string? _resolvedPodName;
+    private string? _resolvedPodUid;
     private volatile bool _isHealthy = true;
     private int _consecutiveFailures;
 
-    public NfsWatchdog(string workspacePath, IKubernetesPodOperations podOps, KubernetesSettings settings)
+    public NfsWatchdog(string workspacePath, IKubernetesPodOperations podOps, KubernetesSettings settings, Func<string?>? hostnameProvider = null)
     {
         _workspacePath = workspacePath;
         _podOps = podOps;
         _settings = settings;
+        _hostnameProvider = hostnameProvider ?? (() => Environment.GetEnvironmentVariable("HOSTNAME"));
     }
 
     public string Name => "NfsWatchdog";
@@ -90,19 +94,59 @@ public sealed class NfsWatchdog : ITentacleBackgroundTask
 
     private void ForceDeleteSelf()
     {
-        var hostname = Environment.GetEnvironmentVariable("HOSTNAME") ?? System.Net.Dns.GetHostName();
+        var (podName, podUid) = ResolveSelfPodIdentity();
+        if (string.IsNullOrWhiteSpace(podName) || string.IsNullOrWhiteSpace(podUid))
+        {
+            Log.Error("NFS watchdog cannot delete its pod: pod name or UID could not be resolved from Downward API or Kubernetes API");
+            return;
+        }
 
-        Log.Fatal("NFS watchdog: {N} consecutive failures, force-deleting agent pod {PodName}", _consecutiveFailures, hostname);
+        Log.Fatal("NFS watchdog: {N} consecutive failures, force-deleting agent pod {PodName}", _consecutiveFailures, podName);
 
         TentacleMetrics.NfsForceKill();
 
         try
         {
-            _podOps.DeletePod(hostname, _settings.TentacleNamespace, _settings.NfsForceKillGracePeriodSeconds);
+            _podOps.DeletePod(podName, _settings.TentacleNamespace, _settings.NfsForceKillGracePeriodSeconds, podUid);
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Failed to force-delete agent pod {PodName}", hostname);
+            Log.Error(ex, "Failed to force-delete agent pod {PodName}", podName);
         }
+    }
+
+    private (string? PodName, string? PodUid) ResolveSelfPodIdentity()
+    {
+        if (!string.IsNullOrWhiteSpace(_resolvedPodName) && !string.IsNullOrWhiteSpace(_resolvedPodUid))
+            return (_resolvedPodName, _resolvedPodUid);
+
+        var podName = !string.IsNullOrWhiteSpace(_settings.TentaclePodName)
+            ? _settings.TentaclePodName
+            : _hostnameProvider();
+        var podUid = _settings.TentaclePodUid;
+
+        if (string.IsNullOrWhiteSpace(podName))
+            return (null, null);
+
+        if (string.IsNullOrWhiteSpace(podUid))
+        {
+            try
+            {
+                podUid = _podOps.ReadPodStatus(podName, _settings.TentacleNamespace)?.Metadata?.Uid;
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "NFS watchdog failed to resolve UID for pod {PodName} via Kubernetes API", podName);
+                return (podName, null);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(podUid))
+        {
+            _resolvedPodName = podName;
+            _resolvedPodUid = podUid;
+        }
+
+        return (podName, podUid);
     }
 }

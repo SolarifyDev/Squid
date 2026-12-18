@@ -1,3 +1,4 @@
+using System.Net;
 using System.Runtime.ExceptionServices;
 using Mediator.Net.Pipeline;
 using Squid.Core.Services.AiAgents;
@@ -5,6 +6,7 @@ using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Plans;
 using Squid.Message.Models.Idempotency;
+using Squid.Message.Response;
 
 namespace Squid.Core.Middlewares.Idempotency;
 
@@ -32,10 +34,21 @@ public class IdempotencySpecification<TContext>(IAgentCallContext callContext, I
 
     public async Task AfterExecute(TContext context, CancellationToken cancellationToken)
     {
-        if (TicketOf(context) is { } ticket) await idempotency.CompleteAsync(ticket, context.Result, cancellationToken).ConfigureAwait(false);
+        if (TicketOf(context) is { } ticket)
+        {
+            if (IsServerError(context.Result))
+                await idempotency.AbandonAsync(ticket).ConfigureAwait(false);
+            else
+                await idempotency.CompleteAsync(ticket, context.Result, cancellationToken).ConfigureAwait(false);
+        }
 
         callContext.Exit(context.Message);
     }
+
+    // A handler that returns a 5xx envelope without throwing (e.g. 503 dispatch failure) must not poison the idempotency cache
+    // or mark a plan operation completed; release the reservation so retries and plan resume can run it again.
+    private static bool IsServerError(object result) =>
+        result is SquidResponse { Code: >= HttpStatusCode.InternalServerError };
 
     // A replay answers with a task of the response itself: when the context holds no result, Mediator.Net answers with the result of the task
     // OnException returns, and Task.CompletedTask (like an async method's task) carries a VoidTaskResult the caller cannot cast.

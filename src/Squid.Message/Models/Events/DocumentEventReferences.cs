@@ -16,6 +16,9 @@ public sealed record DocumentEventReferences
     /// <summary>The id of the document; absent on events recorded before it was stored.</summary>
     public int? DocumentId { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ProjectId { get; init; }
+
     /// <summary>The fields an edit changed, when the service that made the edit described them; omitted otherwise.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<DocumentFieldChange> Changes { get; init; }
