@@ -113,6 +113,37 @@ public class ScriptSourceReaderTests
             () => new PackageScriptSourceReader().Read("/tmp/does-not-exist-squid.zip", "deploy.sh"));
     }
 
+    [Theory]
+    [InlineData("zip")]
+    [InlineData("tar")]
+    [InlineData("tar.gz")]
+    public void PackageReader_PrefersExactCaseAndRejectsAnAmbiguousFallback(string format)
+    {
+        var package = format == "zip"
+            ? CreatePackage(("scripts/Deploy.sh", "echo upper"), ("scripts/deploy.sh", "echo exact"))
+            : CreateTarPackage(format == "tar.gz");
+        try
+        {
+            var reader = new PackageScriptSourceReader();
+            Assert.Equal("echo exact", reader.Read(package, "/scripts/deploy.sh"));
+            var error = Assert.Throws<DeploymentValidationException>(() => reader.Read(package, "scripts/DEPLOY.sh"));
+            Assert.Contains("More than one script", error.Message);
+        }
+        finally { File.Delete(package); }
+    }
+
+    private static string CreateTarPackage(bool compressed)
+    {
+        var path = Path.GetTempFileName();
+        using var file = File.Create(path);
+        using var tar = new TarWriter(compressed ? new GZipStream(file, CompressionMode.Compress) : file);
+        using var upper = new MemoryStream(Encoding.UTF8.GetBytes("echo upper"));
+        using var exact = new MemoryStream(Encoding.UTF8.GetBytes("echo exact"));
+        tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "scripts/Deploy.sh") { DataStream = upper });
+        tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "scripts/deploy.sh") { DataStream = exact });
+        return path;
+    }
+
     private static string CreatePackage(params (string Path, string Content)[] entries)
     {
         var path = Path.Combine(Path.GetTempPath(), $"squid-script-package-{Guid.NewGuid():N}.zip");

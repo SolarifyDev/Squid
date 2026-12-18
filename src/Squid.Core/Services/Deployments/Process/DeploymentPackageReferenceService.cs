@@ -191,8 +191,9 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
         foreach (var action in actions)
         {
             var props = propertiesDict.TryGetValue(action.Id, out var p) ? p : new();
-            var feedIdProp = props.FirstOrDefault(x => x.PropertyName == SpecialVariables.Action.PackageFeedId);
-            var packageIdProp = props.FirstOrDefault(x => x.PropertyName == SpecialVariables.Action.PackageId);
+            var comparison = action.ActionType == SpecialVariables.ActionTypes.Script ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var feedIdProp = props.FirstOrDefault(x => string.Equals(x.PropertyName, SpecialVariables.Action.PackageFeedId, comparison));
+            var packageIdProp = props.FirstOrDefault(x => string.Equals(x.PropertyName, SpecialVariables.Action.PackageId, comparison));
 
             if (feedIdProp == null || string.IsNullOrWhiteSpace(feedIdProp.PropertyValue)) continue;
             if (packageIdProp == null || string.IsNullOrWhiteSpace(packageIdProp.PropertyValue)) continue;
@@ -224,14 +225,15 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
 
             reference.StepName = stepsById.GetValueOrDefault(action.StepId)?.Name;
             reference.StepIsDisabled = stepsById.GetValueOrDefault(action.StepId)?.IsDisabled ?? false;
-            reference.DefaultVersion = DefaultVersionOf(reference, propertiesDict.GetValueOrDefault(action.Id) ?? new());
+            var comparison = action.ActionType == SpecialVariables.ActionTypes.Script ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            reference.DefaultVersion = DefaultVersionOf(reference, propertiesDict.GetValueOrDefault(action.Id) ?? new(), comparison);
         }
     }
 
-    private static string DefaultVersionOf(PackageReferenceDto reference, List<DeploymentActionProperty> props)
+    private static string DefaultVersionOf(PackageReferenceDto reference, List<DeploymentActionProperty> props, StringComparison comparison)
     {
-        var version = props.FirstOrDefault(x => x.PropertyName == SpecialVariables.Action.PackageVersion)?.PropertyValue?.Trim();
-        var packageId = props.FirstOrDefault(x => x.PropertyName == SpecialVariables.Action.PackageId)?.PropertyValue?.Trim();
+        var version = props.FirstOrDefault(x => string.Equals(x.PropertyName, SpecialVariables.Action.PackageVersion, comparison))?.PropertyValue?.Trim();
+        var packageId = props.FirstOrDefault(x => string.Equals(x.PropertyName, SpecialVariables.Action.PackageId, comparison))?.PropertyValue?.Trim();
 
         if (string.IsNullOrEmpty(version) || string.IsNullOrEmpty(packageId)) return null;
 

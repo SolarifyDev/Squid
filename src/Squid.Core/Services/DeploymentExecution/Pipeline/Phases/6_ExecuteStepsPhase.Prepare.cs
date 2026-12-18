@@ -1,3 +1,4 @@
+using Squid.Core.Extensions;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -98,7 +99,7 @@ public sealed partial class ExecuteStepsPhase
                         PackageReferenceName = sp.PackageReferenceName,
                         Version = sp.Version
                     }).ToList() ?? new(),
-                AcquiredPackagePaths = BuildAcquiredPackagePaths(action.Name)
+                AcquiredPackagePaths = BuildAcquiredPackagePaths(expandedAction)
             };
 
             stepResults.Add(new PreparedAction(actionVariables, handler, context, variableDictionary));
@@ -123,12 +124,15 @@ public sealed partial class ExecuteStepsPhase
             actionName,
             selectedActionNames);
 
-        var resolved = _ctx.SelectedPackages
-            .Where(p => string.Equals(p.ActionName, actionName, StringComparison.OrdinalIgnoreCase))
-            .Select(p => p.PackageReferenceName)
-            .Where(packageReferenceName => !string.IsNullOrWhiteSpace(packageReferenceName))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(FindAcquiredPackage)
+        var selected = _ctx.SelectedPackages
+            .Where(p => string.Equals(p.ActionName, actionName, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(p.PackageReferenceName))
+            .DistinctBy(p => p.PackageReferenceName, StringComparer.OrdinalIgnoreCase);
+
+        var resolved = selected
+            .Select(package => _ctx.AcquiredReleasePackages.Count == 0
+                ? FindAcquiredPackage(package.PackageReferenceName)
+                : _ctx.AcquiredReleasePackages.GetValueOrDefault(package))
             .Where(package => package != null)
             .ToList();
 
@@ -153,22 +157,23 @@ public sealed partial class ExecuteStepsPhase
             .Value;
     }
 
-    /// <summary>
-    /// The acquired package files this action referenced, keyed by package reference name (the package id). Lets a
-    /// package-sourced action read its script from the archive during intent generation.
-    /// </summary>
-    private Dictionary<string, string> BuildAcquiredPackagePaths(string? actionName)
+    private Dictionary<string, string> BuildAcquiredPackagePaths(DeploymentActionDto action)
     {
         var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        if (string.IsNullOrEmpty(actionName)) return paths;
+        if (action.ActionType != SpecialVariables.ActionTypes.Script
+            || RunScriptSourceConfiguration.GetConfiguredSource(action) != SpecialVariables.ScriptSources.Package)
+            return paths;
 
-        foreach (var selected in _ctx.SelectedPackages.Where(p => string.Equals(p.ActionName, actionName, StringComparison.OrdinalIgnoreCase)))
+        var packageId = action.GetProperty(SpecialVariables.Action.PackageId);
+
+        foreach (var selected in _ctx.SelectedPackages.Where(p => string.Equals(p.ActionName, action.Name, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(p.PackageReferenceName, packageId, StringComparison.OrdinalIgnoreCase)))
         {
-            var acquired = FindAcquiredPackage(selected.PackageReferenceName);
+            if (!_ctx.AcquiredReleasePackages.TryGetValue(selected, out var acquired) || string.IsNullOrWhiteSpace(acquired.LocalPath)) continue;
 
-            if (!string.IsNullOrWhiteSpace(acquired?.LocalPath))
-                paths[selected.PackageReferenceName] = acquired.LocalPath;
+            if (!paths.TryAdd(selected.PackageReferenceName, acquired.LocalPath) && paths[selected.PackageReferenceName] != acquired.LocalPath)
+                throw new DeploymentValidationException($"RunScript action '{action.Name}' has more than one selected archive for package '{packageId}'.");
         }
 
         return paths;

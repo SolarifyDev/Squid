@@ -642,7 +642,12 @@ public sealed partial class ExecuteStepsPhase
 
     private async Task AcquirePackagesAsync(int stepSortOrder, CancellationToken ct)
     {
-        var packages = _ctx.SelectedPackages ?? [];
+        var registryActions = _ctx.Steps.SelectMany(step => step.Actions ?? [])
+            .GroupBy(action => action.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(actions => actions.All(action => action.ActionType is SpecialVariables.ActionTypes.KubernetesDeployContainers or SpecialVariables.ActionTypes.HelmChartUpgrade))
+            .Select(actions => actions.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var packages = _ctx.SelectedPackages?.Where(package => !registryActions.Contains(package.ActionName)).ToList() ?? [];
+
         if (packages.Count == 0)
         {
             Log.Information("[Deploy] No packages selected for acquisition");
@@ -771,6 +776,7 @@ public sealed partial class ExecuteStepsPhase
                 var result = await packageAcquisitionService.AcquireAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment.Id, ct).ConfigureAwait(false);
 
                 _ctx.AcquiredPackages[pkg.PackageReferenceName] = result;
+                _ctx.AcquiredReleasePackages[pkg] = result;
                 totalSize += result.SizeBytes;
 
                 var downloadedCtx = new DeploymentEventContext

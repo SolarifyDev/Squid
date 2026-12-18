@@ -64,7 +64,7 @@ public class RunScriptActionHandler(
 
         var actionName = ctx.Action?.Name ?? "(unknown)";
         var stepName = ctx.Step?.Name ?? "(unknown)";
-        var source = ResolveSource(ctx.Action, actionName, stepName);
+        var source = ResolveSource(ctx, actionName, stepName);
 
         var scriptBody = source switch
         {
@@ -72,6 +72,14 @@ public class RunScriptActionHandler(
             SpecialVariables.ScriptSources.Package => ReadPackageScript(ctx, actionName, stepName),
             _ => ReadInlineScript(ctx, actionName, stepName)
         };
+
+        if (string.IsNullOrWhiteSpace(scriptBody))
+        {
+            var scriptPath = ctx.Action.GetProperty(source == SpecialVariables.ScriptSources.GitRepository
+                ? SpecialVariables.Action.ScriptPath : SpecialVariables.Action.ScriptFileName);
+            throw new DeploymentValidationException(
+                $"RunScript action '{actionName}' in step '{stepName}' has an empty or whitespace-only script file '{scriptPath}'.");
+        }
 
         var intent = new RunScriptIntent
         {
@@ -86,11 +94,25 @@ public class RunScriptActionHandler(
         return intent;
     }
 
-    private static string ResolveSource(DeploymentActionDto action, string actionName, string stepName)
+    private static string ResolveSource(ActionExecutionContext ctx, string actionName, string stepName)
     {
-        var value = action.GetProperty(SpecialVariables.Action.ScriptSource);
+        var value = ctx.Action.GetProperty(SpecialVariables.Action.ScriptSource);
+        var source = RunScriptSourceConfiguration.GetConfiguredSource(ctx.Action);
 
-        if (string.IsNullOrWhiteSpace(value)) return SpecialVariables.ScriptSources.Inline;
+        if (source != null) return source;
+
+        // Older versions always ran a saved inline body, even when imported source metadata was unfamiliar.
+        if (string.IsNullOrWhiteSpace(value) || !string.IsNullOrWhiteSpace(ctx.Action.GetProperty(SpecialVariables.Action.ScriptBody)))
+            return SpecialVariables.ScriptSources.Inline;
+
+        throw new DeploymentValidationException(
+            $"RunScript action '{actionName}' in step '{stepName}' has an unknown ScriptSource '{value}'. " +
+            $"Use one of {SpecialVariables.ScriptSources.Inline}, {SpecialVariables.ScriptSources.GitRepository} or {SpecialVariables.ScriptSources.Package}.");
+    }
+
+    internal static string NormalizeSource(string value)
+    {
+        value = value?.Trim();
 
         if (string.Equals(value, SpecialVariables.ScriptSources.GitRepository, StringComparison.OrdinalIgnoreCase))
             return SpecialVariables.ScriptSources.GitRepository;
@@ -98,12 +120,8 @@ public class RunScriptActionHandler(
         if (string.Equals(value, SpecialVariables.ScriptSources.Package, StringComparison.OrdinalIgnoreCase))
             return SpecialVariables.ScriptSources.Package;
 
-        if (string.Equals(value, SpecialVariables.ScriptSources.Inline, StringComparison.OrdinalIgnoreCase))
-            return SpecialVariables.ScriptSources.Inline;
-
-        throw new DeploymentValidationException(
-            $"RunScript action '{actionName}' in step '{stepName}' has an unknown ScriptSource '{value}'. " +
-            $"Use one of {SpecialVariables.ScriptSources.Inline}, {SpecialVariables.ScriptSources.GitRepository} or {SpecialVariables.ScriptSources.Package}.");
+        return string.Equals(value, SpecialVariables.ScriptSources.Inline, StringComparison.OrdinalIgnoreCase)
+            ? SpecialVariables.ScriptSources.Inline : null;
     }
 
     private static string ReadInlineScript(ActionExecutionContext ctx, string actionName, string stepName)
@@ -148,6 +166,9 @@ public class RunScriptActionHandler(
 
     private string ReadPackageScript(ActionExecutionContext ctx, string actionName, string stepName)
     {
+        if (string.Equals(ctx.Step?.PackageRequirement, SpecialVariables.PackageRequirements.BeforePackageAcquisition, StringComparison.OrdinalIgnoreCase))
+            throw new DeploymentValidationException($"RunScript action '{actionName}' in step '{stepName}' uses a package and must run after package acquisition.");
+
         var packageId = ctx.Action?.GetProperty(SpecialVariables.Action.PackageId);
         var scriptFileName = ctx.Action?.GetProperty(SpecialVariables.Action.ScriptFileName);
 
@@ -177,7 +198,7 @@ public class RunScriptActionHandler(
     }
 
     internal static ScriptSyntax ResolvePlanningSyntax(DeploymentActionDto action)
-        => ResolveSyntax(action, ResolveSource(action, action.Name, "(planning)"));
+        => ResolveSyntax(action, RunScriptSourceConfiguration.GetConfiguredSource(action));
 
     private static ScriptSyntax ResolveSyntax(DeploymentActionDto action, string source)
     {

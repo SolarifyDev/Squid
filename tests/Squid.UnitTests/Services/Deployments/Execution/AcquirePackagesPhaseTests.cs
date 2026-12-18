@@ -13,6 +13,7 @@ using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 
 namespace Squid.UnitTests.Services.Deployments.Execution;
@@ -518,6 +519,52 @@ public class AcquirePackagesPhaseTests : IDisposable
 
         _ctx.AcquiredPackages.ShouldContainKey("nginx");
         _ctx.AcquiredPackages["nginx"].Version.ShouldBe("1.21.0");
+    }
+
+    [Fact]
+    public async Task AcquirePackages_SamePackageId_KeepsEachReleaseSelection()
+    {
+        _ctx.SelectedPackages = MakePackages((10, "scripts", "1.0.0"), (11, "scripts", "2.0.0"));
+        _ctx.Steps = [MakeAcquirePackagesStep()];
+
+        _feedProviderMock.Setup(f => f.GetExternalFeedsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ExternalFeed> { MakeFeed(10), MakeFeed(11) });
+        _acquisitionMock.Setup(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), "scripts", "1.0.0", 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeResult("scripts", "1.0.0"));
+        _acquisitionMock.Setup(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), "scripts", "2.0.0", 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeResult("scripts", "2.0.0"));
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        _ctx.AcquiredReleasePackages[_ctx.SelectedPackages[0]].Version.ShouldBe("1.0.0");
+        _ctx.AcquiredReleasePackages[_ctx.SelectedPackages[1]].Version.ShouldBe("2.0.0");
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ActionTypes.KubernetesDeployContainers, "Docker")]
+    [InlineData(SpecialVariables.ActionTypes.HelmChartUpgrade, "Helm")]
+    public async Task AcquirePackages_MixedRelease_OnlyDownloadsTheRunScriptArchive(string registryAction, string feedType)
+    {
+        _ctx.SelectedPackages = MakePackages((10, "scripts", "1.0.0"), (11, "registry-version", "2.0.0"));
+        _ctx.Steps = [MakeAcquirePackagesStep(), new DeploymentStepDto
+        {
+            Id = 2, StepOrder = 2, Actions =
+            [
+                new() { Name = "Action1", ActionType = SpecialVariables.ActionTypes.Script },
+                new() { Name = "Action2", ActionType = registryAction }
+            ]
+        }];
+        _ctx.ResumeFromBatchIndex = 1;
+        _feedProviderMock.Setup(f => f.GetExternalFeedsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ExternalFeed> { MakeFeed(10), new() { Id = 11, FeedType = feedType } });
+        _acquisitionMock.Setup(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), "scripts", "1.0.0", 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeResult("scripts", "1.0.0"));
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        _ctx.AcquiredReleasePackages.Keys.ShouldBe([_ctx.SelectedPackages[0]]);
+        _ctx.SelectedPackages.Count.ShouldBe(2);
+        _acquisitionMock.Verify(a => a.AcquireAsync(It.Is<ExternalFeed>(feed => feed.Id == 11), It.IsAny<string>(), It.IsAny<string>(), 1, It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

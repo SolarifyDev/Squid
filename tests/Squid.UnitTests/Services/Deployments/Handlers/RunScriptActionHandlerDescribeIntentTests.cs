@@ -383,13 +383,79 @@ public class RunScriptActionHandlerDescribeIntentTests
     {
         var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader(), new FakePackageScriptSourceReader());
         var ctx = CreateContextWithProperties(
-            (SpecialVariables.Action.ScriptSource, "SomethingElse"),
-            (SpecialVariables.Action.ScriptBody, "echo hi"));
+            (SpecialVariables.Action.ScriptSource, "SomethingElse"));
 
         var ex = await Should.ThrowAsync<DeploymentValidationException>(
             () => ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None));
 
         ex.Message.ShouldContain("SomethingElse");
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_LegacySourceWithInlineBody_RunsInline()
+    {
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, "LegacySource"),
+            (SpecialVariables.Action.ScriptBody, "echo hi"));
+
+        var intent = await ((IActionHandler)new RunScriptActionHandler()).DescribeIntentAsync(ctx, CancellationToken.None);
+
+        intent.ShouldBeOfType<RunScriptIntent>().ScriptBody.ShouldBe("echo hi");
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ScriptSources.GitRepository, "")]
+    [InlineData(SpecialVariables.ScriptSources.Package, " \n")]
+    public async Task DescribeIntentAsync_ExternalScriptFileIsBlank_RejectsIt(string source, string body)
+    {
+        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader { Body = body }, new FakePackageScriptSourceReader { Body = body });
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, source),
+            (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"),
+            (SpecialVariables.Action.ScriptPath, "git/deploy.sh"),
+            (SpecialVariables.Action.PackageId, "scripts"),
+            (SpecialVariables.Action.ScriptFileName, "package/deploy.sh"));
+        ctx.AcquiredPackagePaths["scripts"] = "/tmp/scripts.zip";
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None));
+
+        exception.Message.ShouldContain("empty or whitespace-only script file");
+        exception.Message.ShouldContain(source == SpecialVariables.ScriptSources.GitRepository ? "git/deploy.sh" : "package/deploy.sh");
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ScriptSources.GitRepository)]
+    [InlineData(SpecialVariables.ScriptSources.Package)]
+    public async Task DescribeIntentAsync_LegacyExternalSourceWithoutFileKey_RunsStoredBody(string source)
+    {
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, source),
+            (SpecialVariables.Action.ScriptBody, "echo legacy"));
+        var git = new FakeGitScriptSourceReader();
+        var package = new FakePackageScriptSourceReader();
+        var handler = new RunScriptActionHandler(git, package);
+
+        var intent = await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
+
+        intent.ShouldBeOfType<RunScriptIntent>().ScriptBody.ShouldBe("echo legacy");
+        git.LastScriptPath.ShouldBeNull();
+        package.LastScriptFileName.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_ConfiguredGitFileWithStaleBody_UsesGit()
+    {
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
+            (SpecialVariables.Action.ScriptBody, "echo legacy"),
+            (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"),
+            (SpecialVariables.Action.ScriptPath, "deploy.sh"));
+        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader { Body = "echo from-git" });
+
+        var intent = await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
+
+        intent.ShouldBeOfType<RunScriptIntent>().ScriptBody.ShouldBe("echo from-git");
     }
 
     private static ActionExecutionContext CreateContextWithProperties(params (string Name, string Value)[] properties)

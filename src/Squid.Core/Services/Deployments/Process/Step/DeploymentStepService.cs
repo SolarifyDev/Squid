@@ -1,8 +1,10 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process.Step;
+using Squid.Message.Constants;
 using Squid.Message.Events.Deployments.Step;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Requests.Deployments.Process.Step;
@@ -92,6 +94,8 @@ public class DeploymentStepService : IDeploymentStepService
     {
         await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
 
+        ValidateRunScriptPackageOrder(command.Step);
+
         var stepOrder = await ResolveNextStepOrderAsync(command.ProcessId, cancellationToken).ConfigureAwait(false);
 
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
@@ -100,6 +104,8 @@ public class DeploymentStepService : IDeploymentStepService
     public async Task<DeploymentStepCreatedEvent> InsertDeploymentStepAsync(CreateDeploymentStepCommand command, int stepOrder, CancellationToken cancellationToken)
     {
         await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
+
+        ValidateRunScriptPackageOrder(command.Step);
 
         await _stepDataProvider.OpenStepOrderGapAsync(command.ProcessId, stepOrder, cancellationToken).ConfigureAwait(false);
 
@@ -155,6 +161,8 @@ public class DeploymentStepService : IDeploymentStepService
 
         await _spaceReferences.EnsureInStepSpaceAsync(step.Id, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
 
+        ValidateRunScriptPackageOrder(command.Step);
+
         var agentCall = _actionSpecCheck.IsAgentCall(command);
 
         await EnsureAgentUpdateAcceptedAsync(agentCall, step.Id, command.Step.Actions, cancellationToken).ConfigureAwait(false);
@@ -181,6 +189,18 @@ public class DeploymentStepService : IDeploymentStepService
         var stepWithRelatedData = await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false);
 
         return new DeploymentStepUpdatedEvent { Data = stepWithRelatedData, Warnings = warnings };
+    }
+
+    private static void ValidateRunScriptPackageOrder(CreateOrUpdateDeploymentStepModel step)
+    {
+        if (!string.Equals(step?.PackageRequirement, SpecialVariables.PackageRequirements.BeforePackageAcquisition, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var usesPackageScript = step.Actions?.Any(action => action?.ActionType == SpecialVariables.ActionTypes.Script
+            && RunScriptSourceConfiguration.GetConfiguredSource(action) == SpecialVariables.ScriptSources.Package);
+
+        if (usesPackageScript == true)
+            throw new DeploymentValidationException("A Run Script step that uses a package must run after package acquisition.");
     }
 
     // An AI agent's replacement must match the specs except where the stored step already did not (UpdateDeploymentStepPreviewer runs the same check).

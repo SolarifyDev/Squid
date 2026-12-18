@@ -24,7 +24,6 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
     {
         var url = repositoryUrl?.Trim();
         var referenceName = reference?.Trim();
-        var path = NormalizePath(scriptPath);
 
         if (!GitProcess.IsHttpsRepositoryUrl(url))
             throw new DeploymentValidationException(
@@ -34,7 +33,7 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
             throw new DeploymentValidationException(
                 $"The Git reference '{reference}' is not a valid branch, tag or commit SHA.");
 
-        if (!ValidPath(path))
+        if (!TryNormalizeScriptPath(scriptPath, out var path))
             throw new DeploymentValidationException(
                 $"The Git script path '{scriptPath}' is not a relative path inside the repository.");
 
@@ -101,11 +100,10 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
         }
     }
 
-    private static string NormalizePath(string path)
-        => path?.Trim().Replace('\\', '/').TrimStart('/');
-
-    private static bool ValidPath(string path)
+    internal static bool TryNormalizeScriptPath(string scriptPath, out string path)
     {
+        path = scriptPath?.Trim().Replace('\\', '/');
+
         if (string.IsNullOrWhiteSpace(path) || path.Length > 1024) return false;
         if (path.Any(char.IsControl) || path.Contains(':')) return false;
 
