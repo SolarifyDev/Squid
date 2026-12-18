@@ -3,7 +3,7 @@ using Squid.Message.Commands.Deployments.Release;
 
 namespace Squid.Core.Handlers.CommandHandlers.Deployments.Release;
 
-public class DeleteReleaseCommandHandler : ICommandHandler<DeleteReleaseCommand>
+public class DeleteReleaseCommandHandler : ICommandHandler<DeleteReleaseCommand, DeleteReleaseResponse>
 {
     private readonly IReleaseService _releaseService;
 
@@ -12,8 +12,10 @@ public class DeleteReleaseCommandHandler : ICommandHandler<DeleteReleaseCommand>
         _releaseService = releaseService;
     }
 
-    public async Task Handle(IReceiveContext<DeleteReleaseCommand> context, CancellationToken cancellationToken)
+    public async Task<DeleteReleaseResponse> Handle(IReceiveContext<DeleteReleaseCommand> context, CancellationToken cancellationToken)
     {
         await _releaseService.DeleteReleaseAsync(context.Message, cancellationToken).ConfigureAwait(false);
+
+        return new DeleteReleaseResponse();
     }
 }

@@ -124,7 +124,7 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
     }
 
     [Fact]
-    public async Task Delete_RemovesTheRelease_AndAnswers200_WhereLegacyAnswersACastError()
+    public async Task Delete_RemovesTheRelease_AndAnswers200()
     {
         var id = await CreateAsync();
 
