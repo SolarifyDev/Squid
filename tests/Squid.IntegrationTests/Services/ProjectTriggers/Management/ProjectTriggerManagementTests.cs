@@ -5,6 +5,7 @@ using Moq;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
@@ -104,6 +105,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         var detail = await DetailAsync(created.Id);
         detail.IsAvailable.ShouldBeFalse();
         detail.Configuration.ShouldBeNull();
+        detail.UnavailableReason.ShouldContain("not supported");
         (await Should.ThrowAsync<ValidationException>(() => Management(s => s.EnableAsync(new()
             { ProjectId = _project, TriggerId = created.Id, ExpectedRevision = 1 }, default)))).Message.ShouldContain("available");
         var history = await HistoryAsync(created.Id);
@@ -114,6 +116,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         json.ShouldNotContain("SourceKey");
         var page = await Management(s => s.ListAsync(new() { ProjectId = _project }, default));
         page.Items.Single().IsAvailable.ShouldBeFalse();
+        page.Items.Single().UnavailableReason.ShouldContain("not supported");
         page.Items.Single().Revision.ShouldBe(1);
 
         // Register a different working type. Switching away from an unknown stored type may discard opaque data.
@@ -141,6 +144,8 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
 
         var old = await DetailAsync(created.Id);
         old.Configuration.ShouldBeNull();
+        old.IsAvailable.ShouldBeTrue();
+        old.UnavailableReason.ShouldContain("invalid");
         var repaired = await Management(s => s.UpdateAsync(Update(created.Id, 1, Payload), default));
 
         repaired.Revision.ShouldBe(2);
@@ -279,6 +284,188 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         ids.ShouldBe(ids.OrderByDescending(id => id).ToList());
         var middle = await Management(s => s.HistoryAsync(new() { ProjectId = _project, TriggerId = first.Id, Skip = 1, Take = 1 }, default));
         middle.Items.Single().Id.ShouldBe(ids[1]);
+    }
+
+    // The list renders the trigger action from sources, so it must carry the bindings without exposing the whole configuration.
+    [Fact]
+    public async Task ListSummary_CarriesExternalFeedSources_ForBothCurrentAndLegacyPayloads()
+    {
+        await SeedAsync();
+        var (multipleId, legacyId, otherId) = await Run<SquidDbContext, (int, int, int)>(async db =>
+        {
+            var multiple = new ProjectTrigger
+            {
+                SpaceId = _space, ProjectId = _project, Name = "Multiple", TriggerType = TriggerType, ActionType = ActionType,
+                ExecutionUserId = _actor,
+                ConfigurationJson = "{\"schemaVersion\":1,\"channelId\":7,\"sources\":[{\"actionName\":\"Deploy API\",\"packageReferenceName\":\"api\"},{\"actionName\":\"Deploy Chart\",\"packageReferenceName\":\"\"}]}"
+            };
+            var legacy = new ProjectTrigger
+            {
+                SpaceId = _space, ProjectId = _project, Name = "Legacy", TriggerType = TriggerType, ActionType = ActionType,
+                ExecutionUserId = _actor,
+                ConfigurationJson = "{\"schemaVersion\":1,\"channelId\":7,\"actionName\":\"Deploy API\",\"packageReferenceName\":\"api\"}"
+            };
+            var other = new ProjectTrigger
+            {
+                SpaceId = _space, ProjectId = _project, Name = "Other", TriggerType = ProjectTriggerTypes.GitRepository,
+                ActionType = ActionType, ExecutionUserId = _actor,
+                ConfigurationJson = "{\"schemaVersion\":1,\"channelId\":7,\"sources\":[{\"actionName\":\"Deploy API\",\"packageReferenceName\":\"api\"}]}"
+            };
+            db.AddRange(multiple, legacy, other);
+            await db.SaveChangesAsync();
+            return (multiple.Id, legacy.Id, other.Id);
+        });
+
+        var items = (await Management(s => s.ListAsync(new() { ProjectId = _project }, default))).Items;
+
+        var multiple = items.Single(i => i.Id == multipleId);
+        multiple.Sources.Select(s => (s.ActionName, s.PackageReferenceName)).ShouldBe([("Deploy API", "api"), ("Deploy Chart", "")]);
+        multiple.ChannelId.ShouldBe(7);
+
+        var legacy = items.Single(i => i.Id == legacyId);
+        legacy.Sources.ShouldHaveSingleItem();
+        legacy.Sources[0].ActionName.ShouldBe("Deploy API");
+        legacy.Sources[0].PackageReferenceName.ShouldBe("api");
+
+        // Only External Feed triggers expose source summaries; other trigger types keep their configuration opaque.
+        items.Single(i => i.Id == otherId).Sources.ShouldBeNull();
+    }
+
+    // "Last release created" must survive a page of recent skipped/failed runs, which is why the detail carries its own summary.
+    [Fact]
+    public async Task Detail_CarriesTheMostRecentCreatedRelease_EvenWhenRecentRunsWereSkipped()
+    {
+        await SeedAsync();
+        var (triggerId, releaseId, createdAt) = await Run<SquidDbContext, (int, int, DateTimeOffset)>(async db =>
+        {
+            var release = new Release
+            {
+                Version = "1.0.3", ProjectId = _project, SpaceId = _space, ChannelId = 7, ReleaseNote = "",
+                CreatedDate = DateTimeOffset.UtcNow.AddDays(-2), LastModifiedDate = DateTimeOffset.UtcNow.AddDays(-2)
+            };
+            db.Add(release);
+            var trigger = new ProjectTrigger
+            {
+                SpaceId = _space, ProjectId = _project, Name = "Stored", TriggerType = TriggerType, ActionType = ActionType,
+                ConfigurationJson = "{\"schemaVersion\":1,\"channelId\":7,\"actionName\":\"Deploy API\",\"packageReferenceName\":\"api\"}",
+                ExecutionUserId = _actor
+            };
+            db.Add(trigger);
+            await db.SaveChangesAsync();
+            db.AddRange(
+                new ProjectTriggerRun
+                {
+                    TriggerId = trigger.Id, TriggerType = TriggerType, ActionType = ActionType, Revision = 1, ExecutionUserId = _actor,
+                    ObservedAt = DateTimeOffset.UtcNow.AddDays(-2), NextAttemptAt = DateTimeOffset.UtcNow, Status = "ReleaseCreated",
+                    ReleaseId = release.Id, ConfigurationJson = "{}", OccurrenceKey = "k1", SourceKey = "s", EvidenceJson = "{}", ActionPlanJson = "{}"
+                },
+                new ProjectTriggerRun
+                {
+                    TriggerId = trigger.Id, TriggerType = TriggerType, ActionType = ActionType, Revision = 1, ExecutionUserId = _actor,
+                    ObservedAt = DateTimeOffset.UtcNow, NextAttemptAt = DateTimeOffset.UtcNow, Status = "Skipped",
+                    ConfigurationJson = "{}", OccurrenceKey = "k2", SourceKey = "s", EvidenceJson = "{}", ActionPlanJson = "{}"
+                });
+            await db.SaveChangesAsync();
+
+            // The audit interceptor stamps CreatedDate on save and Postgres keeps microsecond precision, so read the
+            // stored value back instead of the in-memory one (which carries sub-microsecond digits on some clocks).
+            var persistedCreatedDate = await db.Set<Release>()
+                .Where(r => r.Id == release.Id)
+                .Select(r => r.CreatedDate)
+                .SingleAsync();
+            return (trigger.Id, release.Id, persistedCreatedDate);
+        });
+
+        var detail = await DetailAsync(triggerId);
+
+        detail.LastReleaseId.ShouldBe(releaseId);
+        detail.LastReleaseVersion.ShouldBe("1.0.3");
+        detail.LastReleaseCreatedAt.ShouldBe(createdAt);
+    }
+
+    // A persisted configuration whose channelId is not a JSON number must not take down the whole project's trigger list.
+    [Theory]
+    [InlineData("{\"schemaVersion\":1,\"channelId\":\"7\"}")]
+    [InlineData("{\"schemaVersion\":1,\"channelId\":null}")]
+    [InlineData("{\"schemaVersion\":1,\"channelId\":{\"value\":7}}")]
+    public async Task NonNumericStoredChannelId_LeavesTheListAndDetailReadable(string configuration)
+    {
+        await SeedAsync();
+        var triggerId = await Run<SquidDbContext, int>(async db =>
+        {
+            var trigger = new ProjectTrigger
+            {
+                SpaceId = _space, ProjectId = _project, Name = "Stored", TriggerType = TriggerType, ActionType = ActionType,
+                ConfigurationJson = configuration, ExecutionUserId = _actor
+            };
+            db.Add(trigger);
+            await db.SaveChangesAsync();
+            return trigger.Id;
+        });
+
+        var page = await Management(s => s.ListAsync(new() { ProjectId = _project }, default));
+        var summary = page.Items.Single();
+        summary.ChannelId.ShouldBeNull();
+        summary.ChannelName.ShouldBeNull();
+
+        var detail = await DetailAsync(triggerId);
+        detail.ChannelId.ShouldBeNull();
+        detail.ChannelName.ShouldBeNull();
+    }
+
+    // The channel summary is a CreateRelease property, not an ExternalFeed one: every CreateRelease trigger shows its channel in list and detail.
+    [Theory]
+    [InlineData(ProjectTriggerTypes.ExternalFeed)]
+    [InlineData(ProjectTriggerTypes.GitRepository)]
+    public async Task ChannelSummary_IsProjectedForCreateReleaseTriggers_InListAndDetail(string triggerType)
+    {
+        await SeedAsync();
+        var (triggerId, channelId, channelName) = await Run<SquidDbContext, (int, int, string)>(async db =>
+        {
+            var channel = new Channel { Name = "Production", Slug = "production", SpaceId = _space, ProjectId = _project };
+            db.Add(channel);
+            await db.SaveChangesAsync();
+            var trigger = new ProjectTrigger
+            {
+                SpaceId = _space, ProjectId = _project, Name = "Stored", TriggerType = triggerType,
+                ActionType = ActionType, ConfigurationJson = $"{{\"schemaVersion\":1,\"channelId\":{channel.Id}}}", ExecutionUserId = _actor
+            };
+            db.Add(trigger);
+            await db.SaveChangesAsync();
+            return (trigger.Id, channel.Id, channel.Name);
+        });
+
+        var summary = (await Management(s => s.ListAsync(new() { ProjectId = _project }, default))).Items.Single();
+        summary.ChannelName.ShouldBe(channelName);
+        summary.ChannelId.ShouldBe(channelId);
+
+        var detail = await DetailAsync(triggerId);
+        detail.ChannelName.ShouldBe(channelName);
+        detail.ChannelId.ShouldBe(channelId);
+    }
+
+    // A handler that refuses a configuration on write (such as a Helm OCI feed, which cannot be listed) must fail create and update the same
+    // way: a 400 with the handler's actionable reason, and nothing persisted for the rejected write.
+    [Fact]
+    public async Task WriteValidatorRejection_IsPropagatedForCreateAndUpdate()
+    {
+        _handler.As<IProjectTriggerWriteValidator>();
+        await SeedAsync();
+        var created = await CreateAsync();
+        _handler.As<IProjectTriggerWriteValidator>()
+            .Setup(v => v.ValidateForWriteAsync(It.IsAny<ProjectTriggerDefinition>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ArgumentException(HelmPackageVersionStrategy.HelmOciUnsupported));
+
+        var create = await Should.ThrowAsync<ValidationException>(() => CreateAsync());
+        var update = await Should.ThrowAsync<ValidationException>(() => Management(s => s.UpdateAsync(Update(created.Id, 1, Payload), default)));
+
+        create.Message.ShouldContain("Container Registry feed");
+        update.Message.ShouldContain("Container Registry feed");
+        await Run<SquidDbContext>(async db =>
+        {
+            (await db.Set<ProjectTrigger>().CountAsync()).ShouldBe(1);
+            (await db.Set<ProjectTrigger>().SingleAsync()).Revision.ShouldBe(1);
+        });
     }
 
     [Theory]

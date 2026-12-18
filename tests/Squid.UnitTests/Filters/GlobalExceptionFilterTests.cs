@@ -205,6 +205,14 @@ public class GlobalExceptionFilterTests
         json.ShouldContain("\"errorKind\":\"Unreachable\"", Case.Sensitive);
     }
 
+    [Fact]
+    public void OnException_LegacyCrossSpaceDenial_KeepsItsErrorEnvelope()
+    {
+        var context = Execute(new Squid.Core.Middlewares.SpaceScope.CrossSpaceAccessDeniedException(7, 99));
+
+        AssertEnvelope(context, HttpStatusCode.InternalServerError, context.Exception.Message);
+    }
+
     private static SquidResponse Response(ExceptionContext context) => context.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SquidResponse>();
 
     private static ExceptionContext Execute(Exception exception, CancellationToken requestAborted = default, bool responseStarted = false)

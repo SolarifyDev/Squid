@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Enums;
 
 namespace Squid.Core.Services.ProjectTriggers.Actions;
@@ -36,6 +37,9 @@ public interface ITriggerActionDataProvider : IScopedDependency
     Task LockReleaseVersionAsync(int channelId, CancellationToken ct);
 
     Task<List<string>> GetReleaseVersionsAsync(int spaceId, int projectId, int channelId, CancellationToken ct);
+
+    Task<int?> FindReleaseMatchingPackagesAsync(int spaceId, int projectId, int channelId,
+        IReadOnlyList<CreateReleaseSelectedPackageDto> packages, CancellationToken ct);
 
     IAsyncEnumerable<SuccessfulTriggerDeployment> ReadSuccessfulDeploymentsAsync(
         int spaceId, int projectId, int environmentId, int? channelId, int? deploymentId);
@@ -134,7 +138,7 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
 
     public async Task<int> CountFeedsAsync(int spaceId, int[] feedIds, CancellationToken ct)
     {
-        return await _repository.CountAsync<ExternalFeed>(
+        return await _repository.CountAsync<Persistence.Entities.Deployments.ExternalFeed>(
             f => f.SpaceId == spaceId && feedIds.Contains(f.Id), ct).ConfigureAwait(false);
     }
 
@@ -164,6 +168,50 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
     {
         await _repository.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock({ReleaseVersionLockNamespace}, {channelId})", ct).ConfigureAwait(false);
+    }
+
+    public async Task<int?> FindReleaseMatchingPackagesAsync(int spaceId, int projectId, int channelId,
+        IReadOnlyList<CreateReleaseSelectedPackageDto> packages, CancellationToken ct)
+    {
+        var selections = (packages ?? []).Where(p => p != null).ToList();
+
+        if (selections.Count == 0 || selections.Count != (packages?.Count ?? 0)) return null;
+
+        var first = selections[0];
+        var firstAction = first.ActionName.ToUpperInvariant();
+        var firstReference = first.PackageReferenceName.ToUpperInvariant();
+
+        var candidateIds = await (
+                from release in _repository.QueryNoTracking<Release>(
+                    r => r.SpaceId == spaceId && r.ProjectId == projectId && r.ChannelId == channelId)
+                join package in _repository.QueryNoTracking<ReleaseSelectedPackage>(
+                    p => p.FeedId == first.FeedId && p.Version == first.Version
+                        && p.ActionName.ToUpper() == firstAction && p.PackageReferenceName.ToUpper() == firstReference)
+                    on release.Id equals package.ReleaseId
+                orderby release.Id descending
+                select release.Id)
+            .Distinct()
+            .ToListAsync(ct).ConfigureAwait(false);
+
+        if (candidateIds.Count == 0) return null;
+
+        var stored = await _repository.QueryNoTracking<ReleaseSelectedPackage>(
+                p => candidateIds.Contains(p.ReleaseId))
+            .ToListAsync(ct).ConfigureAwait(false);
+        var byRelease = stored.ToLookup(p => p.ReleaseId);
+
+        foreach (var releaseId in candidateIds)
+        {
+            var rows = byRelease[releaseId];
+
+            if (selections.All(selection => rows.Any(row => row.FeedId == selection.FeedId
+                && string.Equals(row.ActionName, selection.ActionName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(row.PackageReferenceName, selection.PackageReferenceName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(row.Version, selection.Version, StringComparison.Ordinal))))
+                return releaseId;
+        }
+
+        return null;
     }
 
     public async Task<List<string>> GetReleaseVersionsAsync(

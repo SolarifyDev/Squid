@@ -263,6 +263,29 @@ public class DeploymentPackageReferenceServiceTests
     }
 
     [Fact]
+    public async Task GetPackageReferences_DisabledStep_StillReturnedAndFlagged()
+    {
+        var actions = new List<DeploymentAction>
+        {
+            new() { Id = 1, Name = "DeployYaml", StepId = 100 }
+        };
+        var properties = new List<DeploymentActionProperty>
+        {
+            new() { ActionId = 1, PropertyName = SpecialVariables.Action.PackageFeedId, PropertyValue = "5" },
+            new() { ActionId = 1, PropertyName = SpecialVariables.Action.PackageId, PropertyValue = "k8s-manifests" }
+        };
+        SetupBasicProjectPipeline(actions, properties);
+        _stepMock.Setup(s => s.GetDeploymentStepsByProcessIdAsync(10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<DeploymentStep> { new() { Id = 100, IsDisabled = true } });
+
+        var refs = await CreateService().GetPackageReferencesAsync(1);
+
+        // Disabled steps stay visible so callers can explain why the reference cannot be used.
+        refs.Count.ShouldBe(1);
+        refs[0].StepIsDisabled.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task GetPackageReferences_DisabledAndChannelMismatch_BothExcluded()
     {
         var actions = new List<DeploymentAction>

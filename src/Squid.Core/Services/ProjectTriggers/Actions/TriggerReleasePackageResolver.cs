@@ -9,14 +9,26 @@ using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Message.Commands.Deployments.Release;
+using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Actions;
 
 public interface ITriggerReleasePackageResolver : IScopedDependency
 {
     /// <summary>Before recording a Run, pin every applicable package to a version from its bound feed. Preselected observations must match the feed and Channel.</summary>
-    Task PrepareAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct);
+    Task PrepareAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct,
+        IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing> observedListings = null);
+
+    /// <summary>The package references and Channel rules a trigger reads, without resolving versions.</summary>
+    Task<TriggerReleaseInputs> LoadInputsAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct);
+
+    /// <summary>Whether a version of the action's package satisfies the Channel's version rules.</summary>
+    bool IsAllowed(string action, string version, IReadOnlyList<ChannelVersionRule> rules);
 }
+
+/// <summary>The package bindings a trigger observes and the Channel rules that decide which versions apply.</summary>
+public sealed record TriggerReleaseInputs(
+    IReadOnlyList<TriggerPackageReference> References, IReadOnlyList<ChannelVersionRule> Rules);
 
 public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolver
 {
@@ -43,7 +55,8 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
         _access = access;
     }
 
-    public async Task PrepareAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
+    public async Task PrepareAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct,
+        IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing> observedListings = null)
     {
         var inputs = await LoadInputsAsync(definition, plan, ct);
 
@@ -51,23 +64,27 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
             throw new InvalidOperationException("External feed versions must be resolved before the trigger's business transaction.");
 
         var supplied = ValidatePins(inputs, plan.SelectedPackages);
-        var selections = await ResolveSelectionsAsync(inputs, supplied, ct);
+        var strict = definition.TriggerType == ProjectTriggerTypes.ExternalFeed;
+        var selections = await ResolveSelectionsAsync(inputs, supplied, observedListings, strict, ct);
 
         plan.SelectedPackages = selections;
         plan.PackageReferenceFingerprint = TriggerPackageReferences.Fingerprint(inputs.References);
     }
 
     private async Task<List<CreateReleaseSelectedPackageDto>> ResolveSelectionsAsync(
-        Inputs inputs, Dictionary<(string, string), CreateReleaseSelectedPackageDto> supplied, CancellationToken ct)
+        TriggerReleaseInputs inputs, Dictionary<(string, string), CreateReleaseSelectedPackageDto> supplied,
+        IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing> observedListings, bool strict, CancellationToken ct)
     {
         var selections = new List<CreateReleaseSelectedPackageDto>();
-        var available = new Dictionary<(int FeedId, string PackageId), List<string>>();
+        var available = observedListings == null
+            ? new Dictionary<(int FeedId, string PackageId), FeedVersionListing>()
+            : new Dictionary<(int FeedId, string PackageId), FeedVersionListing>(observedListings);
 
         foreach (var reference in inputs.References)
         {
-            var candidates = await GetAvailableVersionsAsync(reference, available, ct).ConfigureAwait(false);
-
             supplied.TryGetValue(Key(reference.ActionName, reference.PackageReferenceName), out var observed);
+
+            var candidates = await GetAvailableVersionsAsync(reference, available, strict, ct).ConfigureAwait(false);
 
             var version = candidates.FirstOrDefault(candidate => (observed == null || candidate == observed.Version)
                 && IsAllowed(reference.ActionName, candidate, inputs.Rules));
@@ -94,24 +111,24 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
 
     private async Task<List<string>> GetAvailableVersionsAsync(
         TriggerPackageReference reference,
-        Dictionary<(int FeedId, string PackageId), List<string>> available,
-        CancellationToken ct)
+        Dictionary<(int FeedId, string PackageId), FeedVersionListing> available,
+        bool strict, CancellationToken ct)
     {
         var key = (reference.FeedId, reference.PackageId);
 
-        if (available.TryGetValue(key, out var candidates)) return candidates;
+        if (!available.TryGetValue(key, out var listing))
+        {
+            listing = strict
+                ? await _versions.ReadAllVersionsAsync(reference.FeedId, reference.PackageId, ct).ConfigureAwait(false)
+                : FeedVersionListing.Of((await _versions.ListVersionsAsync(reference.FeedId, reference.PackageId,
+                    PackageVersionEnumerationCap.Resolve(), true, null, ct).ConfigureAwait(false)).Versions);
+            available.Add(key, listing);
+        }
 
-        var response = await _versions.ListVersionsAsync(
-            reference.FeedId,
-            reference.PackageId,
-            PackageVersionEnumerationCap.Resolve(),
-            true,
-            null,
-            ct).ConfigureAwait(false);
+        if (!listing.Completed)
+            throw new TriggerActionRejectedException($"The bound feed could not list its versions: {listing.Failure}");
 
-        available[key] = response.Versions;
-
-        return response.Versions;
+        return listing.Versions;
     }
 
     // Called under the business transaction. Only stored references, pins and Channel rules are read here.
@@ -127,15 +144,16 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
             throw new TriggerActionRejectedException("A selected version is required for every applicable package reference.");
     }
 
-    private async Task<Inputs> LoadInputsAsync(
+    public async Task<TriggerReleaseInputs> LoadInputsAsync(
         ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
     {
         var processId = await _dataProvider.GetReleaseProcessIdAsync(
             definition.SpaceId, definition.ProjectId, plan.ChannelId, ct).ConfigureAwait(false)
             ?? throw new TriggerActionRejectedException("A release requires a Channel and deployment process owned by the enabled Project in the trigger's Space.");
-        var references = await ReadReferencesAsync(processId, plan.ChannelId.Value, ct).ConfigureAwait(false);
+        var references = await ReadReferencesAsync(processId, plan.ChannelId.Value,
+            definition.TriggerType == ProjectTriggerTypes.ExternalFeed, ct).ConfigureAwait(false);
 
-        if (references.Count == 0) return new Inputs(references, []);
+        if (references.Count == 0) return new TriggerReleaseInputs(references, []);
 
         await EnsureFeedAccessAsync(definition, references, ct).ConfigureAwait(false);
 
@@ -143,7 +161,7 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
 
         ValidateRuleSyntax(rules);
 
-        return new Inputs(references, rules);
+        return new TriggerReleaseInputs(references, rules);
     }
 
     private async Task EnsureFeedAccessAsync(
@@ -164,7 +182,7 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
     }
 
     private async Task<List<TriggerPackageReference>> ReadReferencesAsync(
-        int processId, int channelId, CancellationToken ct)
+        int processId, int channelId, bool skipDynamic, CancellationToken ct)
     {
         var actions = await _dataProvider.GetApplicablePackageActionsAsync(
             processId, channelId, ct).ConfigureAwait(false);
@@ -172,11 +190,11 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
         var properties = (await _dataProvider.GetActionPropertiesAsync(ids, ct).ConfigureAwait(false))
             .ToLookup(p => p.ActionId);
 
-        return ReadActionReferences(actions, properties);
+        return ReadActionReferences(actions, properties, skipDynamic);
     }
 
     private static List<TriggerPackageReference> ReadActionReferences(
-        List<TriggerPackageAction> actions, ILookup<int, DeploymentActionProperty> properties)
+        List<TriggerPackageAction> actions, ILookup<int, DeploymentActionProperty> properties, bool skipDynamic)
     {
         var result = new List<TriggerPackageReference>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -186,7 +204,8 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
             var actionReferences = TriggerPackageReferences.ReadAction(
                 action.Name,
                 properties[action.Id].ToDictionary(p => p.PropertyName, p => p.PropertyValue),
-                action.ActionType);
+                action.ActionType,
+                skipDynamic);
 
             if (actionReferences.Count == 0) continue;
 
@@ -202,7 +221,7 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
     }
 
     private Dictionary<(string, string), CreateReleaseSelectedPackageDto> ValidatePins(
-        Inputs inputs, List<CreateReleaseSelectedPackageDto> selections)
+        TriggerReleaseInputs inputs, List<CreateReleaseSelectedPackageDto> selections)
     {
         var expected = inputs.References.ToDictionary(r => Key(r.ActionName, r.PackageReferenceName));
         var supplied = new Dictionary<(string, string), CreateReleaseSelectedPackageDto>();
@@ -230,7 +249,7 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
         return (action?.ToUpperInvariant(), (reference ?? string.Empty).ToUpperInvariant());
     }
 
-    private bool IsAllowed(string action, string version, IReadOnlyList<ChannelVersionRule> rules)
+    public bool IsAllowed(string action, string version, IReadOnlyList<ChannelVersionRule> rules)
     {
         if (string.IsNullOrWhiteSpace(version) || version.Length > 200) return false;
 
@@ -277,6 +296,4 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
             throw new TriggerActionRejectedException("A Channel rule contains an invalid pre-release expression.");
         }
     }
-
-    private sealed record Inputs(List<TriggerPackageReference> References, List<ChannelVersionRule> Rules);
 }

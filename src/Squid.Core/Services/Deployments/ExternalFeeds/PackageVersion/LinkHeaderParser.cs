@@ -18,6 +18,8 @@ namespace Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 /// </summary>
 internal static class LinkHeaderParser
 {
+    internal enum NextLinkStatus { Missing, Found, Invalid }
+
     /// <summary>
     /// Tries to extract the next-page URI from an HTTP response's Link header.
     /// </summary>
@@ -29,28 +31,35 @@ internal static class LinkHeaderParser
     /// </param>
     /// <param name="nextUri">The resolved absolute next-page URI, when found.</param>
     /// <returns>True if a <c>rel="next"</c> link was found; false otherwise.</returns>
-    public static bool TryGetNextUri(HttpResponseMessage response, Uri requestUri, out Uri nextUri)
+    public static bool TryGetNextUri(HttpResponseMessage response, Uri requestUri, out Uri nextUri) =>
+        ReadNextLink(response, requestUri, out nextUri) == NextLinkStatus.Found;
+
+    internal static NextLinkStatus ReadNextLink(HttpResponseMessage response, Uri requestUri, out Uri nextUri)
     {
         nextUri = null;
 
-        if (response == null || requestUri == null) return false;
-
-        if (!response.Headers.TryGetValues("Link", out var values)) return false;
+        if (response == null || requestUri == null || !response.Headers.TryGetValues("Link", out var values))
+            return NextLinkStatus.Missing;
 
         // Multiple Link headers may concatenate; join then split on `,` (commas
         // inside angle brackets aren't permitted by RFC, so a plain split is safe).
         var combined = string.Join(",", values);
+        var invalid = false;
 
         foreach (var segment in combined.Split(','))
         {
-            if (!TryParseSegment(segment, out var url, out var rel)) continue;
+            if (!TryParseSegment(segment, out var url, out var rel) || string.IsNullOrWhiteSpace(rel))
+            {
+                invalid = true;
+                continue;
+            }
 
-            if (!string.Equals(rel, "next", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!rel.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("next", StringComparer.OrdinalIgnoreCase)) continue;
 
-            return TryResolveAbsolute(url, requestUri, out nextUri);
+            return TryResolveAbsolute(url, requestUri, out nextUri) ? NextLinkStatus.Found : NextLinkStatus.Invalid;
         }
 
-        return false;
+        return invalid ? NextLinkStatus.Invalid : NextLinkStatus.Missing;
     }
 
     /// <summary>
