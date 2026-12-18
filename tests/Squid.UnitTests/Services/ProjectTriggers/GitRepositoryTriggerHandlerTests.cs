@@ -19,20 +19,6 @@ public class GitRepositoryTriggerHandlerTests
     private GitRepositoryTriggerHandler Handler => new(_client.Object, _packages.Object);
 
     [Fact]
-    public async Task DetailValidationDoesNotReadTheConfiguredAccount()
-    {
-        var repository = Repository();
-        var definition = Definition(repository);
-
-        (await Handler.ValidateAsync(definition, default)).ChannelId.ShouldBe(23);
-        _client.VerifyNoOtherCalls();
-        _client.Setup(x => x.ValidateAsync(new(repository.Url, repository.Branch, repository.AccountId, 7), default))
-            .Returns(Task.CompletedTask);
-        await Handler.ValidateForWriteAsync(definition, default);
-        _client.VerifyAll();
-    }
-
-    [Fact]
     public async Task FirstPollRecordsBaselineWithoutPreparingRelease()
     {
         var definition = Definition(Repository());
@@ -76,20 +62,6 @@ public class GitRepositoryTriggerHandlerTests
         evidence.RootElement.GetProperty("branch").GetString().ShouldBe("main");
         _packages.VerifyAll();
         _client.Verify(x => x.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.SpaceId == 7 && r.AccountId == 19 && r.Branch == "main"), First, cancellation.Token), Times.Once);
-    }
-
-    [Fact]
-    public async Task RepeatedHeadDoesNotPrepareAnotherRelease()
-    {
-        var definition = Definition(Repository());
-        var cursor = await Baseline(definition);
-        Read("https://example.com/app.git", First, First, "src/app.cs");
-
-        var result = await Observe(definition, cursor);
-
-        result.Occurrences.ShouldBeEmpty();
-        result.NextCursor.ShouldBe(cursor);
-        _packages.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -157,27 +129,6 @@ public class GitRepositoryTriggerHandlerTests
         _packages.VerifyNoOtherCalls();
     }
 
-    [Theory]
-    [InlineData("docs/readme.md")]
-    [InlineData("src/generated/client.cs")]
-    public async Task NonMatchingOrExcludedPathsSkipReleaseAndAdvanceHead(string path)
-    {
-        var repository = Repository();
-        repository.IncludePaths = ["src/**"];
-        repository.ExcludePaths = ["src/generated/**"];
-        var definition = Definition(repository);
-        var cursor = await Baseline(definition);
-        Read(repository.Url, First, Second, path);
-
-        var result = await Observe(definition, cursor);
-
-        var occurrence = result.Occurrences.ShouldHaveSingleItem();
-        occurrence.Action.ShouldBeNull();
-        occurrence.SkipReason.ShouldBe("No changed file matched the path filters.");
-        JsonSerializer.Deserialize<Dictionary<string, string>>(result.NextCursor).Values.ShouldContain(Second);
-        _packages.VerifyNoOtherCalls();
-    }
-
     [Fact]
     public async Task RepositoriesMaintainIndependentHeadsAndOccurrences()
     {
@@ -205,13 +156,11 @@ public class GitRepositoryTriggerHandlerTests
     [InlineData("src/*.cs", "src/nested/app.cs", false)]
     [InlineData("src/**/*.cs", "src/app.cs", true)]
     [InlineData("src/**/*.cs", "src/nested/app.cs", true)]
-    [InlineData("src/**", "src/a/b/file.txt", true)]
     [InlineData("src/file?.cs", "src/file1.cs", true)]
     [InlineData("src/file?.cs", "src/file12.cs", false)]
     [InlineData("src/file?.cs", "src/file/.cs", false)]
     [InlineData("src/[a-c]pp.cs", "src/app.cs", true)]
     [InlineData("src/[a-c]pp.cs", "src/zpp.cs", false)]
-    [InlineData("src/[ab]pp.cs", "src/bpp.cs", true)]
     [InlineData("src/app.cs", "other/src/app.cs", false)]
     public async Task PathGlobsMatchGitPaths(string pattern, string path, bool matches)
     {

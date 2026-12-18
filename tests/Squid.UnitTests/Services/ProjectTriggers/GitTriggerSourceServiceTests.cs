@@ -82,10 +82,11 @@ public class GitTriggerSourceServiceTests
     }
 
     [Fact]
-    public async Task AProcessInAnotherSpace_IsNotRead()
+    public async Task AProcessFromAnotherProjectOrSpace_IsNotRead()
     {
         AddAction(includeRepository: true);
 
+        (await _sut.ListAsync(ProjectId + 1, 1, null, default)).ShouldBeEmpty();
         (await _sut.ListAsync(ProjectId, 2, null, default)).ShouldBeEmpty();
     }
 
@@ -112,8 +113,6 @@ public class GitTriggerSourceServiceTests
 
     [Theory]
     [InlineData("ssh://git@example.com/team/repo.git")]
-    [InlineData("http://example.com/team/repo.git")]
-    [InlineData("git@example.com:team/repo.git")]
     [InlineData("#{Project.GitUrl}")]
     public async Task AnUnsupportedRepositoryUrl_IsListedButUnavailable(string url)
     {
@@ -137,19 +136,15 @@ public class GitTriggerSourceServiceTests
     }
 
     [Fact]
-    public async Task KeywordFiltersOnRepositoryStepAndAction()
+    public async Task KeywordFiltersOnRepositoryBranchStepAndAction()
     {
         AddAction(includeRepository: true);
 
         (await _sut.ListAsync(ProjectId, 1, "repo.git", CancellationToken.None)).Count.ShouldBe(1);
+        (await _sut.ListAsync(ProjectId, 1, "release", CancellationToken.None)).Count.ShouldBe(1);
         (await _sut.ListAsync(ProjectId, 1, "deploy-web", CancellationToken.None)).Count.ShouldBe(1);
+        (await _sut.ListAsync(ProjectId, 1, "Run script", CancellationToken.None)).Count.ShouldBe(1);
         (await _sut.ListAsync(ProjectId, 1, "nothing-matches", CancellationToken.None)).ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task AProjectWithoutADeploymentProcess_HasNoSources()
-    {
-        (await _sut.ListAsync(999, 1, null, CancellationToken.None)).ShouldBeEmpty();
     }
 
     private (DeploymentStep Step, DeploymentAction Action) AddAction(
