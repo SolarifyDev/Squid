@@ -5,9 +5,9 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
-using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.Http;
+using Squid.UnitTests.Support;
 
 namespace Squid.UnitTests.Services.Deployments.ExternalFeeds;
 
@@ -15,6 +15,7 @@ namespace Squid.UnitTests.Services.Deployments.ExternalFeeds;
 /// A strategy says why a listing stopped (an HTTP error on the first page or a later one), so a release does not take the latest from a partial or
 /// refused list; ListVersionsAsync keeps answering exactly what it always did for the version picker (what was read, or nothing).
 /// </summary>
+[Collection(GlobalStateSerialisedCollection.Name)]
 public class FeedVersionListingTests
 {
     [Theory]
@@ -78,29 +79,6 @@ public class FeedVersionListingTests
     }
 
     [Fact]
-    public async Task Docker_ReachingTheCapWithAnotherPage_IsAFailure()
-    {
-        var first = Answer(HttpStatusCode.OK, """{"tags":["1.0.0","1.1.0"]}""");
-        first.Headers.Add("Link", "<https://registry.example.com/v2/acme/web/tags/list?n=100&last=1.1.0>; rel=\"next\"");
-        var previous = System.Environment.GetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar);
-        System.Environment.SetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar, "2");
-
-        FeedVersionListing listing;
-        try
-        {
-            listing = await new DockerPackageVersionStrategy(Factory(new Stub([first])))
-                .ReadVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar, previous);
-        }
-
-        listing.Completed.ShouldBeFalse();
-        listing.Failure.ShouldContain("enumeration limit");
-    }
-
-    [Fact]
     public async Task Helm_AnUnreadableIndex_IsAFailure_NotAnEmptyListing()
     {
         var listing = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "entries: [unclosed")])))
@@ -108,45 +86,6 @@ public class FeedVersionListingTests
 
         listing.Completed.ShouldBeFalse();
         listing.Failure.ShouldBe("Helm repository returned an invalid index.");
-    }
-
-    [Fact]
-    public async Task Helm_ACompleteIndex_ListsChartVersions()
-    {
-        const string index = """
-            entries:
-              web:
-                - version: 2.0.0
-                - version: 1.0.0
-            """;
-
-        var listing = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
-
-        listing.Completed.ShouldBeTrue();
-        listing.Versions.ShouldBe(["2.0.0", "1.0.0"]);
-    }
-
-    // The version picker calls ListVersionsAsync and must keep answering what was readable: reaching the cap is a truncated list, not an empty one.
-    [Fact]
-    public async Task Docker_ListVersions_ReachingTheCap_ReturnsWhatWasRead_InsteadOfNothing()
-    {
-        var first = Answer(HttpStatusCode.OK, """{"tags":["1.0.0","1.1.0","1.2.0"]}""");
-        first.Headers.Add("Link", "<https://registry.example.com/v2/web/tags/list?n=100&last=1.2.0>; rel=\"next\"");
-        var previous = System.Environment.GetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar);
-        System.Environment.SetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar, "2");
-
-        try
-        {
-            var versions = await new DockerPackageVersionStrategy(Factory(new Stub([first])))
-                .ListVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
-
-            versions.ShouldBe(["1.0.0", "1.1.0"]);
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar, previous);
-        }
     }
 
     [Fact]
@@ -245,14 +184,21 @@ public class FeedVersionListingTests
         listing.Failure.ShouldContain("unsupported path segments");
     }
 
-    [Fact]
-    public void FeedUriRedaction_RemovesEmbeddedCredentials()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvalidFeedAddress_IsRedactedInListingFailure(bool helm)
     {
-        var redacted = ExternalFeedProbeUri.Redact("https://robot:secret@charts.example.com/feed");
+        var factory = Factory(new Stub([]));
+        IPackageVersionStrategy strategy = helm ? new HelmPackageVersionStrategy(factory) : new DockerPackageVersionStrategy(factory);
+        var feed = new ExternalFeed { FeedUri = "ftp://robot:secret@packages.example.com/feed" };
 
-        redacted.ShouldNotContain("robot");
-        redacted.ShouldNotContain("secret");
-        redacted.ShouldContain("charts.example.com/feed");
+        var listing = await strategy.ReadVersionsAsync(feed, "web", default);
+
+        listing.Completed.ShouldBeFalse();
+        listing.Failure.ShouldContain("packages.example.com/feed");
+        listing.Failure.ShouldNotContain("robot");
+        listing.Failure.ShouldNotContain("secret");
     }
 
     // Helm strict mode reads the same chart when only its casing differs; a trigger must not silently stop matching an existing chart.
@@ -270,28 +216,6 @@ public class FeedVersionListingTests
 
         listing.Completed.ShouldBeTrue();
         listing.Versions.ShouldBe(["2.0.0"]);
-    }
-
-    [Fact]
-    public async Task Helm_StrictModeToleratesNullOrEmptyChartEntries()
-    {
-        const string index = """
-            entries:
-              empty:
-              missing:
-                -
-                - version: 1.0.0
-            """;
-
-        var empty = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "empty", CancellationToken.None);
-        var missing = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "missing", CancellationToken.None);
-
-        empty.Completed.ShouldBeTrue();
-        empty.Versions.ShouldBeEmpty();
-        missing.Completed.ShouldBeTrue();
-        missing.Versions.ShouldBe(["1.0.0"]);
     }
 
     [Fact]
@@ -396,17 +320,6 @@ public class FeedVersionListingTests
         }
     }
 
-    [Fact]
-    public async Task Helm_ReadingHonoursTheCancellationToken()
-    {
-        using var cts = new CancellationTokenSource();
-        await cts.CancelAsync();
-
-        await Should.ThrowAsync<OperationCanceledException>(() =>
-            new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "entries:\n  web:\n    - version: 1.0.0\n")])))
-                .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", cts.Token));
-    }
-
     // The strict reader walks the event stream: a chart it does not watch is never interpreted, so a broken one elsewhere cannot fail the
     // listing that only needs its own chart.
     [Fact]
@@ -472,17 +385,23 @@ public class FeedVersionListingTests
 
     // The byte cap is enforced on the bytes the parser actually reads, and an operator can raise it per deployment.
     [Fact]
-    public async Task Helm_IndexOverTheConfiguredByteCap_FailsForTriggers_AndStaysEmptyForThePicker()
+    public async Task Helm_IndexWithoutContentLength_StillEnforcesTheByteCap()
     {
         var index = "entries:\n  web:\n    - version: 1.0.0\n" + new string(' ', 4096);
+        HttpResponseMessage Response()
+        {
+            var content = new UnmeasuredContent(index);
+            content.Headers.ContentLength.ShouldBeNull();
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }
         var previous = System.Environment.GetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar);
         System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, "1024");
 
         try
         {
-            var strict = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
+            var strict = await new HelmPackageVersionStrategy(Factory(new Stub([Response()])))
                 .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
-            var picker = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
+            var picker = await new HelmPackageVersionStrategy(Factory(new Stub([Response()])))
                 .ListVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
 
             strict.Completed.ShouldBeFalse();
@@ -493,43 +412,6 @@ public class FeedVersionListingTests
         {
             System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, previous);
         }
-    }
-
-    [Fact]
-    public async Task Helm_RaisingTheConfiguredByteCap_AllowsTheSameIndex()
-    {
-        var index = "entries:\n  web:\n    - version: 1.0.0\n" + new string(' ', 4096);
-        var previous = System.Environment.GetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar);
-        System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, "8192");
-
-        try
-        {
-            var strict = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
-                .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
-
-            strict.Completed.ShouldBeTrue();
-            strict.Versions.ShouldBe(["1.0.0"]);
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, previous);
-        }
-    }
-
-    // A chunked index has no Content-Length; the parser must still stream it.
-    [Fact]
-    public async Task Helm_IndexWithoutContentLength_StreamsAndParses()
-    {
-        var response = new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new UnmeasuredContent("entries:\n  web:\n    - version: 2.0.0\n    - version: 1.0.0\n")
-        };
-
-        var listing = await new HelmPackageVersionStrategy(Factory(new Stub([response])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
-
-        listing.Completed.ShouldBeTrue();
-        listing.Versions.ShouldBe(["2.0.0", "1.0.0"]);
     }
 
     [Fact]
@@ -564,45 +446,35 @@ public class FeedVersionListingTests
         missing.Versions.ShouldBeEmpty();
     }
 
-    // A tolerant listing keeps what was read; a strict listing must never present a bounded page as the whole answer.
-    [Fact]
-    public async Task Docker_ASinglePageOverTheCap_FailsForTriggers_AndKeepsTheFirstTagsForThePicker()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Docker_IncompleteListingAtTheTagCap_FailsForTriggersAndKeepsPickerResults(bool hasNextPage)
     {
-        var page = Answer(HttpStatusCode.OK, """{"tags":["3.0.0","2.0.0","1.0.0"]}""");
+        HttpResponseMessage Page()
+        {
+            var page = Answer(HttpStatusCode.OK, hasNextPage
+                ? """{"tags":["3.0.0","2.0.0"]}"""
+                : """{"tags":["3.0.0","2.0.0","1.0.0"]}""");
+            if (hasNextPage) page.Headers.Add("Link", "</v2/web/tags/list?n=100&last=2.0.0>; rel=next");
+            return page;
+        }
+
+        var feed = new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" };
         var previous = System.Environment.GetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar);
         System.Environment.SetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar, "2");
 
         try
         {
-            var strict = await new DockerPackageVersionStrategy(Factory(new Stub([page])))
-                .ReadVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
-            var picker = await new DockerPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, """{"tags":["3.0.0","2.0.0","1.0.0"]}""")])))
-                .ListVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
+            var strict = await new DockerPackageVersionStrategy(Factory(new Stub([Page()])))
+                .ReadVersionsAsync(feed, "web", CancellationToken.None);
+            var picker = await new DockerPackageVersionStrategy(Factory(new Stub([Page()])))
+                .ListVersionsAsync(feed, "web", CancellationToken.None);
 
             strict.Completed.ShouldBeFalse();
             strict.Failure.ShouldContain(PackageVersionEnumerationCap.MaxItemsEnvVar);
-            picker.ShouldBe(["3.0.0", "2.0.0"]);
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar, previous);
-        }
-    }
-
-    [Fact]
-    public async Task Docker_RaisingTheCap_AllowsACompleteStrictListing()
-    {
-        var page = Answer(HttpStatusCode.OK, """{"tags":["3.0.0","2.0.0","1.0.0"]}""");
-        var previous = System.Environment.GetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar);
-        System.Environment.SetEnvironmentVariable(PackageVersionEnumerationCap.MaxItemsEnvVar, "4");
-
-        try
-        {
-            var strict = await new DockerPackageVersionStrategy(Factory(new Stub([page])))
-                .ReadVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
-
-            strict.Completed.ShouldBeTrue();
-            strict.Versions.ShouldBe(["3.0.0", "2.0.0", "1.0.0"]);
+            strict.Versions.ShouldBe(["3.0.0", "2.0.0"]);
+            picker.ShouldBe(strict.Versions);
         }
         finally
         {

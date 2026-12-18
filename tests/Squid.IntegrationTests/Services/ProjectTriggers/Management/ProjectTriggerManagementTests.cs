@@ -407,32 +407,34 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
     }
 
     // The channel summary is a CreateRelease property, not an ExternalFeed one: every CreateRelease trigger shows its channel in list and detail.
-    [Fact]
-    public async Task ChannelSummary_IsProjectedForEveryCreateReleaseTrigger_InListAndDetail()
+    [Theory]
+    [InlineData(ProjectTriggerTypes.ExternalFeed)]
+    [InlineData(ProjectTriggerTypes.GitRepository)]
+    public async Task ChannelSummary_IsProjectedForCreateReleaseTriggers_InListAndDetail(string triggerType)
     {
         await SeedAsync();
-        var (triggerId, channelName) = await Run<SquidDbContext, (int, string)>(async db =>
+        var (triggerId, channelId, channelName) = await Run<SquidDbContext, (int, int, string)>(async db =>
         {
             var channel = new Channel { Name = "Production", Slug = "production", SpaceId = _space, ProjectId = _project };
             db.Add(channel);
             await db.SaveChangesAsync();
             var trigger = new ProjectTrigger
             {
-                SpaceId = _space, ProjectId = _project, Name = "Stored", TriggerType = ProjectTriggerTypes.GitRepository,
+                SpaceId = _space, ProjectId = _project, Name = "Stored", TriggerType = triggerType,
                 ActionType = ActionType, ConfigurationJson = $"{{\"schemaVersion\":1,\"channelId\":{channel.Id}}}", ExecutionUserId = _actor
             };
             db.Add(trigger);
             await db.SaveChangesAsync();
-            return (trigger.Id, channel.Name);
+            return (trigger.Id, channel.Id, channel.Name);
         });
 
         var summary = (await Management(s => s.ListAsync(new() { ProjectId = _project }, default))).Items.Single();
         summary.ChannelName.ShouldBe(channelName);
-        summary.ChannelId.ShouldNotBeNull();
+        summary.ChannelId.ShouldBe(channelId);
 
         var detail = await DetailAsync(triggerId);
         detail.ChannelName.ShouldBe(channelName);
-        detail.ChannelId.ShouldNotBeNull();
+        detail.ChannelId.ShouldBe(channelId);
     }
 
     // A handler that refuses a configuration on write (such as a Helm OCI feed, which cannot be listed) must fail create and update the same

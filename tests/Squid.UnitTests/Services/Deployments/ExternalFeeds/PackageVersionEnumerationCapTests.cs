@@ -1,4 +1,5 @@
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
+using Squid.UnitTests.Support;
 
 namespace Squid.UnitTests.Services.Deployments.ExternalFeeds;
 
@@ -9,6 +10,7 @@ namespace Squid.UnitTests.Services.Deployments.ExternalFeeds;
 /// higher tag count. The literal-name pin in this test makes any rename a
 /// compile-fail-visible decision.
 /// </summary>
+[Collection(GlobalStateSerialisedCollection.Name)]
 public class PackageVersionEnumerationCapTests
 {
     [Fact]

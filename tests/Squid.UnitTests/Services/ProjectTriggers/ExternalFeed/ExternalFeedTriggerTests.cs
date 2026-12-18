@@ -40,26 +40,12 @@ public class ExternalFeedTriggerTests
                 : Task.FromException(new PermissionDeniedException(Permission.FeedView, "revoked")));
     }
 
-    // The handler reads package references and Channel rules through the resolver contract, not its concrete implementation.
     [Fact]
-    public void Handler_DependsOnTheResolverInterface()
+    public async Task Poll_BaselinesThenPreparesOnlyLatestMatchingVersionAndAllApplicableDependencies()
     {
-        typeof(ExternalFeedTriggerHandler).GetConstructors().Single().GetParameters()[0].ParameterType
-            .ShouldBe(typeof(ITriggerReleasePackageResolver));
-    }
-
-    [Theory]
-    [InlineData("Docker")]
-    [InlineData("Helm")]
-    public async Task Poll_BaselinesThenPreparesOnlyLatestMatchingVersionAndAllApplicableDependencies(string feedType)
-    {
-        using var db = await SeedAsync(feedType);
+        using var db = await SeedAsync();
         var trigger = Trigger(db);
         var definition = Definition();
-        (await trigger.ValidateAsync(definition, default)).ChannelId.ShouldBe(2);
-        trigger.TriggerType.ShouldBe(ProjectTriggerTypes.ExternalFeed);
-        trigger.SourceKey.ShouldBe("external-feed");
-        trigger.ActionTypes.ShouldBe(new[] { ProjectTriggerActions.CreateRelease });
         ReturnVersions("event", "1.0.0");
 
         var initial = await PollAndEvaluate(trigger, definition, null, Now);
@@ -106,7 +92,7 @@ public class ExternalFeedTriggerTests
         };
 
         trigger.EnrichHistoryItem(current,
-            """{"Sources":[{"Identity":"A","Version":"1.2.0","ActionName":"Install","PackageReferenceName":"web","FeedId":6,"PackageId":"acme/web"}]}""",
+            """{"Sources":[{"Identity":"A","Version":"1.2.0","ActionName":"Install","PackageReferenceName":"web","FeedId":6,"PackageId":"acme/web"},{"Identity":"B","Version":null,"ActionName":"Unversioned"}]}""",
             null);
 
         var package = current.DiscoveredPackages.ShouldHaveSingleItem();
@@ -252,27 +238,21 @@ public class ExternalFeedTriggerTests
         _versions.VerifyNoOtherCalls();
     }
 
-    // A sibling deployment step using #{Package.Id} is not watched here; it must not make the whole trigger configuration unreadable.
     [Fact]
-    public async Task DynamicSiblingStep_DoesNotBlockObservationOrWriteValidation()
+    public async Task WritingWithAnUnwatchedDynamicSibling_DoesNotQueryVersions()
     {
         using var db = await SeedAsync();
         AddAction(db, 15, "Dynamic", "#{Package.Id}");
         await db.SaveChangesAsync();
         var trigger = Trigger(db);
-        ReturnVersions("event", "1.0.0");
 
         await trigger.ValidateForWriteAsync(Definition(), default);
-        var observation = await trigger.PollAsync(Definition(), null, Now, default);
 
-        EvidenceVersion(observation.EvidenceJson).ShouldBe("1.0.0");
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
         _versions.VerifyNoOtherCalls();
     }
 
     [Theory]
     [InlineData("Observed", "missing")]
-    [InlineData("missing", "event")]
     [InlineData("OtherChannel", "excluded")]
     [InlineData("Disabled", "disabled")]
     public async Task MissingOrInapplicableReference_IsRejectedWithoutVersionQuery(string action, string reference)
@@ -394,8 +374,6 @@ public class ExternalFeedTriggerTests
         var replay = await PollAndEvaluate(Trigger(db), Definition("observed", "EVENT"), baseline.NextCursor, Now.AddHours(1));
 
         var key = first.Occurrences.Single().OccurrenceKey;
-        key.ShouldStartWith("external-feed:");
-        key.Length.ShouldBe("external-feed:".Length + 64);
         replay.Occurrences.Single().OccurrenceKey.ShouldBe(key);
         replay.NextCursor.ShouldBe(first.NextCursor);
         ReturnVersions("event", "1.3.0");

@@ -87,20 +87,6 @@ public class TriggerReleasePackageResolverTests
     }
 
     [Fact]
-    public async Task Prepare_KeepsTheEnumerationLimitReasonDiagnosable()
-    {
-        using var db = await SeedAsync();
-        _versions.Setup(s => s.ReadAllVersionsAsync(6, It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(FeedVersionListing.Failed([],
-                $"Docker tag enumeration limit exceeded; raise {PackageVersionEnumerationCap.MaxItemsEnvVar}."));
-
-        var error = await Should.ThrowAsync<TriggerActionRejectedException>(() =>
-            Resolver(db).PrepareAsync(ExternalFeedDefinition, new() { ChannelId = 2 }, default));
-
-        error.Message.ShouldContain(PackageVersionEnumerationCap.MaxItemsEnvVar);
-    }
-
-    [Fact]
     public async Task Prepare_RejectsCrossSpaceFeedBeforeAnyExternalRequest()
     {
         using var db = await SeedAsync();

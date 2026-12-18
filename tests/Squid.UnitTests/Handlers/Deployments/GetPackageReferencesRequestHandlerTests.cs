@@ -15,8 +15,10 @@ public class GetPackageReferencesRequestHandlerTests
         _handler = new GetPackageReferencesRequestHandler(_packageReferenceService.Object);
     }
 
-    [Fact]
-    public async Task Handle_MapsDisabledStepFlag()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_ExposesDisabledStepFlag(bool stepIsDisabled)
     {
         _packageReferenceService
             .Setup(service => service.GetPackageReferencesAsync(17, 7, It.IsAny<CancellationToken>()))
@@ -30,7 +32,7 @@ public class GetPackageReferencesRequestHandlerTests
                     FeedId = 1,
                     FeedName = "Docker Hub",
                     LastReleaseVersion = "1.2.3",
-                    StepIsDisabled = true
+                    StepIsDisabled = stepIsDisabled
                 }
             });
 
@@ -45,26 +47,8 @@ public class GetPackageReferencesRequestHandlerTests
         item.FeedId.ShouldBe(1);
         item.FeedName.ShouldBe("Docker Hub");
         item.LastReleaseVersion.ShouldBe("1.2.3");
-        item.StepIsDisabled.ShouldBeTrue();
         JsonSerializer.SerializeToElement(item, new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            .GetProperty("stepIsDisabled").GetBoolean().ShouldBeTrue();
-    }
-
-    [Fact]
-    public async Task Handle_EnabledStepFlagIsMappedAsFalse()
-    {
-        _packageReferenceService
-            .Setup(service => service.GetPackageReferencesAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<PackageReferenceDto>
-            {
-                new() { ActionName = "Deploy API", PackageReferenceName = "api", PackageId = "api", FeedId = 1 }
-            });
-
-        var response = await _handler.Handle(
-            CreateContext(new GetPackageReferencesRequest { ProjectId = 17 }).Object,
-            CancellationToken.None);
-
-        response.Data.PackageReferences.ShouldHaveSingleItem().StepIsDisabled.ShouldBeFalse();
+            .GetProperty("stepIsDisabled").GetBoolean().ShouldBe(stepIsDisabled);
     }
 
     private static Mock<IReceiveContext<GetPackageReferencesRequest>> CreateContext(GetPackageReferencesRequest request)

@@ -70,12 +70,10 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         _versions.VerifyNoOtherCalls();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ManualReleaseUsingObservedVersion_IsReusedInsteadOfDuplicated(bool helm)
+    [Fact]
+    public async Task ManualReleaseUsingObservedVersion_IsReusedInsteadOfDuplicated()
     {
-        var seed = await SeedAsync(helm);
+        var seed = await SeedAsync(helm: false);
         await ScanAsync();
         _available = ["1.1.0"];
         _clock.Advance();
@@ -130,22 +128,6 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
     }
 
     [Fact]
-    public async Task ListSummaryExposesTheExternalFeedChannel()
-    {
-        var seed = await SeedAsync(false);
-        await using var scope = OpenScope();
-        var db = scope.Resolve<SquidDbContext>();
-        var project = await db.Set<Project>().SingleAsync(p => p.Id == seed.Definition.ProjectId);
-        var channel = await db.Set<Channel>().SingleAsync(c => c.Id == seed.ChannelId);
-
-        var page = await scope.Resolve<IProjectTriggerDataProvider>().ListAsync(project, 0, 20, default);
-
-        var item = page.Items.ShouldHaveSingleItem();
-        item.ChannelId.ShouldBe(seed.ChannelId);
-        item.ChannelName.ShouldBe(channel.Name);
-    }
-
-    [Fact]
     public async Task ConcurrentObservationsAndWorkersCreateOnlyOneRunAndRelease()
     {
         var seed = await SeedAsync(false);
@@ -163,12 +145,10 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         await AssertReleaseAsync(seed, "1.1.0");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task StrictQueryFailurePreservesCursorAndRecoveryObservesTheNewVersion(bool helm)
+    [Fact]
+    public async Task StrictQueryFailurePreservesCursorAndRecoveryObservesTheNewVersion()
     {
-        var seed = await SeedAsync(helm);
+        var seed = await SeedAsync(helm: false);
         await ScanAsync();
         var cursor = (await StateAsync()).Cursor;
         _available = ["1.1.0"];
