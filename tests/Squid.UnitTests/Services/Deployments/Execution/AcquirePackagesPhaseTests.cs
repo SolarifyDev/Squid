@@ -266,7 +266,7 @@ public class AcquirePackagesPhaseTests : IDisposable
             var ctx = (evt as dynamic).Context as DeploymentEventContext;
             ctx.ShouldNotBeNull();
             ctx.Packages.ShouldNotBeNull();
-            ctx.Packages.SelectedPackages.ShouldBeSameAs(_ctx.SelectedPackages);
+            ctx.Packages.SelectedPackages.ShouldBe(_ctx.SelectedPackages);
         }
     }
 
@@ -628,9 +628,9 @@ public class AcquirePackagesPhaseTests : IDisposable
         acquiring.ShouldNotBeNull();
 
         // Backward-compatible flat field
-        acquiring.Context.SelectedPackages.ShouldBeSameAs(_ctx.SelectedPackages);
+        acquiring.Context.SelectedPackages.ShouldBe(_ctx.SelectedPackages);
         // P1 nested context
-        acquiring.Context.Packages.SelectedPackages.ShouldBeSameAs(_ctx.SelectedPackages);
+        acquiring.Context.Packages.SelectedPackages.ShouldBe(_ctx.SelectedPackages);
         acquiring.Context.SelectedPackages.ShouldBeSameAs(acquiring.Context.Packages.SelectedPackages);
     }
 

@@ -101,10 +101,9 @@ public class ActionPropertyReadGuardTests(ITestOutputHelper output)
     {
         HandlerReads.Value[SpecialVariables.ActionTypes.Script].ShouldBe(
             [
-                SpecialVariables.Action.ScriptSource,
                 SpecialVariables.Action.ScriptBody,
-                SpecialVariables.Action.GitRepositoryUrl,
-                SpecialVariables.Action.PackageId,
+                SpecialVariables.Action.ScriptPath,
+                SpecialVariables.Action.ScriptFileName,
                 SpecialVariables.Action.ScriptSyntax
             ],
             ignoreOrder: true);
