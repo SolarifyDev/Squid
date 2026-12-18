@@ -548,7 +548,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             if (recorded.Endpoint != null && requireStopProof)
             {
                 var stop = await session.CancelAsync(existingTicket).WaitAsync(ct).ConfigureAwait(false);
-                if (!stop.ConfirmsStopFor(existingTicket, recorded.Endpoint.StopFenceEpoch))
+                if (stop.State != AgentScriptState.Completed || !stop.ConfirmsStopFor(existingTicket, recorded.Endpoint.StopFenceEpoch))
                     return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());
             }
             await _inFlightStore.ClearIfCurrentAsync(request.ServerTaskId, slot, existingTicket.TaskId, ct).ConfigureAwait(false);

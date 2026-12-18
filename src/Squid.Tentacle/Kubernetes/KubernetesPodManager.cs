@@ -627,7 +627,15 @@ public partial class KubernetesPodManager
         if (!HasNeverStartedScriptContainer(pod)) return false;
 
         var script = pod.Status?.ContainerStatuses?.FirstOrDefault(c => string.Equals(c.Name, "script", StringComparison.Ordinal));
-        return script?.State?.Waiting?.Reason is "CreateContainerConfigError" or "InvalidImageName" or "CreateContainerError" or "RunContainerError";
+        if (script?.State?.Waiting?.Reason is { } scriptReason && IsPermanentReason(scriptReason))
+            return true;
+
+        var initStatuses = pod.Status?.InitContainerStatuses;
+        if (initStatuses == null || initStatuses.Count == 0) return false;
+        if (initStatuses.Any(init => init.State?.Running != null || init.State?.Terminated?.Reason == "ContainerStatusUnknown"))
+            return false;
+
+        return initStatuses.Any(init => init.State?.Waiting?.Reason is { } initReason && IsPermanentReason(initReason));
     }
 
     private static bool HasNeverStartedScriptContainer(V1Pod pod)

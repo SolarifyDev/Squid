@@ -143,20 +143,22 @@ public class LocalScriptServiceV2Tests : IDisposable
     // ── unknown / lost ──────────────────────────────────────────────────────
 
     [Fact]
-    public void UnknownTicket_GetStatusCancelComplete_AreExplicit_NoFakeExitCode()
+    public void UnknownTicket_GetStatusAndComplete_AreUnknown_AndCancelFencesRetries()
     {
         var service = NewService();
         var ticket = NewTicket();
 
         var status = service.GetStatus(new ScriptStatusRequestV2(ticket, 0));
+        var completeBeforeCancel = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
         var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
-        var complete = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
+        var completeAfterCancel = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
 
         status.State.ShouldBe(ScriptStateV2.UnknownTicket);
         status.HasExitCode().ShouldBeFalse();
+        completeBeforeCancel.Outcome.ShouldBe(CompleteScriptOutcomeV2.UnknownTicket);
         cancel.State.ShouldBe(ScriptStateV2.Completed);
         cancel.StopConfirmed.ShouldBeTrue();
-        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
+        completeAfterCancel.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
     }
 
     [Fact]
@@ -270,7 +272,6 @@ public class LocalScriptServiceV2Tests : IDisposable
     {
         var ticket = NewTicket();
         SaveState(ticket, new ScriptState { TicketId = ticket.TaskId, Progress = ScriptProgress.Complete, ExitCode = -1, CreatedAt = DateTimeOffset.UtcNow, CompletedAt = DateTimeOffset.UtcNow });
-        new ScriptTombstoneStore(_tombstoneDir).RecordLocalProcessGroupExit(ticket.TaskId);
         var service = NewService();
 
         var status = service.GetStatus(new ScriptStatusRequestV2(ticket, 0));
@@ -343,7 +344,8 @@ public class LocalScriptServiceV2Tests : IDisposable
         first.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         second.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
-        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
+        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+        complete.FinalStatus!.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         cancelAfterRelease.State.ShouldBe(ScriptStateV2.Completed, "cancelling a released ticket returns its remembered final status");
         cancelAfterRelease.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
     }

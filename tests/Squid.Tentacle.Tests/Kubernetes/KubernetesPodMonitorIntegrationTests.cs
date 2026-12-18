@@ -33,6 +33,86 @@ public class KubernetesPodMonitorIntegrationTests : IDisposable
             .Returns(new V1PodList { Items = new List<V1Pod>() });
     }
 
+    [Fact]
+    public void FailPendingPods_FullLifecycle_MutexReleasedAndPendingLaunched()
+    {
+        var kubernetesSettings = new KubernetesSettings
+        {
+            TentacleNamespace = "test-ns",
+            ScriptPodImage = "squid-tentacle:latest",
+            PendingPodTimeoutMinutes = 5,
+            ScriptPodCpuRequest = "25m",
+            ScriptPodMemoryRequest = "100Mi",
+            ScriptPodCpuLimit = "500m",
+            ScriptPodMemoryLimit = "512Mi"
+        };
+
+        var tentacleSettings = new TentacleSettings { WorkspacePath = _tempWorkspace };
+        var podManager = new KubernetesPodManager(_ops.Object, kubernetesSettings);
+        var service = new ScriptPodService(tentacleSettings, kubernetesSettings, podManager);
+        var monitor = new KubernetesPodMonitor(podManager, service, tentacleSettings, kubernetesSettings);
+
+        // Step 1: Start an isolated script — acquires mutex
+        var command1 = new StartScriptCommand(
+            new ScriptTicket(Guid.NewGuid().ToString("N")),
+            "echo first", ScriptIsolationLevel.FullIsolation, TimeSpan.FromMinutes(5), "integration-mutex", Array.Empty<string>(), null, TimeSpan.Zero);
+        service.StartScript(command1);
+        var ticket1 = command1.ScriptTicket;
+        var ticketId1 = ticket1.TaskId;
+        var podName1 = $"squid-script-{ticketId1[..12]}";
+
+        service.ActiveScripts.ContainsKey(ticketId1).ShouldBeTrue();
+        service.MutexLocks.ContainsKey(ticketId1).ShouldBeTrue();
+
+        // Step 2: Enqueue a second script with the same FullIsolation mutex — stays pending
+        var command2 = new StartScriptCommand(
+            new ScriptTicket(Guid.NewGuid().ToString("N")),
+            "echo second", ScriptIsolationLevel.FullIsolation, TimeSpan.FromMinutes(5), "integration-mutex", Array.Empty<string>(), null, TimeSpan.Zero);
+        var startResponse2 = service.StartScript(command2);
+
+        startResponse2.State.ShouldBe(ProcessState.Pending);
+        service.PendingScripts.ContainsKey(command2.ScriptTicket.TaskId).ShouldBeTrue();
+        service.ActiveScripts.ContainsKey(command2.ScriptTicket.TaskId).ShouldBeFalse();
+
+        // Step 3: Simulate pod1 stuck in Pending for 10 minutes
+        var pendingPod1 = new V1Pod
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = podName1,
+                Uid = "uid-" + podName1,
+                CreationTimestamp = DateTime.UtcNow.AddMinutes(-10),
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId1 }
+            },
+            Status = new V1PodStatus { Phase = "Pending" }
+        };
+        _ops.Setup(o => o.ListPods("test-ns", It.Is<string>(s => s.Contains("managed-by"))))
+            .Returns(new V1PodList { Items = new List<V1Pod> { pendingPod1 } });
+
+        _ops.Setup(o => o.ReadPodStatus(podName1, "test-ns"))
+            .Returns(pendingPod1);
+
+        // Step 4: Run FailPendingPods
+        monitor.FailPendingPods();
+
+        // Step 5: Verify ticket1 was failed
+        var status1 = service.GetStatus(new ScriptStatusRequest(ticket1, 0));
+        status1.State.ShouldBe(ProcessState.Complete);
+        status1.ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+        status1.Logs.ShouldContain(l => l.Text.Contains("stuck in Pending"));
+
+        // Step 6: Verify ticket1 mutex was released and ticket2 was automatically launched
+        service.MutexLocks.ContainsKey(ticketId1).ShouldBeFalse();
+        service.PendingScripts.ContainsKey(command2.ScriptTicket.TaskId).ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(command2.ScriptTicket.TaskId).ShouldBeTrue();
+
+        // Step 7: Pod was deleted
+        _ops.Verify(o => o.DeletePod(podName1, "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
+
+        // Step 8: New pod was created for ticket2
+        _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns"), Times.Exactly(2));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

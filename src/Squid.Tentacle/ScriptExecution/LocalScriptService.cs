@@ -43,8 +43,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private readonly TicketLockStripes _ticketLocks = new();
     // Tickets being started right now (V1 or V2 Start), from the claim under the ticket lock until the script is tracked or the launch failed.
     private readonly ConcurrentDictionary<string, byte> _startsInFlight = new();
+    private enum CancelOrigin { V1, V2 }
     // Cancels that met a ticket being started: its starter carries them out once the script is tracked, so a Cancel is never lost.
-    private readonly ConcurrentDictionary<string, byte> _cancelRequests = new();
+    private readonly ConcurrentDictionary<string, CancelOrigin> _cancelRequests = new();
 
     /// <summary>Test-only — observe the per-ticket CTS registry's live entry count.
     /// Used to verify Cleanup is called on every exit path of LocalScriptService.</summary>
@@ -245,7 +246,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private ScriptStatusResponse LaunchClaimed(StartScriptCommand command)
     {
         RunningScript running;
-        bool handedCancel;
+        CancelOrigin? handedCancel;
 
         try
         {
@@ -256,7 +257,14 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             handedCancel = EndStartClaim(command.ScriptTicket.TaskId);
         }
 
-        if (handedCancel) return CancelHandedToStarter(command.ScriptTicket);
+        if (handedCancel == CancelOrigin.V2 && !running.RequireProcessTreeStop)
+        {
+            Log.Information("Cancel requested while ticket {TicketId} was starting, cancelling its script", command.ScriptTicket.TaskId);
+            CancelOutsideStartV2(command.ScriptTicket, 0);
+            return BuildStatus(command.ScriptTicket, running);
+        }
+
+        if (handedCancel.HasValue) return CancelHandedToStarter(command.ScriptTicket);
 
         WaitForEarlyCompletion(running, command.DurationToWaitForScriptToFinish);
 
@@ -266,11 +274,11 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     // Claim first, request second: a Cancel records its request before it re-reads the claim, so either it still sees the ticket in flight and
     // this take finds the request, or it sees the claim gone and takes the request back itself. Whoever removes the request owns the cancel.
     // A failed launch takes (and drops) the request too: there is nothing to cancel.
-    private bool EndStartClaim(string ticketId)
+    private CancelOrigin? EndStartClaim(string ticketId)
     {
         _startsInFlight.TryRemove(ticketId, out _);
 
-        return _cancelRequests.TryRemove(ticketId, out _);
+        return _cancelRequests.TryRemove(ticketId, out var origin) ? origin : null;
     }
 
     private ScriptStatusResponse CancelHandedToStarter(ScriptTicket ticket)
@@ -284,7 +292,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// A ticket being started has nothing this Cancel may take yet: record the request for the starter. True when the starter took the cancel
     /// over; false when no start is in flight (the caller cancels whatever is tracked itself).
     /// </summary>
-    private bool TryHandCancelToStarter(ScriptTicket ticket)
+    private bool TryHandCancelToStarter(ScriptTicket ticket, CancelOrigin origin = CancelOrigin.V1)
     {
         var ticketId = ticket.TaskId;
 
@@ -295,7 +303,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         BeforeCancelRequestRecordedHookForTests?.Invoke();
 
-        _cancelRequests[ticketId] = 0;
+        _cancelRequests[ticketId] = origin;
 
         if (_startsInFlight.ContainsKey(ticketId)) return true;
 
@@ -960,11 +968,11 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         return recovered ?? CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult);
     }
 
-    private ScriptStatusResponse CompleteRunning(ScriptTicket ticket, long lastLogSequence, RunningScript running, Func<int, bool>? onFinalExitCode = null)
+    private ScriptStatusResponse CompleteRunning(ScriptTicket ticket, long lastLogSequence, RunningScript running, Func<int, bool>? onFinalExitCode = null, int? overrideExitCode = null)
     {
         // The caller verified exit and drained output before claiming the ticket.
         var logs = ReadLogs(running, lastLogSequence - 1);
-        var exitCode = running.Process.ExitCode;
+        var exitCode = overrideExitCode ?? running.Process.ExitCode;
 
         FinalizeState(running, exitCode);
 
@@ -1062,7 +1070,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             if (_startsInFlight.ContainsKey(ticket.TaskId))
             {
                 _cancellationRegistry.Cancel(ticket);
-                _cancelRequests[ticket.TaskId] = 0;
+                _cancelRequests[ticket.TaskId] = reportNaturalExit ? CancelOrigin.V2 : CancelOrigin.V1;
                 if (_startsInFlight.ContainsKey(ticket.TaskId)) return PendingStop(ticket, lastLogSequence);
                 _cancelRequests.TryRemove(ticket.TaskId, out _);
             }
@@ -1071,7 +1079,22 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             {
                 var knownStop = _ticketLedger.HasKnownLocalTicketStop(ticket.TaskId);
                 var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticket.TaskId);
-                if (knownStop || fenceEpoch != null) return Stopped(ticket, lastLogSequence, knownStop, fenceEpoch);
+                if (knownStop || fenceEpoch != null)
+                {
+                    if (_tombstones.TryRead(ticket.TaskId) is { } fencedTombstone)
+                    {
+                        resultLost = fencedTombstone.State == ScriptStateV2.ResultLost;
+                        var code = fencedTombstone.State == ScriptStateV2.Completed ? fencedTombstone.ExitCode : ScriptExitCodes.UnknownResult;
+                        return new ScriptStatusResponse(ticket, ProcessState.Complete, code, new List<ProcessOutput>(), lastLogSequence)
+                        {
+                            StopConfirmed = true,
+                            KnownTicketStopConfirmed = knownStop,
+                            StartFenceEpoch = fenceEpoch
+                        };
+                    }
+
+                    return Stopped(ticket, lastLogSequence, knownStop, fenceEpoch);
+                }
                 if (_ticketLedger.HasUnverifiedLocalGroupStop(ticket.TaskId))
                     return Stopped(ticket, lastLogSequence, knownTicket: false, fenceEpoch: null);
 
@@ -1218,6 +1241,8 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 var (logs, next) = ReadLogsAndCursor(running, lastLogSequence - 1);
                 var exitCode = naturalExitCode ?? ScriptExitCodes.Canceled;
                 FinalizeState(running, exitCode);
+                if (naturalExitCode.HasValue)
+                    TryWriteTombstone(ticket, ScriptStateV2.Completed, naturalExitCode.Value);
                 _scripts.TryRemove(ticket.TaskId, out _);
                 running.LogWriter?.Dispose();
                 running.IsolationHandle?.Dispose();
@@ -2512,6 +2537,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         /// <summary>Set (under <see cref="TerminalGate"/>) when CancelScript starts; suppresses the natural-exit write.</summary>
         public volatile bool CancelRequested;
+        public volatile bool V2CancelIssued;
+        public volatile bool V2Canceled;
+        public bool V2CancelWins => V2Canceled && !NaturalExitPersisted;
 
         // Acquired under the ticket lock. A failed kill leaves the process tracked so a later cancel can retry.
         public bool CancelInProgress;

@@ -186,9 +186,19 @@ public sealed class RunbookTaskExecutor(
 
                 if (lifecycleStarted)
                 {
-                    await AnnounceOutcomeAsync(outcome).ConfigureAwait(false);
-                    await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-                    await logWriter.TryCloseRunningNodesAsync(serverTaskId).ConfigureAwait(false);
+                    try
+                    {
+                        await AnnounceOutcomeAsync(outcome).ConfigureAwait(false);
+                        await logWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning(ex, "[Runbook] Failed to announce failure/cancellation outcome for task {TaskId}", serverTaskId);
+                    }
+                    finally
+                    {
+                        await logWriter.TryCloseRunningNodesAsync(serverTaskId).ConfigureAwait(false);
+                    }
                 }
                 else
                 {

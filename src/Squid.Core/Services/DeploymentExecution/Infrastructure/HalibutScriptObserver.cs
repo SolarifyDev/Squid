@@ -354,7 +354,8 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
 
         // Complete answered "already completed" / "unknown" after a lost response: the exit code GetStatus
         // already observed is the real outcome; only the agent-side release is unconfirmed.
-        var exitCode = completion.Outcome == AgentCompleteOutcome.Completed ? completion.Final.ExitCode : statusResponse.ExitCode;
+        var finalStatus = completion.Outcome == AgentCompleteOutcome.Completed ? completion.Final : statusResponse;
+        var exitCode = finalStatus.ExitCode;
 
         var orderedLogs = allLogs
             .OrderBy(l => l.Occurred)
@@ -381,7 +382,8 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
             Success = success,
             LogLines = logLines,
             StderrLines = stderrLines,
-            ExitCode = exitCode
+            ExitCode = exitCode,
+            RemoteStopConfirmed = finalStatus.ConfirmsStopFor(ticket) ? true : null
         });
     }
 

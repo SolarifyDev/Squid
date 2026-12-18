@@ -47,7 +47,7 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
     public async Task CancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
         await CancelRecordedScriptsAsync(serverTaskId, waitForStop: false, clearConfirmed: false, ct).ConfigureAwait(false);
 
-    public Task<bool> TryCancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
+    internal Task<bool> TryCancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
         CancelRecordedScriptsAsync(serverTaskId, waitForStop: true, clearConfirmed: false, ct);
 
     public Task<bool> TryCancelAllAndClearAsync(int serverTaskId, CancellationToken ct = default) =>

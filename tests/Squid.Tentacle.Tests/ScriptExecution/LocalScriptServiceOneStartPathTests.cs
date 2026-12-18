@@ -50,7 +50,7 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
         var service = NewService();
         var pidFile = Path.Combine(_root, "pid");
         var ticket = NewTicket();
-        StartIsTerminal(service, protocol, ticket, $"echo $$ > '{pidFile}'; exec sleep 300").ShouldBeFalse();
+        StartIsTerminal(service, protocol, ticket, $"echo $$ > '{pidFile}'; exec sleep 300", requireProcessTreeStop: true).ShouldBeFalse();
         WaitUntil(() => ProcessIsAlive(pidFile), "script process did not start");
 
         using var cancelStarted = new ManualResetEventSlim();
@@ -92,7 +92,7 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
 
         var service = NewService();
         var ticket = NewTicket();
-        StartIsTerminal(service, protocol, ticket, "exec sleep 300").ShouldBeFalse();
+        StartIsTerminal(service, protocol, ticket, "exec sleep 300", requireProcessTreeStop: true).ShouldBeFalse();
         service.StopProcessForTests = _ => throw new IOException("Injected process stop failure");
 
         var failed = CancelOutcome(service, ticket, protocol);
@@ -173,7 +173,8 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
 
         var completed = service.CompleteScript(new CompleteScriptCommandV2(command.ScriptTicket, 0));
 
-        completed.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
+        completed.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+        completed.FinalStatus!.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
     }
 
     [Theory]
@@ -357,12 +358,12 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
 
     public enum StartProtocol { V1, V2 }
 
-    private static bool StartIsTerminal(LocalScriptService service, StartProtocol protocol, ScriptTicket ticket, string body)
+    private static bool StartIsTerminal(LocalScriptService service, StartProtocol protocol, ScriptTicket ticket, string body, bool requireProcessTreeStop = false)
     {
         if (protocol == StartProtocol.V1)
-            return service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, Array.Empty<string>(), null, TimeSpan.Zero)).State == ProcessState.Complete;
+            return service.StartScript(new StartScriptCommand(ticket, body, ScriptIsolationLevel.NoIsolation, TimeSpan.FromMinutes(1), null, Array.Empty<string>(), null, TimeSpan.Zero) { RequireProcessTreeStop = requireProcessTreeStop }).State == ProcessState.Complete;
 
-        return service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, Isolation = ScriptIsolationLevel.NoIsolation }).State is ScriptStateV2.Completed;
+        return service.StartScript(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = body, Isolation = ScriptIsolationLevel.NoIsolation, RequireProcessTreeStop = requireProcessTreeStop }).State is ScriptStateV2.Completed;
     }
 
     private static Action Once(Action action)

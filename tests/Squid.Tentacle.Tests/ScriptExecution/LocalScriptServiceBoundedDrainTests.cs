@@ -393,6 +393,24 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     }
 
     [Fact]
+    public async Task Drain_ExitedScriptWithShortLivedChild_RecordsCompleteOnlyAfterItsTailOutput()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService(TimeSpan.FromSeconds(5));
+        var ticket = StartV1(service, "echo head; sleep 0.3; (sleep 1.5; echo TAIL-MARKER) & exit 0");
+        Thread.Sleep(900);
+
+        await service.WaitForDrainAsync(TimeSpan.FromSeconds(5));
+
+        IsPersistedComplete(ticket).ShouldBeTrue();
+        var complete = service.CompleteScript(new CompleteScriptCommand(ticket, 0));
+        complete.State.ShouldBe(ProcessState.Complete);
+        complete.ExitCode.ShouldBe(0);
+        Text(complete.Logs).ShouldContain("TAIL-MARKER", customMessage: "the shutdown drain must not record Complete before the final output the script produced");
+    }
+
+    [Fact]
     public async Task Drain_ExitedScriptWithShortLivedChild_DoesNotPersistCompleteUntilItsTailProcessExits()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -443,11 +461,35 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
 
-        AssertSameStripeTicketUnaffectedBy(StartLeakyV2AndWaitForExit, (service, leaky) => service.CancelScript(new CancelScriptCommandV2(leaky.ScriptTicket, 0)), ScriptStateV2.Completed);
+        AssertSameStripeTicketUnaffectedBy(StartLeakyV2AndWaitForExit, (service, leaky) => service.CancelScript(new CancelScriptCommandV2(leaky.ScriptTicket, 0)));
     }
 
     [Fact]
     public void V2CompleteAndCancel_BackgroundChildHoldsStdout_ReturnWithinBound()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var completed = NewTicket();
+        var cancelled = NewTicket();
+        service.StartScript(new StartScriptCommandV2 { ScriptTicket = completed, ScriptBody = LeakyScript, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+        service.StartScript(new StartScriptCommandV2 { ScriptTicket = cancelled, ScriptBody = "echo own-output; (sleep 8 &); sleep 60", ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) });
+        Thread.Sleep(900);
+
+        var (complete, completeElapsed) = Timed(() => service.CompleteScript(new CompleteScriptCommandV2(completed, 0)));
+        var (cancel, cancelElapsed) = Timed(() => service.CancelScript(new CancelScriptCommandV2(cancelled, 0)));
+
+        completeElapsed.ShouldBeLessThan(MustReturnWithin);
+        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+        complete.FinalStatus!.ExitCode.ShouldBe(3);
+        Text(complete.FinalStatus.Logs).ShouldContain("own-output");
+        cancelElapsed.ShouldBeLessThan(MustReturnWithin);
+        cancel.State.ShouldBe(ScriptStateV2.Completed);
+        cancel.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+    }
+
+    [Fact]
+    public void V2CompleteAndCancel_WithStrictStopProof_BackgroundChildHoldsStdout_ReturnWithinBound()
     {
         if (OperatingSystem.IsWindows()) return;
 
@@ -884,7 +926,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
 
     private StartScriptCommandV2 StartLeakyV2AndWaitForExit(LocalScriptService service)
     {
-        var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = LeakyScript, RequireProcessTreeStop = true, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };
+        var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = LeakyScript, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };
         service.StartScript(command);
         Thread.Sleep(900);
 
@@ -892,7 +934,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
     }
 
     // The script has exited but a background child still holds its stdout; `operation` runs on a thread while a sibling ticket in the same lock stripe is completed.
-    private void AssertSameStripeTicketUnaffectedBy(Func<LocalScriptService, StartScriptCommandV2> startLeaky, Func<LocalScriptService, StartScriptCommandV2, ScriptStatusResponseV2> operation, ScriptStateV2 expectedState = ScriptStateV2.Running)
+    private void AssertSameStripeTicketUnaffectedBy(Func<LocalScriptService, StartScriptCommandV2> startLeaky, Func<LocalScriptService, StartScriptCommandV2, ScriptStatusResponseV2> operation)
     {
         var service = NewService(TimeSpan.FromSeconds(4));
         var leaky = startLeaky(service);
@@ -904,8 +946,8 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
 
         elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1.5), "an unrelated ticket sharing the lock stripe must not wait for the leaky script's output pipe");
         running.Wait(TimeSpan.FromSeconds(15)).ShouldBeTrue();
-        running.Result.State.ShouldBe(expectedState);
-        running.Result.ExitCode.ShouldBe(expectedState == ScriptStateV2.Completed ? ScriptExitCodes.Canceled : 0);
+        running.Result.State.ShouldBe(ScriptStateV2.Completed, "the drain happens before the lock, so the operation still reports the finished script (with its final output) rather than a premature Running");
+        running.Result.ExitCode.ShouldBe(3);
         Text(running.Result.Logs).ShouldContain("own-output");
     }
 

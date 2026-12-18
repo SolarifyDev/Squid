@@ -40,7 +40,7 @@ public sealed record AgentScriptStatus(ScriptTicket Ticket, AgentScriptState Sta
     public string StartFenceEpoch { get; init; }
 
     public bool ConfirmsStopFor(ScriptTicket expectedTicket, string dispatchFenceEpoch = null)
-        => State == AgentScriptState.Completed && StopConfirmed && Ticket?.TaskId == expectedTicket.TaskId
+        => State is AgentScriptState.Completed or AgentScriptState.ResultLost && StopConfirmed && Ticket?.TaskId == expectedTicket.TaskId
             && (KnownTicketStopConfirmed || (!string.IsNullOrEmpty(dispatchFenceEpoch) && StartFenceEpoch == dispatchFenceEpoch));
 
     /// <summary>True once polling cannot learn anything more: the script finished, or the agent says it never had / lost it.</summary>

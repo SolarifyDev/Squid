@@ -154,13 +154,15 @@ public class EnvironmentService(
                     updatedRunbooks.Add((runbook, remaining));
                 }
 
+                var now = DateTimeOffset.UtcNow;
                 foreach (var (runbook, remaining) in updatedRunbooks)
                 {
                     if (isRelational)
                     {
                         await repository.ExecuteUpdateAsync<Runbook>(
                             r => r.Id == runbook.Id,
-                            s => s.SetProperty(r => r.AllowedEnvironmentIds, remaining),
+                            s => s.SetProperty(r => r.AllowedEnvironmentIds, remaining)
+                                .SetProperty(r => r.LastModifiedDate, now),
                             ct).ConfigureAwait(false);
                     }
                     else

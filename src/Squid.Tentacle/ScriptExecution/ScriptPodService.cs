@@ -715,7 +715,10 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                     if (ctx.RequireProcessTreeStop)
                     {
                         var podUid = _podManager.TryGetPodUid(ctx.PodName);
-                        var timeout = new PendingPodTimeout(podUid ?? string.Empty, ScriptExitCodes.PodStartupFailed, failureMessage);
+                        if (string.IsNullOrEmpty(podUid))
+                            return new ScriptStatusResponse(request.Ticket, ProcessState.Running, 0, logs, ctx.LogSequence);
+
+                        var timeout = new PendingPodTimeout(podUid, ScriptExitCodes.PodStartupFailed, failureMessage);
                         lock (_ticketLocks.For(ctx.TicketId))
                         {
                             if (_scripts.TryGetValue(ctx.TicketId, out var tracked) && tracked == ctx && ctx.PendingTimeout == null
@@ -928,7 +931,33 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             var knownStop = _ticketLedger.HasKnownTicketStop(ticketId);
             var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticketId);
             if (pod?.PendingTimeout == null && (knownStop || fenceEpoch != null))
+            {
+                if (_terminalResults.TryGetValue(ticketId, out var existing))
+                {
+                    resultLost = _lostResults.ContainsKey(ticketId);
+                    var prev = existing.Response;
+                    return new ScriptStatusResponse(ticket, prev.State, prev.ExitCode, prev.Logs, prev.NextLogSequence)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = knownStop,
+                        StartFenceEpoch = fenceEpoch
+                    };
+                }
+
+                if (Tombstones.TryRead(ticketId) is { } fencedTombstone)
+                {
+                    resultLost = fencedTombstone.State == ScriptStateV2.ResultLost;
+                    var code = fencedTombstone.State == ScriptStateV2.Completed ? fencedTombstone.ExitCode : ScriptExitCodes.UnknownResult;
+                    return new ScriptStatusResponse(ticket, ProcessState.Complete, code, new List<ProcessOutput>(), lastLogSequence)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = knownStop,
+                        StartFenceEpoch = fenceEpoch
+                    };
+                }
+
                 return ConfirmedPodStop(ticket, lastLogSequence, knownStop, fenceEpoch);
+            }
             legacyFence = _ticketLedger.IsStartFenced(ticketId);
 
             if (!_podStopsInProgress.TryAdd(ticketId, 0))
@@ -999,16 +1028,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 }
 
                 if (pod != null)
-                {
                     StopLogStream(pod);
-                    _podManager.DeletePod(pod.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
-                    _keySecrets.Delete(ticketId);
-                }
-                else if (!queued)
-                {
-                    _podManager.DeletePod(stateFile?.PodName ?? KubernetesPodManager.GetScriptPodName(ticketId), _kubernetesSettings.ScriptPodGracePeriodSeconds);
-                    _keySecrets.Delete(ticketId);
-                }
 
                 var bestEffortStopped = pod == null
                     ? new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), lastLogSequence)
@@ -1026,6 +1046,17 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                     if (queued && _pendingScripts.TryRemove(ticketId, out _)) Interlocked.Decrement(ref _pendingCount);
                     if (pod != null) _scripts.TryRemove(ticketId, out _);
                     _podStopsRequested.TryRemove(ticketId, out _);
+                }
+
+                if (pod != null)
+                {
+                    _podManager.DeletePod(pod.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+                    _keySecrets.Delete(ticketId);
+                }
+                else if (!queued)
+                {
+                    _podManager.DeletePod(stateFile?.PodName ?? KubernetesPodManager.GetScriptPodName(ticketId), _kubernetesSettings.ScriptPodGracePeriodSeconds);
+                    _keySecrets.Delete(ticketId);
                 }
 
                 RemovePendingSecret(ticketId);
@@ -1050,8 +1081,9 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             var gracePeriod = timeout == null ? _kubernetesSettings.ScriptPodGracePeriodSeconds
                 : _kubernetesSettings.OrphanPodGracePeriodSeconds;
             var knownPod = false;
+            var expectedPodUid = string.IsNullOrEmpty(timeout?.PodUid) ? null : timeout.PodUid;
             if ((!queued || mayHaveLaunched) && !_podManager.TryStopScriptPod(ticketId, pod?.PodName,
-                    mayHaveLaunched, gracePeriod, _ticketLedger, out knownPod, timeout?.PodUid))
+                    mayHaveLaunched, gracePeriod, _ticketLedger, out knownPod, expectedPodUid))
                 return PendingPodStop(ticket, lastLogSequence);
 
             var knownTicket = queued || knownPod;

@@ -137,9 +137,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
 
         seen.Count.ShouldBe(2);
-        seen.ShouldAllBe(s => s.State == ScriptStateV2.Completed || s.State == ScriptStateV2.Pending, "a status read during a Cancel must not see lost or unknown");
-        seen[1].State.ShouldBe(ScriptStateV2.Completed);
-        seen[1].ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        seen.ShouldAllBe(s => s.State == ScriptStateV2.Completed && s.ExitCode == ScriptExitCodes.Canceled, "a status read during a Cancel must see Canceled, never lost or unknown");
         ReadV2(service, command).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
     }
 

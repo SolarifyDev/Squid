@@ -158,8 +158,7 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
 
         try
         {
-            var row = ExpectedRow(taskId, expectedCurrentState, leaseOwner);
-            rowsAffected = await ExecuteStateUpdateAsync(row, newState, leaseOwner, now, dataVersion, cancellationToken).ConfigureAwait(false);
+            rowsAffected = await ExecuteStateUpdateAsync(ExpectedRow(taskId, expectedCurrentState, leaseOwner), newState, leaseOwner, now, dataVersion, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsActiveSlotConflict(ex, newState))
         {

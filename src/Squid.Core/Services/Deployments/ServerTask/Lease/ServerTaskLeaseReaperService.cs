@@ -28,6 +28,7 @@ public interface IServerTaskLeaseReaperService : IScopedDependency
 public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
 {
     internal const string LogSource = "ServerTaskLeaseReaper";
+    private static readonly TimeSpan StrictStopRecoveryTimeout = TimeSpan.FromSeconds(90);
 
     private readonly IServerTaskLeaseDataProvider _leases;
     private readonly IServerTaskService _serverTaskService;
@@ -155,7 +156,7 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
             try
             {
                 using var completion = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.LostToken);
-                completion.CancelAfter(TimeSpan.FromSeconds(90));
+                completion.CancelAfter(StrictStopRecoveryTimeout);
                 var stopped = await _scriptCanceller.TryCancelAllAndClearAsync(task.Id, completion.Token).ConfigureAwait(false);
                 if (!stopped) return false;
 
