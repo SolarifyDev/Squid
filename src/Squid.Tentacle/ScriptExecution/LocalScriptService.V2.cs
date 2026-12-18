@@ -163,12 +163,17 @@ public partial class LocalScriptService
 
     private static bool ShouldIssueCancelV2(RunningScript running) => !running.V2CancelIssued && !running.V2Canceled && IsProcessRunning(running);
 
+    internal Action? BeforeIssueCancelV2HookForTests { get; set; }
+
     private void IssueCancelV2(ScriptTicket ticket, RunningScript running)
     {
-        _cancellationRegistry.Cancel(ticket);
+        BeforeIssueCancelV2HookForTests?.Invoke();
 
-        // Flag BEFORE the kill so the exit callback does not record the kill signal's exit code.
-        MarkCancelRequested(running);
+        // Claim cancel under TerminalGate before killing so a concurrent natural exit cannot
+        // persist first and leave CancelRequested=true with V2CancelWins=false.
+        if (!TryMarkCancelRequested(running)) return;
+
+        _cancellationRegistry.Cancel(ticket);
         running.V2CancelIssued = true;
 
         AfterCancelFlaggedHookForTests?.Invoke();

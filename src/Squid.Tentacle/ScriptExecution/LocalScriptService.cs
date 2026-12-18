@@ -685,6 +685,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         StatusLogsReadHookForTests?.Invoke();
 
+        if (running.V2CancelWins) return new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, logs, nextSequence);
         if (running.CancelRequested) return new ScriptStatusResponse(ticket, ProcessState.Running, 0, logs, nextSequence);
 
         var state = exited ? ProcessState.Complete : ProcessState.Running;
@@ -931,12 +932,13 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
             if (_scripts.TryGetValue(command.Ticket.TaskId, out var running))
             {
-                if (!CanCompleteTrackedScript(running))
+                if (!running.V2CancelWins && !CanCompleteTrackedScript(running))
                     return PendingStop(command.Ticket, command.LastLogSequence);
 
                 RecordLocalProcessGroupExit(running);
                 _scripts.TryRemove(command.Ticket.TaskId, out _);
-                return CompleteRunning(command.Ticket, command.LastLogSequence, running);
+                return CompleteRunning(command.Ticket, command.LastLogSequence, running,
+                    overrideExitCode: running.V2CancelWins ? ScriptExitCodes.Canceled : null);
             }
 
             return startInFlight ? CompletedResponse(command.Ticket, ScriptExitCodes.UnknownResult) : ReleaseNotRunningV1(command);
@@ -2248,6 +2250,16 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             running.CancelRequested = true;
     }
 
+    private static bool TryMarkCancelRequested(RunningScript running)
+    {
+        lock (running.TerminalGate)
+        {
+            if (running.NaturalExitPersisted) return false;
+            running.CancelRequested = true;
+            return true;
+        }
+    }
+
     private static bool HasExecutionExited(RunningScript running)
     {
         if (running.ExitConfirmed) return true;
@@ -2546,7 +2558,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
 
         /// <summary>Set (under <see cref="TerminalGate"/>) once CompleteScript/CancelScript recorded the final result.</summary>
         public bool Finalized;
-        public bool NaturalExitPersisted;
+        public volatile bool NaturalExitPersisted;
 
         public long LogSequence => LogWriter?.NextSequence ?? 0;
 

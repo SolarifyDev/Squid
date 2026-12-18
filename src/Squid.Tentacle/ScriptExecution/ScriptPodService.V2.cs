@@ -343,7 +343,27 @@ public partial class ScriptPodService : IScriptServiceV2
     private ScriptStatusResponseV2 ReadFinalStatusV2(ScriptTicket ticket, long lastLogSequence)
     {
         if (_ticketLedger.IsStartFenced(ticket.TaskId))
+        {
+            var fencedTombstone = Tombstones.TryRead(ticket.TaskId);
+            if (fencedTombstone != null)
+            {
+                var knownStop = _ticketLedger.HasKnownTicketStop(ticket.TaskId);
+                var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticket.TaskId);
+                return new ScriptStatusResponseV2(
+                    ticket,
+                    fencedTombstone.State,
+                    fencedTombstone.State == ScriptStateV2.Completed ? fencedTombstone.ExitCode : 0,
+                    new List<ProcessOutput>(),
+                    lastLogSequence)
+                {
+                    StopConfirmed = knownStop || fenceEpoch != null,
+                    KnownTicketStopConfirmed = knownStop,
+                    StartFenceEpoch = fenceEpoch
+                };
+            }
+
             return ScriptV2Mapping.FromV1Terminal(ConfirmedPodStop(ticket, lastLogSequence));
+        }
 
         if (_podStopsRequested.ContainsKey(ticket.TaskId) || _podStopsInProgress.ContainsKey(ticket.TaskId))
             return ScriptV2Mapping.Pending(ticket, lastLogSequence);

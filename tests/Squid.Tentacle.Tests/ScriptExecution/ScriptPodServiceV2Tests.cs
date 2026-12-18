@@ -602,6 +602,25 @@ public class ScriptPodServiceV2Tests : IDisposable
         settled.KnownTicketStopConfirmed.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(ScriptStateV2.Completed, 42)]
+    [InlineData(ScriptStateV2.ResultLost, 0)]
+    public void GetStatusV2_WhenTicketIsStartFencedWithTombstone_PreservesRecordedOutcome(ScriptStateV2 expectedState, int expectedExitCode)
+    {
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        var ledger = ScriptTombstoneStore.ForWorkspace(_workspace);
+        ledger.Write(new ScriptTombstone(ticket.TaskId, expectedState, expectedExitCode, DateTimeOffset.UtcNow));
+        ledger.FenceStart(ticket.TaskId, knownTicket: true);
+
+        var service = NewService();
+        var status = service.GetStatus(new ScriptStatusRequestV2(ticket, 0));
+
+        status.State.ShouldBe(expectedState);
+        status.ExitCode.ShouldBe(expectedExitCode);
+        status.StopConfirmed.ShouldBeTrue();
+        status.KnownTicketStopConfirmed.ShouldBeTrue();
+    }
+
     private static void InvokeOrphanSweep(KubernetesPodMonitor monitor)
     {
         var method = typeof(KubernetesPodMonitor).GetMethod("CleanupOrphanedWorkspaces", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
