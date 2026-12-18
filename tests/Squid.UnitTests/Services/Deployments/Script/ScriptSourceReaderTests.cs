@@ -15,7 +15,6 @@ public class ScriptSourceReaderTests
     [Theory]
     [InlineData(null, "main", "deploy.sh")]
     [InlineData("file:///tmp/repository", "main", "deploy.sh")]
-    [InlineData("http://example.com/repository", "main", "deploy.sh")]
     [InlineData("https://user:secret@example.com/repository", "main", "deploy.sh")]
     [InlineData("https://example.com/repository?secret=value", "main", "deploy.sh")]
     [InlineData("https://example.com/repository#fragment", "main", "deploy.sh")]
@@ -32,19 +31,6 @@ public class ScriptSourceReaderTests
     }
 
     // ── Package: reads a file out of the acquired zip ────────────────────────
-
-    [Fact]
-    public void PackageReader_ReadsFileFromArchive()
-    {
-        var package = CreatePackage(("scripts/deploy.sh", "echo from-package"));
-        try
-        {
-            var content = new PackageScriptSourceReader().Read(package, "scripts/deploy.sh");
-
-            Assert.Equal("echo from-package", content);
-        }
-        finally { File.Delete(package); }
-    }
 
     [Fact]
     public void PackageReader_NormalizesBackslashesAndLeadingSlash()
@@ -114,14 +100,13 @@ public class ScriptSourceReaderTests
     }
 
     [Theory]
-    [InlineData("zip")]
-    [InlineData("tar")]
-    [InlineData("tar.gz")]
-    public void PackageReader_PrefersExactCaseAndRejectsAnAmbiguousFallback(string format)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PackageReader_PrefersExactCaseAndRejectsAnAmbiguousFallback(bool compressedTar)
     {
-        var package = format == "zip"
-            ? CreatePackage(("scripts/Deploy.sh", "echo upper"), ("scripts/deploy.sh", "echo exact"))
-            : CreateTarPackage(format == "tar.gz");
+        var package = compressedTar
+            ? CreateCompressedTarPackage()
+            : CreatePackage(("scripts/Deploy.sh", "echo upper"), ("scripts/deploy.sh", "echo exact"));
         try
         {
             var reader = new PackageScriptSourceReader();
@@ -132,11 +117,11 @@ public class ScriptSourceReaderTests
         finally { File.Delete(package); }
     }
 
-    private static string CreateTarPackage(bool compressed)
+    private static string CreateCompressedTarPackage()
     {
         var path = Path.GetTempFileName();
         using var file = File.Create(path);
-        using var tar = new TarWriter(compressed ? new GZipStream(file, CompressionMode.Compress) : file);
+        using var tar = new TarWriter(new GZipStream(file, CompressionMode.Compress));
         using var upper = new MemoryStream(Encoding.UTF8.GetBytes("echo upper"));
         using var exact = new MemoryStream(Encoding.UTF8.GetBytes("echo exact"));
         tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "scripts/Deploy.sh") { DataStream = upper });

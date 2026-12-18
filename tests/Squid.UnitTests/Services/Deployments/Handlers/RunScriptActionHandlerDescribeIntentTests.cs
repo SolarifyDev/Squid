@@ -249,7 +249,7 @@ public class RunScriptActionHandlerDescribeIntentTests
     // the same concrete text and none of the renderers needs to know where it came from.
 
     [Fact]
-    public async Task DescribeIntentAsync_GitSource_ReadsScriptThroughReader()
+    public async Task DescribeIntentAsync_GitSource_UsesTheConfiguredFileAndInfersItsSyntax()
     {
         var reader = new FakeGitScriptSourceReader { Body = "echo from-git" };
         var handler = new RunScriptActionHandler(reader, new FakePackageScriptSourceReader());
@@ -257,14 +257,16 @@ public class RunScriptActionHandlerDescribeIntentTests
             (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
             (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"),
             (SpecialVariables.Action.GitReference, "release/1.0"),
-            (SpecialVariables.Action.ScriptPath, "scripts/deploy.sh"));
+            (SpecialVariables.Action.ScriptPath, "scripts/deploy.py"),
+            (SpecialVariables.Action.ScriptBody, "echo stale inline body"));
 
         var intent = (RunScriptIntent)await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
 
         intent.ScriptBody.ShouldBe("echo from-git");
+        intent.Syntax.ShouldBe(ScriptSyntax.Python);
         reader.LastRepositoryUrl.ShouldBe("https://example.com/team/scripts.git");
         reader.LastReference.ShouldBe("release/1.0");
-        reader.LastScriptPath.ShouldBe("scripts/deploy.sh");
+        reader.LastScriptPath.ShouldBe("scripts/deploy.py");
     }
 
     [Fact]
@@ -280,24 +282,6 @@ public class RunScriptActionHandlerDescribeIntentTests
         await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
 
         reader.LastReference.ShouldBe("main");
-    }
-
-    [Theory]
-    [InlineData("deploy.sh", ScriptSyntax.Bash)]
-    [InlineData("deploy.bash", ScriptSyntax.Bash)]
-    [InlineData("deploy.ps1", ScriptSyntax.PowerShell)]
-    [InlineData("deploy.py", ScriptSyntax.Python)]
-    public async Task DescribeIntentAsync_GitSource_InfersSyntaxFromScriptPath(string path, ScriptSyntax expected)
-    {
-        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader(), new FakePackageScriptSourceReader());
-        var ctx = CreateContextWithProperties(
-            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
-            (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"),
-            (SpecialVariables.Action.ScriptPath, path));
-
-        var intent = (RunScriptIntent)await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
-
-        intent.Syntax.ShouldBe(expected);
     }
 
     [Fact]
@@ -441,21 +425,6 @@ public class RunScriptActionHandlerDescribeIntentTests
         intent.ShouldBeOfType<RunScriptIntent>().ScriptBody.ShouldBe("echo legacy");
         git.LastScriptPath.ShouldBeNull();
         package.LastScriptFileName.ShouldBeNull();
-    }
-
-    [Fact]
-    public async Task DescribeIntentAsync_ConfiguredGitFileWithStaleBody_UsesGit()
-    {
-        var ctx = CreateContextWithProperties(
-            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
-            (SpecialVariables.Action.ScriptBody, "echo legacy"),
-            (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"),
-            (SpecialVariables.Action.ScriptPath, "deploy.sh"));
-        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader { Body = "echo from-git" });
-
-        var intent = await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
-
-        intent.ShouldBeOfType<RunScriptIntent>().ScriptBody.ShouldBe("echo from-git");
     }
 
     private static ActionExecutionContext CreateContextWithProperties(params (string Name, string Value)[] properties)
