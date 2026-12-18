@@ -43,7 +43,7 @@ public class ProjectTriggerApiContractTests
 
         var routes = controller.GetMethods()
             .SelectMany(method => method.GetCustomAttributes<CanonicalRouteAttribute>())
-            .Select(route => $"{route.HttpMethod} /{route.Template}")
+            .Select(route => $"{route.HttpMethod} /{route.Template.TrimStart('/')}")
             .ToArray();
 
         routes.ShouldBe(
@@ -52,6 +52,7 @@ public class ProjectTriggerApiContractTests
             "GET /{id:int}",
             "GET /{id:int}/history",
             "GET /types",
+            "GET /api/v2/projects/{projectId:int}/git-trigger-sources",
             "POST /",
             "PUT /{id:int}",
             "POST /{id:int}/enable",

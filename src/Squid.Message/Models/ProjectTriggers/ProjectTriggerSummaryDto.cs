@@ -16,6 +16,10 @@ public class ProjectTriggerSummaryDto
 
     public string ActionType { get; set; }
 
+    public int? ChannelId { get; set; }
+
+    public string ChannelName { get; set; }
+
     public bool IsAvailable { get; set; }
 
     public bool IsDisabled { get; set; }

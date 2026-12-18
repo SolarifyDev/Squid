@@ -37,4 +37,12 @@ public sealed class ProjectTriggerRunDto
     public int? DeploymentId { get; set; }
 
     public int? TaskId { get; set; }
+
+    public string GitBranch { get; set; }
+
+    public string GitCommit { get; set; }
+
+    public string GitRepositoryKey { get; set; }
+
+    public string GitRepositoryUrl { get; set; }
 }

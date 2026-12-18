@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -106,7 +107,8 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         var triggers = VisibleTriggers(project);
         var count = await triggers.CountAsync(ct).ConfigureAwait(false);
         var page = triggers.OrderBy(t => t.Id).Skip(skip).Take(take);
-        var rows = await ReadRows(page, includeConfiguration: false).ToListAsync(ct).ConfigureAwait(false);
+        var rows = await ReadRows(page, createReleaseConfigurationOnly: true).ToListAsync(ct).ConfigureAwait(false);
+        await ApplyChannelSummaryAsync(project, rows, ct).ConfigureAwait(false);
 
         return new PagedResult<ProjectTriggerSummaryDto>
         {
@@ -119,10 +121,65 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         Project project, int triggerId, CancellationToken ct)
     {
         var trigger = VisibleTriggers(project).Where(t => t.Id == triggerId);
-        var row = await ReadRows(trigger, includeConfiguration: true).SingleOrDefaultAsync(ct).ConfigureAwait(false)
+        var row = await ReadRows(trigger, createReleaseConfigurationOnly: false).SingleOrDefaultAsync(ct).ConfigureAwait(false)
             ?? throw new ProjectTriggerNotFoundException();
 
+        await ApplyChannelSummaryAsync(project, [row], ct).ConfigureAwait(false);
+        if (row.Model.ActionType == ProjectTriggerActions.CreateRelease)
+            await AttachLastReleaseAsync(row.Model, triggerId, ct).ConfigureAwait(false);
+
         return (row.Model, row.ConfigurationJson);
+    }
+
+    private async Task ApplyChannelSummaryAsync(Project project, List<ReadRow> rows, CancellationToken ct)
+    {
+        foreach (var row in rows.Where(r => r.Model.ActionType == ProjectTriggerActions.CreateRelease))
+        {
+            if (string.IsNullOrWhiteSpace(row.ConfigurationJson)) continue;
+            try
+            {
+                using var document = JsonDocument.Parse(row.ConfigurationJson);
+                if (document.RootElement.ValueKind != JsonValueKind.Object) continue;
+                foreach (var property in document.RootElement.EnumerateObject())
+                    if (string.Equals(property.Name, "channelId", StringComparison.OrdinalIgnoreCase)
+                        && property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out var id) && id > 0)
+                    {
+                        row.Model.ChannelId = id;
+                        break;
+                    }
+            }
+            catch (JsonException) { /* The detail read handles an invalid stored configuration. */ }
+        }
+
+        var ids = rows.Select(row => row.Model.ChannelId).OfType<int>().Distinct().ToArray();
+        if (ids.Length == 0) return;
+
+        var names = await _repository.QueryNoTracking<Channel>(c => c.SpaceId == project.SpaceId
+                && c.ProjectId == project.Id && ids.Contains(c.Id))
+            .Select(c => new { c.Id, c.Name }).ToDictionaryAsync(c => c.Id, c => c.Name, ct).ConfigureAwait(false);
+        foreach (var row in rows)
+            if (row.Model.ChannelId is int id && names.TryGetValue(id, out var name)) row.Model.ChannelName = name;
+    }
+
+    private async Task AttachLastReleaseAsync(ProjectTriggerDto model, int triggerId, CancellationToken ct)
+    {
+        // The latest release may sit outside the first history page, so read it directly from runs.
+        var releaseId = await _repository.QueryNoTracking<ProjectTriggerRun>()
+            .Where(r => r.TriggerId == triggerId && r.ReleaseId != null
+                && r.ActionType == ProjectTriggerActions.CreateRelease && r.Status == ProjectTriggerRunStatuses.ReleaseCreated)
+            .OrderByDescending(r => r.ObservedAt).ThenByDescending(r => r.Id)
+            .Select(r => r.ReleaseId).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+
+        if (releaseId is not int id) return;
+
+        var release = await _repository.QueryNoTracking<Release>().SingleOrDefaultAsync(r => r.Id == id, ct)
+            .ConfigureAwait(false);
+
+        if (release == null) return;
+
+        model.LastReleaseId = release.Id;
+        model.LastReleaseVersion = release.Version;
+        model.LastReleaseCreatedAt = release.CreatedDate;
     }
 
     public async Task<PagedResult<ProjectTriggerRunDto>> HistoryAsync(
@@ -203,7 +260,7 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
             .Where(t => t.ProjectId == project.Id && t.SpaceId == project.SpaceId && !t.IsDeleted);
     }
 
-    private IQueryable<ReadRow> ReadRows(IQueryable<ProjectTrigger> triggers, bool includeConfiguration)
+    private IQueryable<ReadRow> ReadRows(IQueryable<ProjectTrigger> triggers, bool createReleaseConfigurationOnly)
     {
         var states = _repository.QueryNoTracking<ProjectTriggerState>();
 
@@ -229,7 +286,7 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
                    LastCheckedAt = last.LastCheckedAt,
                    LastOutcome = last.LastOutcome,
                    NextDueAt = t.IsDisabled ? null : states.Where(s => s.TriggerId == t.Id).Min(s => s.NextDueAt)
-               }, includeConfiguration ? t.ConfigurationJson : null);
+               }, !createReleaseConfigurationOnly || t.ActionType == ProjectTriggerActions.CreateRelease ? t.ConfigurationJson : null);
     }
 
     private sealed record ReadRow(ProjectTriggerDto Model, string ConfigurationJson);
