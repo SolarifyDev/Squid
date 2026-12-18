@@ -25,15 +25,31 @@ public sealed class RecordingFeedServer : IDisposable
               created: "2026-01-01T00:00:00Z"
         """;
 
-    private readonly HttpListener _listener = new();
     private readonly ConcurrentQueue<string> _requests = new();
+    private HttpListener _listener = new();
 
     public RecordingFeedServer()
     {
-        BaseUri = $"http://127.0.0.1:{FreePort()}/";
+        // Probing for a port and binding it later races other test classes (and the previous instance's TIME_WAIT socket):
+        // another listener can take the port between the probe releasing it and HttpListener binding it. Retry with a fresh
+        // port until a bind sticks instead of failing the test with "Address already in use".
+        for (var attempt = 1; ; attempt++)
+        {
+            BaseUri = $"http://127.0.0.1:{FreePort()}/";
+            _listener = new HttpListener();
+            _listener.Prefixes.Add(BaseUri);
 
-        _listener.Prefixes.Add(BaseUri);
-        _listener.Start();
+            try
+            {
+                _listener.Start();
+                break;
+            }
+            catch (HttpListenerException) when (attempt < 20)
+            {
+                _listener.Close();
+            }
+        }
+
         _ = Task.Run(ServeAsync);
     }
 
