@@ -149,8 +149,10 @@ public class IntegrationScriptServiceV2Downgrade : DeploymentFixtureBase
 
     private static InMemoryMachineRuntimeCapabilitiesCache StaleCacheAdvertisingV2(SeededDeployment seeded)
     {
+        // Genuinely older than the persisted snapshot a test writes next: the snapshot is stamped by the database clock,
+        // so stamping this entry with "now" makes the two indistinguishable (and the wrong way round) whenever that clock lags.
         var cache = new InMemoryMachineRuntimeCapabilitiesCache();
-        cache.Store(seeded.DispatchSlot.MachineId, new Dictionary<string, string> { ["os"] = "Linux" }, "2.0.0", BothVersions, DateTimeOffset.UtcNow);
+        cache.Store(seeded.DispatchSlot.MachineId, new Dictionary<string, string> { ["os"] = "Linux" }, "2.0.0", BothVersions, DateTimeOffset.UtcNow.AddMinutes(-1));
 
         return cache;
     }

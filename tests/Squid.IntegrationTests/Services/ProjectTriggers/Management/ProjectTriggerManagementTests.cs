@@ -366,7 +366,14 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
                     ConfigurationJson = "{}", OccurrenceKey = "k2", SourceKey = "s", EvidenceJson = "{}", ActionPlanJson = "{}"
                 });
             await db.SaveChangesAsync();
-            return (trigger.Id, release.Id, release.CreatedDate);
+
+            // The audit interceptor stamps CreatedDate on save and Postgres keeps microsecond precision, so read the
+            // stored value back instead of the in-memory one (which carries sub-microsecond digits on some clocks).
+            var persistedCreatedDate = await db.Set<Release>()
+                .Where(r => r.Id == release.Id)
+                .Select(r => r.CreatedDate)
+                .SingleAsync();
+            return (trigger.Id, release.Id, persistedCreatedDate);
         });
 
         var detail = await DetailAsync(triggerId);
