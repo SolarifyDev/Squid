@@ -3,8 +3,10 @@ using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Step;
 using Squid.Core.Services.Spaces;
+using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Process;
 
@@ -79,6 +81,67 @@ public class DeploymentStepSpaceReferencesTests
         _validator.VerifyNoOtherCalls();
         _repository.VerifyNoOtherCalls();
     }
+
+    [Theory]
+    [InlineData(SpecialVariables.Action.GitRepositoryUrl, "http://example.com/scripts.git", "HTTPS repository")]
+    [InlineData(SpecialVariables.Action.GitReference, "refs/heads/main", "branch, tag or commit SHA")]
+    [InlineData(SpecialVariables.Action.ScriptPath, "/scripts/deploy.sh", "relative path")]
+    public async Task RunScriptSave_RejectsInvalidLiteralGitConfiguration(string key, string value, string message)
+    {
+        var action = Script(SpecialVariables.ScriptSources.GitRepository, (key, value));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain(message);
+        _repository.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("Docker")]
+    [InlineData("Helm")]
+    public async Task RunScriptSave_RejectsRegistryFeedForPackageScript(string feedType)
+    {
+        Seed(new ExternalFeed { Id = 15, SpaceId = Space, FeedType = feedType });
+        var action = Script(SpecialVariables.ScriptSources.Package, (SpecialVariables.Action.PackageFeedId, "15"));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain(feedType);
+    }
+
+    [Fact]
+    public async Task RunScriptSave_AcceptsVariableGitSettingsWithoutLookingThemUp()
+    {
+        var action = Script(SpecialVariables.ScriptSources.GitRepository,
+            (SpecialVariables.Action.GitRepositoryUrl, "#{RepositoryUrl}"),
+            (SpecialVariables.Action.GitReference, "#{Reference}"),
+            (SpecialVariables.Action.ScriptPath, "#{ScriptPath}"));
+
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None);
+
+        _repository.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task RunScriptSave_KeepsLegacyBodyWithAnUnusedPackageSource()
+    {
+        var action = Script(SpecialVariables.ScriptSources.Package,
+            (SpecialVariables.Action.ScriptBody, "echo legacy"),
+            (SpecialVariables.Action.PackageFeedId, "15"));
+
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None);
+
+        _repository.VerifyNoOtherCalls();
+    }
+
+    private static CreateOrUpdateDeploymentActionModel Script(string source, params (string Name, string Value)[] properties) => new()
+    {
+        ActionType = SpecialVariables.ActionTypes.Script,
+        Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.ScriptSource, PropertyValue = source },
+            .. properties.Select(property => new ActionPropertyModel { PropertyName = property.Name, PropertyValue = property.Value })]
+    };
 
     private void VerifyChecked(ResourceKind kind, int[] ids, int[] stored) => _validator.Verify(v => v.EnsureInSpaceAsync(Space, kind, It.Is<IEnumerable<int>>(actual => actual.OrderBy(i => i).SequenceEqual(ids)), It.Is<IEnumerable<int>>(actual => actual.OrderBy(i => i).SequenceEqual(stored)), It.IsAny<CancellationToken>()), Times.Once);
 

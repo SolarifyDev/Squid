@@ -1,3 +1,4 @@
+using Squid.Core.Extensions;
 using Squid.Core.Observability;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
@@ -5,12 +6,14 @@ using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Rendering;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Security;
@@ -131,16 +134,36 @@ public sealed partial class ExecuteStepsPhase(
     // what the runner has to see (the task is already Paused), so it wins over whatever the stopped siblings threw.
     private async Task<StepExecutionResult[]> ExecuteBatchAsync(List<(DeploymentStepDto Step, int SortOrder)> entries, CancellationToken ct)
     {
-        var running = entries.Select(entry => ExecuteStepAcrossTargetsAsync(entry.Step, entry.SortOrder, ct)).ToList();
-
         try
         {
+            var running = new List<Task<StepExecutionResult>>(entries.Count);
+            var first = entries[0];
+
+            // A StartWithPrevious script can share the synthetic acquisition batch. Keep the checkpoint boundary,
+            // but finish acquisition before preparing an intent that reads the archive.
+            if (IsSyntheticStep(first.Step) && entries.Skip(1).Any(entry => entry.Step.Actions.Any(UsesPackageScript)))
+            {
+                var acquisition = ExecuteStepAcrossTargetsAsync(first.Step, first.SortOrder, ct);
+                await acquisition.ConfigureAwait(false);
+                running.Add(acquisition);
+            }
+
+            running.AddRange(entries.Skip(running.Count).Select(entry => ExecuteStepAcrossTargetsAsync(entry.Step, entry.SortOrder, ct)));
             return await Task.WhenAll(running).ConfigureAwait(false);
         }
         catch (Exception) when (_ctx.Suspended != null)
         {
             throw _ctx.Suspended;
         }
+    }
+
+    private static bool UsesPackageScript(DeploymentActionDto action)
+    {
+        if (action.IsDisabled || action.ActionType != SpecialVariables.ActionTypes.Script) return false;
+
+        var source = action.GetProperty(SpecialVariables.Action.ScriptSource);
+        return RunScriptSourceConfiguration.GetConfiguredSource(action) == SpecialVariables.ScriptSources.Package
+            || source?.Contains("#{", StringComparison.Ordinal) == true;
     }
 
     /// <summary>
