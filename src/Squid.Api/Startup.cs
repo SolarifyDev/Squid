@@ -33,7 +33,6 @@ public class Startup
         services.AddControllers(options =>
             options.Conventions.Add(new OctopusImportUploadLimitConvention(octopusImportLimits)));
         services.AddOptions();
-        // Keep OpenAPI services registered because MCP, agent contracts, and plans depend on them.
         services.AddCustomSwagger();
         services.AddHttpContextAccessor();
         services.AddHttpClientInternal();
