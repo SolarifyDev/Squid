@@ -30,17 +30,15 @@ public class UserController : ControllerBase
         return Ok(response);
     }
 
-/* Temporarily disable user creation until it is re-enabled deliberately.
-    [HttpPost("create")]
-    [CanonicalRoute("POST", "")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateUserResponse))]
-    public async Task<IActionResult> CreateAsync([FromBody] CreateUserCommand command)
-    {
-        var response = await _mediator.SendAsync<CreateUserCommand, CreateUserResponse>(command).ConfigureAwait(false);
-
-        return Ok(response);
-    }
-*/
+//     [HttpPost("create")]
+//     [CanonicalRoute("POST", "")]
+//     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateUserResponse))]
+//     public async Task<IActionResult> CreateAsync([FromBody] CreateUserCommand command)
+//     {
+//         var response = await _mediator.SendAsync<CreateUserCommand, CreateUserResponse>(command).ConfigureAwait(false);
+//
+//         return Ok(response);
+//     }
 
     [CanonicalRoute("GET", "")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListUsersResponse))]

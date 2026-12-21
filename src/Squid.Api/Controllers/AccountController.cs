@@ -77,40 +77,38 @@ public class AccountController : ControllerBase
         return Ok(response);
     }
 
-/* Temporarily disable the legacy API key management routes.
-    [Authorize]
-    [HttpPost("api-keys")]
-    [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.CreateMyApiKeyAsync))]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateApiKeyResponse))]
-    public async Task<IActionResult> CreateApiKeyAsync([FromBody] CreateApiKeyCommand command, CancellationToken cancellationToken)
-    {
-        var response = await _mediator.SendAsync<CreateApiKeyCommand, CreateApiKeyResponse>(command, cancellationToken).ConfigureAwait(false);
-
-        return Ok(response);
-    }
-
-    [Authorize]
-    [HttpDelete("api-keys/{apiKeyId:int}")]
-    [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.DeleteMyApiKeyAsync))]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteApiKeyResponse))]
-    public async Task<IActionResult> DeleteApiKeyAsync(int apiKeyId, CancellationToken cancellationToken)
-    {
-        var command = new DeleteApiKeyCommand { ApiKeyId = apiKeyId };
-
-        var response = await _mediator.SendAsync<DeleteApiKeyCommand, DeleteApiKeyResponse>(command, cancellationToken).ConfigureAwait(false);
-
-        return Ok(response);
-    }
-
-    [Authorize]
-    [HttpGet("api-keys")]
-    [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.ListMyApiKeysAsync))]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMyApiKeysResponse))]
-    public async Task<IActionResult> GetMyApiKeysAsync(CancellationToken cancellationToken)
-    {
-        var response = await _mediator.RequestAsync<GetMyApiKeysRequest, GetMyApiKeysResponse>(new GetMyApiKeysRequest(), cancellationToken).ConfigureAwait(false);
-
-        return Ok(response);
-    }
-*/
+    // [Authorize]
+    // [HttpPost("api-keys")]
+    // [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.CreateMyApiKeyAsync))]
+    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateApiKeyResponse))]
+    // public async Task<IActionResult> CreateApiKeyAsync([FromBody] CreateApiKeyCommand command, CancellationToken cancellationToken)
+    // {
+    //     var response = await _mediator.SendAsync<CreateApiKeyCommand, CreateApiKeyResponse>(command, cancellationToken).ConfigureAwait(false);
+    //
+    //     return Ok(response);
+    // }
+    //
+    // [Authorize]
+    // [HttpDelete("api-keys/{apiKeyId:int}")]
+    // [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.DeleteMyApiKeyAsync))]
+    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteApiKeyResponse))]
+    // public async Task<IActionResult> DeleteApiKeyAsync(int apiKeyId, CancellationToken cancellationToken)
+    // {
+    //     var command = new DeleteApiKeyCommand { ApiKeyId = apiKeyId };
+    //
+    //     var response = await _mediator.SendAsync<DeleteApiKeyCommand, DeleteApiKeyResponse>(command, cancellationToken).ConfigureAwait(false);
+    //
+    //     return Ok(response);
+    // }
+    //
+    // [Authorize]
+    // [HttpGet("api-keys")]
+    // [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.ListMyApiKeysAsync))]
+    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMyApiKeysResponse))]
+    // public async Task<IActionResult> GetMyApiKeysAsync(CancellationToken cancellationToken)
+    // {
+    //     var response = await _mediator.RequestAsync<GetMyApiKeysRequest, GetMyApiKeysResponse>(new GetMyApiKeysRequest(), cancellationToken).ConfigureAwait(false);
+    //
+    //     return Ok(response);
+    // }
 }
