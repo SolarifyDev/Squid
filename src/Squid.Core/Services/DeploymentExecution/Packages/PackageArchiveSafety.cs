@@ -1,4 +1,5 @@
 using System.Formats.Tar;
+using System.Globalization;
 using System.IO.Compression;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 
@@ -11,7 +12,8 @@ namespace Squid.Core.Services.DeploymentExecution.Packages;
 /// </summary>
 internal static class PackageArchiveSafety
 {
-    private const long MaxScriptArchiveBytes = 512L * 1024 * 1024;
+    internal const string ScriptArchiveLimitEnvVar = "SQUID_SCRIPT_TAR_MAX_SCAN_MIB";
+    private const int DefaultScriptArchiveLimitMiB = 512;
 
     public static void EnsureArchiveEntriesAreSafe(byte[] archiveBytes, string packageId, string version, bool scriptPackage = false)
     {
@@ -183,11 +185,17 @@ internal static class PackageArchiveSafety
         bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B;
 
     // Counts headers, skipped entries and scripts after decompression. The caller owns the underlying stream.
-    internal static Stream BoundScriptArchive(Stream stream) => new BoundedReadStream(stream);
+    internal static Stream BoundScriptArchive(Stream stream) =>
+        new BoundedReadStream(stream, ParseScriptArchiveLimitMiB(Environment.GetEnvironmentVariable(ScriptArchiveLimitEnvVar)));
 
-    private sealed class BoundedReadStream(Stream inner) : Stream
+    internal static int ParseScriptArchiveLimitMiB(string value) =>
+        int.TryParse(value?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var limit) && limit > 0
+            ? limit
+            : DefaultScriptArchiveLimitMiB;
+
+    private sealed class BoundedReadStream(Stream inner, int limitMiB) : Stream
     {
-        private long _remaining = MaxScriptArchiveBytes;
+        private long _remaining = limitMiB * 1024L * 1024;
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -201,7 +209,8 @@ internal static class PackageArchiveSafety
         {
             var read = inner.Read(buffer[..(int)Math.Min(buffer.Length, _remaining + 1)]);
             if (read > _remaining)
-                throw new DeploymentValidationException($"The package archive expands beyond the {MaxScriptArchiveBytes} byte limit.");
+                throw new DeploymentValidationException($"The Run Script TAR archive exceeds the {limitMiB} MiB scan limit. " +
+                    $"Use a smaller archive or ask the server administrator to adjust {ScriptArchiveLimitEnvVar}.");
 
             _remaining -= read;
             return read;

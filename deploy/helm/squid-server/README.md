@@ -47,6 +47,37 @@ Point `database.connectionString` at the existing database and put the existing 
 Without them the new install generates its own: registered agents stop trusting the server and
 encrypted variables can no longer be read.
 
+## Run Script sources
+
+Squid Server reads Git and package scripts before sending them to the deployment target. Set
+these environment variables on the server container or service. With Helm, set them through
+`extraEnv` and apply the values to every server replica.
+
+Git sources use anonymous HTTPS. The server connects directly by default, using validated DNS
+addresses and preserving the repository hostname for TLS. The installed Git must support
+`http.curloptResolve` for direct connections to hostname URLs. If a trusted repository requires
+an HTTPS proxy, configure `HTTPS_PROXY` and add its hostname to `SQUID_SCRIPT_GIT_ALLOWED_HOSTS`.
+This setting delegates destination checks for listed hosts to the operator's network policy.
+Prefer exact hostnames and separate multiple entries with commas. To trust a private CA,
+configure the server trust store or set `GIT_SSL_CAINFO` to a CA bundle accessible inside the
+server container.
+
+Run Script scans `.tar`, `.tar.gz`, and `.tgz` archives with a default limit of 512 MiB of uncompressed
+data, including entries it skips. The external package acquisition check and the script reader use the
+same limit. If a trusted archive needs a higher limit, set `SQUID_SCRIPT_TAR_MAX_SCAN_MIB` to a
+positive integer in MiB. Invalid or zero values use 512 MiB. The script file itself still has a
+1 MiB limit.
+
+```yaml
+extraEnv:
+  - name: HTTPS_PROXY
+    value: "http://proxy.corp.example:3128"
+  - name: SQUID_SCRIPT_GIT_ALLOWED_HOSTS
+    value: "git.corp.example"
+  - name: SQUID_SCRIPT_TAR_MAX_SCAN_MIB
+    value: "1024"
+```
+
 ## Requirements
 
 Kubernetes: `>=1.23.0-0`

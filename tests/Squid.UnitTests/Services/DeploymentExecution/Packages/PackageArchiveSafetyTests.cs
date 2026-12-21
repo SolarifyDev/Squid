@@ -9,6 +9,17 @@ namespace Squid.UnitTests.Services.DeploymentExecution.Packages;
 public class PackageArchiveSafetyTests
 {
     [Theory]
+    [InlineData(null, 512)]
+    [InlineData("0", 512)]
+    [InlineData("-1", 512)]
+    [InlineData("1 GiB", 512)]
+    [InlineData(" 1024 ", 1024)]
+    public void RunScriptTarScanLimit_OnlyAcceptsPositiveMiBValues(string value, int expected)
+    {
+        PackageArchiveSafety.ParseScriptArchiveLimitMiB(value).ShouldBe(expected);
+    }
+
+    [Theory]
     [InlineData("../escape.txt")]
     [InlineData("foo/../../etc/passwd")]
     [InlineData("/etc/passwd")]

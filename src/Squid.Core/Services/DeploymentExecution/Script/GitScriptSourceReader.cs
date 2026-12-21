@@ -70,7 +70,7 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
         }
     }
 
-    private static async Task<IPAddress[]> ResolveAllowedAddressesAsync(Uri repository, GitRepositoryOptions options, CancellationToken ct)
+    private static async Task<IPAddress[]> ResolveAllowedAddressesAsync(Uri repository, GitRepositoryOptions options, string proxyHint, CancellationToken ct)
     {
         var name = repository.IdnHost;
 
@@ -82,11 +82,11 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
         }
         catch (SocketException)
         {
-            throw new DeploymentValidationException($"The Git repository host '{name}' could not be resolved.");
+            throw new DeploymentValidationException($"The Git repository host '{name}' could not be resolved.{proxyHint}");
         }
 
         if (addresses.Length == 0)
-            throw new DeploymentValidationException($"The Git repository host '{name}' could not be resolved.");
+            throw new DeploymentValidationException($"The Git repository host '{name}' could not be resolved.{proxyHint}");
 
         if (addresses.Any(address => GitProcess.IsDeniedAddress(address, options)))
             throw new DeploymentValidationException(
@@ -100,22 +100,25 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
         using var timeout = new CancellationTokenSource(FetchTimeout);
         var token = timeout.Token;
         var url = repository.AbsoluteUri;
+        var options = GitRepositoryOptions.FromEnvironment();
+        // Only operator-approved repositories may use the configured proxy.
+        var useProxy = options.AllowsHost(repository.IdnHost);
+        var proxyHint = !useProxy && GitProcess.HasHttpsProxy()
+            ? $" If this trusted repository requires the server's HTTPS proxy, ask the administrator to add its host to {GitRepositoryOptions.AllowedHostsEnvVar}."
+            : string.Empty;
         var directory = Directory.CreateTempSubdirectory("squid-script-git-").FullName;
 
         try
         {
-            var options = GitRepositoryOptions.FromEnvironment();
-            // The operator may trust an explicitly listed repository to use the configured proxy. All other requests connect directly.
-            var useProxy = options.AllowsHost(repository.IdnHost);
             string resolve = null;
 
             if (!useProxy && !IPAddress.TryParse(repository.IdnHost, out _))
             {
-                var addresses = await ResolveAllowedAddressesAsync(repository, options, token).ConfigureAwait(false);
+                var addresses = await ResolveAllowedAddressesAsync(repository, options, proxyHint, token).ConfigureAwait(false);
                 var supportedConfig = await GitProcess.RunAsync(directory, ["help", "--config"], null, token).ConfigureAwait(false);
 
                 if (!supportedConfig.Output.Split('\n').Any(line => string.Equals(line.Trim(), "http.curloptResolve", StringComparison.OrdinalIgnoreCase)))
-                    throw new DeploymentValidationException("The installed Git must support http.curloptResolve to fetch Run Script repositories by hostname.");
+                    throw new DeploymentValidationException($"The installed Git must support http.curloptResolve to fetch Run Script repositories by hostname.{proxyHint}");
 
                 resolve = GitProcess.CurlResolveEntry(repository, addresses);
             }
@@ -128,7 +131,7 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
                 allowFailure: true, useProxy: useProxy, resolve: resolve).ConfigureAwait(false);
             if (fetch.ExitCode != 0)
                 throw new DeploymentValidationException(
-                    $"Could not fetch '{reference}' from '{url}'. Check that the repository is reachable anonymously over HTTPS and that the reference exists.");
+                    $"Could not fetch '{reference}' from '{url}'. Check that the repository is reachable anonymously over HTTPS and that the reference exists.{proxyHint}");
 
             var head = await GitProcess.RunAsync(directory, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], null, token, allowFailure: true).ConfigureAwait(false);
             var commit = head.Output.Trim();
@@ -157,7 +160,7 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
         catch (OperationCanceledException)
         {
             // Only this fetch's own timeout cancels the token (a caller cancels its wait instead), so this is always the timeout outcome.
-            throw new DeploymentValidationException("Fetching the Git script timed out.");
+            throw new DeploymentValidationException($"Fetching the Git script timed out.{proxyHint}");
         }
         catch (InvalidOperationException ex) when (ex is not DeploymentValidationException)
         {

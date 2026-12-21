@@ -11,12 +11,12 @@ internal static class GitProcess
 {
     private const string ErrorMessage = "Git repository could not be read.";
 
-    // Standard proxy variables are preserved for git: the child process environment is otherwise cleared, which would
-    // make HTTPS repositories unreachable on networks that require an operator-configured proxy.
+    private static readonly string[] HttpsProxyEnvironmentVariables = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
+
+    // Proxy variables are passed through when the operator trusts Git to use the configured proxy.
     private static readonly string[] ProxyEnvironmentVariables =
     [
-        "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
-        "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"
+        .. HttpsProxyEnvironmentVariables, "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"
     ];
 
     // Enterprise Git servers with a private CA and container temp mounts are configured through the environment, so the variables that
@@ -30,6 +30,9 @@ internal static class GitProcess
     private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
     private static readonly IPAddress[] MetadataAddresses =
         [IPAddress.Parse("100.100.100.200"), IPAddress.Parse("168.63.129.16"), IPAddress.Parse("fd00:ec2::254")];
+
+    internal static bool HasHttpsProxy() => HttpsProxyEnvironmentVariables
+        .Any(variable => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variable)));
 
     internal static bool IsHttpsRepositoryUrl(string url) => IsHttpsRepositoryUrl(url, GitRepositoryOptions.FromEnvironment());
 
