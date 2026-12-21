@@ -47,8 +47,10 @@ public class ReleaseServiceDeleteReleaseTests
         var error = await Should.ThrowAsync<ReleaseHasDeploymentsException>(() => CreateSut().DeleteReleaseAsync(new DeleteReleaseCommand { ReleaseId = 7 }));
 
         error.ReleaseId.ShouldBe(7);
+        error.Message.ShouldContain("cannot be deleted manually");
+        error.Message.ShouldNotContain("Remove its deployment history");
         _repository.Verify(r => r.ExecuteDeleteAsync<ReleaseSelectedPackage>(It.IsAny<Expression<Func<ReleaseSelectedPackage, bool>>>(), It.IsAny<CancellationToken>()), Times.Never);
-        _repository.Verify(r => r.ExecuteDeleteAsync<ReleaseEntity>(It.IsAny<Expression<Func<ReleaseEntity, bool>>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _releaseDataProvider.Verify(p => p.DeleteReleaseAsync(It.IsAny<ReleaseEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -59,5 +61,6 @@ public class ReleaseServiceDeleteReleaseTests
         await Should.ThrowAsync<ReleaseNotFoundException>(() => CreateSut().DeleteReleaseAsync(new DeleteReleaseCommand { ReleaseId = 7 }));
 
         _repository.Verify(r => r.AnyAsync<Deployment>(It.IsAny<Expression<Func<Deployment, bool>>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _releaseDataProvider.Verify(p => p.DeleteReleaseAsync(It.IsAny<ReleaseEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

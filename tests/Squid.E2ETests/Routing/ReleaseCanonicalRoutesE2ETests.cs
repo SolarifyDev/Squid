@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Http;
+using Microsoft.EntityFrameworkCore;
 using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.DataSeeding;
 using Squid.E2ETests.Infrastructure;
+using Squid.Message.Enums.Events;
 using Squid.Message.Requests;
 using Xunit;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
@@ -136,6 +139,37 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
         after.Status.ShouldBe(HttpStatusCode.NotFound);
     }
 
+    [Fact]
+    public async Task Delete_RemovesTheSelectedPackages_AndRecordsDocumentDeleted()
+    {
+        var id = await CreateAsync();
+        await InsertSelectedPackageAsync(id);
+
+        var deleted = await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Delete, $"/api/v2/releases/{id}");
+
+        deleted.Status.ShouldBe(HttpStatusCode.OK);
+        (await SelectedPackageCountAsync(id)).ShouldBe(0);
+        (await DocumentDeletedEventsAsync(id)).ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task Delete_OfADeployedRelease_Answers409_AndKeepsTheReleaseAndItsSelectedPackages()
+    {
+        var id = await CreateAsync();
+        await InsertSelectedPackageAsync(id);
+        await CompleteSuccessfulDeploymentAsync(id);
+
+        var deleted = await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Delete, $"/api/v2/releases/{id}");
+        var after = await _api.GetAsync(_owner, $"/api/v2/releases/{id}");
+
+        deleted.Status.ShouldBe(HttpStatusCode.Conflict);
+        deleted.Code.ShouldBe(409);
+        deleted.Body!["msg"]!.GetValue<string>().ShouldContain("cannot be deleted manually");
+        after.Status.ShouldBe(HttpStatusCode.OK);
+        (await SelectedPackageCountAsync(id)).ShouldBe(1);
+        (await DocumentDeletedEventsAsync(id)).ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData("POST", "/api/v2/releases", "ReleaseCreate")]
     [InlineData("DELETE", "/api/v2/releases/{0}", "ReleaseDelete")]
@@ -250,6 +284,17 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
 
         return created.Data!["id"]!.GetValue<int>();
     }
+
+    // Stored directly: the release was created with no packages, and the point is what the delete does with the rows it selects.
+    private Task InsertSelectedPackageAsync(int releaseId) => _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    {
+        await repository.InsertAsync(new ReleaseSelectedPackage { ReleaseId = releaseId, FeedId = 1, ActionName = "Deploy", Version = "1.0.0" }).ConfigureAwait(false);
+        await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+    });
+
+    private Task<int> SelectedPackageCountAsync(int releaseId) => _fixture.Run<IRepository, int>(repository => repository.QueryNoTracking<ReleaseSelectedPackage>(p => p.ReleaseId == releaseId).CountAsync());
+
+    private Task<List<Event>> DocumentDeletedEventsAsync(int releaseId) => _fixture.Run<IRepository, List<Event>>(repository => repository.QueryNoTracking<Event>(e => e.Category == EventCategory.DocumentDeleted && e.ReleaseId == releaseId).ToListAsync());
 
     private static string WithoutDeployedMarker(System.Text.Json.Nodes.JsonNode items)
     {

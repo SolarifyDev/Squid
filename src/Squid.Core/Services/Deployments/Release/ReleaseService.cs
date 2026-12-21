@@ -233,21 +233,23 @@ public partial class ReleaseService : IReleaseService
 
         if (await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
             throw new ReleaseHasDeploymentsException(release.Id);
-        
-        var releaseIdsWithDeployments = _repository.QueryNoTracking<Deployment>().Select(d => d.ReleaseId);
 
         await using var transaction = await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
-        await _repository.ExecuteDeleteAsync<ReleaseSelectedPackage>(p => p.ReleaseId == release.Id && !releaseIdsWithDeployments.Contains(p.ReleaseId), cancellationToken).ConfigureAwait(false);
-        var deleted = await _repository.ExecuteDeleteAsync<ReleaseEntity>(r => r.Id == release.Id && !releaseIdsWithDeployments.Contains(r.Id), cancellationToken).ConfigureAwait(false);
+        // Holds the row (FOR UPDATE) for the whole delete, so two deletes of the same release queue here: the one that loses finds the
+        // row gone and answers not found, instead of deleting nothing and reporting success.
+        var locked = await _repository.SqlQueryRawAsync<int>("SELECT 1 FROM release WHERE id = {0} FOR UPDATE", release.Id).ConfigureAwait(false);
 
-        if (deleted == 0)
-        {
-            if (await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
-                throw new ReleaseHasDeploymentsException(release.Id);
-
+        if (locked.Count == 0)
             throw new ReleaseNotFoundException(release.Id);
-        }
+
+        if (await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
+            throw new ReleaseHasDeploymentsException(release.Id);
+
+        await _repository.ExecuteDeleteAsync<ReleaseSelectedPackage>(p => p.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false);
+
+        // A tracked delete (not ExecuteDelete) so the save writes the DocumentDeleted audit event: Release is an audited document.
+        await _releaseDataProvider.DeleteReleaseAsync(release, forceSave: true, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
