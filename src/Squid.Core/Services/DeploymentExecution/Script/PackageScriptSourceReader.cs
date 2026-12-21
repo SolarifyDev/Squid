@@ -28,7 +28,7 @@ public sealed class PackageScriptSourceReader : IPackageScriptSourceReader
             var header = new byte[4];
             var count = package.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
             package.Position = 0;
-            var text = PackageArchiveSafety.IsZip(header[..count]) ? ReadZip(package, path) :
+            var text = IsZip(header[..count]) ? ReadZip(package, path) :
                 ReadTar(package, path, PackageArchiveSafety.IsTarGz(header[..count]));
 
             return text ?? throw new DeploymentValidationException($"The script file '{scriptFileName}' was not found in the package '{Path.GetFileName(packageFilePath)}'.");
@@ -38,6 +38,10 @@ public sealed class PackageScriptSourceReader : IPackageScriptSourceReader
             throw new DeploymentValidationException("The acquired script package could not be read as a ZIP, TAR, or TAR.GZ archive.");
         }
     }
+
+    // An empty archive is only an end-of-central-directory record (PK\x05\x06), which the four-byte entry signature does not match.
+    private static bool IsZip(byte[] header) => PackageArchiveSafety.IsZip(header)
+        || header is [0x50, 0x4B, 0x05, 0x06];
 
     internal static bool TryNormalizeScriptPath(string scriptFileName, out string path)
     {
@@ -66,33 +70,39 @@ public sealed class PackageScriptSourceReader : IPackageScriptSourceReader
 
     private static string ReadTar(Stream package, string path, bool compressed)
     {
-        var exact = ScanTar(package, path, compressed, StringComparison.Ordinal);
-        if (exact != null) return exact;
-
-        // A differently cased entry is safe to use only when no exact path exists and the match is unique.
-        package.Position = 0;
-        return ScanTar(package, path, compressed, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string ScanTar(Stream package, string path, bool compressed, StringComparison comparison)
-    {
         using Stream decoded = compressed ? new GZipStream(package, CompressionMode.Decompress, leaveOpen: true) : null;
-        using var tar = new TarReader(decoded ?? package, leaveOpen: true);
-        string script = null;
+        using var bounded = PackageArchiveSafety.BoundScriptArchive(decoded ?? package);
+        using var tar = new TarReader(bounded, leaveOpen: true);
+
+        // The exact casing wins as soon as it is seen; a differently cased entry is used only when it is the single match.
+        string fallback = null;
+        var fallbackCount = 0;
 
         while (tar.GetNextEntry(copyData: false) is { } entry)
         {
-            if ((entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile) && Matches(entry.Name, path, comparison))
+            if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile
+                && !PackageArchiveSafety.IsUnsafeArchiveEntry(entry.Name))
             {
-                if (script != null) throw AmbiguousPath(path);
-                script = entry.DataStream == null ? string.Empty : ReadScript(entry.DataStream, entry.Length);
-                if (comparison == StringComparison.Ordinal) return script;
+                var name = PackageArchiveSafety.StripLeadingCurrentDirectory(entry.Name);
+
+                if (string.Equals(name, path, StringComparison.Ordinal))
+                    return entry.DataStream == null ? string.Empty : ReadScript(entry.DataStream, entry.Length);
+
+                if (string.Equals(name, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    fallbackCount++;
+                    if (fallbackCount == 1 && entry.Length <= PackageArchiveTextReader.MaxTextBytes)
+                        fallback = entry.DataStream == null ? string.Empty : PackageArchiveTextReader.ReadBoundedText(entry.DataStream);
+                }
             }
 
+            // TarReader cannot skip an entry's data by itself over this stream; reading it also keeps the decompressed-byte cap counting.
             entry.DataStream?.CopyTo(Stream.Null);
         }
 
-        return script;
+        if (fallbackCount > 1) throw AmbiguousPath(path);
+
+        return fallbackCount == 1 ? fallback ?? throw ScriptSizeExceeded() : null;
     }
 
     private static bool Matches(string name, string path, StringComparison comparison) => !PackageArchiveSafety.IsUnsafeArchiveEntry(name)
@@ -106,6 +116,9 @@ public sealed class PackageScriptSourceReader : IPackageScriptSourceReader
         if (size <= PackageArchiveTextReader.MaxTextBytes && PackageArchiveTextReader.ReadBoundedText(content) is { } text)
             return text;
 
-        throw new DeploymentValidationException($"The packaged script exceeds the {PackageArchiveTextReader.MaxTextBytes} byte limit.");
+        throw ScriptSizeExceeded();
     }
+
+    private static DeploymentValidationException ScriptSizeExceeded() =>
+        new($"The packaged script exceeds the {PackageArchiveTextReader.MaxTextBytes} byte limit.");
 }

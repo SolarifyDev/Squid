@@ -84,6 +84,8 @@ public class DeploymentStepSpaceReferencesTests
 
     [Theory]
     [InlineData(SpecialVariables.Action.GitRepositoryUrl, "http://example.com/scripts.git", "HTTPS repository")]
+    [InlineData(SpecialVariables.Action.GitRepositoryUrl, "https://169.254.169.254/scripts.git", "HTTPS repository")]
+    [InlineData(SpecialVariables.Action.GitRepositoryUrl, "https://127.0.0.1/scripts.git", "HTTPS repository")]
     [InlineData(SpecialVariables.Action.GitReference, "refs/heads/main", "branch, tag or commit SHA")]
     [InlineData(SpecialVariables.Action.ScriptPath, "/scripts/deploy.sh", "relative path")]
     public async Task RunScriptSave_RejectsInvalidLiteralGitConfiguration(string key, string value, string message)
@@ -95,6 +97,64 @@ public class DeploymentStepSpaceReferencesTests
 
         exception.Message.ShouldContain(message);
         _repository.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ScriptSources.Inline)]
+    [InlineData(SpecialVariables.ScriptSources.Package)]
+    [InlineData("#{Source}")]
+    public async Task RunScriptSave_RejectsAFeedFromAnotherSpace_WhicheverSourceIsSaved(string source)
+    {
+        Seed(new ExternalFeed { Id = 41, SpaceId = Space + 1, FeedType = "NuGet" });
+        var action = Script(source,
+            (SpecialVariables.Action.PackageFeedId, "41"),
+            (SpecialVariables.Action.ScriptBody, "echo inline"));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain("space");
+    }
+
+    [Fact]
+    public async Task RunScriptSave_RejectsConflictingFeedPropertiesWithDifferentKeyCasing()
+    {
+        var action = Script(SpecialVariables.ScriptSources.Inline,
+            (SpecialVariables.Action.PackageFeedId, "15"),
+            (SpecialVariables.Action.PackageFeedId.ToLowerInvariant(), "16"));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain(SpecialVariables.Action.PackageFeedId);
+        _repository.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("deploy.sh")]
+    [InlineData("#{ScriptFile}")]
+    public async Task RunScriptSave_RejectsRegistryFeedForAVariablePackageSource(string file)
+    {
+        Seed(new ExternalFeed { Id = 16, SpaceId = Space, FeedType = "Docker" });
+        var action = Script("#{Source}",
+            (SpecialVariables.Action.ScriptFileName, file),
+            (SpecialVariables.Action.PackageFeedId, "16"));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain("Docker");
+    }
+
+    [Fact]
+    public async Task RunScriptSave_AcceptsAnArchiveFeedForAVariablePackageSource()
+    {
+        Seed(new ExternalFeed { Id = 17, SpaceId = Space, FeedType = "NuGet" });
+        var action = Script("#{Source}",
+            (SpecialVariables.Action.ScriptFileName, "deploy.sh"),
+            (SpecialVariables.Action.PackageFeedId, "17"));
+
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None);
     }
 
     [Theory]
@@ -127,13 +187,12 @@ public class DeploymentStepSpaceReferencesTests
     [Fact]
     public async Task RunScriptSave_KeepsLegacyBodyWithAnUnusedPackageSource()
     {
+        Seed(new ExternalFeed { Id = 15, SpaceId = Space, FeedType = "Docker" });
         var action = Script(SpecialVariables.ScriptSources.Package,
             (SpecialVariables.Action.ScriptBody, "echo legacy"),
             (SpecialVariables.Action.PackageFeedId, "15"));
 
         await _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None);
-
-        _repository.VerifyNoOtherCalls();
     }
 
     private static CreateOrUpdateDeploymentActionModel Script(string source, params (string Name, string Value)[] properties) => new()

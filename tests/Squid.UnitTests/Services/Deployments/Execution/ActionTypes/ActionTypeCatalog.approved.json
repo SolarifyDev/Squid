@@ -3911,7 +3911,7 @@
             "value": "Python"
           }
         ],
-        "help": "Choose the script language; Python runs only on the Server and SSH targets; empty or unknown runs as Bash."
+        "help": "Choose the script language; Python runs only on the Server and SSH targets; when empty, the Git or package file's extension picks it, otherwise Bash."
       },
       {
         "key": "Squid.Action.Git.RepositoryUrl",

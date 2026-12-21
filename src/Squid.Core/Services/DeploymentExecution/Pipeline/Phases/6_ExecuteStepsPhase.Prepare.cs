@@ -1,4 +1,5 @@
 using Squid.Core.Extensions;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -108,9 +109,14 @@ public sealed partial class ExecuteStepsPhase
         return stepResults;
     }
 
-    private List<PackageAcquisitionResult> BuildPackageReferences(string? actionName)
+    private List<PackageAcquisitionResult> BuildPackageReferences(DeploymentActionDto action)
     {
-        if (string.IsNullOrEmpty(actionName) || _ctx.SelectedPackages.Count == 0)
+        if (string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
+            && RunScriptSourceConfiguration.GetConfiguredSource(action) == SpecialVariables.ScriptSources.Package)
+            return FindAcquiredScriptPackages(action).Select(package => _ctx.AcquiredReleasePackages[package]).Distinct().ToList();
+
+        var actionName = action.Name;
+        if (string.IsNullOrEmpty(actionName) || _ctx.SelectedPackages is not { Count: > 0 })
             return new List<PackageAcquisitionResult>();
 
         var selectedActionNames = _ctx.SelectedPackages
@@ -161,22 +167,37 @@ public sealed partial class ExecuteStepsPhase
     {
         var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        if (action.ActionType != SpecialVariables.ActionTypes.Script
+        if (!string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
             || RunScriptSourceConfiguration.GetConfiguredSource(action) != SpecialVariables.ScriptSources.Package)
             return paths;
 
         var packageId = action.GetProperty(SpecialVariables.Action.PackageId);
 
-        foreach (var selected in _ctx.SelectedPackages.Where(p => string.Equals(p.ActionName, action.Name, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(p.PackageReferenceName, packageId, StringComparison.OrdinalIgnoreCase)))
+        foreach (var selected in FindAcquiredScriptPackages(action))
         {
-            if (!_ctx.AcquiredReleasePackages.TryGetValue(selected, out var acquired) || string.IsNullOrWhiteSpace(acquired.LocalPath)) continue;
+            var acquired = _ctx.AcquiredReleasePackages[selected];
 
             if (!paths.TryAdd(selected.PackageReferenceName, acquired.LocalPath) && paths[selected.PackageReferenceName] != acquired.LocalPath)
                 throw new DeploymentValidationException($"RunScript action '{action.Name}' has more than one selected archive for package '{packageId}'.");
         }
 
         return paths;
+    }
+
+    private List<ReleaseSelectedPackage> FindAcquiredScriptPackages(DeploymentActionDto action)
+    {
+        var packageId = action.GetProperty(SpecialVariables.Action.PackageId);
+        var candidates = (_ctx.SelectedPackages ?? []).Where(package =>
+            string.Equals(package.ActionName, action.Name, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(package.PackageReferenceName, packageId, StringComparison.OrdinalIgnoreCase)
+            && _ctx.AcquiredReleasePackages.TryGetValue(package, out var acquired) && !string.IsNullOrWhiteSpace(acquired.LocalPath)).ToList();
+
+        // A single Release selection may override the configured feed. The configured feed disambiguates shared names.
+        if (candidates.Count <= 1 || !int.TryParse(action.GetProperty(SpecialVariables.Action.PackageFeedId), out var feedId)) return candidates;
+
+        var configuredFeed = candidates.Where(package => package.FeedId == feedId).ToList();
+
+        return configuredFeed.Count > 0 ? configuredFeed : candidates;
     }
 
     private static SensitiveValueMasker BuildSensitiveMasker(List<VariableDto> variables)

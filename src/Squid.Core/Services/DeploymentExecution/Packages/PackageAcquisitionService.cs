@@ -8,7 +8,13 @@ namespace Squid.Core.Services.DeploymentExecution.Packages;
 
 public class PackageAcquisitionService(IPackageContentFetcher packageContentFetcher, IEnumerable<IPackageFileStreamSource> fileStreamSources = null) : IPackageAcquisitionService
 {
-    public async Task<PackageAcquisitionResult> AcquireAsync(ExternalFeed feed, string packageId, string version, int deploymentId, CancellationToken ct)
+    public Task<PackageAcquisitionResult> AcquireAsync(ExternalFeed feed, string packageId, string version, int deploymentId, CancellationToken ct)
+        => AcquireAsync(feed, packageId, version, deploymentId, scriptPackage: false, ct);
+
+    public Task<PackageAcquisitionResult> AcquireScriptPackageAsync(ExternalFeed feed, string packageId, string version, int deploymentId, CancellationToken ct)
+        => AcquireAsync(feed, packageId, version, deploymentId, scriptPackage: true, ct);
+
+    private async Task<PackageAcquisitionResult> AcquireAsync(ExternalFeed feed, string packageId, string version, int deploymentId, bool scriptPackage, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(packageId))
             throw new InvalidOperationException("Package ID is required for package acquisition.");
@@ -29,7 +35,9 @@ public class PackageAcquisitionService(IPackageContentFetcher packageContentFetc
         if (streaming != null)
             return await AcquireStreamedAsync(streaming, feed, packageId, version, deploymentId, ct).ConfigureAwait(false);
 
-        var fetchResult = await packageContentFetcher.FetchAsync(feed, packageId, version, ct).ConfigureAwait(false);
+        var fetchResult = scriptPackage
+            ? await packageContentFetcher.FetchArchiveAsync(feed, packageId, version, ct).ConfigureAwait(false)
+            : await packageContentFetcher.FetchAsync(feed, packageId, version, ct).ConfigureAwait(false);
 
         if (fetchResult.Warnings.Count > 0)
             Log.Warning("[Deploy] Package fetch warnings for {PackageId} v{Version}: {Warnings}", packageId, version, string.Join("; ", fetchResult.Warnings));
@@ -39,7 +47,7 @@ public class PackageAcquisitionService(IPackageContentFetcher packageContentFetc
 
         // Reject hostile archive entries before caching/uploading. BusyBox unzip rewrites
         // traversal names during listing, so remote shell guards alone are not sufficient.
-        PackageArchiveSafety.EnsureArchiveEntriesAreSafe(fetchResult.RawBytes, packageId, version);
+        PackageArchiveSafety.EnsureArchiveEntriesAreSafe(fetchResult.RawBytes, packageId, version, scriptPackage);
 
         // Content-address under the deployment dir so concurrent acquisitions of the same
         // package id/version (common in parallel E2E fixtures that each mint deploymentId=1)

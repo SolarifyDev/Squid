@@ -80,6 +80,7 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
 
         var steps = await _stepDataProvider.GetDeploymentStepsByProcessIdAsync(process.Id, ct).ConfigureAwait(false);
         var stepIds = steps.Select(s => s.Id).ToList();
+        var stepsById = steps.ToDictionary(step => step.Id);
 
         var allActions = await _actionDataProvider.GetDeploymentActionsByStepIdsAsync(stepIds, ct).ConfigureAwait(false);
         var actions = await FilterEligibleActionsAsync(allActions, channelId, ct).ConfigureAwait(false);
@@ -100,6 +101,10 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
 
             if (containersProp == null || string.IsNullOrWhiteSpace(containersProp.PropertyValue))
                 continue;
+
+            var step = stepsById.GetValueOrDefault(action.StepId);
+            var actionPackageId = props.FirstOrDefault(property => property.PropertyName == SpecialVariables.Action.PackageId)?.PropertyValue?.Trim();
+            var defaultVersion = ReadDefaultVersion(props, StringComparison.Ordinal);
 
             try
             {
@@ -141,9 +146,14 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
                     references.Add(new PackageReferenceDto
                     {
                         ActionName = action.Name,
+                        StepName = step?.Name,
+                        StepIsDisabled = step?.IsDisabled ?? false,
                         PackageReferenceName = containerName,
                         PackageId = packageId,
-                        FeedId = feedId
+                        FeedId = feedId,
+                        DefaultVersion = !string.IsNullOrEmpty(actionPackageId) &&
+                            (string.Equals(actionPackageId, containerName, StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(actionPackageId, packageId, StringComparison.OrdinalIgnoreCase)) ? defaultVersion : null
                     });
                 }
             }
@@ -153,10 +163,9 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
             }
         }
 
-        DetectActionLevelPackageReferences(actions, propertiesDict, feedIds, references);
-        DescribeOwningActions(references, actions, steps, propertiesDict);
+        DetectActionLevelPackageReferences(actions, propertiesDict, stepsById, feedIds, references);
 
-        await EnrichFeedNamesAsync(references, feedIds, ct).ConfigureAwait(false);
+        await EnrichFeedNamesAsync(references, feedIds, project.SpaceId, ct).ConfigureAwait(false);
         await EnrichLastReleaseVersionsAsync(references, projectId, ct).ConfigureAwait(false);
 
         return references;
@@ -186,12 +195,13 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
 
     private static void DetectActionLevelPackageReferences(
         List<DeploymentAction> actions, Dictionary<int, List<DeploymentActionProperty>> propertiesDict,
-        HashSet<int> feedIds, List<PackageReferenceDto> references)
+        Dictionary<int, DeploymentStep> stepsById, HashSet<int> feedIds, List<PackageReferenceDto> references)
     {
         foreach (var action in actions)
         {
             var props = propertiesDict.TryGetValue(action.Id, out var p) ? p : new();
-            var comparison = action.ActionType == SpecialVariables.ActionTypes.Script ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var comparison = string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             var feedIdProp = props.FirstOrDefault(x => string.Equals(x.PropertyName, SpecialVariables.Action.PackageFeedId, comparison));
             var packageIdProp = props.FirstOrDefault(x => string.Equals(x.PropertyName, SpecialVariables.Action.PackageId, comparison));
 
@@ -200,46 +210,26 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
             if (!int.TryParse(feedIdProp.PropertyValue, out var actionFeedId)) continue;
 
             feedIds.Add(actionFeedId);
+            var step = stepsById.GetValueOrDefault(action.StepId);
 
             references.Add(new PackageReferenceDto
             {
                 ActionName = action.Name,
+                StepName = step?.Name,
+                StepIsDisabled = step?.IsDisabled ?? false,
                 PackageReferenceName = packageIdProp.PropertyValue,
                 PackageId = packageIdProp.PropertyValue,
-                FeedId = actionFeedId
+                FeedId = actionFeedId,
+                DefaultVersion = ReadDefaultVersion(props, comparison)
             });
         }
     }
 
-    // The step of each reference and the version its action names for that package, matched as the release form matches it: by the action's
-    // package id against the reference's name or package id.
-    private static void DescribeOwningActions(List<PackageReferenceDto> references, List<DeploymentAction> actions, List<DeploymentStep> steps, Dictionary<int, List<DeploymentActionProperty>> propertiesDict)
+    private static string ReadDefaultVersion(List<DeploymentActionProperty> properties, StringComparison comparison)
     {
-        var stepsById = steps.ToDictionary(s => s.Id);
+        var version = properties.FirstOrDefault(property => string.Equals(property.PropertyName, SpecialVariables.Action.PackageVersion, comparison))?.PropertyValue;
 
-        foreach (var reference in references)
-        {
-            var action = actions.FirstOrDefault(a => a.Name == reference.ActionName);
-
-            if (action == null) continue;
-
-            reference.StepName = stepsById.GetValueOrDefault(action.StepId)?.Name;
-            reference.StepIsDisabled = stepsById.GetValueOrDefault(action.StepId)?.IsDisabled ?? false;
-            var comparison = action.ActionType == SpecialVariables.ActionTypes.Script ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            reference.DefaultVersion = DefaultVersionOf(reference, propertiesDict.GetValueOrDefault(action.Id) ?? new(), comparison);
-        }
-    }
-
-    private static string DefaultVersionOf(PackageReferenceDto reference, List<DeploymentActionProperty> props, StringComparison comparison)
-    {
-        var version = props.FirstOrDefault(x => string.Equals(x.PropertyName, SpecialVariables.Action.PackageVersion, comparison))?.PropertyValue?.Trim();
-        var packageId = props.FirstOrDefault(x => string.Equals(x.PropertyName, SpecialVariables.Action.PackageId, comparison))?.PropertyValue?.Trim();
-
-        if (string.IsNullOrEmpty(version) || string.IsNullOrEmpty(packageId)) return null;
-
-        var matches = string.Equals(packageId, reference.PackageReferenceName, StringComparison.OrdinalIgnoreCase) || string.Equals(packageId, reference.PackageId, StringComparison.OrdinalIgnoreCase);
-
-        return matches ? version : null;
+        return string.IsNullOrWhiteSpace(version) ? null : version.Trim();
     }
 
     private async Task EnrichLastReleaseVersionsAsync(List<PackageReferenceDto> references, int projectId, CancellationToken ct)
@@ -255,25 +245,24 @@ public class DeploymentPackageReferenceService : IDeploymentPackageReferenceServ
 
         if (selectedPackages.Count == 0) return;
 
-        var versionLookup = selectedPackages.ToDictionary(
-            sp => (sp.ActionName, sp.PackageReferenceName),
-            sp => sp.Version);
+        var versionLookup = selectedPackages.ToLookup(sp => (sp.ActionName, sp.PackageReferenceName));
 
         foreach (var reference in references)
         {
-            if (versionLookup.TryGetValue((reference.ActionName, reference.PackageReferenceName), out var version))
-                reference.LastReleaseVersion = version;
+            var selections = versionLookup[(reference.ActionName, reference.PackageReferenceName)];
+            reference.LastReleaseVersion = (selections.FirstOrDefault(selection => selection.FeedId == reference.FeedId)
+                ?? (selections.Count() == 1 ? selections.First() : null))?.Version;
         }
     }
 
-    private async Task EnrichFeedNamesAsync(List<PackageReferenceDto> references, HashSet<int> feedIds, CancellationToken ct)
+    private async Task EnrichFeedNamesAsync(List<PackageReferenceDto> references, HashSet<int> feedIds, int spaceId, CancellationToken ct)
     {
         if (feedIds.Count == 0) return;
 
         var feeds = await _externalFeedDataProvider
             .GetExternalFeedsByIdsAsync(feedIds.ToList(), ct).ConfigureAwait(false);
 
-        var feedNameDict = feeds.ToDictionary(f => f.Id, f => f.Name);
+        var feedNameDict = feeds.Where(f => f.SpaceId <= 0 || f.SpaceId == spaceId).ToDictionary(f => f.Id, f => f.Name);
 
         foreach (var reference in references)
         {

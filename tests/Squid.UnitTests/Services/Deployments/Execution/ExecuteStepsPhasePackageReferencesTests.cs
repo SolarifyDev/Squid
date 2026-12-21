@@ -162,7 +162,7 @@ public class ExecuteStepsPhasePackageReferencesTests : IDisposable
     {
         const string actionName = "Run deployment script";
         var selected = new ReleaseSelectedPackage { ActionName = actionName, PackageReferenceName = "scripts", FeedId = 10, Version = "1.0" };
-        var other = new ReleaseSelectedPackage { ActionName = "Another step", PackageReferenceName = "scripts", FeedId = 11, Version = "2.0" };
+        var other = new ReleaseSelectedPackage { ActionName = actionName, PackageReferenceName = "scripts", FeedId = 11, Version = "2.0" };
         var expected = new PackageAcquisitionResult("/tmp/scripts.1.0.zip", "scripts", "1.0", 100, "hash1");
         var unexpected = new PackageAcquisitionResult("/tmp/scripts.2.0.zip", "scripts", "2.0", 200, "hash2");
         _ctx.SelectedPackages = [selected, other];
@@ -173,6 +173,7 @@ public class ExecuteStepsPhasePackageReferencesTests : IDisposable
         step.Actions[0].Properties.AddRange([
             new() { PropertyName = SpecialVariables.Action.ScriptSource, PropertyValue = SpecialVariables.ScriptSources.Package },
             new() { PropertyName = SpecialVariables.Action.PackageId, PropertyValue = "scripts" },
+            new() { PropertyName = SpecialVariables.Action.PackageFeedId, PropertyValue = "10" },
             new() { PropertyName = SpecialVariables.Action.ScriptFileName, PropertyValue = "deploy.sh" }
         ]);
         _ctx.Steps = [step];

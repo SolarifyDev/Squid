@@ -1,5 +1,7 @@
-using Squid.Core.Services.DeploymentExecution.Exceptions;
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Git;
 
 namespace Squid.Core.Services.DeploymentExecution.Script;
@@ -19,6 +21,11 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
     private const int MaxScriptBytes = 1024 * 1024;
     private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(45);
     private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _cache = new(StringComparer.Ordinal);
+    private readonly Func<Uri, string, string, Task<string>> _fetch;
+
+    public GitScriptSourceReader() : this(FetchAsync) { }
+
+    internal GitScriptSourceReader(Func<Uri, string, string, Task<string>> fetch) => _fetch = fetch;
 
     public async Task<string> ReadAsync(string repositoryUrl, string reference, string scriptPath, CancellationToken ct)
     {
@@ -37,32 +44,88 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
             throw new DeploymentValidationException(
                 $"The Git script path '{scriptPath}' is not a relative path inside the repository.");
 
-        var key = string.Join('\n', url, referenceName, path);
-        var fetch = _cache.GetOrAdd(key, _ => new Lazy<Task<string>>(() => FetchAsync(url, referenceName, path, ct)));
+        ct.ThrowIfCancellationRequested();
 
-        try { return await fetch.Value.WaitAsync(ct).ConfigureAwait(false); }
+        var parsed = new Uri(url);
+        var repository = new UriBuilder(parsed) { Host = parsed.IdnHost.TrimEnd('.') }.Uri;
+        var key = string.Join('\n', repository.AbsoluteUri, referenceName, path);
+        Lazy<Task<string>> fetch = null;
+        fetch = new Lazy<Task<string>>(() => FetchAndEvictAsync(key, fetch, repository, referenceName, path));
+
+        return await _cache.GetOrAdd(key, fetch).Value.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    // The fetch never runs under a caller's token: targets that share the cache must not cancel each other's fetch, so a caller only cancels
+    // its own wait. A failed fetch removes its own entry before completing, so no caller is left reusing a timed-out or faulted task.
+    private async Task<string> FetchAndEvictAsync(string key, Lazy<Task<string>> fetch, Uri repository, string reference, string path)
+    {
+        try
+        {
+            return await _fetch(repository, reference, path).ConfigureAwait(false);
+        }
         catch
         {
-            if (fetch.Value.IsCompleted && !fetch.Value.IsCompletedSuccessfully)
-                _cache.TryRemove(new KeyValuePair<string, Lazy<Task<string>>>(key, fetch));
+            _cache.TryRemove(new KeyValuePair<string, Lazy<Task<string>>>(key, fetch));
             throw;
         }
     }
 
-    private static async Task<string> FetchAsync(string url, string reference, string path, CancellationToken ct)
+    private static async Task<IPAddress[]> ResolveAllowedAddressesAsync(Uri repository, GitRepositoryOptions options, CancellationToken ct)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(FetchTimeout);
+        var name = repository.IdnHost;
+
+        IPAddress[] addresses;
+
+        try
+        {
+            addresses = await Dns.GetHostAddressesAsync(name, ct).ConfigureAwait(false);
+        }
+        catch (SocketException)
+        {
+            throw new DeploymentValidationException($"The Git repository host '{name}' could not be resolved.");
+        }
+
+        if (addresses.Length == 0)
+            throw new DeploymentValidationException($"The Git repository host '{name}' could not be resolved.");
+
+        if (addresses.Any(address => GitProcess.IsDeniedAddress(address, options)))
+            throw new DeploymentValidationException(
+                $"The Git repository host '{name}' resolves to an address that Run Script does not allow.");
+
+        return addresses;
+    }
+
+    private static async Task<string> FetchAsync(Uri repository, string reference, string path)
+    {
+        using var timeout = new CancellationTokenSource(FetchTimeout);
         var token = timeout.Token;
+        var url = repository.AbsoluteUri;
         var directory = Directory.CreateTempSubdirectory("squid-script-git-").FullName;
 
         try
         {
+            var options = GitRepositoryOptions.FromEnvironment();
+            // The operator may trust an explicitly listed repository to use the configured proxy. All other requests connect directly.
+            var useProxy = options.AllowsHost(repository.IdnHost);
+            string resolve = null;
+
+            if (!useProxy && !IPAddress.TryParse(repository.IdnHost, out _))
+            {
+                var addresses = await ResolveAllowedAddressesAsync(repository, options, token).ConfigureAwait(false);
+                var supportedConfig = await GitProcess.RunAsync(directory, ["help", "--config"], null, token).ConfigureAwait(false);
+
+                if (!supportedConfig.Output.Split('\n').Any(line => string.Equals(line.Trim(), "http.curloptResolve", StringComparison.OrdinalIgnoreCase)))
+                    throw new DeploymentValidationException("The installed Git must support http.curloptResolve to fetch Run Script repositories by hostname.");
+
+                resolve = GitProcess.CurlResolveEntry(repository, addresses);
+            }
+
             var init = await GitProcess.RunAsync(directory, ["init", "--bare", "--template="], null, token, allowFailure: true).ConfigureAwait(false);
             if (init.ExitCode != 0)
                 throw new DeploymentValidationException("Could not prepare a temporary Git repository on the Squid server.");
 
-            var fetch = await GitProcess.RunAsync(directory, ["fetch", "--depth=1", "--no-tags", "--", url, reference], null, token, allowFailure: true).ConfigureAwait(false);
+            var fetch = await GitProcess.RunAsync(directory, ["fetch", "--depth=1", "--no-tags", "--", url, reference], null, token,
+                allowFailure: true, useProxy: useProxy, resolve: resolve).ConfigureAwait(false);
             if (fetch.ExitCode != 0)
                 throw new DeploymentValidationException(
                     $"Could not fetch '{reference}' from '{url}'. Check that the repository is reachable anonymously over HTTPS and that the reference exists.");
@@ -75,6 +138,11 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
 
             var entry = await GitProcess.RunAsync(directory,
                 ["ls-tree", "-z", commit, "--", ":(literal)" + path], null, token).ConfigureAwait(false);
+
+            // git ls-tree exits 0 with no output when the path is absent; only a present entry names a mode to check.
+            if (string.IsNullOrWhiteSpace(entry.Output))
+                throw new DeploymentValidationException($"The Git script file '{path}' was not found in '{url}' at '{reference}'.");
+
             var mode = entry.Output.Split(' ', 2)[0];
             if (mode is not ("100644" or "100755"))
                 throw new DeploymentValidationException($"The Git script file '{path}' must be a regular file.");
@@ -86,8 +154,9 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
 
             return (await GitProcess.RunAsync(directory, ["cat-file", "blob", objectName], null, token).ConfigureAwait(false)).Output;
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
+            // Only this fetch's own timeout cancels the token (a caller cancels its wait instead), so this is always the timeout outcome.
             throw new DeploymentValidationException("Fetching the Git script timed out.");
         }
         catch (InvalidOperationException ex) when (ex is not DeploymentValidationException)

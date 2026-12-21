@@ -1,9 +1,11 @@
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Text;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.Git;
 using Xunit;
 
 namespace Squid.UnitTests.Services.Deployments.Script;
@@ -22,12 +24,85 @@ public class ScriptSourceReaderTests
     [InlineData("https://example.com/repository", "main:other", "deploy.sh")]
     [InlineData("https://example.com/repository", "main", "scripts/../deploy.sh")]
     [InlineData("https://example.com/repository", "main", "scripts:deploy.sh")]
+    [InlineData("https://127.0.0.1:8443/repository", "main", "deploy.sh")]
+    [InlineData("https://[::1]/repository", "main", "deploy.sh")]
+    [InlineData("https://169.254.169.254/latest/meta-data", "main", "deploy.sh")]
     public async Task GitReader_RejectsUnsafeInputs(string url, string reference, string scriptPath)
     {
         var reader = new GitScriptSourceReader();
 
         await Assert.ThrowsAsync<DeploymentValidationException>(
             () => reader.ReadAsync(url, reference, scriptPath, CancellationToken.None));
+    }
+
+    // ── Git: loopback and metadata hosts need an explicit operator override ───
+
+    [Theory]
+    [InlineData("https://127.0.0.1/repository")]
+    [InlineData("https://[::1]/repository")]
+    [InlineData("https://169.254.169.254/latest/meta-data")]
+    [InlineData("https://[fe80::1]/repository")]
+    public void GitRepositoryUrl_RejectsLoopbackAndLinkLocalHosts(string url)
+    {
+        Assert.False(GitProcess.IsHttpsRepositoryUrl(url, new GitRepositoryOptions()));
+    }
+
+    [Theory]
+    [InlineData("https://example.com/repository")]
+    [InlineData("https://git.internal.example:8443/repository")]
+    public void GitRepositoryUrl_AcceptsPublicHttpsHosts(string url)
+    {
+        Assert.True(GitProcess.IsHttpsRepositoryUrl(url, new GitRepositoryOptions()));
+    }
+
+    [Fact]
+    public void GitRepositoryUrl_AllowsAnExplicitlyAllowedLoopbackHost()
+    {
+        var options = new GitRepositoryOptions { AllowedHosts = ["127.0.0.1"] };
+
+        Assert.True(GitProcess.IsHttpsRepositoryUrl("https://127.0.0.1/repository", options));
+        Assert.False(GitProcess.IsHttpsRepositoryUrl("https://127.0.0.2/repository", options));
+    }
+
+    [Fact]
+    public void GitRepositoryUrl_AllowsLoopbackEverywhereWhenConfigured()
+    {
+        Assert.True(GitProcess.IsHttpsRepositoryUrl("https://[::1]/repository", new GitRepositoryOptions { AllowLoopback = true }));
+    }
+
+    [Fact]
+    public void GitRepository_UsesTheOriginalHostAndPortWithValidatedAddresses()
+    {
+        var repository = new Uri("https://git.example.test:8443/repository");
+
+        var resolve = GitProcess.CurlResolveEntry(repository, [IPAddress.Parse("192.0.2.10"), IPAddress.Parse("2001:db8::10")]);
+
+        Assert.Equal("git.example.test:8443:192.0.2.10,[2001:db8::10]", resolve);
+    }
+
+    [Fact]
+    public async Task GitReader_CancelledWaiterDoesNotCancelTheSharedFetchAndFailedFetchCanRetry()
+    {
+        const string url = "https://git.example.test/repository";
+        var firstFetch = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var reader = new GitScriptSourceReader((_, _, _) => Interlocked.Increment(ref calls) == 1
+            ? firstFetch.Task : Task.FromResult("echo retry"));
+        using var cancellation = new CancellationTokenSource();
+
+        var cancelledWaiter = reader.ReadAsync(url, "main", "deploy.sh", cancellation.Token);
+        var otherWaiter = reader.ReadAsync(url, "main", "deploy.sh", CancellationToken.None);
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelledWaiter);
+        Assert.False(otherWaiter.IsCompleted);
+        Assert.Equal(1, calls);
+
+        firstFetch.SetException(new DeploymentValidationException("Fetch failed."));
+        await Assert.ThrowsAsync<DeploymentValidationException>(() => otherWaiter);
+
+        Assert.Equal("echo retry", await reader.ReadAsync(url, "main", "deploy.sh", CancellationToken.None));
+        Assert.Equal(2, calls);
     }
 
     // ── Package: reads a file out of the acquired zip ────────────────────────
@@ -99,14 +174,33 @@ public class ScriptSourceReaderTests
             () => new PackageScriptSourceReader().Read("/tmp/does-not-exist-squid.zip", "deploy.sh"));
     }
 
+    [Fact]
+    public void PackageReader_EmptyZip_ReportsTheMissingScript()
+    {
+        var package = Path.Combine(Path.GetTempPath(), $"squid-empty-package-{Guid.NewGuid():N}.zip");
+        File.WriteAllBytes(package, [0x50, 0x4B, 0x05, 0x06, .. new byte[18]]);
+        try
+        {
+            var error = Assert.Throws<DeploymentValidationException>(
+                () => new PackageScriptSourceReader().Read(package, "deploy.sh"));
+
+            Assert.Contains("was not found", error.Message);
+        }
+        finally { File.Delete(package); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void PackageReader_PrefersExactCaseAndRejectsAnAmbiguousFallback(bool compressedTar)
     {
-        var package = compressedTar
-            ? CreateCompressedTarPackage()
-            : CreatePackage(("scripts/Deploy.sh", "echo upper"), ("scripts/deploy.sh", "echo exact"));
+        (string Path, string Content)[] entries =
+        [
+            ("scripts/Deploy.sh", new string('a', 1024 * 1024 + 1)),
+            ("scripts/dePloy.sh", "echo alternate"),
+            ("scripts/deploy.sh", "echo exact")
+        ];
+        var package = compressedTar ? CreateCompressedTarPackage(entries) : CreatePackage(entries);
         try
         {
             var reader = new PackageScriptSourceReader();
@@ -117,15 +211,16 @@ public class ScriptSourceReaderTests
         finally { File.Delete(package); }
     }
 
-    private static string CreateCompressedTarPackage()
+    private static string CreateCompressedTarPackage((string Path, string Content)[] entries)
     {
         var path = Path.GetTempFileName();
         using var file = File.Create(path);
         using var tar = new TarWriter(new GZipStream(file, CompressionMode.Compress));
-        using var upper = new MemoryStream(Encoding.UTF8.GetBytes("echo upper"));
-        using var exact = new MemoryStream(Encoding.UTF8.GetBytes("echo exact"));
-        tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "scripts/Deploy.sh") { DataStream = upper });
-        tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "scripts/deploy.sh") { DataStream = exact });
+        foreach (var (name, content) in entries)
+        {
+            using var data = new MemoryStream(Encoding.UTF8.GetBytes(content));
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name) { DataStream = data });
+        }
         return path;
     }
 

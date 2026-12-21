@@ -116,6 +116,10 @@ public class DeploymentStepService : IDeploymentStepService
     {
         await _spaceReferences.EnsureInStepSpaceAsync(stepId, [action], cancellationToken).ConfigureAwait(false);
 
+        var step = await _stepDataProvider.GetDeploymentStepByIdAsync(stepId, cancellationToken).ConfigureAwait(false);
+
+        ValidateRunScriptPackageOrder(step?.PackageRequirement, [action]);
+
         _actionSpecCheck.PrepareForSave([action], "Actions", agentCall: false);
 
         await _actionDataProvider.OpenActionOrderGapAsync(stepId, actionOrder, cancellationToken).ConfigureAwait(false);
@@ -191,13 +195,16 @@ public class DeploymentStepService : IDeploymentStepService
         return new DeploymentStepUpdatedEvent { Data = stepWithRelatedData, Warnings = warnings };
     }
 
-    private static void ValidateRunScriptPackageOrder(CreateOrUpdateDeploymentStepModel step)
+    private static void ValidateRunScriptPackageOrder(CreateOrUpdateDeploymentStepModel step) =>
+        ValidateRunScriptPackageOrder(step?.PackageRequirement, step?.Actions);
+
+    private static void ValidateRunScriptPackageOrder(string packageRequirement, List<CreateOrUpdateDeploymentActionModel> actions)
     {
-        if (!string.Equals(step?.PackageRequirement, SpecialVariables.PackageRequirements.BeforePackageAcquisition, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(packageRequirement, SpecialVariables.PackageRequirements.BeforePackageAcquisition, StringComparison.OrdinalIgnoreCase))
             return;
 
-        var usesPackageScript = step.Actions?.Any(action => action?.ActionType == SpecialVariables.ActionTypes.Script
-            && RunScriptSourceConfiguration.GetConfiguredSource(action) == SpecialVariables.ScriptSources.Package);
+        var usesPackageScript = actions?.Any(action => string.Equals(action?.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
+            && RunScriptSourceConfiguration.MayReadPackage(action));
 
         if (usesPackageScript == true)
             throw new DeploymentValidationException("A Run Script step that uses a package must run after package acquisition.");

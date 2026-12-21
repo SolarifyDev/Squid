@@ -141,7 +141,7 @@ public sealed partial class ExecuteStepsPhase(
 
             // A StartWithPrevious script can share the synthetic acquisition batch. Keep the checkpoint boundary,
             // but finish acquisition before preparing an intent that reads the archive.
-            if (IsSyntheticStep(first.Step) && entries.Skip(1).Any(entry => entry.Step.Actions.Any(UsesPackageScript)))
+            if (IsSyntheticStep(first.Step) && entries.Skip(1).Any(entry => entry.Step.Actions?.Any(UsesPackageScript) == true))
             {
                 var acquisition = ExecuteStepAcrossTargetsAsync(first.Step, first.SortOrder, ct);
                 await acquisition.ConfigureAwait(false);
@@ -157,14 +157,9 @@ public sealed partial class ExecuteStepsPhase(
         }
     }
 
-    private static bool UsesPackageScript(DeploymentActionDto action)
-    {
-        if (action.IsDisabled || action.ActionType != SpecialVariables.ActionTypes.Script) return false;
-
-        var source = action.GetProperty(SpecialVariables.Action.ScriptSource);
-        return RunScriptSourceConfiguration.GetConfiguredSource(action) == SpecialVariables.ScriptSources.Package
-            || source?.Contains("#{", StringComparison.Ordinal) == true;
-    }
+    private static bool UsesPackageScript(DeploymentActionDto action) => action is { IsDisabled: false }
+        && string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
+        && RunScriptSourceConfiguration.MayReadPackage(action);
 
     /// <summary>
     /// Resume-by-ticket: ensure a checkpoint row exists before any script is

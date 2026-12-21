@@ -1,7 +1,9 @@
+using Squid.Core.Extensions;
 using Squid.Core.Halibut.Resilience;
 using Squid.Core.Observability;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Planning;
@@ -12,7 +14,6 @@ using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Core.Services.DeploymentExecution.Variables;
-using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Message.Constants;
 using Squid.Message.Hardening;
 using Squid.Core.Services.DeploymentExecution.Handlers;
@@ -469,7 +470,7 @@ public sealed partial class ExecuteStepsPhase
 
         await EmitPreparationWarningsAsync(warnings, stepDisplayOrder, actionName, tc.Machine.Name, ct).ConfigureAwait(false);
 
-        var packageReferences = BuildPackageReferences(actionName);
+        var packageReferences = BuildPackageReferences(prepared.Context.Action);
 
         // The render context is transport-agnostic: it carries the effective variables and the
         // variable dictionary, and each transport's renderer resolves whatever target-specific
@@ -640,13 +641,28 @@ public sealed partial class ExecuteStepsPhase
         return new StepExecutionResult { Executed = true };
     }
 
+    // Defence in depth: the feed's space is checked when the step is saved, and again here so a feed that slipped through is never read with
+    // another space's credentials. A feed without a space is shared by every space and stays available.
+    private bool IsFeedInDeploymentSpace(ExternalFeed feed)
+        => feed.SpaceId <= 0 || feed.SpaceId == _ctx.Deployment?.SpaceId;
+
+    private static bool MayReferencePackage(DeploymentActionDto action, ReleaseSelectedPackage package)
+    {
+        var id = action.GetProperty(SpecialVariables.Action.PackageId);
+
+        return string.IsNullOrWhiteSpace(id) || id.Contains("#{", StringComparison.Ordinal)
+            || string.Equals(id, package.PackageReferenceName, StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task AcquirePackagesAsync(int stepSortOrder, CancellationToken ct)
     {
-        var registryActions = _ctx.Steps.SelectMany(step => step.Actions ?? [])
-            .GroupBy(action => action.Name, StringComparer.OrdinalIgnoreCase)
-            .Where(actions => actions.All(action => action.ActionType is SpecialVariables.ActionTypes.KubernetesDeployContainers or SpecialVariables.ActionTypes.HelmChartUpgrade))
-            .Select(actions => actions.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var packages = _ctx.SelectedPackages?.Where(package => !registryActions.Contains(package.ActionName)).ToList() ?? [];
+        var actionsByName = (_ctx.Steps ?? []).SelectMany(step => step.Actions ?? []).Where(action => action != null)
+            .ToLookup(action => action.Name, StringComparer.OrdinalIgnoreCase);
+        var archiveActionsByName = actionsByName.SelectMany(group => group)
+            .Where(action => PackageAcquisitionInjector.RequiresArchivePackageAcquisition(action.ActionType))
+            .ToLookup(action => action.Name, StringComparer.OrdinalIgnoreCase);
+        var packages = (_ctx.SelectedPackages ?? [])
+            .Where(package => !actionsByName.Contains(package.ActionName) || archiveActionsByName.Contains(package.ActionName)).ToList();
 
         if (packages.Count == 0)
         {
@@ -660,6 +676,21 @@ public sealed partial class ExecuteStepsPhase
             ? await externalFeedDataProvider.GetExternalFeedsByIdsAsync(feedIds, ct).ConfigureAwait(false)
             : new List<ExternalFeed>();
         var feedById = feeds.ToDictionary(f => f.Id);
+
+        // A release stores action names, so an archive action can share a selection's name with a registry action.
+        // Use the selected feed's kind and any literal archive package ID to distinguish those selections.
+        packages.RemoveAll(package =>
+        {
+            var archiveActions = archiveActionsByName[package.ActionName];
+            if (archiveActions.Count() == actionsByName[package.ActionName].Count()) return false;
+
+            if (feedById.TryGetValue(package.FeedId, out var feed) && PackageAcquisitionService.IsUnsupportedPackageFeed(feed.FeedType))
+                return !archiveActions.Any(action => int.TryParse(action.GetProperty(SpecialVariables.Action.PackageFeedId), out var id) && id == package.FeedId);
+
+            return !archiveActions.Any(action => MayReferencePackage(action, package));
+        });
+
+        if (packages.Count == 0) return;
 
         var totalSize = 0L;
         var packageCount = packages.Count;
@@ -718,7 +749,7 @@ public sealed partial class ExecuteStepsPhase
                     $"Package acquisition failed for '{pkg.PackageReferenceName}' v{pkg.Version} (feed {pkg.FeedId}): Invalid FeedId: {pkg.FeedId}. FeedId must be a positive integer.");
             }
 
-            if (!feedById.TryGetValue(pkg.FeedId, out var feed))
+            if (!feedById.TryGetValue(pkg.FeedId, out var feed) || !IsFeedInDeploymentSpace(feed))
             {
                 Log.Error("[Deploy] Feed {FeedId} not found for package {PackageId} v{Version}", pkg.FeedId, pkg.PackageReferenceName, pkg.Version);
                 await lifecycle.EmitAsync(new PackageDownloadFailedEvent(new DeploymentEventContext
@@ -773,7 +804,10 @@ public sealed partial class ExecuteStepsPhase
 
             try
             {
-                var result = await packageAcquisitionService.AcquireAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment.Id, ct).ConfigureAwait(false);
+                var scriptPackage = archiveActionsByName[pkg.ActionName].Any(action => UsesPackageScript(action) && MayReferencePackage(action, pkg));
+                var result = scriptPackage
+                    ? await packageAcquisitionService.AcquireScriptPackageAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment.Id, ct).ConfigureAwait(false)
+                    : await packageAcquisitionService.AcquireAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment.Id, ct).ConfigureAwait(false);
 
                 _ctx.AcquiredPackages[pkg.PackageReferenceName] = result;
                 _ctx.AcquiredReleasePackages[pkg] = result;

@@ -25,9 +25,9 @@ public interface IDeploymentStepSpaceReferences : IScopedDependency
 
 public sealed class DeploymentStepSpaceReferences(IRepository repository, ISpaceReferenceValidator spaceReferences) : IDeploymentStepSpaceReferences
 {
-    private sealed record StepReferences(List<int> Environments, List<int> Channels, List<int> ScriptPackageFeeds)
+    private sealed record StepReferences(List<int> Environments, List<int> Channels, List<int> ScriptPackageFeeds, List<int> ArchiveScriptPackageFeeds)
     {
-        public static readonly StepReferences None = new([], [], []);
+        public static readonly StepReferences None = new([], [], [], []);
 
         public bool IsEmpty => Environments.Count == 0 && Channels.Count == 0 && ScriptPackageFeeds.Count == 0;
     }
@@ -60,12 +60,14 @@ public sealed class DeploymentStepSpaceReferences(IRepository repository, ISpace
     {
         var list = (actions ?? []).Where(a => a != null).ToList();
 
-        var scriptPackageFeeds = list.Select(RunScriptSourceConfiguration.ValidateAndGetPackageFeedId)
-            .Where(feedId => feedId.HasValue).Select(feedId => feedId.Value).Distinct().ToList();
+        var scriptPackageFeeds = list.Select(RunScriptSourceConfiguration.ValidateAndGetPackageFeed)
+            .Where(feed => feed.HasValue).Select(feed => feed.Value).ToList();
 
         return new StepReferences(
             list.SelectMany(a => (a.Environments ?? []).Concat(a.ExcludedEnvironments ?? [])).ToList(),
-            list.SelectMany(a => a.Channels ?? []).ToList(), scriptPackageFeeds);
+            list.SelectMany(a => a.Channels ?? []).ToList(),
+            scriptPackageFeeds.Select(feed => feed.FeedId).Distinct().ToList(),
+            scriptPackageFeeds.Where(feed => feed.RequiresArchiveFeed).Select(feed => feed.FeedId).Distinct().ToList());
     }
 
     private async Task EnsureAsync(int spaceId, StepReferences incoming, StepReferences stored, CancellationToken ct)
@@ -80,9 +82,12 @@ public sealed class DeploymentStepSpaceReferences(IRepository repository, ISpace
             .Select(feed => new { feed.Id, feed.FeedType }).ToListAsync(ct).ConfigureAwait(false);
 
         if (feeds.Count != incoming.ScriptPackageFeeds.Count)
-            throw new DeploymentValidationException("A package-sourced Run Script requires a feed available in the deployment process's space.");
+            throw new DeploymentValidationException("A Run Script feed must be available in the deployment process's space.");
 
-        if (feeds.FirstOrDefault(feed => PackageAcquisitionService.IsUnsupportedPackageFeed(feed.FeedType)) is { } unsupported)
+        // Only a script that is read out of the archive needs an archive-capable feed; any other source may keep a registry feed it does not read.
+        var archiveFeeds = feeds.Where(feed => incoming.ArchiveScriptPackageFeeds.Contains(feed.Id)).ToList();
+
+        if (archiveFeeds.FirstOrDefault(feed => PackageAcquisitionService.IsUnsupportedPackageFeed(feed.FeedType)) is { } unsupported)
             throw new DeploymentValidationException($"Run Script cannot read a package archive from feed {unsupported.Id} of type '{unsupported.FeedType}'.");
     }
 
@@ -99,6 +104,6 @@ public sealed class DeploymentStepSpaceReferences(IRepository repository, ISpace
         var excluded = await repository.QueryNoTracking<ActionExcludedEnvironment>(e => actionIds.Contains(e.ActionId)).Select(e => e.EnvironmentId).ToListAsync(ct).ConfigureAwait(false);
         var channels = await repository.QueryNoTracking<ActionChannel>(c => actionIds.Contains(c.ActionId)).Select(c => c.ChannelId).ToListAsync(ct).ConfigureAwait(false);
 
-        return new StepReferences(environments.Concat(excluded).ToList(), channels, []);
+        return new StepReferences(environments.Concat(excluded).ToList(), channels, [], []);
     }
 }

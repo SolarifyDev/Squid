@@ -33,7 +33,7 @@ public sealed class RunScriptActionTypeDescriptor : IActionTypeDescriptor
         [
             EnumKey(SpecialVariables.Action.ScriptSource, "Choose where the script comes from: Inline, GitRepository or Package.", SpecialVariables.ScriptSources.Inline, ScriptSources),
             ScriptKey(SpecialVariables.Action.ScriptBody, "Enter the inline script to run; a blank script fails the step.").RequiredWhen(SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.Inline),
-            EnumKey(SpecialVariables.Action.ScriptSyntax, "Choose the script language; Python runs only on the Server and SSH targets; empty or unknown runs as Bash.", SpecialVariables.ScriptSyntax.Bash, RunnableSyntaxes),
+            EnumKey(SpecialVariables.Action.ScriptSyntax, "Choose the script language; Python runs only on the Server and SSH targets; when empty, the Git or package file's extension picks it, otherwise Bash.", SpecialVariables.ScriptSyntax.Bash, RunnableSyntaxes),
             StringKey(SpecialVariables.Action.GitRepositoryUrl, "Set the HTTPS URL of the Git repository that holds the script.").RequiredWhen(SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
             StringKey(SpecialVariables.Action.GitReference, "Set the branch, tag or commit SHA to read; defaults to main.") with { Default = "main" },
             PathKey(SpecialVariables.Action.ScriptPath, "Set the path of the script file inside the repository.").RequiredWhen(SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),

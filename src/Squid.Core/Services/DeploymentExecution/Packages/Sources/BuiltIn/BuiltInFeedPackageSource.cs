@@ -17,7 +17,13 @@ public sealed class BuiltInFeedPackageSource(IBuiltInPackageDataProvider package
 {
     public bool CanHandle(string feedType) => BuiltInFeed.IsBuiltIn(feedType);
 
-    public async Task<PackageFetchResult> FetchAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct)
+    public Task<PackageFetchResult> FetchAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct)
+        => FetchAsync(feed, packageId, version, ct, extractFiles: true);
+
+    public Task<PackageFetchResult> FetchArchiveAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct)
+        => FetchAsync(feed, packageId, version, ct, extractFiles: false);
+
+    private async Task<PackageFetchResult> FetchAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct, bool extractFiles)
     {
         var package = await packages.GetAsync(feed.Id, packageId, version, ct).ConfigureAwait(false) ?? throw new BuiltInPackageNotFoundException(feed.Id, packageId, version);
 
@@ -30,7 +36,7 @@ public sealed class BuiltInFeedPackageSource(IBuiltInPackageDataProvider package
         var bytes = await ReadBlobAsync(package, ct).ConfigureAwait(false);
         var warnings = new List<string>();
 
-        return new PackageFetchResult(BuiltInArchiveFileExtractor.Extract(bytes, warnings), warnings, bytes, package.FileExtension);
+        return new PackageFetchResult(extractFiles ? BuiltInArchiveFileExtractor.Extract(bytes, warnings) : [], warnings, bytes, package.FileExtension);
     }
 
     private async Task<byte[]> ReadBlobAsync(BuiltInPackage package, CancellationToken ct)
