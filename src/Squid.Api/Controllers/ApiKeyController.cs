@@ -21,6 +21,7 @@ public class ApiKeyController : ControllerBase
         _mediator = mediator;
     }
 
+/* Temporarily disable all API key management routes, including canonical routes.
     [CanonicalRoute("GET", "users/{userId:int}/api-keys")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListUserApiKeysResponse))]
     public async Task<IActionResult> ListUserApiKeysAsync([FromQuery] ListUserApiKeysRequest request, CancellationToken cancellationToken)
@@ -68,4 +69,5 @@ public class ApiKeyController : ControllerBase
 
         return Ok(response);
     }
+*/
 }

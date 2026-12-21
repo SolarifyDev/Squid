@@ -77,6 +77,7 @@ public class AccountController : ControllerBase
         return Ok(response);
     }
 
+/* Temporarily disable the legacy API key management routes.
     [Authorize]
     [HttpPost("api-keys")]
     [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.CreateMyApiKeyAsync))]
@@ -111,4 +112,5 @@ public class AccountController : ControllerBase
 
         return Ok(response);
     }
+*/
 }

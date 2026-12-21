@@ -30,6 +30,7 @@ public class UserController : ControllerBase
         return Ok(response);
     }
 
+/* Temporarily disable user creation until it is re-enabled deliberately.
     [HttpPost("create")]
     [CanonicalRoute("POST", "")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateUserResponse))]
@@ -39,6 +40,7 @@ public class UserController : ControllerBase
 
         return Ok(response);
     }
+*/
 
     [CanonicalRoute("GET", "")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListUsersResponse))]

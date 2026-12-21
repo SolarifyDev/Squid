@@ -33,6 +33,7 @@ public class Startup
         services.AddControllers(options =>
             options.Conventions.Add(new OctopusImportUploadLimitConvention(octopusImportLimits)));
         services.AddOptions();
+        // Keep OpenAPI services registered because MCP, agent contracts, and plans depend on them.
         services.AddCustomSwagger();
         services.AddHttpContextAccessor();
         services.AddHttpClientInternal();
@@ -56,11 +57,12 @@ public class Startup
 
     public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
     {
-        if (env.IsDevelopment())
-        {
-            app.UseSwagger(c => c.PreSerializeFilters.Add((document, _) => DevelopmentSwaggerUi.KeepBearerPrompt(document)));
-            app.UseSwaggerUI(c => { c.SwaggerEndpoint("/swagger/v1/swagger.json", "Squid.Api.xml"); });
-        }
+        // Temporarily disable the development Swagger UI and JSON endpoint.
+        // if (env.IsDevelopment())
+        // {
+        //     app.UseSwagger(c => c.PreSerializeFilters.Add((document, _) => DevelopmentSwaggerUi.KeepBearerPrompt(document)));
+        //     app.UseSwaggerUI(c => { c.SwaggerEndpoint("/swagger/v1/swagger.json", "Squid.Api.xml"); });
+        // }
 
         app.UseSerilogRequestLogging();
         app.UseCorrelate();
@@ -73,7 +75,7 @@ public class Startup
         app.UseEndpoints(endpoints =>
         {
             endpoints.MapControllers();
-            endpoints.MapOpenApiDocuments();
+            // endpoints.MapOpenApiDocuments();
             endpoints.MapSquidMcp();
             endpoints.MapSquidAssistantRunners();
             endpoints.MapSquidPackageUploads();
