@@ -56,7 +56,6 @@ public class Startup
 
     public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
     {
-        // Temporarily disable the development Swagger UI and JSON endpoint.
         // if (env.IsDevelopment())
         // {
         //     app.UseSwagger(c => c.PreSerializeFilters.Add((document, _) => DevelopmentSwaggerUi.KeepBearerPrompt(document)));
