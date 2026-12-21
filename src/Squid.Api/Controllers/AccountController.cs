@@ -87,7 +87,7 @@ public class AccountController : ControllerBase
     //
     //     return Ok(response);
     // }
-    //
+
     // [Authorize]
     // [HttpDelete("api-keys/{apiKeyId:int}")]
     // [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.DeleteMyApiKeyAsync))]
@@ -100,7 +100,7 @@ public class AccountController : ControllerBase
     //
     //     return Ok(response);
     // }
-    //
+
     // [Authorize]
     // [HttpGet("api-keys")]
     // [SucceededBy(typeof(ApiKeyController), nameof(ApiKeyController.ListMyApiKeysAsync))]

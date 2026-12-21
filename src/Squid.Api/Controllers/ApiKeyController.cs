@@ -29,7 +29,7 @@ public class ApiKeyController : ControllerBase
     //
     //     return Ok(response);
     // }
-    //
+
     // [CanonicalRoute("GET", "users/me/api-keys")]
     // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListUserApiKeysResponse))]
     // public Task<IActionResult> ListMyApiKeysAsync([FromQuery] ListUserApiKeysRequest request, CancellationToken cancellationToken) => ListUserApiKeysAsync(request.ForCaller(), cancellationToken);
@@ -42,7 +42,7 @@ public class ApiKeyController : ControllerBase
     //
     //     return Ok(response);
     // }
-    //
+
     // [CanonicalRoute("POST", "users/me/api-keys")]
     // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateUserApiKeyResponse))]
     // public Task<IActionResult> CreateMyApiKeyAsync([FromBody] CreateUserApiKeyCommand command, CancellationToken cancellationToken) => CreateUserApiKeyAsync(command.ForCaller(), cancellationToken);
@@ -55,11 +55,11 @@ public class ApiKeyController : ControllerBase
     //
     //     return Ok(response);
     // }
-    //
+
     // [CanonicalRoute("DELETE", "users/me/api-keys/{id:int}")]
     // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteUserApiKeyResponse))]
     // public Task<IActionResult> DeleteMyApiKeyAsync([FromQuery] DeleteUserApiKeyCommand command, CancellationToken cancellationToken) => DeleteUserApiKeyAsync(command.ForCaller(), cancellationToken);
-    //
+
     // [CanonicalRoute("GET", "api-keys")]
     // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListApiKeysResponse))]
     // public async Task<IActionResult> ListApiKeysAsync([FromQuery] ListApiKeysRequest request, CancellationToken cancellationToken)

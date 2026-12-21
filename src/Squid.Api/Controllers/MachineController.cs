@@ -84,7 +84,7 @@ public class MachineController : ControllerBase
     //
     //     return Ok(response);
     // }
-    //
+
     // [HttpPost("generate-kubernetes-agent-install-script")]
     // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GenerateKubernetesAgentInstallScriptResponse))]
     // public async Task<IActionResult> GenerateKubernetesAgentInstallScriptAsync([FromBody] GenerateKubernetesAgentInstallScriptCommand command, CancellationToken ct)
