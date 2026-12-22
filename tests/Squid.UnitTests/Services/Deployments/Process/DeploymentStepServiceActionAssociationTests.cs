@@ -84,7 +84,7 @@ public class DeploymentStepServiceActionAssociationTests
     {
         var (service, mocks) = CreateServiceWithMocks();
 
-        mocks.ActionEnvironment.Setup(p => p.GetActionEnvironmentsByActionIdAsync(1, It.IsAny<CancellationToken>()))
+        mocks.ActionEnvironment.Setup(p => p.GetActionEnvironmentsByActionIdsAsync(It.Is<List<int>>(ids => ids.SequenceEqual(new[] { 1 })), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionEnvironment> { new() { ActionId = 1, EnvironmentId = 5 }, new() { ActionId = 1, EnvironmentId = 10 } });
 
         var result = await service.GetDeploymentStepByIdAsync(1, CancellationToken.None);
@@ -97,7 +97,7 @@ public class DeploymentStepServiceActionAssociationTests
     {
         var (service, mocks) = CreateServiceWithMocks();
 
-        mocks.ActionExcludedEnvironment.Setup(p => p.GetActionExcludedEnvironmentsByActionIdAsync(1, It.IsAny<CancellationToken>()))
+        mocks.ActionExcludedEnvironment.Setup(p => p.GetActionExcludedEnvironmentsByActionIdsAsync(It.Is<List<int>>(ids => ids.SequenceEqual(new[] { 1 })), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionExcludedEnvironment> { new() { ActionId = 1, EnvironmentId = 99 } });
 
         var result = await service.GetDeploymentStepByIdAsync(1, CancellationToken.None);
@@ -110,7 +110,7 @@ public class DeploymentStepServiceActionAssociationTests
     {
         var (service, mocks) = CreateServiceWithMocks();
 
-        mocks.ActionChannel.Setup(p => p.GetActionChannelsByActionIdAsync(1, It.IsAny<CancellationToken>()))
+        mocks.ActionChannel.Setup(p => p.GetActionChannelsByActionIdsAsync(It.Is<List<int>>(ids => ids.SequenceEqual(new[] { 1 })), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionChannel> { new() { ActionId = 1, ChannelId = 20 } });
 
         var result = await service.GetDeploymentStepByIdAsync(1, CancellationToken.None);
@@ -174,19 +174,19 @@ public class DeploymentStepServiceActionAssociationTests
         // Default: GetStepById returns step with one action (for read tests)
         stepProvider.Setup(p => p.GetDeploymentStepByIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DeploymentStep { Id = 1, Name = "Step 1", StepType = "Action", Condition = "Success" });
-        actionProvider.Setup(p => p.GetDeploymentActionsByStepIdAsync(1, It.IsAny<CancellationToken>()))
+        actionProvider.Setup(p => p.GetDeploymentActionsByStepIdsAsync(It.Is<List<int>>(ids => ids.SequenceEqual(new[] { 1 })), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentAction> { new() { Id = 1, StepId = 1, Name = "Action 1", ActionType = "Squid.Script" } });
-        actionPropertyProvider.Setup(p => p.GetDeploymentActionPropertiesByActionIdAsync(1, It.IsAny<CancellationToken>()))
+        actionPropertyProvider.Setup(p => p.GetDeploymentActionPropertiesByActionIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentActionProperty>());
-        stepPropertyProvider.Setup(p => p.GetDeploymentStepPropertiesByStepIdAsync(1, It.IsAny<CancellationToken>()))
+        stepPropertyProvider.Setup(p => p.GetDeploymentStepPropertiesByStepIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<DeploymentStepProperty>());
 
         // Default: empty association lists for read
-        actionEnvProvider.Setup(p => p.GetActionEnvironmentsByActionIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        actionEnvProvider.Setup(p => p.GetActionEnvironmentsByActionIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionEnvironment>());
-        actionExEnvProvider.Setup(p => p.GetActionExcludedEnvironmentsByActionIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        actionExEnvProvider.Setup(p => p.GetActionExcludedEnvironmentsByActionIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionExcludedEnvironment>());
-        actionChannelProvider.Setup(p => p.GetActionChannelsByActionIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        actionChannelProvider.Setup(p => p.GetActionChannelsByActionIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActionChannel>());
 
         var service = new DeploymentStepService(mapper, stepProvider.Object, stepPropertyProvider.Object, actionProvider.Object, actionPropertyProvider.Object, actionEnvProvider.Object, actionExEnvProvider.Object, actionChannelProvider.Object, actionMachineRoleProvider.Object, Mock.Of<IDeploymentStepSpaceReferences>(), Mock.Of<IDeploymentActionSpecCheck>(), new Lazy<IAtRestSecretProtector>(Mock.Of<IAtRestSecretProtector>));

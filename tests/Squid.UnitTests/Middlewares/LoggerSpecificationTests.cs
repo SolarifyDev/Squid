@@ -90,6 +90,25 @@ public class LoggerSpecificationTests
         sink.Events.Last().RenderMessage().ShouldNotContain(line);
     }
 
+    // A long list is read again every few seconds: written out in full it costs more than the read itself, and Seq drops an event that size anyway.
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2000, false)]
+    public async Task AfterExecute_LogsTheAnswer_OrOnlyItsSizeWhenItIsLong(int projectCount, bool isLoggedInFull)
+    {
+        const string name = "a-project-in-the-answer";
+        var projects = Enumerable.Range(1, projectCount).Select(id => new Squid.Message.Models.Deployments.Project.ProjectDto { Id = id, Name = name }).ToList();
+        var (sink, context, sut) = CreateHarness(new Squid.Message.Requests.Deployments.Project.ListProjectsRequest());
+        context.SetupGet(c => c.Result).Returns(new Squid.Message.Requests.Deployments.Project.ListProjectsResponse { Data = new Squid.Message.Response.PagedResult<Squid.Message.Models.Deployments.Project.ProjectDto> { Items = projects, TotalCount = projectCount } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.Contains(name).ShouldBe(isLoggedInFull);
+        rendered.Contains("[not logged, ").ShouldBe(!isLoggedInFull);
+        rendered.Length.ShouldBeLessThan(16 * 1024);
+    }
+
     [Fact]
     public async Task AfterExecute_WhenResponseContainsApiKey_RedactsApiKey()
     {
