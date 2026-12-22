@@ -37,8 +37,8 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
     // Before anybody signs in.
     private static readonly string[] ForAnybody = ["GET api/setup/status", "POST auth/login"];
 
-    // What Squid says of itself before and after signing in, and a stream the assistant's own tests read as its owner and as others.
-    private static readonly string[] CalledElsewhere = ["GET api/server-configuration", "GET api/setup/status", "GET api/v2/assistant-conversations/{conversationId}/runs/{runId}/events"];
+    // What Squid says of itself before and after signing in, and the streams, which their own tests read as people who may and may not (LiveTaskStreamE2ETests follows a task).
+    private static readonly string[] CalledElsewhere = ["GET api/server-configuration", "GET api/setup/status", "GET api/v2/assistant-conversations/{conversationId}/runs/{runId}/events", "GET api/v2/tasks/{taskId}/events"];
 
     private readonly FrozenDecisions _decisions = new();
 

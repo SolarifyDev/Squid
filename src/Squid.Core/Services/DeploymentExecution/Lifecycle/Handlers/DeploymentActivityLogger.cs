@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
 using Squid.Core.Services.DeploymentExecution.Filtering;
@@ -15,6 +16,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     private long? _taskNodeId;
     private readonly IDeploymentLogWriter _logWriter;
+    private readonly ILiveSignal _live;
     private readonly ConcurrentDictionary<int, long?> _stepNodes = new();
     private readonly ConcurrentDictionary<(int StepDisplayOrder, string MachineName, int ActionSortOrder), long?> _actionNodes = new();
     private SensitiveValueMasker _masker;
@@ -25,9 +27,10 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
     private readonly SemaphoreSlim _sequenceGate = new(1, 1);
     private bool _sequenceSeeded;
 
-    public DeploymentActivityLogger(IDeploymentLogWriter logWriter)
+    public DeploymentActivityLogger(IDeploymentLogWriter logWriter, ILiveSignal live = null)
     {
         _logWriter = logWriter;
+        _live = live;
     }
 
     // === Deployment ===
@@ -674,6 +677,8 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         try
         {
             await _logWriter.UpdateActivityNodeStatusAsync(nodeId.Value, status, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+
+            _live?.Changed(LiveTopic.ServerTask(Ctx.ServerTaskId));
         }
         catch (Exception ex)
         {
