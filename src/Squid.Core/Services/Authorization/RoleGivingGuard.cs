@@ -97,17 +97,17 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
 
         if (currentUser.IsInternal || mode == EnforcementMode.Off || gifts.Count == 0) return;
 
-        var holds = await LoadCallerAsync(ct).ConfigureAwait(false);
+        var caller = await LoadCallerAsync(ct).ConfigureAwait(false);
 
-        if (holds(null, [Permission.AdministerSystem])[0].IsGranted) return;
+        if (caller.Holds(null, [Permission.AdministerSystem])[0].IsGranted) return;
 
         var groups = await GroupsOfAsync(gifts.SelectMany(gift => gift.Scope.ProjectIds).ToHashSet(), ct).ConfigureAwait(false);
-        gifts = gifts.Select(gift => gift with { Held = holds(gift.SpaceId, gift.Permissions.ToList()), Targets = TargetsOf(gift.Scope, groups) }).ToList();
-        var access = MissingAsPrivate(await AccessOfAsync(gifts, ct).ConfigureAwait(false), gifts, groups);
+        gifts = gifts.Select(gift => gift with { Held = caller.Holds(gift.SpaceId, gift.Permissions.ToList()), Targets = TargetsOf(gift.Scope, groups) }).ToList();
+        var access = await AccessOfAsync(gifts, ct).ConfigureAwait(false);
 
         foreach (var gift in gifts)
         {
-            if (FirstNotHeld(gift, access) is { } permission) Refuse(mode, gift, permission);
+            if (FirstNotHeld(gift, caller.HasPrivateProject(gift.SpaceId) ? MissingAsPrivate(access, gift, groups) : access) is { } permission) Refuse(mode, gift, permission);
         }
     }
 
@@ -115,11 +115,11 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
     private static Gift InEffect(Gift gift) => gift with { Permissions = gift.Permissions.Where(p => gift.SpaceId == null || p.CanApplyAtSpaceLevel()).ToList() };
 
     // Somebody who is not known holds nothing.
-    private async Task<RoleGrantsLookup> LoadCallerAsync(CancellationToken ct)
+    private async Task<CallerGrants> LoadCallerAsync(CancellationToken ct)
     {
         if (currentUser.Id is { } callerId) return await authorizationService.LoadRoleGrantsAsync(callerId, ct).ConfigureAwait(false);
 
-        return (_, permissions) => permissions.Select(p => PermissionGrants.Denied(p, "Nobody is signed in")).ToList();
+        return new CallerGrants((_, permissions) => permissions.Select(p => PermissionGrants.Denied(p, "Nobody is signed in")).ToList(), _ => false);
     }
 
     private async Task<Dictionary<int, int?>> GroupsOfAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct)
@@ -148,10 +148,10 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
         return projectAccess.GetLevelsAsync([.. gifts.SelectMany(gift => gift.Held), .. before], gifts.SelectMany(gift => gift.Targets).ToList(), ct);
     }
 
-    // Whoever a private project is hidden from is answered the same for the id of a project that does not exist.
-    private static ProjectAccessLevels MissingAsPrivate(ProjectAccessLevels access, List<Gift> gifts, Dictionary<int, int?> found)
+    // Where a project is private, whoever it is hidden from is answered the same for the id of a project that does not exist. Elsewhere such an id is an ordinary one, as it always was.
+    private static ProjectAccessLevels MissingAsPrivate(ProjectAccessLevels access, Gift gift, Dictionary<int, int?> found)
     {
-        var missing = gifts.SelectMany(gift => gift.Scope.ProjectIds).Where(id => !found.ContainsKey(id)).ToHashSet();
+        var missing = gift.Scope.ProjectIds.Where(id => !found.ContainsKey(id)).ToHashSet();
 
         return missing.Count == 0 ? access : access with { ByProjectId = access.ByProjectId.Where(p => !missing.Contains(p.Key)).Concat(missing.Select(id => KeyValuePair.Create(id, ProjectAccess.Private))).ToDictionary() };
     }

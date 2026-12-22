@@ -69,6 +69,8 @@ public partial class RoleGivingIntegrationTests : IntegrationTestBase<RoleGiving
         ["give a role with one more permission, on project 1"] = (m, w) => AssignLimitedAsync(m, w, "deploys", [w.Project1]),
         ["give the owner role, on project 1"] = (m, w) => AssignLimitedAsync(m, w, "Space Owner", [w.Project1]),
         ["narrow a viewer to a project that does not exist"] = (m, w) => ScopeAsync(m, w, "viewers", [987654]),
+        ["limit a system team's viewers to a project that does not exist"] = (m, w) => ScopeAsync(m, w, "system viewers", spaceId: null, projects: [987654]),
+        ["limit a system team's viewers to project 2"] = (m, w) => ScopeAsync(m, w, "system viewers", spaceId: null, projects: [w.Project2]),
         ["give a role of one's own to a system team everywhere"] = (m, w) => m.SendAsync<AssignRoleToTeamCommand, AssignRoleToTeamResponse>(new AssignRoleToTeamCommand { TeamId = w.Teams["system"], UserRoleId = w.Roles["manages teams"] }),
         ["give a system team the owner role in the space"] = (m, w) => m.SendAsync<AssignRoleToTeamCommand, AssignRoleToTeamResponse>(new AssignRoleToTeamCommand { SpaceId = w.Main, TeamId = w.Teams["system"], UserRoleId = w.Roles["Space Owner"] }),
         ["join the owners"] = (m, w) => JoinAsync(m, w, "owners"),
@@ -169,6 +171,10 @@ public partial class RoleGivingIntegrationTests : IntegrationTestBase<RoleGiving
         { Person.TeamManager, "clear the scope of a viewer" },
         { Person.TeamManager, "narrow a deployer to Staging" },
         { Person.TeamManager, "narrow a deployer of the group to its project" },
+        { Person.TeamManager, "narrow a viewer to a project that does not exist" },
+        { Person.TeamManagerOfProjectOne, "narrow a viewer to a project that does not exist" },
+        { Person.SystemTeamManager, "narrow a viewer to a project that does not exist" },
+        { Person.SystemTeamManager, "limit a system team's viewers to a project that does not exist" },
         { Person.TeamManager, Kept },
         { Person.TeamManager, NamedTwice },
         { Person.TeamManagerOfProjectOne, "join a team without a role" },
@@ -218,6 +224,10 @@ public partial class RoleGivingIntegrationTests : IntegrationTestBase<RoleGiving
     [InlineData(Person.SpaceOwner, "give a role held, on a project that does not exist", true)]
     [InlineData(Person.TeamManagerOfProjectOne, "narrow a viewer to project 2", false)]
     [InlineData(Person.SystemTeamManager, "narrow a viewer to project 2", false)]
+    [InlineData(Person.SystemTeamManager, "narrow a viewer to a project that does not exist", false)]
+    [InlineData(Person.SystemTeamManager, "limit a system team's viewers to project 2", false)]
+    [InlineData(Person.SystemTeamManager, "limit a system team's viewers to a project that does not exist", false)]
+    [InlineData(Person.TeamManagerOfProjectOne, "narrow a viewer to a project that does not exist", false)]
     [InlineData(Person.TeamManager, "narrow the owners to project 2", true)]
     [InlineData(Person.SpaceOwner, "narrow a viewer to project 2", true)]
     [InlineData(Person.Administrator, "narrow a viewer to project 2", true)]
@@ -231,6 +241,39 @@ public partial class RoleGivingIntegrationTests : IntegrationTestBase<RoleGiving
         else await Should.ThrowAsync<PermissionDeniedException>(() => SendAsync(person, m => Changes[change](m, w)));
 
         (await WhoHoldsWhatAsync() == before).ShouldBe(!allowed);
+    }
+
+    [Theory]
+    [InlineData(Person.TeamManager, "narrow a viewer to project 2", "narrow a viewer to a project that does not exist")]
+    [InlineData(Person.SystemTeamManager, "narrow a viewer to project 2", "narrow a viewer to a project that does not exist")]
+    [InlineData(Person.SystemTeamManager, "limit a system team's viewers to project 2", "limit a system team's viewers to a project that does not exist")]
+    public async Task PrivateProject_AndOneThatDoesNotExist_AreRefusedInTheSameWords(Person person, string change, string sameOnNothing)
+    {
+        var w = await SeedAsync();
+        await SetAccessAsync(w, ProjectAccess.Private);
+
+        var hidden = await Should.ThrowAsync<PermissionDeniedException>(() => SendAsync(person, m => Changes[change](m, w)));
+        var missing = await Should.ThrowAsync<PermissionDeniedException>(() => SendAsync(person, m => Changes[sameOnNothing](m, w)));
+
+        (missing.Permission, missing.Message).ShouldBe((hidden.Permission, hidden.Message));
+    }
+
+    /// <summary>A private project counts where the role is held: in its own space, and for a role held everywhere in any space.</summary>
+    [Theory]
+    [InlineData("narrow a viewer to a project that does not exist", true)]
+    [InlineData("limit a system team's viewers to a project that does not exist", false)]
+    public async Task PrivateProjectOfAnotherSpace_CountsOnlyForARoleHeldEverywhere(string change, bool allowed)
+    {
+        var w = await SeedAsync();
+        await Run<SquidDbContext>(async db =>
+        {
+            (await db.Set<Project>().SingleAsync(p => p.Id == w.Project2)).SpaceId = w.Other;
+            db.Add(new ProjectAccessSetting { ProjectId = w.Project2, SpaceId = w.Other, Access = ProjectAccess.Private });
+            await db.SaveChangesAsync();
+        });
+
+        if (allowed) await Should.NotThrowAsync(() => SendAsync(Person.SystemTeamManager, m => Changes[change](m, w)));
+        else await Should.ThrowAsync<PermissionDeniedException>(() => SendAsync(Person.SystemTeamManager, m => Changes[change](m, w)));
     }
 
     /// <summary>Every member of the space sees an open project, through no role: it is nothing they could give.</summary>

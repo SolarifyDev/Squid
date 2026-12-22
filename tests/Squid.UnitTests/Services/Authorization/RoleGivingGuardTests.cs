@@ -114,5 +114,5 @@ public sealed class RoleGivingGuardTests : IDisposable
 
     private void CallerHolds(params Permission[] held) => _authorizationService
         .Setup(a => a.LoadRoleGrantsAsync(Caller, It.IsAny<CancellationToken>()))
-        .ReturnsAsync((_, asked) => asked.Select(p => held.Contains(p) ? new PermissionGrants(p, [RoleScopeGrant.Everything]) : PermissionGrants.Denied(p, "not held")).ToList());
+        .ReturnsAsync(new CallerGrants((_, asked) => asked.Select(p => held.Contains(p) ? new PermissionGrants(p, [RoleScopeGrant.Everything]) : PermissionGrants.Denied(p, "not held")).ToList(), _ => false));
 }

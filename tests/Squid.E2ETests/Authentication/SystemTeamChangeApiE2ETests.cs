@@ -1,14 +1,12 @@
 using System.Net;
 using System.Net.Http;
 using Shouldly;
-using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Teams;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
-using Squid.IntegrationTests.Helpers;
 using Squid.Message.Enums;
 using Xunit;
 
@@ -40,7 +38,6 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
     private int _spaceOwnerId;
     private int _spaceOwnerTeamId;
     private int _projectViewerRoleId;
-    private int _projectId;
 
     public SystemTeamChangeApiE2ETests(ApiHostE2EFixture<SystemTeamChangeApiE2ETests> fixture)
     {
@@ -55,7 +52,6 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
         _callers[Caller.SystemTeamEditorWhoViews] = await CallerAsync(Caller.SystemTeamEditorWhoViews);
 
         await _fixture.Run<IUserRoleDataProvider>(async roles => _projectViewerRoleId = (await roles.GetByNameAsync(BuiltInRoles.ProjectViewer.Name)).Id);
-        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) => _projectId = (await new TestDataBuilder(repository, unitOfWork).CreateProjectAsync(variableSetId: 0)).Id);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -171,7 +167,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
 
     // ── Requests ─────────────────────────────────────────────────────────────────────────────────
 
-    private TeamChangeAttempt AttemptOn(int routeTeamId, SystemTeam team, TeamChange change, bool canonical) => TeamChangeAttempts.For(routeTeamId, new TeamChangeSubject(team.AssignmentId, team.MemberId, _spaceOwnerId, _projectViewerRoleId, _projectId), change, canonical);
+    private TeamChangeAttempt AttemptOn(int routeTeamId, SystemTeam team, TeamChange change, bool canonical) => TeamChangeAttempts.For(routeTeamId, new TeamChangeSubject(team.AssignmentId, team.MemberId, _spaceOwnerId, _projectViewerRoleId), change, canonical);
 
     private Task<RoutingAnswer> SendAsync(Caller caller, Credential credential, TeamChangeAttempt attempt) => attempt.SendAsync(_callers[caller], _fixture.Client, credential, spaceId: 1);
 
