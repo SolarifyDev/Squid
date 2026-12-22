@@ -1,10 +1,12 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Project;
+using Squid.Core.Services.Deployments.Release;
 using Squid.IntegrationTests.Helpers;
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Squid.Message.Requests.Deployments.Project;
+using Squid.Message.Requests.Deployments.Release;
 
 namespace Squid.IntegrationTests.Services.Deployments.Project;
 
@@ -367,6 +369,49 @@ public class ProjectServiceProgressionTests : IntegrationTestBase<ProjectService
         // After Dev deployed → both Dev and Prod should be allowed
         releaseDto.NextDeployments.ShouldContain(seed.DevEnvId);
         releaseDto.NextDeployments.ShouldContain(seed.ProdEnvId);
+    }
+
+    // The dashboard used to ask for each release's own progression to know where it can go; both must keep saying the same.
+    [Fact]
+    public async Task GetProgression_DeployableEnvironments_AreEachReleasesOwn_AsItsProgressionSays()
+    {
+        var seed = await SeedProjectWithLifecycleAsync().ConfigureAwait(false);
+        int promotedId = 0, freshId = 0, failedId = 0, otherChannelId = 0;
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var channel = await builder.CreateChannelAsync(seed.ProjectId, seed.LifecycleId, "Default").ConfigureAwait(false);
+            var hotfix = await builder.CreateChannelAsync(seed.ProjectId, seed.LifecycleId, "Hotfix").ConfigureAwait(false);
+
+            promotedId = (await builder.CreateReleaseAsync(seed.ProjectId, channel.Id, "1.0.0").ConfigureAwait(false)).Id;
+            freshId = (await builder.CreateReleaseAsync(seed.ProjectId, channel.Id, "1.0.1").ConfigureAwait(false)).Id;
+            failedId = (await builder.CreateReleaseAsync(seed.ProjectId, channel.Id, "1.0.2").ConfigureAwait(false)).Id;
+            otherChannelId = (await builder.CreateReleaseAsync(seed.ProjectId, hotfix.Id, "1.0.3").ConfigureAwait(false)).Id;
+
+            foreach (var (releaseId, channelId, state) in new[] { (promotedId, channel.Id, "Success"), (failedId, channel.Id, "Failed"), (otherChannelId, hotfix.Id, "Success") })
+            {
+                var task = await builder.CreateServerTaskAsync(state).ConfigureAwait(false);
+                var deployment = await builder.CreateDeploymentAsync(seed.ProjectId, seed.DevEnvId, releaseId, task.Id, channelId).ConfigureAwait(false);
+
+                await builder.CreateDeploymentCompletionAsync(deployment.Id, state).ConfigureAwait(false);
+            }
+        }).ConfigureAwait(false);
+
+        var progression = await Run<IProjectService, GetProjectProgressionResponse>(service => service.GetProjectProgressionAsync(new GetProjectProgressionRequest { ProjectId = seed.ProjectId }, CancellationToken.None)).ConfigureAwait(false);
+        var deployable = progression.Data.Releases.ToDictionary(r => r.Release.Id, r => r.DeployableEnvironments);
+
+        deployable[promotedId].ShouldBe([seed.DevEnvId, seed.ProdEnvId]);
+        deployable[freshId].ShouldBe([seed.DevEnvId]);
+        deployable[failedId].ShouldBe([seed.DevEnvId]);
+        deployable[otherChannelId].ShouldBe([seed.DevEnvId, seed.ProdEnvId]);
+
+        foreach (var (releaseId, environmentIds) in deployable)
+        {
+            var own = await Run<IReleaseService, GetReleaseProgressionResponse>(service => service.GetReleaseProgressionAsync(new GetReleaseProgressionRequest { ReleaseId = releaseId }, CancellationToken.None)).ConfigureAwait(false);
+
+            own.Data.Phases.SelectMany(p => p.Environments).Where(e => e.CanDeploy).Select(e => e.EnvironmentId).ShouldBe(environmentIds);
+        }
     }
 
     [Fact]
