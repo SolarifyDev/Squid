@@ -1,5 +1,8 @@
 -- Who may see and change a project. A role can be granted to one person as well as to a team, and a project can stop following the roles held on its space or group.
 -- Additive and re-runnable. Every existing grant keeps its team and every existing project keeps access 0 (follows space access), which is today's behaviour.
+-- Gives up instead of holding every request behind a long transaction; the next start tries again.
+SET LOCAL lock_timeout = '10s';
+
 ALTER TABLE scoped_user_role ALTER COLUMN team_id DROP NOT NULL;
 ALTER TABLE scoped_user_role ADD COLUMN IF NOT EXISTS user_id integer NULL REFERENCES user_account (id) ON DELETE CASCADE;
 

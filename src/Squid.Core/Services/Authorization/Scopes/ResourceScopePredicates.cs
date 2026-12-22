@@ -17,13 +17,16 @@ public static class ResourceScopePredicates
     public static Expression<Func<T, bool>> Build<T>(IReadOnlyList<RoleScopeGrant> grants, ResourceScopeColumns<T> columns, IQueryable<Project> projects)
     {
         var parameter = Expression.Parameter(typeof(T), "entity");
-        var perGrant = grants.Select(grant => GrantPredicate(grant, columns, projects, parameter)).ToList();
+        var perGrant = grants.Where(grant => SaysSomethingAbout(grant, columns)).Select(grant => GrantPredicate(grant, columns, projects, parameter)).ToList();
 
         if (perGrant.Any(predicate => predicate == null)) return null;
         if (perGrant.Count == 0) return Expression.Lambda<Func<T, bool>>(Expression.Constant(false), parameter);
 
         return Expression.Lambda<Func<T, bool>>(perGrant.Aggregate(Expression.OrElse), parameter);
     }
+
+    // Seeing open projects says nothing about what is placed in no project, such as an environment.
+    private static bool SaysSomethingAbout<T>(RoleScopeGrant grant, ResourceScopeColumns<T> columns) => !grant.OpenProjectsOnly || columns.Project != null || columns.ProjectGroup != null;
 
     private static Expression GrantPredicate<T>(RoleScopeGrant grant, ResourceScopeColumns<T> columns, IQueryable<Project> projects, ParameterExpression parameter)
     {

@@ -64,5 +64,5 @@ public static class ResourceScopeRules
 
     private static bool ListsGroup(RoleScopeGrant grant, int? projectGroupId) => IsBound(projectGroupId) && grant.ProjectGroupIds.Contains(projectGroupId.Value);
 
-    public static bool AllowsEnvironment(RoleScopeGrant grant, int? environmentId) => !IsEnvironmentRestricted(grant) || !IsBound(environmentId) || grant.EnvironmentIds.Contains(environmentId.Value);
+    private static bool AllowsEnvironment(RoleScopeGrant grant, int? environmentId) => !IsEnvironmentRestricted(grant) || !IsBound(environmentId) || grant.EnvironmentIds.Contains(environmentId.Value);
 }

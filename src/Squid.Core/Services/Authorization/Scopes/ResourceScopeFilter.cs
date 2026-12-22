@@ -90,10 +90,10 @@ public sealed class ResourceScopeFilter(IRepository repository, IProjectAccessRe
 
     public Task<bool> RestrictsAsync<T>(CancellationToken ct) => Task.FromResult(CurrentVisibility().Any(Restricts<T>));
 
-    private bool Restricts<T>(IReadOnlyList<RoleScopeGrant> grants) => ResourceScopeColumnMap.PlacementsOf<T>() == null ? ResourceScopePredicates.Build(grants, ResourceScopeColumnMap.ColumnsOf<T>(), AllProjects) != null : grants.All(ResourceScopeRules.IsEnvironmentRestricted);
+    private bool Restricts<T>(IReadOnlyList<RoleScopeGrant> grants) => ResourceScopeColumnMap.PlacementsOf<T>() == null ? ResourceScopePredicates.Build(grants, ResourceScopeColumnMap.ColumnsOf<T>(), AllProjects) != null : grants.All(grant => grant.OpenProjectsOnly || ResourceScopeRules.IsEnvironmentRestricted(grant));
 
     // An entity placed in several environments is visible when each of them is, to one role or another.
-    private bool IsPlacedInScope(IReadOnlyList<ResourceScopeTarget> placements) => CurrentVisibility().All(grants => placements.All(target => grants.Any(grant => ResourceScopeRules.AllowsEnvironment(grant, target.EnvironmentId))));
+    private bool IsPlacedInScope(IReadOnlyList<ResourceScopeTarget> placements) => CurrentVisibility().All(grants => placements.All(target => grants.Any(grant => ResourceScopeRules.Allows(grant, target, ProjectAccessLevels.AllFollowSpace))));
 
     private IQueryable<Project> AllProjects => repository.QueryNoTracking<Project>();
 

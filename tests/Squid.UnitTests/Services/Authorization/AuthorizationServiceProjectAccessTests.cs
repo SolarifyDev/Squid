@@ -24,7 +24,7 @@ public class AuthorizationServiceProjectAccessTests
     private readonly Mock<IScopedUserRoleDataProvider> _scopedRoles = new();
     private readonly Mock<IUserRoleDataProvider> _roles = new();
 
-    public enum Holder { SpaceOwner, SpaceOwnerOfOneGroup, WideRoleThroughTeam, WideRoleInPerson, RoleOnPrivateInPerson, RoleOnPrivateThroughTeam, RoleOnNoProjectLeft, OtherPermissionThroughTeam, SystemAdministrator, Nobody }
+    public enum Holder { SpaceOwner, SpaceOwnerOfOneGroup, WideRoleThroughTeam, WideRoleInPerson, RoleOnPrivateInPerson, RoleOnPrivateThroughTeam, RoleOnNoProjectLeft, OtherPermissionThroughTeam, OtherPermissionInEverySpace, SystemAdministrator, Nobody }
 
     [Theory]
     [InlineData(Holder.SpaceOwner, true, true, true)]
@@ -35,6 +35,7 @@ public class AuthorizationServiceProjectAccessTests
     [InlineData(Holder.RoleOnPrivateThroughTeam, true, true, false)]       // a team's member is a member of the space
     [InlineData(Holder.RoleOnNoProjectLeft, false, false, false)]
     [InlineData(Holder.OtherPermissionThroughTeam, false, true, false)]    // a member without a role that views projects still sees the open one
+    [InlineData(Holder.OtherPermissionInEverySpace, false, false, false)]  // such as the account agents register with: in every space, a member of none
     [InlineData(Holder.SystemAdministrator, true, true, true)]
     [InlineData(Holder.Nobody, false, false, false)]
     public async Task ProjectView_ReachesExactlyTheseProjects(Holder holder, bool seesPrivate, bool seesOpen, bool seesOrdinary)
@@ -89,7 +90,7 @@ public class AuthorizationServiceProjectAccessTests
     private AuthorizationService Arrange(Holder holder)
     {
         var held = HeldBy(holder);
-        var permissions = holder switch { Holder.SystemAdministrator => nameof(Permission.AdministerSystem), Holder.OtherPermissionThroughTeam => nameof(Permission.FeedView), _ => nameof(Permission.ProjectView) };
+        var permissions = holder switch { Holder.SystemAdministrator => nameof(Permission.AdministerSystem), Holder.OtherPermissionThroughTeam or Holder.OtherPermissionInEverySpace => nameof(Permission.FeedView), _ => nameof(Permission.ProjectView) };
 
         _teams.Setup(t => t.GetTeamIdsByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync(held?.Role.TeamId is null ? [] : [Team]);
         _scopedRoles.Setup(s => s.GetWithScopesByHolderAsync(User, It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(held == null ? [] : [held]);
@@ -107,7 +108,7 @@ public class AuthorizationServiceProjectAccessTests
         Holder.RoleOnPrivateInPerson => Held(null, [Private], limited: true),
         Holder.RoleOnPrivateThroughTeam => Held(Team, [Private]),
         Holder.RoleOnNoProjectLeft => Held(null, [], limited: true),
-        Holder.SystemAdministrator => Held(Team, [], spaceId: null),
+        Holder.SystemAdministrator or Holder.OtherPermissionInEverySpace => Held(Team, [], spaceId: null),
         _ => null
     };
 

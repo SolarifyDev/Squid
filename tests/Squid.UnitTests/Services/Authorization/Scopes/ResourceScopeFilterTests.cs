@@ -185,6 +185,19 @@ public class ResourceScopeFilterTests
         (await _sut.RestrictAsync(Tasks.AsQueryable(), CancellationToken.None)).ShouldBeEmpty("a member who holds no role sees open projects, not what belongs to no project");
     }
 
+    // One open project must not lift what a role says about environments, nor show them to someone without a role.
+    [Theory]
+    [InlineData("-|-|100", new[] { 100 }, new[] { 1 })]
+    [InlineData(null, new int[0], new int[0])]
+    public async Task OpenProjects_SayNothingAboutEnvironments(string role, int[] environments, int[] machines)
+    {
+        GivenPrivateAndOpenProjects();
+        _sut.Enter(new object(), Frame((Permission.ProjectView, role == null ? [RoleScopeGrant.OpenProjects] : [Grant(role), RoleScopeGrant.OpenProjects])));
+
+        (await _sut.FilterAsync(Environments, CancellationToken.None)).Select(e => e.Id).ShouldBe(environments);
+        (await _sut.FilterAsync(new[] { new Machine { Id = 1, EnvironmentIds = "[100]" }, new Machine { Id = 2, EnvironmentIds = "[200]" } }, CancellationToken.None)).Select(m => m.Id).ShouldBe(machines);
+    }
+
     [Fact]
     public async Task GrantLimitedToProjects_ThatListsNone_SeesNoProject()
     {

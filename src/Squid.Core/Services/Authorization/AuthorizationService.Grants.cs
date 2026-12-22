@@ -66,8 +66,9 @@ public partial class AuthorizationService
         return caller with { PrivateProjectsExist = inUse.HasPrivateProjects, SpacesWithOpenProjects = inUse.SpacesWithOpenProjects.Where(spaceId => IsMember(caller, teamSpaceIds, spaceId)).ToHashSet() };
     }
 
-    // A member belongs to a team of the space, or holds a role there through a team or on the space itself. Someone only given single projects is a guest.
-    private static bool IsMember(CallerRoles caller, HashSet<int> teamSpaceIds, int spaceId) => teamSpaceIds.Contains(spaceId) || caller.Roles.Any(r => (r.Role.SpaceId == null || r.Role.SpaceId == spaceId) && (r.Role.TeamId != null || !ResourceScopeRules.IsProjectDimensionRestricted(r.Scope)));
+    // A member belongs to a team of the space, or holds a role in that space through a team or on the space itself. Someone only given single projects is a
+    // guest, and a role held everywhere makes no one a member of each space: the shared agent account holds one.
+    private static bool IsMember(CallerRoles caller, HashSet<int> teamSpaceIds, int spaceId) => teamSpaceIds.Contains(spaceId) || caller.Roles.Any(r => r.Role.SpaceId == spaceId && (r.Role.TeamId != null || !ResourceScopeRules.IsProjectDimensionRestricted(r.Scope)));
 
     private static PermissionGrants GrantsFor(CallerRoles caller, Permission permission, int? spaceId)
     {

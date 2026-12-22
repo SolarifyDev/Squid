@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -135,6 +136,22 @@ public partial class RoleScopeEnforcementIntegrationTests
         var project = (await AsAsync(Caller.Internal, m => m.RequestAsync<GetProjectRequest, GetProjectResponse>(new GetProjectRequest { SpaceId = 1, Id = w.Project2 }))).Data;
 
         await AsAsync(Caller.Internal, m => m.SendAsync<UpdateProjectCommand, UpdateProjectResponse>(new UpdateProjectCommand { Id = w.Project2, Project = new CreateOrUpdateProjectModel { Name = "Renamed", Slug = project.Slug, ProjectGroupId = project.ProjectGroupId, LifecycleId = project.LifecycleId, SpaceId = 1, Json = "{}" } }));
+
+        var saved = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project2));
+        saved.Name.ShouldBe("Renamed");
+        saved.Access.ShouldBe(ProjectAccess.Private);
+    }
+
+    // Two people save at once: one edits the project they read a moment ago, the other has made it private since.
+    [Fact]
+    public async Task SavingAProjectReadBefore_LeavesTheAccessSetSince()
+    {
+        var w = await SeedAsync();
+        var readBefore = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project2));
+        await SetAccessAsync(w.Project2, ProjectAccess.Private);
+
+        readBefore.Name = "Renamed";
+        await Run<IProjectDataProvider>(p => p.UpdateProjectAsync(readBefore));
 
         var saved = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project2));
         saved.Name.ShouldBe("Renamed");
