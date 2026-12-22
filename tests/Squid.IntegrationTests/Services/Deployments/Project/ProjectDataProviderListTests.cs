@@ -27,7 +27,7 @@ public class ProjectDataProviderListTests : IntegrationTestBase<ProjectDataProvi
             FROM project AS p
             WHERE p.space_id = @__spaceId_Value_0 AND (p.name LIKE @__keyword_1_contains OR p.slug LIKE @__keyword_1_contains)
             ---
-            SELECT p.id, p.allow_ignore_channel_rules, p.auto_create_release, p.cloned_from_project_id, p.created_by, p.created_date, p.deployment_process_id, p.deployment_settings_json, p.discrete_channel_release, p.included_library_variable_set_ids, p.is_disabled, p.json, p.last_modified_by, p.last_modified_date, p.lifecycle_id, p.name, p.project_group_id, p.slug, p.space_id, p.variable_set_id
+            SELECT p.id, p.access, p.allow_ignore_channel_rules, p.auto_create_release, p.cloned_from_project_id, p.created_by, p.created_date, p.deployment_process_id, p.deployment_settings_json, p.discrete_channel_release, p.included_library_variable_set_ids, p.is_disabled, p.json, p.last_modified_by, p.last_modified_date, p.lifecycle_id, p.name, p.project_group_id, p.slug, p.space_id, p.variable_set_id
             FROM project AS p
             WHERE p.space_id = @__spaceId_Value_0 AND (p.name LIKE @__keyword_1_contains OR p.slug LIKE @__keyword_1_contains)
             LIMIT @__p_3 OFFSET @__p_2
@@ -38,12 +38,12 @@ public class ProjectDataProviderListTests : IntegrationTestBase<ProjectDataProvi
             """
             SELECT count(*)::int
             FROM project AS p
-            WHERE p.space_id = @__spaceId_Value_0 AND (p.name LIKE @__keyword_1_contains OR p.slug LIKE @__keyword_1_contains) AND (p.id <= 0 OR p.id = 101)
+            WHERE p.space_id = @__spaceId_Value_0 AND (p.name LIKE @__keyword_1_contains OR p.slug LIKE @__keyword_1_contains) AND (p.id <= 0 OR p.id = ANY (@__listed_2))
             ---
-            SELECT p.id, p.allow_ignore_channel_rules, p.auto_create_release, p.cloned_from_project_id, p.created_by, p.created_date, p.deployment_process_id, p.deployment_settings_json, p.discrete_channel_release, p.included_library_variable_set_ids, p.is_disabled, p.json, p.last_modified_by, p.last_modified_date, p.lifecycle_id, p.name, p.project_group_id, p.slug, p.space_id, p.variable_set_id
+            SELECT p.id, p.access, p.allow_ignore_channel_rules, p.auto_create_release, p.cloned_from_project_id, p.created_by, p.created_date, p.deployment_process_id, p.deployment_settings_json, p.discrete_channel_release, p.included_library_variable_set_ids, p.is_disabled, p.json, p.last_modified_by, p.last_modified_date, p.lifecycle_id, p.name, p.project_group_id, p.slug, p.space_id, p.variable_set_id
             FROM project AS p
-            WHERE p.space_id = @__spaceId_Value_0 AND (p.name LIKE @__keyword_1_contains OR p.slug LIKE @__keyword_1_contains) AND (p.id <= 0 OR p.id = 101)
-            LIMIT @__p_3 OFFSET @__p_2
+            WHERE p.space_id = @__spaceId_Value_0 AND (p.name LIKE @__keyword_1_contains OR p.slug LIKE @__keyword_1_contains) AND (p.id <= 0 OR p.id = ANY (@__listed_2))
+            LIMIT @__p_4 OFFSET @__p_3
             """
         }
     };

@@ -42,13 +42,13 @@ public class ReleaseDataProviderListTests : IntegrationTestBase<ReleaseDataProvi
             """
             SELECT count(*)::int
             FROM release AS r
-            WHERE r.channel_id = @__channelId_Value_0 AND r.project_id = @__projectId_1 AND (r.project_id <= 0 OR r.project_id = 101)
+            WHERE r.channel_id = @__channelId_Value_0 AND r.project_id = @__projectId_1 AND (r.project_id <= 0 OR r.project_id = ANY (@__listed_2))
             ---
             SELECT r.id, r.channel_id, r.created_by, r.created_date, r.last_modified_by, r.last_modified_date, r.project_deployment_process_snapshot_id, r.project_id, r.project_variable_set_snapshot_id, r.release_notes, r.space_id, r.version
             FROM release AS r
-            WHERE r.channel_id = @__channelId_Value_0 AND r.project_id = @__projectId_1 AND (r.project_id <= 0 OR r.project_id = 101)
+            WHERE r.channel_id = @__channelId_Value_0 AND r.project_id = @__projectId_1 AND (r.project_id <= 0 OR r.project_id = ANY (@__listed_2))
             ORDER BY r.created_date DESC
-            LIMIT @__p_2 OFFSET @__p_2
+            LIMIT @__p_3 OFFSET @__p_3
             """
         }
     };

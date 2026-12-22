@@ -64,6 +64,8 @@ public static class ResourceScopePredicates
         var listed = grant.ProjectIds.ToArray();
         var groups = grant.ProjectGroupIds.ToArray();
 
+        if (listed.Length == 0) return id => id == null || id <= 0 || groups.Contains(id.Value);
+
         return id => id == null || id <= 0 || groups.Contains(id.Value) || projects.Any(p => p.ProjectGroupId == id && listed.Contains(p.Id));
     }
 

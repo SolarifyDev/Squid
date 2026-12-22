@@ -43,14 +43,14 @@ public class DeploymentProcessDataProviderListTests : IntegrationTestBase<Deploy
             """
             SELECT count(*)::int
             FROM deployment_process AS d
-            WHERE d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = 301)
+            WHERE d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = ANY (@__listed_2))
             ---
             SELECT d0.id, d0.created_by, d0.created_date, d0.last_modified_by, d0.last_modified_date, d0.project_id, d0.space_id, d0.version
             FROM (
                 SELECT d.id, d.created_by, d.created_date, d.last_modified_by, d.last_modified_date, d.project_id, d.space_id, d.version
                 FROM deployment_process AS d
-                WHERE d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = 301)
-                LIMIT @__p_2 OFFSET @__p_2
+                WHERE d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = ANY (@__listed_2))
+                LIMIT @__p_3 OFFSET @__p_3
             ) AS d0
             ORDER BY d0.version DESC, d0.last_modified_date DESC
             """

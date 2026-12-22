@@ -38,12 +38,12 @@ public class ProjectGroupDataProviderListTests : IntegrationTestBase<ProjectGrou
             """
             SELECT count(*)::int
             FROM project_group AS p
-            WHERE p.space_id = @__spaceId_Value_0 AND (p.id <= 0 OR p.id = 201)
+            WHERE p.space_id = @__spaceId_Value_0 AND (p.id <= 0 OR p.id = ANY (@__groups_1))
             ---
             SELECT p.id, p.created_by, p.created_date, p.description, p.last_modified_by, p.last_modified_date, p.name, p.slug, p.space_id
             FROM project_group AS p
-            WHERE p.space_id = @__spaceId_Value_0 AND (p.id <= 0 OR p.id = 201)
-            LIMIT @__p_2 OFFSET @__p_1
+            WHERE p.space_id = @__spaceId_Value_0 AND (p.id <= 0 OR p.id = ANY (@__groups_1))
+            LIMIT @__p_3 OFFSET @__p_2
             """
         }
     };
