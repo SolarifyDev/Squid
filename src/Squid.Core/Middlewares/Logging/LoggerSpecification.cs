@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Mediator.Net.Pipeline;
@@ -23,6 +24,8 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
         MaxDepth = 16,
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { SecretJson.OmitSecretFields, NotLoggedJson.ReplaceWithSize } }
     };
+
+    private const int LongestLoggedAnswerInBytes = 16 * 1024;
 
     private readonly ILogger _logger;
 
@@ -73,22 +76,27 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
 
     // A one-time upload URL lets anyone holding it store the file it names: the log shows when it expires, never the URL or the curl that carries it.
     // Task log reads are polled (the UI, an agent following a deployment): their lines are already stored, so the log gets counts and cursors, not the lines again.
+    // Any other long answer (the dashboard, read again every few seconds) is logged as its size: in full it costs more than the read itself, and Seq drops an event that size.
     private static object GetSafeResult(object result) => result switch
     {
         CreatePackageUploadTicketResponse ticket => new { ticket.Code, ticket.Msg, ticket.Data?.Method, ticket.Data?.ExpiresAt, ticket.Data?.Warning },
         SquidResponse<ServerTaskLogPageDto> page => new { page.Code, Lines = page.Data?.Items?.Count, page.Data?.HasMore, page.Data?.NextAfterSequenceNumber },
         SquidResponse<ServerTaskProgressUpdateDto> wait => new { wait.Code, wait.Data?.State, wait.Data?.IsCompleted, Lines = wait.Data?.NewLines?.Count, wait.Data?.HasMoreLines, wait.Data?.NextSequenceNumber },
-        _ => GetSafeValue(result)
+        _ => GetSafeValue(result, LongestLoggedAnswerInBytes)
     };
 
-    private static object GetSafeValue(object value)
+    private static object GetSafeValue(object value, int longestInBytes = int.MaxValue)
     {
         if (value == null)
             return null;
 
         try
         {
-            var json = SecretJson.Redact(value, SafeJsonOptions).ToJsonString();
+            var written = JsonSerializer.SerializeToUtf8Bytes(value, value.GetType(), SafeJsonOptions);
+
+            if (written.Length > longestInBytes) return $"[not logged, {written.Length} bytes]";
+
+            var json = SecretJson.Masked(JsonNode.Parse(written), value.GetType()).ToJsonString();
             var redactedJson = OctopusImportRedaction.RedactJson(json);
             using var document = JsonDocument.Parse(redactedJson);
             return ToLogValue(document.RootElement);
