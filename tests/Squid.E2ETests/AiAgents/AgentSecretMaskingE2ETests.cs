@@ -22,7 +22,7 @@ namespace Squid.E2ETests.AiAgents;
 /// <summary>
 /// High fidelity: the production API host (API-key and JWT authentication, canonical routes, the whole Mediator pipe with the agent gate,
 /// idempotency and the reveal step, MVC's own JSON output with the agents' masking filter) on a TestServer over a real, isolated Postgres
-/// database. API key management routes and their agent operations are unavailable. The remaining checks cover secret masking for other supported
+/// database. API key creation is unavailable. The remaining checks cover secret masking for other supported
 /// operations and verify that enrollment tickets remain usable while bootstrap install-script routes stay closed.
 /// </summary>
 [Trait("Category", "AiAgentE2E")]
@@ -38,12 +38,19 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
     }
 
     [Fact]
-    public void ApiKeyManagement_IsAbsentFromAgentOperations()
+    public void ApiKeyOperations_AllowListingAndRevocationButNotCreation()
     {
-        var paths = _fixture.Services.GetRequiredService<IOperationCatalog>().Operations.Select(o => o.Operation.Path).ToArray();
+        var operations = _fixture.Services.GetRequiredService<IOperationCatalog>().Operations
+            .Select(o => (o.Operation.HttpMethod, o.Operation.Path)).ToHashSet();
 
-        paths.ShouldNotContain("/api/v2/users/me/api-keys");
-        paths.ShouldNotContain("/api/v2/users/{userId}/api-keys");
+        operations.ShouldContain(("GET", "/api/v2/api-keys"));
+        foreach (var owner in new[] { "me", "{userId}" })
+        {
+            var path = $"/api/v2/users/{owner}/api-keys";
+            operations.ShouldContain(("GET", path));
+            operations.ShouldContain(("DELETE", path + "/{id}"));
+            operations.ShouldNotContain(("POST", path));
+        }
     }
 
     // ── Enrollment commands are delivered, a bootstrap script never is ──────

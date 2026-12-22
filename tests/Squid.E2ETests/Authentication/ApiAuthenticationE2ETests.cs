@@ -35,8 +35,6 @@ public class ApiAuthenticationE2ETests : IClassFixture<ApiHostE2EFixture<ApiAuth
         "POST auth/login",
     ];
 
-    private static readonly string[] DisabledControllers = ["ApiKeyController", "SystemController"];
-
     private readonly ApiHostE2EFixture<ApiAuthenticationE2ETests> _fixture;
 
     public ApiAuthenticationE2ETests(ApiHostE2EFixture<ApiAuthenticationE2ETests> fixture)
@@ -71,15 +69,7 @@ public class ApiAuthenticationE2ETests : IClassFixture<ApiHostE2EFixture<ApiAuth
     {
         var hosted = _fixture.ControllerEndpoints().Select(ControllerTypeName).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
-        hosted.ShouldBe(ActiveControllerTypeNames(), customMessage: "every active controller type in Squid.Api must be routed by the hosted app, otherwise the theories below miss it");
-    }
-
-    [Fact]
-    public void DisabledControllers_HaveNoHostedActions()
-    {
-        var hosted = _fixture.ControllerEndpoints().Select(ControllerTypeName).Distinct().ToArray();
-
-        hosted.Intersect(DisabledControllers).ShouldBeEmpty();
+        hosted.ShouldBe(ControllerTypeNames(), customMessage: "every controller type in Squid.Api must be routed by the hosted app, otherwise the theories below miss it");
     }
 
     [Fact]
@@ -165,9 +155,7 @@ public class ApiAuthenticationE2ETests : IClassFixture<ApiHostE2EFixture<ApiAuth
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, customMessage: $"GET {path} reaches the authorization fallback policy and must stay authenticated");
     }
 
-    private static string[] ControllerTypeNames() => ActiveControllerTypeNames();
-
-    private static string[] ActiveControllerTypeNames() => typeof(Startup).Assembly.GetTypes().Where(IsController).Select(t => t.Name).Except(DisabledControllers).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+    private static string[] ControllerTypeNames() => typeof(Startup).Assembly.GetTypes().Where(IsController).Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
     private static bool IsController(Type type) => type.IsClass && type.IsPublic && !type.IsAbstract && typeof(ControllerBase).IsAssignableFrom(type);
 

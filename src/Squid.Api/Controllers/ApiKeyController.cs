@@ -21,19 +21,19 @@ public class ApiKeyController : ControllerBase
         _mediator = mediator;
     }
 
-    // [CanonicalRoute("GET", "users/{userId:int}/api-keys")]
-    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListUserApiKeysResponse))]
-    // public async Task<IActionResult> ListUserApiKeysAsync([FromQuery] ListUserApiKeysRequest request, CancellationToken cancellationToken)
-    // {
-    //     var response = await _mediator.RequestAsync<ListUserApiKeysRequest, ListUserApiKeysResponse>(request, cancellationToken).ConfigureAwait(false);
-    //
-    //     return Ok(response);
-    // }
+    [CanonicalRoute("GET", "users/{userId:int}/api-keys")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListUserApiKeysResponse))]
+    public async Task<IActionResult> ListUserApiKeysAsync([FromQuery] ListUserApiKeysRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListUserApiKeysRequest, ListUserApiKeysResponse>(request, cancellationToken).ConfigureAwait(false);
 
-    // [CanonicalRoute("GET", "users/me/api-keys")]
-    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListUserApiKeysResponse))]
-    // public Task<IActionResult> ListMyApiKeysAsync([FromQuery] ListUserApiKeysRequest request, CancellationToken cancellationToken) => ListUserApiKeysAsync(request.ForCaller(), cancellationToken);
-    //
+        return Ok(response);
+    }
+
+    [CanonicalRoute("GET", "users/me/api-keys")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListUserApiKeysResponse))]
+    public Task<IActionResult> ListMyApiKeysAsync([FromQuery] ListUserApiKeysRequest request, CancellationToken cancellationToken) => ListUserApiKeysAsync(request.ForCaller(), cancellationToken);
+
     // [CanonicalRoute("POST", "users/{userId:int}/api-keys")]
     // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateUserApiKeyResponse))]
     // public async Task<IActionResult> CreateUserApiKeyAsync([FromBody] CreateUserApiKeyCommand command, CancellationToken cancellationToken)
@@ -46,26 +46,26 @@ public class ApiKeyController : ControllerBase
     // [CanonicalRoute("POST", "users/me/api-keys")]
     // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateUserApiKeyResponse))]
     // public Task<IActionResult> CreateMyApiKeyAsync([FromBody] CreateUserApiKeyCommand command, CancellationToken cancellationToken) => CreateUserApiKeyAsync(command.ForCaller(), cancellationToken);
-    //
-    // [CanonicalRoute("DELETE", "users/{userId:int}/api-keys/{id:int}")]
-    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteUserApiKeyResponse))]
-    // public async Task<IActionResult> DeleteUserApiKeyAsync([FromQuery] DeleteUserApiKeyCommand command, CancellationToken cancellationToken)
-    // {
-    //     var response = await _mediator.SendAsync<DeleteUserApiKeyCommand, DeleteUserApiKeyResponse>(command, cancellationToken).ConfigureAwait(false);
-    //
-    //     return Ok(response);
-    // }
 
-    // [CanonicalRoute("DELETE", "users/me/api-keys/{id:int}")]
-    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteUserApiKeyResponse))]
-    // public Task<IActionResult> DeleteMyApiKeyAsync([FromQuery] DeleteUserApiKeyCommand command, CancellationToken cancellationToken) => DeleteUserApiKeyAsync(command.ForCaller(), cancellationToken);
+    [CanonicalRoute("DELETE", "users/{userId:int}/api-keys/{id:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteUserApiKeyResponse))]
+    public async Task<IActionResult> DeleteUserApiKeyAsync([FromQuery] DeleteUserApiKeyCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<DeleteUserApiKeyCommand, DeleteUserApiKeyResponse>(command, cancellationToken).ConfigureAwait(false);
 
-    // [CanonicalRoute("GET", "api-keys")]
-    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListApiKeysResponse))]
-    // public async Task<IActionResult> ListApiKeysAsync([FromQuery] ListApiKeysRequest request, CancellationToken cancellationToken)
-    // {
-    //     var response = await _mediator.RequestAsync<ListApiKeysRequest, ListApiKeysResponse>(request, cancellationToken).ConfigureAwait(false);
-    //
-    //     return Ok(response);
-    // }
+        return Ok(response);
+    }
+
+    [CanonicalRoute("DELETE", "users/me/api-keys/{id:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteUserApiKeyResponse))]
+    public Task<IActionResult> DeleteMyApiKeyAsync([FromQuery] DeleteUserApiKeyCommand command, CancellationToken cancellationToken) => DeleteUserApiKeyAsync(command.ForCaller(), cancellationToken);
+
+    [CanonicalRoute("GET", "api-keys")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListApiKeysResponse))]
+    public async Task<IActionResult> ListApiKeysAsync([FromQuery] ListApiKeysRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListApiKeysRequest, ListApiKeysResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
 }

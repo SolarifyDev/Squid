@@ -29,8 +29,6 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 {
     private const string LegacyRouteTableFile = "Routing/legacy-route-table.txt";
 
-    private static readonly string[] DisabledControllers = ["ApiKeyController", "SystemController"];
-
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] NotYetCanonical =
     [
@@ -156,7 +154,7 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     // ── Route table ──────────────────────────────────────────────────────────
 
-    private static string[] ControllerTypeNames() => typeof(Squid.Api.Startup).Assembly.GetTypes().Where(t => t.IsClass && t.IsPublic && !t.IsAbstract && typeof(Microsoft.AspNetCore.Mvc.ControllerBase).IsAssignableFrom(t)).Select(t => t.Name).Except(DisabledControllers).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+    private static string[] ControllerTypeNames() => typeof(Squid.Api.Startup).Assembly.GetTypes().Where(t => t.IsClass && t.IsPublic && !t.IsAbstract && typeof(Microsoft.AspNetCore.Mvc.ControllerBase).IsAssignableFrom(t)).Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
     private IEnumerable<RouteEndpoint> EndpointsOf(string controller) => _fixture.ControllerEndpoints().Where(e => ActionOf(e).ControllerTypeInfo.Name == controller);
 

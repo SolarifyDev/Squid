@@ -44,14 +44,14 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
 
     public IServiceProvider Services => _host.Services;
 
-    /// <summary>Seeds an API key through the account service for tests that need a credential while the HTTP key-management routes are disabled.</summary>
-    public async Task<CreateApiKeyResponseData> CreateApiKeyAsync(string jwt, string description, ApiKeyKind kind = ApiKeyKind.User)
+    /// <summary>Seeds a credential through the account service while HTTP key creation is disabled.</summary>
+    public async Task<CreateApiKeyResponseData> CreateApiKeyAsync(string jwt, string description, ApiKeyKind kind = ApiKeyKind.User, int? expiresInDays = null)
     {
         var current = await new ApiCall(HttpMethod.Get, "/auth/me") { Jwt = jwt }.SendAsync<UserAccountDto>(Client).ConfigureAwait(false);
 
         return await Run<IAccountService, CreateApiKeyResponseData>(service => service.CreateApiKeyAsync(
             current.Data!.Id,
-            new CreateApiKeyCommand { Description = description },
+            new CreateApiKeyCommand { Description = description, ExpiresInDays = expiresInDays },
             kind)).ConfigureAwait(false);
     }
 

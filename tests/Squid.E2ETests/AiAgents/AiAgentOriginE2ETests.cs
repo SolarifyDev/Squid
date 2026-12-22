@@ -16,7 +16,7 @@ using Xunit;
 
 namespace Squid.E2ETests.AiAgents;
 
-/// <summary>API keys are seeded through the account service because their HTTP management routes are disabled. This verifies that existing keys still authenticate and their writes retain the correct origin.</summary>
+/// <summary>Keys seeded through the account service still authenticate and their writes retain the correct origin.</summary>
 [Trait("Category", "AiAgentE2E")]
 public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOriginE2ETests>>
 {

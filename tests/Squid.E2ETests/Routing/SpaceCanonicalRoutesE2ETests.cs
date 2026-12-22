@@ -134,8 +134,22 @@ public class SpaceCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Spac
     }
 
     [Theory]
+    [InlineData("""{"surface":"Tentacle"}""", HttpStatusCode.OK)]
+    [InlineData("""{"surface":"NoSuchSurface"}""", HttpStatusCode.InternalServerError)]
+    public async Task BootstrapKeyRotation_CanonicalAnswersWhatLegacyAnswers(string body, HttpStatusCode canonicalStatus)
+    {
+        var legacy = await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/system/bootstrap-keys/rotate", body);
+        var canonical = await _admin.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, "/api/v2/bootstrap-keys/rotation", body);
+
+        legacy.Status.ShouldBe(HttpStatusCode.OK);
+        canonical.Status.ShouldBe(canonicalStatus, canonical.Raw);
+        canonical.Raw.ShouldBe(legacy.Raw);
+    }
+
+    [Theory]
     [InlineData("GET", "/api/spaces/list", "GET", Base)]
     [InlineData("POST", "/api/spaces/create", "POST", Base)]
+    [InlineData("POST", "/system/bootstrap-keys/rotate", "POST", "/api/v2/bootstrap-keys/rotation")]
     public async Task PermissionDenied_LegacyAnswersHttp200_CanonicalAnswersHttp403_WithTheSameEnvelope(string legacyMethod, string legacyPath, string canonicalMethod, string canonicalPath)
     {
         var body = legacyMethod == "POST" ? new { name = "denied", slug = "denied", surface = "Tentacle" } : null;
@@ -153,6 +167,7 @@ public class SpaceCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Spac
     [InlineData("GET", "/api/spaces/1", "</api/v2/spaces/1>")]
     [InlineData("GET", "/api/spaces/1/managers", "</api/v2/spaces/1/managers>")]
     [InlineData("GET", "/api/permissions/all", "</api/v2/permissions>")]
+    [InlineData("POST", "/system/bootstrap-keys/rotate", "</api/v2/bootstrap-keys/rotation>")]
     public async Task LegacyRoutes_AdvertiseTheirCanonicalSuccessor(string method, string path, string link)
     {
         var answer = await _admin.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(method), path, method == "POST" ? new { surface = "NoSuchSurface" } : null);
