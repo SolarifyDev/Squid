@@ -193,6 +193,46 @@ public class IntegrationServerTaskLive : IntegrationTestBase<IntegrationServerTa
     }
 
     [Fact]
+    public async Task TheDetails_AskTheDatabaseAsOften_ForManyStepsAsForOne_AndCarryTheLastLinesOfEach()
+    {
+        var small = await TaskWithStepsAsync(1);
+        var large = await TaskWithStepsAsync(40);
+
+        var (_, few) = await CountedDetailsAsync(small);
+        var (details, many) = await CountedDetailsAsync(large);
+
+        many.ShouldBe(few);
+        details.ActivityLogs.SelectMany(root => root.Children).Select(step => string.Join(",", step.LogElements.Select(line => line.SequenceNumber))).ShouldBe(Enumerable.Range(0, 40).Select(i => $"{3 * i + 2},{3 * i + 3}"));
+
+        async Task<(ServerTaskDetailsDto Details, int Selects)> CountedDetailsAsync(int taskId)
+        {
+            var before = Sql.SelectsOf(taskId);
+            var read = await Run<IServerTaskService, ServerTaskDetailsDto>(tasks => tasks.GetTaskDetailsAsync(taskId, tail: 2));
+
+            return (read, Sql.SelectsOf(taskId) - before);
+        }
+    }
+
+    /// <summary>A task whose steps hold three lines each.</summary>
+    private async Task<int> TaskWithStepsAsync(int count)
+    {
+        var taskId = await CreateTaskAsync(TaskState.Success);
+        var writer = CurrentScope.Resolve<IDeploymentLogWriter>();
+        var root = await writer.AddActivityNodeAsync(taskId, null, "Deploy", DeploymentActivityLogNodeType.Task, DeploymentActivityLogNodeStatus.Running, 0);
+        var lines = new List<ServerTaskLog>();
+
+        for (var i = 0; i < count; i++)
+        {
+            var step = await writer.AddActivityNodeAsync(taskId, root.Id, $"Step {i}", DeploymentActivityLogNodeType.Step, DeploymentActivityLogNodeStatus.Running, i);
+            lines.AddRange(Enumerable.Range(3 * i + 1, 3).Select(n => new ServerTaskLog { ServerTaskId = taskId, ActivityNodeId = step.Id, MessageText = $"line {n}", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = n }));
+        }
+
+        await Run<IServerTaskLogDataProvider>(logs => logs.AddLogsAsync(lines));
+
+        return taskId;
+    }
+
+    [Fact]
     public async Task OneChange_IsFourShortQueries_HoweverManyFollow()
     {
         var taskId = await CreateTaskAsync(TaskState.Executing);

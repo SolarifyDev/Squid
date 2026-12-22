@@ -40,15 +40,7 @@ public partial class ServerTaskService
 
         var tailPerNode = NormalizeTail(tail);
         var flatNodes = await _activityLogDataProvider.GetTreeByTaskIdAsync(taskId, ct).ConfigureAwait(false);
-        var logs = new List<Persistence.Entities.Deployments.ServerTaskLog>();
-
-        foreach (var node in flatNodes)
-        {
-            var nodeLogs = await _serverTaskLogDataProvider
-                .GetLatestLogsByTaskAndNodeAsync(taskId, node.Id, tailPerNode, ct).ConfigureAwait(false);
-            
-            logs.AddRange(nodeLogs);
-        }
+        var logs = await _serverTaskLogDataProvider.GetLatestLogsPerNodeAsync(taskId, flatNodes.Select(node => node.Id).ToList(), tailPerNode, ct).ConfigureAwait(false);
 
         var unscopedLogs = await _serverTaskLogDataProvider
             .GetLatestUnscopedLogsByTaskAsync(taskId, tailPerNode, ct).ConfigureAwait(false);

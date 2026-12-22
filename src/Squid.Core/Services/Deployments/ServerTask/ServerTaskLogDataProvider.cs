@@ -21,7 +21,8 @@ public interface IServerTaskLogDataProvider : IScopedDependency
 
     Task<List<ServerTaskLog>> GetLogsByTaskAndNodeAfterSequenceAsync(int serverTaskId, long activityNodeId, long? afterSequenceNumber, int take, CancellationToken ct = default);
 
-    Task<List<ServerTaskLog>> GetLatestLogsByTaskAndNodeAsync(int serverTaskId, long activityNodeId, int take, CancellationToken ct = default);
+    /// <summary>The last <paramref name="take"/> lines of each of the activity nodes, in one query.</summary>
+    Task<List<ServerTaskLog>> GetLatestLogsPerNodeAsync(int serverTaskId, IReadOnlyCollection<long> activityNodeIds, int take, CancellationToken ct = default);
 
     /// <summary>The last <paramref name="take"/> lines of the task's log, all of its steps together, in sequence order.</summary>
     Task<List<ServerTaskLog>> GetLatestLogsByTaskAsync(int serverTaskId, int take, CancellationToken ct = default);
@@ -126,17 +127,17 @@ public class ServerTaskLogDataProvider : IServerTaskLogDataProvider
             .ConfigureAwait(false);
     }
 
-    public async Task<List<ServerTaskLog>> GetLatestLogsByTaskAndNodeAsync(int serverTaskId, long activityNodeId, int take, CancellationToken ct = default)
+    // Written out because EF turns a Take per group into a ROW_NUMBER over the whole log of the task; this reads only the end of each node's part of the index.
+    public async Task<List<ServerTaskLog>> GetLatestLogsPerNodeAsync(int serverTaskId, IReadOnlyCollection<long> activityNodeIds, int take, CancellationToken ct = default)
     {
-        if (take <= 0)
-            return [];
+        if (take <= 0 || activityNodeIds.Count == 0) return [];
 
-        var logs = await _repository.QueryNoTracking<ServerTaskLog>(log =>
-                log.ServerTaskId == serverTaskId && log.ActivityNodeId == activityNodeId)
-            .OrderByDescending(log => log.SequenceNumber)
-            .Take(take)
-            .ToListAsync(ct)
-            .ConfigureAwait(false);
+        const string sql = """
+            SELECT latest.* FROM unnest({0}) AS node (id)
+            CROSS JOIN LATERAL (SELECT * FROM server_task_log WHERE server_task_id = {1} AND activity_node_id = node.id ORDER BY sequence_number DESC LIMIT {2}) latest
+            """;
+
+        var logs = await _repository.FromSqlRaw<ServerTaskLog>(sql, activityNodeIds.ToArray(), serverTaskId, take).AsNoTracking().ToListAsync(ct).ConfigureAwait(false);
 
         return logs.OrderBy(log => log.SequenceNumber).ToList();
     }

@@ -33,6 +33,7 @@ public class ServerTaskServiceReadTests
         _dataProvider.Setup(d => d.GetServerTaskByIdAsync(3, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 3, State = TaskState.Executing });
         _dataProvider.Setup(d => d.IsImportedAsync(3, It.IsAny<CancellationToken>())).ReturnsAsync(imported);
         _activityLogs.Setup(a => a.GetTreeByTaskIdAsync(3, It.IsAny<CancellationToken>())).ReturnsAsync(new List<ActivityLogEntity>());
+        _logs.Setup(l => l.GetLatestLogsPerNodeAsync(3, It.IsAny<IReadOnlyCollection<long>>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ServerTaskLogEntity>());
         _logs.Setup(l => l.GetLatestUnscopedLogsByTaskAsync(3, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<ServerTaskLogEntity>());
 
         var details = await _sut.GetTaskDetailsAsync(3);
@@ -50,7 +51,7 @@ public class ServerTaskServiceReadTests
 
         _dataProvider.Setup(d => d.GetServerTaskByIdAsync(3, It.IsAny<CancellationToken>())).ReturnsAsync(new ServerTaskEntity { Id = 3, State = TaskState.Executing });
         _activityLogs.Setup(a => a.GetTreeByTaskIdAsync(3, It.IsAny<CancellationToken>())).ReturnsAsync([new ActivityLogEntity { Id = 8, ServerTaskId = 3 }]);
-        _logs.Setup(l => l.GetLatestLogsByTaskAndNodeAsync(3, 8, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]).Callback(() => areLogsRead = true);
+        _logs.Setup(l => l.GetLatestLogsPerNodeAsync(3, new long[] { 8 }, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]).Callback(() => areLogsRead = true);
         _logs.Setup(l => l.GetLatestUnscopedLogsByTaskAsync(3, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]).Callback(() => areLogsRead = true);
         _leases.Setup(l => l.GetMaxLogSequenceAsync(3, It.IsAny<CancellationToken>())).ReturnsAsync(last).Callback(() => areLogsRead.ShouldBeFalse());
 
