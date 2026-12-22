@@ -158,7 +158,9 @@ public static class OctopusImportFillEvidences
 
     private static bool IsOfUnknownOrigin(OctopusImportPriorMapping row) => !HasId(row.CreatedInstallationId) && !HasId(row.CreatedExportSourceId);
 
-    private static bool IsSameOnEveryInstallation(OctopusResourceNode node) => node.Kind == OctopusResourceKind.Team && OctopusBuiltInTeams.IsBuiltIn(node.SourceId);
+    private static bool IsSameOnEveryInstallation(OctopusResourceNode node)
+        => (node.Kind == OctopusResourceKind.Team && OctopusBuiltInTeams.IsBuiltIn(node.SourceId))
+           || OctopusBuiltInFeeds.HasSquidEquivalent(node);
 
     private static bool SameId(string incoming, string recorded)
         => HasId(incoming) && HasId(recorded) && OctopusImportPriorMappings.Normalize(incoming) == OctopusImportPriorMappings.Normalize(recorded);

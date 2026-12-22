@@ -25,7 +25,15 @@ public partial class OctopusImportPreviewPlanner
 
         var referenced = context.IsReferenced(resource.SourceId);
 
-        if (IsBuiltInFeed(resource)) return referenced ? Blocked(resource, new ScopeReason(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage)) : BuiltInFeedExcluded(resource);
+        if (IsBuiltInFeed(resource))
+        {
+            if (OctopusBuiltInFeeds.HasSquidEquivalent(resource))
+                return referenced ? null : BuiltInFeedExcluded(resource);
+
+            return referenced
+                ? Blocked(resource, new ScopeReason(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage))
+                : BuiltInFeedExcluded(resource);
+        }
         if (IsReusedByName(resource, context)) return null;
         if (UnsupportedReason(resource) is { } reason) return referenced ? Blocked(resource, reason) : SkippedUnreferenced(resource, reason.Message);
         if (referenced) return null;

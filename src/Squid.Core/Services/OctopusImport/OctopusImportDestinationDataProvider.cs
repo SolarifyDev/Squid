@@ -68,10 +68,13 @@ public class OctopusImportDestinationDataProvider(IRepository repository) : IOct
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false));
 
-        // The space's own built-in feed is Squid's, not something an import can match or overwrite, whatever an Octopus feed is called.
-        resources.AddRange(await repository.QueryNoTracking<ExternalFeed>(x => x.SpaceId == destinationSpaceId && x.FeedType != Squid.Message.Constants.BuiltInFeed.FeedType)
+        // The space's built-in feed carries IsBuiltIn so conflict discovery maps only Octopus's feeds-builtin onto it, never a feed by name.
+        resources.AddRange(await repository.QueryNoTracking<ExternalFeed>(x => x.SpaceId == destinationSpaceId)
             .Select(x => new OctopusImportDestinationResource(
-                x.Id, x.SpaceId, OctopusResourceKind.Feed, x.Name, x.Slug, x.LastModifiedDate))
+                x.Id, x.SpaceId, OctopusResourceKind.Feed, x.Name, x.Slug, x.LastModifiedDate)
+            {
+                IsBuiltIn = x.FeedType == Squid.Message.Constants.BuiltInFeed.FeedType
+            })
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false));
 

@@ -230,6 +230,36 @@ public class OctopusImportBlockerSummaryBuilderTests
         summary.BlockingReasons.Single().Message.ShouldBe("The team 'Octopus Administrators' is an Octopus built-in team whose Squid built-in equivalent is missing from the destination.");
     }
 
+    [Fact]
+    public void Build_UsesDirectMessageForBuiltInFeedReferenced()
+    {
+        var action = Diagnostic(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, "Octopus built-in feed is not importable.", "DeploymentAction", "action-1");
+        action.ResourceName = "Run DbUp";
+        var release = Diagnostic(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, "Octopus built-in feed is not importable.", "Release", "Releases-1");
+        release.ResourceName = "1.0.0";
+
+        var single = OctopusImportBlockerSummaryBuilder.Build([action]);
+        var multiple = OctopusImportBlockerSummaryBuilder.Build([action, release]);
+
+        single.BlockingReasons.Single().Message.ShouldBe("The deployment action 'Run DbUp' references an Octopus built-in feed that Squid cannot import.");
+        multiple.BlockingReasons.Single().Message.ShouldBe("The following resources reference an Octopus built-in feed that Squid cannot import: deployment action 'Run DbUp' and release '1.0.0'.");
+    }
+
+    [Fact]
+    public void Build_UsesDirectMessageForMissingSquidBuiltInFeedEquivalent()
+    {
+        var feed = Diagnostic(OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing, "Squid built-in feed missing.", "Feed", "feeds-builtin");
+        feed.ResourceName = "Octopus Server (built-in)";
+        var release = Diagnostic(OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing, "Squid built-in feed missing.", "Release", "Releases-1");
+        release.ResourceName = "1.0.0";
+
+        var single = OctopusImportBlockerSummaryBuilder.Build([feed]);
+        var multiple = OctopusImportBlockerSummaryBuilder.Build([feed, release]);
+
+        single.BlockingReasons.Single().Message.ShouldBe("The feed 'Octopus Server (built-in)' maps to this space's Squid built-in package feed, which is missing from the destination.");
+        multiple.BlockingReasons.Single().Message.ShouldBe("The following resources map to this space's Squid built-in package feed, which is missing from the destination: feed 'Octopus Server (built-in)' and release '1.0.0'.");
+    }
+
     private static OctopusImportDiagnosticDto Diagnostic(
         string code,
         string message,

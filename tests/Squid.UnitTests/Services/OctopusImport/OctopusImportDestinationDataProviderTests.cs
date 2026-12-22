@@ -160,6 +160,25 @@ public class OctopusImportDestinationDataProviderTests
     }
 
     [Fact]
+    public async Task GetResourcesAsync_Feeds_CarryBuiltInFlag()
+    {
+        await using var db = CreateDbContext();
+        var provider = new OctopusImportDestinationDataProvider(new EfRepository(db));
+
+        db.Set<ExternalFeed>().AddRange(
+            new ExternalFeed { Id = 1, SpaceId = 7, FeedType = "BuiltIn", Name = "Built-in feed", Slug = "builtin" },
+            new ExternalFeed { Id = 2, SpaceId = 7, FeedType = "NuGet", Name = "NuGet", Slug = "nuget" },
+            new ExternalFeed { Id = 3, SpaceId = 8, FeedType = "BuiltIn", Name = "Other built-in", Slug = "builtin" });
+        await db.SaveChangesAsync();
+
+        var feeds = (await provider.GetResourcesAsync(7)).Where(r => r.Kind == OctopusResourceKind.Feed).ToDictionary(r => r.Id);
+
+        feeds.Keys.ShouldBe([1, 2], ignoreOrder: true);
+        feeds[1].IsBuiltIn.ShouldBeTrue();
+        feeds[2].IsBuiltIn.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task GetReleaseKeysAsync_ReturnsOnlyTheRequestedProjectsReleasesInTheSpace()
     {
         await using var db = CreateDbContext();

@@ -161,7 +161,9 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                 if (plannedFeeds.HasPlannedDestination(sourceFeedId))
                     continue;
 
-                if (OctopusBuiltInFeeds.IsBuiltInId(sourceFeedId))
+                if (OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(sourceFeedId))
+                    AddReferenceDiagnostic(result, releaseResource, OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing, OctopusBuiltInFeeds.EquivalentMissingMessage);
+                else if (OctopusBuiltInFeeds.IsBuiltInId(sourceFeedId))
                     AddReferenceDiagnostic(result, releaseResource, OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage);
                 else
                     AddReferenceDiagnostic(
@@ -404,7 +406,12 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
 
             if (IsMissingBuiltInFeed(reference, plan))
             {
-                AddReferenceDiagnostic(result, source, OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage);
+                var isBuiltInPackageRepository = OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId);
+                AddReferenceDiagnostic(
+                    result,
+                    source,
+                    isBuiltInPackageRepository ? OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing : OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced,
+                    isBuiltInPackageRepository ? OctopusBuiltInFeeds.EquivalentMissingMessage : OctopusBuiltInFeeds.ReferencedMessage);
                 continue;
             }
 
